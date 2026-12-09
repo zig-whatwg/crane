@@ -211,10 +211,10 @@ pub const RTCIdentityAssertion = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_idp = @hasDecl(RTCIdentityAssertionImpl, "get_idp"),
-        .set_idp = @hasDecl(RTCIdentityAssertionImpl, "set_idp"),
-        .get_name = @hasDecl(RTCIdentityAssertionImpl, "get_name"),
-        .set_name = @hasDecl(RTCIdentityAssertionImpl, "set_name"),
+        .get_idp = false, // RTCIdentityAssertionImpl.get_idp is a NotImplemented stub
+        .set_idp = false, // RTCIdentityAssertionImpl.set_idp is a NotImplemented stub
+        .get_name = false, // RTCIdentityAssertionImpl.get_name is a NotImplemented stub
+        .set_name = false, // RTCIdentityAssertionImpl.set_name is a NotImplemented stub
         .call_constructor = @hasDecl(RTCIdentityAssertionImpl, "call_constructor"),
     };
 };

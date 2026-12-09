@@ -171,6 +171,6 @@ pub const OTPCredential = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_code = @hasDecl(OTPCredentialImpl, "get_code"),
+        .get_code = false, // OTPCredentialImpl.get_code is a NotImplemented stub
     };
 };

@@ -242,7 +242,7 @@ pub const PasswordCredential = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_password = @hasDecl(PasswordCredentialImpl, "get_password"),
+        .get_password = false, // PasswordCredentialImpl.get_password is a NotImplemented stub
         .get_name = mixins.CredentialUserData.implemented.get_name,
         .get_iconURL = mixins.CredentialUserData.implemented.get_iconURL,
         .call_constructor = @hasDecl(PasswordCredentialImpl, "call_constructor"),

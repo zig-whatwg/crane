@@ -293,56 +293,56 @@ pub const RTCIceTransport = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCIceTransportImpl, "get_onstatechange")) return try RTCIceTransportImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "get_onstatechange")) @compileError("RTCIceTransportImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCIceTransportImpl, "set_onstatechange")) return try RTCIceTransportImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "set_onstatechange")) @compileError("RTCIceTransportImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
     pub fn get_ongatheringstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCIceTransportImpl, "get_ongatheringstatechange")) return try RTCIceTransportImpl.get_ongatheringstatechange(instance);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "get_ongatheringstatechange")) @compileError("RTCIceTransportImpl.get_ongatheringstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ongatheringstatechange");
     }
 
     pub fn set_ongatheringstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCIceTransportImpl, "set_ongatheringstatechange")) return try RTCIceTransportImpl.set_ongatheringstatechange(instance, value);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "set_ongatheringstatechange")) @compileError("RTCIceTransportImpl.set_ongatheringstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ongatheringstatechange", value);
     }
 
     pub fn get_onselectedcandidatepairchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCIceTransportImpl, "get_onselectedcandidatepairchange")) return try RTCIceTransportImpl.get_onselectedcandidatepairchange(instance);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "get_onselectedcandidatepairchange")) @compileError("RTCIceTransportImpl.get_onselectedcandidatepairchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onselectedcandidatepairchange");
     }
 
     pub fn set_onselectedcandidatepairchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCIceTransportImpl, "set_onselectedcandidatepairchange")) return try RTCIceTransportImpl.set_onselectedcandidatepairchange(instance, value);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "set_onselectedcandidatepairchange")) @compileError("RTCIceTransportImpl.set_onselectedcandidatepairchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onselectedcandidatepairchange", value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCIceTransportImpl, "get_onerror")) return try RTCIceTransportImpl.get_onerror(instance);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "get_onerror")) @compileError("RTCIceTransportImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCIceTransportImpl, "set_onerror")) return try RTCIceTransportImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "set_onerror")) @compileError("RTCIceTransportImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_onicecandidate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCIceTransportImpl, "get_onicecandidate")) return try RTCIceTransportImpl.get_onicecandidate(instance);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "get_onicecandidate")) @compileError("RTCIceTransportImpl.get_onicecandidate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onicecandidate");
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn set_onicecandidate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCIceTransportImpl, "set_onicecandidate")) return try RTCIceTransportImpl.set_onicecandidate(instance, value);
+        if (comptime !@hasDecl(RTCIceTransportImpl, "set_onicecandidate")) @compileError("RTCIceTransportImpl.set_onicecandidate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onicecandidate", value);
     }
 
@@ -406,10 +406,10 @@ pub const RTCIceTransport = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_role = @hasDecl(RTCIceTransportImpl, "get_role"),
-        .get_component = @hasDecl(RTCIceTransportImpl, "get_component"),
-        .get_state = @hasDecl(RTCIceTransportImpl, "get_state"),
-        .get_gatheringState = @hasDecl(RTCIceTransportImpl, "get_gatheringState"),
+        .get_role = false, // RTCIceTransportImpl.get_role is a NotImplemented stub
+        .get_component = false, // RTCIceTransportImpl.get_component is a NotImplemented stub
+        .get_state = false, // RTCIceTransportImpl.get_state is a NotImplemented stub
+        .get_gatheringState = false, // RTCIceTransportImpl.get_gatheringState is a NotImplemented stub
         .get_onstatechange = true,
         .set_onstatechange = true,
         .get_ongatheringstatechange = true,
@@ -420,15 +420,15 @@ pub const RTCIceTransport = struct {
         .set_onerror = true,
         .get_onicecandidate = true,
         .set_onicecandidate = true,
-        .call_addRemoteCandidate = @hasDecl(RTCIceTransportImpl, "call_addRemoteCandidate"),
+        .call_addRemoteCandidate = false, // RTCIceTransportImpl.call_addRemoteCandidate is a NotImplemented stub
         .call_getLocalParameters = @hasDecl(RTCIceTransportImpl, "call_getLocalParameters"),
-        .call_getRemoteCandidates = @hasDecl(RTCIceTransportImpl, "call_getRemoteCandidates"),
-        .call_stop = @hasDecl(RTCIceTransportImpl, "call_stop"),
+        .call_getRemoteCandidates = false, // RTCIceTransportImpl.call_getRemoteCandidates is a NotImplemented stub
+        .call_stop = false, // RTCIceTransportImpl.call_stop is a NotImplemented stub
         .call_getRemoteParameters = @hasDecl(RTCIceTransportImpl, "call_getRemoteParameters"),
-        .call_start = @hasDecl(RTCIceTransportImpl, "call_start"),
-        .call_gather = @hasDecl(RTCIceTransportImpl, "call_gather"),
+        .call_start = false, // RTCIceTransportImpl.call_start is a NotImplemented stub
+        .call_gather = false, // RTCIceTransportImpl.call_gather is a NotImplemented stub
         .call_getSelectedCandidatePair = @hasDecl(RTCIceTransportImpl, "call_getSelectedCandidatePair"),
-        .call_getLocalCandidates = @hasDecl(RTCIceTransportImpl, "call_getLocalCandidates"),
+        .call_getLocalCandidates = false, // RTCIceTransportImpl.call_getLocalCandidates is a NotImplemented stub
         .call_constructor = @hasDecl(RTCIceTransportImpl, "call_constructor"),
     };
 };

@@ -170,7 +170,7 @@ pub const IntrinsicSizes = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_minContentSize = @hasDecl(IntrinsicSizesImpl, "get_minContentSize"),
-        .get_maxContentSize = @hasDecl(IntrinsicSizesImpl, "get_maxContentSize"),
+        .get_minContentSize = false, // IntrinsicSizesImpl.get_minContentSize is a NotImplemented stub
+        .get_maxContentSize = false, // IntrinsicSizesImpl.get_maxContentSize is a NotImplemented stub
     };
 };

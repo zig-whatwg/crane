@@ -227,14 +227,14 @@ pub const BluetoothCharacteristicProperties = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_broadcast = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_broadcast"),
-        .get_read = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_read"),
-        .get_writeWithoutResponse = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_writeWithoutResponse"),
-        .get_write = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_write"),
-        .get_notify = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_notify"),
-        .get_indicate = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_indicate"),
-        .get_authenticatedSignedWrites = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_authenticatedSignedWrites"),
-        .get_reliableWrite = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_reliableWrite"),
-        .get_writableAuxiliaries = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_writableAuxiliaries"),
+        .get_broadcast = false, // BluetoothCharacteristicPropertiesImpl.get_broadcast is a NotImplemented stub
+        .get_read = false, // BluetoothCharacteristicPropertiesImpl.get_read is a NotImplemented stub
+        .get_writeWithoutResponse = false, // BluetoothCharacteristicPropertiesImpl.get_writeWithoutResponse is a NotImplemented stub
+        .get_write = false, // BluetoothCharacteristicPropertiesImpl.get_write is a NotImplemented stub
+        .get_notify = false, // BluetoothCharacteristicPropertiesImpl.get_notify is a NotImplemented stub
+        .get_indicate = false, // BluetoothCharacteristicPropertiesImpl.get_indicate is a NotImplemented stub
+        .get_authenticatedSignedWrites = false, // BluetoothCharacteristicPropertiesImpl.get_authenticatedSignedWrites is a NotImplemented stub
+        .get_reliableWrite = false, // BluetoothCharacteristicPropertiesImpl.get_reliableWrite is a NotImplemented stub
+        .get_writableAuxiliaries = false, // BluetoothCharacteristicPropertiesImpl.get_writableAuxiliaries is a NotImplemented stub
     };
 };

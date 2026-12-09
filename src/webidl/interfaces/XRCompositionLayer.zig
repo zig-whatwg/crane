@@ -271,17 +271,17 @@ pub const XRCompositionLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_layout = @hasDecl(XRCompositionLayerImpl, "get_layout"),
-        .get_blendTextureSourceAlpha = @hasDecl(XRCompositionLayerImpl, "get_blendTextureSourceAlpha"),
-        .set_blendTextureSourceAlpha = @hasDecl(XRCompositionLayerImpl, "set_blendTextureSourceAlpha"),
-        .get_forceMonoPresentation = @hasDecl(XRCompositionLayerImpl, "get_forceMonoPresentation"),
-        .set_forceMonoPresentation = @hasDecl(XRCompositionLayerImpl, "set_forceMonoPresentation"),
-        .get_opacity = @hasDecl(XRCompositionLayerImpl, "get_opacity"),
-        .set_opacity = @hasDecl(XRCompositionLayerImpl, "set_opacity"),
-        .get_mipLevels = @hasDecl(XRCompositionLayerImpl, "get_mipLevels"),
-        .get_quality = @hasDecl(XRCompositionLayerImpl, "get_quality"),
-        .set_quality = @hasDecl(XRCompositionLayerImpl, "set_quality"),
-        .get_needsRedraw = @hasDecl(XRCompositionLayerImpl, "get_needsRedraw"),
-        .call_destroy = @hasDecl(XRCompositionLayerImpl, "call_destroy"),
+        .get_layout = false, // XRCompositionLayerImpl.get_layout is a NotImplemented stub
+        .get_blendTextureSourceAlpha = false, // XRCompositionLayerImpl.get_blendTextureSourceAlpha is a NotImplemented stub
+        .set_blendTextureSourceAlpha = false, // XRCompositionLayerImpl.set_blendTextureSourceAlpha is a NotImplemented stub
+        .get_forceMonoPresentation = false, // XRCompositionLayerImpl.get_forceMonoPresentation is a NotImplemented stub
+        .set_forceMonoPresentation = false, // XRCompositionLayerImpl.set_forceMonoPresentation is a NotImplemented stub
+        .get_opacity = false, // XRCompositionLayerImpl.get_opacity is a NotImplemented stub
+        .set_opacity = false, // XRCompositionLayerImpl.set_opacity is a NotImplemented stub
+        .get_mipLevels = false, // XRCompositionLayerImpl.get_mipLevels is a NotImplemented stub
+        .get_quality = false, // XRCompositionLayerImpl.get_quality is a NotImplemented stub
+        .set_quality = false, // XRCompositionLayerImpl.set_quality is a NotImplemented stub
+        .get_needsRedraw = false, // XRCompositionLayerImpl.get_needsRedraw is a NotImplemented stub
+        .call_destroy = false, // XRCompositionLayerImpl.call_destroy is a NotImplemented stub
     };
 };

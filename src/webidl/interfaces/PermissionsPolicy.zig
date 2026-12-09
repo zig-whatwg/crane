@@ -189,9 +189,9 @@ pub const PermissionsPolicy = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_features = @hasDecl(PermissionsPolicyImpl, "call_features"),
-        .call_getAllowlistForFeature = @hasDecl(PermissionsPolicyImpl, "call_getAllowlistForFeature"),
-        .call_allowedFeatures = @hasDecl(PermissionsPolicyImpl, "call_allowedFeatures"),
-        .call_allowsFeature = @hasDecl(PermissionsPolicyImpl, "call_allowsFeature"),
+        .call_features = false, // PermissionsPolicyImpl.call_features is a NotImplemented stub
+        .call_getAllowlistForFeature = false, // PermissionsPolicyImpl.call_getAllowlistForFeature is a NotImplemented stub
+        .call_allowedFeatures = false, // PermissionsPolicyImpl.call_allowedFeatures is a NotImplemented stub
+        .call_allowsFeature = false, // PermissionsPolicyImpl.call_allowsFeature is a NotImplemented stub
     };
 };

@@ -293,7 +293,7 @@ pub const NodeFilter = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_acceptNode = @hasDecl(NodeFilterImpl, "call_acceptNode"),
+        .call_acceptNode = false, // NodeFilterImpl.call_acceptNode is a NotImplemented stub
     };
 
     const engine = @import("engine");

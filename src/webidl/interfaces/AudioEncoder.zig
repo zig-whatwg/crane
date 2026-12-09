@@ -246,12 +246,12 @@ pub const AudioEncoder = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ondequeue(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioEncoderImpl, "get_ondequeue")) return try AudioEncoderImpl.get_ondequeue(instance);
+        if (comptime !@hasDecl(AudioEncoderImpl, "get_ondequeue")) @compileError("AudioEncoderImpl.get_ondequeue was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondequeue");
     }
 
     pub fn set_ondequeue(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioEncoderImpl, "set_ondequeue")) return try AudioEncoderImpl.set_ondequeue(instance, value);
+        if (comptime !@hasDecl(AudioEncoderImpl, "set_ondequeue")) @compileError("AudioEncoderImpl.set_ondequeue was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondequeue", value);
     }
 
@@ -311,16 +311,16 @@ pub const AudioEncoder = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_state = @hasDecl(AudioEncoderImpl, "get_state"),
-        .get_encodeQueueSize = @hasDecl(AudioEncoderImpl, "get_encodeQueueSize"),
+        .get_state = false, // AudioEncoderImpl.get_state is a NotImplemented stub
+        .get_encodeQueueSize = false, // AudioEncoderImpl.get_encodeQueueSize is a NotImplemented stub
         .get_ondequeue = true,
         .set_ondequeue = true,
-        .call_reset = @hasDecl(AudioEncoderImpl, "call_reset"),
-        .call_configure = @hasDecl(AudioEncoderImpl, "call_configure"),
-        .call_encode = @hasDecl(AudioEncoderImpl, "call_encode"),
-        .call_flush = @hasDecl(AudioEncoderImpl, "call_flush"),
-        .call_close = @hasDecl(AudioEncoderImpl, "call_close"),
-        .call_static_isConfigSupported = @hasDecl(AudioEncoderImpl, "call_static_isConfigSupported"),
+        .call_reset = false, // AudioEncoderImpl.call_reset is a NotImplemented stub
+        .call_configure = false, // AudioEncoderImpl.call_configure is a NotImplemented stub
+        .call_encode = false, // AudioEncoderImpl.call_encode is a NotImplemented stub
+        .call_flush = false, // AudioEncoderImpl.call_flush is a NotImplemented stub
+        .call_close = false, // AudioEncoderImpl.call_close is a NotImplemented stub
+        .call_static_isConfigSupported = false, // AudioEncoderImpl.call_static_isConfigSupported is a NotImplemented stub
         .call_constructor = @hasDecl(AudioEncoderImpl, "call_constructor"),
     };
 };

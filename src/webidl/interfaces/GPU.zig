@@ -213,8 +213,8 @@ pub const GPU = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_wgslLanguageFeatures = @hasDecl(GPUImpl, "get_wgslLanguageFeatures"),
-        .call_requestAdapter = @hasDecl(GPUImpl, "call_requestAdapter"),
-        .call_getPreferredCanvasFormat = @hasDecl(GPUImpl, "call_getPreferredCanvasFormat"),
+        .get_wgslLanguageFeatures = false, // GPUImpl.get_wgslLanguageFeatures is a NotImplemented stub
+        .call_requestAdapter = false, // GPUImpl.call_requestAdapter is a NotImplemented stub
+        .call_getPreferredCanvasFormat = false, // GPUImpl.call_getPreferredCanvasFormat is a NotImplemented stub
     };
 };

@@ -327,19 +327,19 @@ pub const AnalyserNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_fftSize = @hasDecl(AnalyserNodeImpl, "get_fftSize"),
-        .set_fftSize = @hasDecl(AnalyserNodeImpl, "set_fftSize"),
-        .get_frequencyBinCount = @hasDecl(AnalyserNodeImpl, "get_frequencyBinCount"),
-        .get_minDecibels = @hasDecl(AnalyserNodeImpl, "get_minDecibels"),
-        .set_minDecibels = @hasDecl(AnalyserNodeImpl, "set_minDecibels"),
-        .get_maxDecibels = @hasDecl(AnalyserNodeImpl, "get_maxDecibels"),
-        .set_maxDecibels = @hasDecl(AnalyserNodeImpl, "set_maxDecibels"),
-        .get_smoothingTimeConstant = @hasDecl(AnalyserNodeImpl, "get_smoothingTimeConstant"),
-        .set_smoothingTimeConstant = @hasDecl(AnalyserNodeImpl, "set_smoothingTimeConstant"),
-        .call_getByteFrequencyData = @hasDecl(AnalyserNodeImpl, "call_getByteFrequencyData"),
-        .call_getFloatFrequencyData = @hasDecl(AnalyserNodeImpl, "call_getFloatFrequencyData"),
-        .call_getFloatTimeDomainData = @hasDecl(AnalyserNodeImpl, "call_getFloatTimeDomainData"),
-        .call_getByteTimeDomainData = @hasDecl(AnalyserNodeImpl, "call_getByteTimeDomainData"),
+        .get_fftSize = false, // AnalyserNodeImpl.get_fftSize is a NotImplemented stub
+        .set_fftSize = false, // AnalyserNodeImpl.set_fftSize is a NotImplemented stub
+        .get_frequencyBinCount = false, // AnalyserNodeImpl.get_frequencyBinCount is a NotImplemented stub
+        .get_minDecibels = false, // AnalyserNodeImpl.get_minDecibels is a NotImplemented stub
+        .set_minDecibels = false, // AnalyserNodeImpl.set_minDecibels is a NotImplemented stub
+        .get_maxDecibels = false, // AnalyserNodeImpl.get_maxDecibels is a NotImplemented stub
+        .set_maxDecibels = false, // AnalyserNodeImpl.set_maxDecibels is a NotImplemented stub
+        .get_smoothingTimeConstant = false, // AnalyserNodeImpl.get_smoothingTimeConstant is a NotImplemented stub
+        .set_smoothingTimeConstant = false, // AnalyserNodeImpl.set_smoothingTimeConstant is a NotImplemented stub
+        .call_getByteFrequencyData = false, // AnalyserNodeImpl.call_getByteFrequencyData is a NotImplemented stub
+        .call_getFloatFrequencyData = false, // AnalyserNodeImpl.call_getFloatFrequencyData is a NotImplemented stub
+        .call_getFloatTimeDomainData = false, // AnalyserNodeImpl.call_getFloatTimeDomainData is a NotImplemented stub
+        .call_getByteTimeDomainData = false, // AnalyserNodeImpl.call_getByteTimeDomainData is a NotImplemented stub
         .call_constructor = @hasDecl(AnalyserNodeImpl, "call_constructor"),
     };
 };

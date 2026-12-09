@@ -189,8 +189,8 @@ pub const IdentityProvider = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_getUserInfo = @hasDecl(IdentityProviderImpl, "call_static_getUserInfo"),
-        .call_static_resolve = @hasDecl(IdentityProviderImpl, "call_static_resolve"),
-        .call_static_close = @hasDecl(IdentityProviderImpl, "call_static_close"),
+        .call_static_getUserInfo = false, // IdentityProviderImpl.call_static_getUserInfo is a NotImplemented stub
+        .call_static_resolve = false, // IdentityProviderImpl.call_static_resolve is a NotImplemented stub
+        .call_static_close = false, // IdentityProviderImpl.call_static_close is a NotImplemented stub
     };
 };

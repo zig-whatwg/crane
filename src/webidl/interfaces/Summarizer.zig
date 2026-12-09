@@ -311,20 +311,20 @@ pub const Summarizer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sharedContext = @hasDecl(SummarizerImpl, "get_sharedContext"),
-        .get_type = @hasDecl(SummarizerImpl, "get_type"),
-        .get_format = @hasDecl(SummarizerImpl, "get_format"),
-        .get_length = @hasDecl(SummarizerImpl, "get_length"),
-        .get_preference = @hasDecl(SummarizerImpl, "get_preference"),
+        .get_sharedContext = false, // SummarizerImpl.get_sharedContext is a NotImplemented stub
+        .get_type = false, // SummarizerImpl.get_type is a NotImplemented stub
+        .get_format = false, // SummarizerImpl.get_format is a NotImplemented stub
+        .get_length = false, // SummarizerImpl.get_length is a NotImplemented stub
+        .get_preference = false, // SummarizerImpl.get_preference is a NotImplemented stub
         .get_expectedInputLanguages = @hasDecl(SummarizerImpl, "get_expectedInputLanguages"),
         .get_expectedContextLanguages = @hasDecl(SummarizerImpl, "get_expectedContextLanguages"),
         .get_outputLanguage = @hasDecl(SummarizerImpl, "get_outputLanguage"),
-        .get_inputQuota = @hasDecl(SummarizerImpl, "get_inputQuota"),
-        .call_measureInputUsage = @hasDecl(SummarizerImpl, "call_measureInputUsage"),
+        .get_inputQuota = false, // SummarizerImpl.get_inputQuota is a NotImplemented stub
+        .call_measureInputUsage = false, // SummarizerImpl.call_measureInputUsage is a NotImplemented stub
         .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
-        .call_summarizeStreaming = @hasDecl(SummarizerImpl, "call_summarizeStreaming"),
-        .call_static_create = @hasDecl(SummarizerImpl, "call_static_create"),
-        .call_static_availability = @hasDecl(SummarizerImpl, "call_static_availability"),
-        .call_summarize = @hasDecl(SummarizerImpl, "call_summarize"),
+        .call_summarizeStreaming = false, // SummarizerImpl.call_summarizeStreaming is a NotImplemented stub
+        .call_static_create = false, // SummarizerImpl.call_static_create is a NotImplemented stub
+        .call_static_availability = false, // SummarizerImpl.call_static_availability is a NotImplemented stub
+        .call_summarize = false, // SummarizerImpl.call_summarize is a NotImplemented stub
     };
 };

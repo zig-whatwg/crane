@@ -257,14 +257,14 @@ pub const CSSRGB = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_r = @hasDecl(CSSRGBImpl, "get_r"),
-        .set_r = @hasDecl(CSSRGBImpl, "set_r"),
-        .get_g = @hasDecl(CSSRGBImpl, "get_g"),
-        .set_g = @hasDecl(CSSRGBImpl, "set_g"),
-        .get_b = @hasDecl(CSSRGBImpl, "get_b"),
-        .set_b = @hasDecl(CSSRGBImpl, "set_b"),
-        .get_alpha = @hasDecl(CSSRGBImpl, "get_alpha"),
-        .set_alpha = @hasDecl(CSSRGBImpl, "set_alpha"),
+        .get_r = false, // CSSRGBImpl.get_r is a NotImplemented stub
+        .set_r = false, // CSSRGBImpl.set_r is a NotImplemented stub
+        .get_g = false, // CSSRGBImpl.get_g is a NotImplemented stub
+        .set_g = false, // CSSRGBImpl.set_g is a NotImplemented stub
+        .get_b = false, // CSSRGBImpl.get_b is a NotImplemented stub
+        .set_b = false, // CSSRGBImpl.set_b is a NotImplemented stub
+        .get_alpha = false, // CSSRGBImpl.get_alpha is a NotImplemented stub
+        .set_alpha = false, // CSSRGBImpl.set_alpha is a NotImplemented stub
         .call_constructor = @hasDecl(CSSRGBImpl, "call_constructor"),
     };
 };

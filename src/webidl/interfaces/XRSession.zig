@@ -428,102 +428,102 @@ pub const XRSession = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onend")) return try XRSessionImpl.get_onend(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onend")) @compileError("XRSessionImpl.get_onend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onend");
     }
 
     pub fn set_onend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onend")) return try XRSessionImpl.set_onend(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onend")) @compileError("XRSessionImpl.set_onend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onend", value);
     }
 
     pub fn get_oninputsourceschange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_oninputsourceschange")) return try XRSessionImpl.get_oninputsourceschange(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_oninputsourceschange")) @compileError("XRSessionImpl.get_oninputsourceschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oninputsourceschange");
     }
 
     pub fn set_oninputsourceschange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_oninputsourceschange")) return try XRSessionImpl.set_oninputsourceschange(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_oninputsourceschange")) @compileError("XRSessionImpl.set_oninputsourceschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oninputsourceschange", value);
     }
 
     pub fn get_onselect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onselect")) return try XRSessionImpl.get_onselect(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onselect")) @compileError("XRSessionImpl.get_onselect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onselect");
     }
 
     pub fn set_onselect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onselect")) return try XRSessionImpl.set_onselect(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onselect")) @compileError("XRSessionImpl.set_onselect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onselect", value);
     }
 
     pub fn get_onselectstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onselectstart")) return try XRSessionImpl.get_onselectstart(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onselectstart")) @compileError("XRSessionImpl.get_onselectstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onselectstart");
     }
 
     pub fn set_onselectstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onselectstart")) return try XRSessionImpl.set_onselectstart(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onselectstart")) @compileError("XRSessionImpl.set_onselectstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onselectstart", value);
     }
 
     pub fn get_onselectend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onselectend")) return try XRSessionImpl.get_onselectend(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onselectend")) @compileError("XRSessionImpl.get_onselectend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onselectend");
     }
 
     pub fn set_onselectend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onselectend")) return try XRSessionImpl.set_onselectend(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onselectend")) @compileError("XRSessionImpl.set_onselectend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onselectend", value);
     }
 
     pub fn get_onsqueeze(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onsqueeze")) return try XRSessionImpl.get_onsqueeze(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onsqueeze")) @compileError("XRSessionImpl.get_onsqueeze was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsqueeze");
     }
 
     pub fn set_onsqueeze(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onsqueeze")) return try XRSessionImpl.set_onsqueeze(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onsqueeze")) @compileError("XRSessionImpl.set_onsqueeze was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsqueeze", value);
     }
 
     pub fn get_onsqueezestart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onsqueezestart")) return try XRSessionImpl.get_onsqueezestart(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onsqueezestart")) @compileError("XRSessionImpl.get_onsqueezestart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsqueezestart");
     }
 
     pub fn set_onsqueezestart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onsqueezestart")) return try XRSessionImpl.set_onsqueezestart(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onsqueezestart")) @compileError("XRSessionImpl.set_onsqueezestart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsqueezestart", value);
     }
 
     pub fn get_onsqueezeend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onsqueezeend")) return try XRSessionImpl.get_onsqueezeend(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onsqueezeend")) @compileError("XRSessionImpl.get_onsqueezeend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsqueezeend");
     }
 
     pub fn set_onsqueezeend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onsqueezeend")) return try XRSessionImpl.set_onsqueezeend(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onsqueezeend")) @compileError("XRSessionImpl.set_onsqueezeend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsqueezeend", value);
     }
 
     pub fn get_onvisibilitychange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onvisibilitychange")) return try XRSessionImpl.get_onvisibilitychange(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onvisibilitychange")) @compileError("XRSessionImpl.get_onvisibilitychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onvisibilitychange");
     }
 
     pub fn set_onvisibilitychange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onvisibilitychange")) return try XRSessionImpl.set_onvisibilitychange(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onvisibilitychange")) @compileError("XRSessionImpl.set_onvisibilitychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onvisibilitychange", value);
     }
 
     pub fn get_onframeratechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSessionImpl, "get_onframeratechange")) return try XRSessionImpl.get_onframeratechange(instance);
+        if (comptime !@hasDecl(XRSessionImpl, "get_onframeratechange")) @compileError("XRSessionImpl.get_onframeratechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onframeratechange");
     }
 
     pub fn set_onframeratechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSessionImpl, "set_onframeratechange")) return try XRSessionImpl.set_onframeratechange(instance, value);
+        if (comptime !@hasDecl(XRSessionImpl, "set_onframeratechange")) @compileError("XRSessionImpl.set_onframeratechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onframeratechange", value);
     }
 
@@ -689,14 +689,14 @@ pub const XRSession = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_visibilityState = @hasDecl(XRSessionImpl, "get_visibilityState"),
+        .get_visibilityState = false, // XRSessionImpl.get_visibilityState is a NotImplemented stub
         .get_frameRate = @hasDecl(XRSessionImpl, "get_frameRate"),
         .get_supportedFrameRates = @hasDecl(XRSessionImpl, "get_supportedFrameRates"),
-        .get_renderState = @hasDecl(XRSessionImpl, "get_renderState"),
-        .get_inputSources = @hasDecl(XRSessionImpl, "get_inputSources"),
-        .get_trackedSources = @hasDecl(XRSessionImpl, "get_trackedSources"),
-        .get_enabledFeatures = @hasDecl(XRSessionImpl, "get_enabledFeatures"),
-        .get_isSystemKeyboardSupported = @hasDecl(XRSessionImpl, "get_isSystemKeyboardSupported"),
+        .get_renderState = false, // XRSessionImpl.get_renderState is a NotImplemented stub
+        .get_inputSources = false, // XRSessionImpl.get_inputSources is a NotImplemented stub
+        .get_trackedSources = false, // XRSessionImpl.get_trackedSources is a NotImplemented stub
+        .get_enabledFeatures = false, // XRSessionImpl.get_enabledFeatures is a NotImplemented stub
+        .get_isSystemKeyboardSupported = false, // XRSessionImpl.get_isSystemKeyboardSupported is a NotImplemented stub
         .get_onend = true,
         .set_onend = true,
         .get_oninputsourceschange = true,
@@ -717,29 +717,29 @@ pub const XRSession = struct {
         .set_onvisibilitychange = true,
         .get_onframeratechange = true,
         .set_onframeratechange = true,
-        .get_persistentAnchors = @hasDecl(XRSessionImpl, "get_persistentAnchors"),
-        .get_environmentBlendMode = @hasDecl(XRSessionImpl, "get_environmentBlendMode"),
-        .get_interactionMode = @hasDecl(XRSessionImpl, "get_interactionMode"),
-        .get_depthUsage = @hasDecl(XRSessionImpl, "get_depthUsage"),
-        .get_depthDataFormat = @hasDecl(XRSessionImpl, "get_depthDataFormat"),
+        .get_persistentAnchors = false, // XRSessionImpl.get_persistentAnchors is a NotImplemented stub
+        .get_environmentBlendMode = false, // XRSessionImpl.get_environmentBlendMode is a NotImplemented stub
+        .get_interactionMode = false, // XRSessionImpl.get_interactionMode is a NotImplemented stub
+        .get_depthUsage = false, // XRSessionImpl.get_depthUsage is a NotImplemented stub
+        .get_depthDataFormat = false, // XRSessionImpl.get_depthDataFormat is a NotImplemented stub
         .get_depthType = @hasDecl(XRSessionImpl, "get_depthType"),
         .get_depthActive = @hasDecl(XRSessionImpl, "get_depthActive"),
         .get_domOverlayState = @hasDecl(XRSessionImpl, "get_domOverlayState"),
-        .get_preferredReflectionFormat = @hasDecl(XRSessionImpl, "get_preferredReflectionFormat"),
-        .get_maxRenderLayers = @hasDecl(XRSessionImpl, "get_maxRenderLayers"),
-        .call_updateTargetFrameRate = @hasDecl(XRSessionImpl, "call_updateTargetFrameRate"),
-        .call_updateRenderState = @hasDecl(XRSessionImpl, "call_updateRenderState"),
-        .call_resumeDepthSensing = @hasDecl(XRSessionImpl, "call_resumeDepthSensing"),
-        .call_requestAnimationFrame = @hasDecl(XRSessionImpl, "call_requestAnimationFrame"),
-        .call_restorePersistentAnchor = @hasDecl(XRSessionImpl, "call_restorePersistentAnchor"),
-        .call_deletePersistentAnchor = @hasDecl(XRSessionImpl, "call_deletePersistentAnchor"),
-        .call_initiateRoomCapture = @hasDecl(XRSessionImpl, "call_initiateRoomCapture"),
-        .call_pauseDepthSensing = @hasDecl(XRSessionImpl, "call_pauseDepthSensing"),
-        .call_requestHitTestSourceForTransientInput = @hasDecl(XRSessionImpl, "call_requestHitTestSourceForTransientInput"),
-        .call_requestLightProbe = @hasDecl(XRSessionImpl, "call_requestLightProbe"),
-        .call_cancelAnimationFrame = @hasDecl(XRSessionImpl, "call_cancelAnimationFrame"),
-        .call_requestReferenceSpace = @hasDecl(XRSessionImpl, "call_requestReferenceSpace"),
-        .call_requestHitTestSource = @hasDecl(XRSessionImpl, "call_requestHitTestSource"),
-        .call_end = @hasDecl(XRSessionImpl, "call_end"),
+        .get_preferredReflectionFormat = false, // XRSessionImpl.get_preferredReflectionFormat is a NotImplemented stub
+        .get_maxRenderLayers = false, // XRSessionImpl.get_maxRenderLayers is a NotImplemented stub
+        .call_updateTargetFrameRate = false, // XRSessionImpl.call_updateTargetFrameRate is a NotImplemented stub
+        .call_updateRenderState = false, // XRSessionImpl.call_updateRenderState is a NotImplemented stub
+        .call_resumeDepthSensing = false, // XRSessionImpl.call_resumeDepthSensing is a NotImplemented stub
+        .call_requestAnimationFrame = false, // XRSessionImpl.call_requestAnimationFrame is a NotImplemented stub
+        .call_restorePersistentAnchor = false, // XRSessionImpl.call_restorePersistentAnchor is a NotImplemented stub
+        .call_deletePersistentAnchor = false, // XRSessionImpl.call_deletePersistentAnchor is a NotImplemented stub
+        .call_initiateRoomCapture = false, // XRSessionImpl.call_initiateRoomCapture is a NotImplemented stub
+        .call_pauseDepthSensing = false, // XRSessionImpl.call_pauseDepthSensing is a NotImplemented stub
+        .call_requestHitTestSourceForTransientInput = false, // XRSessionImpl.call_requestHitTestSourceForTransientInput is a NotImplemented stub
+        .call_requestLightProbe = false, // XRSessionImpl.call_requestLightProbe is a NotImplemented stub
+        .call_cancelAnimationFrame = false, // XRSessionImpl.call_cancelAnimationFrame is a NotImplemented stub
+        .call_requestReferenceSpace = false, // XRSessionImpl.call_requestReferenceSpace is a NotImplemented stub
+        .call_requestHitTestSource = false, // XRSessionImpl.call_requestHitTestSource is a NotImplemented stub
+        .call_end = false, // XRSessionImpl.call_end is a NotImplemented stub
     };
 };

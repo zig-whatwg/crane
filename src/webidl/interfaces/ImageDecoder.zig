@@ -267,14 +267,14 @@ pub const ImageDecoder = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(ImageDecoderImpl, "get_type"),
-        .get_complete = @hasDecl(ImageDecoderImpl, "get_complete"),
-        .get_completed = @hasDecl(ImageDecoderImpl, "get_completed"),
-        .get_tracks = @hasDecl(ImageDecoderImpl, "get_tracks"),
-        .call_reset = @hasDecl(ImageDecoderImpl, "call_reset"),
-        .call_decode = @hasDecl(ImageDecoderImpl, "call_decode"),
-        .call_static_isTypeSupported = @hasDecl(ImageDecoderImpl, "call_static_isTypeSupported"),
-        .call_close = @hasDecl(ImageDecoderImpl, "call_close"),
+        .get_type = false, // ImageDecoderImpl.get_type is a NotImplemented stub
+        .get_complete = false, // ImageDecoderImpl.get_complete is a NotImplemented stub
+        .get_completed = false, // ImageDecoderImpl.get_completed is a NotImplemented stub
+        .get_tracks = false, // ImageDecoderImpl.get_tracks is a NotImplemented stub
+        .call_reset = false, // ImageDecoderImpl.call_reset is a NotImplemented stub
+        .call_decode = false, // ImageDecoderImpl.call_decode is a NotImplemented stub
+        .call_static_isTypeSupported = false, // ImageDecoderImpl.call_static_isTypeSupported is a NotImplemented stub
+        .call_close = false, // ImageDecoderImpl.call_close is a NotImplemented stub
         .call_constructor = @hasDecl(ImageDecoderImpl, "call_constructor"),
     };
 };

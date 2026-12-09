@@ -32,5 +32,5 @@ pub fn get_globalPrivacyControl(instance: *runtime.Instance) anyerror!bool {
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .get_globalPrivacyControl = @hasDecl(GlobalPrivacyControlImpl, "get_globalPrivacyControl"),
+    .get_globalPrivacyControl = false, // GlobalPrivacyControlImpl.get_globalPrivacyControl is a NotImplemented stub
 };

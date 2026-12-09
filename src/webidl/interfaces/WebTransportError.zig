@@ -242,7 +242,7 @@ pub const WebTransportError = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_source = @hasDecl(WebTransportErrorImpl, "get_source"),
+        .get_source = false, // WebTransportErrorImpl.get_source is a NotImplemented stub
         .get_streamErrorCode = @hasDecl(WebTransportErrorImpl, "get_streamErrorCode"),
         .call_constructor = @hasDecl(WebTransportErrorImpl, "call_constructor"),
     };

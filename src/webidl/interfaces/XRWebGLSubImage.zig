@@ -263,12 +263,12 @@ pub const XRWebGLSubImage = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_colorTexture = @hasDecl(XRWebGLSubImageImpl, "get_colorTexture"),
+        .get_colorTexture = false, // XRWebGLSubImageImpl.get_colorTexture is a NotImplemented stub
         .get_depthStencilTexture = @hasDecl(XRWebGLSubImageImpl, "get_depthStencilTexture"),
         .get_motionVectorTexture = @hasDecl(XRWebGLSubImageImpl, "get_motionVectorTexture"),
         .get_imageIndex = @hasDecl(XRWebGLSubImageImpl, "get_imageIndex"),
-        .get_colorTextureWidth = @hasDecl(XRWebGLSubImageImpl, "get_colorTextureWidth"),
-        .get_colorTextureHeight = @hasDecl(XRWebGLSubImageImpl, "get_colorTextureHeight"),
+        .get_colorTextureWidth = false, // XRWebGLSubImageImpl.get_colorTextureWidth is a NotImplemented stub
+        .get_colorTextureHeight = false, // XRWebGLSubImageImpl.get_colorTextureHeight is a NotImplemented stub
         .get_depthStencilTextureWidth = @hasDecl(XRWebGLSubImageImpl, "get_depthStencilTextureWidth"),
         .get_depthStencilTextureHeight = @hasDecl(XRWebGLSubImageImpl, "get_depthStencilTextureHeight"),
     };

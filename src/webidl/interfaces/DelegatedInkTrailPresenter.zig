@@ -186,6 +186,6 @@ pub const DelegatedInkTrailPresenter = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_presentationArea = @hasDecl(DelegatedInkTrailPresenterImpl, "get_presentationArea"),
-        .call_updateInkTrailStartPoint = @hasDecl(DelegatedInkTrailPresenterImpl, "call_updateInkTrailStartPoint"),
+        .call_updateInkTrailStartPoint = false, // DelegatedInkTrailPresenterImpl.call_updateInkTrailStartPoint is a NotImplemented stub
     };
 };

@@ -458,7 +458,7 @@ pub const HTMLCameraElement = struct {
         .set_onerror = true,
         .get_oncancel = true,
         .set_oncancel = true,
-        .call_setConstraints = @hasDecl(HTMLCameraElementImpl, "call_setConstraints"),
+        .call_setConstraints = false, // HTMLCameraElementImpl.call_setConstraints is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLCameraElementImpl, "call_constructor"),
     };
 };

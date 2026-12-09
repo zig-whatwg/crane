@@ -207,12 +207,12 @@ pub const VirtualKeyboard = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ongeometrychange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(VirtualKeyboardImpl, "get_ongeometrychange")) return try VirtualKeyboardImpl.get_ongeometrychange(instance);
+        if (comptime !@hasDecl(VirtualKeyboardImpl, "get_ongeometrychange")) @compileError("VirtualKeyboardImpl.get_ongeometrychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ongeometrychange");
     }
 
     pub fn set_ongeometrychange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(VirtualKeyboardImpl, "set_ongeometrychange")) return try VirtualKeyboardImpl.set_ongeometrychange(instance, value);
+        if (comptime !@hasDecl(VirtualKeyboardImpl, "set_ongeometrychange")) @compileError("VirtualKeyboardImpl.set_ongeometrychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ongeometrychange", value);
     }
 
@@ -234,12 +234,12 @@ pub const VirtualKeyboard = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_boundingRect = @hasDecl(VirtualKeyboardImpl, "get_boundingRect"),
-        .get_overlaysContent = @hasDecl(VirtualKeyboardImpl, "get_overlaysContent"),
-        .set_overlaysContent = @hasDecl(VirtualKeyboardImpl, "set_overlaysContent"),
+        .get_boundingRect = false, // VirtualKeyboardImpl.get_boundingRect is a NotImplemented stub
+        .get_overlaysContent = false, // VirtualKeyboardImpl.get_overlaysContent is a NotImplemented stub
+        .set_overlaysContent = false, // VirtualKeyboardImpl.set_overlaysContent is a NotImplemented stub
         .get_ongeometrychange = true,
         .set_ongeometrychange = true,
-        .call_show = @hasDecl(VirtualKeyboardImpl, "call_show"),
-        .call_hide = @hasDecl(VirtualKeyboardImpl, "call_hide"),
+        .call_show = false, // VirtualKeyboardImpl.call_show is a NotImplemented stub
+        .call_hide = false, // VirtualKeyboardImpl.call_hide is a NotImplemented stub
     };
 };

@@ -195,8 +195,8 @@ pub const StorageBucketManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_delete = @hasDecl(StorageBucketManagerImpl, "call_delete"),
-        .call_keys = @hasDecl(StorageBucketManagerImpl, "call_keys"),
-        .call_open = @hasDecl(StorageBucketManagerImpl, "call_open"),
+        .call_delete = false, // StorageBucketManagerImpl.call_delete is a NotImplemented stub
+        .call_keys = false, // StorageBucketManagerImpl.call_keys is a NotImplemented stub
+        .call_open = false, // StorageBucketManagerImpl.call_open is a NotImplemented stub
     };
 };

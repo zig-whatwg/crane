@@ -213,8 +213,8 @@ pub const RdfDataset = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_defaultGraph = @hasDecl(RdfDatasetImpl, "get_defaultGraph"),
-        .call_add = @hasDecl(RdfDatasetImpl, "call_add"),
+        .get_defaultGraph = false, // RdfDatasetImpl.get_defaultGraph is a NotImplemented stub
+        .call_add = false, // RdfDatasetImpl.call_add is a NotImplemented stub
         .call_constructor = @hasDecl(RdfDatasetImpl, "call_constructor"),
     };
 

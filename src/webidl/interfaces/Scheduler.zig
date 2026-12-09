@@ -183,7 +183,7 @@ pub const Scheduler = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_yield = @hasDecl(SchedulerImpl, "call_yield"),
-        .call_postTask = @hasDecl(SchedulerImpl, "call_postTask"),
+        .call_yield = false, // SchedulerImpl.call_yield is a NotImplemented stub
+        .call_postTask = false, // SchedulerImpl.call_postTask is a NotImplemented stub
     };
 };

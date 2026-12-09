@@ -226,8 +226,8 @@ pub const BlobEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_data = @hasDecl(BlobEventImpl, "get_data"),
-        .get_timecode = @hasDecl(BlobEventImpl, "get_timecode"),
+        .get_data = false, // BlobEventImpl.get_data is a NotImplemented stub
+        .get_timecode = false, // BlobEventImpl.get_timecode is a NotImplemented stub
         .call_constructor = @hasDecl(BlobEventImpl, "call_constructor"),
     };
 };

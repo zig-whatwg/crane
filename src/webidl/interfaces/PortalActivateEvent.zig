@@ -216,8 +216,8 @@ pub const PortalActivateEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_data = @hasDecl(PortalActivateEventImpl, "get_data"),
-        .call_adoptPredecessor = @hasDecl(PortalActivateEventImpl, "call_adoptPredecessor"),
+        .get_data = false, // PortalActivateEventImpl.get_data is a NotImplemented stub
+        .call_adoptPredecessor = false, // PortalActivateEventImpl.call_adoptPredecessor is a NotImplemented stub
         .call_constructor = @hasDecl(PortalActivateEventImpl, "call_constructor"),
     };
 };

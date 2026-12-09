@@ -165,6 +165,6 @@ pub const FileSystemDirectoryReader = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_readEntries = @hasDecl(FileSystemDirectoryReaderImpl, "call_readEntries"),
+        .call_readEntries = false, // FileSystemDirectoryReaderImpl.call_readEntries is a NotImplemented stub
     };
 };

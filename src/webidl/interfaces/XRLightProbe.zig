@@ -184,12 +184,12 @@ pub const XRLightProbe = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onreflectionchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRLightProbeImpl, "get_onreflectionchange")) return try XRLightProbeImpl.get_onreflectionchange(instance);
+        if (comptime !@hasDecl(XRLightProbeImpl, "get_onreflectionchange")) @compileError("XRLightProbeImpl.get_onreflectionchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onreflectionchange");
     }
 
     pub fn set_onreflectionchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRLightProbeImpl, "set_onreflectionchange")) return try XRLightProbeImpl.set_onreflectionchange(instance, value);
+        if (comptime !@hasDecl(XRLightProbeImpl, "set_onreflectionchange")) @compileError("XRLightProbeImpl.set_onreflectionchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onreflectionchange", value);
     }
 
@@ -201,7 +201,7 @@ pub const XRLightProbe = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_probeSpace = @hasDecl(XRLightProbeImpl, "get_probeSpace"),
+        .get_probeSpace = false, // XRLightProbeImpl.get_probeSpace is a NotImplemented stub
         .get_onreflectionchange = true,
         .set_onreflectionchange = true,
     };

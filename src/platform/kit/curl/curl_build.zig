@@ -147,6 +147,30 @@ pub fn buildStaticLibcurl(
     // own copy (copyCLibrary), so the recipe's stays as curl's build wrote it.
     undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "CURL_CA_BUNDLE");
     undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "CURL_CA_PATH");
+    // libcurl never changes SIGPIPE's disposition (GH #228). With sigaction()
+    // and a TLS library, curl's lib/sigpipe.h wrote SIG_IGN and then the old
+    // action back around every perform, cleanup and send of a handle that
+    // allows signals - which curl's own admin handles always do: a multi's
+    // until the first handle is added (curl_multi_perform runs it every
+    // call), a share's for good (its connection pool's teardown). On macOS a
+    // disposition is written before its pending signals are cleared and
+    // without the lock delivery holds (xnu kern_sig.c setsigvec), so a
+    // SIGPIPE being delivered to another thread at that moment went to the
+    // catcher SIG_IGN, address 1: SIGBUS at pc 0x1. Chrome sets SIGPIPE once
+    // at start and nothing changes it after (content/app/content_main.cc
+    // SetupSignalHandlers); Crane's process sets it once through std's
+    // Io.Threaded. Upstream curl made the same choice after 8.18.0: since
+    // 3dd7f5890f ("socket: check result of SO_NOSIGPIPE") sigpipe.h is built
+    // only where the system has no SO_NOSIGPIPE, so a curl on macOS switches
+    // nothing; this does the same here, and on Linux, where curl sends with
+    // MSG_NOSIGNAL. Undefined, sigpipe.h's calls are curl's own no-ops. Its
+    // only other reader, lib/hostip.c Curl_resolv_timeout's alarm timeout,
+    // is reached only by a handle that allows signals, and every handle
+    // Crane makes sets CURLOPT_NOSIGNAL (kit/curl options.zig `apply`).
+    // tests/fetch/sig1_curl_signals_test.zig pins both. When Crane's curl
+    // fork moves past 8.18.0 (to a curl with 3dd7f5890f), this undefine can
+    // go; CURLOPT_NOSIGNAL in options.zig `apply` stays.
+    undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "HAVE_SIGACTION");
 
     // The TLS library and zlib: the versions build.zig.zon pins, not the curl
     // package's.

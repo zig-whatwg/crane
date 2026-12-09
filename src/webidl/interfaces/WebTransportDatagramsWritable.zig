@@ -207,9 +207,9 @@ pub const WebTransportDatagramsWritable = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sendGroup = @hasDecl(WebTransportDatagramsWritableImpl, "get_sendGroup"),
-        .set_sendGroup = @hasDecl(WebTransportDatagramsWritableImpl, "set_sendGroup"),
-        .get_sendOrder = @hasDecl(WebTransportDatagramsWritableImpl, "get_sendOrder"),
-        .set_sendOrder = @hasDecl(WebTransportDatagramsWritableImpl, "set_sendOrder"),
+        .get_sendGroup = false, // hidden: WebTransportDatagramsWritableImpl.set_sendGroup is a NotImplemented stub
+        .set_sendGroup = false, // WebTransportDatagramsWritableImpl.set_sendGroup is a NotImplemented stub
+        .get_sendOrder = false, // WebTransportDatagramsWritableImpl.get_sendOrder is a NotImplemented stub
+        .set_sendOrder = false, // WebTransportDatagramsWritableImpl.set_sendOrder is a NotImplemented stub
     };
 };

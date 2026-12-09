@@ -191,9 +191,9 @@ pub const LanguageModelParams = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_defaultTopK = @hasDecl(LanguageModelParamsImpl, "get_defaultTopK"),
-        .get_maxTopK = @hasDecl(LanguageModelParamsImpl, "get_maxTopK"),
-        .get_defaultTemperature = @hasDecl(LanguageModelParamsImpl, "get_defaultTemperature"),
-        .get_maxTemperature = @hasDecl(LanguageModelParamsImpl, "get_maxTemperature"),
+        .get_defaultTopK = false, // LanguageModelParamsImpl.get_defaultTopK is a NotImplemented stub
+        .get_maxTopK = false, // LanguageModelParamsImpl.get_maxTopK is a NotImplemented stub
+        .get_defaultTemperature = false, // LanguageModelParamsImpl.get_defaultTemperature is a NotImplemented stub
+        .get_maxTemperature = false, // LanguageModelParamsImpl.get_maxTemperature is a NotImplemented stub
     };
 };

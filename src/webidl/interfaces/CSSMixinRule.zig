@@ -197,8 +197,8 @@ pub const CSSMixinRule = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CSSMixinRuleImpl, "get_name"),
-        .get_contents = @hasDecl(CSSMixinRuleImpl, "get_contents"),
-        .call_getParameters = @hasDecl(CSSMixinRuleImpl, "call_getParameters"),
+        .get_name = false, // CSSMixinRuleImpl.get_name is a NotImplemented stub
+        .get_contents = false, // CSSMixinRuleImpl.get_contents is a NotImplemented stub
+        .call_getParameters = false, // CSSMixinRuleImpl.call_getParameters is a NotImplemented stub
     };
 };

@@ -302,13 +302,13 @@ pub const EXT_disjoint_timer_query = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getQueryObjectEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_getQueryObjectEXT"),
-        .call_queryCounterEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_queryCounterEXT"),
-        .call_beginQueryEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_beginQueryEXT"),
-        .call_createQueryEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_createQueryEXT"),
-        .call_endQueryEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_endQueryEXT"),
-        .call_getQueryEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_getQueryEXT"),
-        .call_isQueryEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_isQueryEXT"),
-        .call_deleteQueryEXT = @hasDecl(EXT_disjoint_timer_queryImpl, "call_deleteQueryEXT"),
+        .call_getQueryObjectEXT = false, // EXT_disjoint_timer_queryImpl.call_getQueryObjectEXT is a NotImplemented stub
+        .call_queryCounterEXT = false, // EXT_disjoint_timer_queryImpl.call_queryCounterEXT is a NotImplemented stub
+        .call_beginQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_beginQueryEXT is a NotImplemented stub
+        .call_createQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_createQueryEXT is a NotImplemented stub
+        .call_endQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_endQueryEXT is a NotImplemented stub
+        .call_getQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_getQueryEXT is a NotImplemented stub
+        .call_isQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_isQueryEXT is a NotImplemented stub
+        .call_deleteQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_deleteQueryEXT is a NotImplemented stub
     };
 };

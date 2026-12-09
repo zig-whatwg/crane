@@ -210,8 +210,8 @@ pub const SyncEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_tag = @hasDecl(SyncEventImpl, "get_tag"),
-        .get_lastChance = @hasDecl(SyncEventImpl, "get_lastChance"),
+        .get_tag = false, // SyncEventImpl.get_tag is a NotImplemented stub
+        .get_lastChance = false, // SyncEventImpl.get_lastChance is a NotImplemented stub
         .call_constructor = @hasDecl(SyncEventImpl, "call_constructor"),
     };
 };

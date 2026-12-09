@@ -99,7 +99,7 @@ pub const Event = struct {
         pub const lazy_properties = webidl.exposure.attributes("Event", implemented, .{});
 
         pub const has_constructor = implemented.call_constructor;
-        pub const unforgeable_members = .{"isTrusted"};
+        pub const unforgeable_members = webidl.exposure.rows(.{.{ implemented.get_isTrusted, "isTrusted" }});
     };
 
     pub const State = runtime.FlattenedState(

@@ -252,10 +252,10 @@ pub const ConvolverNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_buffer = @hasDecl(ConvolverNodeImpl, "get_buffer"),
-        .set_buffer = @hasDecl(ConvolverNodeImpl, "set_buffer"),
-        .get_normalize = @hasDecl(ConvolverNodeImpl, "get_normalize"),
-        .set_normalize = @hasDecl(ConvolverNodeImpl, "set_normalize"),
+        .get_buffer = false, // hidden: ConvolverNodeImpl.set_buffer is a NotImplemented stub
+        .set_buffer = false, // ConvolverNodeImpl.set_buffer is a NotImplemented stub
+        .get_normalize = false, // ConvolverNodeImpl.get_normalize is a NotImplemented stub
+        .set_normalize = false, // ConvolverNodeImpl.set_normalize is a NotImplemented stub
         .call_constructor = @hasDecl(ConvolverNodeImpl, "call_constructor"),
     };
 };

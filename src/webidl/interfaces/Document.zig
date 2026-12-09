@@ -321,9 +321,9 @@ pub const Document = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "location", "href" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_location, .{ "location", "href" } },
+        });
 
         /// [LegacyLenientThis] attributes: do NOT throw TypeError on invalid this
         /// Getters return undefined, setters silently return
@@ -696,7 +696,7 @@ pub const Document = struct {
         pub const lazy_properties = webidl.exposure.attributes("Document", implemented, .{});
 
         pub const has_constructor = implemented.call_constructor;
-        pub const unforgeable_members = .{"location"};
+        pub const unforgeable_members = webidl.exposure.rows(.{.{ implemented.get_location, "location" }});
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
@@ -2799,7 +2799,7 @@ pub const Document = struct {
         .get_doctype = @hasDecl(DocumentImpl, "get_doctype"),
         .get_documentElement = @hasDecl(DocumentImpl, "get_documentElement"),
         .get_rootElement = @hasDecl(DocumentImpl, "get_rootElement"),
-        .get_namedFlows = @hasDecl(DocumentImpl, "get_namedFlows"),
+        .get_namedFlows = false, // DocumentImpl.get_namedFlows is a NotImplemented stub
         .get_activeViewTransition = @hasDecl(DocumentImpl, "get_activeViewTransition"),
         .get_scrollingElement = @hasDecl(DocumentImpl, "get_scrollingElement"),
         .get_fullscreenEnabled = @hasDecl(DocumentImpl, "get_fullscreenEnabled"),
@@ -2860,7 +2860,7 @@ pub const Document = struct {
         .get_onresume = true,
         .set_onresume = true,
         .get_wasDiscarded = @hasDecl(DocumentImpl, "get_wasDiscarded"),
-        .get_permissionsPolicy = @hasDecl(DocumentImpl, "get_permissionsPolicy"),
+        .get_permissionsPolicy = false, // DocumentImpl.get_permissionsPolicy is a NotImplemented stub
         .get_pictureInPictureEnabled = @hasDecl(DocumentImpl, "get_pictureInPictureEnabled"),
         .get_onpointerlockchange = true,
         .set_onpointerlockchange = true,
@@ -2869,9 +2869,9 @@ pub const Document = struct {
         .get_prerendering = @hasDecl(DocumentImpl, "get_prerendering"),
         .get_onprerenderingchange = true,
         .set_onprerenderingchange = true,
-        .get_fragmentDirective = @hasDecl(DocumentImpl, "get_fragmentDirective"),
+        .get_fragmentDirective = false, // DocumentImpl.get_fragmentDirective is a NotImplemented stub
         .get_timeline = @hasDecl(DocumentImpl, "get_timeline"),
-        .get_modelContext = @hasDecl(DocumentImpl, "get_modelContext"),
+        .get_modelContext = false, // DocumentImpl.get_modelContext is a NotImplemented stub
         .get_fonts = mixins.FontFaceSource.implemented.get_fonts,
         .get_customElementRegistry = mixins.DocumentOrShadowRoot.implemented.get_customElementRegistry,
         .get_styleSheets = mixins.DocumentOrShadowRoot.implemented.get_styleSheets,
@@ -3113,18 +3113,18 @@ pub const Document = struct {
         .call_static_parseHTML = @hasDecl(DocumentImpl, "call_static_parseHTML"),
         .call_createNSResolver = mixins.XPathEvaluatorBase.implemented.call_createNSResolver,
         .call_createElementNS = @hasDecl(DocumentImpl, "call_createElementNS"),
-        .call_measureElement = @hasDecl(DocumentImpl, "call_measureElement"),
+        .call_measureElement = false, // DocumentImpl.call_measureElement is a NotImplemented stub
         .call_close = @hasDecl(DocumentImpl, "call_close"),
         .call_getElementsByClassName = @hasDecl(DocumentImpl, "call_getElementsByClassName"),
         .call_convertQuadFromNode = mixins.GeometryUtils.implemented.call_convertQuadFromNode,
         .call_createEvent = @hasDecl(DocumentImpl, "call_createEvent"),
-        .call_exitPictureInPicture = @hasDecl(DocumentImpl, "call_exitPictureInPicture"),
+        .call_exitPictureInPicture = false, // DocumentImpl.call_exitPictureInPicture is a NotImplemented stub
         .call_createElement = @hasDecl(DocumentImpl, "call_createElement"),
-        .call_hasRedemptionRecord = @hasDecl(DocumentImpl, "call_hasRedemptionRecord"),
+        .call_hasRedemptionRecord = false, // DocumentImpl.call_hasRedemptionRecord is a NotImplemented stub
         .call_startViewTransition = @hasDecl(DocumentImpl, "call_startViewTransition"),
         .call_querySelector = mixins.ParentNode.implemented.call_querySelector,
         .call_getElementsByTagName = @hasDecl(DocumentImpl, "call_getElementsByTagName"),
-        .call_measureText = @hasDecl(DocumentImpl, "call_measureText"),
+        .call_measureText = false, // DocumentImpl.call_measureText is a NotImplemented stub
         .call_createAttribute = @hasDecl(DocumentImpl, "call_createAttribute"),
         .call_createComment = @hasDecl(DocumentImpl, "call_createComment"),
         .call_createTextNode = @hasDecl(DocumentImpl, "call_createTextNode"),
@@ -3136,21 +3136,21 @@ pub const Document = struct {
         .call_createAttributeNS = @hasDecl(DocumentImpl, "call_createAttributeNS"),
         .call_adoptNode = @hasDecl(DocumentImpl, "call_adoptNode"),
         .call_write = @hasDecl(DocumentImpl, "call_write"),
-        .call_hasStorageAccess = @hasDecl(DocumentImpl, "call_hasStorageAccess"),
+        .call_hasStorageAccess = false, // DocumentImpl.call_hasStorageAccess is a NotImplemented stub
         .call_caretPositionFromPoint = @hasDecl(DocumentImpl, "call_caretPositionFromPoint"),
         .call_execCommand = @hasDecl(DocumentImpl, "call_execCommand"),
         .call_createNodeIterator = @hasDecl(DocumentImpl, "call_createNodeIterator"),
-        .call_captureEvents = @hasDecl(DocumentImpl, "call_captureEvents"),
+        .call_captureEvents = false, // DocumentImpl.call_captureEvents is a NotImplemented stub
         .call_releaseEvents = @hasDecl(DocumentImpl, "call_releaseEvents"),
-        .call_requestStorageAccess = @hasDecl(DocumentImpl, "call_requestStorageAccess"),
+        .call_requestStorageAccess = false, // DocumentImpl.call_requestStorageAccess is a NotImplemented stub
         .call_exitFullscreen = @hasDecl(DocumentImpl, "call_exitFullscreen"),
         .call_getElementsByTagNameNS = @hasDecl(DocumentImpl, "call_getElementsByTagNameNS"),
         .call_getElementsByName = @hasDecl(DocumentImpl, "call_getElementsByName"),
-        .call_hasPrivateToken = @hasDecl(DocumentImpl, "call_hasPrivateToken"),
+        .call_hasPrivateToken = false, // DocumentImpl.call_hasPrivateToken is a NotImplemented stub
         .call_convertRectFromNode = mixins.GeometryUtils.implemented.call_convertRectFromNode,
         .call_queryCommandIndeterm = @hasDecl(DocumentImpl, "call_queryCommandIndeterm"),
         .call_createCDATASection = @hasDecl(DocumentImpl, "call_createCDATASection"),
-        .call_hasUnpartitionedCookieAccess = @hasDecl(DocumentImpl, "call_hasUnpartitionedCookieAccess"),
+        .call_hasUnpartitionedCookieAccess = false, // DocumentImpl.call_hasUnpartitionedCookieAccess is a NotImplemented stub
         .call_convertPointFromNode = mixins.GeometryUtils.implemented.call_convertPointFromNode,
         .call_importNode = @hasDecl(DocumentImpl, "call_importNode"),
         .call_replaceChildren = mixins.ParentNode.implemented.call_replaceChildren,

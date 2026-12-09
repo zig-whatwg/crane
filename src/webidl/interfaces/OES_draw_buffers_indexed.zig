@@ -224,12 +224,12 @@ pub const OES_draw_buffers_indexed = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_blendFunciOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_blendFunciOES"),
-        .call_enableiOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_enableiOES"),
-        .call_blendEquationSeparateiOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_blendEquationSeparateiOES"),
-        .call_blendFuncSeparateiOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_blendFuncSeparateiOES"),
-        .call_blendEquationiOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_blendEquationiOES"),
-        .call_colorMaskiOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_colorMaskiOES"),
-        .call_disableiOES = @hasDecl(OES_draw_buffers_indexedImpl, "call_disableiOES"),
+        .call_blendFunciOES = false, // OES_draw_buffers_indexedImpl.call_blendFunciOES is a NotImplemented stub
+        .call_enableiOES = false, // OES_draw_buffers_indexedImpl.call_enableiOES is a NotImplemented stub
+        .call_blendEquationSeparateiOES = false, // OES_draw_buffers_indexedImpl.call_blendEquationSeparateiOES is a NotImplemented stub
+        .call_blendFuncSeparateiOES = false, // OES_draw_buffers_indexedImpl.call_blendFuncSeparateiOES is a NotImplemented stub
+        .call_blendEquationiOES = false, // OES_draw_buffers_indexedImpl.call_blendEquationiOES is a NotImplemented stub
+        .call_colorMaskiOES = false, // OES_draw_buffers_indexedImpl.call_colorMaskiOES is a NotImplemented stub
+        .call_disableiOES = false, // OES_draw_buffers_indexedImpl.call_disableiOES is a NotImplemented stub
     };
 };

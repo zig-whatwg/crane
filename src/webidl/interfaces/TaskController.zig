@@ -198,7 +198,7 @@ pub const TaskController = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_setPriority = @hasDecl(TaskControllerImpl, "call_setPriority"),
+        .call_setPriority = false, // TaskControllerImpl.call_setPriority is a NotImplemented stub
         .call_constructor = @hasDecl(TaskControllerImpl, "call_constructor"),
     };
 };

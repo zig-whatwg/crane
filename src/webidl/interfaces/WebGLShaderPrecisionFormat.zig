@@ -182,8 +182,8 @@ pub const WebGLShaderPrecisionFormat = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_rangeMin = @hasDecl(WebGLShaderPrecisionFormatImpl, "get_rangeMin"),
-        .get_rangeMax = @hasDecl(WebGLShaderPrecisionFormatImpl, "get_rangeMax"),
-        .get_precision = @hasDecl(WebGLShaderPrecisionFormatImpl, "get_precision"),
+        .get_rangeMin = false, // WebGLShaderPrecisionFormatImpl.get_rangeMin is a NotImplemented stub
+        .get_rangeMax = false, // WebGLShaderPrecisionFormatImpl.get_rangeMax is a NotImplemented stub
+        .get_precision = false, // WebGLShaderPrecisionFormatImpl.get_precision is a NotImplemented stub
     };
 };

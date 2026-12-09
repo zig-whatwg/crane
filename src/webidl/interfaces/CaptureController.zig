@@ -228,12 +228,12 @@ pub const CaptureController = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_oncapturedmousechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(CaptureControllerImpl, "get_oncapturedmousechange")) return try CaptureControllerImpl.get_oncapturedmousechange(instance);
+        if (comptime !@hasDecl(CaptureControllerImpl, "get_oncapturedmousechange")) @compileError("CaptureControllerImpl.get_oncapturedmousechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncapturedmousechange");
     }
 
     pub fn set_oncapturedmousechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(CaptureControllerImpl, "set_oncapturedmousechange")) return try CaptureControllerImpl.set_oncapturedmousechange(instance, value);
+        if (comptime !@hasDecl(CaptureControllerImpl, "set_oncapturedmousechange")) @compileError("CaptureControllerImpl.set_oncapturedmousechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncapturedmousechange", value);
     }
 
@@ -243,12 +243,12 @@ pub const CaptureController = struct {
     }
 
     pub fn get_onzoomlevelchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(CaptureControllerImpl, "get_onzoomlevelchange")) return try CaptureControllerImpl.get_onzoomlevelchange(instance);
+        if (comptime !@hasDecl(CaptureControllerImpl, "get_onzoomlevelchange")) @compileError("CaptureControllerImpl.get_onzoomlevelchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onzoomlevelchange");
     }
 
     pub fn set_onzoomlevelchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(CaptureControllerImpl, "set_onzoomlevelchange")) return try CaptureControllerImpl.set_onzoomlevelchange(instance, value);
+        if (comptime !@hasDecl(CaptureControllerImpl, "set_onzoomlevelchange")) @compileError("CaptureControllerImpl.set_onzoomlevelchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onzoomlevelchange", value);
     }
 
@@ -314,12 +314,12 @@ pub const CaptureController = struct {
         .get_zoomLevel = @hasDecl(CaptureControllerImpl, "get_zoomLevel"),
         .get_onzoomlevelchange = true,
         .set_onzoomlevelchange = true,
-        .call_forwardWheel = @hasDecl(CaptureControllerImpl, "call_forwardWheel"),
-        .call_setFocusBehavior = @hasDecl(CaptureControllerImpl, "call_setFocusBehavior"),
-        .call_increaseZoomLevel = @hasDecl(CaptureControllerImpl, "call_increaseZoomLevel"),
-        .call_decreaseZoomLevel = @hasDecl(CaptureControllerImpl, "call_decreaseZoomLevel"),
-        .call_resetZoomLevel = @hasDecl(CaptureControllerImpl, "call_resetZoomLevel"),
-        .call_getSupportedZoomLevels = @hasDecl(CaptureControllerImpl, "call_getSupportedZoomLevels"),
+        .call_forwardWheel = false, // CaptureControllerImpl.call_forwardWheel is a NotImplemented stub
+        .call_setFocusBehavior = false, // CaptureControllerImpl.call_setFocusBehavior is a NotImplemented stub
+        .call_increaseZoomLevel = false, // CaptureControllerImpl.call_increaseZoomLevel is a NotImplemented stub
+        .call_decreaseZoomLevel = false, // CaptureControllerImpl.call_decreaseZoomLevel is a NotImplemented stub
+        .call_resetZoomLevel = false, // CaptureControllerImpl.call_resetZoomLevel is a NotImplemented stub
+        .call_getSupportedZoomLevels = false, // CaptureControllerImpl.call_getSupportedZoomLevels is a NotImplemented stub
         .call_constructor = @hasDecl(CaptureControllerImpl, "call_constructor"),
     };
 };

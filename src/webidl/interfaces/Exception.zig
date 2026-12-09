@@ -233,9 +233,9 @@ pub const Exception = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_stack = @hasDecl(ExceptionImpl, "get_stack"),
-        .call_getArg = @hasDecl(ExceptionImpl, "call_getArg"),
-        .call_is = @hasDecl(ExceptionImpl, "call_is"),
+        .get_stack = false, // ExceptionImpl.get_stack is a NotImplemented stub
+        .call_getArg = false, // ExceptionImpl.call_getArg is a NotImplemented stub
+        .call_is = false, // ExceptionImpl.call_is is a NotImplemented stub
         .call_constructor = @hasDecl(ExceptionImpl, "call_constructor"),
     };
 };

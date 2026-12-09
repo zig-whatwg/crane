@@ -255,15 +255,15 @@ pub const MediaMetadata = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_title = @hasDecl(MediaMetadataImpl, "get_title"),
-        .set_title = @hasDecl(MediaMetadataImpl, "set_title"),
-        .get_artist = @hasDecl(MediaMetadataImpl, "get_artist"),
-        .set_artist = @hasDecl(MediaMetadataImpl, "set_artist"),
-        .get_album = @hasDecl(MediaMetadataImpl, "get_album"),
-        .set_album = @hasDecl(MediaMetadataImpl, "set_album"),
-        .get_artwork = @hasDecl(MediaMetadataImpl, "get_artwork"),
-        .set_artwork = @hasDecl(MediaMetadataImpl, "set_artwork"),
-        .get_chapterInfo = @hasDecl(MediaMetadataImpl, "get_chapterInfo"),
+        .get_title = false, // MediaMetadataImpl.get_title is a NotImplemented stub
+        .set_title = false, // MediaMetadataImpl.set_title is a NotImplemented stub
+        .get_artist = false, // MediaMetadataImpl.get_artist is a NotImplemented stub
+        .set_artist = false, // MediaMetadataImpl.set_artist is a NotImplemented stub
+        .get_album = false, // MediaMetadataImpl.get_album is a NotImplemented stub
+        .set_album = false, // MediaMetadataImpl.set_album is a NotImplemented stub
+        .get_artwork = false, // MediaMetadataImpl.get_artwork is a NotImplemented stub
+        .set_artwork = false, // MediaMetadataImpl.set_artwork is a NotImplemented stub
+        .get_chapterInfo = false, // MediaMetadataImpl.get_chapterInfo is a NotImplemented stub
         .call_constructor = @hasDecl(MediaMetadataImpl, "call_constructor"),
     };
 };

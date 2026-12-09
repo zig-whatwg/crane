@@ -373,6 +373,6 @@ pub const WEBGL_compressed_texture_astc = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getSupportedProfiles = @hasDecl(WEBGL_compressed_texture_astcImpl, "call_getSupportedProfiles"),
+        .call_getSupportedProfiles = false, // WEBGL_compressed_texture_astcImpl.call_getSupportedProfiles is a NotImplemented stub
     };
 };

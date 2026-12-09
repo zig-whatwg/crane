@@ -191,6 +191,6 @@ pub const AudioDestinationNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_maxChannelCount = @hasDecl(AudioDestinationNodeImpl, "get_maxChannelCount"),
+        .get_maxChannelCount = false, // AudioDestinationNodeImpl.get_maxChannelCount is a NotImplemented stub
     };
 };

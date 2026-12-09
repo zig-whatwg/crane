@@ -85,7 +85,7 @@ pub const CredentialUserData = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CredentialUserDataImpl, "get_name"),
-        .get_iconURL = @hasDecl(CredentialUserDataImpl, "get_iconURL"),
+        .get_name = false, // CredentialUserDataImpl.get_name is a NotImplemented stub
+        .get_iconURL = false, // CredentialUserDataImpl.get_iconURL is a NotImplemented stub
     };
 };

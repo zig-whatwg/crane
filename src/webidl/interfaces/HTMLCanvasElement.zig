@@ -484,9 +484,9 @@ pub const HTMLCanvasElement = struct {
         .get_height = @hasDecl(HTMLCanvasElementImpl, "get_height"),
         .set_height = @hasDecl(HTMLCanvasElementImpl, "set_height"),
         .call_getContext = @hasDecl(HTMLCanvasElementImpl, "call_getContext"),
-        .call_transferControlToOffscreen = @hasDecl(HTMLCanvasElementImpl, "call_transferControlToOffscreen"),
+        .call_transferControlToOffscreen = false, // HTMLCanvasElementImpl.call_transferControlToOffscreen is a NotImplemented stub
         .call_toBlob = @hasDecl(HTMLCanvasElementImpl, "call_toBlob"),
-        .call_captureStream = @hasDecl(HTMLCanvasElementImpl, "call_captureStream"),
+        .call_captureStream = false, // HTMLCanvasElementImpl.call_captureStream is a NotImplemented stub
         .call_toDataURL = @hasDecl(HTMLCanvasElementImpl, "call_toDataURL"),
         .call_constructor = @hasDecl(HTMLCanvasElementImpl, "call_constructor"),
     };

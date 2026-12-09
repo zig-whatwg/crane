@@ -170,7 +170,7 @@ pub const PaintSize = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_width = @hasDecl(PaintSizeImpl, "get_width"),
-        .get_height = @hasDecl(PaintSizeImpl, "get_height"),
+        .get_width = false, // PaintSizeImpl.get_width is a NotImplemented stub
+        .get_height = false, // PaintSizeImpl.get_height is a NotImplemented stub
     };
 };

@@ -257,14 +257,14 @@ pub const CSSLab = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_l = @hasDecl(CSSLabImpl, "get_l"),
-        .set_l = @hasDecl(CSSLabImpl, "set_l"),
-        .get_a = @hasDecl(CSSLabImpl, "get_a"),
-        .set_a = @hasDecl(CSSLabImpl, "set_a"),
-        .get_b = @hasDecl(CSSLabImpl, "get_b"),
-        .set_b = @hasDecl(CSSLabImpl, "set_b"),
-        .get_alpha = @hasDecl(CSSLabImpl, "get_alpha"),
-        .set_alpha = @hasDecl(CSSLabImpl, "set_alpha"),
+        .get_l = false, // CSSLabImpl.get_l is a NotImplemented stub
+        .set_l = false, // CSSLabImpl.set_l is a NotImplemented stub
+        .get_a = false, // CSSLabImpl.get_a is a NotImplemented stub
+        .set_a = false, // CSSLabImpl.set_a is a NotImplemented stub
+        .get_b = false, // CSSLabImpl.get_b is a NotImplemented stub
+        .set_b = false, // CSSLabImpl.set_b is a NotImplemented stub
+        .get_alpha = false, // CSSLabImpl.get_alpha is a NotImplemented stub
+        .set_alpha = false, // CSSLabImpl.set_alpha is a NotImplemented stub
         .call_constructor = @hasDecl(CSSLabImpl, "call_constructor"),
     };
 };

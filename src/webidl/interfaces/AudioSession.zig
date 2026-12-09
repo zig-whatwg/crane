@@ -198,12 +198,12 @@ pub const AudioSession = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioSessionImpl, "get_onstatechange")) return try AudioSessionImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(AudioSessionImpl, "get_onstatechange")) @compileError("AudioSessionImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioSessionImpl, "set_onstatechange")) return try AudioSessionImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(AudioSessionImpl, "set_onstatechange")) @compileError("AudioSessionImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
@@ -215,9 +215,9 @@ pub const AudioSession = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(AudioSessionImpl, "get_type"),
-        .set_type = @hasDecl(AudioSessionImpl, "set_type"),
-        .get_state = @hasDecl(AudioSessionImpl, "get_state"),
+        .get_type = false, // AudioSessionImpl.get_type is a NotImplemented stub
+        .set_type = false, // AudioSessionImpl.set_type is a NotImplemented stub
+        .get_state = false, // AudioSessionImpl.get_state is a NotImplemented stub
         .get_onstatechange = true,
         .set_onstatechange = true,
     };

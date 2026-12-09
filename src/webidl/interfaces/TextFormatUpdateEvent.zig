@@ -201,7 +201,7 @@ pub const TextFormatUpdateEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getTextFormats = @hasDecl(TextFormatUpdateEventImpl, "call_getTextFormats"),
+        .call_getTextFormats = false, // TextFormatUpdateEventImpl.call_getTextFormats is a NotImplemented stub
         .call_constructor = @hasDecl(TextFormatUpdateEventImpl, "call_constructor"),
     };
 };

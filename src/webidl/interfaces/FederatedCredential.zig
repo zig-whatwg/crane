@@ -226,7 +226,7 @@ pub const FederatedCredential = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_provider = @hasDecl(FederatedCredentialImpl, "get_provider"),
+        .get_provider = false, // FederatedCredentialImpl.get_provider is a NotImplemented stub
         .get_protocol = @hasDecl(FederatedCredentialImpl, "get_protocol"),
         .get_name = mixins.CredentialUserData.implemented.get_name,
         .get_iconURL = mixins.CredentialUserData.implemented.get_iconURL,

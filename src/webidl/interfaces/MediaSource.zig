@@ -309,32 +309,32 @@ pub const MediaSource = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onsourceopen(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaSourceImpl, "get_onsourceopen")) return try MediaSourceImpl.get_onsourceopen(instance);
+        if (comptime !@hasDecl(MediaSourceImpl, "get_onsourceopen")) @compileError("MediaSourceImpl.get_onsourceopen was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsourceopen");
     }
 
     pub fn set_onsourceopen(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaSourceImpl, "set_onsourceopen")) return try MediaSourceImpl.set_onsourceopen(instance, value);
+        if (comptime !@hasDecl(MediaSourceImpl, "set_onsourceopen")) @compileError("MediaSourceImpl.set_onsourceopen was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsourceopen", value);
     }
 
     pub fn get_onsourceended(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaSourceImpl, "get_onsourceended")) return try MediaSourceImpl.get_onsourceended(instance);
+        if (comptime !@hasDecl(MediaSourceImpl, "get_onsourceended")) @compileError("MediaSourceImpl.get_onsourceended was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsourceended");
     }
 
     pub fn set_onsourceended(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaSourceImpl, "set_onsourceended")) return try MediaSourceImpl.set_onsourceended(instance, value);
+        if (comptime !@hasDecl(MediaSourceImpl, "set_onsourceended")) @compileError("MediaSourceImpl.set_onsourceended was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsourceended", value);
     }
 
     pub fn get_onsourceclose(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaSourceImpl, "get_onsourceclose")) return try MediaSourceImpl.get_onsourceclose(instance);
+        if (comptime !@hasDecl(MediaSourceImpl, "get_onsourceclose")) @compileError("MediaSourceImpl.get_onsourceclose was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsourceclose");
     }
 
     pub fn set_onsourceclose(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaSourceImpl, "set_onsourceclose")) return try MediaSourceImpl.set_onsourceclose(instance, value);
+        if (comptime !@hasDecl(MediaSourceImpl, "set_onsourceclose")) @compileError("MediaSourceImpl.set_onsourceclose was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsourceclose", value);
     }
 
@@ -401,12 +401,12 @@ pub const MediaSource = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_handle = @hasDecl(MediaSourceImpl, "get_handle"),
-        .get_sourceBuffers = @hasDecl(MediaSourceImpl, "get_sourceBuffers"),
-        .get_activeSourceBuffers = @hasDecl(MediaSourceImpl, "get_activeSourceBuffers"),
-        .get_readyState = @hasDecl(MediaSourceImpl, "get_readyState"),
-        .get_duration = @hasDecl(MediaSourceImpl, "get_duration"),
-        .set_duration = @hasDecl(MediaSourceImpl, "set_duration"),
+        .get_handle = false, // MediaSourceImpl.get_handle is a NotImplemented stub
+        .get_sourceBuffers = false, // MediaSourceImpl.get_sourceBuffers is a NotImplemented stub
+        .get_activeSourceBuffers = false, // MediaSourceImpl.get_activeSourceBuffers is a NotImplemented stub
+        .get_readyState = false, // MediaSourceImpl.get_readyState is a NotImplemented stub
+        .get_duration = false, // MediaSourceImpl.get_duration is a NotImplemented stub
+        .set_duration = false, // MediaSourceImpl.set_duration is a NotImplemented stub
         .get_onsourceopen = true,
         .set_onsourceopen = true,
         .get_onsourceended = true,
@@ -414,12 +414,12 @@ pub const MediaSource = struct {
         .get_onsourceclose = true,
         .set_onsourceclose = true,
         .get_static_canConstructInDedicatedWorker = @hasDecl(MediaSourceImpl, "get_static_canConstructInDedicatedWorker"),
-        .call_setLiveSeekableRange = @hasDecl(MediaSourceImpl, "call_setLiveSeekableRange"),
-        .call_clearLiveSeekableRange = @hasDecl(MediaSourceImpl, "call_clearLiveSeekableRange"),
+        .call_setLiveSeekableRange = false, // MediaSourceImpl.call_setLiveSeekableRange is a NotImplemented stub
+        .call_clearLiveSeekableRange = false, // MediaSourceImpl.call_clearLiveSeekableRange is a NotImplemented stub
         .call_static_isTypeSupported = @hasDecl(MediaSourceImpl, "call_static_isTypeSupported"),
-        .call_removeSourceBuffer = @hasDecl(MediaSourceImpl, "call_removeSourceBuffer"),
-        .call_endOfStream = @hasDecl(MediaSourceImpl, "call_endOfStream"),
-        .call_addSourceBuffer = @hasDecl(MediaSourceImpl, "call_addSourceBuffer"),
+        .call_removeSourceBuffer = false, // MediaSourceImpl.call_removeSourceBuffer is a NotImplemented stub
+        .call_endOfStream = false, // MediaSourceImpl.call_endOfStream is a NotImplemented stub
+        .call_addSourceBuffer = false, // MediaSourceImpl.call_addSourceBuffer is a NotImplemented stub
         .call_constructor = @hasDecl(MediaSourceImpl, "call_constructor"),
     };
 };

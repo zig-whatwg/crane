@@ -270,18 +270,18 @@ pub const GPUTexture = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_width = @hasDecl(GPUTextureImpl, "get_width"),
-        .get_height = @hasDecl(GPUTextureImpl, "get_height"),
-        .get_depthOrArrayLayers = @hasDecl(GPUTextureImpl, "get_depthOrArrayLayers"),
-        .get_mipLevelCount = @hasDecl(GPUTextureImpl, "get_mipLevelCount"),
-        .get_sampleCount = @hasDecl(GPUTextureImpl, "get_sampleCount"),
-        .get_dimension = @hasDecl(GPUTextureImpl, "get_dimension"),
-        .get_format = @hasDecl(GPUTextureImpl, "get_format"),
-        .get_usage = @hasDecl(GPUTextureImpl, "get_usage"),
-        .get_textureBindingViewDimension = @hasDecl(GPUTextureImpl, "get_textureBindingViewDimension"),
+        .get_width = false, // GPUTextureImpl.get_width is a NotImplemented stub
+        .get_height = false, // GPUTextureImpl.get_height is a NotImplemented stub
+        .get_depthOrArrayLayers = false, // GPUTextureImpl.get_depthOrArrayLayers is a NotImplemented stub
+        .get_mipLevelCount = false, // GPUTextureImpl.get_mipLevelCount is a NotImplemented stub
+        .get_sampleCount = false, // GPUTextureImpl.get_sampleCount is a NotImplemented stub
+        .get_dimension = false, // GPUTextureImpl.get_dimension is a NotImplemented stub
+        .get_format = false, // GPUTextureImpl.get_format is a NotImplemented stub
+        .get_usage = false, // GPUTextureImpl.get_usage is a NotImplemented stub
+        .get_textureBindingViewDimension = false, // GPUTextureImpl.get_textureBindingViewDimension is a NotImplemented stub
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_createView = @hasDecl(GPUTextureImpl, "call_createView"),
-        .call_destroy = @hasDecl(GPUTextureImpl, "call_destroy"),
+        .call_createView = false, // GPUTextureImpl.call_createView is a NotImplemented stub
+        .call_destroy = false, // GPUTextureImpl.call_destroy is a NotImplemented stub
     };
 };

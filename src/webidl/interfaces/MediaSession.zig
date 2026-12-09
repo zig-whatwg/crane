@@ -252,14 +252,14 @@ pub const MediaSession = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_metadata = @hasDecl(MediaSessionImpl, "get_metadata"),
-        .set_metadata = @hasDecl(MediaSessionImpl, "set_metadata"),
-        .get_playbackState = @hasDecl(MediaSessionImpl, "get_playbackState"),
-        .set_playbackState = @hasDecl(MediaSessionImpl, "set_playbackState"),
-        .call_setMicrophoneActive = @hasDecl(MediaSessionImpl, "call_setMicrophoneActive"),
-        .call_setCameraActive = @hasDecl(MediaSessionImpl, "call_setCameraActive"),
-        .call_setScreenshareActive = @hasDecl(MediaSessionImpl, "call_setScreenshareActive"),
-        .call_setActionHandler = @hasDecl(MediaSessionImpl, "call_setActionHandler"),
-        .call_setPositionState = @hasDecl(MediaSessionImpl, "call_setPositionState"),
+        .get_metadata = false, // hidden: MediaSessionImpl.set_metadata is a NotImplemented stub
+        .set_metadata = false, // MediaSessionImpl.set_metadata is a NotImplemented stub
+        .get_playbackState = false, // MediaSessionImpl.get_playbackState is a NotImplemented stub
+        .set_playbackState = false, // MediaSessionImpl.set_playbackState is a NotImplemented stub
+        .call_setMicrophoneActive = false, // MediaSessionImpl.call_setMicrophoneActive is a NotImplemented stub
+        .call_setCameraActive = false, // MediaSessionImpl.call_setCameraActive is a NotImplemented stub
+        .call_setScreenshareActive = false, // MediaSessionImpl.call_setScreenshareActive is a NotImplemented stub
+        .call_setActionHandler = false, // MediaSessionImpl.call_setActionHandler is a NotImplemented stub
+        .call_setPositionState = false, // MediaSessionImpl.call_setPositionState is a NotImplemented stub
     };
 };

@@ -226,7 +226,7 @@ pub const FencedFrameConfig = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_setSharedStorageContext = @hasDecl(FencedFrameConfigImpl, "call_setSharedStorageContext"),
+        .call_setSharedStorageContext = false, // FencedFrameConfigImpl.call_setSharedStorageContext is a NotImplemented stub
         .call_constructor = @hasDecl(FencedFrameConfigImpl, "call_constructor"),
     };
 };

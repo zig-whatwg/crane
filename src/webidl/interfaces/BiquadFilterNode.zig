@@ -274,13 +274,13 @@ pub const BiquadFilterNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(BiquadFilterNodeImpl, "get_type"),
-        .set_type = @hasDecl(BiquadFilterNodeImpl, "set_type"),
-        .get_frequency = @hasDecl(BiquadFilterNodeImpl, "get_frequency"),
-        .get_detune = @hasDecl(BiquadFilterNodeImpl, "get_detune"),
-        .get_Q = @hasDecl(BiquadFilterNodeImpl, "get_Q"),
-        .get_gain = @hasDecl(BiquadFilterNodeImpl, "get_gain"),
-        .call_getFrequencyResponse = @hasDecl(BiquadFilterNodeImpl, "call_getFrequencyResponse"),
+        .get_type = false, // BiquadFilterNodeImpl.get_type is a NotImplemented stub
+        .set_type = false, // BiquadFilterNodeImpl.set_type is a NotImplemented stub
+        .get_frequency = false, // BiquadFilterNodeImpl.get_frequency is a NotImplemented stub
+        .get_detune = false, // BiquadFilterNodeImpl.get_detune is a NotImplemented stub
+        .get_Q = false, // BiquadFilterNodeImpl.get_Q is a NotImplemented stub
+        .get_gain = false, // BiquadFilterNodeImpl.get_gain is a NotImplemented stub
+        .call_getFrequencyResponse = false, // BiquadFilterNodeImpl.call_getFrequencyResponse is a NotImplemented stub
         .call_constructor = @hasDecl(BiquadFilterNodeImpl, "call_constructor"),
     };
 };

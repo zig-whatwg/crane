@@ -197,12 +197,12 @@ pub const TaskSignal = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onprioritychange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(TaskSignalImpl, "get_onprioritychange")) return try TaskSignalImpl.get_onprioritychange(instance);
+        if (comptime !@hasDecl(TaskSignalImpl, "get_onprioritychange")) @compileError("TaskSignalImpl.get_onprioritychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onprioritychange");
     }
 
     pub fn set_onprioritychange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(TaskSignalImpl, "set_onprioritychange")) return try TaskSignalImpl.set_onprioritychange(instance, value);
+        if (comptime !@hasDecl(TaskSignalImpl, "set_onprioritychange")) @compileError("TaskSignalImpl.set_onprioritychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onprioritychange", value);
     }
 
@@ -236,9 +236,9 @@ pub const TaskSignal = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_priority = @hasDecl(TaskSignalImpl, "get_priority"),
+        .get_priority = false, // TaskSignalImpl.get_priority is a NotImplemented stub
         .get_onprioritychange = true,
         .set_onprioritychange = true,
-        .call_static_any = @hasDecl(TaskSignalImpl, "call_static_any"),
+        .call_static_any = false, // TaskSignalImpl.call_static_any is a NotImplemented stub
     };
 };

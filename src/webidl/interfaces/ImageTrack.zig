@@ -197,10 +197,10 @@ pub const ImageTrack = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_animated = @hasDecl(ImageTrackImpl, "get_animated"),
-        .get_frameCount = @hasDecl(ImageTrackImpl, "get_frameCount"),
-        .get_repetitionCount = @hasDecl(ImageTrackImpl, "get_repetitionCount"),
-        .get_selected = @hasDecl(ImageTrackImpl, "get_selected"),
-        .set_selected = @hasDecl(ImageTrackImpl, "set_selected"),
+        .get_animated = false, // ImageTrackImpl.get_animated is a NotImplemented stub
+        .get_frameCount = false, // ImageTrackImpl.get_frameCount is a NotImplemented stub
+        .get_repetitionCount = false, // ImageTrackImpl.get_repetitionCount is a NotImplemented stub
+        .get_selected = false, // ImageTrackImpl.get_selected is a NotImplemented stub
+        .set_selected = false, // ImageTrackImpl.set_selected is a NotImplemented stub
     };
 };

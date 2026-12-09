@@ -214,11 +214,11 @@ pub const AudioWorkletGlobalScope = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_currentFrame = @hasDecl(AudioWorkletGlobalScopeImpl, "get_currentFrame"),
-        .get_currentTime = @hasDecl(AudioWorkletGlobalScopeImpl, "get_currentTime"),
-        .get_sampleRate = @hasDecl(AudioWorkletGlobalScopeImpl, "get_sampleRate"),
-        .get_renderQuantumSize = @hasDecl(AudioWorkletGlobalScopeImpl, "get_renderQuantumSize"),
-        .get_port = @hasDecl(AudioWorkletGlobalScopeImpl, "get_port"),
+        .get_currentFrame = false, // AudioWorkletGlobalScopeImpl.get_currentFrame is a NotImplemented stub
+        .get_currentTime = false, // AudioWorkletGlobalScopeImpl.get_currentTime is a NotImplemented stub
+        .get_sampleRate = false, // AudioWorkletGlobalScopeImpl.get_sampleRate is a NotImplemented stub
+        .get_renderQuantumSize = false, // AudioWorkletGlobalScopeImpl.get_renderQuantumSize is a NotImplemented stub
+        .get_port = false, // AudioWorkletGlobalScopeImpl.get_port is a NotImplemented stub
         .call_registerProcessor = @hasDecl(AudioWorkletGlobalScopeImpl, "call_registerProcessor"),
     };
 };

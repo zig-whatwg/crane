@@ -219,42 +219,42 @@ pub const BatteryManager = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchargingchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BatteryManagerImpl, "get_onchargingchange")) return try BatteryManagerImpl.get_onchargingchange(instance);
+        if (comptime !@hasDecl(BatteryManagerImpl, "get_onchargingchange")) @compileError("BatteryManagerImpl.get_onchargingchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchargingchange");
     }
 
     pub fn set_onchargingchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BatteryManagerImpl, "set_onchargingchange")) return try BatteryManagerImpl.set_onchargingchange(instance, value);
+        if (comptime !@hasDecl(BatteryManagerImpl, "set_onchargingchange")) @compileError("BatteryManagerImpl.set_onchargingchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchargingchange", value);
     }
 
     pub fn get_onchargingtimechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BatteryManagerImpl, "get_onchargingtimechange")) return try BatteryManagerImpl.get_onchargingtimechange(instance);
+        if (comptime !@hasDecl(BatteryManagerImpl, "get_onchargingtimechange")) @compileError("BatteryManagerImpl.get_onchargingtimechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchargingtimechange");
     }
 
     pub fn set_onchargingtimechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BatteryManagerImpl, "set_onchargingtimechange")) return try BatteryManagerImpl.set_onchargingtimechange(instance, value);
+        if (comptime !@hasDecl(BatteryManagerImpl, "set_onchargingtimechange")) @compileError("BatteryManagerImpl.set_onchargingtimechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchargingtimechange", value);
     }
 
     pub fn get_ondischargingtimechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BatteryManagerImpl, "get_ondischargingtimechange")) return try BatteryManagerImpl.get_ondischargingtimechange(instance);
+        if (comptime !@hasDecl(BatteryManagerImpl, "get_ondischargingtimechange")) @compileError("BatteryManagerImpl.get_ondischargingtimechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondischargingtimechange");
     }
 
     pub fn set_ondischargingtimechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BatteryManagerImpl, "set_ondischargingtimechange")) return try BatteryManagerImpl.set_ondischargingtimechange(instance, value);
+        if (comptime !@hasDecl(BatteryManagerImpl, "set_ondischargingtimechange")) @compileError("BatteryManagerImpl.set_ondischargingtimechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondischargingtimechange", value);
     }
 
     pub fn get_onlevelchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BatteryManagerImpl, "get_onlevelchange")) return try BatteryManagerImpl.get_onlevelchange(instance);
+        if (comptime !@hasDecl(BatteryManagerImpl, "get_onlevelchange")) @compileError("BatteryManagerImpl.get_onlevelchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onlevelchange");
     }
 
     pub fn set_onlevelchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BatteryManagerImpl, "set_onlevelchange")) return try BatteryManagerImpl.set_onlevelchange(instance, value);
+        if (comptime !@hasDecl(BatteryManagerImpl, "set_onlevelchange")) @compileError("BatteryManagerImpl.set_onlevelchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onlevelchange", value);
     }
 
@@ -266,10 +266,10 @@ pub const BatteryManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_charging = @hasDecl(BatteryManagerImpl, "get_charging"),
-        .get_chargingTime = @hasDecl(BatteryManagerImpl, "get_chargingTime"),
-        .get_dischargingTime = @hasDecl(BatteryManagerImpl, "get_dischargingTime"),
-        .get_level = @hasDecl(BatteryManagerImpl, "get_level"),
+        .get_charging = false, // BatteryManagerImpl.get_charging is a NotImplemented stub
+        .get_chargingTime = false, // BatteryManagerImpl.get_chargingTime is a NotImplemented stub
+        .get_dischargingTime = false, // BatteryManagerImpl.get_dischargingTime is a NotImplemented stub
+        .get_level = false, // BatteryManagerImpl.get_level is a NotImplemented stub
         .get_onchargingchange = true,
         .set_onchargingchange = true,
         .get_onchargingtimechange = true,

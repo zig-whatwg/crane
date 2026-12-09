@@ -172,7 +172,7 @@ pub const FileSystem = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(FileSystemImpl, "get_name"),
-        .get_root = @hasDecl(FileSystemImpl, "get_root"),
+        .get_name = false, // FileSystemImpl.get_name is a NotImplemented stub
+        .get_root = false, // FileSystemImpl.get_root is a NotImplemented stub
     };
 };

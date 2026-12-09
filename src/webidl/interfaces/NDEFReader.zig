@@ -222,22 +222,22 @@ pub const NDEFReader = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onreading(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(NDEFReaderImpl, "get_onreading")) return try NDEFReaderImpl.get_onreading(instance);
+        if (comptime !@hasDecl(NDEFReaderImpl, "get_onreading")) @compileError("NDEFReaderImpl.get_onreading was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onreading");
     }
 
     pub fn set_onreading(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(NDEFReaderImpl, "set_onreading")) return try NDEFReaderImpl.set_onreading(instance, value);
+        if (comptime !@hasDecl(NDEFReaderImpl, "set_onreading")) @compileError("NDEFReaderImpl.set_onreading was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onreading", value);
     }
 
     pub fn get_onreadingerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(NDEFReaderImpl, "get_onreadingerror")) return try NDEFReaderImpl.get_onreadingerror(instance);
+        if (comptime !@hasDecl(NDEFReaderImpl, "get_onreadingerror")) @compileError("NDEFReaderImpl.get_onreadingerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onreadingerror");
     }
 
     pub fn set_onreadingerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(NDEFReaderImpl, "set_onreadingerror")) return try NDEFReaderImpl.set_onreadingerror(instance, value);
+        if (comptime !@hasDecl(NDEFReaderImpl, "set_onreadingerror")) @compileError("NDEFReaderImpl.set_onreadingerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onreadingerror", value);
     }
 
@@ -279,9 +279,9 @@ pub const NDEFReader = struct {
         .set_onreading = true,
         .get_onreadingerror = true,
         .set_onreadingerror = true,
-        .call_write = @hasDecl(NDEFReaderImpl, "call_write"),
-        .call_scan = @hasDecl(NDEFReaderImpl, "call_scan"),
-        .call_makeReadOnly = @hasDecl(NDEFReaderImpl, "call_makeReadOnly"),
+        .call_write = false, // NDEFReaderImpl.call_write is a NotImplemented stub
+        .call_scan = false, // NDEFReaderImpl.call_scan is a NotImplemented stub
+        .call_makeReadOnly = false, // NDEFReaderImpl.call_makeReadOnly is a NotImplemented stub
         .call_constructor = @hasDecl(NDEFReaderImpl, "call_constructor"),
     };
 };

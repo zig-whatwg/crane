@@ -204,12 +204,12 @@ pub const MIDIAccess = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MIDIAccessImpl, "get_onstatechange")) return try MIDIAccessImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(MIDIAccessImpl, "get_onstatechange")) @compileError("MIDIAccessImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MIDIAccessImpl, "set_onstatechange")) return try MIDIAccessImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(MIDIAccessImpl, "set_onstatechange")) @compileError("MIDIAccessImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
@@ -226,10 +226,10 @@ pub const MIDIAccess = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_inputs = @hasDecl(MIDIAccessImpl, "get_inputs"),
-        .get_outputs = @hasDecl(MIDIAccessImpl, "get_outputs"),
+        .get_inputs = false, // MIDIAccessImpl.get_inputs is a NotImplemented stub
+        .get_outputs = false, // MIDIAccessImpl.get_outputs is a NotImplemented stub
         .get_onstatechange = true,
         .set_onstatechange = true,
-        .get_sysexEnabled = @hasDecl(MIDIAccessImpl, "get_sysexEnabled"),
+        .get_sysexEnabled = false, // MIDIAccessImpl.get_sysexEnabled is a NotImplemented stub
     };
 };

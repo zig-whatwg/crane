@@ -216,11 +216,11 @@ pub const MediaStreamTrackAudioStats = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_latency = @hasDecl(MediaStreamTrackAudioStatsImpl, "get_latency"),
-        .get_averageLatency = @hasDecl(MediaStreamTrackAudioStatsImpl, "get_averageLatency"),
-        .get_minimumLatency = @hasDecl(MediaStreamTrackAudioStatsImpl, "get_minimumLatency"),
-        .get_maximumLatency = @hasDecl(MediaStreamTrackAudioStatsImpl, "get_maximumLatency"),
+        .get_latency = false, // MediaStreamTrackAudioStatsImpl.get_latency is a NotImplemented stub
+        .get_averageLatency = false, // MediaStreamTrackAudioStatsImpl.get_averageLatency is a NotImplemented stub
+        .get_minimumLatency = false, // MediaStreamTrackAudioStatsImpl.get_minimumLatency is a NotImplemented stub
+        .get_maximumLatency = false, // MediaStreamTrackAudioStatsImpl.get_maximumLatency is a NotImplemented stub
         .call_toJSON = true,
-        .call_resetLatency = @hasDecl(MediaStreamTrackAudioStatsImpl, "call_resetLatency"),
+        .call_resetLatency = false, // MediaStreamTrackAudioStatsImpl.call_resetLatency is a NotImplemented stub
     };
 };

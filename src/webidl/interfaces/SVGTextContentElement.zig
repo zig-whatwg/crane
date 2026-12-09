@@ -504,14 +504,14 @@ pub const SVGTextContentElement = struct {
     pub const implemented = .{
         .get_textLength = @hasDecl(SVGTextContentElementImpl, "get_textLength"),
         .get_lengthAdjust = @hasDecl(SVGTextContentElementImpl, "get_lengthAdjust"),
-        .call_getComputedTextLength = @hasDecl(SVGTextContentElementImpl, "call_getComputedTextLength"),
-        .call_getCharNumAtPosition = @hasDecl(SVGTextContentElementImpl, "call_getCharNumAtPosition"),
-        .call_getEndPositionOfChar = @hasDecl(SVGTextContentElementImpl, "call_getEndPositionOfChar"),
-        .call_getExtentOfChar = @hasDecl(SVGTextContentElementImpl, "call_getExtentOfChar"),
-        .call_getNumberOfChars = @hasDecl(SVGTextContentElementImpl, "call_getNumberOfChars"),
-        .call_getSubStringLength = @hasDecl(SVGTextContentElementImpl, "call_getSubStringLength"),
-        .call_getRotationOfChar = @hasDecl(SVGTextContentElementImpl, "call_getRotationOfChar"),
-        .call_getStartPositionOfChar = @hasDecl(SVGTextContentElementImpl, "call_getStartPositionOfChar"),
-        .call_selectSubString = @hasDecl(SVGTextContentElementImpl, "call_selectSubString"),
+        .call_getComputedTextLength = false, // SVGTextContentElementImpl.call_getComputedTextLength is a NotImplemented stub
+        .call_getCharNumAtPosition = false, // SVGTextContentElementImpl.call_getCharNumAtPosition is a NotImplemented stub
+        .call_getEndPositionOfChar = false, // SVGTextContentElementImpl.call_getEndPositionOfChar is a NotImplemented stub
+        .call_getExtentOfChar = false, // SVGTextContentElementImpl.call_getExtentOfChar is a NotImplemented stub
+        .call_getNumberOfChars = false, // SVGTextContentElementImpl.call_getNumberOfChars is a NotImplemented stub
+        .call_getSubStringLength = false, // SVGTextContentElementImpl.call_getSubStringLength is a NotImplemented stub
+        .call_getRotationOfChar = false, // SVGTextContentElementImpl.call_getRotationOfChar is a NotImplemented stub
+        .call_getStartPositionOfChar = false, // SVGTextContentElementImpl.call_getStartPositionOfChar is a NotImplemented stub
+        .call_selectSubString = false, // SVGTextContentElementImpl.call_selectSubString is a NotImplemented stub
     };
 };

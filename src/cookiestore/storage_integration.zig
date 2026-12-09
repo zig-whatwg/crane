@@ -66,6 +66,8 @@ const cookie_mod = @import("cookie.zig");
 const Cookie = cookie_mod.Cookie;
 const SameSite = cookie_mod.SameSite;
 const PartitionKey = cookie_mod.PartitionKey;
+const Priority = cookie_mod.Priority;
+const SourceScheme = cookie_mod.SourceScheme;
 const CookieJar = @import("jar.zig").CookieJar;
 
 const log = std.log.scoped(.cookie_persistence);
@@ -81,8 +83,14 @@ pub const commit_after_batch_size: usize = 512;
 /// cookie_monster.cc kDefaultAccessUpdateThresholdSeconds.
 pub const access_update_threshold_ms: i64 = 60 * std.time.ms_per_s;
 
-/// The record format's version, its first byte.
-const record_version: u8 = 1;
+/// The record format's version, its first byte. Version 2 (lane cookie1,
+/// [ruling cookie1-1]) adds, after version 1's fields, the cookie's
+/// priority, its source scheme and port, and its partition key's ancestor
+/// chain bit; a version 1 record still reads, with what Chromium gives a
+/// cookie stored before it kept them: priority medium, source scheme unset,
+/// port -1 (url::PORT_UNSPECIFIED), and a same-site ancestor chain.
+const record_version: u8 = 2;
+const record_version_1: u8 = 1;
 
 pub const CookiePersistence = struct {
     allocator: std.mem.Allocator,
@@ -456,8 +464,11 @@ fn appendInt(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, va
 pub fn recordKey(allocator: std.mem.Allocator, cookie: *const Cookie) std.mem.Allocator.Error![]u8 {
     var list: std.ArrayListUnmanaged(u8) = .empty;
     errdefer list.deinit(allocator);
+    // A key with a cross-site ancestor is tagged 2: a key without one keeps
+    // version 1's tag, so a record written before the bit was kept is found
+    // under the same key.
     if (cookie.partition_key) |partition| {
-        try list.append(allocator, 1);
+        try list.append(allocator, if (partition.has_cross_site_ancestor) 2 else 1);
         try appendBytes(&list, allocator, partition.top_level_site);
     } else try list.append(allocator, 0);
     const domain = cookie.domain orelse "";
@@ -496,6 +507,11 @@ pub fn encode(allocator: std.mem.Allocator, cookie: *const Cookie) std.mem.Alloc
     });
     try list.append(allocator, @intFromBool(cookie.partition_key != null));
     try appendBytes(&list, allocator, if (cookie.partition_key) |partition| partition.top_level_site else "");
+    // Version 2.
+    try list.append(allocator, @backingInt(cookie.priority));
+    try list.append(allocator, @backingInt(cookie.source_scheme));
+    try appendInt(&list, allocator, cookie.source_port);
+    try list.append(allocator, @intFromBool(if (cookie.partition_key) |partition| partition.has_cross_site_ancestor else false));
     return list.toOwnedSlice(allocator);
 }
 
@@ -528,7 +544,8 @@ const Reader = struct {
 /// The persistent cookie a record holds, owning its parts (`allocator`).
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) error{ OutOfMemory, Corrupt }!Cookie {
     var reader: Reader = .{ .bytes = bytes };
-    if (try reader.byte() != record_version) return error.Corrupt;
+    const version = try reader.byte();
+    if (version != record_version and version != record_version_1) return error.Corrupt;
     const name = try reader.slice();
     const value = try reader.slice();
     const has_domain = try reader.byte() != 0;
@@ -547,6 +564,21 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) error{ OutOfMemor
     };
     const has_partition = try reader.byte() != 0;
     const partition = try reader.slice();
+    // Version 1 ends here: Chromium's defaults for what it did not keep.
+    var priority: Priority = .medium;
+    var source_scheme: SourceScheme = .unset;
+    var source_port: i32 = -1;
+    var cross_site_ancestor = false;
+    if (version == record_version) {
+        priority = std.enums.fromInt(Priority, try reader.byte()) orelse return error.Corrupt;
+        source_scheme = std.enums.fromInt(SourceScheme, try reader.byte()) orelse return error.Corrupt;
+        source_port = std.math.cast(i32, try reader.int()) orelse return error.Corrupt;
+        cross_site_ancestor = switch (try reader.byte()) {
+            0 => false,
+            1 => true,
+            else => return error.Corrupt,
+        };
+    }
     if (reader.at != bytes.len or path.len == 0 or path[0] != '/') return error.Corrupt;
 
     var cookie: Cookie = .{
@@ -560,6 +592,9 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) error{ OutOfMemor
         .host_only = flags & 4 != 0,
         .has_path = flags & 8 != 0,
         .same_site = same_site,
+        .priority = priority,
+        .source_scheme = source_scheme,
+        .source_port = source_port,
         .allocator = allocator,
     };
     // Cookie.deinit frees what is set so far.
@@ -568,7 +603,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) error{ OutOfMemor
     cookie.value = try allocator.dupe(u8, value);
     if (has_domain) cookie.domain = try allocator.dupe(u8, domain);
     if (!std.mem.eql(u8, path, "/")) cookie.path = try allocator.dupe(u8, path);
-    if (has_partition) cookie.partition_key = try PartitionKey.init(allocator, partition);
+    if (has_partition) {
+        cookie.partition_key = try PartitionKey.init(allocator, partition);
+        cookie.partition_key.?.has_cross_site_ancestor = cross_site_ancestor;
+    }
     return cookie;
 }
 

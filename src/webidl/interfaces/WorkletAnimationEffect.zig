@@ -197,9 +197,9 @@ pub const WorkletAnimationEffect = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_localTime = @hasDecl(WorkletAnimationEffectImpl, "get_localTime"),
-        .set_localTime = @hasDecl(WorkletAnimationEffectImpl, "set_localTime"),
-        .call_getTiming = @hasDecl(WorkletAnimationEffectImpl, "call_getTiming"),
-        .call_getComputedTiming = @hasDecl(WorkletAnimationEffectImpl, "call_getComputedTiming"),
+        .get_localTime = false, // hidden: WorkletAnimationEffectImpl.set_localTime is a NotImplemented stub
+        .set_localTime = false, // WorkletAnimationEffectImpl.set_localTime is a NotImplemented stub
+        .call_getTiming = false, // WorkletAnimationEffectImpl.call_getTiming is a NotImplemented stub
+        .call_getComputedTiming = false, // WorkletAnimationEffectImpl.call_getComputedTiming is a NotImplemented stub
     };
 };

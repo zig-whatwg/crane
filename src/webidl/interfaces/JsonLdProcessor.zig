@@ -256,12 +256,12 @@ pub const JsonLdProcessor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_compact = @hasDecl(JsonLdProcessorImpl, "call_static_compact"),
-        .call_static_fromRdf = @hasDecl(JsonLdProcessorImpl, "call_static_fromRdf"),
-        .call_static_toRdf = @hasDecl(JsonLdProcessorImpl, "call_static_toRdf"),
-        .call_static_expand = @hasDecl(JsonLdProcessorImpl, "call_static_expand"),
-        .call_static_frame = @hasDecl(JsonLdProcessorImpl, "call_static_frame"),
-        .call_static_flatten = @hasDecl(JsonLdProcessorImpl, "call_static_flatten"),
+        .call_static_compact = false, // JsonLdProcessorImpl.call_static_compact is a NotImplemented stub
+        .call_static_fromRdf = false, // JsonLdProcessorImpl.call_static_fromRdf is a NotImplemented stub
+        .call_static_toRdf = false, // JsonLdProcessorImpl.call_static_toRdf is a NotImplemented stub
+        .call_static_expand = false, // JsonLdProcessorImpl.call_static_expand is a NotImplemented stub
+        .call_static_frame = false, // JsonLdProcessorImpl.call_static_frame is a NotImplemented stub
+        .call_static_flatten = false, // JsonLdProcessorImpl.call_static_flatten is a NotImplemented stub
         .call_constructor = @hasDecl(JsonLdProcessorImpl, "call_constructor"),
     };
 };

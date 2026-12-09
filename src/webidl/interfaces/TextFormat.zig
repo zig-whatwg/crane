@@ -212,10 +212,10 @@ pub const TextFormat = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_rangeStart = @hasDecl(TextFormatImpl, "get_rangeStart"),
-        .get_rangeEnd = @hasDecl(TextFormatImpl, "get_rangeEnd"),
-        .get_underlineStyle = @hasDecl(TextFormatImpl, "get_underlineStyle"),
-        .get_underlineThickness = @hasDecl(TextFormatImpl, "get_underlineThickness"),
+        .get_rangeStart = false, // TextFormatImpl.get_rangeStart is a NotImplemented stub
+        .get_rangeEnd = false, // TextFormatImpl.get_rangeEnd is a NotImplemented stub
+        .get_underlineStyle = false, // TextFormatImpl.get_underlineStyle is a NotImplemented stub
+        .get_underlineThickness = false, // TextFormatImpl.get_underlineThickness is a NotImplemented stub
         .call_constructor = @hasDecl(TextFormatImpl, "call_constructor"),
     };
 };

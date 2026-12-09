@@ -213,9 +213,9 @@ pub const ImageTrackList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_ready = @hasDecl(ImageTrackListImpl, "get_ready"),
-        .get_length = @hasDecl(ImageTrackListImpl, "get_length"),
-        .get_selectedIndex = @hasDecl(ImageTrackListImpl, "get_selectedIndex"),
+        .get_ready = false, // ImageTrackListImpl.get_ready is a NotImplemented stub
+        .get_length = false, // ImageTrackListImpl.get_length is a NotImplemented stub
+        .get_selectedIndex = false, // ImageTrackListImpl.get_selectedIndex is a NotImplemented stub
         .get_selectedTrack = @hasDecl(ImageTrackListImpl, "get_selectedTrack"),
     };
 };

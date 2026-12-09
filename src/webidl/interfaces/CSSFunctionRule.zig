@@ -193,8 +193,8 @@ pub const CSSFunctionRule = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CSSFunctionRuleImpl, "get_name"),
-        .get_returnType = @hasDecl(CSSFunctionRuleImpl, "get_returnType"),
-        .call_getParameters = @hasDecl(CSSFunctionRuleImpl, "call_getParameters"),
+        .get_name = false, // CSSFunctionRuleImpl.get_name is a NotImplemented stub
+        .get_returnType = false, // CSSFunctionRuleImpl.get_returnType is a NotImplemented stub
+        .call_getParameters = false, // CSSFunctionRuleImpl.call_getParameters is a NotImplemented stub
     };
 };

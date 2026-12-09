@@ -219,22 +219,22 @@ pub const RTCDtlsTransport = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDtlsTransportImpl, "get_onstatechange")) return try RTCDtlsTransportImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(RTCDtlsTransportImpl, "get_onstatechange")) @compileError("RTCDtlsTransportImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDtlsTransportImpl, "set_onstatechange")) return try RTCDtlsTransportImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(RTCDtlsTransportImpl, "set_onstatechange")) @compileError("RTCDtlsTransportImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDtlsTransportImpl, "get_onerror")) return try RTCDtlsTransportImpl.get_onerror(instance);
+        if (comptime !@hasDecl(RTCDtlsTransportImpl, "get_onerror")) @compileError("RTCDtlsTransportImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDtlsTransportImpl, "set_onerror")) return try RTCDtlsTransportImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(RTCDtlsTransportImpl, "set_onerror")) @compileError("RTCDtlsTransportImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
@@ -251,12 +251,12 @@ pub const RTCDtlsTransport = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_iceTransport = @hasDecl(RTCDtlsTransportImpl, "get_iceTransport"),
-        .get_state = @hasDecl(RTCDtlsTransportImpl, "get_state"),
+        .get_iceTransport = false, // RTCDtlsTransportImpl.get_iceTransport is a NotImplemented stub
+        .get_state = false, // RTCDtlsTransportImpl.get_state is a NotImplemented stub
         .get_onstatechange = true,
         .set_onstatechange = true,
         .get_onerror = true,
         .set_onerror = true,
-        .call_getRemoteCertificates = @hasDecl(RTCDtlsTransportImpl, "call_getRemoteCertificates"),
+        .call_getRemoteCertificates = false, // RTCDtlsTransportImpl.call_getRemoteCertificates is a NotImplemented stub
     };
 };

@@ -33,5 +33,5 @@ pub fn get_pushManager(instance: *runtime.Instance) anyerror!*runtime.Instance {
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .get_pushManager = @hasDecl(PushManagerAttributeImpl, "get_pushManager"),
+    .get_pushManager = false, // PushManagerAttributeImpl.get_pushManager is a NotImplemented stub
 };

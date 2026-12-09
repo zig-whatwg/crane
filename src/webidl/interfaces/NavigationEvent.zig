@@ -217,7 +217,7 @@ pub const NavigationEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_dir = @hasDecl(NavigationEventImpl, "get_dir"),
+        .get_dir = false, // NavigationEventImpl.get_dir is a NotImplemented stub
         .get_relatedTarget = @hasDecl(NavigationEventImpl, "get_relatedTarget"),
         .call_constructor = @hasDecl(NavigationEventImpl, "call_constructor"),
     };

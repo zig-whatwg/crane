@@ -218,10 +218,10 @@ pub const LayoutShift = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_value = @hasDecl(LayoutShiftImpl, "get_value"),
-        .get_hadRecentInput = @hasDecl(LayoutShiftImpl, "get_hadRecentInput"),
-        .get_lastInputTime = @hasDecl(LayoutShiftImpl, "get_lastInputTime"),
-        .get_sources = @hasDecl(LayoutShiftImpl, "get_sources"),
+        .get_value = false, // LayoutShiftImpl.get_value is a NotImplemented stub
+        .get_hadRecentInput = false, // LayoutShiftImpl.get_hadRecentInput is a NotImplemented stub
+        .get_lastInputTime = false, // LayoutShiftImpl.get_lastInputTime is a NotImplemented stub
+        .get_sources = false, // LayoutShiftImpl.get_sources is a NotImplemented stub
         .call_toJSON = true,
     };
 };

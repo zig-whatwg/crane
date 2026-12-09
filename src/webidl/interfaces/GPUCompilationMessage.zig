@@ -246,11 +246,11 @@ pub const GPUCompilationMessage = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_message = @hasDecl(GPUCompilationMessageImpl, "get_message"),
-        .get_type = @hasDecl(GPUCompilationMessageImpl, "get_type"),
-        .get_lineNum = @hasDecl(GPUCompilationMessageImpl, "get_lineNum"),
-        .get_linePos = @hasDecl(GPUCompilationMessageImpl, "get_linePos"),
-        .get_offset = @hasDecl(GPUCompilationMessageImpl, "get_offset"),
-        .get_length = @hasDecl(GPUCompilationMessageImpl, "get_length"),
+        .get_message = false, // GPUCompilationMessageImpl.get_message is a NotImplemented stub
+        .get_type = false, // GPUCompilationMessageImpl.get_type is a NotImplemented stub
+        .get_lineNum = false, // GPUCompilationMessageImpl.get_lineNum is a NotImplemented stub
+        .get_linePos = false, // GPUCompilationMessageImpl.get_linePos is a NotImplemented stub
+        .get_offset = false, // GPUCompilationMessageImpl.get_offset is a NotImplemented stub
+        .get_length = false, // GPUCompilationMessageImpl.get_length is a NotImplemented stub
     };
 };
