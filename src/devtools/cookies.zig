@@ -237,8 +237,14 @@ pub fn make(arena: Allocator, param: Param, now_ms: i64) !Outcome {
     const domain_attribute = normalized_domain.len != 0;
     if (!prefixValid(name, secure, http_only, domain_attribute, cookie_path)) return .{ .refused = .sanitize };
     // A nameless cookie's value may not pose as a prefixed name
-    // (HasHiddenPrefixName: after leading SP and HTAB).
+    // (HasHiddenPrefixName: after leading SP and HTAB), nor hold a "=",
+    // which would serialize as another name's pair (Chromium's
+    // kCookieParseRejectEmptyNameAmbiguous, on in 157: the probe's
+    // {"name":"","value":"a=b"} is refused). Only a DevTools client's cookie
+    // is held to it here; a set-cookie-string's nameless cookie follows
+    // RFC 6265bis (http_integration.parseCookie).
     if (name.len == 0 and prefixOf(std.mem.trimStart(u8, value, " \t")) != .none) return .{ .refused = .sanitize };
+    if (name.len == 0 and std.mem.indexOfScalar(u8, value, '=') != null) return .{ .refused = .sanitize };
     // A partitioned cookie is Secure (IsCookiePartitionedValid).
     if (partition_key != null and !secure) return .{ .refused = .sanitize };
     // ValidateAndAdjustExpiryDate: at most 400 days from its creation.
