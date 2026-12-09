@@ -2573,6 +2573,12 @@ fn floorReference(arena: Allocator, git: Git, run_base: []const u8, floor: []con
     return best;
 }
 
+/// The merge base a run's floor reference is taken at (queue 336): the run's
+/// own tree's merge base with `main_ref`, or `tip_base` when it has none.
+pub fn floorBase(arena: Allocator, git: Git, run_tree: []const u8, main_ref: []const u8, tip_base: []const u8) ![]const u8 {
+    return (try git.mergeBase(arena, run_tree, main_ref)) orelse tip_base;
+}
+
 /// Why `it`'s suites fall below `ref`'s: a suite the reference ran that did
 /// not run here, or one that ran too few of its tests (`floorAllows`); null
 /// when every suite holds.
@@ -2758,9 +2764,14 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             var floor_line: ?[]const u8 = null;
             if (need.kind == .test_all) if (need.os) |os| {
                 // Queue 284's per-suite floor, against what main's tree had run
-                // at this run's own merge base (queue 336).
-                const run_base = (try git.mergeBase(arena, it.tree, opts.main_ref)) orelse tip_base;
-                if (try floorReference(arena, git, run_base, ev.floor, os)) |ref| {
+                // at this run's own merge base (queue 336). Where that base has
+                // no reference, or the run has no base, the tip's base decides
+                // as it always did ([ruling infra2-18]): the fallback refuses
+                // what it refused, and never passes a run unchecked.
+                const run_base = try floorBase(arena, git, it.tree, opts.main_ref, tip_base);
+                const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
+                const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
+                if (reference) |ref| {
                     if (try floorProblem(arena, it, ref)) |p| {
                         if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
                         continue;
@@ -4895,6 +4906,18 @@ test "a run made before a merge of main is held to the reference at its own merg
     ev2.floor = refs.items;
     const r2 = try check(ar, g.git(), opts, ev2, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
+
+    // [ruling infra2-18]: the fallbacks keep the old behaviour, and never pass
+    // a run unchecked. A run's base with no reference: the tip's base decides
+    // (sha_n's 2072, so this run of 1872 is refused as it always was).
+    var ev3 = try randomEvidence(ar, floor_body);
+    ev3.floor = try floorFiles(ar, sha_n, main_added);
+    const r3 = try check(ar, g.git(), opts, ev3, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-css ran 1872 tests, the reference 2072"));
+    // A run with no merge base with main: the tip's base.
+    var lone: FakeGit = .{};
+    try testing.expectEqualStrings(sha_n, try floorBase(ar, lone.git(), sha_a, "main", sha_n));
+    try testing.expectEqualStrings(sha_m, try floorBase(ar, g.git(), sha_a, "main", sha_n));
 }
 
 // ---------------------------------------------------------------------------
