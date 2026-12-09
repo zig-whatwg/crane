@@ -21,7 +21,7 @@
 //! images (drawImage) are painted only while the current transformation
 //! matrix is axis-aligned and no clipping region is set, and only in a
 //! solid color (a rectangle) or with alpha 1, no shadow, source-over and no
-//! filter (an image) - `exactTransform`, `exactImageTransform`; otherwise
+//! filter (an image) - `exactPainting`, `exactImagePainting`; otherwise
 //! nothing is painted. putImageData always writes: it is no drawing, "not
 //! affected by the current transformation matrix, the current clipping
 //! region, global alpha, shadows, or the current compositing operator"
@@ -781,20 +781,108 @@ fn withGlobalAlpha(color: Color, global_alpha: f64) Color {
     return out;
 }
 
-/// The current transformation matrix when painting a shape now has an
-/// exact answer without a rasterizer, else null - the user's ruling on
-/// GitHub #221 ([ruling user-canvas-a], 2026-12-09): rectangles and images
-/// are painted only while the matrix is axis-aligned (a scale and a
-/// translation, applied to their corners) and no clipping region is set;
-/// with a rotating or skewing matrix, or a clip, nothing is painted - the
-/// renderer's job, and Crane 0.1 has none. (The style's part of the rule is
-/// each painter's: a solid color for a rectangle; for an image, a global
-/// alpha of 1, no shadow, source-over and no filter.)
-pub fn exactTransform(state: *const Context2D) ?canvas_path.Transform {
+/// When painting now has an exact answer without a rasterizer: the
+/// axis-aligned current transformation matrix, and the clipping region when
+/// it is a rectangle - the user's ruling on GitHub #221 ([ruling
+/// user-canvas-a], 2026-12-09: "paint where the answer is exact"):
+/// rectangles and images are painted only while the matrix is axis-aligned
+/// (a scale and a translation, applied to their corners) and the clipping
+/// region is the whole surface or an axis-aligned rectangle (every path
+/// clip() was given one, under the matrix it was given under: [ruling
+/// canvas1-10]), which the shape is intersected with; with a rotating or
+/// skewing matrix, or any other clip, nothing is painted - the renderer's
+/// job, and Crane 0.1 has none. (The style's part of the rule is each
+/// painter's: a solid color for a rectangle; for an image, a global alpha
+/// of 1, no shadow, source-over and no filter.)
+pub const Exact = struct {
+    transform: canvas_path.Transform,
+    /// The clipping region as a rectangle in the canvas's coordinate space;
+    /// null for none (the whole surface).
+    clip: ?Rect,
+
+    /// `rect` within the clipping region.
+    fn clipped(self: Exact, rect: Rect) Rect {
+        const region = self.clip orelse return rect;
+        return .{
+            .left = @max(rect.left, region.left),
+            .top = @max(rect.top, region.top),
+            .right = @min(rect.right, region.right),
+            .bottom = @min(rect.bottom, region.bottom),
+        };
+    }
+};
+
+pub fn exactPainting(state: *const Context2D) ?Exact {
     const t = state.drawing.transform;
     if (t.b != 0 or t.c != 0) return null;
-    if (state.drawing.clip != null) return null;
-    return t;
+    var region: ?Rect = null;
+    var clip = state.drawing.clip;
+    while (clip) |node| : (clip = node.parent) {
+        const rect = rectangleOf(node.path.commands.items) orelse return null;
+        // The browsers anti-alias a clip edge that falls inside a pixel: a
+        // clip rectangle is exact only with every edge on a whole device
+        // pixel ([ruling canvas1-10]).
+        inline for (.{ rect.left, rect.top, rect.right, rect.bottom }) |edge| {
+            if (!std.math.isFinite(edge) or @floor(edge) != edge) return null;
+        }
+        region = if (region) |r| (Exact{ .transform = t, .clip = r }).clipped(rect) else rect;
+    }
+    return .{ .transform = t, .clip = region };
+}
+
+/// The area of the path `commands` when it is one axis-aligned rectangle -
+/// a single subpath of four corners joined by horizontal and vertical lines
+/// (closed, or back at its first point; trailing subpaths of one point add
+/// no area) - an empty rectangle for a path with no lines, and null for
+/// anything else.
+fn rectangleOf(commands: []const canvas_path.Command) ?Rect {
+    var found: ?[4]canvas_path.Point = null;
+    var current: [6]canvas_path.Point = undefined;
+    var n: usize = 0;
+    for (commands) |command| {
+        switch (command) {
+            .move => |p| {
+                if (n >= 2) {
+                    if (found != null) return null;
+                    found = fourCorners(current[0..n]) orelse return null;
+                }
+                current[0] = p;
+                n = 1;
+            },
+            .line => |p| {
+                if (n > 0 and current[n - 1].x == p.x and current[n - 1].y == p.y) continue;
+                if (n == current.len) return null;
+                current[n] = p;
+                n += 1;
+            },
+            .close => {},
+            .quad, .cubic, .arc => return null,
+        }
+    }
+    if (n >= 2) {
+        if (found != null) return null;
+        found = fourCorners(current[0..n]) orelse return null;
+    }
+    const c = found orelse return .{ .left = 0, .top = 0, .right = 0, .bottom = 0 };
+    return .{
+        .left = @min(@min(c[0].x, c[1].x), @min(c[2].x, c[3].x)),
+        .top = @min(@min(c[0].y, c[1].y), @min(c[2].y, c[3].y)),
+        .right = @max(@max(c[0].x, c[1].x), @max(c[2].x, c[3].x)),
+        .bottom = @max(@max(c[0].y, c[1].y), @max(c[2].y, c[3].y)),
+    };
+}
+
+/// The four corners of a subpath's points when they are an axis-aligned
+/// rectangle (a last point back at the first dropped); null otherwise.
+fn fourCorners(points: []const canvas_path.Point) ?[4]canvas_path.Point {
+    var list = points;
+    if (list.len == 5 and list[4].x == list[0].x and list[4].y == list[0].y) list = list[0..4];
+    if (list.len != 4) return null;
+    const p = list;
+    const vertical_first = p[0].x == p[1].x and p[1].y == p[2].y and p[2].x == p[3].x and p[3].y == p[0].y;
+    const horizontal_first = p[0].y == p[1].y and p[1].x == p[2].x and p[2].y == p[3].y and p[3].x == p[0].x;
+    if (!vertical_first and !horizontal_first) return null;
+    return p[0..4].*;
 }
 
 /// The rectangle (x, y, w, h) mapped by the axis-aligned matrix `t`.
@@ -805,13 +893,13 @@ fn mapped(t: canvas_path.Transform, x: f64, y: f64, w: f64, h: f64) Rect {
 /// fillRect(x, y, w, h) steps 2-3 (step 1, the non-finite check, is the
 /// caller's): paint the rectangle, through the current transformation
 /// matrix, with the fill style - only where that is exact
-/// (`exactTransform`) and the style is a solid color.
+/// (`exactPainting`) and the style is a solid color.
 pub fn fillRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
     // 2. If either w or h are zero, then return.
     if (w == 0 or h == 0) return;
-    const t = exactTransform(state) orelse return;
+    const exact = exactPainting(state) orelse return;
     switch (state.drawing.fill_style) {
-        .color => |color| paint(&state.bitmap, mapped(t, x, y, w, h), null, withGlobalAlpha(color, state.drawing.global_alpha)),
+        .color => |color| paint(&state.bitmap, exact.clipped(mapped(exact.transform, x, y, w, h)), null, withGlobalAlpha(color, state.drawing.global_alpha)),
         .gradient, .pattern => {},
     }
 }
@@ -821,11 +909,11 @@ pub fn fillRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
 /// cleared to transparent black - a pixel the rectangle only partly covers
 /// keeps the uncovered part. The rectangle passes through the current
 /// transformation matrix; cleared only where that is exact
-/// (`exactTransform`: no clip either).
+/// (`exactPainting`: within a rectangular clip, none other).
 pub fn clearRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
-    const t = exactTransform(state) orelse return;
+    const exact = exactPainting(state) orelse return;
     const bitmap = &state.bitmap;
-    const rect = mapped(t, x, y, w, h);
+    const rect = exact.clipped(mapped(exact.transform, x, y, w, h));
     if (rect.isEmpty()) return;
     const span = Span.of(bitmap, rect) orelse return;
     const stride = @as(usize, bitmap.width) * 4;
@@ -847,7 +935,7 @@ pub fn clearRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
 
 /// strokeRect(x, y, w, h) step 2: the path of the rectangle traced with the
 /// line styles and filled with the stroke style, through the current
-/// transformation matrix - only where that is exact (`exactTransform`) and
+/// transformation matrix - only where that is exact (`exactPainting`) and
 /// the style is a solid color. The line is traced in the rectangle's own
 /// space, so an axis-aligned matrix scales its width per axis: half the
 /// width times |a| across the vertical sides, times |d| across the
@@ -860,7 +948,8 @@ pub fn clearRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
 /// miter limit under sqrt 2 (which bevels the corners) and the dash list are
 /// not traced yet: those shapes paint as butt caps and miter joins.
 pub fn strokeRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
-    const t = exactTransform(state) orelse return;
+    const exact = exactPainting(state) orelse return;
+    const t = exact.transform;
     const color = withGlobalAlpha(switch (state.drawing.stroke_style) {
         .color => |color| color,
         // A gradient or a pattern paints nothing (the module's header).
@@ -883,21 +972,22 @@ pub fn strokeRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
             const at = t.d * y + t.f;
             break :blk .{ .left = rect.left - cap, .right = rect.right + cap, .top = at - half_y, .bottom = at + half_y };
         };
-        return paint(&state.bitmap, line, null, color);
+        return paint(&state.bitmap, exact.clipped(line), null, color);
     }
     const outer: Rect = .{ .left = rect.left - half_x, .top = rect.top - half_y, .right = rect.right + half_x, .bottom = rect.bottom + half_y };
     const inner: Rect = .{ .left = rect.left + half_x, .top = rect.top + half_y, .right = rect.right - half_x, .bottom = rect.bottom - half_y };
-    paint(&state.bitmap, outer, inner, color);
+    paint(&state.bitmap, exact.clipped(outer), exact.clipped(inner), color);
 }
 
 /// Whether drawing an image now has an exact answer without a rasterizer:
-/// `exactTransform`'s, with a positive scale (a negative one mirrors the
+/// `exactPainting`'s, with a positive scale (a negative one mirrors the
 /// image, which the copy does not), a global alpha of 1, no shadow,
 /// source-over and no filter - drawImage() is subject to each, and the
 /// image painter copies pixels source-over and nothing more ([ruling
 /// user-canvas-a], [ruling canvas1-5]).
-pub fn exactImageTransform(state: *const Context2D) ?canvas_path.Transform {
-    const t = exactTransform(state) orelse return null;
+pub fn exactImagePainting(state: *const Context2D) ?Exact {
+    const exact = exactPainting(state) orelse return null;
+    const t = exact.transform;
     if (!(t.a > 0 and t.d > 0)) return null;
     const drawing = &state.drawing;
     if (drawing.global_alpha != 1) return null;
@@ -906,7 +996,7 @@ pub fn exactImageTransform(state: *const Context2D) ?canvas_path.Transform {
     // 4.12.5.1.19: shadows are drawn only when the shadow color is not
     // fully transparent and the blur or an offset is non-zero.
     if (drawing.shadow_color.a != 0 and (drawing.shadow_blur != 0 or drawing.shadow_offset_x != 0 or drawing.shadow_offset_y != 0)) return null;
-    return t;
+    return exact;
 }
 
 // ---------------------------------------------------------------------------
@@ -1177,4 +1267,40 @@ test "createPattern's repetition: the four values, the empty string, nothing els
     try std.testing.expectEqual(Repetition.no_repeat, parseRepetition("no-repeat").?);
     try std.testing.expect(parseRepetition("Repeat") == null);
     try std.testing.expect(parseRepetition("repeat ") == null);
+}
+
+test "exactPainting: an axis-aligned matrix, and a clip only as a whole-pixel rectangle" {
+    const allocator = std.testing.allocator;
+    var state = Context2D.init(allocator);
+    defer state.deinit();
+    try std.testing.expect(exactPainting(&state).?.clip == null);
+    state.drawing.transform = state.drawing.transform.rotate(0.1);
+    try std.testing.expect(exactPainting(&state) == null);
+    state.drawing.transform = .identity;
+    var path: canvas_path.Path = .{};
+    defer path.deinit(allocator);
+    // rect() and the same four lines back to the start are rectangles.
+    try (canvas_path.Builder{ .allocator = allocator, .path = &path }).rect(10, 10, 20, 20);
+    try state.clip(path.commands.items, ._nonzero_);
+    path.clear();
+    const lines: canvas_path.Builder = .{ .allocator = allocator, .path = &path };
+    try lines.moveTo(0, 0);
+    try lines.lineTo(0, 15);
+    try lines.lineTo(100, 15);
+    try lines.lineTo(100, 0);
+    try lines.lineTo(0, 0);
+    try state.clip(path.commands.items, ._evenodd_);
+    const exact = exactPainting(&state).?;
+    try std.testing.expectEqual(Rect{ .left = 10, .top = 10, .right = 30, .bottom = 15 }, exact.clip.?);
+    // A fractional edge, or a curve, is no exact clip.
+    path.clear();
+    try (canvas_path.Builder{ .allocator = allocator, .path = &path }).rect(0.5, 0, 10, 10);
+    try state.save();
+    try state.clip(path.commands.items, ._nonzero_);
+    try std.testing.expect(exactPainting(&state) == null);
+    state.restore();
+    path.clear();
+    try (canvas_path.Builder{ .allocator = allocator, .path = &path }).arc(5, 5, 5, 0, 1, false);
+    try state.clip(path.commands.items, ._nonzero_);
+    try std.testing.expect(exactPainting(&state) == null);
 }

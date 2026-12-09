@@ -60,9 +60,10 @@ const Destination = struct { x: f64, y: f64, w: ?f64, h: ?f64 };
 
 /// HTML 4.12.5.1.15, the drawImage() method steps, as pixel copies - painted
 /// only where that is exact ([ruling user-canvas-a], [ruling canvas1-5]:
-/// dom.canvas_2d.exactImageTransform): an axis-aligned current
+/// dom.canvas_2d.exactImagePainting): an axis-aligned current
 /// transformation matrix with a positive scale, applied to the destination
-/// rectangle, no clipping region, a global alpha of 1, no shadow,
+/// rectangle, no clipping region or a rectangular one that holds the whole
+/// destination ([ruling canvas1-10]), a global alpha of 1, no shadow,
 /// source-over and no filter, whose effects are exactly a source-over copy.
 /// Otherwise every step runs and nothing is painted (Crane 0.1 has no
 /// rasterizer); the origin-clean flag is still cleared for an image that is
@@ -125,17 +126,23 @@ fn drawImage(instance: *runtime.Instance, image: typedefs.CanvasImageSource, giv
     }
     // 5. "If one of the sw or sh arguments is zero, then return."
     if (sw == 0 or sh == 0) return;
-    // Painting is exact only under dom.canvas_2d.exactImageTransform; the
+    // Painting is exact only under dom.canvas_2d.exactImagePainting; the
     // destination rectangle passes through its (axis-aligned, positive)
-    // matrix. Otherwise nothing is painted, and step 7 still runs.
-    const t = dom.canvas_2d.exactImageTransform(state) orelse {
+    // matrix, and a clip rectangle must hold all of it. Otherwise nothing is
+    // painted, and step 7 still runs.
+    const exact = dom.canvas_2d.exactImagePainting(state) orelse {
         if (!source_image.origin_clean) bitmap.origin_clean = false;
         return;
     };
+    const t = exact.transform;
     dx = t.a * dx + t.e;
     dy = t.d * dy + t.f;
     dw *= t.a;
     dh *= t.d;
+    if (exact.clip) |region| if (dx < region.left or dy < region.top or dx + dw > region.right or dy + dh > region.bottom) {
+        if (!source_image.origin_clean) bitmap.origin_clean = false;
+        return;
+    };
     // A same-size copy at whole-pixel positions is a pixel copy; anything
     // else is resampled.
     if (dw != sw or dh != sh or !isWhole(sx) or !isWhole(sy) or !isWhole(sw) or !isWhole(sh) or !isWhole(dx) or !isWhole(dy)) {

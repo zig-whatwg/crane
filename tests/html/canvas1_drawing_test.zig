@@ -74,8 +74,11 @@ fn exactPainting() !void {
     try expect(browser, "globalThis.px = (c, x, y) => Array.from(c.getImageData(x, y, 1, 1).data).join(','); 'ok'", "ok");
     // An axis-aligned matrix moves and scales the rectangle.
     try expect(browser, "ctx.fillStyle = '#0f0'; ctx.translate(50, 0); ctx.scale(2, 1); ctx.fillRect(0, 0, 10, 10); ctx.resetTransform(); [px(ctx, 55, 5), px(ctx, 69, 5), px(ctx, 5, 5), px(ctx, 71, 5)].join(' ')", "0,255,0,255 0,255,0,255 0,0,0,0 0,0,0,0");
-    // A rotation, a clip or a gradient: nothing painted.
-    try expect(browser, "ctx.clearRect(0, 0, 100, 50); ctx.rotate(0.1); ctx.fillRect(0, 0, 100, 50); ctx.resetTransform(); ctx.save(); ctx.rect(0, 0, 100, 50); ctx.clip(); ctx.fillRect(0, 0, 100, 50); ctx.restore(); ctx.fillStyle = ctx.createLinearGradient(0, 0, 100, 0); ctx.fillRect(0, 0, 100, 50); px(ctx, 50, 25)", "0,0,0,0");
+    // A rotation, a clip that is no rectangle, a rectangle clip with an edge
+    // inside a pixel, or a gradient: nothing painted.
+    try expect(browser, "ctx.clearRect(0, 0, 100, 50); ctx.rotate(0.1); ctx.fillRect(0, 0, 100, 50); ctx.resetTransform(); ctx.save(); ctx.arc(50, 25, 20, 0, 6); ctx.clip(); ctx.fillRect(0, 0, 100, 50); ctx.restore(); ctx.save(); ctx.beginPath(); ctx.rect(0.5, 0, 100, 50); ctx.clip(); ctx.fillRect(0, 0, 100, 50); ctx.restore(); ctx.fillStyle = ctx.createLinearGradient(0, 0, 100, 0); ctx.fillRect(0, 0, 100, 50); px(ctx, 50, 25)", "0,0,0,0");
+    // A clip rectangle on whole pixels: the shape within it is painted.
+    try expect(browser, "ctx.fillStyle = '#0f0'; ctx.save(); ctx.beginPath(); ctx.rect(10, 10, 20, 20); ctx.clip(); ctx.fillRect(0, 0, 100, 50); ctx.restore(); ctx.beginPath(); const r = [px(ctx, 15, 15), px(ctx, 5, 5), px(ctx, 35, 15)].join(' '); ctx.clearRect(0, 0, 100, 50); r", "0,255,0,255 0,0,0,0 0,0,0,0");
     // strokeRect's width scales with the matrix: 2x across the vertical sides.
     try expect(browser, "ctx.strokeStyle = '#00f'; ctx.lineWidth = 2; ctx.scale(2, 1); ctx.strokeRect(10, 10, 20, 20); ctx.resetTransform(); [px(ctx, 18, 20), px(ctx, 22, 20), px(ctx, 40, 10)].join(' ')", "0,0,255,255 0,0,0,0 0,0,255,255");
     // putImageData writes whatever the matrix and clip are.
