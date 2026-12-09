@@ -198,9 +198,18 @@ for that commit, then finishes as the write says).
 A **Profile** (`browser.Profile`, `BrowserConfig.profile`; lane conc1 B1) is the web state several
 Browsers share, as a Chrome BrowserContext is shared by its renderer processes: a supplement whose
 type declares `pub const scope_owner = .profile` is its Profile's, reached through any of its
-Browsers' scopes. Today that is the cookie jar alone; the rest of the profile column above moves
-there batch by batch (tmp/plans/conc1-design.md section 9). A shared Profile is in memory only
-(`error.SharedProfileWithDirectory`).
+Browsers' scopes: the cookie jar (B1), and since B3 local storage, IndexedDB and Cache Storage -
+their data in the Profile's own store platform (a platform state of its own, whose memory store holds
+the databases and the caches; each Browser keeps its own for its clock, seed and platform events).
+A shared local storage area is read and written under the storage's lock, what it hands script
+copied, and its changes reach every other Browser's Windows as storage events, each Browser firing
+them on its own window thread (HTML 12.2.1 broadcast; `dom.storage_events`); a Browser with no
+Profile keeps today's unlocked maps. sessionStorage is a tab's and never shared. The rest of the
+profile column above moves batch by batch (tmp/plans/conc1-design.md sections 9 and 10).
+A shared Profile is in memory only (`error.SharedProfileWithDirectory`): the profile directory - its
+lock, its SQLite stores, the storage sequence and commit timers, and the HTTP cache's persistence -
+moves to the Profile with the network in batch B5 ([ruling conc1-19]); until then a context made with
+`--user-data-dir` keeps one renderer.
 
 A **renderer** is a Browser on a thread of its own, made with a Profile. A DevTools browser context
 (lane conc1 B2) is one or more renderers sharing its id and its Profile (`src/devtools/targets.zig`

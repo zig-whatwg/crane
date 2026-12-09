@@ -234,7 +234,20 @@ pub const in_scope_categories: []const TestCategory = &.{
     .{ .name = "svg-aam", .description = "SVG accessible names and computed roles" },
     // The integrator, 2026-11-25 7:41 PM ET (lane xfo1): HTML 7.7 X-Frame-Options.
     .{ .name = "x-frame-options", .description = "X-Frame-Options framing control (HTML 7.7)" },
+    // Crane's own tests (GH #240, the integrator 2026-12-09 [ruling cwl1-1]):
+    // every file under crane/ that WPT's manifest rules make a testharness
+    // test or a crashtest, taken from the committed tree by tools/wpt_subset.py
+    // (`crane_test_exclusions` below are the exception).
+    .{ .name = "crane", .description = "Crane's own tests (tests/wpt/crane/)" },
 };
+
+/// Crane test files that WPT's rules make tests but that are not tests of
+/// Crane, so the worklist leaves them out (tools/wpt_subset.py
+/// CRANE_EXCLUDE says the same): crane/harness-overhead/ is 200 copies of an
+/// empty test that measure what a runner costs per file, run on their own in
+/// Crane and in a browser by the reference run (its README: "they are not WPT
+/// tests and never join the worklist"; [ruling cwl1-1]).
+pub const crane_test_exclusions = [_][]const u8{"crane/harness-overhead/"};
 
 /// Exclusion patterns for paths that shouldn't be tested
 /// These are tests that require rendering, graphics, or other unsupported features
@@ -317,10 +330,12 @@ pub const exclusion_patterns: []const []const u8 = &.{
 /// platform feature; out of regular runs, as a full-corpus run reports them).
 /// It was the substring `/infrastructure/`, which hid all of
 /// html/infrastructure/ - HTML's common infrastructure chapter - and missed
-/// infrastructure/ itself, whose relative paths have no leading slash.
-pub const anchored_exclusions: []const []const u8 = &.{
+/// infrastructure/ itself, whose relative paths have no leading slash. And
+/// `crane_test_exclusions`, so a directory run of crane/ runs what the
+/// worklist lists.
+pub const anchored_exclusions: []const []const u8 = &([_][]const u8{
     "infrastructure/",
-};
+} ++ crane_test_exclusions);
 
 /// Check if a path matches any exclusion pattern
 pub fn isExcluded(path: []const u8) bool {
@@ -699,4 +714,135 @@ test "the directory allowlist matches every directory in the generated worklist"
         if (!present) std.debug.print("allowed directory absent from worklist: {s}\n", .{category.name});
         try testing.expect(present);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Crane's own tests in the worklist (GH #240, [rulings cwl1-1, cwl1-2]).
+//
+// tools/wpt_subset.py lists every committed file under crane/ that WPT's
+// manifest code (tools/manifest/sourcefile.py) makes a testharness test or a
+// crashtest. These two tests hold the worklist to the same rule with
+// manifest.zig's port of that code: no helper listed, and - on a tree that is
+// a checkout of the WPT submodule, where crane/ is exactly the committed
+// files - no test left out.
+
+const wpt_manifest = @import("manifest.zig");
+
+const worklist_path = "tests/wpt_0_1_worklist.txt";
+const wpt_root = "tests/wpt";
+
+fn isCraneExclusion(path: []const u8) bool {
+    for (crane_test_exclusions) |prefix| if (std.mem.startsWith(u8, path, prefix)) return true;
+    return false;
+}
+
+/// The bytes sourceType reads: a markup file's, nothing for the rest.
+fn readForType(arena: std.mem.Allocator, io: std.Io, path: []const u8) ![]const u8 {
+    const filename = std.fs.path.basename(path);
+    for ([_][]const u8{ ".html", ".htm", ".xhtml", ".xht", ".xml", ".svg" }) |ext| {
+        if (std.mem.endsWith(u8, filename, ext)) {
+            const full = try std.fs.path.join(arena, &.{ wpt_root, path });
+            return std.Io.Dir.cwd().readFileAlloc(io, full, arena, .limited(64 << 20));
+        }
+    }
+    return "";
+}
+
+fn hasWptTree(io: std.Io) bool {
+    std.Io.Dir.cwd().access(io, wpt_root ++ "/resources/testharness.js", .{}) catch return false;
+    return true;
+}
+
+test "every Crane test the worklist lists is a test by WPT's rules, and no helper" {
+    const testing = std.testing;
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    if (!hasWptTree(testing.io)) {
+        std.debug.print("crane worklist test: no WPT tree at {s}: skipped\n", .{wpt_root});
+        return error.SkipZigTest;
+    }
+    const worklist = try std.Io.Dir.cwd().readFileAlloc(testing.io, worklist_path, arena, .limited(16 << 20));
+    var listed: usize = 0;
+    var bad: usize = 0;
+    var lines = std.mem.splitScalar(u8, worklist, '\n');
+    while (lines.next()) |line| {
+        const path = std.mem.trim(u8, line, " \t\r");
+        if (!std.mem.startsWith(u8, path, "crane/")) continue;
+        listed += 1;
+        if (isCraneExclusion(path)) {
+            std.debug.print("the worklist lists {s}, which crane_test_exclusions leaves out\n", .{path});
+            bad += 1;
+            continue;
+        }
+        const contents = readForType(arena, testing.io, path) catch |err| {
+            std.debug.print("the worklist lists {s}, which cannot be read: {t} (renamed or deleted? regenerate with tools/wpt_subset.py)\n", .{ path, err });
+            bad += 1;
+            continue;
+        };
+        const kind = try wpt_manifest.sourceTypeOfFile(arena, path, contents);
+        if (!kind.isWorklistTest()) {
+            std.debug.print("the worklist lists {s}, which WPT's rules make {t}, not a test\n", .{ path, kind });
+            bad += 1;
+        }
+    }
+    try testing.expectEqual(@as(usize, 0), bad);
+    // The worklist holds Crane's tests at all (the allowlist test checks it too).
+    try testing.expect(listed > 0);
+}
+
+test "a checked-out WPT tree's every Crane test is in the worklist" {
+    const testing = std.testing;
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = testing.io;
+    // Only a checkout of the submodule holds exactly the committed crane/:
+    // CI's (actions/checkout with submodules: recursive) and a clone's, whose
+    // tests/wpt/.git is the gitfile a submodule gets. A pool host's one live
+    // tree, which every mirror links, is a clone of the fork of its own (its
+    // .git a directory) into which lanes' uncommitted Crane tests are synced,
+    // and the additive sync keeps renamed ones: there the worklist cannot be
+    // judged complete.
+    const git = std.Io.Dir.cwd().statFile(io, wpt_root ++ "/.git", .{}) catch null;
+    if (git == null or git.?.kind != .file) {
+        std.debug.print("crane worklist completeness: {s} is not a submodule checkout (no .git file; a shared tree holds other lanes' uncommitted Crane tests): skipped\n", .{wpt_root});
+        return error.SkipZigTest;
+    }
+    const worklist = try std.Io.Dir.cwd().readFileAlloc(io, worklist_path, arena, .limited(16 << 20));
+    var in_worklist: std.StringHashMapUnmanaged(void) = .empty;
+    var lines = std.mem.splitScalar(u8, worklist, '\n');
+    while (lines.next()) |line| try in_worklist.put(arena, std.mem.trim(u8, line, " \t\r"), {});
+
+    var dir = try std.Io.Dir.cwd().openDir(io, wpt_root ++ "/crane", .{ .iterate = true });
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    var tests: usize = 0;
+    var missing: usize = 0;
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const path = try std.fmt.allocPrint(arena, "crane/{s}", .{entry.path});
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        if (isCraneExclusion(path)) continue;
+        const kind = try wpt_manifest.sourceTypeOfFile(arena, path, try readForType(arena, io, path));
+        if (!kind.isWorklistTest()) continue;
+        tests += 1;
+        if (!in_worklist.contains(path)) {
+            std.debug.print("{s} is a Crane test the worklist does not list: commit it to the WPT fork, then regenerate with `python3 tools/wpt_subset.py`\n", .{path});
+            missing += 1;
+        }
+    }
+    try testing.expectEqual(@as(usize, 0), missing);
+    try testing.expect(tests > 0);
+}
+
+test "Crane's tests are in scope, its harness-overhead fixture is not" {
+    const testing = std.testing;
+    try testing.expect(isInScope("crane/script-fetch-cookies.html"));
+    try testing.expect(isInScope("/crane/ws3-flag.https.any.js"));
+    try testing.expect(!isInScope("crane/harness-overhead/t001.html"));
+    try testing.expect(isExcluded("crane/harness-overhead/t200.html"));
+    // A name that only starts like it is another directory.
+    try testing.expect(!isInScope("cranes/x.html"));
 }
