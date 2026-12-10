@@ -4041,7 +4041,15 @@ fn commitPopulatedResponse(navigables: *Navigables, id: u64, mode: CommitMode) v
     // any session history queue (Chrome's browser process learns of it
     // after, DidCommitNavigation) - it replaces the initial entry below
     // (recordInHistory), the queue being empty (`commitsSynchronously`).
-    if (!synchronous and record.traversal_entry == 0) if (integration.browsing_context) |bc| {
+    // Not a child navigable's navigation while its traversable's queue holds
+    // nothing but other frames' finalizes either: it commits here, from its
+    // response's task, as each browser commits a frame's navigation apart
+    // from the other frames' (apply_history_step.commitsBesideQueue states
+    // the deviation: golden rule 2, [ruling frame1-1], GH #218,
+    // whatwg/html#13409) - a traversal, a reload, an update or synchronous
+    // navigation steps queued or running keep it on the queue.
+    const beside_queue = if (integration.browsing_context) |bc| html_core.navigation.apply_history_step.commitsBesideQueue(bc) else false;
+    if (!synchronous and !beside_queue and record.traversal_entry == 0) if (integration.browsing_context) |bc| {
         if (record.navigables.putNavigation(record.id, record)) |_| {
             record.committing = true;
             if (html_core.navigation.apply_history_step.finalizeCrossDocument(bc, integration.allocator, record.id)) {
@@ -4052,9 +4060,10 @@ fn commitPopulatedResponse(navigables: *Navigables, id: u64, mode: CommitMode) v
             _ = record.navigables.takeNavigation(record.id);
         } else |_| {}
     };
-    // A population, a synchronous commit, or no queue to append to (no
-    // memory): the commit goes on now - a navigation's lists its entry after
-    // the unload (recordInHistory), as before F1.
+    // A population, a synchronous commit, a frame's commit beside the queue,
+    // or no queue to append to (no memory): the commit goes on now - a
+    // navigation's lists its entry after the unload (recordInHistory), as
+    // before F1.
     commitAfterFinalize(integration, record, null);
 }
 
