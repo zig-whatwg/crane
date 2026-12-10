@@ -35,6 +35,8 @@ const platform = @import("platform");
 const html = @import("html");
 const storage = @import("storage");
 const dom = @import("dom");
+const fetch = @import("fetch");
+const clear_site_data = @import("clear_site_data.zig");
 
 pub const Profile = struct {
     /// The host's allocator, thread-safe: this record and its scope's.
@@ -81,6 +83,15 @@ pub const Profile = struct {
         // the Profile's copy of the blob's data (file.BlobURLStore `shared`;
         // lane conc1 B5a).
         (try scope.of(dom.browser_state.BlobURLStore)).shared = true;
+        // Its network (lane conc1 B5b, [rulings conc1-31, conc1-33]): one
+        // context for every Browser of it - its connections, its HTTP cache,
+        // its configuration (the first Browser's, NetworkContext
+        // .configureShared) - its trust store reading the store platform,
+        // and a response's Clear-Site-Data clearing for every Browser of it
+        // (clear_site_data.ProfileBrowsers, the Browsers' list, made first:
+        // supplements end in reverse, the context before the list).
+        _ = try scope.of(clear_site_data.ProfileBrowsers);
+        (try scope.of(fetch.network.NetworkContext)).shareIn(store_platform, clear_site_data.clearerForProfile(scope));
         self.* = .{ .allocator = allocator, .scope = scope };
         return self;
     }

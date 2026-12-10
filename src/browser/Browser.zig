@@ -547,8 +547,12 @@ pub const Browser = struct {
             if (user_agent_storage.shared) (try scope.of(@import("dom").storage_events.Relay)).hearIn(user_agent_storage, scope, event_loop.taskSink());
         }
         // The Browser's network: its connections, its TLS options, its
-        // WebSocket gate - every request of its realms carries it.
-        try (try scope.of(@import("fetch").network.NetworkContext)).configure(.{
+        // WebSocket gate - every request of its realms carries it. A
+        // Profile's when the Browser shares one (lane conc1 B5b): the first
+        // Browser configures it, a later one must ask for the same
+        // (NetworkContext.configureShared).
+        const network = try scope.of(@import("fetch").network.NetworkContext);
+        const network_options: @import("fetch").network.NetworkContext.Options = .{
             .ca_bundle_path = config.ca_bundle_path,
             .platform = if (scope.existing(@import("html").platform_state.PlatformState)) |state| state.browser else null,
             .user_agent = config.user_agent,
@@ -561,10 +565,16 @@ pub const Browser = struct {
             },
             .accept_insecure_certs = config.accept_insecure_certs,
             .http_cache = config.http_cache,
-        });
+        };
+        if (config.profile != null) try network.configureShared(network_options) else try network.configure(network_options);
         // What a response's Clear-Site-Data header clears: this Browser's
-        // state, never another's (src/browser/clear_site_data.zig).
-        (try scope.of(@import("fetch").network.NetworkContext)).site_data = @import("clear_site_data.zig").clearerFor(scope);
+        // state, never another's (src/browser/clear_site_data.zig) - or,
+        // when it shares a Profile, the Profile's Browsers' (the Profile's
+        // handler, Profile.create), this one among them until its end.
+        if (config.profile == null) network.site_data = @import("clear_site_data.zig").clearerFor(scope);
+        const site_data_browsers = if (config.profile != null) try scope.of(@import("clear_site_data.zig").ProfileBrowsers) else null;
+        if (site_data_browsers) |browsers| try browsers.attach(scope);
+        errdefer if (site_data_browsers) |browsers| browsers.detach(scope);
 
         // The profile's stores (D6, the user's ruling 2026-11-21): a Browser
         // given a profile directory persists its web state there, its
@@ -717,6 +727,14 @@ pub const Browser = struct {
         // its Profile's storage before the loop's sink goes.
         if (@import("platform_events.zig").of(self.scope)) |platform_events| platform_events.detach();
         if (self.scope.existing(@import("dom").storage_events.Relay)) |relay| relay.stop();
+        // Its Profile's network outlives it (lane conc1 B5b): a response's
+        // Clear-Site-Data no longer reaches this Browser, and its thread's
+        // fetch observer goes, whatever its DevTools did - the OS may give
+        // the thread's id to a later Browser of the Profile.
+        if (self.config.profile != null) {
+            if (self.scope.existing(@import("clear_site_data.zig").ProfileBrowsers)) |browsers| browsers.detach(self.scope);
+            if (self.scope.existing(@import("fetch").network.NetworkContext)) |network| network.clearObserver();
+        }
         if (self.event_loop) |event_loop| {
             event_loop.deinit();
             self.allocator.destroy(event_loop);
