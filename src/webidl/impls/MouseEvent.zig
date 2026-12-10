@@ -21,8 +21,10 @@ pub const ImplError = error{
     NotImplemented,
 };
 
-/// MouseEvent keeps no state of its own beyond the generated attributes: its
-/// relatedTarget is the event's (DOM 2.2 "relatedTarget"), which dispatch
+/// MouseEvent keeps little state of its own beyond the generated attributes:
+/// the modifiers getModifierState() answers beyond the four attributes
+/// (`extra`, made only for an event that has one), and its relatedTarget is
+/// the event's (DOM 2.2 "relatedTarget"), which dispatch
 /// retargets path item by path item, so the attribute reads the event's
 /// dispatch state (dom.event_dispatch) and the event keeps what it holds.
 /// The event keeps it alive with an edge from its wrapper - Blink:
@@ -32,7 +34,27 @@ pub const ImplError = error{
 /// node once the target's tree was collected (lane ownerdoc,
 /// crane/od-event-keeps-its-targets.html); then a copy of its own, with its
 /// own edge, which dispatch never retargeted (lane events1).
-pub const InternalState = struct {};
+pub const InternalState = struct {
+    /// The modifier state EventModifierInit's modifier* members gave, beyond
+    /// Control, Shift, Alt and Meta, which the generated attributes hold
+    /// (dom.modifier_state, shared with KeyboardEvent).
+    extra: modifier_state.Set = .{},
+};
+
+const modifier_state = @import("dom").modifier_state;
+
+fn getInternal(instance: *runtime.Instance) ?*InternalState {
+    const state = instance.stateAs(State) orelse return null;
+    return state.own._internal;
+}
+
+/// The extra modifier state goes with the event.
+pub fn deinitOwn(instance: *runtime.Instance) void {
+    const state = instance.stateAs(State) orelse return;
+    const internal = state.own._internal orelse return;
+    state.own._internal = null;
+    runtime.arenaOf(instance).destroy(InternalState, internal);
+}
 
 /// The hooks this type owns (src/dom), installed once, at process start,
 /// by crane.Process through the generated interface (docs/instances.md):
@@ -118,6 +140,15 @@ fn initialize(instance: *runtime.Instance, event_type: runtime.DOMString, event_
     state.own.shiftKey = modifier_init.shiftKey orelse false;
     state.own.altKey = modifier_init.altKey orelse false;
     state.own.metaKey = modifier_init.metaKey orelse false;
+    // The other modifier states getModifierState() is queried for (UI Events
+    // 3.5.3 "Event Modifier Initializers", as dom.modifier_state reads them).
+    var extra = modifier_state.fromInit(modifier_init);
+    inline for (.{ .Control, .Shift, .Alt, .Meta }) |held_by_attribute| extra.remove(held_by_attribute);
+    if (extra.count() != 0) {
+        const internal = try runtime.arenaOf(instance).create(InternalState);
+        internal.* = .{ .extra = extra };
+        state.own._internal = internal;
+    }
     state.own.button = event_init.button orelse 0;
     state.own.buttons = event_init.buttons orelse 0;
     try setRelatedTarget(instance, event_init.relatedTarget orelse null);
@@ -299,9 +330,19 @@ pub fn call_initMouseEvent(instance: *runtime.Instance, typeArg: runtime.DOMStri
     try setRelatedTarget(instance, relatedTargetArg.getOrDefault(null));
 }
 
-/// Operation: getModifierState
+/// Operation: getModifierState(keyArg) - Pointer Events 4 11.1 (which now
+/// defines MouseEvent): "Returns true if it is a modifier key and the
+/// modifier is activated, false otherwise", keyArg a modifier key value as
+/// for KeyboardEvent's getModifierState - the one query they share
+/// (dom.modifier_state, with the per-key browser majority).
 pub fn call_getModifierState(instance: *runtime.Instance, keyArg: runtime.DOMString) anyerror!bool {
-    _ = instance;
-    _ = keyArg;
-    return error.NotImplemented;
+    const state = instance.stateAs(State) orelse return false;
+    // The whole modifier state: the four attributes (initMouseEvent may have
+    // set them since construction) and the rest from construction.
+    var set: modifier_state.Set = if (getInternal(instance)) |internal| internal.extra else .{};
+    if (state.own.ctrlKey) set.insert(.Control);
+    if (state.own.shiftKey) set.insert(.Shift);
+    if (state.own.altKey) set.insert(.Alt);
+    if (state.own.metaKey) set.insert(.Meta);
+    return modifier_state.query(set, keyArg.asSlice());
 }
