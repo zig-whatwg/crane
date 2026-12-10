@@ -2137,6 +2137,15 @@ pub fn costBaseRuling(rulings: []Ruling, held: []const u8, tip: []const u8, base
     return null;
 }
 
+/// RED STUB (lane costbase1): the cost-base check's cut-over.
+pub const cost_base_check_from: u64 = 202612101200;
+
+/// RED STUB (lane costbase1): a WINDOW END line's stamp.
+pub fn windowEndStamp(line: []const u8) ?u64 {
+    _ = line;
+    return null;
+}
+
 /// RED STUB (lane costbase1): the held-files line that pinned `base`.
 pub fn costBaseOfTheDay(held: []const u8, base: []const u8) ?[]const u8 {
     _ = held;
@@ -6357,11 +6366,17 @@ test "the check: an A/B made before the A/B map (its tip's tree has no tools/mer
 // Lane costbase1 ([ruling costbase1-1], 2026-12-10): a cost pair's base is the
 // merge base of the tip the window timed, and the cost base of the day.
 
-/// A whole cost window of the lane's tree `tree` against `base`.
+/// A whole cost window of the lane's tree `tree` against `base`, ended
+/// after the cost-base check's cut-over.
 fn baseWindow(comptime tree: []const u8, comptime base: []const u8) [3]EvidenceFile {
+    return baseWindowEnded(tree, base, "9:00 PM ET 2027-01-04");
+}
+
+/// The same, its window.log's WINDOW END line stamped `ended`.
+fn baseWindowEnded(comptime tree: []const u8, comptime base: []const u8, comptime ended: []const u8) [3]EvidenceFile {
     return .{
         .{ .path = "cost/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=D M C\nonly=\nhost=chat3\n" },
-        .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = "cost/window.log", .text = "WINDOW START 8:00 PM ET 2027-01-04: tip /w/tip\nWINDOW END " ++ ended ++ " -> /w: exit 0 (within)\n" },
         .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
     };
 }
@@ -6447,8 +6462,8 @@ test "the check: a cost pair's base is the merge base of the tip the window time
     // Main's `cost-base` ruling naming that tip and that base: the pair stands on it.
     const why = "main's later path src/css/m.zig is outside every row the pair reads";
     const held = held_text ++ "- 3:05 PM ET main: [ruling lane1-5] cost-base: " ++ why ++ "\n";
-    const ruled = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-5\tcost-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
-    const r4 = try check(ar, g.git(), opts, ruled, held, costbase_policy);
+    const ruled_ev = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-5\tcost-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r4 = try check(ar, g.git(), opts, ruled_ev, held, costbase_policy);
     for (r4.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r4.problems);
     try testing.expect(reportHas(&r4, "OK cost pair base", "2222222222 stands by [ruling lane1-5]: " ++ why ++ " (without it: base 2222222222 is not the merge base of its tip"));
@@ -6493,4 +6508,46 @@ test "the check: a pair on the cost base of the day says so, and how far main ha
     const r3 = try check(ar, g.git(), opts, ev, held_text ++ pin, costbase_policy);
     try testing.expect(reportHas(&r3, "MISSING cost pair", "cost: a pair on the cost base of the day 1111111111, 3 first-parent merges of main before the tip's merge base 2222222222: at " ++ sha_a[0..10] ++ ", which differs from the tip in src/dom/a.zig"));
     try testing.expect(reportHas(&r3, "MISSING cost pair", "main's `evidence-stands` ruling for that file at " ++ sha_a[0..10] ++ ", or a new pair"));
+}
+
+test "the cost-base check's cut-over: a window's own WINDOW END stamp, read as a US Eastern minute" {
+    try testing.expectEqual(@as(?u64, 202612100844), windowEndStamp("WINDOW END 8:44 AM ET 2026-12-10 -> /w: exit 1 (over)"));
+    try testing.expectEqual(@as(?u64, 202612101300), windowEndStamp("WINDOW END 1:00 PM ET 2026-12-10 -> /w: exit 0 (within)"));
+    try testing.expectEqual(@as(?u64, 202612100005), windowEndStamp("WINDOW END 12:05 AM ET 2026-12-10 -> /w: exit 0 (within)"));
+    try testing.expectEqual(@as(?u64, 202612101230), windowEndStamp("WINDOW END 12:30 PM ET 2026-12-10 -> /w: exit 0 (within)"));
+    // No date (a fixture, or a log cut short): no stamp.
+    try testing.expectEqual(@as(?u64, null), windowEndStamp("WINDOW END 9:00 PM ET -> /w: exit 0 (within)"));
+    try testing.expectEqual(@as(?u64, null), windowEndStamp("WINDOW END 13:00 PM ET 2026-12-10 -> /w"));
+    try testing.expectEqual(@as(?u64, null), windowEndStamp("WINDOW END soon"));
+    // The constant is itself such a stamp, and so is the time its comment names.
+    try testing.expect(cost_base_check_from > 202612100000 and cost_base_check_from < 202701010000);
+}
+
+test "the check: a window that ended before the cost-base check's cut-over is read as before - no base check, and the OK line says so; from the cut-over on, every window is checked" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    // Before the cut-over: a base that is not the tip's merge base passes, as it did.
+    const before = try evidenceWithCost(ar, sha_a, &baseWindowEnded(sha_a, "2222222222", "9:00 PM ET 2026-12-01"));
+    const r1 = try check(ar, g.git(), opts, before, held_text, costbase_policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK cost pair base", "before the cost-base check: the window ended 9:00 PM ET 2026-12-01"));
+    // After it: the same window is refused.
+    const after = try evidenceWithCost(ar, sha_a, &baseWindowEnded(sha_a, "2222222222", "9:00 PM ET 2027-01-04"));
+    const r2 = try check(ar, g.git(), opts, after, held_text, costbase_policy);
+    try testing.expect(reportHas(&r2, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
+    // A window whose END line has no date cannot show it came before: it is checked.
+    const undated = try evidenceWithCost(ar, sha_a, &.{
+        .{ .path = "cost/WINDOW", .text = "tip=/w/tip " ++ sha_a[0..10] ++ "\nbase=/w/base 2222222222\nsteps=D M C\nonly=\nhost=chat3\n" },
+        .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
+    });
+    const r3 = try check(ar, g.git(), opts, undated, held_text, costbase_policy);
+    try testing.expect(reportHas(&r3, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
 }
