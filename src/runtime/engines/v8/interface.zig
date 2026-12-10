@@ -229,10 +229,12 @@ fn defaultInit(comptime T: type) T {
 /// An unrecognised type therefore answers TRUE - assume retention, keep the
 /// old leak - which costs memory and never correctness.
 pub fn typeRetainsContext(comptime T: type) bool {
-    return typeRetainsContextDepth(T, 0);
+    return typeRetainsContextIn(T, &.{});
 }
 
-fn typeRetainsContextDepth(comptime T: type, comptime depth: u32) bool {
+/// `typeRetainsContext` for `T` met inside the dictionaries `walking` (the
+/// member-wise structs entered on the way to it, outermost first).
+fn typeRetainsContextIn(comptime T: type, comptime walking: []const type) bool {
     return comptime blk: {
         // Dictionaries are walked member by member, recursively.
         @setEvalBranchQuota(100_000);
@@ -263,12 +265,12 @@ fn typeRetainsContextDepth(comptime T: type, comptime depth: u32) bool {
         if (T == runtime.JSValue) break :blk false;
 
         // Optionals and error unions are inert exactly when their payload is.
-        if (info == .optional) break :blk typeRetainsContextDepth(info.optional.child, depth);
-        if (info == .error_union) break :blk typeRetainsContextDepth(info.error_union.payload, depth);
+        if (info == .optional) break :blk typeRetainsContextIn(info.optional.child, walking);
+        if (info == .error_union) break :blk typeRetainsContextIn(info.error_union.payload, walking);
 
         // `webidl.Opt(T)` wraps a payload in `.value`.
         if (info == .@"struct" and @hasField(T, "value") and @hasField(T, "was_passed")) {
-            break :blk typeRetainsContextDepth(@FieldType(T, "value"), depth);
+            break :blk typeRetainsContextIn(@FieldType(T, "value"), walking);
         }
 
         // A wrapped platform object: conversion checks the wrapper, reads its
@@ -287,14 +289,27 @@ fn typeRetainsContextDepth(comptime T: type, comptime depth: u32) bool {
         // ARGUMENT handle may go is argHandleIsCopied's question, not this one.
         if (T == webidl.BufferSource or T == webidl.ArrayBufferView or T == webidl.AllowSharedBufferSource) break :blk false;
 
-        // A self-referential dictionary would recurse without end; past
-        // eight dictionaries entered, give the safe answer. Only a dictionary
-        // (or another member-wise struct) counts: an optional, a webidl.Opt,
-        // a sequence or a union adds no depth - counting them made
-        // webidl.Opt(SaveFilePickerOptions), every member inert, "retain",
-        // and its context leaked per call (lane bind1, 2026-11-23;
-        // tests/v8/retention_predicate_test.zig).
-        if (depth >= 8) break :blk true;
+        // A BOXED dictionary member (`isBoxedDictionary`: RouterCondition's
+        // `not`, a pointer to the dictionary it is a member of): conv.fromV8Value
+        // converts it as its dictionary, into a box made with the argument's
+        // allocator, so it is as inert as that dictionary. As an unknown
+        // pointer it answered "retains", and with it every InstallEvent.
+        // addRoutes() call kept one Global of its current context for good
+        // (GitHub #194: leaks --atExit counted one 16-byte block per call).
+        if (isBoxedDictionary(T)) break :blk typeRetainsContextIn(info.pointer.child, walking);
+
+        // A dictionary met again inside itself (RouterCondition's `or` and
+        // `not`) adds nothing its first walk does not find: whether a type
+        // retains is whether a retaining type is reachable through its
+        // members, and a reachable one is reachable without entering a
+        // dictionary twice. So a type already being walked answers "inert"
+        // HERE, and the whole answer is still "retains" when any member
+        // anywhere retains. This replaced a depth cap that gave the safe
+        // answer past eight dictionaries entered - which made every
+        // self-referential dictionary retain whatever its members were
+        // (lane bind1, 2026-11-23, had already taken optionals, sequences and
+        // unions out of that count: webidl.Opt(SaveFilePickerOptions)).
+        for (walking) |entered| if (entered == T) break :blk false;
 
         // A sequence converts element by element (fromV8Sequence), a dictionary
         // member by member, and a union by trying its arms - each with these
@@ -302,17 +317,18 @@ fn typeRetainsContextDepth(comptime T: type, comptime depth: u32) bool {
         // exactly when every part is: one callback member, function pointer or
         // unknown pointer anywhere makes the whole type retain.
         if (info == .pointer and info.pointer.size == .slice) {
-            break :blk typeRetainsContextDepth(info.pointer.child, depth);
+            break :blk typeRetainsContextIn(info.pointer.child, walking);
         }
         if (isMemberwiseStruct(T)) {
+            const inside = walking ++ [_]type{T};
             for (info.@"struct".field_types) |field_type| {
-                if (typeRetainsContextDepth(field_type, depth + 1)) break :blk true;
+                if (typeRetainsContextIn(field_type, inside)) break :blk true;
             }
             break :blk false;
         }
         if (info == .@"union") {
             for (info.@"union".field_types) |field_type| {
-                if (typeRetainsContextDepth(field_type, depth)) break :blk true;
+                if (typeRetainsContextIn(field_type, walking)) break :blk true;
             }
             break :blk false;
         }

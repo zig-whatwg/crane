@@ -149,13 +149,12 @@ fn classChangeResolvesItsSubtree() !void {
         if (count == 0 or count > 48) std.debug.print("{s} resolved {d} styles\n", .{ change, count });
         try std.testing.expect(count > 0 and count <= 48);
     }
-    // An attribute whose effects the invalidation does not model (here
-    // lang, which :lang() and the inherited language read; `hidden`,
-    // `disabled` and `href` are others, and a presentational hint may be):
-    // every style of the document, as before. The allowlist's default is
-    // the safe answer.
-    const unmodelled = try resolutionsDuring(page, "$('card5').lang = 'fr'; $('card20').clientHeight;");
-    try std.testing.expect(unmodelled > 600);
+    // lang, which :lang() and the inherited language read: the element's
+    // subtree, not the document ([ruling stylerecalc1-13]'s reader table:
+    // Blink's PseudoStateChangedForThisAndDescendants(kPseudoLang)).
+    const lang = try resolutionsDuring(page, "$('card5').lang = 'fr'; $('card20').clientHeight;");
+    if (lang == 0 or lang > 48) std.debug.print("lang resolved {d} styles\n", .{lang});
+    try std.testing.expect(lang > 0 and lang <= 48);
 }
 
 test "a class change resolves the changed element's subtree at the next geometry read" {
@@ -176,15 +175,15 @@ fn allowlistedAttributesResolveTheirElement() !void {
         if (count == 0 or count > 48) std.debug.print("{s}: a change resolved {d} styles\n", .{ name, count });
         try std.testing.expect(count > 0 and count <= 48);
     }
-    // Not those: a meta element's content is its color-scheme (pulled by the
-    // next read, which moves the generation), and an SVG element's width is
-    // a presentation attribute that a use element's instance may follow.
-    // Every style of the document, as before.
+    // Since [ruling stylerecalc1-13] the same for content on anything but a
+    // color-scheme meta, and for an SVG presentation attribute (its own
+    // element's style; a use element's instance follows the referenced
+    // element by rebuilding its shadow tree: svg_use_shadow.attributeChanged).
     const content = try resolutionsDuring(page, "$('card0').setAttribute('content', 'x'); $('card20').clientHeight;");
-    try std.testing.expect(content > 600);
+    try std.testing.expect(content > 0 and content <= 48);
     try page.run("$('section').insertAdjacentHTML('beforeend', '<svg><rect id=\"rect\" width=\"1\" height=\"1\"></rect></svg>'); $('card20').clientHeight;");
     const svg_width = try resolutionsDuring(page, "$('rect').setAttribute('width', '2'); $('card20').clientHeight;");
-    try std.testing.expect(svg_width > 600);
+    try std.testing.expect(svg_width > 0 and svg_width <= 48);
 }
 
 test "a title, role, alt, src, width or other allowlisted attribute change resolves its element's subtree only" {
@@ -1013,6 +1012,670 @@ fn classListsSplitOnAsciiWhitespace() !void {
 
 test "class lists split on tabs, newlines, form feeds and carriage returns, on the changed element and on each descendant a set's walk reads" {
     try helpers.onFreshThread(classListsSplitOnAsciiWhitespace);
+}
+
+/// Batch 6 (E): a change under a parent whose style was never resolved -
+/// an element inserted and then filled before any read, as scripts build
+/// content - reaches no cached style: a cached style under the parent would
+/// have resolved the parent first (the lineage), and the parent records no
+/// structure until it is matched (Blink's ContainerNode::ChildrenChanged
+/// checks the ChildrenAffectedBy* flags style recalc sets).
+fn unstyledParentsChangeLocally() !void {
+    const page = try openHasCards("p:empty { outline-color: rgb(1, 2, 3); } .fresh p > span:first-child { color: rgb(4, 5, 6); }", "");
+    defer page.close();
+    // Neither the inserted root nor the paragraph inside it has a style
+    // state until the update or a read resolves them ([ruling
+    // stylerecalc1-18]).
+    try expectResolutions(page, "an inserted subtree's inner element filled before any read",
+        \\globalThis.fresh = document.createElement('div');
+        \\fresh.className = 'fresh';
+        \\fresh.innerHTML = '<p><b>a</b></p>';
+        \\$('feed').append(fresh);
+        \\globalThis.para = fresh.firstChild;
+        \\para.textContent = 'x';
+        \\para.append(document.createElement('span'));
+        \\para.prepend(document.createElement('span'));
+        \\$('card20').clientHeight;
+    , 1, 12);
+    try page.run(
+        \\if (getComputedStyle(para).outlineColor === 'rgb(1, 2, 3)') throw new Error('para matched :empty');
+        \\if (getComputedStyle(para.firstElementChild).color !== 'rgb(4, 5, 6)') throw new Error('first span: ' + getComputedStyle(para.firstElementChild).color);
+        \\if (getComputedStyle(para.lastElementChild).color === 'rgb(4, 5, 6)') throw new Error('last span matched :first-child');
+    );
+}
+
+test "a change under a parent whose style was never resolved reaches no cached style, to exact values" {
+    try helpers.onFreshThread(unstyledParentsChangeLocally);
+}
+
+/// [ruling stylerecalc1-18]: an insertion marks only the ancestors that
+/// already have a style state - it makes no ElementStyle, not for the
+/// inserted element nor for an ancestor never styled. A control's first
+/// ElementStyle is its first style (its style-state-created hook;
+/// font_loading.controlValueChanged reads it, and
+/// tests/html/style_font_set_state_test.zig pins it). The next update
+/// still resolves what was inserted: the marked update takes a state-less
+/// element it reaches under a marked ancestor as a whole subtree (Blink:
+/// the inserted node's own NeedsStyleRecalc flag, Node::SetNeedsStyleRecalc,
+/// and Node::MarkAncestorsWithChildNeedsStyleRecalc on its ancestors - a
+/// flag, no ComputedStyle).
+fn insertionMakesNoStyleState() !void {
+    const page = try openHasCards("", "");
+    defer page.close();
+    try page.run(
+        \\globalThis.bare = document.createElement('div');
+        \\bare.id = 'bare';
+        \\bare.innerHTML = '<p id="inner"></p>';
+        \\$('feed').append(bare);
+        \\globalThis.control = document.createElement('input');
+        \\control.id = 'control';
+        \\$('feed').append(control);
+        \\globalThis.deep = document.createElement('i');
+        \\deep.id = 'deep';
+        \\$('inner').append(deep);
+    );
+    const ids = [_][]const u8{ "bare", "inner", "control", "deep" };
+    for (ids) |id| {
+        if (dom.style.element_style.existingOf(try element(page, id)) != null) {
+            std.debug.print("insertion made a style state for #{s}\n", .{id});
+            return error.StyleStateAtInsertion;
+        }
+    }
+    // An inserted element whose inline style script then sets has a style
+    // state with no style in it, and no mark (its declaration block lives
+    // there): the update resolves it too - an animation set so starts at
+    // the next update (WPT's dom/events/Event-dispatch-on-disabled-
+    // elements.html appends a control and sets style.animation, reading
+    // nothing).
+    try page.run(
+        \\globalThis.inline = document.createElement('b');
+        \\inline.id = 'inline';
+        \\$('feed').append(inline);
+        \\inline.style.color = 'rgb(1, 2, 3)';
+    );
+    // The update resolves the five, and nothing else.
+    try expectResolutions(page, "five inserted elements at the next update", "$('card20').clientHeight;", 5, 10);
+    const all = ids ++ [_][]const u8{"inline"};
+    for (all) |id| {
+        const state = dom.style.element_style.existingOf(try element(page, id)) orelse return error.NotResolvedByTheUpdate;
+        if (state.cached == null) return error.NotResolvedByTheUpdate;
+    }
+}
+
+test "an insertion makes no style state - the next update resolves what was inserted" {
+    try helpers.onFreshThread(insertionMakesNoStyleState);
+}
+
+/// Batch 6 (D): a shadow root's children change - an element prepended or
+/// removed - reaching the positions and sibling relations of the shadow
+/// root's other children, not the document. The shadow root records no
+/// structure (it is no element), so every structural relation of its
+/// children is taken as read.
+fn shadowRootChildrenChangeLocally() !void {
+    const page = try openHasCards("", "<div id=\"host\"></div>");
+    defer page.close();
+    try page.run(
+        \\globalThis.shadow = $('host').attachShadow({ mode: 'open' });
+        \\shadow.innerHTML = '<div class="in" id="a"></div><div class="in" id="b"></div><style>.in:first-child { color: rgb(7, 8, 9); } .in + .in { background-color: rgb(10, 11, 12); } .in:nth-child(3) { opacity: 0.5; }</style>';
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight; getComputedStyle(shadow.getElementById('b')).color;");
+    try expectResolutions(page, "an element prepended to a shadow root", "globalThis.fresh = document.createElement('div'); fresh.className = 'in'; shadow.prepend(fresh); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\{
+        \\const a = shadow.getElementById('a'), b = shadow.getElementById('b');
+        \\if (getComputedStyle(fresh).color !== 'rgb(7, 8, 9)') throw new Error('fresh: ' + getComputedStyle(fresh).color);
+        \\if (getComputedStyle(a).color === 'rgb(7, 8, 9)') throw new Error('a still first');
+        \\if (getComputedStyle(a).backgroundColor !== 'rgb(10, 11, 12)') throw new Error('a not after an .in: ' + getComputedStyle(a).backgroundColor);
+        \\if (getComputedStyle(b).opacity !== '0.5') throw new Error('b not third: ' + getComputedStyle(b).opacity);
+        \\}
+    );
+    try expectResolutions(page, "an element removed from a shadow root", "fresh.remove(); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\{
+        \\  const a = shadow.getElementById('a'), b = shadow.getElementById('b');
+        \\  if (getComputedStyle(a).color !== 'rgb(7, 8, 9)') throw new Error('a not first again: ' + getComputedStyle(a).color);
+        \\  if (getComputedStyle(b).opacity === '0.5') throw new Error('b still third');
+        \\}
+    );
+}
+
+test "a shadow root's children inserted and removed reach the positions of its other children, not the document, to exact values" {
+    try helpers.onFreshThread(shadowRootChildrenChangeLocally);
+}
+
+/// Batch 6 (B): form controls and metas inserted or removed reach their own
+/// subtree unless something reads their presence elsewhere: a form's or
+/// fieldset's :valid/:invalid, a :default button, a radio group's
+/// :indeterminate (each only when the sheets use them), a legend (a
+/// fieldset's disabled descendants), a meta that sets the content language
+/// or the color schemes.
+fn formAndMetaInsertionsAreLocal() !void {
+    const page = try openHasCards("", "");
+    defer page.close();
+    try expectResolutions(page, "a subtree with a button and an input inserted", "globalThis.box = document.createElement('div'); box.innerHTML = '<button>b</button><input>'; $('feed').append(box); $('card20').clientHeight;", 1, 20);
+    try expectResolutions(page, "a meta inserted", "const m = document.createElement('meta'); m.name = 'description'; m.content = 'x'; document.head.append(m); $('card20').clientHeight;", 0, 5);
+    try expectResolutions(page, "the subtree removed", "box.remove(); $('card20').clientHeight;", 0, 5);
+}
+
+test "form controls and metas inserted or removed reach their own subtree when nothing reads their presence elsewhere" {
+    try helpers.onFreshThread(formAndMetaInsertionsAreLocal);
+}
+
+/// The same with :default in the sheets: a submit button inserted before a
+/// form's default button takes :default from it.
+fn defaultButtonFollowsInsertion() !void {
+    const page = try openHasCards("button:default { color: rgb(1, 2, 3); }", "<form id=\"fm\"><button id=\"b1\">1</button></form>");
+    defer page.close();
+    try page.run(
+        \\if (getComputedStyle($('b1')).color !== 'rgb(1, 2, 3)') throw new Error('b1 not default: ' + getComputedStyle($('b1')).color);
+        \\globalThis.b0 = document.createElement('button');
+        \\$('fm').prepend(b0);
+        \\if (getComputedStyle(b0).color !== 'rgb(1, 2, 3)') throw new Error('b0 not default: ' + getComputedStyle(b0).color);
+        \\if (getComputedStyle($('b1')).color === 'rgb(1, 2, 3)') throw new Error('b1 still default');
+        \\b0.remove();
+        \\if (getComputedStyle($('b1')).color !== 'rgb(1, 2, 3)') throw new Error('b1 not default again: ' + getComputedStyle($('b1')).color);
+    );
+}
+
+test "a button inserted before a form's default button takes :default from it, to exact values" {
+    try helpers.onFreshThread(defaultButtonFollowsInsertion);
+}
+
+/// Batch 6 (F): an element that anchors only :has() in subject compounds
+/// (`body:has(.flag)`) is itself what a change of an argument reaches - not
+/// its subtree - even when the sheets' other :has() rules are non-subject
+/// with a featureless subject (`.card:has(.flag2) > *`): Blink's
+/// AffectedBySubjectHas vs AffectedByNonSubjectHas, per element.
+fn subjectHasAnchorsChangeAlone() !void {
+    const page = try openHasCards("body:has(.flag) { outline-color: rgb(1, 2, 3); } .card:has(.flag2) > * { color: rgb(4, 5, 6); }", "");
+    defer page.close();
+    // The first .flag flips body's match: its style changes, and with it
+    // every style under it (the serial chain). A second leaves the match as
+    // it was: body alone, keeping its subtree - not body's subtree, as a
+    // non-subject anchor's would be.
+    _ = try resolutionsDuring(page, "$('card5').querySelector('.meta span').classList.add('flag'); $('card20').clientHeight;");
+    try expectResolutions(page, "a second argument class under a subject anchor", "$('card8').querySelector('.meta span').classList.add('flag'); $('card20').clientHeight;", 1, 60);
+    try page.run(
+        \\if (getComputedStyle(document.body).outlineColor !== 'rgb(1, 2, 3)') throw new Error('body: ' + getComputedStyle(document.body).outlineColor);
+        \\$('card8').querySelector('.meta span').classList.remove('flag');
+        \\if (getComputedStyle(document.body).outlineColor !== 'rgb(1, 2, 3)') throw new Error('body lost its match');
+        \\$('card5').querySelector('.meta span').classList.remove('flag');
+        \\if (getComputedStyle(document.body).outlineColor === 'rgb(1, 2, 3)') throw new Error('body still matches');
+        \\$('card6').querySelector('.meta span').classList.add('flag2');
+        \\if (getComputedStyle($('title6')).color !== 'rgb(4, 5, 6)') throw new Error('title6: ' + getComputedStyle($('title6')).color);
+        \\if (getComputedStyle($('title7')).color === 'rgb(4, 5, 6)') throw new Error('title7 matched');
+    );
+}
+
+test "an element anchoring only subject :has() is what a change of an argument reaches, not its subtree, to exact values" {
+    try helpers.onFreshThread(subjectHasAnchorsChangeAlone);
+}
+
+/// Batch 6 (F): a subject compound naming nothing itself but an :is() whose
+/// every argument names a class gives the descendant set those classes
+/// (Blink's ExtractInvalidationSetFeaturesFromSelectorList: NarrowToFeatures).
+fn isSubjectsNarrowTheirSets() !void {
+    const page = try openHasCards(".zone9 :is(.title, .meta) { background-color: rgb(7, 8, 9); }", "");
+    defer page.close();
+    try expectResolutions(page, "class zone9 on the section", "$('section').classList.add('zone9'); $('card20').clientHeight;", 250, 2000);
+    try page.run(
+        \\if (getComputedStyle($('title11')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('title11: ' + getComputedStyle($('title11')).backgroundColor);
+        \\if (getComputedStyle($('card11').querySelector('.meta')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('meta11');
+        \\if (getComputedStyle($('card11').querySelector('.list')).backgroundColor === 'rgb(7, 8, 9)') throw new Error('list11 matched');
+    );
+}
+
+test "an :is() subject whose every argument names a class narrows the descendant set to those classes, to exact values" {
+    try helpers.onFreshThread(isSubjectsNarrowTheirSets);
+}
+
+/// Batch 6 (A): an attribute nothing but selectors reads - tabindex, an
+/// author-defined name, an attribute in the XMLNS or XML namespace, an SVG
+/// presentation attribute (its own element's style) - reaches the element
+/// and what selectors naming it reach, not the document ([ruling
+/// stylerecalc1-13]: the audited reader table; Blink's
+/// StyleEngine::AttributeChangedForElement keys every attribute by its
+/// local name).
+fn attributesReachTheirReaders() !void {
+    const page = try openHasCards("", "<svg id=\"sv\"><path id=\"pt\" d=\"M0 0\"></path></svg><a id=\"ln\" href=\"#x\"><span>l</span></a>");
+    defer page.close();
+    try expectResolutions(page, "tabindex set", "$('card5').setAttribute('tabindex', '0'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "an author attribute set", "$('card5').setAttribute('ad-label-text', 'x'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "xmlns:xlink set on an svg", "$('sv').setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xlink', 'http://www.w3.org/1999/xlink'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "xml:space set on a path", "$('pt').setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "an svg path's d changed", "$('pt').setAttribute('d', 'M1 1'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "a link's href changed", "$('ln').setAttribute('href', '#y'); $('card20').clientHeight;", 1, 4);
+}
+
+test "an attribute nothing but selectors reads reaches its element and the selectors naming it, not the document" {
+    try helpers.onFreshThread(attributesReachTheirReaders);
+}
+
+/// [ruling stylerecalc1-13]'s exactness oracle for the audited reader
+/// table: every attribute name of HTML's attribute index (less those that
+/// load or navigate), the obsolete presentational attributes the rendering
+/// section maps, the SVG presentation attributes, the namespaced ones
+/// (xmlns, xmlns:xlink, xlink:href, xlink:title, xml:lang, xml:space) and
+/// author names, each set, changed and removed on the elements it applies
+/// to (and on generic and SVG elements), and after each, every element's
+/// cached style compared with a full recompute. Every attribute the table
+/// has a row for runs every time; of the rest - read only by the selectors
+/// naming them, the table's default - one pair in sixteen, picked by the
+/// launcher's seed (std.testing.random_seed), so a run stays short enough
+/// for verify's repeats and the seeds cover the rest over runs. The full set -
+/// every pair, both variants, every element's ::before - runs in the eight
+/// "full set" tests, skipped unless CRANE_ORACLE_FULL=1:
+///   CRANE_ORACLE_FULL=1 zig build test -j2 -Dspec=html -Dlaunch-seed=random \
+///     -Dtest-file=tests/html/stylerecalc1_forced_read_test.zig
+/// (a full run reports them PASS, a routine one SKIP). Run it after any
+/// change to the reader table ([ruling stylerecalc1-13], main 12-09). A mismatch names the
+/// attribute: the table lacks a reader, and gets the row. Each row is
+/// exercised where the element's own style stays as it was (else the
+/// serial chain re-resolves its subtree whatever the row says), and in a
+/// second variant whose sheets read no form-owner state, so the form
+/// attributes take their own rows. Rows past the element's subtree have a
+/// place only they reach: a link's and a dir change's next sibling
+/// (`:link + map`, `:dir(rtl) + span`) and a dir change's dir=auto
+/// ancestor (#o-auto, whose direction its child's strong character sets
+/// until the child takes a dir); and the :has() anchors above an element
+/// whose state an attribute moves - its parent, and the element itself
+/// for the states its descendants take from it (`:has(> :lang(ar)) +
+/// span` on #o-div's children; `:has(> :in-range)` on the number input's
+/// fieldset, which readonly and disabled bar from validation, and `~ i`
+/// past its next sibling, which :read-only's `+` reaches anyway; no
+/// :read-write rule sits in a :has(), whose walk would re-resolve the
+/// fieldset and every control in it whatever readonly's row says). Each
+/// :has() names its anchor's type (div, fieldset): an untyped one makes
+/// every element an anchor, the form among them, and its walk re-resolved
+/// the form whatever the form-owner row said (the drop-one probe a-form
+/// passed). Crane has
+/// no cellpadding hint yet (GitHub #238): the table rows' cellpadding has
+/// no reader to find.
+const attribute_oracle_setup =
+    \\const oracleCases = [["abbr",null,["th"],"a","b"],["accept",null,["input"],"a","b"],["accept-charset",null,["form"],"a","b"],["accesskey",null,["*"],"a","b"],["action",null,["form"],"a","b"],["alpha",null,["input"],"a","b"],["alt",null,["area"],"a","b"],["autocapitalize",null,["*"],"a","b"],["autocomplete",null,["form","input"],"a","b"],["autocorrect",null,["*"],"a","b"],["autofocus",null,["*"],"a","b"],["checked",null,["input"],"","x"],["cite",null,["blockquote"],"a","b"],["class",null,["*"],"k1","k2"],["closedby",null,["dialog"],"a","b"],["colorspace",null,["input"],"a","b"],["cols",null,["textarea"],"3","9"],["colspan",null,["td"],"2","3"],["command",null,["button"],"a","b"],["commandfor",null,["button"],"a","b"],["content",null,["meta"],"dark","light"],["contenteditable",null,["*"],"true","false"],["coords",null,["area"],"a","b"],["datetime",null,["del","time"],"a","b"],["dir",null,["*","bdo"],"rtl","auto"],["dirname",null,["input"],"a","b"],["disabled",null,["button","fieldset"],"","x"],["draggable",null,["*"],"a","b"],["enctype",null,["form"],"a","b"],["enterkeyhint",null,["*"],"a","b"],["for",null,["label","output"],"in-text","nope"],["form",null,["button","fieldset"],"fm","nope"],["formaction",null,["button"],"a","b"],["formenctype",null,["button"],"a","b"],["formmethod",null,["button"],"a","b"],["formnovalidate",null,["button"],"","x"],["formtarget",null,["button"],"a","b"],["headers",null,["td"],"th1","nope"],["headingoffset",null,["*"],"1","3"],["headingreset",null,["*"],"","x"],["height",null,["canvas"],"10","20"],["hidden",null,["*"],"","until-found"],["high",null,["meter"],"8","2"],["href",null,["a"],"#a","#b"],["http-equiv",null,["meta"],"content-language","refresh"],["id",null,["*"],"i1","i2"],["inert",null,["*"],"","x"],["inputmode",null,["*"],"a","b"],["itemid",null,["*"],"a","b"],["itemprop",null,["*"],"a","b"],["itemref",null,["*"],"a","b"],["itemscope",null,["*"],"a","b"],["itemtype",null,["*"],"a","b"],["label",null,["optgroup"],"l",""],["lang",null,["*"],"fr","ar"],["list",null,["input"],"dl1","nope"],["low",null,["meter"],"2","8"],["max",null,["input","meter"],"4","1"],["maxlength",null,["input"],"1","9"],["method",null,["form"],"a","b"],["min",null,["input","meter"],"3","10"],["minlength",null,["input"],"3","0"],["multiple",null,["input"],"","x"],["name",null,["button","details","fieldset","form"],"g1","g2"],["nonce",null,["*"],"a","b"],["novalidate",null,["form"],"","x"],["open",null,["details","dialog"],"","x"],["optimum",null,["meter"],"5","1"],["pattern",null,["input"],"[0-9]+","x"],["placeholder",null,["input"],"p",""],["popover",null,["*"],"auto","manual"],["popovertarget",null,["button"],"a","b"],["popovertargetaction",null,["button"],"a","b"],["readonly",null,["input"],"","x"],["required",null,["input"],"","x"],["reversed",null,["ol"],"","x"],["rows",null,["textarea"],"3","9"],["rowspan",null,["td"],"2","3"],["scope",null,["th"],"row","col"],["selected",null,["option"],"","x"],["shape",null,["area"],"a","b"],["size",null,["input","select"],"3","1"],["slot",null,["*"],"s1","s2"],["span",null,["col","colgroup"],"2","3"],["spellcheck",null,["*"],"a","b"],["start",null,["ol"],"3","7"],["step",null,["input"],"2","any"],["style",null,["*"],"color: rgb(9, 9, 9)","opacity: 0.5"],["switch",null,["input"],"","x"],["tabindex",null,["*"],"0","-1"],["target",null,["a","form"],"a","b"],["title",null,["*","abbr","dfn","input"],"a","b"],["translate",null,["*"],"no","yes"],["value",null,["button","data","input","li"],"5","x"],["width",null,["canvas"],"10","20"],["wrap",null,["textarea"],"hard","soft"],["writingsuggestions",null,["*"],"a","b"],["name",null,["meta"],"color-scheme","description"],["content",null,["meta"],"dark","light"],["align",null,["div","p","td","table"],"center","right"],["valign",null,["td","tr","tbody"],"top","bottom"],["bgcolor",null,["body","table","td","tr"],"red","blue"],["background",null,["body","td"],"#a","#b"],["border",null,["table","img"],"1","3"],["cellpadding",null,["table"],"5","10"],["cellspacing",null,["table"],"4","8"],["rules",null,["table"],"all","cols"],["frame",null,["table"],"box","void"],["nowrap",null,["td"],"","x"],["text",null,["body"],"red","blue"],["link",null,["body"],"red","blue"],["vlink",null,["body"],"red","blue"],["alink",null,["body"],"red","blue"],["face",null,["font"],"serif","monospace"],["color",null,["font","hr"],"red","blue"],["size",null,["font","hr"],"3","5"],["noshade",null,["hr"],"","x"],["clear",null,["br"],"","x"],["compact",null,["ol","ul"],"","x"],["type",null,["ol","ul","li","input"],"checkbox","radio"],["hspace",null,["img"],"5","9"],["vspace",null,["img"],"5","9"],["char",null,["td"],"","x"],["charoff",null,["td"],"","x"],["abbr",null,["td"],"","x"],["axis",null,["td"],"","x"],["marginwidth",null,["body"],"5","9"],["marginheight",null,["body"],"5","9"],["leftmargin",null,["body"],"5","9"],["topmargin",null,["body"],"5","9"],["value",null,["li"],"5","9"],["alignment-baseline",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["baseline-shift",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip-path",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip-rule",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["color-interpolation",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color-interpolation-filters",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["cursor",null,["svg:rect","svg:text","svg:g","svg:a"],"pointer","auto"],["cx",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["cy",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["d",null,["svg:rect","svg:text","svg:g","svg:a"],"M0 0 L5 5","M1 1"],["direction",null,["svg:rect","svg:text","svg:g","svg:a"],"rtl","ltr"],["display",null,["svg:rect","svg:text","svg:g","svg:a"],"none","inline"],["dominant-baseline",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["fill",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["fill-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["fill-rule",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["filter",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["flood-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["flood-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-family",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-size",null,["svg:rect","svg:text","svg:g","svg:a"],"20","9"],["font-size-adjust",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-stretch",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-style",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-variant",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-weight",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["glyph-orientation-horizontal",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["glyph-orientation-vertical",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["height",null,["svg:rect","svg:text","svg:g","svg:a"],"10","20"],["image-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["letter-spacing",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["lighting-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-end",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-mid",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-start",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["mask",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["mask-type",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"0.5","1"],["overflow",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["paint-order",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["pointer-events",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["r",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["rx",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["ry",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["shape-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stop-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stop-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["stroke-dasharray",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-dashoffset",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-linecap",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-linejoin",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-miterlimit",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-width",null,["svg:rect","svg:text","svg:g","svg:a"],"2","5"],["text-anchor",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-decoration",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-overflow",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["transform",null,["svg:rect","svg:text","svg:g","svg:a"],"translate(1)","scale(2)"],["transform-origin",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["unicode-bidi",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["vector-effect",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["visibility",null,["svg:rect","svg:text","svg:g","svg:a"],"hidden","visible"],["white-space",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["width",null,["svg:rect","svg:text","svg:g","svg:a"],"10","20"],["word-spacing",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["writing-mode",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["x",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["y",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["href",null,["svg:rect","svg:text","svg:g","svg:a"],"#a","#b"],["class",null,["svg:rect","svg:text","svg:g","svg:a"],"k1","k2"],["style",null,["svg:rect","svg:text","svg:g","svg:a"],"fill: red","opacity: 0.5"],["viewBox",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["preserveAspectRatio",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["lang",null,["svg:rect","svg:text","svg:g","svg:a"],"fr","ar"],["xmlns","http://www.w3.org/2000/xmlns/",["svg:svg"],"http://www.w3.org/2000/svg","x"],["xmlns:xlink","http://www.w3.org/2000/xmlns/",["svg:svg","svg:g"],"http://www.w3.org/1999/xlink","x"],["xlink:href","http://www.w3.org/1999/xlink",["svg:a","svg:use"],"#a","#b"],["xlink:title","http://www.w3.org/1999/xlink",["svg:a"],"t","u"],["xml:lang","http://www.w3.org/XML/1998/namespace",["svg:g","svg:text","div"],"fr","ar"],["xml:space","http://www.w3.org/XML/1998/namespace",["svg:text"],"preserve","default"],["slot",null,["host-child"],"s2","s1"],["name",null,["slot"],"s2","s3"],["disabled",null,["input","select","textarea","optgroup"],"","x"],["ad-label-text",null,["*"],"x","y"],["data-k",null,["*"],"1","2"],["aria-hidden",null,["*"],"true","false"],["x-y",null,["*","svg:rect"],"a","b"],["foo",null,["*","input"],"a","b"]];
+    \\globalThis.oracleCases = oracleCases;
+    \\const oracleHead = `<meta name="color-scheme" content="light"><meta name="description" content="d"><style>
+    \\@namespace xml url(http://www.w3.org/XML/1998/namespace);
+    \\@namespace xl url(http://www.w3.org/1999/xlink);
+    \\.t { transition: opacity 1s; }
+    \\:link { color: rgb(1, 0, 0); } :link span { background-color: rgb(1, 0, 0); } :any-link > b { color: rgb(2, 0, 0); } :link + map { outline-color: rgb(1, 2, 0); }
+    \\:visited { outline-color: rgb(1, 1, 0); }
+    \\input:disabled, button:disabled { color: rgb(3, 0, 0); } :disabled ~ span { color: rgb(3, 1, 0); } fieldset:disabled span { background-color: rgb(3, 2, 0); }
+    \\:enabled + i { color: rgb(4, 0, 0); } option:disabled { color: rgb(4, 1, 0); }
+    \\:checked { color: rgb(5, 0, 0); } :checked + span { color: rgb(5, 1, 0); }
+    \\:default { outline-color: rgb(6, 0, 0); } :default ~ i { color: rgb(6, 1, 0); }
+    \\:indeterminate { color: rgb(7, 0, 0); } :indeterminate + span { color: rgb(7, 1, 0); }
+    \\:required { color: rgb(8, 0, 0); } :optional + span { color: rgb(8, 1, 0); }
+    \\:read-only + b { color: rgb(9, 0, 0); } :read-write span { color: rgb(9, 1, 0); } :read-write { background-color: rgb(9, 2, 0); }
+    \\:placeholder-shown ~ span { color: rgb(10, 0, 0); } :placeholder-shown { background-color: rgb(10, 1, 0); }
+    \\:valid { color: rgb(11, 0, 0); } form:invalid span { color: rgb(11, 1, 0); } fieldset:valid b { color: rgb(11, 2, 0); } :invalid { background-color: rgb(11, 3, 0); }
+    \\:in-range + span { color: rgb(12, 0, 0); } :out-of-range { color: rgb(12, 1, 0); } :in-range ~ i { padding-top: 1px; }
+    \\:open > span { color: rgb(13, 0, 0); } details:open summary { color: rgb(13, 1, 0); } dialog:open { background-color: rgb(13, 2, 0); }
+    \\:lang(fr) span { color: rgb(14, 0, 0); } :lang(ar) { color: rgb(14, 1, 0); }
+    \\:dir(rtl) span { color: rgb(15, 0, 0); } :dir(ltr) > b { color: rgb(15, 1, 0); } :dir(rtl) + span { outline-color: rgb(15, 2, 0); }
+    \\:popover-open { color: rgb(16, 0, 0); } :modal { color: rgb(16, 1, 0); }
+    \\:heading(2) { border-bottom-color: rgb(17, 0, 0); } div:has(> :heading(2)) + span { margin-bottom: 1px; }
+    \\fieldset:has(> :disabled) { order: 1; } fieldset:has(> :disabled) + * { z-index: 2; } fieldset:has(> :required) { orphans: 3; } fieldset:has(> :in-range) { text-indent: 1px; }
+    \\fieldset:has(> :out-of-range) { widows: 3; } div:has(> :lang(ar)) + span { margin-left: 1px; } div:has(> :dir(rtl)) + span { margin-right: 1px; }
+    \\div[xml|lang] { outline-color: rgb(20, 0, 0); } :lang(fr) rect { stroke-width: 3px; } :lang(ar) path { stroke-width: 4px; } [xl|href] > * { outline-color: rgb(20, 1, 0); }
+    \\[ad-label-text] span { color: rgb(21, 0, 0); } [tabindex] > b { color: rgb(21, 1, 0); } [lang|=fr] i { color: rgb(21, 2, 0); }
+    \\[dir=rtl] b { outline-color: rgb(21, 3, 0); } [type=checkbox] + span { outline-color: rgb(21, 4, 0); } [hidden] + span { outline-color: rgb(21, 5, 0); }
+    \\[name] ~ i { outline-color: rgb(21, 6, 0); } [slot] { outline-color: rgb(21, 7, 0); } [inert] span { outline-color: rgb(21, 8, 0); }
+    \\:empty { border-top-color: rgb(22, 0, 0); } li:first-child { border-top-color: rgb(22, 1, 0); } td + td { border-top-color: rgb(22, 2, 0); }
+    \\::part(p1) { color: rgb(23, 0, 0); } ::slotted(span) { color: rgb(23, 1, 0); } :defined { border-bottom-color: rgb(24, 0, 0); }
+    \\rect, text, g, path, use { fill: rgb(25, 0, 0); } a text { stroke: rgb(25, 1, 0); }
+    \\</style>`;
+    \\// The table hints: Crane has no cellpadding hint yet (GitHub #238), so the table rows' cellpadding has no reader to find.
+    \\// Variant 1: no rule reads a form owner's or radio group's state, and no :disabled in an ancestor position,
+    \\// so the form attributes take their own rows (Features.reads_form_aggregate stays false).
+    \\document.head.innerHTML = globalThis.oracleVariant === 1
+    \\  ? oracleHead.split('\n').map((line) => (line.includes('{') && !line.startsWith('@') && !line.includes('<') ? (line.match(/[^{}]+\{[^}]*\}/g) || []).filter((rule) => !/:valid|:invalid|:default|:indeterminate|fieldset:disabled/.test(rule)).join(' ') : line)).join('\n')
+    \\  : oracleHead;
+    \\document.body.className = 't';
+    \\document.body.innerHTML = `
+    \\<div id="o-div" class="t"><span>s</span><b>b</b><i>i</i><h1>h</h1></div><span id="o-span"><span>s</span><b>b</b></span>
+    \\<p lang="fr"><span>s</span><i>i</i><b dir="rtl">x</b></p>
+    \\<div dir="auto" id="o-auto"><span id="o-in">&#x5d0;</span></div>
+    \\<a href="#x"><span>s</span><b>b</b></a><map name="m"><area href="#y" alt="a"></map>
+    \\<blockquote><q><span>q</span></q></blockquote><del><span>d</span></del><ins><b>i</b></ins><data value="1">d</data><time>t</time><abbr>ab</abbr>
+    \\<form id="fm"><fieldset><legend>l<span>s</span></legend><input id="in-text"><span>s</span><i>i</i>
+    \\<input type="checkbox"><span>s</span><input type="radio" name="g1"><span>s</span><input type="radio" name="g1"><span>s</span>
+    \\<input type="number" min="1" max="9" value="5"><span>s</span><input type="submit"><i>i</i><button>b<b>b</b></button>
+    \\<select><option>a</option><optgroup label="g"><option>b</option></optgroup></select><textarea>t</textarea><span>s</span>
+    \\<output>o</output><meter value="0.5">m</meter><progress value="1" max="2">p</progress><label for="in-text">l<span>s</span></label></fieldset>
+    \\<datalist id="dl1"><option value="v"></option></datalist></form>
+    \\<details><summary>s</summary><span>d</span></details><dialog><span>d</span></dialog>
+    \\<ol><li><span>a</span></li><li>b</li></ol><ul><li>c</li></ul><dl><dt>t</dt><dd>d</dd></dl>
+    \\<table><caption>c</caption><colgroup><col></colgroup><tbody><tr><th id="th1">h</th><td>a<span>s</span></td><td>b</td></tr></tbody></table>
+    \\<font>f<span>s</span></font><hr><br><canvas>c</canvas><pre>p</pre>
+    \\<div contenteditable="false"><span>e</span><b>b</b></div><div popover><span>p</span></div>
+    \\<div id="host"></div>
+    \\<svg id="sv"><g><rect width="5" height="5"></rect><text>t</text><path d="M0 0"></path></g><a href="#z"><text>l</text></a><use href="#g"></use></svg>`;
+    \\const root = document.getElementById('host').attachShadow({ mode: 'open' });
+    \\root.innerHTML = '<style>slot[name=s1] { color: rgb(30, 0, 0); } slot:not([name]) { color: rgb(30, 1, 0); }</style><slot name="s1"><i>fallback</i></slot><slot></slot><b part="p1">p</b><span exportparts="p1">e</span>';
+    \\document.getElementById('host').innerHTML = '<span slot="s1">a</span><span>b</span>';
+    \\globalThis.oraclePairs = [];
+    \\// The attributes the reader table has a row for (readersOf), and the form controls.
+    \\const oracleRows = new Set(['lang', 'xml:lang', 'dir', 'href', 'xlink:href', 'slot', 'name', 'link', 'vlink', 'alink', 'content', 'http-equiv',
+    \\  'border', 'cellpadding', 'cellspacing', 'rules', 'frame', 'contenteditable', 'exportparts', 'open', 'popover', 'disabled', 'type', 'checked',
+    \\  'selected', 'value', 'required', 'readonly', 'placeholder', 'min', 'max', 'step', 'pattern', 'minlength', 'maxlength', 'low', 'high', 'optimum',
+    \\  'multiple', 'size', 'form', 'novalidate', 'formnovalidate', 'label', 'list', 'headingoffset', 'headingreset', 'class', 'id', 'style']);
+    \\const oracleFormTags = new Set(['input', 'button', 'select', 'option', 'optgroup', 'textarea', 'output', 'meter', 'progress', 'fieldset', 'form', 'label']);
+    \\const oracleMix = (x) => { x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); return (x ^ (x >>> 16)) >>> 0; };
+    \\let tail = 0;
+    \\for (let c = 0; c < oracleCases.length; c++) {
+    \\  for (const tag of oracleCases[c][2]) {
+    \\    let targets;
+    \\    if (tag === '*') targets = [document.getElementById('o-div'), document.getElementById('o-span')].concat(oracleCases[c][0] === 'dir' ? [document.getElementById('o-in')] : []);
+    \\    else if (tag.startsWith('svg:')) targets = [tag === 'svg:svg' ? document.getElementById('sv') : document.querySelector('#sv ' + tag.slice(4))];
+    \\    else if (tag === 'meta') targets = [document.head.querySelector('meta')];
+    \\    else if (tag === 'body') targets = [document.body];
+    \\    else if (tag === 'slot') targets = [root.querySelector('slot')];
+    \\    else if (tag === 'host-child') targets = [document.getElementById('host').firstElementChild];
+    \\    else if (tag === 'input') targets = [document.body.querySelector('input'), document.body.querySelector('input[type=number]')];
+    \\    else targets = [document.body.querySelector(tag)];
+    \\    for (const t of targets) {
+    \\      if (!t) continue;
+    \\      const row = oracleRows.has(oracleCases[c][0]);
+    \\      // Variant 1 is for the form rows: their attributes on form controls.
+    \\      if (globalThis.oracleVariant === 1) { if (oracleFull || (row && oracleFormTags.has(t.localName))) oraclePairs.push([c, t]); continue; }
+    \\      // Every row's attributes, every run; of the rest (read by the selectors naming them
+    \\      // alone), one in sixteen, picked by the launcher's seed.
+    \\      if (row || oracleFull || oracleMix((tail++) ^ oracleSeed) % 16 === 0) oraclePairs.push([c, t]);
+    \\    }
+    \\  }
+    \\}
+    \\globalThis.oracleCount = () => oraclePairs.length;
+    \\globalThis.oracleApply = (i, step) => {
+    \\  const [c, target] = oraclePairs[i];
+    \\  const [name, ns, , v1, v2] = oracleCases[c];
+    \\  try {
+    \\    if (step === 2) { if (ns) target.removeAttributeNS(ns, name.includes(':') ? name.split(':')[1] : name); else target.removeAttribute(name); return; }
+    \\    const value = step === 0 ? v1 : v2;
+    \\    if (ns) target.setAttributeNS(ns, name, value); else target.setAttribute(name, value);
+    \\  } catch (e) {}
+    \\};
+    \\globalThis.oracleDescribe = (i, step) => {
+    \\  const [c, target] = oraclePairs[i];
+    \\  const [name, ns, , v1, v2] = oracleCases[c];
+    \\  return (ns ? '{' + ns + '}' : '') + name + ' on <' + target.localName + '> ' + ['set to "' + v1 + '"', 'changed to "' + v2 + '"', 'removed'][step];
+    \\};
+    \\const props = ['color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'display', 'opacity', 'visibility', 'paddingTop',
+    \\  'borderTopWidth', 'textAlign', 'verticalAlign', 'direction', 'fontFamily', 'fontSize', 'fontWeight', 'whiteSpace', 'width', 'height', 'fill', 'stroke',
+    \\  'strokeWidth', 'cursor', 'pointerEvents', 'userSelect', 'marginTop', 'listStyleType', 'textDecorationLine', 'order', 'zIndex', 'orphans', 'widows',
+    \\  'textIndent', 'marginLeft', 'marginRight', 'marginBottom'];
+    \\globalThis.oracleSnapshot = () => {
+    \\  const out = [];
+    \\  let n = 0;
+    \\  const visit = (scope) => {
+    \\    for (const e of scope.querySelectorAll('*')) {
+    \\      const s = getComputedStyle(e);
+    \\      out.push((n++) + ' ' + e.localName + ': ' + props.map((p) => s[p]).join('|') + (oracleFull || e.localName === 'q' ? '|' + getComputedStyle(e, '::before').content : ''));
+    \\      if (e.shadowRoot) visit(e.shadowRoot);
+    \\    }
+    \\  };
+    \\  visit(document);
+    \\  return out.join('\n');
+    \\};
+;
+
+const oracle_groups = 8;
+
+fn attributeOracle(group: usize, variant: u8, full: bool) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    var set_variant: [128]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&set_variant, "globalThis.oracleVariant = {d}; globalThis.oracleSeed = {d}; globalThis.oracleFull = {};", .{ variant, @as(u32, @truncate(std.testing.random_seed)), full }));
+    try page.run(attribute_oracle_setup);
+    const document = documentOf(page);
+    const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
+    const warm = try page.evaluate("String(oracleSnapshot().length)");
+    std.testing.allocator.free(warm);
+    const total_text = try page.evaluate("String(oracleCount())");
+    defer std.testing.allocator.free(total_text);
+    const total = try std.fmt.parseInt(usize, total_text, 10);
+    // Every mismatch is named before the test fails: the full recompute
+    // after each step leaves every style current, so one missing reader
+    // hides no other.
+    var stale: usize = 0;
+    var index: usize = group;
+    while (index < total) : (index += oracle_groups) {
+        var step: usize = 0;
+        while (step < 3) : (step += 1) {
+            var source: [96]u8 = undefined;
+            try page.run(try std.fmt.bufPrint(&source, "oracleApply({d}, {d}); document.body.clientHeight;", .{ index, step }));
+            const cached = try page.evaluate("oracleSnapshot()");
+            defer std.testing.allocator.free(cached);
+            engine.environmentChanged();
+            const scratch = try page.evaluate("oracleSnapshot()");
+            defer std.testing.allocator.free(scratch);
+            if (!std.mem.eql(u8, cached, scratch)) {
+                const what = try page.evaluate(try std.fmt.bufPrint(&source, "oracleDescribe({d}, {d})", .{ index, step }));
+                defer std.testing.allocator.free(what);
+                var cached_lines = std.mem.splitScalar(u8, cached, '\n');
+                var scratch_lines = std.mem.splitScalar(u8, scratch, '\n');
+                while (cached_lines.next()) |a| {
+                    const b = scratch_lines.next() orelse "";
+                    if (std.mem.eql(u8, a, b)) continue;
+                    std.debug.print("attribute oracle: {s}: a cached style differs from a full recompute\n  cached:  {s}\n  scratch: {s}\n", .{ what, a, b });
+                    break;
+                }
+                stale += 1;
+            }
+        }
+    }
+    if (stale != 0) return error.StaleStyle;
+}
+
+fn attributeOracle1() !void {
+    try attributeOracle(0, 0, false);
+}
+
+fn attributeOracleNoFormOwner1() !void {
+    try attributeOracle(0, 1, false);
+}
+
+test "attribute oracle 1 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner1);
+}
+
+test "attribute oracle 1 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle1);
+}
+
+fn attributeOracle2() !void {
+    try attributeOracle(1, 0, false);
+}
+
+fn attributeOracleNoFormOwner2() !void {
+    try attributeOracle(1, 1, false);
+}
+
+test "attribute oracle 2 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner2);
+}
+
+test "attribute oracle 2 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle2);
+}
+
+fn attributeOracle3() !void {
+    try attributeOracle(2, 0, false);
+}
+
+fn attributeOracleNoFormOwner3() !void {
+    try attributeOracle(2, 1, false);
+}
+
+test "attribute oracle 3 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner3);
+}
+
+test "attribute oracle 3 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle3);
+}
+
+fn attributeOracle4() !void {
+    try attributeOracle(3, 0, false);
+}
+
+fn attributeOracleNoFormOwner4() !void {
+    try attributeOracle(3, 1, false);
+}
+
+test "attribute oracle 4 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner4);
+}
+
+test "attribute oracle 4 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle4);
+}
+
+fn attributeOracle5() !void {
+    try attributeOracle(4, 0, false);
+}
+
+fn attributeOracleNoFormOwner5() !void {
+    try attributeOracle(4, 1, false);
+}
+
+test "attribute oracle 5 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner5);
+}
+
+test "attribute oracle 5 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle5);
+}
+
+fn attributeOracle6() !void {
+    try attributeOracle(5, 0, false);
+}
+
+fn attributeOracleNoFormOwner6() !void {
+    try attributeOracle(5, 1, false);
+}
+
+test "attribute oracle 6 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner6);
+}
+
+test "attribute oracle 6 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle6);
+}
+
+fn attributeOracle7() !void {
+    try attributeOracle(6, 0, false);
+}
+
+fn attributeOracleNoFormOwner7() !void {
+    try attributeOracle(6, 1, false);
+}
+
+test "attribute oracle 7 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner7);
+}
+
+test "attribute oracle 7 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle7);
+}
+
+fn attributeOracle8() !void {
+    try attributeOracle(7, 0, false);
+}
+
+fn attributeOracleNoFormOwner8() !void {
+    try attributeOracle(7, 1, false);
+}
+
+test "attribute oracle 8 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner8);
+}
+
+test "attribute oracle 8 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle8);
+}
+
+/// Whether the full oracle set runs (`attribute_oracle_setup`'s doc).
+fn oracleFull() bool {
+    const value = std.testing.environ.getPosix("CRANE_ORACLE_FULL") orelse return false;
+    return std.mem.eql(u8, value, "1");
+}
+
+fn attributeOracleFull(group: usize) !void {
+    try attributeOracle(group, 0, true);
+    try attributeOracle(group, 1, true);
+}
+
+fn attributeOracleFull1() !void {
+    try attributeOracleFull(0);
+}
+
+test "attribute oracle, full set 1 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull1);
+}
+
+fn attributeOracleFull2() !void {
+    try attributeOracleFull(1);
+}
+
+test "attribute oracle, full set 2 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull2);
+}
+
+fn attributeOracleFull3() !void {
+    try attributeOracleFull(2);
+}
+
+test "attribute oracle, full set 3 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull3);
+}
+
+fn attributeOracleFull4() !void {
+    try attributeOracleFull(3);
+}
+
+test "attribute oracle, full set 4 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull4);
+}
+
+fn attributeOracleFull5() !void {
+    try attributeOracleFull(4);
+}
+
+test "attribute oracle, full set 5 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull5);
+}
+
+fn attributeOracleFull6() !void {
+    try attributeOracleFull(5);
+}
+
+test "attribute oracle, full set 6 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull6);
+}
+
+fn attributeOracleFull7() !void {
+    try attributeOracleFull(6);
+}
+
+test "attribute oracle, full set 7 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull7);
+}
+
+fn attributeOracleFull8() !void {
+    try attributeOracleFull(7);
+}
+
+test "attribute oracle, full set 8 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull8);
 }
 
 fn unchangedValuesReachNoStyle() !void {

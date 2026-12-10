@@ -907,7 +907,9 @@ pub fn call_static_createObjectURL(instance: *runtime.Instance, obj: typedefs.Bl
 
     // "The user agent's blob URL store": the Browser's the current settings
     // object belongs to - a supplement of its scope, so a blob URL one
-    // Browser made resolves in no other. A realm no Browser made has none.
+    // Browser made resolves in no other - or, when the Browser shares a
+    // Profile, the Profile's, which each of its Browsers reads (lane conc1
+    // B5a). A realm no Browser made has none.
     const store = blobURLStoreOf(realm) orelse return error.InvalidStateError;
 
     // `obj` is (Blob or MediaSource), converted by the binding (WebIDL
@@ -941,8 +943,8 @@ pub fn call_static_createObjectURL(instance: *runtime.Instance, obj: typedefs.Bl
     // Create the blob URL. Its entry's environment is the current settings
     // object - its realm - whose end removes it (`removeBlobURLEntries`). The
     // string is made with the allocator the binding frees the result with
-    // (`instance`'s realm's), not the store's: the store is the Browser's,
-    // and will be shared by several (tmp/plans/conc1-design.md, B1).
+    // (`instance`'s realm's), not the store's: the store is the Profile's
+    // when the Browser shares one (lane conc1 B5a), and outlives it.
     const blob_url = try store.createObjectURLIn(instance.ctx.allocator, blob_data, storage_key.value, storage_key.origin_nonce, @ptrCast(realm));
 
     // Return as DOMString (take ownership of the allocated URL string)

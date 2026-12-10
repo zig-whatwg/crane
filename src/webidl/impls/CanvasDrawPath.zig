@@ -6,7 +6,8 @@
 //! whichever 2D context includes this mixin (dom.canvas_2d holds its
 //! state). Crane 0.1 has no rasterizer (the user's ruling on GitHub #221):
 //! fill and stroke run every step up to painting and paint nothing; clip
-//! changes the clipping region, which is drawing state.
+//! changes the clipping region, which is drawing state; isPointInPath and
+//! isPointInStroke are the path's geometry (dom.canvas_path).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -148,22 +149,113 @@ pub fn call_clip__1(instance: *runtime.Instance, path: *runtime.Instance, fillRu
     try clipSteps(try stateOf(instance), try pathOf(path), ruleOf(fillRule));
 }
 
-/// Operation: isPointInPath (both overloads): the hit test is path geometry
-/// (winding rules, the current transformation matrix), not implemented yet
-/// - its next batch (GitHub #221).
-pub fn call_isPointInPath(instance: *runtime.Instance, x: f64, y: f64, fillRule: webidl.Opt(enums.CanvasFillRule)) anyerror!bool {
-    _ = instance;
-    _ = x;
-    _ = y;
-    _ = fillRule;
-    return error.NotImplemented;
+/// The fill rule as dom.canvas_path names it.
+fn fillRuleOf(rule: enums.CanvasFillRule) dom.canvas_path.FillRule {
+    return switch (rule) {
+        ._nonzero_ => .nonzero,
+        ._evenodd_ => .evenodd,
+    };
 }
 
-/// Operation: isPointInStroke (both overloads): as isPointInPath, with the
-/// line styles' stroke - the next batch (GitHub #221).
+/// The is point in path steps given context, a Path2D-or-null path, x, y and
+/// a fill rule.
+///
+/// A context whose current transformation matrix has no inverse answers
+/// false. WPT html/canvas/element/path-objects/2d.path.isPointInPath.basic
+/// asserts it (scale(0, 0), then a rectangle around (0, 0): false), and
+/// Chrome 159, Firefox 162 and Safari 27.2 all pass it (wpt.fyi aligned
+/// stable runs of 2026-12-09, WPT 4b24294e92); Blink's
+/// Canvas2DRecorderContext::IsPointInPathInternal returns false for a
+/// non-invertible matrix (canvas_2d_recorder_context.cc). The spec's model
+/// - every point of the path collapsed onto (0, 0), which "on the path
+/// itself" would make inside - does not say so: golden rule 2, the
+/// browsers.
+fn isPointInPathSteps(state: *dom.canvas_2d.Context2D, path: ?*dom.canvas_path.Owned, x: f64, y: f64, fill_rule: enums.CanvasFillRule) !bool {
+    // 1. If x or y are infinite or NaN, then return false.
+    if (!std.math.isFinite(x) or !std.math.isFinite(y)) return false;
+    const inverse = state.drawing.transform.invert() orelse return false;
+    // 2. If the point given by the x and y coordinates, when treated as
+    //    coordinates in the canvas coordinate space unaffected by the current
+    //    transformation, is inside the intended path for path as determined by
+    //    the fill rule, then return true. Open subpaths are implicitly closed;
+    //    points on the path itself are inside. The current default path is
+    //    in that space already; a Path2D's subpaths are "transformed
+    //    according to the current transformation matrix" - the same answer as
+    //    the point mapped back by its inverse, which is what is computed (no
+    //    copy of the path).
+    // 3. Return false.
+    if (path) |given| return dom.canvas_path.contains(state.allocator, given.path.commands.items, inverse.apply(.{ .x = x, .y = y }), fillRuleOf(fill_rule));
+    return dom.canvas_path.contains(state.allocator, state.path.commands.items, .{ .x = x, .y = y }, fillRuleOf(fill_rule));
+}
+
+/// The is point in stroke steps given context, a Path2D-or-null path, x and
+/// y. The trace uses context's line styles in the space the path's points
+/// were given in - its lineWidth, caps, joins, miter limit and dashes are in
+/// those units, as stroke() paints them ("the stroke style is affected by the
+/// transformation") - and the point is mapped into it by the inverse of the
+/// current transformation matrix; Blink's IsPointInStrokeInternal does the
+/// same (canvas_2d_recorder_context.cc), and WPT
+/// html/canvas/element/path-objects/2d.path.isPointInStroke.scaleddashes,
+/// which all three browsers pass (wpt.fyi, 2026-12-09, WPT 4b24294e92),
+/// measures the dashes in those units. A non-invertible matrix answers
+/// false (see isPointInPathSteps).
+fn isPointInStrokeSteps(state: *dom.canvas_2d.Context2D, path: ?*dom.canvas_path.Owned, x: f64, y: f64) !bool {
+    // 1. If x or y are infinite or NaN, then return false.
+    if (!std.math.isFinite(x) or !std.math.isFinite(y)) return false;
+    const transform = state.drawing.transform;
+    const inverse = transform.invert() orelse return false;
+    // The intended path in the space its points were given in.
+    var mapped: dom.canvas_path.Path = .{};
+    defer mapped.deinit(state.allocator);
+    const commands = if (path) |given| given.path.commands.items else blk: {
+        try mapped.appendTransformed(state.allocator, state.path.commands.items, inverse);
+        break :blk mapped.commands.items;
+    };
+    const drawing = &state.drawing;
+    const style: dom.canvas_path.LineStyle = .{
+        .width = drawing.line_width,
+        .cap = switch (drawing.line_cap) {
+            ._butt_ => .butt,
+            ._round_ => .round,
+            ._square_ => .square,
+        },
+        .join = switch (drawing.line_join) {
+            ._round_ => .round,
+            ._bevel_ => .bevel,
+            ._miter_ => .miter,
+        },
+        .miter_limit = drawing.miter_limit,
+        .dash = drawing.line_dash,
+        .dash_offset = drawing.line_dash_offset,
+    };
+    // 2. If the point, in the canvas coordinate space unaffected by the
+    //    current transformation, is inside the path that results from tracing
+    //    the intended path, using the nonzero winding rule and context's line
+    //    styles, then return true. Points on the resulting path are inside.
+    // 3. Return false.
+    return dom.canvas_path.strokeContains(state.allocator, commands, inverse.apply(.{ .x = x, .y = y }), style, dom.canvas_path.flatteningUnder(transform));
+}
+
+/// Operation: isPointInPath(x, y, fillRule) - "the is point in path steps
+/// given this, null, x, y, and fillRule".
+pub fn call_isPointInPath(instance: *runtime.Instance, x: f64, y: f64, fillRule: webidl.Opt(enums.CanvasFillRule)) anyerror!bool {
+    return isPointInPathSteps(try stateOf(instance), null, x, y, ruleOf(fillRule));
+}
+
+/// Operation: isPointInPath(path, x, y, fillRule) - "the is point in path
+/// steps given this, path, x, y, and fillRule".
+pub fn call_isPointInPath__1(instance: *runtime.Instance, path: *runtime.Instance, x: f64, y: f64, fillRule: webidl.Opt(enums.CanvasFillRule)) anyerror!bool {
+    return isPointInPathSteps(try stateOf(instance), try pathOf(path), x, y, ruleOf(fillRule));
+}
+
+/// Operation: isPointInStroke(x, y) - "the is point in stroke steps given
+/// this, null, x, and y".
 pub fn call_isPointInStroke(instance: *runtime.Instance, x: f64, y: f64) anyerror!bool {
-    _ = instance;
-    _ = x;
-    _ = y;
-    return error.NotImplemented;
+    return isPointInStrokeSteps(try stateOf(instance), null, x, y);
+}
+
+/// Operation: isPointInStroke(path, x, y) - "the is point in stroke steps
+/// given this, path, x, and y".
+pub fn call_isPointInStroke__1(instance: *runtime.Instance, path: *runtime.Instance, x: f64, y: f64) anyerror!bool {
+    return isPointInStrokeSteps(try stateOf(instance), try pathOf(path), x, y);
 }

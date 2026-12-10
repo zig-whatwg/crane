@@ -128,17 +128,33 @@ pub const Transform = struct {
     }
 
     /// The inverse, or null when the matrix is singular (its determinant is
-    /// 0) or not finite.
+    /// 0) or not finite. Computed on the 2x2 part scaled to its largest
+    /// element first, so a matrix whose determinant alone would overflow
+    /// (a scale by Number.MAX_VALUE: WPT 2d.path.isPointInPath.basic) still
+    /// inverts.
     pub fn invert(self: Transform) ?Transform {
-        const determinant = self.a * self.d - self.b * self.c;
-        if (determinant == 0 or !std.math.isFinite(determinant) or !self.isFiniteMatrix()) return null;
+        if (!self.isFiniteMatrix()) return null;
+        const k = @max(@max(@abs(self.a), @abs(self.b)), @max(@abs(self.c), @abs(self.d)));
+        if (k == 0) return null;
+        const a = self.a / k;
+        const b = self.b / k;
+        const c = self.c / k;
+        const d = self.d / k;
+        const determinant = a * d - b * c;
+        if (determinant == 0 or !std.math.isFinite(determinant)) return null;
+        // inverse(M) = inverse(M / k) / k for the 2x2 part.
+        const factor = determinant * k;
+        const ia = d / factor;
+        const ib = -b / factor;
+        const ic = -c / factor;
+        const id = a / factor;
         const inverse: Transform = .{
-            .a = self.d / determinant,
-            .b = -self.b / determinant,
-            .c = -self.c / determinant,
-            .d = self.a / determinant,
-            .e = (self.c * self.f - self.d * self.e) / determinant,
-            .f = (self.b * self.e - self.a * self.f) / determinant,
+            .a = ia,
+            .b = ib,
+            .c = ic,
+            .d = id,
+            .e = -(ia * self.e + ic * self.f),
+            .f = -(ib * self.e + id * self.f),
         };
         if (!inverse.isFiniteMatrix()) return null;
         return inverse;
@@ -662,15 +678,31 @@ pub const Builder = struct {
 /// the whole circumference of this ellipse" from startAngle; "otherwise ...
 /// the path along the circumference of this ellipse from the start point to
 /// the end point, going counterclockwise if counterclockwise is true, and
-/// clockwise otherwise" - never more than 2pi, and none when the two points
-/// are the same.
+/// clockwise otherwise" - never more than 2pi.
+///
+/// When the angles differ by a whole number of turns the other way (start
+/// 2pi, end 0, clockwise), the two points are one, and the spec's text
+/// does not say whether the way round is nothing or the whole
+/// circumference. Chrome, Firefox and Safari all take the whole
+/// circumference - Blink's AdjustEndAngle (start + 2pi - fmod(start - end,
+/// 2pi): canvas_path.cc), Gecko's ArcToBezier (2pi + fmod(sweep, 2pi) for a
+/// negative sweep: gfx/2d/PathHelpers.h, read 2026-12-09) - and WPT
+/// html/canvas/element/path-objects/2d.path.isPointInStroke.scaleddashes
+/// strokes such an arc, ellipse(6, 10, 5, 5, 0, 2pi, 0), as a whole circle
+/// (Chrome 159, Firefox 162 and Safari 27.2 pass it: wpt.fyi aligned
+/// stable runs of 2026-12-09, WPT 4b24294e92); golden rule 2: so does
+/// Crane. Equal angles are no arc.
 pub fn sweepOf(start_angle: f64, end_angle: f64, counterclockwise: bool) f64 {
     const two_pi = 2 * std.math.pi;
-    if (!counterclockwise and end_angle - start_angle >= two_pi) return two_pi;
-    if (counterclockwise and start_angle - end_angle >= two_pi) return -two_pi;
-    const turn = @mod(end_angle - start_angle, two_pi);
-    if (!counterclockwise) return turn;
-    return if (turn == 0) 0 else turn - two_pi;
+    const sign: f64 = if (counterclockwise) -1 else 1;
+    // The sweep the way the arc runs, positive.
+    var sweep = (end_angle - start_angle) * sign;
+    if (sweep >= two_pi) {
+        sweep = two_pi;
+    } else if (sweep < 0) {
+        sweep = two_pi + @rem(sweep, two_pi);
+    }
+    return sweep * sign;
 }
 
 /// roundRect() step 5's radius, before normalization: an unrestricted double
@@ -862,6 +894,491 @@ fn appendSvgArc(builder: Builder, from: Point, rx_in: f64, ry_in: f64, angle_deg
 }
 
 // ---------------------------------------------------------------------------
+// Hit testing (4.12.5.1.13's "is point in path" and "is point in stroke"
+// steps): the path's area under a fill rule, and the area its trace with
+// line styles covers (4.12.5.1.4's "trace a path"). Curves and arcs are
+// flattened to within `Flattening.tolerance` of the curve; straight lines
+// are exact.
+// ---------------------------------------------------------------------------
+
+/// CanvasFillRule: "nonzero" or "evenodd".
+pub const FillRule = enum { nonzero, evenodd };
+
+/// How finely curves become lines: no point of the polyline is further
+/// than `tolerance` (in the path's units) from the curve, and no curve
+/// becomes more than `max_pieces` lines.
+pub const Flattening = struct {
+    tolerance: f64 = 1e-3,
+
+    const max_pieces: usize = 4096;
+
+    fn pieces(estimate: f64) usize {
+        if (!(estimate > 1)) return 1;
+        if (estimate >= max_pieces) return max_pieces;
+        return @intFromFloat(@ceil(estimate));
+    }
+};
+
+/// A vertex of a flattened subpath. `smooth`: a vertex inside a flattened
+/// curve, which the curve passes through without a corner - it joins
+/// nothing (the trace's joins are at the points where segments meet).
+pub const Vertex = struct {
+    point: Point,
+    smooth: bool = false,
+};
+
+/// A path as polylines: each subpath's vertices, in order, and whether it
+/// is closed. OWNED.
+pub const Polylines = struct {
+    vertices: std.ArrayList(Vertex) = .empty,
+    subpaths: std.ArrayList(Span) = .empty,
+
+    pub const Span = struct { start: usize, end: usize, closed: bool };
+
+    pub fn deinit(self: *Polylines, allocator: Allocator) void {
+        self.vertices.deinit(allocator);
+        self.subpaths.deinit(allocator);
+    }
+
+    pub fn of(self: *const Polylines, span: Span) []const Vertex {
+        return self.vertices.items[span.start..span.end];
+    }
+};
+
+/// The flattening of a path traced in the space a transform `t` maps to the
+/// canvas: the tolerance in that space that keeps the canvas's to the
+/// default.
+pub fn flatteningUnder(t: Transform) Flattening {
+    const scale = maxScale(t);
+    const default: Flattening = .{};
+    if (!(scale > 0) or !std.math.isFinite(scale)) return default;
+    return .{ .tolerance = default.tolerance / scale };
+}
+
+/// The largest factor by which `t` stretches a length: its larger singular
+/// value.
+fn maxScale(t: Transform) f64 {
+    const sum = (t.a * t.a + t.b * t.b + t.c * t.c + t.d * t.d) / 2;
+    const half_difference = (t.a * t.a + t.b * t.b - t.c * t.c - t.d * t.d) / 2;
+    const cross = t.a * t.c + t.b * t.d;
+    return @sqrt(sum + @sqrt(half_difference * half_difference + cross * cross));
+}
+
+/// `commands` as polylines, every curve and arc flattened.
+pub fn flatten(allocator: Allocator, commands: []const Command, flattening: Flattening) Allocator.Error!Polylines {
+    var out: Polylines = .{};
+    errdefer out.deinit(allocator);
+    var current: ?Polylines.Span = null;
+    for (commands) |command| {
+        switch (command) {
+            .move => |p| {
+                if (current) |span| try out.subpaths.append(allocator, .{ .start = span.start, .end = out.vertices.items.len, .closed = span.closed });
+                current = .{ .start = out.vertices.items.len, .end = 0, .closed = false };
+                try out.vertices.append(allocator, .{ .point = p });
+            },
+            .line => |p| try out.vertices.append(allocator, .{ .point = p }),
+            .quad => |q| {
+                const p0 = out.vertices.items[out.vertices.items.len - 1].point;
+                // Wang's formula: n = sqrt(d(d - 1) / 8 * L / tolerance), L the
+                // largest second difference of the control points.
+                const l = std.math.hypot(p0.x - 2 * q[0].x + q[1].x, p0.y - 2 * q[0].y + q[1].y);
+                const n = Flattening.pieces(@sqrt(0.25 * l / flattening.tolerance));
+                try out.vertices.ensureUnusedCapacity(allocator, n);
+                for (1..n + 1) |i| {
+                    const t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+                    const u = 1 - t;
+                    out.vertices.appendAssumeCapacity(.{
+                        .point = .{ .x = u * u * p0.x + 2 * u * t * q[0].x + t * t * q[1].x, .y = u * u * p0.y + 2 * u * t * q[0].y + t * t * q[1].y },
+                        .smooth = i < n,
+                    });
+                }
+            },
+            .cubic => |c| {
+                const p0 = out.vertices.items[out.vertices.items.len - 1].point;
+                const l = @max(
+                    std.math.hypot(p0.x - 2 * c[0].x + c[1].x, p0.y - 2 * c[0].y + c[1].y),
+                    std.math.hypot(c[0].x - 2 * c[1].x + c[2].x, c[0].y - 2 * c[1].y + c[2].y),
+                );
+                const n = Flattening.pieces(@sqrt(0.75 * l / flattening.tolerance));
+                try out.vertices.ensureUnusedCapacity(allocator, n);
+                for (1..n + 1) |i| {
+                    const t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+                    const u = 1 - t;
+                    const k0 = u * u * u;
+                    const k1 = 3 * u * u * t;
+                    const k2 = 3 * u * t * t;
+                    const k3 = t * t * t;
+                    out.vertices.appendAssumeCapacity(.{
+                        .point = .{
+                            .x = k0 * p0.x + k1 * c[0].x + k2 * c[1].x + k3 * c[2].x,
+                            .y = k0 * p0.y + k1 * c[0].y + k2 * c[1].y + k3 * c[2].y,
+                        },
+                        .smooth = i < n,
+                    });
+                }
+            },
+            .arc => |arc| {
+                // The straight line from the previous point to the arc's
+                // start, when they differ.
+                const start = arc.startPoint();
+                if (!start.eql(out.vertices.items[out.vertices.items.len - 1].point)) try out.vertices.append(allocator, .{ .point = start });
+                // A chord of angle theta on a circle of radius r is at most
+                // r (1 - cos(theta / 2)) from it.
+                const radius = maxScale(arc.transform);
+                const step = if (radius > flattening.tolerance) 2 * std.math.acos(1 - flattening.tolerance / radius) else std.math.pi / 2.0;
+                const n = Flattening.pieces(@abs(arc.sweep) / step);
+                try out.vertices.ensureUnusedCapacity(allocator, n);
+                for (1..n + 1) |i| {
+                    const angle = arc.start + arc.sweep * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+                    out.vertices.appendAssumeCapacity(.{ .point = arc.pointAt(angle), .smooth = i < n });
+                }
+            },
+            .close => if (current) |*span| {
+                span.closed = true;
+            },
+        }
+    }
+    if (current) |span| try out.subpaths.append(allocator, .{ .start = span.start, .end = out.vertices.items.len, .closed = span.closed });
+    return out;
+}
+
+/// Whether `p` lies on the segment from `a` to `b`, to within a relative
+/// 1e-9 of its coordinates (a point on the path is inside it). False when
+/// the arithmetic is not finite.
+fn onSegment(a: Point, b: Point, p: Point) bool {
+    const epsilon = 1e-9 * @max(1, @max(@abs(p.x), @abs(p.y)));
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length_squared = dx * dx + dy * dy;
+    var t: f64 = 0;
+    if (length_squared > 0) t = std.math.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / length_squared, 0, 1);
+    const distance = std.math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y);
+    return distance <= epsilon;
+}
+
+/// The sign of which side of the line a -> b `p` is on: positive to the
+/// left (in a y-down space: counterclockwise), computed so that a vertical
+/// or horizontal edge with an infinite end (a path under a huge scale)
+/// still answers.
+fn side(a: Point, b: Point, p: Point) f64 {
+    if (a.x == b.x) return std.math.sign(a.x - p.x) * std.math.sign(b.y - a.y);
+    if (a.y == b.y) return std.math.sign(p.y - a.y) * std.math.sign(b.x - a.x);
+    return (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y);
+}
+
+/// The is point in path steps' step 2: whether `p` is inside the area of
+/// `commands` (open subpaths implicitly closed) under `rule`; a point on
+/// the path itself is inside.
+pub fn contains(allocator: Allocator, commands: []const Command, p: Point, rule: FillRule) Allocator.Error!bool {
+    var lines = try flatten(allocator, commands, .{});
+    defer lines.deinit(allocator);
+    var winding: i64 = 0;
+    for (lines.subpaths.items) |span| {
+        const vertices = lines.of(span);
+        // "Subpaths with only one point are ignored."
+        if (vertices.len < 2) continue;
+        for (vertices, 0..) |vertex, i| {
+            const a = vertex.point;
+            const b = vertices[(i + 1) % vertices.len].point;
+            if (onSegment(a, b, p)) return true;
+            // The nonzero winding number: an edge crossing the half-line to
+            // the right of p upwards counts +1, downwards -1.
+            if (a.y <= p.y) {
+                if (b.y > p.y and side(a, b, p) > 0) winding += 1;
+            } else if (b.y <= p.y and side(a, b, p) < 0) {
+                winding -= 1;
+            }
+        }
+    }
+    return switch (rule) {
+        .nonzero => winding != 0,
+        .evenodd => @mod(winding, 2) != 0,
+    };
+}
+
+/// The line styles "trace a path" reads (CanvasPathDrawingStyles), in the
+/// path's units.
+pub const LineStyle = struct {
+    width: f64 = 1,
+    cap: enum { butt, round, square } = .butt,
+    join: enum { round, bevel, miter } = .miter,
+    miter_limit: f64 = 10,
+    /// The dash list: empty, or an even number of non-negative finite
+    /// numbers (setLineDash's guarantee).
+    dash: []const f64 = &.{},
+    dash_offset: f64 = 0,
+};
+
+/// The is point in stroke steps' step 2: whether `p` is inside the path
+/// that tracing `commands` with `style` results in, under the nonzero
+/// winding rule - the union of the areas a line of the style's width swept
+/// along each subpath covers, with its caps and joins - a point on its edge
+/// being inside. The trace itself (4.12.5.1.4):
+/// 1-3. a copy of the path, its zero-length lines pruned, and subpaths with
+///      no lines removed;
+/// 4-5. joins at the inner points, and each closed subpath's closing line
+///      and the join at its first point;
+/// 6-8. the dash list cut into each subpath, from lineDashOffset;
+/// 9. the area: the swept line, each point replaced by its cap and each
+///    join by its join.
+pub fn strokeContains(allocator: Allocator, commands: []const Command, p: Point, style: LineStyle, flattening: Flattening) Allocator.Error!bool {
+    var lines = try flatten(allocator, commands, flattening);
+    defer lines.deinit(allocator);
+    var pruned: std.ArrayList(Vertex) = .empty;
+    defer pruned.deinit(allocator);
+    const half = style.width / 2;
+    const tolerance = 1e-9 * @max(1, @max(@abs(p.x), @abs(p.y)));
+    for (lines.subpaths.items) |span| {
+        // 2. Prune all zero-length line segments.
+        pruned.clearRetainingCapacity();
+        for (lines.of(span)) |vertex| {
+            if (pruned.items.len > 0 and pruned.items[pruned.items.len - 1].point.eql(vertex.point)) {
+                // The vertex kept is a corner if either was.
+                pruned.items[pruned.items.len - 1].smooth = pruned.items[pruned.items.len - 1].smooth and vertex.smooth;
+                continue;
+            }
+            try pruned.append(allocator, vertex);
+        }
+        // 5. A closed subpath's closing line ends at its first point; a
+        //    last point that is the first already closes it.
+        if (span.closed and pruned.items.len > 1 and pruned.items[pruned.items.len - 1].point.eql(pruned.items[0].point)) _ = pruned.pop();
+        // 3. Remove subpaths containing no lines.
+        if (pruned.items.len < 2) continue;
+        const closed = span.closed and pruned.items.len > 1;
+        if (style.dash.len == 0) {
+            if (polylineCovers(pruned.items, closed, p, half, style, tolerance)) return true;
+        } else {
+            if (try dashedCovers(allocator, pruned.items, closed, p, half, style, tolerance)) return true;
+        }
+    }
+    return false;
+}
+
+fn sub(a: Point, b: Point) Point {
+    return .{ .x = a.x - b.x, .y = a.y - b.y };
+}
+
+fn length(v: Point) f64 {
+    return std.math.hypot(v.x, v.y);
+}
+
+/// Whether `p` is in the band a line of half-width `half` swept from `a` to
+/// `b` covers, ends flat (a butt).
+fn inSegmentBand(a: Point, b: Point, p: Point, half: f64, tolerance: f64) bool {
+    const d = sub(b, a);
+    const len = length(d);
+    if (!(len > 0)) return false;
+    const along = ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / len;
+    if (along < -tolerance or along > len + tolerance) return false;
+    const across = @abs((p.x - a.x) * d.y - (p.y - a.y) * d.x) / len;
+    return across <= half + tolerance;
+}
+
+/// Whether `p` is in the cap the style puts at `end`, the line leaving it in
+/// the unit direction `outward`.
+fn inCap(end: Point, outward: Point, p: Point, half: f64, style: LineStyle, tolerance: f64) bool {
+    return switch (style.cap) {
+        .butt => false,
+        // "a semi-circle with the diameter equal to the line width".
+        .round => length(sub(p, end)) <= half + tolerance,
+        // "a rectangle with the length of the line width and the width of
+        // half the line width, placed flat against the edge".
+        .square => blk: {
+            const along = (p.x - end.x) * outward.x + (p.y - end.y) * outward.y;
+            const across = @abs((p.x - end.x) * outward.y - (p.y - end.y) * outward.x);
+            break :blk along >= -tolerance and along <= half + tolerance and across <= half + tolerance;
+        },
+    };
+}
+
+/// Whether `p` is inside the triangle a, b, c (either orientation), its
+/// edges included.
+fn inTriangle(a: Point, b: Point, c: Point, p: Point, tolerance: f64) bool {
+    const d1 = side(a, b, p);
+    const d2 = side(b, c, p);
+    const d3 = side(c, a, p);
+    const negative = d1 < -tolerance or d2 < -tolerance or d3 < -tolerance;
+    const positive = d1 > tolerance or d2 > tolerance or d3 > tolerance;
+    return !(negative and positive);
+}
+
+/// Whether `p` is in the join at `at` between the line arriving in the unit
+/// direction `in_direction` and the one leaving in `out_direction`.
+fn inJoin(at: Point, in_direction: Point, out_direction: Point, p: Point, half: f64, style: LineStyle, smooth: bool, tolerance: f64) bool {
+    // A vertex inside a flattened curve is no corner of the path: the bevel
+    // triangle fills the sliver between its two pieces' bands, as the curve
+    // does to within the flattening tolerance, and - unlike a disc - reaches
+    // no further along the curve than the pieces themselves (a dash cut just
+    // past such a vertex ends there).
+    const join = if (smooth) .bevel else style.join;
+    if (join == .round) return length(sub(p, at)) <= half + tolerance;
+    // "the two corners found half the line width away from the join point,
+    // one perpendicular to each line, each on the side furthest from the
+    // other line": the outside of the turn.
+    const turn = in_direction.x * out_direction.y - in_direction.y * out_direction.x;
+    if (turn == 0) return false;
+    const outward: f64 = if (turn > 0) -1 else 1;
+    const n1: Point = .{ .x = -in_direction.y * outward, .y = in_direction.x * outward };
+    const n2: Point = .{ .x = -out_direction.y * outward, .y = out_direction.x * outward };
+    const corner1: Point = .{ .x = at.x + n1.x * half, .y = at.y + n1.y * half };
+    const corner2: Point = .{ .x = at.x + n2.x * half, .y = at.y + n2.y * half };
+    // "A triangle connecting these two opposite corners with a straight
+    // line, with the third point of the triangle being the join point, must
+    // be added at all joins."
+    if (inTriangle(at, corner1, corner2, p, tolerance)) return true;
+    if (join == .bevel) return false;
+    // "miter": the second triangle, out to where the outside edges meet,
+    // unless the miter length exceeds miterLimit times half the width.
+    const cos_theta = std.math.clamp(-(in_direction.x * out_direction.x + in_direction.y * out_direction.y), -1, 1);
+    // theta: the angle between the two lines at the join.
+    const sin_half = @sqrt((1 - cos_theta) / 2);
+    if (sin_half == 0) return false;
+    const miter_ratio = 1 / sin_half;
+    if (miter_ratio > style.miter_limit) return false;
+    const bisector = sub(n1, .{ .x = -n2.x, .y = -n2.y });
+    const bisector_length = length(bisector);
+    if (!(bisector_length > 0)) return false;
+    const tip: Point = .{ .x = at.x + bisector.x / bisector_length * half * miter_ratio, .y = at.y + bisector.y / bisector_length * half * miter_ratio };
+    return inTriangle(corner1, tip, corner2, p, tolerance);
+}
+
+fn direction(a: Point, b: Point) Point {
+    const d = sub(b, a);
+    const len = length(d);
+    return .{ .x = d.x / len, .y = d.y / len };
+}
+
+/// Step 9 for one undashed polyline of at least two distinct points.
+fn polylineCovers(vertices: []const Vertex, closed: bool, p: Point, half: f64, style: LineStyle, tolerance: f64) bool {
+    const count = vertices.len;
+    const segments = if (closed) count else count - 1;
+    for (0..segments) |i| {
+        if (inSegmentBand(vertices[i].point, vertices[(i + 1) % count].point, p, half, tolerance)) return true;
+    }
+    // Joins: at every inner point, and - closed - at the first point too.
+    for (0..count) |i| {
+        if (!closed and (i == 0 or i == count - 1)) continue;
+        const before = vertices[(i + count - 1) % count].point;
+        const at = vertices[i].point;
+        const after = vertices[(i + 1) % count].point;
+        if (inJoin(at, direction(before, at), direction(at, after), p, half, style, vertices[i].smooth, tolerance)) return true;
+    }
+    if (closed) return false;
+    // Caps at the two ends.
+    if (inCap(vertices[0].point, direction(vertices[1].point, vertices[0].point), p, half, style, tolerance)) return true;
+    return inCap(vertices[count - 1].point, direction(vertices[count - 2].point, vertices[count - 1].point), p, half, style, tolerance);
+}
+
+/// Steps 6-9 for one polyline: the dash list cut into it from the offset,
+/// each "on" piece a polyline with its own caps, and each zero-length "on"
+/// dash a point with two caps "placed back-to-back ... in the direction of
+/// the point's directionality".
+fn dashedCovers(allocator: Allocator, vertices: []const Vertex, closed: bool, p: Point, half: f64, style: LineStyle, tolerance: f64) Allocator.Error!bool {
+    // 7. pattern width: the dash list's sum.
+    var pattern_width: f64 = 0;
+    for (style.dash) |entry| pattern_width += entry;
+    const count = vertices.len;
+    const segments = if (closed) count else count - 1;
+    // A pattern with no length dashes nothing: every "on" dash is the whole
+    // line (the browsers ignore an all-zero list).
+    if (!(pattern_width > 0)) return polylineCovers(vertices, closed, p, half, style, tolerance);
+    // 8.1. subpath width: the length of all the lines.
+    var subpath_width: f64 = 0;
+    for (0..segments) |i| subpath_width += length(sub(vertices[(i + 1) % count].point, vertices[i].point));
+    // 8.2-8.3. The offset, wrapped into [0, pattern width].
+    var offset = @rem(style.dash_offset, pattern_width);
+    if (offset < 0) offset += pattern_width;
+    var piece: std.ArrayList(Vertex) = .empty;
+    defer piece.deinit(allocator);
+    // 8.5-8.22: walk the pattern from 0 - offset.
+    var position = -offset;
+    var index: usize = 0;
+    // Every two entries advance the position by at least one positive
+    // entry per cycle of the list; a cap on the dashes looked at keeps a
+    // pattern far finer than the path bounded.
+    var dashes: usize = 0;
+    while (position <= subpath_width and dashes < max_dashes) : (dashes += 1) {
+        const on_length = style.dash[index];
+        const on_start = position;
+        const on_end = position + on_length;
+        index = (index + 1) % style.dash.len;
+        const off_length = style.dash[index];
+        index = (index + 1) % style.dash.len;
+        position = on_end + off_length;
+        if (on_end < 0) continue;
+        if (on_length == 0) {
+            // A point, capped both ways in the line's direction there.
+            const at = pointAlong(vertices, closed, on_start);
+            if (inCap(at.point, at.direction, p, half, style, tolerance)) return true;
+            if (inCap(at.point, .{ .x = -at.direction.x, .y = -at.direction.y }, p, half, style, tolerance)) return true;
+            continue;
+        }
+        // The dash, clipped to the subpath, as a polyline of its own.
+        try dashPiece(allocator, vertices, closed, @max(on_start, 0), @min(on_end, subpath_width), &piece);
+        if (piece.items.len >= 2 and polylineCovers(piece.items, false, p, half, style, tolerance)) return true;
+    }
+    return false;
+}
+
+/// The most dashes one subpath's hit test looks at.
+const max_dashes: usize = 1 << 20;
+
+const Along = struct { point: Point, direction: Point };
+
+/// The point at `distance` along the polyline (and its closing line when
+/// closed), with the direction of the line it is on.
+fn pointAlong(vertices: []const Vertex, closed: bool, distance: f64) Along {
+    const count = vertices.len;
+    const segments = if (closed) count else count - 1;
+    var travelled: f64 = 0;
+    var last: Along = undefined;
+    for (0..segments) |i| {
+        const a = vertices[i].point;
+        const b = vertices[(i + 1) % count].point;
+        const len = length(sub(b, a));
+        const dir = direction(a, b);
+        last = .{ .point = b, .direction = dir };
+        if (distance <= travelled + len) {
+            const t = @max(distance - travelled, 0);
+            return .{ .point = .{ .x = a.x + dir.x * t, .y = a.y + dir.y * t }, .direction = dir };
+        }
+        travelled += len;
+    }
+    return last;
+}
+
+/// The part of the polyline from `from` to `to` along it, into `out`; its
+/// inner vertices keep their kind (a corner joins, a curve's does not).
+fn dashPiece(allocator: Allocator, vertices: []const Vertex, closed: bool, from: f64, to: f64, out: *std.ArrayList(Vertex)) Allocator.Error!void {
+    out.clearRetainingCapacity();
+    const count = vertices.len;
+    const segments = if (closed) count else count - 1;
+    var travelled: f64 = 0;
+    for (0..segments) |i| {
+        const a = vertices[i].point;
+        const b = vertices[(i + 1) % count].point;
+        const len = length(sub(b, a));
+        const segment_start = travelled;
+        const segment_end = travelled + len;
+        travelled = segment_end;
+        if (segment_end < from or segment_start > to) continue;
+        const dir = direction(a, b);
+        if (out.items.len == 0) {
+            const t = @max(from - segment_start, 0);
+            try out.append(allocator, .{ .point = .{ .x = a.x + dir.x * t, .y = a.y + dir.y * t } });
+        }
+        if (to <= segment_end) {
+            const t = to - segment_start;
+            const end: Point = .{ .x = a.x + dir.x * t, .y = a.y + dir.y * t };
+            if (!end.eql(out.items[out.items.len - 1].point)) try out.append(allocator, .{ .point = end });
+            return;
+        }
+        const next = vertices[(i + 1) % count];
+        if (!next.point.eql(out.items[out.items.len - 1].point)) try out.append(allocator, next);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -961,9 +1478,15 @@ test "the ellipse's sweep follows the angles and the direction" {
     try testing.expectApproxEqAbs(1.5 * std.math.pi, sweepOf(0, -std.math.pi / 2.0, false), 1e-12);
     // Counterclockwise from 0 to pi/2: three quarters the other way.
     try testing.expectApproxEqAbs(-1.5 * std.math.pi, sweepOf(0, std.math.pi / 2.0, true), 1e-12);
-    // The same point both ends, short of a full turn: no arc.
+    // Equal angles: no arc.
     try testing.expectEqual(@as(f64, 0), sweepOf(1, 1, false));
     try testing.expectEqual(@as(f64, 0), sweepOf(1, 1, true));
+    // A whole turn the other way: the whole circumference, as the browsers
+    // draw it.
+    try testing.expectEqual(two_pi, sweepOf(two_pi, 0, false));
+    try testing.expectEqual(-two_pi, sweepOf(0, two_pi, true));
+    // Clockwise from 1 back to 0.5: all but half a radian.
+    try testing.expectApproxEqAbs(two_pi - 0.5, sweepOf(1, 0.5, false), 1e-12);
 }
 
 test "arc joins the last point to its start and records the ellipse exactly" {
@@ -1102,4 +1625,60 @@ test "appendTransformed maps arcs by composing their matrices" {
     try target.appendTransformed(allocator, source.commands.items, Transform.identity.translate(5, 0).scale(2, 2));
     try expectPoint(.{ .x = 7, .y = 0 }, target.commands.items[0].move);
     try expectPoint(.{ .x = 3, .y = 0 }, target.lastPoint().?);
+}
+
+test "invert: a huge scale still inverts; a singular matrix does not" {
+    const huge = Transform.identity.scale(std.math.floatMax(f64), std.math.floatMax(f64));
+    const inverse = huge.invert().?;
+    try testing.expect(inverse.a > 0 and inverse.d > 0);
+    try expectPoint(.{ .x = 0, .y = 0 }, inverse.apply(.{ .x = 0, .y = 0 }));
+    try testing.expect((Transform{ .a = 1, .b = 2, .c = 2, .d = 4 }).invert() == null);
+}
+
+test "contains: winding rules, implicit closing, edges inside, infinite edges" {
+    const allocator = testing.allocator;
+    var path: Path = .{};
+    defer path.deinit(allocator);
+    const builder: Builder = .{ .allocator = allocator, .path = &path };
+    try builder.rect(0, 0, 100, 100);
+    try builder.rect(25, 25, 50, 50);
+    try testing.expect(try contains(allocator, path.commands.items, .{ .x = 50, .y = 50 }, .nonzero));
+    try testing.expect(!try contains(allocator, path.commands.items, .{ .x = 50, .y = 50 }, .evenodd));
+    try testing.expect(try contains(allocator, path.commands.items, .{ .x = 100, .y = 50 }, .evenodd));
+    try testing.expect(!try contains(allocator, path.commands.items, .{ .x = 100.01, .y = 50 }, .nonzero));
+    // A rectangle whose corners overflowed to infinity still holds its
+    // center.
+    path.clear();
+    try (Builder{ .allocator = allocator, .path = &path, .transform = Transform.identity.scale(std.math.floatMax(f64), std.math.floatMax(f64)) }).rect(-10, -10, 20, 20);
+    try testing.expect(try contains(allocator, path.commands.items, .{ .x = 0, .y = 0 }, .nonzero));
+}
+
+test "strokeContains: width, caps, joins, the miter limit and dashes" {
+    const allocator = testing.allocator;
+    var path: Path = .{};
+    defer path.deinit(allocator);
+    const builder: Builder = .{ .allocator = allocator, .path = &path };
+    try builder.moveTo(0, 10);
+    try builder.lineTo(40, 10);
+    try builder.lineTo(40, 50);
+    const items = path.commands.items;
+    const style: LineStyle = .{ .width = 10 };
+    try testing.expect(try strokeContains(allocator, items, .{ .x = 20, .y = 14 }, style, .{}));
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = 20, .y = 16 }, style, .{}));
+    // The miter's corner, cut off by a bevel or a low limit.
+    try testing.expect(try strokeContains(allocator, items, .{ .x = 44, .y = 6 }, style, .{}));
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = 44, .y = 6 }, .{ .width = 10, .join = .bevel }, .{}));
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = 44, .y = 6 }, .{ .width = 10, .miter_limit = 1 }, .{}));
+    // Caps at the start: none for butt, a square past it, a disc.
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = -2, .y = 10 }, style, .{}));
+    try testing.expect(try strokeContains(allocator, items, .{ .x = -4, .y = 14 }, .{ .width = 10, .cap = .square }, .{}));
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = -4, .y = 14 }, .{ .width = 10, .cap = .round }, .{}));
+    try testing.expect(try strokeContains(allocator, items, .{ .x = -3, .y = 12 }, .{ .width = 10, .cap = .round }, .{}));
+    // Dashes [10, 10]: on from 0 to 10, off to 20, on from 20.
+    const dashed: LineStyle = .{ .width = 2, .dash = &.{ 10, 10 } };
+    try testing.expect(try strokeContains(allocator, items, .{ .x = 5, .y = 10 }, dashed, .{}));
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = 15, .y = 10 }, dashed, .{}));
+    try testing.expect(try strokeContains(allocator, items, .{ .x = 25, .y = 10 }, dashed, .{}));
+    // The offset shifts the pattern: 5 into it, (5, 10) falls in the gap.
+    try testing.expect(!try strokeContains(allocator, items, .{ .x = 7, .y = 10 }, .{ .width = 2, .dash = &.{ 10, 10 }, .dash_offset = 5 }, .{}));
 }

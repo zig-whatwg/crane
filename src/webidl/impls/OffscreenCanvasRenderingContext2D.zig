@@ -65,7 +65,8 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     internal.context.owner = .of(instance);
     errdefer internal.context.deinit();
     // The canvas settings output bitmap initialization algorithm, given
-    // the settings getContext converted.
+    // the settings getContext converted (before the bitmap is made: one
+    // whose alpha is false starts opaque black).
     if (comptime @hasField(@TypeOf(args), "settings")) internal.context.settings = args.settings;
     if (comptime @hasField(@TypeOf(args), "width") and @hasField(@TypeOf(args), "height")) {
         try setBitmapDimensions(&internal.context, args.width, args.height);
@@ -91,6 +92,8 @@ fn setBitmapDimensions(context: *dom.canvas_2d.Context2D, width: u64, height: u6
         (std.math.mul(u64, width, height) catch std.math.maxInt(u64)) <= dom.canvas_2d.max_bitmap_pixels;
     if (!fits) return context.bitmap.resize(0, 0);
     try context.bitmap.resize(@intCast(width), @intCast(height));
+    // Transparent black - opaque black when the context's alpha is false.
+    context.clearBitmap();
 }
 
 pub fn deinitOwn(instance: *runtime.Instance) void {
