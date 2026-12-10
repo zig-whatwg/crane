@@ -128,11 +128,107 @@ pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
     return runtime.DOMString.initDupe(instance.ctx.allocator, found.item.type_string);
 }
 
-/// Operation: getAsString
+/// Operation: getAsString(callback) - HTML 6.11.3.2, "The DataTransferItem
+/// interface".
+/// Spec: https://html.spec.whatwg.org/multipage/dnd.html#dom-datatransferitem-getasstring
 pub fn call_getAsString(instance: *runtime.Instance, _callback: ?callbacks.FunctionStringCallback) anyerror!void {
-    _ = instance;
-    _ = _callback;
-    return error.NotImplemented;
+    // 1. "If the callback is null, return."
+    const given = _callback orelse return;
+    // 2. "If the DataTransferItem object is not in the read/write mode or the
+    //    read-only mode, return. The callback is never invoked."
+    const found = representedItem(instance) orelse return;
+    if (found.store.mode == .protected) return;
+    // 3. "If the drag data item kind is not text, then return. The callback
+    //    is never invoked."
+    const text = switch (found.item.data) {
+        .text => |t| t,
+        .file => return,
+    };
+    // 4. "Otherwise, queue a task to invoke callback, passing the actual data
+    //    of the item represented by the DataTransferItem object as the
+    //    argument." The data is read now, as Blink's
+    //    DataTransferItem::getAsString reads item_->GetAsString() when called
+    //    and posts it with the task (chromium/chromium 1509ea574,
+    //    third_party/blink/renderer/core/clipboard/data_transfer_item.cc), so
+    //    a later change of the store does not reach the callback. The task
+    //    goes on the DOM manipulation task source.
+    const global = realmGlobal(instance.ctx) orelse return;
+    const allocator = instance.ctx.allocator;
+    const callback = given.keep();
+    errdefer callback.release();
+    const data = try allocator.dupe(u8, text);
+    errdefer allocator.free(data);
+    const task = try allocator.create(StringTask);
+    task.* = .{
+        .allocator = allocator,
+        .global = global,
+        .global_generation = runtime.SlabAllocator.generationOf(global),
+        .callback = callback,
+        .data = data,
+    };
+    runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, StringTask.run, task, StringTask.drop) catch StringTask.drop(task);
+}
+
+/// The global of `realm`.
+fn realmGlobal(realm: runtime.Context) ?*runtime.Instance {
+    const record = realm.getRealm() orelse return null;
+    return @ptrCast(@alignCast(record.global_object orelse return null));
+}
+
+/// getAsString step 4's task: the callback and the item's data, OWNED until
+/// it runs or is dropped. It keeps this object's relevant global, whose realm
+/// the callback is invoked in.
+const StringTask = struct {
+    allocator: std.mem.Allocator,
+    global: *runtime.Instance,
+    global_generation: u64,
+    callback: engine.CallbackFunction,
+    data: []u8,
+
+    fn deinit(self: *StringTask) void {
+        self.callback.release();
+        self.allocator.free(self.data);
+        self.allocator.destroy(self);
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const self: *StringTask = @ptrCast(@alignCast(context.?));
+        self.deinit();
+    }
+
+    fn run(context: ?*anyopaque) void {
+        const self: *StringTask = @ptrCast(@alignCast(context.?));
+        defer self.deinit();
+        // A realm that has gone runs nothing.
+        if (runtime.SlabAllocator.generationOf(self.global) != self.global_generation) return;
+        const realm = self.global.ctx;
+        if (!realm.hasEngine()) return;
+        // "invoke callback, passing the actual data" - WebIDL "invoke a
+        // callback function" with "report" for an exception it throws.
+        const returned = callbacks.call.FunctionStringCallback.invoke(realm, &self.callback, .undefined, .{ .data = runtime.DOMString.initInterned(self.data) }, .{
+            .report = .{ .report = reportCallbackException, .host = realm },
+        }, self.allocator) catch return;
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
+        }
+    }
+};
+
+/// HTML "report an exception" for the global of the realm the engine names -
+/// the callback's - or else this object's (`host`).
+fn reportCallbackException(host: ?*anyopaque, info: *const engine.ErrorInfo) void {
+    const item_realm: runtime.Context = @ptrCast(@alignCast(host orelse return));
+    const realm = info.realm orelse item_realm;
+    const global = realmGlobal(realm) orelse return;
+    const extracted: runtime.ErrorInfo = .{
+        .message = info.message,
+        .filename = info.filename,
+        .lineno = info.lineno,
+        .colno = info.colno,
+        .error_value = if (info.error_value == .undefined) null else info.error_value,
+    };
+    _ = @import("html").report_exception.reportErrorInfo(global, &extracted, .{});
 }
 
 /// Operation: getAsFileSystemHandle
