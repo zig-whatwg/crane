@@ -73,7 +73,8 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 }
 
 fn internalOf(instance: *runtime.Instance) !*const InternalState {
-    return instance.getState(State).own._internal orelse error.InvalidStateError;
+    const state = instance.stateAs(State) orelse return error.InvalidStateError;
+    return state.own._internal orelse error.InvalidStateError;
 }
 
 /// "The creationTime attribute MUST return the current high resolution time
