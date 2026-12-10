@@ -10,13 +10,27 @@
 //! impl.
 //!
 //! The drawing state (4.12.5.1.3) is one value, `DrawingState`, which
-//! save() pushes and restore() pops whole. Painting reads the fill and
-//! stroke styles, global alpha, line width and line cap; the current
-//! transformation matrix and clipping region are not modelled yet (their
-//! methods are not implemented), and shadows, filters, the compositing
-//! operator other than source-over, dashes and round or bevel joins are not
-//! painted yet (TODO: each is kept in the state and read back, as the
-//! attributes require, but a shape is still a source-over of its coverage).
+//! save() pushes and restore() pops whole: it holds the current
+//! transformation matrix and the clipping region too. The current default
+//! path (4.12.5.1.13) is the context's, outside the drawing state.
+//!
+//! Painting reads the fill and stroke styles, global alpha, line width and
+//! line cap. Crane 0.1 has no rasterizer (the user's ruling on GitHub #221:
+//! the 2D context's state and steps are the spec's, the rasterization a
+//! renderer's): the rectangle painter below predates that ruling and is
+//! kept as it was - it reads neither the matrix nor the clipping region,
+//! and paints nothing for a gradient or a pattern - while paths and text
+//! paint nothing. Shadows, filters, the compositing operator other than
+//! source-over, dashes and round or bevel joins are kept in the state and
+//! read back, as the attributes require, but not painted.
+//!
+//! A fill or stroke style can be a CanvasGradient or a CanvasPattern, which
+//! the getters must return as the very object they were given for as long
+//! as a drawing state holds it - the current one or one save() pushed. The
+//! context keeps each such object through a traced edge from its own
+//! wrapper (engine.traceChildChecked), one slot per style and state depth
+//! (`styleSlot`), as Blink's CanvasRenderingContext2DState traces its
+//! CanvasStyle members.
 //!
 //! lint-impls: hook for CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D
 
@@ -28,7 +42,10 @@ const dictionaries = @import("dictionaries");
 const webidl = @import("webidl");
 const css = @import("css");
 const enums = @import("enums");
+const engine = @import("engine");
+const invariant = @import("invariant");
 const image_sources = @import("image_sources.zig");
+const canvas_path = @import("canvas_path.zig");
 const same_object = @import("same_object.zig");
 const fire_event = @import("fire_event.zig");
 const node_holds = @import("node_holds.zig");
@@ -60,11 +77,123 @@ pub const Color = struct {
     }
 };
 
-/// A fill or stroke style (4.12.5.1.10): a CSS color. A CanvasGradient or
-/// CanvasPattern is the other kind - none can exist yet: their factories
-/// (createLinearGradient, createPattern, ...) are not implemented.
+/// A fill or stroke style (4.12.5.1.10): "either CSS colors,
+/// CanvasPatterns, or CanvasGradients". The objects are kept alive by the
+/// context's traced edges (`Context2D.setStyle`), never by the state alone.
 pub const Style = union(enum) {
     color: Color,
+    gradient: *runtime.Instance,
+    pattern: *runtime.Instance,
+
+    /// The CanvasGradient or CanvasPattern this style holds; null for a
+    /// color.
+    pub fn object(self: Style) ?*runtime.Instance {
+        return switch (self) {
+            .color => null,
+            .gradient, .pattern => |held| held,
+        };
+    }
+};
+
+/// Which of the two styles.
+pub const StyleKind = enum { fill, stroke };
+
+/// A CanvasGradient's kind and geometry, as its factory was given them
+/// (4.12.5.1.10): the line of a linear gradient, the two circles of a
+/// radial one, the start angle and center of a conic one.
+pub const Gradient = union(enum) {
+    linear: struct { x0: f64, y0: f64, x1: f64, y1: f64 },
+    radial: struct { x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64 },
+    conic: struct { start_angle: f64, x: f64, y: f64 },
+};
+
+/// A gradient's color stop: its offset, in [0, 1], and its color.
+pub const ColorStop = struct {
+    offset: f64,
+    color: Color,
+};
+
+/// addColorStop() step 4: "place a new stop on the gradient, at offset
+/// offset ... If multiple stops are added at the same offset on a gradient,
+/// then they must be placed in the order added": `stops` stays sorted by
+/// offset, a new stop after every stop at an offset no greater than its.
+pub fn placeStop(allocator: Allocator, stops: *std.ArrayList(ColorStop), stop: ColorStop) Allocator.Error!void {
+    var index = stops.items.len;
+    while (index > 0 and stops.items[index - 1].offset > stop.offset) index -= 1;
+    try stops.insert(allocator, index, stop);
+}
+
+/// A CanvasPattern's repetition behavior (createPattern step 5's four
+/// values).
+pub const Repetition = enum { repeat, repeat_x, repeat_y, no_repeat };
+
+/// createPattern() steps 4-5: the repetition behavior `text` names - the
+/// empty string is "repeat" - or null for anything else (a SyntaxError):
+/// "identical to" one of the four, so case-sensitive.
+pub fn parseRepetition(text: []const u8) ?Repetition {
+    if (text.len == 0) return .repeat;
+    const names = [_]struct { []const u8, Repetition }{
+        .{ "repeat", .repeat }, .{ "repeat-x", .repeat_x }, .{ "repeat-y", .repeat_y }, .{ "no-repeat", .no_repeat },
+    };
+    for (names) |entry| if (std.mem.eql(u8, text, entry[0])) return entry[1];
+    return null;
+}
+
+/// getContext()'s step 1 - "If options is not an object, then set options
+/// to null" (HTMLCanvasElement's and OffscreenCanvas's alike) - then the 2D
+/// context creation algorithm's step 1 (and the offscreen one's): "Let
+/// settings be the result of converting options to the dictionary type
+/// CanvasRenderingContext2DSettings. (This can throw an exception.)" - in
+/// `realm`, with what it throws rethrown there (error.ExceptionPending). A
+/// null options converts to every member's default.
+pub fn convertSettings(realm: runtime.Context, options: runtime.JSValue, allocator: Allocator) (engine.Error || error{ExceptionPending})!Settings {
+    if (engine.typeOf(realm, options) != .object) return .{};
+    const result = try engine.convertFromJS(dictionaries.CanvasRenderingContext2DSettings, .{}, realm, options, allocator);
+    switch (result) {
+        .normal => |held| {
+            defer held.release(allocator);
+            return Settings.from(held.value);
+        },
+        .throw => |exception| {
+            defer exception.release();
+            try engine.throwValue(realm, exception.value);
+            return error.ExceptionPending;
+        },
+    }
+}
+
+/// The clipping region (4.12.5.1.13): "the largest infinite surface"
+/// (null) intersected with the area of each path clip() was given, each
+/// under its fill rule, implicitly closed. Kept as a chain, newest first,
+/// shared by every drawing state that holds it (save() copies a reference,
+/// not the paths). OWNED by its references.
+pub const Clip = struct {
+    allocator: Allocator,
+    references: usize = 1,
+    /// The region this one was intersected with; null for the whole
+    /// surface.
+    parent: ?*Clip,
+    /// The path's commands as the clip steps got them: the intended path
+    /// in the canvas's coordinate space (a Path2D transformed by the
+    /// current transformation matrix).
+    path: canvas_path.Path,
+    rule: enums.CanvasFillRule,
+
+    fn retain(self: *Clip) *Clip {
+        self.references += 1;
+        return self;
+    }
+
+    fn release(self: *Clip) void {
+        var next: ?*Clip = self;
+        while (next) |clip| {
+            clip.references -= 1;
+            if (clip.references > 0) return;
+            next = clip.parent;
+            clip.path.deinit(clip.allocator);
+            clip.allocator.destroy(clip);
+        }
+    }
 };
 
 /// A canvas bitmap larger than this many pixels (Blink's limit, 2^28: 1 GiB
@@ -93,6 +222,14 @@ const source_over: u8 = 2;
 /// owned strings are null at their initial value. Copy it only with
 /// `clone`; free it with `deinit`.
 pub const DrawingState = struct {
+    /// 4.12.5.1.8: "When an object implementing the CanvasTransform
+    /// interface is created, its transformation matrix must be initialized
+    /// to the identity matrix."
+    transform: canvas_path.Transform = .identity,
+    /// 4.12.5.1.13: "When the context is initialized, its current clipping
+    /// region must be set to the largest infinite surface" - null. A
+    /// reference, OWNED.
+    clip: ?*Clip = null,
     /// The dash list (CanvasPathDrawingStyles), OWNED.
     line_dash: []f64 = &.{},
     line_dash_offset: f64 = 0,
@@ -150,7 +287,9 @@ pub const DrawingState = struct {
         copy.letter_spacing = null;
         copy.word_spacing = null;
         copy.lang = null;
+        copy.clip = null;
         errdefer copy.deinit(allocator);
+        if (self.clip) |clip| copy.clip = clip.retain();
         if (self.line_dash.len > 0) copy.line_dash = try allocator.dupe(f64, self.line_dash);
         inline for (.{ "filter", "font", "letter_spacing", "word_spacing", "lang" }) |name| {
             if (@field(self, name)) |text| @field(copy, name) = try allocator.dupe(u8, text);
@@ -159,6 +298,7 @@ pub const DrawingState = struct {
     }
 
     pub fn deinit(self: *DrawingState, allocator: Allocator) void {
+        if (self.clip) |clip| clip.release();
         if (self.line_dash.len > 0) allocator.free(self.line_dash);
         inline for (.{ "filter", "font", "letter_spacing", "word_spacing", "lang" }) |name| {
             if (@field(self, name)) |text| allocator.free(text);
@@ -175,16 +315,76 @@ pub const DrawingState = struct {
     }
 };
 
+/// CanvasSettings (4.12.5.1.2): what "initialize a CanvasSettings output
+/// bitmap" set from the CanvasRenderingContext2DSettings the context was
+/// created with, and getContextAttributes() returns.
+pub const Settings = struct {
+    alpha: bool = true,
+    desynchronized: bool = false,
+    color_space: enums.PredefinedColorSpace = ._srgb_,
+    color_type: enums.CanvasColorType = ._unorm8_,
+    will_read_frequently: bool = false,
+
+    /// "Initialize a CanvasSettings output bitmap" steps 1-3 and 5-6 from
+    /// `settings`, the converted dictionary: each member its value, or its
+    /// IDL default when absent. (Step 4's tone mapping is not in the IDL
+    /// Crane's bindings are generated from.)
+    pub fn from(settings: dictionaries.CanvasRenderingContext2DSettings) Settings {
+        return .{
+            .alpha = settings.alpha orelse true, // 1.
+            .desynchronized = settings.desynchronized orelse false, // 2.
+            .color_space = settings.colorSpace orelse ._srgb_, // 3.
+            .color_type = settings.colorType orelse ._unorm8_, // 5.
+            .will_read_frequently = settings.willReadFrequently orelse false, // 6.
+        };
+    }
+};
+
+/// The context object a `Context2D` is the state of, and the engine's steps
+/// for the edges from it that keep its styles' objects: the context's impl
+/// gives `Owner.of(instance)`, so this module's own tests, which make states
+/// no object owns, link no engine.
+pub const Owner = struct {
+    instance: *runtime.Instance,
+    trace: *const fn (owner: *runtime.Instance, child: *runtime.Instance, slot: engine.TracedSlot) engine.Error!void,
+    forget: *const fn (owner: *runtime.Instance, slot: engine.TracedSlot) void,
+
+    /// `instance`'s edges, drawn and ended by engine.traceChildChecked and
+    /// engine.forgetTracedChild.
+    pub fn of(instance: *runtime.Instance) Owner {
+        return .{ .instance = instance, .trace = traceEdge, .forget = forgetEdge };
+    }
+
+    fn traceEdge(owner: *runtime.Instance, child: *runtime.Instance, slot: engine.TracedSlot) engine.Error!void {
+        return engine.traceChildChecked(owner, child, slot);
+    }
+
+    fn forgetEdge(owner: *runtime.Instance, slot: engine.TracedSlot) void {
+        engine.forgetTracedChild(owner, slot);
+    }
+};
+
 /// A 2D rendering context's state: its output bitmap (shared with its
-/// canvas), its drawing state and the stack save() pushes it on.
+/// canvas), its drawing state and the stack save() pushes it on, and its
+/// current default path.
 pub const Context2D = struct {
     allocator: Allocator,
+    /// The context object this state is, and the edges that keep its
+    /// styles' objects (`Owner`). Null for a state no object owns (a unit
+    /// test's): no edges are drawn then.
+    owner: ?Owner = null,
     /// The output bitmap: premultiplied RGBA8 with its origin-clean flag.
     bitmap: image_sources.OutputBitmap,
     /// The current drawing state.
     drawing: DrawingState = .{},
     /// The drawing state stack (4.12.5.1.3), OWNED.
     stack: std.ArrayList(DrawingState) = .empty,
+    /// The current default path (4.12.5.1.13): "not part of the drawing
+    /// state", in the canvas's coordinate space (its points were mapped by
+    /// the current transformation matrix as they were added). OWNED.
+    path: canvas_path.Path = .{},
+    /// The settings the context was created with.
+    settings: Settings = .{},
     /// CanvasState's context lost flag: "initialized to false when the
     /// object is created", updated by HTML 8.1.7.3 step 13
     /// (`runContextLostSteps`). Automatic GPU/driver loss detection is
@@ -196,32 +396,84 @@ pub const Context2D = struct {
     }
 
     /// "Reset the rendering context to its default state" (4.12.5.1.3)
-    /// steps 3 and 4 for the state this context models: the drawing state
-    /// stack is cleared and the drawing state is reset to its initial
-    /// values (step 2's path is not modelled). Step 1, clearing the bitmap,
-    /// is the caller's ("set bitmap dimensions" resizes it; reset() clears
-    /// it: `clearBitmap`).
+    /// steps 2-4: 2. empty the list of subpaths in the current default
+    /// path; 3. clear the drawing state stack; 4. reset everything the
+    /// drawing state consists of to its initial values. Step 1, clearing
+    /// the bitmap, is the caller's ("set bitmap dimensions" resizes it;
+    /// reset() clears it: `clearBitmap`). The edges that kept the styles'
+    /// objects end with the states that held them.
     pub fn reset(self: *Context2D) void {
-        for (self.stack.items) |*saved| saved.deinit(self.allocator);
-        self.stack.clearRetainingCapacity();
-        self.drawing.deinit(self.allocator);
+        self.path.clear(); // 2.
+        const current_depth = self.stack.items.len;
+        for (self.stack.items, 0..) |*saved, depth| {
+            self.forgetStyles(saved, depth);
+            saved.deinit(self.allocator);
+        }
+        self.stack.clearRetainingCapacity(); // 3.
+        self.forgetStyles(&self.drawing, current_depth);
+        self.drawing.deinit(self.allocator); // 4.
     }
 
     /// save(): "push a copy of the current drawing state onto the drawing
-    /// state stack".
-    pub fn save(self: *Context2D) Allocator.Error!void {
+    /// state stack". The copy keeps the edges the current state had at its
+    /// depth; the current state, one deeper now, gets edges of its own.
+    pub fn save(self: *Context2D) (Allocator.Error || engine.Error)!void {
         var copy = try self.drawing.clone(self.allocator);
         errdefer copy.deinit(self.allocator);
-        try self.stack.append(self.allocator, copy);
+        try self.stack.ensureUnusedCapacity(self.allocator, 1);
+        const depth = self.stack.items.len + 1;
+        try self.traceStyle(.fill, depth, self.drawing.fill_style);
+        self.traceStyle(.stroke, depth, self.drawing.stroke_style) catch |err| {
+            self.forgetStyle(.fill, depth, self.drawing.fill_style);
+            return err;
+        };
+        self.stack.appendAssumeCapacity(copy);
     }
 
     /// restore(): "pop the top entry in the drawing state stack, and reset
     /// the drawing state it describes. If there is no saved state, then the
-    /// method must do nothing."
+    /// method must do nothing." The popped state already has its edges, at
+    /// its depth; the replaced state's end.
     pub fn restore(self: *Context2D) void {
-        const saved = self.stack.pop() orelse return;
+        if (self.stack.items.len == 0) return;
+        self.forgetStyles(&self.drawing, self.stack.items.len);
+        const saved = self.stack.pop().?;
         self.drawing.deinit(self.allocator);
         self.drawing = saved;
+    }
+
+    /// Set the current fill or stroke style to `style`, keeping a
+    /// CanvasGradient or CanvasPattern it holds - and no longer the object
+    /// it replaces. Fails, changing nothing, when the edge could not be
+    /// drawn (engine.traceChildChecked).
+    pub fn setStyle(self: *Context2D, kind: StyleKind, style: Style) engine.Error!void {
+        const depth = self.stack.items.len;
+        const slot = switch (kind) {
+            .fill => &self.drawing.fill_style,
+            .stroke => &self.drawing.stroke_style,
+        };
+        // A new object replaces the edge in the slot; a color ends it.
+        if (style.object() != null) {
+            try self.traceStyle(kind, depth, style);
+        } else {
+            self.forgetStyle(kind, depth, slot.*);
+        }
+        slot.* = style;
+    }
+
+    /// clip()'s clip steps for an intended path already in the canvas's
+    /// coordinate space: "create a new clipping region by calculating the
+    /// intersection of context's current clipping region and the area
+    /// described by the intended path ... The new clipping region replaces
+    /// the current clipping region." `path` is copied.
+    pub fn clip(self: *Context2D, path: []const canvas_path.Command, rule: enums.CanvasFillRule) Allocator.Error!void {
+        const region = try self.allocator.create(Clip);
+        errdefer self.allocator.destroy(region);
+        var copy: canvas_path.Path = .{};
+        try copy.appendTransformed(self.allocator, path, .identity);
+        // The current region's reference moves to the new region, its parent.
+        region.* = .{ .allocator = self.allocator, .parent = self.drawing.clip, .path = copy, .rule = rule };
+        self.drawing.clip = region;
     }
 
     /// Step 1 of resetting to the default state: "Clear canvas's bitmap to
@@ -233,7 +485,37 @@ pub const Context2D = struct {
     pub fn deinit(self: *Context2D) void {
         self.reset();
         self.stack.deinit(self.allocator);
+        self.path.deinit(self.allocator);
         self.bitmap.deinit();
+    }
+
+    /// The traced-edge slot of the `kind` style of the drawing state at
+    /// `depth` (the current state's depth is the stack's length).
+    fn styleSlot(buffer: *[48]u8, kind: StyleKind, depth: usize) engine.TracedSlot {
+        return .{ .name = std.fmt.bufPrint(buffer, "canvas2d.{s}.{d}", .{ @tagName(kind), depth }) catch |err| invariant.unexpected(err, @src()) };
+    }
+
+    /// Keep the object `style` holds, if any, in the slot of `kind` at
+    /// `depth`.
+    fn traceStyle(self: *Context2D, kind: StyleKind, depth: usize, style: Style) engine.Error!void {
+        const owner = self.owner orelse return;
+        const object = style.object() orelse return;
+        var buffer: [48]u8 = undefined;
+        try owner.trace(owner.instance, object, styleSlot(&buffer, kind, depth));
+    }
+
+    /// End the edge that kept the object `style` holds, if any, in the slot
+    /// of `kind` at `depth`.
+    fn forgetStyle(self: *Context2D, kind: StyleKind, depth: usize, style: Style) void {
+        const owner = self.owner orelse return;
+        if (style.object() == null) return;
+        var buffer: [48]u8 = undefined;
+        owner.forget(owner.instance, styleSlot(&buffer, kind, depth));
+    }
+
+    fn forgetStyles(self: *Context2D, state: *const DrawingState, depth: usize) void {
+        self.forgetStyle(.fill, depth, state.fill_style);
+        self.forgetStyle(.stroke, depth, state.stroke_style);
     }
 };
 
@@ -488,10 +770,12 @@ fn withGlobalAlpha(color: Color, global_alpha: f64) Color {
 }
 
 /// fillRect(x, y, w, h) steps 2-3 (step 1, the non-finite check, is the
-/// caller's): paint the rectangle with `style`.
+/// caller's): paint the rectangle with `style`. A gradient or a pattern
+/// paints nothing (no rasterizer: the module's header).
 pub fn fillRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
     switch (state.drawing.fill_style) {
         .color => |color| paint(&state.bitmap, Rect.of(x, y, w, h), null, withGlobalAlpha(color, state.drawing.global_alpha)),
+        .gradient, .pattern => {},
     }
 }
 
@@ -532,6 +816,8 @@ pub fn strokeRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
     const half = state.drawing.line_width / 2;
     const color = withGlobalAlpha(switch (state.drawing.stroke_style) {
         .color => |color| color,
+        // A gradient or a pattern paints nothing (the module's header).
+        .gradient, .pattern => return,
     }, state.drawing.global_alpha);
     if (w == 0 and h == 0) return;
     const rect = Rect.of(x, y, w, h);
@@ -762,4 +1048,60 @@ test "clearRect clears what it covers; strokeRect traces the rectangle's outline
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 255 }, state.bitmap.pixels[0..4]);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, state.bitmap.pixels[(1 * 4 + 1) * 4 ..][0..4]);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 255 }, state.bitmap.pixels[(3 * 4 + 3) * 4 ..][0..4]);
+}
+
+test "save and restore carry the matrix and the clipping region; reset ends both and empties the path" {
+    const allocator = std.testing.allocator;
+    var state = Context2D.init(allocator);
+    defer state.deinit();
+    state.drawing.transform = state.drawing.transform.scale(2, 2);
+    var path: canvas_path.Path = .{};
+    defer path.deinit(allocator);
+    try (canvas_path.Builder{ .allocator = allocator, .path = &path }).rect(0, 0, 5, 5);
+    try state.clip(path.commands.items, ._nonzero_);
+    const first_clip = state.drawing.clip.?;
+    try state.save();
+    // The saved state shares the region; a further clip() chains onto it.
+    try std.testing.expectEqual(first_clip, state.stack.items[0].clip.?);
+    try state.clip(path.commands.items, ._evenodd_);
+    try std.testing.expectEqual(first_clip, state.drawing.clip.?.parent.?);
+    state.drawing.transform = state.drawing.transform.translate(1, 1);
+    state.restore();
+    try std.testing.expectEqual(first_clip, state.drawing.clip.?);
+    try std.testing.expectEqual(canvas_path.Transform{ .a = 2, .d = 2 }, state.drawing.transform);
+    // reset(): the path emptied, the region and the matrix back to their
+    // initial values.
+    try (canvas_path.Builder{ .allocator = allocator, .path = &state.path }).moveTo(1, 1);
+    try state.save();
+    state.reset();
+    try std.testing.expect(!state.path.hasSubpaths());
+    try std.testing.expect(state.drawing.clip == null);
+    try std.testing.expect(state.drawing.transform.isIdentity());
+    try std.testing.expectEqual(@as(usize, 0), state.stack.items.len);
+}
+
+test "addColorStop places stops by offset, equal offsets in the order added" {
+    const allocator = std.testing.allocator;
+    var stops: std.ArrayList(ColorStop) = .empty;
+    defer stops.deinit(allocator);
+    const red = parseColor("red").?;
+    const green = parseColor("lime").?;
+    const blue = parseColor("blue").?;
+    try placeStop(allocator, &stops, .{ .offset = 1, .color = red });
+    try placeStop(allocator, &stops, .{ .offset = 0.5, .color = green });
+    try placeStop(allocator, &stops, .{ .offset = 0.5, .color = blue });
+    try placeStop(allocator, &stops, .{ .offset = 0, .color = red });
+    try std.testing.expectEqual(@as(usize, 4), stops.items.len);
+    try std.testing.expectEqual(@as(f64, 0), stops.items[0].offset);
+    try std.testing.expectEqual(green, stops.items[1].color);
+    try std.testing.expectEqual(blue, stops.items[2].color);
+    try std.testing.expectEqual(@as(f64, 1), stops.items[3].offset);
+}
+
+test "createPattern's repetition: the four values, the empty string, nothing else" {
+    try std.testing.expectEqual(Repetition.repeat, parseRepetition("").?);
+    try std.testing.expectEqual(Repetition.repeat_x, parseRepetition("repeat-x").?);
+    try std.testing.expectEqual(Repetition.no_repeat, parseRepetition("no-repeat").?);
+    try std.testing.expect(parseRepetition("Repeat") == null);
+    try std.testing.expect(parseRepetition("repeat ") == null);
 }

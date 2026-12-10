@@ -27,7 +27,7 @@ pub const ImplError = error{
 /// The offscreen 2D context creation algorithm's facts (HTML 4.12.5.3.1):
 /// the associated OffscreenCanvas object (step 4) and its bitmap's width
 /// and height (step 6).
-pub const construction_args = .{ "offscreen_canvas", "width", "height" };
+pub const construction_args = .{ "offscreen_canvas", "width", "height", "settings" };
 
 /// An OffscreenCanvasRenderingContext2D's state: its output bitmap and
 /// drawing state (dom.canvas_2d.Context2D, which the mixins it includes
@@ -52,15 +52,21 @@ fn getInternal(instance: *runtime.Instance) ?*InternalState {
 
 /// The offscreen 2D context creation algorithm, steps 3-7, for the context
 /// `instance` being made (OffscreenCanvas's getContext gives the facts):
-/// its associated OffscreenCanvas (4) and an output bitmap of the canvas's
-/// dimensions, transparent black (6-7: the alpha flag is true - the
-/// settings' alpha is not modelled, stated).
+/// its associated OffscreenCanvas (4), an output bitmap of the canvas's
+/// dimensions, transparent black (6-7), and its settings (5). The alpha
+/// setting is kept for getContextAttributes(); an opaque bitmap for
+/// alpha false is the painter's and readback's (GitHub #221's next batch).
 pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
     _ = StateType;
     const internal = try allocator.create(InternalState);
     errdefer allocator.destroy(internal);
     internal.* = .{ .allocator = allocator, .context = dom.canvas_2d.Context2D.init(allocator) };
+    // The context object keeps its styles' gradients and patterns.
+    internal.context.owner = .of(instance);
     errdefer internal.context.deinit();
+    // The canvas settings output bitmap initialization algorithm, given
+    // the settings getContext converted.
+    if (comptime @hasField(@TypeOf(args), "settings")) internal.context.settings = args.settings;
     if (comptime @hasField(@TypeOf(args), "width") and @hasField(@TypeOf(args), "height")) {
         try setBitmapDimensions(&internal.context, args.width, args.height);
     }

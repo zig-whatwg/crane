@@ -114,6 +114,10 @@ pub const serialize = @import("serialize.zig");
 // DOMPoint, DOMRect and DOMMatrix interfaces share.
 pub const geometry = @import("geometry.zig");
 
+// SVG 2 path data (9.3.9): CSS path()'s whole-string check and the prefix
+// before the first error that SVG rendering and HTML's Path2D read.
+pub const path_values = @import("path_values.zig");
+
 // The style system's pure layer (tmp/plans/style-design.md section 3.1):
 // values, the supported properties, declaration blocks.
 pub const style_values = @import("style_values.zig");

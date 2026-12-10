@@ -150,9 +150,9 @@ pub const CanvasFillStrokeStyles = struct {
         .set_strokeStyle = @hasDecl(CanvasFillStrokeStylesImpl, "set_strokeStyle"),
         .get_fillStyle = @hasDecl(CanvasFillStrokeStylesImpl, "get_fillStyle"),
         .set_fillStyle = @hasDecl(CanvasFillStrokeStylesImpl, "set_fillStyle"),
-        .call_createRadialGradient = false, // CanvasFillStrokeStylesImpl.call_createRadialGradient is a NotImplemented stub
-        .call_createConicGradient = false, // CanvasFillStrokeStylesImpl.call_createConicGradient is a NotImplemented stub
-        .call_createLinearGradient = false, // CanvasFillStrokeStylesImpl.call_createLinearGradient is a NotImplemented stub
+        .call_createRadialGradient = @hasDecl(CanvasFillStrokeStylesImpl, "call_createRadialGradient"),
+        .call_createConicGradient = @hasDecl(CanvasFillStrokeStylesImpl, "call_createConicGradient"),
+        .call_createLinearGradient = @hasDecl(CanvasFillStrokeStylesImpl, "call_createLinearGradient"),
         .call_createPattern = @hasDecl(CanvasFillStrokeStylesImpl, "call_createPattern"),
     };
 };
