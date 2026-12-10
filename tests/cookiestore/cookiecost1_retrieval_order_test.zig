@@ -39,7 +39,7 @@ fn expectOrder(count: usize, seed: u64) !void {
     const entries = try allocator.alloc(Entry, count);
     defer allocator.free(entries);
     for (jar.cookies.items, entries, 0..) |*cookie, *entry, i| {
-        cookie.creation_time = 1 + random.uintLessThan(i64, 3);
+        cookie.creation_time = 1 + @as(i64, random.uintLessThan(u8, 3));
         entry.* = .{ .index = i, .path_len = cookie.path.len, .creation = cookie.creation_time };
     }
     // The reference: a total order (the jar's position breaks the last tie),
