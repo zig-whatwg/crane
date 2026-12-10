@@ -1,59 +1,208 @@
-// Crane's testdriver vendor file.
+// crane-wpt-runner-vendor
 //
-// WPT's extension point for an automation backend is /resources/testdriver-vendor.js,
-// which upstream ships empty and every browser's harness replaces (wptrunner,
-// Chromium's web_tests, WebKit's LayoutTests). Crane's WPT runner serves THIS file
-// in its place, to the test document and to every frame and popup document the test
-// loads (tests/wpt_runner/wpt_browser.zig, src/html/embedder_scripts.zig).
+// Crane's WPT runner's testdriver-vendor.js. `wpt serve` serves it at
+// /resources/testdriver-vendor.js in place of the stock (empty) file, through a
+// config alias the runner writes (tests/wpt_runner/wpt_server.zig), and every page
+// that includes testdriver.js fetches it after testdriver.js - lint's
+// MISSING-TESTDRIVER-VENDOR and EARLY-TESTDRIVER-VENDOR rules keep that order. The
+// first line is the marker the runner checks before it trusts a server it adopts.
 //
-// It is wptrunner's own client half (tools/wptrunner/wptrunner/testdriver-extra.js,
-// copied below): each test_driver call becomes an action message, {action, params},
-// with an element given as its selector array and context, and a window as its
-// testdriver window id (window.__wptrunner_id) - and the message goes to the runner,
-// which runs it through Crane's shipped WebDriver remote end (src/webdriver) as
-// wptrunner's executor runs it through a browser's (tests/wpt_runner/
-// testdriver_client.zig). For now the message reaches the runner through one native,
-// __crane_test_driver_action, defined on this realm before this file runs; lane
-// vendor1 (GH #283) moves it to testdriver-extra.js's own message queue.
+// It is wptrunner's own client half, as wptrunner serves it: executors/message-queue.js
+// and testdriver-extra.js, unchanged (wptrunner appends them to testdriver.js:
+// environment.py get_routes, the "/resources/testdriver.js" route). Each test_driver
+// call becomes an action message on the queue; the runner reads the queue through
+// WebDriver's Execute Async Script and runs each action through Crane's shipped
+// WebDriver remote end (src/webdriver), as wptrunner's executor runs it through a
+// browser's (tests/wpt_runner/testdriver_client.zig), and answers with
+// window.postMessage. No native is defined on any realm: the page is the shipped
+// browser's.
 //
-// One deviation from upstream testdriver.js, because Crane has no layout: test_driver.click
+// One deviation, after the copy, because Crane has no layout: test_driver.click
 // hit-tests the element with getClientRects() and elementsFromPoint() before it reaches
-// test_driver_internal, and without boxes that test rejects every click. Here click goes
-// straight to test_driver_internal.click: WebDriver Element Click's in-view centre
+// test_driver_internal, and without boxes that test rejects every click. Here click
+// goes straight to test_driver_internal.click: WebDriver Element Click's in-view centre
 // point (12.5.1 steps 5-7) is a renderer read, and the remote end treats a connected
-// element as in view and unobscured (needs-renderer).
+// element as in view and unobscured (needs-renderer, until a renderer answers it).
+//
+// Copied from web-platform-tests (https://github.com/web-platform-tests/wpt at
+// dbb019b7c929ad7a7f49ae83b06ac45f8bcc062b): tools/wptrunner/wptrunner/executors/
+// message-queue.js and tools/wptrunner/wptrunner/testdriver-extra.js, unchanged
+// between the BEGIN and END lines below.
+//
+// Copyright (c) web-platform-tests contributors
+//
+// Redistribution and use in source and binary forms, with or without modification, are
+// permitted provided that the following conditions are met:
+// 1. Redistributions of source code must retain the above copyright notice, this list of
+//    conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright notice, this list
+//    of conditions and the following disclaimer in the documentation and/or other
+//    materials provided with the distribution.
+// 3. Neither the name of the copyright holder nor the names of its contributors may be
+//    used to endorse or promote products derived from this software without specific
+//    prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
+// EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
+// THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+// STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+// THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+// ---- BEGIN executors/message-queue.js
 (function() {
-  "use strict";
+  if (window.__wptrunner_message_queue && window.__wptrunner_process_next_event) {
+    // Another script already set up the testdriver infrastructure.
+    return;
+  }
 
-  // --- Copied from web-platform-tests, tools/wptrunner/wptrunner/testdriver-extra.js
-  // (https://github.com/web-platform-tests/wpt at dbb019b7c929ad7a7f49ae83b06ac45f8bcc062b):
-  // is_test_context, rand_int, to_hex, get_window_id, get_context, get_selector,
-  // get_selector_array, create_context_action, and the test_driver_internal functions
-  // below, unchanged; create_action sends through the runner's native instead of the
-  // message queue.
-  //
-  // Copyright (c) web-platform-tests contributors
-  //
-  // Redistribution and use in source and binary forms, with or without modification, are
-  // permitted provided that the following conditions are met:
-  // 1. Redistributions of source code must retain the above copyright notice, this list of
-  //    conditions and the following disclaimer.
-  // 2. Redistributions in binary form must reproduce the above copyright notice, this list
-  //    of conditions and the following disclaimer in the documentation and/or other
-  //    materials provided with the distribution.
-  // 3. Neither the name of the copyright holder nor the names of its contributors may be
-  //    used to endorse or promote products derived from this software without specific
-  //    prior written permission.
-  //
-  // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
-  // EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
-  // MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
-  // THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-  // SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-  // PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-  // INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
-  // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
-  // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  class MessageQueue {
+    constructor() {
+      this.item_id = 0;
+      this._queue = [];
+    }
+
+    push(item) {
+      let cmd_id = this.item_id++;
+      item.id = cmd_id;
+      this._queue.push(item);
+      __wptrunner_process_next_event();
+      return cmd_id;
+    }
+
+    shift() {
+      return this._queue.shift();
+    }
+  }
+
+  window.__wptrunner_testdriver_callback = null;
+  window.__wptrunner_message_queue = new MessageQueue();
+  window.__wptrunner_url = null;
+
+  window.__wptrunner_process_next_event = function() {
+    /* This function handles the next testdriver event. The presence of
+       window.testdriver_callback is used as a switch; when that function
+       is present we are able to handle the next event and when is is not
+       present we must wait. Therefore to drive the event processing, this
+       function must be called in two circumstances:
+         * Every time there is a new event that we may be able to handle
+         * Every time we set the callback function
+       This function unsets the callback, so no further testdriver actions
+       will be run until it is reset, which wptrunner does after it has
+       completed handling the current action.
+     */
+
+    if (!window.__wptrunner_testdriver_callback) {
+      return;
+    }
+    var data = window.__wptrunner_message_queue.shift();
+    if (!data) {
+      return;
+    }
+
+    var payload = undefined;
+
+    switch(data.type) {
+    case "complete":
+      var tests = data.tests;
+      var status = data.status;
+      if (tests && status) {
+        var subtest_results = tests.map(function(x) {
+          return [x.name, x.status, x.message, x.stack];
+        });
+        payload = [status.status,
+                   status.message,
+                   status.stack,
+                   subtest_results];
+        clearTimeout(window.__wptrunner_timer);
+      } else {
+        // Non-testharness test.
+        payload = [];
+      }
+      break;
+    case "action":
+      payload = data;
+      break;
+    default:
+      return;
+    }
+    var callback = window.__wptrunner_testdriver_callback;
+    window.__wptrunner_testdriver_callback = null;
+    callback([__wptrunner_url, data.type, payload]);
+  };
+})();
+// ---- END executors/message-queue.js
+// ---- BEGIN testdriver-extra.js
+"use strict";
+
+(function() {
+    const pending = new Map();
+    const event_target = new EventTarget();
+
+    let result = null;
+    let ctx_cmd_id = 0;
+    let testharness_context = null;
+
+    window.addEventListener("message", function(event) {
+        const data = event.data;
+
+        if (typeof data !== "object" && data !== null) {
+            return;
+        }
+
+        if (is_test_context() && data.type === "testdriver-command") {
+            const command = data.message;
+            const ctx_id = command.cmd_id;
+            delete command.cmd_id;
+            const cmd_id = window.__wptrunner_message_queue.push(command);
+            let on_success = (data) => {
+                data.type = "testdriver-complete";
+                data.cmd_id = ctx_id;
+                event.source.postMessage(data, "*");
+            };
+            let on_failure = (data) => {
+                data.type = "testdriver-complete";
+                data.cmd_id = ctx_id;
+                event.source.postMessage(data, "*");
+            };
+            pending.set(cmd_id, [on_success, on_failure]);
+        } else if (data.type === "testdriver-complete") {
+            const cmd_id = data.cmd_id;
+            const [on_success, on_failure] = pending.get(cmd_id);
+            pending.delete(cmd_id);
+            const resolver = data.status === "success" ? on_success : on_failure;
+            resolver(data);
+            if (is_test_context()) {
+                window.__wptrunner_process_next_event();
+            }
+        } else if (data.type === "testdriver-event") {
+            const event_data = JSON.parse(data.message);
+            const event_name = event_data.method;
+            const testdriver_event = new Event(event_name);
+            testdriver_event.payload = event_data.params;
+            event_target.dispatchEvent(testdriver_event);
+        } else {
+            return;
+        }
+
+        // Don't expose testdriver.js-internal messages to tests. Because
+        // `testdriver.js` precedes test scripts in the markup, this "message"
+        // listener should be registered and run first [0].
+        //
+        // [0]: https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-attributes
+        event.stopImmediatePropagation();
+    });
+
+    const root_classes = document.documentElement.classList;
+    // For non-testharness tests, the presence of `(ref)test-wait` indicates
+    // it's the "main" browsing context through which testdriver actions are
+    // routed. Evaluate this eagerly before the test starts and removes these
+    // classes.
+    if (root_classes.contains("reftest-wait") || root_classes.contains("test-wait")) {
+      window.__wptrunner_is_test_context = true;
+    }
 
     function is_test_context() {
       return !!window.__wptrunner_is_test_context;
@@ -154,13 +303,52 @@
         return selectors.reverse();
     };
 
-    // Crane's change: the message goes to the runner through its native, which answers
-    // as the message queue's executor does (the promise resolves with the action's
-    // result, or rejects with "<status>: <message>").
+    /**
+     * Create an action and return a promise that resolves when the action is complete.
+     * @param name: The name of the action to create.
+     * @param params: The properties to pass to the action.
+     * @return {Promise<any>}: A promise that resolves with the action result when the action is complete.
+     */
     const create_action = function(name, params) {
-        return __crane_test_driver_action({type: "action", action: name, params});
+        let cmd_id;
+        const action_msg = {type: "action",
+                            action: name,
+                            params};
+        if (is_test_context()) {
+            cmd_id = window.__wptrunner_message_queue.push(action_msg);
+        } else {
+            if (testharness_context === null) {
+                throw new Error("Tried to run in a non-testharness window without a call to set_test_context");
+            }
+            cmd_id = ctx_cmd_id++;
+            action_msg.cmd_id = cmd_id;
+            window.test_driver.message_test({type: "testdriver-command",
+                                             message: action_msg});
+        }
+        const pending_promise = new Promise(function(resolve, reject) {
+            const on_success = data => {
+                result = JSON.parse(data.message).result;
+                resolve(result);
+            };
+            const on_failure = data => {
+                reject(`${data.status}: ${data.message}`);
+            };
+            pending.set(cmd_id, [on_success, on_failure]);
+        });
+        return pending_promise;
     };
 
+    /**
+     * Create an action in a specific context and return a promise that
+     * resolves when the action is complete. This is required for WebDriver
+     * Classic actions, as they require a specific context.
+     * @param name: The name of the action to create.
+     * @param context: The context in which to run the action: a `WindowProxy`,
+     * a WebDriver window handle, or `null` for the current window.
+     * @param params: The properties to pass to the action.
+     * @return {Promise<any>}: A promise that resolves with the action result
+     * when the action is complete.
+     */
     const create_context_action = function (name, context, params) {
         const context_params = {...params};
         if (context) {
@@ -175,7 +363,202 @@
         return create_action(name, context_params);
     };
 
+    /**
+     * @returns {Promise<(function(): Promise<void>)>}: callback for
+     * unsubscribing from the created subscription.
+     */
+    const subscribe = async function (params) {
+        const action_result = await create_action("bidi.session.subscribe", {
+            // Default to subscribing to the window's events.
+            contexts: [window],
+            ...params
+        });
+        const subscription_id = action_result["subscription"];
+
+        return async ()=>{
+            await create_action("bidi.session.unsubscribe", {
+                // Default to subscribing to the window's events.
+                subscriptions: [subscription_id]
+            });
+        }
+    };
     window.test_driver_internal.in_automation = true;
+
+    window.test_driver_internal.bidi.bluetooth.handle_request_device_prompt =
+        function(params) {
+        return create_action('bidi.bluetooth.handle_request_device_prompt', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_adapter =
+        function(params) {
+        return create_action("bidi.bluetooth.simulate_adapter", {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.disable_simulation =
+        function(params) {
+        return create_action('bidi.bluetooth.disable_simulation', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_preconnected_peripheral =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_preconnected_peripheral', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_gatt_connection_response =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_gatt_connection_response', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_gatt_disconnection =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_gatt_disconnection', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_gatt_mtu_change =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_gatt_mtu_change', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_service =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_service', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_characteristic =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_characteristic', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_characteristic_response =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_characteristic_response', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_descriptor =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_descriptor', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.simulate_descriptor_response =
+        function(params) {
+        return create_action('bidi.bluetooth.simulate_descriptor_response', {
+            // Default to the current window.
+            context: window,
+            ...params
+        });
+    }
+
+    window.test_driver_internal.bidi.bluetooth.request_device_prompt_updated.subscribe =
+        function(params) {
+        return subscribe(
+            {...params, events: ['bluetooth.requestDevicePromptUpdated']})
+    };
+
+    window.test_driver_internal.bidi.bluetooth.request_device_prompt_updated.on =
+        function(callback) {
+        const on_event = (event) => {
+            callback(event.payload);
+        };
+        event_target.addEventListener(
+            'bluetooth.requestDevicePromptUpdated', on_event);
+        return () => event_target.removeEventListener(
+                    'bluetooth.requestDevicePromptUpdated', on_event);
+    };
+
+    window.test_driver_internal.bidi.bluetooth.gatt_connection_attempted.subscribe =
+        function(params) {
+        return subscribe(
+            {...params, events: ['bluetooth.gattConnectionAttempted']})
+    };
+
+    window.test_driver_internal.bidi.bluetooth.gatt_connection_attempted.on =
+        function(callback) {
+        const on_event = (event) => {
+            callback(event.payload);
+        };
+        event_target.addEventListener(
+            'bluetooth.gattConnectionAttempted', on_event);
+        return () => event_target.removeEventListener(
+                    'bluetooth.gattConnectionAttempted', on_event);
+    };
+
+    window.test_driver_internal.bidi.bluetooth.characteristic_event_generated.subscribe =
+        function(params) {
+        return subscribe(
+            {...params, events: ['bluetooth.characteristicEventGenerated']})
+    };
+
+    window.test_driver_internal.bidi.bluetooth.characteristic_event_generated.on =
+        function(callback) {
+        const on_event = (event) => {
+            callback(event.payload);
+        };
+        event_target.addEventListener(
+            'bluetooth.characteristicEventGenerated', on_event);
+        return () => event_target.removeEventListener(
+                    'bluetooth.characteristicEventGenerated', on_event);
+    };
+
+    window.test_driver_internal.bidi.bluetooth.descriptor_event_generated.subscribe =
+        function(params) {
+        return subscribe(
+            {...params, events: ['bluetooth.descriptorEventGenerated']});
+    };
+
+    window.test_driver_internal.bidi.bluetooth.descriptor_event_generated.on =
+        function(callback) {
+        const on_event = (event) => {
+            callback(event.payload);
+        };
+        event_target.addEventListener(
+            'bluetooth.descriptorEventGenerated', on_event);
+        return () => event_target.removeEventListener(
+                    'bluetooth.descriptorEventGenerated', on_event);
+    };
 
     window.test_driver_internal.bidi.emulation.set_geolocation_override =
         function (params) {
@@ -191,12 +574,113 @@
             });
         }
 
+    window.test_driver_internal.bidi.user_agent_client_hints = { 
+        set_client_hints_override: function(params) { 
+            return create_action("bidi.user_agent_client_hints.set_client_hints_override", { 
+                contexts: [window], 
+                ...(params ?? {}) 
+            }); 
+        } 
+    };
+
+    window.test_driver_internal.bidi.emulation.set_locale_override = function (params) {
+        return create_action("bidi.emulation.set_locale_override", {
+            // Default to the current window.
+            contexts: [window],
+            ...(params ?? {})
+        });
+    };
+
+    window.test_driver_internal.bidi.emulation.set_media_features_override =
+        function (params) {
+            return create_action(
+                "bidi.emulation.set_media_features_override", {
+                    // Default to the current window.
+                    contexts: [window],
+                    ...(params ?? {})
+                });
+        }
+
+    window.test_driver_internal.bidi.emulation.set_screen_orientation_override =
+        function (params) {
+            return create_action(
+                "bidi.emulation.set_screen_orientation_override", {
+                    // Default to the current window.
+                    contexts: [window],
+                    ...(params ?? {})
+                });
+        }
+
+    window.test_driver_internal.bidi.emulation.set_scrollbar_type_override =
+        function (params) {
+            return create_action(
+                "bidi.emulation.set_scrollbar_type_override", {
+                    // Default to the current window.
+                    contexts: [window],
+                    ...(params ?? {})
+                });
+        }
+
+    window.test_driver_internal.bidi.emulation.set_text_layout_mode_override =
+        function (params) {
+            return create_action(
+                "bidi.emulation.set_text_layout_mode_override", {
+                    // Default to the current window.
+                    contexts: [window],
+                    ...(params ?? {})
+                });
+        }
+
+    window.test_driver_internal.bidi.emulation.set_touch_override =
+        function (params) {
+            return create_action(
+                "bidi.emulation.set_touch_override", {
+                    // Default to the current window.
+                    contexts: [window],
+                    ...(params ?? {})
+                });
+        }
+
+    window.test_driver_internal.bidi.emulation.set_viewport_meta_override =
+        function (params) {
+            return create_action(
+                "bidi.emulation.set_viewport_meta_override", {
+                    // Default to the current window.
+                    contexts: [window],
+                    ...(params ?? {})
+                });
+        }
+
+    window.test_driver_internal.bidi.log.entry_added.subscribe =
+        function (params) {
+            return subscribe({
+                ...params,
+                events: ["log.entryAdded"]
+            })
+        };
+
+    window.test_driver_internal.bidi.log.entry_added.on = function (callback) {
+        const on_event = (event) => {
+            callback(event.payload);
+        };
+        event_target.addEventListener("log.entryAdded", on_event);
+        return () => event_target.removeEventListener("log.entryAdded",
+            on_event);
+    };
+
     window.test_driver_internal.bidi.permissions.set_permission = function (params) {
         return create_action("bidi.permissions.set_permission", {
             // Default to the current window's origin.
             origin: window.location.origin,
             ...params
         });
+    };
+
+    window.test_driver_internal.set_test_context = function(context) {
+        if (is_test_context()) {
+            throw new Error("Tried to set testharness context in a window containing testharness.js");
+        }
+        testharness_context = context;
     };
 
     window.test_driver_internal.click = function(element) {
@@ -213,6 +697,14 @@
         return create_context_action("get_all_cookies", context, {});
     };
 
+    window.test_driver_internal.install_web_extension = function (params, context=null) {
+        return create_context_action("install_web_extension", context, {...params});
+    }
+
+    window.test_driver_internal.uninstall_web_extension = function (extension_id, context=null) {
+        return create_context_action("uninstall_web_extension", context, {extension_id});
+    }
+
     window.test_driver_internal.get_computed_label = function(element) {
         const selectors = get_selector_array(element);
         const context = get_context(element);
@@ -225,8 +717,26 @@
         return create_context_action("get_computed_role", context, {selectors});
     };
 
+    window.test_driver_internal.get_accessibility_properties_for_element = function(element) {
+        const selector = get_selector(element);
+        const context = get_context(element);
+        return create_context_action("get_accessibility_properties_for_element", context, {selector});
+    };
+
+    window.test_driver_internal.get_accessibility_properties_for_accessibility_node = function(accId, context=null) {
+        return create_context_action("get_accessibility_properties_for_accessibility_node", context, { accId });
+    };
+
     window.test_driver_internal.get_named_cookie = function(name, context=null) {
         return create_context_action("get_named_cookie", context, {name});
+    };
+
+    window.test_driver_internal.create_window = function(type=null, context=null) {
+        return create_context_action("create_window", context, {type});
+    };
+
+    window.test_driver_internal.navigate = function(url, context=null) {
+        return create_context_action("navigate", context, {url});
     };
 
     window.test_driver_internal.minimize_window = function(context=null) {
@@ -266,6 +776,10 @@
         return create_context_action("action_sequence", context, {actions});
     };
 
+    window.test_driver_internal.generate_test_report = function(message, context=null) {
+        return create_context_action("generate_test_report", context, {message});
+    };
+
     window.test_driver_internal.set_permission = function(permission_params, context=null) {
         return create_context_action("set_permission", context, {permission_params});
     };
@@ -301,35 +815,139 @@
     window.test_driver_internal.set_credential_properties = function(authenticator_id, credential_id, props, context=null) {
         return create_context_action("set_credential_properties", context, {authenticator_id, credential_id, props});
     };
-  // --- End of the copy from testdriver-extra.js.
 
-  // WebDriver BiDi's log.entryAdded (test_driver.bidi.log.entry_added): the runner
-  // subscribes the session and emits each log.Entry as JSON to `emit`, which hands the
-  // event object to the listeners `on` added.
-  const internal = window.test_driver_internal;
-  const logListeners = [];
-  const emit = (json) => {
-    const entry = JSON.parse(json);
-    for (const listener of logListeners.slice()) listener(entry);
-  };
-  internal.bidi.log.entry_added.subscribe = async function(params = {}) {
-    // Omitted contexts: the current browsing context; null: global.
-    const contexts = params.contexts === undefined ? [window] : params.contexts;
-    const id = __crane_test_driver_bidi_log_subscribe(emit, contexts === null, ...(contexts || []));
-    return async function() {
-      __crane_test_driver_bidi_log_unsubscribe(id);
+    window.test_driver_internal.set_spc_transaction_mode = function(mode, context = null) {
+        return create_context_action("set_spc_transaction_mode", context, {mode});
     };
-  };
-  internal.bidi.log.entry_added.on = function(callback) {
-    logListeners.push(callback);
-    return function() {
-      const index = logListeners.indexOf(callback);
-      if (index !== -1) logListeners.splice(index, 1);
+
+    window.test_driver_internal.set_rph_registration_mode = function(mode, context = null) {
+        return create_context_action("set_rph_registration_mode", context, {mode});
     };
-  };
-  // No layout: click goes straight to test_driver_internal.click (above). A plain
-  // function, as upstream's is: tests call it with `new` too.
-  window.test_driver.click = function(element) {
-    return internal.click(element);
-  };
+
+    window.test_driver_internal.cancel_fedcm_dialog = function(context = null) {
+        return create_context_action("cancel_fedcm_dialog", context, {});
+    };
+
+    window.test_driver_internal.click_fedcm_dialog_button = function(dialog_button, context = null) {
+        return create_context_action("click_fedcm_dialog_button", context, {dialog_button});
+    };
+
+    window.test_driver_internal.select_fedcm_account = function(account_index, context = null) {
+        return create_context_action("select_fedcm_account", context, {account_index});
+    };
+
+    window.test_driver_internal.get_fedcm_account_list = function(context = null) {
+        return create_context_action("get_fedcm_account_list", context, {});
+    };
+
+    window.test_driver_internal.get_fedcm_dialog_title = function(context = null) {
+        return create_context_action("get_fedcm_dialog_title", context, {});
+    };
+
+    window.test_driver_internal.get_fedcm_dialog_type = function(context = null) {
+        return create_context_action("get_fedcm_dialog_type", context, {});
+    };
+
+    window.test_driver_internal.set_fedcm_delay_enabled = function(enabled, context = null) {
+        return create_context_action("set_fedcm_delay_enabled", context, {enabled});
+    };
+
+    window.test_driver_internal.reset_fedcm_cooldown = function(context = null) {
+        return create_context_action("reset_fedcm_cooldown", context, {});
+    };
+
+    window.test_driver_internal.set_virtual_wallet_behavior = function(action, protocol=null, response=null, context=null) {
+        return create_action("set_virtual_wallet_behavior", {
+            // Default to the current window.
+            context: context ?? window,
+            action, protocol, response});
+    };
+
+    window.test_driver_internal.create_virtual_sensor = function(sensor_type, sensor_params={}, context=null) {
+        return create_context_action("create_virtual_sensor", context, {sensor_type, sensor_params});
+    };
+
+    window.test_driver_internal.update_virtual_sensor = function(sensor_type, reading, context=null) {
+        return create_context_action("update_virtual_sensor", context, {sensor_type, reading});
+    };
+
+    window.test_driver_internal.remove_virtual_sensor = function(sensor_type, context=null) {
+        return create_context_action("remove_virtual_sensor", context, {sensor_type});
+    };
+
+    window.test_driver_internal.get_virtual_sensor_information = function(sensor_type, context=null) {
+        return create_context_action("get_virtual_sensor_information", context, {sensor_type});
+    };
+
+    window.test_driver_internal.set_device_posture = function(posture, context=null) {
+        return create_context_action("set_device_posture", context, {posture});
+    };
+
+    window.test_driver_internal.clear_device_posture = function(context=null) {
+        return create_context_action("clear_device_posture", context, {});
+    };
+
+    window.test_driver_internal.run_bounce_tracking_mitigations = function (context = null) {
+        return create_context_action("run_bounce_tracking_mitigations", context, {});
+    };
+
+    window.test_driver_internal.create_virtual_pressure_source = function(source_type, metadata={}, context=null) {
+        return create_context_action("create_virtual_pressure_source", context, {source_type, metadata});
+    };
+
+    window.test_driver_internal.update_virtual_pressure_source = function(source_type, sample, own_contribution_estimate, context=null) {
+        return create_context_action("update_virtual_pressure_source", context, {source_type, sample, own_contribution_estimate});
+    };
+
+    window.test_driver_internal.remove_virtual_pressure_source = function(source_type, context=null) {
+        return create_context_action("remove_virtual_pressure_source", context, {source_type});
+    };
+
+    window.test_driver_internal.set_protected_audience_k_anonymity = function(
+        owner, name, hashes, context=null) {
+      return create_context_action(
+          'set_protected_audience_k_anonymity', context, {owner, name, hashes});
+    };
+
+    window.test_driver_internal.set_display_features = function(features, context=null) {
+        return create_context_action("set_display_features", context, {features});
+    };
+
+    window.test_driver_internal.clear_display_features = function(context=null) {
+        return create_context_action("clear_display_features", context, {});
+    }
+
+    window.test_driver_internal.get_global_privacy_control = function(context=null) {
+        return create_action("get_global_privacy_control", {});
+    };
+
+    window.test_driver_internal.set_global_privacy_control = function(gpc, context=null) {
+        return create_action("set_global_privacy_control", {gpc});
+    };
+  
+  
+    window.test_driver_internal.bidi.speculation.prefetch_status_updated.subscribe =
+        function(params) {
+        return subscribe(
+            {...params, events: ['speculation.prefetchStatusUpdated']})
+    };
+
+    window.test_driver_internal.bidi.speculation.prefetch_status_updated.on =
+        function(callback) {
+        const on_event = (event) => {
+            callback(event.payload);
+        };
+        event_target.addEventListener(
+            'speculation.prefetchStatusUpdated', on_event);
+        return () => event_target.removeEventListener(
+                    'speculation.prefetchStatusUpdated', on_event);
+    }; 
 })();
+// ---- END testdriver-extra.js
+
+// Crane's one deviation (no layout): test_driver.click goes straight to
+// test_driver_internal.click. A plain function, as upstream's is: tests call it with
+// `new` too.
+window.test_driver.click = function(element) {
+  return window.test_driver_internal.click(element);
+};

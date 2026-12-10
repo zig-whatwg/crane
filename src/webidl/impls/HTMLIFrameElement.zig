@@ -516,7 +516,6 @@ fn parseHtmlForIframe(
             .parser_canceled = &parser_canceled,
             .window = window_instance,
             .document = document_instance,
-            .script_loader = html_module.embedder_scripts.forRealm(runtime_ctx),
             .byte_stream = if (byte_stream) |stream| .{
                 .content_type = stream.content_type,
                 .parent_encoding = parent_encoding,
@@ -679,14 +678,8 @@ fn parseXmlForIframe(
     };
     defer allocator.free(decoded.text);
     document_internals.setEncoding(document, sniffing.canonicalName(decoded.encoding)) catch {};
-    const loader: ?html_module.script_execution.ParserScriptLoader = if (html_module.embedder_scripts.forRealm(runtime_ctx)) |embedder| .{
-        .context = embedder.context,
-        .load = embedder.loadScript,
-        .allocator = allocator,
-    } else null;
     const failure = xml_parser.parseInto(document, decoded.text, .{
         .scripting = dom_module.document_scripts.scriptingEnabled(document),
-        .script_loader = loader,
     }) catch |err| {
         log.warn("[parseXmlForIframe] parsing stopped: {}", .{err});
         return document;
