@@ -1080,6 +1080,23 @@ pub const WindowRealmOptions = struct {
     /// auxiliary one (always per call), and by an engine that enters no realm
     /// for its life.
     entered_for_life: bool = true,
+    /// [window_agent_microtask_queues] The key of the similar-origin window
+    /// agent the realm is made in - HTML "obtain a similar-origin window
+    /// agent": its agent cluster in its browsing context group, keyed by site
+    /// (or by origin when origin-keyed) - as html.agent_clusters computes it
+    /// before the realm exists. HTML gives each window agent its own event
+    /// loop and so its own microtask queue: Window realms of one engine agent
+    /// made with the same nonzero key share one queue, and realms with
+    /// different keys never do, so a checkpoint that a termination ends
+    /// discards only its own window agent's jobs (Blink: one
+    /// v8::MicrotaskQueue per WindowAgent, passed to every context of its
+    /// windows - LocalWindowProxy::CreateContext). 0: the queue of `parent`
+    /// (a frame's parent, a popup's creator) when given, else the engine
+    /// agent's own - what the host passes when it cannot tell (an opaque
+    /// origin, which may share its creator's), never splitting realms that
+    /// may reach each other synchronously, and what unit tests get. Ignored
+    /// where the capability is unsupported.
+    agent_cluster: u64 = 0,
 };
 
 /// An agent's heap, for the diagnostics tier.
@@ -1152,6 +1169,14 @@ pub const Capabilities = struct {
     /// two of its steps (`requestInterrupt`). Unsupported: what the host
     /// asks waits for the script to return.
     script_interrupt: Support,
+    /// One microtask queue per similar-origin window agent
+    /// (`WindowRealmOptions.agent_cluster`): HTML gives each window agent an
+    /// event loop of its own, and so a microtask queue of its own, while the
+    /// engine runs every Window realm of a Browser in one agent. Unsupported:
+    /// every realm of an engine agent shares one queue - a checkpoint that a
+    /// termination ends discards every window agent's queued jobs, and a
+    /// realm's "clean up after running script" runs them all.
+    window_agent_microtask_queues: Support,
     /// HostEnsureCanCompileStrings, HostGetCodeForEval and
     /// HostEnsureCanCompileWasmBytes reach the host (HostHooks).
     /// Unsupported: eval, the Function constructors and WebAssembly

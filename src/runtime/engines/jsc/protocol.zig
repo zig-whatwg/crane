@@ -59,6 +59,7 @@ pub const capabilities: engine.Capabilities = .{
     // (JSContextGroupSetExecutionTimeLimit is SPI).
     .script_abort = .unsupported,
     .script_interrupt = .unsupported,
+    .window_agent_microtask_queues = .unsupported,
     // The public C API has no hook before eval, the Function constructor or
     // WebAssembly compilation compiles: CSP's 'unsafe-eval' and
     // 'wasm-unsafe-eval', and Trusted Types' eval sink, go unenforced.

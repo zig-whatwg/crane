@@ -36,6 +36,7 @@ pub const capabilities: engine.Capabilities = .{
     .diagnostic_counters = .unsupported,
     .script_abort = .unsupported,
     .script_interrupt = .unsupported,
+    .window_agent_microtask_queues = .unsupported,
     .code_generation_checks = .unsupported,
     .html_constructor = .unsupported,
     .cross_origin_objects = .unsupported,

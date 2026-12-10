@@ -80,6 +80,7 @@ pub const capabilities: engine.Capabilities = .{
     .script_abort = .native,
     // Isolate::RequestInterrupt (protocol_agents.zig).
     .script_interrupt = .native,
+    .window_agent_microtask_queues = .unsupported,
     // Isolate::SetModifyCodeGenerationFromStringsCallback and
     // SetAllowWasmCodeGenerationCallback (protocol_agents.zig).
     .code_generation_checks = .native,

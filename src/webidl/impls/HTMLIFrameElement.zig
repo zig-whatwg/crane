@@ -8760,6 +8760,12 @@ fn attachRealm(
         // noopener, its own group's "none", and a navigation's after its
         // group switch (runCommit switches before the realm is made).
         .agent_cluster_cross_origin_isolated = browsing_context.groupIsCrossOriginIsolated(),
+        // [window_agent_microtask_queues] The window agent whose microtask
+        // queue the realm uses ("obtain a similar-origin window agent"): its
+        // group's cluster for `origin` - a same-site frame shares its
+        // parent's, a cross-site one has its own; an opaque origin is 0, the
+        // parent's (a popup's creator's) queue.
+        .agent_cluster = html_module.agent_clusters.windowAgentKey(allocator, parent.browser_scope, browsing_context.getTop().virtual_group_id, origin, browsing_context.groupIsCrossOriginIsolated()),
     }) catch |err| {
         log.debug("a frame's realm was not made: {}", .{err});
         return null;

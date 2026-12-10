@@ -40,6 +40,7 @@ pub const capabilities: engine.Capabilities = .{
     .diagnostic_counters = .unsupported,
     .script_abort = .unsupported,
     .script_interrupt = .unsupported,
+    .window_agent_microtask_queues = .unsupported,
     .code_generation_checks = .unsupported,
     // No engine linked. Linked, it can be native: a JS_CFUNC_constructor
     // function receives new.target as this_val.

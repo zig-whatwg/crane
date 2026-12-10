@@ -2020,6 +2020,14 @@ pub const Context = struct {
             // Every realm of a tab the host opened beside its first page is
             // entered per call, its later documents' too.
             .entered_for_life = self.entered_for_life,
+            // [window_agent_microtask_queues] The window agent ("obtain a
+            // similar-origin window agent") whose microtask queue the realm
+            // uses: its group's cluster for the document's origin. The page's
+            // first realm (an opaque about:blank) is 0: the agent's own.
+            .agent_cluster = if (self.browsing_context) |bc|
+                html_mod.agent_clusters.windowAgentKey(self.allocator, self.browser_scope, bc.getTop().virtual_group_id, origin, bc.groupIsCrossOriginIsolated())
+            else
+                0,
         };
     }
 
