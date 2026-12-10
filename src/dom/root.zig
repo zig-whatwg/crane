@@ -401,6 +401,9 @@ pub const xpath = struct {
 };
 
 pub const boundary_points = @import("boundary_points.zig");
+/// CSSOM View: the bounding rect getBoundingClientRect() derives from a
+/// getClientRects() list (Range and Element).
+pub const client_rects = @import("client_rects.zig");
 pub const target_element = @import("target_element.zig");
 pub const fragment_scroll = @import("fragment_scroll.zig");
 pub const ancestor_revealing = @import("ancestor_revealing.zig");
