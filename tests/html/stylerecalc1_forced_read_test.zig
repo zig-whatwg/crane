@@ -1771,7 +1771,12 @@ const chain_oracle_setup =
     \\for (let i = 0; i < 6; i++) {
     \\  const p = document.createElement('div');
     \\  p.className = 'p';
-    \\  p.innerHTML = '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="wz kv">w</div><small class="sys">c</small><div class="p"><span class="inh">d</span><em class="q">r</em></div>';
+    \\  // Half the parents have children that inherit non-inherited values explicitly (which keeps
+    \\  // them from ever keeping their serial); the other half only the readers that need no flag,
+    \\  // so a missing reader there shows.
+    \\  p.innerHTML = i % 2
+    \\    ? '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="p"><span class="inh">d</span><em class="q">r</em></div>'
+    \\    : '<span>s</span><em class="q">q</em><div class="wz kv">w</div><small class="sys">c</small><i>j</i><div class="p"><span>d</span><em class="q">r</em><b>k</b></div>';
     \\  document.body.append(p);
     \\}
     \\// A paused animation whose first keyframe inherits non-inherited values: its value follows the parent's.
