@@ -24,7 +24,8 @@ const Profile = browser_mod.Profile;
 const page_url = "http://localhost/page.html";
 
 const routes = [_]http.Route{
-    .{ .path = "/shared.txt", .body = "shared", .cache_control = "no-store" },
+    .{ .path = "/from-a.txt", .body = "a", .cache_control = "no-store" },
+    .{ .path = "/from-b.txt", .body = "b", .cache_control = "no-store" },
 };
 
 const Job = struct {
@@ -162,18 +163,24 @@ fn networkOf(host: *BrowserHost) !NetworkOf {
     return of;
 }
 
-/// A fetch observer that counts the fetches it is told of.
+/// A fetch observer that counts the test's fetches it is told of: its own
+/// Browser's (`own`, a path) and the other Browser's (`other`). A page's own
+/// other requests (its icon) count as neither.
 const Counting = struct {
-    seen: std.atomic.Value(u32) = .init(0),
+    own: []const u8,
+    other: []const u8,
+    own_seen: std.atomic.Value(u32) = .init(0),
+    other_seen: std.atomic.Value(u32) = .init(0),
 
     fn observer(self: *Counting) fetch.network.observer.Observer {
         return .{ .context = self, .will_send_request = willSend };
     }
 
     fn willSend(context: *anyopaque, request: *const fetch.internal.InternalRequest) u64 {
-        _ = request;
         const self: *Counting = @ptrCast(@alignCast(context));
-        _ = self.seen.fetchAdd(1, .acq_rel);
+        const url = request.currentUrl();
+        if (std.mem.endsWith(u8, url, self.own)) _ = self.own_seen.fetchAdd(1, .acq_rel);
+        if (std.mem.endsWith(u8, url, self.other)) _ = self.other_seen.fetchAdd(1, .acq_rel);
         return 0;
     }
 };
@@ -215,10 +222,10 @@ test "a shared Profile: each Browser's fetch observer hears its own Browser's fe
     const b = try start(testing.allocator, profile, server, .{});
     defer b.stop();
     try openPage(b);
-    var heard_by_b: Counting = .{};
+    var heard_by_b: Counting = .{ .own = "/from-b.txt", .other = "/from-a.txt" };
     try observe(b, &heard_by_b);
     defer observe(b, null) catch {};
-    var heard_by_a: Counting = .{};
+    var heard_by_a: Counting = .{ .own = "/from-a.txt", .other = "/from-b.txt" };
     var a_thread: u64 = 0;
     {
         const a = try start(testing.allocator, profile, server, .{});
@@ -226,15 +233,16 @@ test "a shared Profile: each Browser's fetch observer hears its own Browser's fe
         try openPage(a);
         try observe(a, &heard_by_a);
         a_thread = (try networkOf(a)).thread;
-        try expectFetched(a, "/shared.txt", "shared");
-        try testing.expect(heard_by_a.seen.load(.acquire) > 0);
-        try testing.expectEqual(@as(u32, 0), heard_by_b.seen.load(.acquire));
+        try expectFetched(a, "/from-a.txt", "a");
+        try testing.expect(heard_by_a.own_seen.load(.acquire) > 0);
+        try testing.expectEqual(@as(u32, 0), heard_by_b.other_seen.load(.acquire));
         // A ends with its observer still installed.
     }
-    const before = heard_by_a.seen.load(.acquire);
+    const before = heard_by_a.own_seen.load(.acquire);
     const network = (try networkOf(b)).network.?;
     try testing.expect(!network.observesThread(a_thread));
-    try expectFetched(b, "/shared.txt", "shared");
-    try testing.expect(heard_by_b.seen.load(.acquire) > 0);
-    try testing.expectEqual(before, heard_by_a.seen.load(.acquire));
+    try expectFetched(b, "/from-b.txt", "b");
+    try testing.expect(heard_by_b.own_seen.load(.acquire) > 0);
+    try testing.expectEqual(@as(u32, 0), heard_by_a.other_seen.load(.acquire));
+    try testing.expectEqual(before, heard_by_a.own_seen.load(.acquire));
 }
