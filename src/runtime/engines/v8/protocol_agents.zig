@@ -318,6 +318,17 @@ pub const AgentRecord = struct {
     /// none - a worker's, a test's - whose checkpoints are the default
     /// queue's alone, as before. The agent's thread only.
     window_agent_queues: ?*WindowAgentQueue = null,
+    /// The event loop's checkpoint of every queue runs (`checkpointEveryQueue`):
+    /// each queue's completion leaves HostHooks.afterMicrotaskCheckpoint
+    /// (HTML "perform a microtask checkpoint" steps 5-8: rejected promises,
+    /// IndexedDB transactions, Long Animation Frames' pending script) owed
+    /// (`checkpoint_hook_owed`), and it runs once, after the last queue - as
+    /// it ran once at the end of the one shared queue's checkpoint. Run after
+    /// the default queue, before a window agent's jobs, it finished a pending
+    /// script before the reaction that is its script ran
+    /// (tests/html/loaf1_script_timing_test.zig). The agent's thread only.
+    deferring_checkpoint_hook: bool = false,
+    checkpoint_hook_owed: bool = false,
     /// An interrupt's abort in force (engine.abortInterruptedScript), and
     /// what ends it: the outermost clean up after running script, or the
     /// end of the checkpoint it was made in. The agent's thread only.
@@ -1507,6 +1518,17 @@ fn checkpointEveryQueue(isolate: *ffi.Isolate) void {
     // No window agent: the default queue alone, as before.
     if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     if (!hostCheckpointAllowed(isolate, record)) return;
+    // The host's after-checkpoint steps run once, after every queue ran
+    // (`AgentRecord.deferring_checkpoint_hook`).
+    record.deferring_checkpoint_hook = true;
+    record.checkpoint_hook_owed = false;
+    defer {
+        record.deferring_checkpoint_hook = false;
+        if (record.checkpoint_hook_owed) {
+            record.checkpoint_hook_owed = false;
+            if (record.hooks.afterMicrotaskCheckpoint) |after| after(record.host, @ptrCast(isolate));
+        }
+    }
     ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     // A microtask may make a realm, whose new window agent is listed last
     // and so run here too; none is let go during the walk.
@@ -2006,6 +2028,12 @@ fn onMicrotasksCompleted(isolate: *ffi.Isolate, data: ?*anyopaque) callconv(.c) 
         queue.discarded_microtasks = queue.pending_microtasks;
     }
     const record = queue.record orelse return;
+    // Inside the event loop's checkpoint of every queue: once, after the
+    // last (`checkpointEveryQueue`).
+    if (record.deferring_checkpoint_hook) {
+        record.checkpoint_hook_owed = true;
+        return;
+    }
     const after = record.hooks.afterMicrotaskCheckpoint orelse return;
     after(record.host, @ptrCast(isolate));
 }

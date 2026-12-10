@@ -205,17 +205,28 @@ test "document abort prepares every owner before callbacks and destruction stays
         aborted: usize = 0,
         discarded: usize = 0,
         navigation_prepared: bool = false,
+        /// The realm the owners' discard steps are handed: a real one, with
+        /// no agent (abortAll reads its agent's fetches). It was this
+        /// struct cast to a realm, which read `agent` and `principal_realm`
+        /// past its end - undefined behaviour, null by luck until
+        /// ContextData's layout moved (lane mtq1, [ruling mtq1-4]).
+        context: runtime.ContextData,
 
         fn of(document: *runtime.Instance) *@This() {
             return @ptrCast(@alignCast(document.state));
         }
+        fn ofRealm(realm: runtime.Context) *@This() {
+            return @fieldParentPtr("context", realm);
+        }
+        fn reset(self: *@This()) void {
+            const context = self.context;
+            self.* = .{ .context = context };
+        }
         fn discard(realm: runtime.Context) void {
-            const state: *@This() = @ptrCast(@alignCast(realm));
-            state.discarded += 1;
+            ofRealm(realm).discarded += 1;
         }
         fn discardOther(realm: runtime.Context) void {
-            const state: *@This() = @ptrCast(@alignCast(realm));
-            state.discarded += 10;
+            ofRealm(realm).discarded += 10;
         }
         fn prepare(document: *runtime.Instance) bool {
             of(document).first_marked = true;
@@ -240,10 +251,11 @@ test "document abort prepares every owner before callbacks and destruction stays
     };
     const state = try std.testing.allocator.create(TestState);
     defer std.testing.allocator.destroy(state);
-    state.* = .{};
+    state.* = .{ .context = try runtime.ContextData.init(std.testing.allocator, .{}) };
+    defer state.context.deinit();
     var document: runtime.Instance = undefined;
     document.state = state;
-    const realm: runtime.Context = @ptrCast(@alignCast(state));
+    const realm: runtime.Context = &state.context;
     abortAll(realm);
     try std.testing.expect(!abort(&document));
     const first: Owner = .{ .discard = TestState.discard, .prepare_abort = TestState.prepare, .abort = TestState.abortFirst, .prepare_navigation_document_abort = TestState.prepareNavigation };
@@ -257,7 +269,7 @@ test "document abort prepares every owner before callbacks and destruction stays
     abortAll(realm);
     try std.testing.expectEqual(@as(usize, 11), state.discarded);
     try std.testing.expectEqual(@as(usize, 11), state.aborted);
-    state.* = .{};
+    state.reset();
     try std.testing.expect(abortForNavigation(&document));
     try std.testing.expect(state.navigation_prepared);
     try std.testing.expect(!state.first_marked);
