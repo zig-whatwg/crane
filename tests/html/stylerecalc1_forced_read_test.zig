@@ -1785,6 +1785,135 @@ test "chain oracle 2 of 2: the same, from another seed" {
     try helpers.onFreshThread(chainOracle2);
 }
 
+/// Batch 7 part 1 ([ruling stylerecalc1-23]): a dynamic state change -
+/// a form control's value, checkedness, validity or picker, a custom
+/// element's definition or custom states, a media element's muted state -
+/// reaches the elements whose styles read it, not the document.
+fn stateChangesStayLocal() !void {
+    const page = try openHasCards(
+        \\:checked + span { color: rgb(1, 2, 3); } :invalid { outline-color: rgb(4, 5, 6); } :defined { border-top-color: rgb(7, 8, 9); }
+        \\:state(on) { background-color: rgb(1, 1, 1); } x-el:not(:defined) { color: rgb(2, 2, 2); }
+    , "<input id=\"box\" type=\"checkbox\"><span>s</span><input id=\"num\" type=\"number\" min=\"1\" max=\"9\"><x-el id=\"xel\">x</x-el><x-st id=\"xst\">y</x-st>");
+    defer page.close();
+    try page.run(
+        \\customElements.define('x-st', class extends HTMLElement { constructor() { super(); this.internals = this.attachInternals(); } });
+        \\$('card20').clientHeight;
+    );
+    try expectResolutions(page, "a checkbox checked", "$('box').checked = true; $('card20').clientHeight;", 1, 4);
+    try expectResolutions(page, "a number input's value set", "$('num').value = '12'; $('card20').clientHeight;", 1, 4);
+    try expectResolutions(page, "a custom element defined", "customElements.define('x-el', class extends HTMLElement {}); $('card20').clientHeight;", 1, 4);
+    try expectResolutions(page, "a custom state added", "$('xst').internals.states.add('on'); $('card20').clientHeight;", 1, 4);
+}
+
+test "a dynamic state change reaches the elements reading it, not the document" {
+    try helpers.onFreshThread(stateChangesStayLocal);
+}
+
+/// Batch 7 part 1's exactness oracle: seeded dynamic state changes - a
+/// checkbox's and a radio group's checkedness, a text and a number input's
+/// value, indeterminate, setCustomValidity, a select's option, a custom
+/// element's definition (one per step, fresh names) and custom states, a
+/// video's muted - under rules reading each state as a subject, from a
+/// sibling, from an ancestor, in typed :has() anchors, and through a form's
+/// and a fieldset's validity; after each, every element's cached style
+/// compared with a full recompute.
+const state_oracle_setup =
+    \\document.head.innerHTML = `<style>
+    \\:checked + span { color: rgb(1, 0, 0); } :checked { outline-color: rgb(1, 1, 0); } :indeterminate ~ i { color: rgb(2, 0, 0); }
+    \\:valid + b { color: rgb(3, 0, 0); } :invalid { outline-color: rgb(3, 1, 0); } form:invalid span { background-color: rgb(3, 2, 0); }
+    \\fieldset:valid > i { border-top-color: rgb(3, 3, 0); } :user-invalid { border-bottom-color: rgb(3, 4, 0); }
+    \\:in-range ~ b { border-top-color: rgb(4, 0, 0); } :out-of-range { color: rgb(4, 1, 0); } :placeholder-shown + span { color: rgb(5, 0, 0); }
+    \\option:checked { color: rgb(6, 0, 0); } select:valid + span { color: rgb(6, 1, 0); }
+    \\:defined > span { color: rgb(7, 0, 0); } :not(:defined) { outline-color: rgb(7, 1, 0); } :state(on) + i { color: rgb(8, 0, 0); } :state(on) span { background-color: rgb(8, 1, 0); }
+    \\:muted + span { color: rgb(9, 0, 0); } div:has(> :checked) + p { color: rgb(10, 0, 0); } div:has(> :state(on)) + p { background-color: rgb(10, 1, 0); }
+    \\div:has(> :invalid) + p { outline-color: rgb(10, 2, 0); } div:has(> :defined) + p { border-top-color: rgb(10, 3, 0); }
+    \\</style>`;
+    \\document.body.innerHTML = `
+    \\<form id="f"><fieldset id="fs"><input id="cb" type="checkbox"><span>s</span><i>i</i>
+    \\<input type="radio" name="g" id="r1" required><span>s</span><input type="radio" name="g" id="r2"><span>s</span><b>b</b>
+    \\<input id="tx" required placeholder="p"><span>s</span><b>b</b><input id="nm" type="number" min="1" max="9" value="5"><span>s</span><b>b</b>
+    \\<select id="sl" required><option value="">-</option><option>a</option><option>b</option></select><span>s</span><i>i</i></fieldset><span>s</span></form>
+    \\<div id="d1"><input id="cb2" type="checkbox"><x-a id="xa"><span>a</span></x-a><span>s</span></div><p>p</p>
+    \\<div id="d2"><x-s id="xs"><span>s</span></x-s><i>i</i><input id="tx2" required></div><p>p</p>
+    \\<div id="d3"><video id="vd"></video><span>s</span><x-b id="xb"><span>b</span></x-b></div><p>p</p>`;
+    \\customElements.define('x-s', class extends HTMLElement { constructor() { super(); this.internals = this.attachInternals(); } });
+    \\globalThis.stateDefined = 0;
+    \\globalThis.stateApply = (r) => {
+    \\  const k = r % 14, v = (r >>> 4) & 1;
+    \\  const $ = (id) => document.getElementById(id);
+    \\  switch (k) {
+    \\    case 0: $('cb').checked = !$('cb').checked; break;
+    \\    case 1: $('cb').indeterminate = !$('cb').indeterminate; break;
+    \\    case 2: (v ? $('r1') : $('r2')).checked = true; break;
+    \\    case 3: $('tx').value = v ? '' : 'x'; break;
+    \\    case 4: $('nm').value = v ? '12' : '5'; break;
+    \\    case 5: $('tx').setCustomValidity(v ? 'bad' : ''); break;
+    \\    case 6: $('sl').selectedIndex = (r >>> 5) % 3; break;
+    \\    case 7: if (globalThis.stateDefined < 2) { customElements.define(globalThis.stateDefined ? 'x-b' : 'x-a', class extends HTMLElement {}); globalThis.stateDefined++; } break;
+    \\    case 8: v ? $('xs').internals.states.add('on') : $('xs').internals.states.delete('on'); break;
+    \\    case 9: $('vd').muted = !$('vd').muted; break;
+    \\    case 10: $('cb2').checked = !$('cb2').checked; break;
+    \\    case 11: $('tx2').value = v ? '' : 'y'; break;
+    \\    case 12: $('nm').value = v ? '0' : '7'; break;
+    \\    case 13: $('tx').reportValidity(); break;
+    \\  }
+    \\};
+    \\const stateProps = ['color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor'];
+    \\globalThis.stateSnapshot = () => [...document.querySelectorAll('*')].map((e, n) => n + ' ' + e.localName + ': ' + stateProps.map((p) => getComputedStyle(e)[p]).join('|')).join('\n');
+;
+
+fn stateOracle(seed: u64) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(state_oracle_setup);
+    const document = documentOf(page);
+    const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
+    const warm = try page.evaluate("String(stateSnapshot().length)");
+    std.testing.allocator.free(warm);
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+    var stale: usize = 0;
+    var step: usize = 0;
+    while (step < 150) : (step += 1) {
+        var source: [96]u8 = undefined;
+        const r = random.int(u32);
+        try page.run(try std.fmt.bufPrint(&source, "stateApply({d}); document.body.clientHeight;", .{r}));
+        const cached = try page.evaluate("stateSnapshot()");
+        defer std.testing.allocator.free(cached);
+        engine.environmentChanged();
+        const scratch = try page.evaluate("stateSnapshot()");
+        defer std.testing.allocator.free(scratch);
+        if (!std.mem.eql(u8, cached, scratch)) {
+            var cached_lines = std.mem.splitScalar(u8, cached, '\n');
+            var scratch_lines = std.mem.splitScalar(u8, scratch, '\n');
+            while (cached_lines.next()) |a| {
+                const b = scratch_lines.next() orelse "";
+                if (std.mem.eql(u8, a, b)) continue;
+                std.debug.print("state oracle (seed {d}) step {d}, change {d}: a cached style differs from a full recompute\n  cached:  {s}\n  scratch: {s}\n", .{ seed, step, r % 14, a, b });
+                break;
+            }
+            stale += 1;
+        }
+    }
+    if (stale != 0) return error.StaleStyle;
+}
+
+fn stateOracle1() !void {
+    try stateOracle(std.testing.random_seed);
+}
+
+fn stateOracle2() !void {
+    try stateOracle(std.testing.random_seed +% 0x9e3779b97f4a7c15);
+}
+
+test "state oracle 1 of 2: dynamic state changes leave every cached style equal to a full recompute" {
+    try helpers.onFreshThread(stateOracle1);
+}
+
+test "state oracle 2 of 2: the same, from another seed" {
+    try helpers.onFreshThread(stateOracle2);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
