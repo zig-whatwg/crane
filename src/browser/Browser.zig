@@ -361,6 +361,11 @@ pub const Browser = struct {
         // (tmp/plans/conc1-design.md, appendix B1 edge 3).
         if (config.profile != null and config.profile_dir != null) return error.SharedProfileWithDirectory;
         Process.ensureStarted(.{ .snapshot_path = config.snapshot_path }) catch return error.V8InitFailed;
+        // A Profile's network is configured once, by its first Browser, and a
+        // Browser that asks for other options is refused here, before
+        // anything of it is made (lane conc1 B5b; NetworkContext
+        // .configureShared, error.ProfileNetworkDiffers).
+        if (config.profile) |profile| try (try profile.scope.of(@import("fetch").network.NetworkContext)).configureShared(networkOptions(config, null));
 
         // The platform objects of this Browser, and their side tables, come
         // from its own scope (made below, before its first realm), never from
@@ -496,6 +501,26 @@ pub const Browser = struct {
         return initBrowserWithAgent(memory, agent, agent_host, restored, config, scope, browser_clock);
     }
 
+    /// The network options `config` asks for (NetworkContext.Options), its
+    /// trust store reading `browser_platform` (null: the host's view, or a
+    /// Profile's store platform, NetworkContext.shareIn).
+    fn networkOptions(config: BrowserConfig, browser_platform: ?*platform.BrowserPlatform) @import("fetch").network.NetworkContext.Options {
+        return .{
+            .ca_bundle_path = config.ca_bundle_path,
+            .platform = browser_platform,
+            .user_agent = config.user_agent,
+            .proxy = switch (config.proxy) {
+                .system => .system,
+                .direct => .direct,
+                .manual => |manual| .{ .manual = manual },
+                .rules => |rules| .{ .rules = rules },
+                .pac, .autodetect => invariant.fail(@src(), "init refused pac and autodetect proxies"),
+            },
+            .accept_insecure_certs = config.accept_insecure_certs,
+            .http_cache = config.http_cache,
+        };
+    }
+
     /// Complete browser initialization with its agent.
     fn initBrowserWithAgent(
         allocator: std.mem.Allocator,
@@ -548,25 +573,10 @@ pub const Browser = struct {
         }
         // The Browser's network: its connections, its TLS options, its
         // WebSocket gate - every request of its realms carries it. A
-        // Profile's when the Browser shares one (lane conc1 B5b): the first
-        // Browser configures it, a later one must ask for the same
-        // (NetworkContext.configureShared).
+        // Profile's when the Browser shares one, configured at the start
+        // (`init`, lane conc1 B5b).
         const network = try scope.of(@import("fetch").network.NetworkContext);
-        const network_options: @import("fetch").network.NetworkContext.Options = .{
-            .ca_bundle_path = config.ca_bundle_path,
-            .platform = if (scope.existing(@import("html").platform_state.PlatformState)) |state| state.browser else null,
-            .user_agent = config.user_agent,
-            .proxy = switch (config.proxy) {
-                .system => .system,
-                .direct => .direct,
-                .manual => |manual| .{ .manual = manual },
-                .rules => |rules| .{ .rules = rules },
-                .pac, .autodetect => invariant.fail(@src(), "init refused pac and autodetect proxies"),
-            },
-            .accept_insecure_certs = config.accept_insecure_certs,
-            .http_cache = config.http_cache,
-        };
-        if (config.profile != null) try network.configureShared(network_options) else try network.configure(network_options);
+        if (config.profile == null) try network.configure(networkOptions(config, if (scope.existing(@import("html").platform_state.PlatformState)) |state| state.browser else null));
         // What a response's Clear-Site-Data header clears: this Browser's
         // state, never another's (src/browser/clear_site_data.zig) - or,
         // when it shares a Profile, the Profile's Browsers' (the Profile's
