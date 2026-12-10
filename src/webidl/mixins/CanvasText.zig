@@ -47,7 +47,7 @@ pub fn call_fillText(instance: *runtime.Instance, text: runtime.DOMString, x: f6
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .call_measureText = false, // CanvasTextImpl.call_measureText is a NotImplemented stub
-    .call_strokeText = false, // CanvasTextImpl.call_strokeText is a NotImplemented stub
-    .call_fillText = false, // CanvasTextImpl.call_fillText is a NotImplemented stub
+    .call_measureText = @hasDecl(CanvasTextImpl, "call_measureText"),
+    .call_strokeText = @hasDecl(CanvasTextImpl, "call_strokeText"),
+    .call_fillText = @hasDecl(CanvasTextImpl, "call_fillText"),
 };
