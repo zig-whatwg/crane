@@ -106,7 +106,7 @@ __attribute__((weak)) void __cxa_guard_abort(uint64_t*) { __builtin_trap(); }
 // (lane mtq1, GH #162). So every scope the adapter opens also counts itself
 // on the isolate's record (`host_microtask_suppressions`), and the host's
 // checkpoints of every queue are refused while it is not 0
-// (v8_Isolate_HostMicrotasksSuppressed) - as V8 refused the one shared
+// (v8_Isolate_HostCheckpointAllowed) - as V8 refused the one shared
 // queue's while the scope suppressed it.
 static void countHostMicrotaskSuppression(Isolate* isolate, int delta);
 
@@ -4296,6 +4296,11 @@ struct IsolateData {
     /// checkpoint of any of the isolate's queues - the default and each
     /// window agent's. Read and written on the isolate's thread only.
     int host_microtask_suppressions = 0;
+    /// The isolate's window agents' queues (v8_WindowAgentQueue_New adds one,
+    /// v8_WindowAgentQueue_Delete takes it out), each kept alive by its
+    /// holder's Persistent: the host's checkpoint gate asks them all in one
+    /// call (v8_Isolate_HostCheckpointAllowed). Isolate's thread only.
+    std::vector<MicrotaskQueue*> window_agent_queues;
     // Installed before Isolate::Initialize: V8 caches runners while setting up
     // its heap. Their shared state receives the host's sink after creation.
     std::shared_ptr<ForegroundTasks> foreground_tasks = std::make_shared<ForegroundTasks>();
@@ -14397,16 +14402,19 @@ void v8_Isolate_RemoveMicrotasksCompletedCallback(Isolate* isolate, void (*callb
 /// ends (endAgent deletes every one before Isolate::Dispose).
 struct WindowAgentQueueHolder {
     cppgc::Persistent<MicrotaskQueue> queue;
+    Isolate* isolate;
 };
 
 /// A new queue on `isolate`'s C++ heap, with the default queue's policy
 /// (kAuto, which the adapter's suppression scopes hold off as they hold off
-/// the default's). Null when V8 made none.
+/// the default's), listed on the isolate's record for the checkpoint gate.
+/// Null when V8 made none.
 WindowAgentQueueHolder* v8_WindowAgentQueue_New(Isolate* isolate) {
     if (!isolate) return nullptr;
     MicrotaskQueue* queue = MicrotaskQueue::New(isolate, MicrotasksPolicy::kAuto);
     if (!queue) return nullptr;
-    return new WindowAgentQueueHolder{cppgc::Persistent<MicrotaskQueue>(queue)};
+    if (IsolateData* record = isolateData(isolate)) record->window_agent_queues.push_back(queue);
+    return new WindowAgentQueueHolder{cppgc::Persistent<MicrotaskQueue>(queue), isolate};
 }
 
 /// The queue a holder keeps, BORROWED for as long as the holder lives.
@@ -14419,15 +14427,20 @@ MicrotaskQueue* v8_WindowAgentQueue_Get(WindowAgentQueueHolder* holder) {
 /// of an ended realm that still holds it never runs it at a call's end.
 void v8_WindowAgentQueue_Delete(WindowAgentQueueHolder* holder) {
     if (!holder) return;
-    if (MicrotaskQueue* queue = holder->queue.Get()) queue->SetMicrotasksPolicy(MicrotasksPolicy::kExplicit);
+    if (MicrotaskQueue* queue = holder->queue.Get()) {
+        queue->SetMicrotasksPolicy(MicrotasksPolicy::kExplicit);
+        if (IsolateData* record = isolateData(holder->isolate)) {
+            auto& queues = record->window_agent_queues;
+            queues.erase(std::remove(queues.begin(), queues.end(), queue), queues.end());
+        }
+    }
     delete holder;
 }
 
 /// HTML "perform a microtask checkpoint" on `queue` (any of the isolate's,
 /// the default included): V8 runs it unless it is running already, or a
 /// microtasks scope or suppression of its own holds it, or script may not
-/// run. The host checks its own suppressions first
-/// (v8_Isolate_HostMicrotasksSuppressed).
+/// run. The host checks its own gate first (v8_Isolate_HostCheckpointAllowed).
 void v8_MicrotaskQueue_PerformCheckpoint(Isolate* isolate, MicrotaskQueue* queue) {
     if (!isolate || !queue) return;
     queue->PerformCheckpoint(isolate);
@@ -14462,11 +14475,30 @@ MicrotaskQueue* v8_Isolate_CurrentContextMicrotaskQueue(Isolate* isolate) {
     return isolate->GetCurrentContext()->GetMicrotaskQueue();
 }
 
-/// Whether an adapter suppression scope is open on `isolate`'s stack
-/// (SuppressHostMicrotasks): the host then checkpoints no queue.
-bool v8_Isolate_HostMicrotasksSuppressed(Isolate* isolate) {
+/// Whether a checkpoint of any of `isolate`'s microtask queues runs now: the
+/// default queue's or a window agent's (engine.interruptedInMicrotask, a
+/// callback's "clean up after running a callback").
+bool v8_Isolate_AnyMicrotaskQueueRunning(Isolate* isolate) {
+    if (!isolate) return false;
+    if (v8::MicrotasksScope::IsRunningMicrotasks(isolate)) return true;
     IsolateData* record = isolateData(isolate);
-    return record && record->host_microtask_suppressions != 0;
+    if (!record) return false;
+    for (MicrotaskQueue* queue : record->window_agent_queues) {
+        if (queue->IsRunningMicrotasks()) return true;
+    }
+    return false;
+}
+
+/// The host's checkpoint gate, in one call: whether it may perform a
+/// checkpoint of `isolate`'s queues now - no adapter suppression scope is
+/// open on the isolate's stack (SuppressHostMicrotasks) and no queue's
+/// checkpoint runs (v8_Isolate_AnyMicrotaskQueueRunning). What V8's own
+/// check of the one default queue answered while every realm shared it.
+bool v8_Isolate_HostCheckpointAllowed(Isolate* isolate) {
+    if (!isolate) return false;
+    IsolateData* record = isolateData(isolate);
+    if (record && record->host_microtask_suppressions != 0) return false;
+    return !v8_Isolate_AnyMicrotaskQueueRunning(isolate);
 }
 
 // ============================================================================

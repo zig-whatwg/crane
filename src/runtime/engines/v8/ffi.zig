@@ -2977,10 +2977,13 @@ pub extern fn v8_MicrotaskQueue_RemoveMicrotasksCompletedCallback(queue: *Microt
 /// The current context's queue; null with no context current, or one whose
 /// global was detached.
 pub extern fn v8_Isolate_CurrentContextMicrotaskQueue(isolate: *Isolate) ?*MicrotaskQueue;
-/// Whether an adapter suppression scope (NativeStepScope,
-/// v8_RunWithMicrotasksSuppressed, the callback call helpers) is open: the
-/// host then checkpoints none of the isolate's queues.
-pub extern fn v8_Isolate_HostMicrotasksSuppressed(isolate: *Isolate) bool;
+/// Whether a checkpoint of any of the isolate's queues runs now - the
+/// default's or a window agent's (the isolate's record lists them).
+pub extern fn v8_Isolate_AnyMicrotaskQueueRunning(isolate: *Isolate) bool;
+/// The host's checkpoint gate in one call: no adapter suppression scope
+/// (NativeStepScope, v8_RunWithMicrotasksSuppressed, the callback call
+/// helpers) is open, and no queue of the isolate runs a checkpoint.
+pub extern fn v8_Isolate_HostCheckpointAllowed(isolate: *Isolate) bool;
 
 /// Run one foreground task V8 has posted to the platform for `isolate`, if
 /// one is due. Returns whether a task ran. Never blocks; call with `isolate`

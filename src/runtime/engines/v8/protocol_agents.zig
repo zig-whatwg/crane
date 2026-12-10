@@ -1479,16 +1479,6 @@ fn releaseEndedWindowAgents(isolate: *ffi.Isolate, record: *AgentRecord) void {
     }
 }
 
-/// Whether a checkpoint of any of the agent's queues runs now.
-fn anyQueueRunning(isolate: *ffi.Isolate, record: *const AgentRecord) bool {
-    if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) return true;
-    var it = record.window_agent_queues;
-    while (it) |queue| : (it = queue.next) {
-        if (ffi.v8_MicrotaskQueue_IsRunningMicrotasks(queue.v8Queue())) return true;
-    }
-    return false;
-}
-
 /// The queue whose checkpoint runs now, if one does.
 fn runningQueue(isolate: *ffi.Isolate, record: *AgentRecord) ?*MicrotaskQueueState {
     if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) return &record.default_queue;
@@ -1502,9 +1492,11 @@ fn runningQueue(isolate: *ffi.Isolate, record: *AgentRecord) ?*MicrotaskQueueSta
 /// Whether the host may perform a checkpoint now, with window agents' queues:
 /// none of the agent's queues runs one, and no adapter suppression scope is
 /// open - what V8's own check of the one default queue answered while every
-/// realm shared it (SuppressHostMicrotasks in v8_wrapper.cpp).
-fn hostCheckpointAllowed(isolate: *ffi.Isolate, record: *const AgentRecord) bool {
-    return !ffi.v8_Isolate_HostMicrotasksSuppressed(isolate) and !anyQueueRunning(isolate, record);
+/// realm shared it (SuppressHostMicrotasks in v8_wrapper.cpp). One call into
+/// the adapter's C++, which lists the isolate's queues on its record: the
+/// gate runs at every checkpoint, twice per task.
+fn hostCheckpointAllowed(isolate: *ffi.Isolate) bool {
+    return ffi.v8_Isolate_HostCheckpointAllowed(isolate);
 }
 
 /// The event loop's "perform a microtask checkpoint": the default queue,
@@ -1517,7 +1509,7 @@ fn checkpointEveryQueue(isolate: *ffi.Isolate) void {
     const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     // No window agent: the default queue alone, as before.
     if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
-    if (!hostCheckpointAllowed(isolate, record)) return;
+    if (!hostCheckpointAllowed(isolate)) return;
     // The host's after-checkpoint steps run once, after every queue ran
     // (`AgentRecord.deferring_checkpoint_hook`).
     record.deferring_checkpoint_hook = true;
@@ -1550,17 +1542,17 @@ fn checkpointEveryQueue(isolate: *ffi.Isolate) void {
 pub fn cleanUpCheckpoint(isolate: *ffi.Isolate, context: ?*ffi.Context) void {
     const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
-    if (!hostCheckpointAllowed(isolate, record)) return;
+    if (!hostCheckpointAllowed(isolate)) return;
     // A detached context's queue is cleared (Context::DetachGlobal): its
     // window agent's jobs wait for the event loop's checkpoint.
     const queue = if (context) |c| ffi.v8_Context_GetMicrotaskQueue(c) else null;
     if (queue) |q| ffi.v8_MicrotaskQueue_PerformCheckpoint(isolate, q) else ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
 }
 
-/// Whether a checkpoint of any of `agent`'s queues runs now.
+/// Whether a checkpoint of any of `agent`'s queues runs now: the default
+/// queue's, or one the isolate's record lists (v8_wrapper.cpp).
 pub fn inMicrotaskCheckpoint(isolate: *ffi.Isolate) bool {
-    const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_IsRunningMicrotasks(isolate);
-    return anyQueueRunning(isolate, record);
+    return ffi.v8_Isolate_AnyMicrotaskQueueRunning(isolate);
 }
 
 /// V8 runs a callback microtask as `void (*)(void*)`.
