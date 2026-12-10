@@ -187,9 +187,9 @@ pub const VideoPlaybackQuality = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_creationTime = false, // VideoPlaybackQualityImpl.get_creationTime is a NotImplemented stub
-        .get_droppedVideoFrames = false, // VideoPlaybackQualityImpl.get_droppedVideoFrames is a NotImplemented stub
-        .get_totalVideoFrames = false, // VideoPlaybackQualityImpl.get_totalVideoFrames is a NotImplemented stub
-        .get_corruptedVideoFrames = false, // VideoPlaybackQualityImpl.get_corruptedVideoFrames is a NotImplemented stub
+        .get_creationTime = @hasDecl(VideoPlaybackQualityImpl, "get_creationTime"),
+        .get_droppedVideoFrames = @hasDecl(VideoPlaybackQualityImpl, "get_droppedVideoFrames"),
+        .get_totalVideoFrames = @hasDecl(VideoPlaybackQualityImpl, "get_totalVideoFrames"),
+        .get_corruptedVideoFrames = @hasDecl(VideoPlaybackQualityImpl, "get_corruptedVideoFrames"),
     };
 };
