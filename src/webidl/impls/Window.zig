@@ -1955,10 +1955,23 @@ pub fn get_screen(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try interfaces.Screen.init(internal.allocator, instance.ctx);
 }
 
-/// Getter for visualViewport
+/// Getter for visualViewport - CSSOM View 4: "If the associated document is
+/// fully active, the visualViewport attribute must return the VisualViewport
+/// object associated with the Window object's associated document.
+/// Otherwise, it must return null."
+///
+/// Golden rule 2 [ruling survey1-7]: all three browsers return the
+/// VisualViewport whether or not the document is fully active - a removed
+/// iframe's window answers the same object it answered before, and one that
+/// never read it before answers one too (Chrome 157, Firefox 161, Safari
+/// 27.0, probed 2026-12-10). The null step came with the WICG draft (2018,
+/// WICG/visual-viewport#56) and no browser takes it, so no newer spec is
+/// involved. The object's members read 0 for an inactive document instead
+/// (VisualViewport.zig). It is made in this Window's realm and kept by the
+/// generated [SameObject] cache, as Screen is.
 pub fn get_visualViewport(instance: *runtime.Instance) anyerror!?*runtime.Instance {
-    _ = instance;
-    return null;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    return try interfaces.VisualViewport.init(internal.allocator, instance.ctx);
 }
 
 // ============================================================================

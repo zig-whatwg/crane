@@ -67,7 +67,7 @@ pub const HTMLAllCollection = struct {
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
             .indexed_getter = .{ .function = "call_getter", .implemented = @hasDecl(HTMLAllCollectionImpl, "call_getter") },
-            .named_getter = .{ .function = "call_namedItem", .implemented = false },
+            .named_getter = .{ .function = "call_namedItem" },
             .supported_property_name = .{ .function = "isSupportedPropertyName", .implemented = @hasDecl(HTMLAllCollectionImpl, "isSupportedPropertyName") },
             .legacy_unenumerable_named_properties = true,
         };
@@ -205,8 +205,8 @@ pub const HTMLAllCollection = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = false, // HTMLAllCollectionImpl.get_length is a NotImplemented stub
-        .call_namedItem = false, // HTMLAllCollectionImpl.call_namedItem is a NotImplemented stub
+        .get_length = @hasDecl(HTMLAllCollectionImpl, "get_length"),
+        .call_namedItem = @hasDecl(HTMLAllCollectionImpl, "call_namedItem"),
         .call_item = @hasDecl(HTMLAllCollectionImpl, "call_item"),
     };
 

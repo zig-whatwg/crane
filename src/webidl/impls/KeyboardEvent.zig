@@ -39,25 +39,10 @@ pub const ImplError = error{
     NotImplemented,
 };
 
-/// The modifier keys getModifierState names, in the order of UI Events'
-/// "Modifier Keys" table, with the EventModifierInit member that
-/// initializes each.
-const Modifier = enum(u4) {
-    Alt,
-    AltGraph,
-    CapsLock,
-    Control,
-    Fn,
-    FnLock,
-    Hyper,
-    Meta,
-    NumLock,
-    ScrollLock,
-    Shift,
-    Super,
-    Symbol,
-    SymbolLock,
-};
+/// The event's modifier state and its getModifierState(), shared with
+/// MouseEvent (dom.modifier_state, where the per-key browser majority is).
+const modifier_state = @import("dom").modifier_state;
+const Modifier = modifier_state.Modifier;
 
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
@@ -70,8 +55,8 @@ pub const InternalState = struct {
     is_composing: bool = false,
     char_code: u32 = 0,
     key_code: u32 = 0,
-    /// Every modifier the event was initialized with, by `Modifier`.
-    modifiers: std.EnumSet(Modifier) = .{},
+    /// The event's modifier state (dom.modifier_state).
+    modifiers: modifier_state.Set = .{},
 
     fn setKey(self: *InternalState, value: []const u8) !void {
         const copy = try self.allocator.dupe(u8, value);
@@ -134,28 +119,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     internal.is_composing = dict.isComposing orelse false;
     internal.char_code = dict.charCode orelse 0;
     internal.key_code = dict.keyCode orelse 0;
-    internal.modifiers = modifiersOf(modifier_init);
-}
-
-/// The modifiers an EventModifierInit sets: ctrlKey is "Control", and each
-/// modifierX member is "X".
-fn modifiersOf(init_dict: dictionaries.EventModifierInit) std.EnumSet(Modifier) {
-    var set: std.EnumSet(Modifier) = .{};
-    if (init_dict.ctrlKey orelse false) set.insert(.Control);
-    if (init_dict.shiftKey orelse false) set.insert(.Shift);
-    if (init_dict.altKey orelse false) set.insert(.Alt);
-    if (init_dict.metaKey orelse false) set.insert(.Meta);
-    if (init_dict.modifierAltGraph orelse false) set.insert(.AltGraph);
-    if (init_dict.modifierCapsLock orelse false) set.insert(.CapsLock);
-    if (init_dict.modifierFn orelse false) set.insert(.Fn);
-    if (init_dict.modifierFnLock orelse false) set.insert(.FnLock);
-    if (init_dict.modifierHyper orelse false) set.insert(.Hyper);
-    if (init_dict.modifierNumLock orelse false) set.insert(.NumLock);
-    if (init_dict.modifierScrollLock orelse false) set.insert(.ScrollLock);
-    if (init_dict.modifierSuper orelse false) set.insert(.Super);
-    if (init_dict.modifierSymbol orelse false) set.insert(.Symbol);
-    if (init_dict.modifierSymbolLock orelse false) set.insert(.SymbolLock);
-    return set;
+    internal.modifiers = modifier_state.fromInit(modifier_init);
 }
 
 fn hasModifier(instance: *runtime.Instance, modifier: Modifier) bool {
@@ -231,8 +195,8 @@ pub fn get_keyCode(instance: *runtime.Instance) anyerror!u32 {
 /// "Returns true if it is a modifier key and the modifier is activated" -
 /// keyArg is one of the modifier key values, compared case-sensitively.
 pub fn call_getModifierState(instance: *runtime.Instance, keyArg: runtime.DOMString) anyerror!bool {
-    const modifier = std.meta.stringToEnum(Modifier, keyArg.asSlice()) orelse return false;
-    return hasModifier(instance, modifier);
+    const internal = getInternal(instance) orelse return false;
+    return modifier_state.query(internal.modifiers, keyArg.asSlice());
 }
 
 /// Operation: initKeyboardEvent (legacy)
@@ -247,7 +211,7 @@ pub fn call_initKeyboardEvent(instance: *runtime.Instance, typeArg: runtime.DOMS
     const internal = getInternal(instance) orelse return;
     try internal.setKey(if (keyArg.was_passed) keyArg.value.asSlice() else "");
     internal.location = locationArg.getOrDefault(0);
-    var set: std.EnumSet(Modifier) = .{};
+    var set: modifier_state.Set = .{};
     if (ctrlKey.getOrDefault(false)) set.insert(.Control);
     if (altKey.getOrDefault(false)) set.insert(.Alt);
     if (shiftKey.getOrDefault(false)) set.insert(.Shift);

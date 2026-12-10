@@ -786,7 +786,9 @@ crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
   (`<head>-bins/costgroup-<jid>`) holds the whole journals.
 - **The verdicts are a pair's.** The base's launches are common to every member, so one base launch far off
   its level can put several members over the bar at once: the group log says so ("is over the bar for k of N
-  members") for a row over in two members or more. Each verdict is still exactly the pair rule.
+  members") for a row over in two members or more. Each verdict is still exactly the pair rule. On the cost base
+  of the day every lane of that day reads against ONE base build: that line and the daily run are the two flags
+  for a layout accident in it ("The cost base of the day", below).
 - **Time.** A shared window of N tips takes about (N + 1) / 2 times a pair window, against N pair windows and
   N drains.
 - **The proof** ([ruling tools3-1], [ruling tools3-7]; chat.local, 2026-12-01, wpt-results/lanes/tools3/proof/,
@@ -1024,6 +1026,116 @@ as both sides of the pair, so every row's true ratio is 1.000; the attributes an
 
 The user's ruling on these figures (2026-11-17) is the rule above: steady and peak stay the bar,
 and either reading may clear a row.
+
+### The cost base of the day
+
+**The user's approval** (2026-12-10 9:45 AM ET, "yes", to main's proposal "let every cost pair compare against
+today's main instead of its own merge base, so up to 4 lanes share one window"; lane costbase1, [rulings
+costbase1-1, costbase1-2]). Shared windows almost never formed: from 2026-11-30 to 2026-12-10, 90 `--share`
+requests made 1 group (2 tips; `costbase.sh count`), because lanes rarely share a merge base, so each cost window
+measured its own copy of main, and each lane built that copy's console. On 2026-12-10, main 9e612343f was built
+four times on chat3 (the daily run and three lanes); one lane queued `--share` 2 minutes after another's window
+on that base had started, and a third queued without `--share` a minute before the second's started.
+
+**What it is.** One main commit a day, pinned:
+- its release console is frozen ONCE per cost host, in a store - `~/crane-costbase/<sha10>/console/` (repl,
+  repl.modes, perf_bench, SHA256SUMS, BUILD_INFO naming `host=` and `commit=`) and `FROZEN` (how and when) - and
+  is never rebuilt by a lane;
+- the WPT A/B base is frozen at the same commit (`abbase.sh freeze`), so a lane merges one commit for both.
+
+The pin is its events line in `tmp/plans/held-files.md` - `cost base of the day <sha10> (main <sha40>), pinned
+by <who> ...` - and the last such line is the current pin. Nothing else records it.
+
+**Who pins** (`tmp/remote/costbase.sh`, uncommitted pool tooling like `abbase.sh`):
+- every day, with the daily run of main: `daily-cost.sh` clones its freeze into chat3's store (APFS clonefile on
+  the same host: the same bytes, never a console copied in from another host) and names it in
+  `~/crane-costbase/DAILY`. The Mac's LaunchAgent `com.crane.costbase` runs `costbase.sh pin --daily` at 4:45
+  and 7:00 AM ET: it pins that commit when it is not the pin already, freezes the A/B base at it and writes the
+  one events line naming both. A failure, or no daily console by 7:00 AM ET, is an ALERT line: it never pins
+  silently, and the pin stays where it was;
+- when main asks: `costbase.sh pin <sha>` does the same for any commit on main, building chat3's console in the
+  mirror `costbase-c3` when the daily run has none;
+- a stale pin (main has moved on and lanes need a later base) is main's call, never automatic.
+
+**The stores.** chat3's console is the daily run's own build (or a `costbase-c3` build). chat.local's is built
+when the first lane needs it, once, under a lock (`costbase.sh ensure chat.local`), in the mirror `costbase-c`.
+Each store mirror is pinned to its host for good. A store is built as lanes freeze consoles (`zig build
+repl-exe perf-bench -Dwpt-runner-release -Dcpu=apple_m1`), on its timing host, and refuses to freeze anywhere
+else. `costbase.sh gc --keep=3` deletes older stores, never the pin, never one a queued or running window
+names, and never on a host closed for a timed window.
+
+**What a lane runs.**
+
+```bash
+tmp/remote/costbase.sh check <worktree>  # USE, ALREADY or OWN BASE, and why
+git -C <worktree> merge --no-edit <pin>  # USE: at the start of the gate round, so the gates,
+                                         # the A/B and the pair share one tree
+tmp/remote/costbase.sh host              # the cost host: one where a --share window on the pin
+                                         # waits (chat3 first), else crane-pool.sh cost-host
+tmp/remote/costbase.sh ensure <host>     # only when that host has no store yet, beside the tip's freeze
+tmp/remote/costbase.sh words <host>      # --base=<store console> --base-commit=<sha10>
+crane-pool.sh queue <host> <mirror> cost --share --est <min> --note '...' \
+  '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
+     --base=/Users/bcardarella/crane-costbase/<sha10>/console --base-commit=<sha10> --out=... \
+     --tree-head=... --stop-file=...'
+```
+
+The lane freezes only its tip console, on that host, as before.
+
+`check` says USE only when main's changes since the pin touch none of the lane's files. A later merge of main
+then changes only files the lane does not touch, so merge_gate's MAIN-ONLY rule lets every piece of evidence
+stand: the lane still merges once and gates once. When main changed one of the lane's files after the pin, or
+the lane's merge base is newer than the pin, the answer is OWN BASE.
+
+**A lane cut from a newer main** (OWN BASE) pairs against its own merge base, as before. It builds that base's
+console on the cost host and still queues `--share`, so it groups with any lane on that same base. It never waits
+for the next pin. Its READY line names how far its base is past the pin, so main can re-pin.
+
+**How grouping happens** is unchanged ("Lanes waiting with one base share one window", above). The keeper's
+`--group-plan` joins waiting `--share` windows that match the head on these points:
+- base commit, steps, runs, round, suite and `--only`;
+- instrument.
+
+With the pin, the lanes' base commits match, and the store's console is the base arm: up to four tips, one arm
+each, interleaved, with a verdict per lane. A lane whose targeted `--only` differs from the head's still runs
+alone.
+
+**What merge_gate checks** ([rulings costbase1-1, -2]). A cost window's base must be one of these:
+- the merge base, with main, of the tip that window timed (WINDOW `tip=`: the run's own tree, not the lane's
+  current tip - lesson workflow-a-checks-reference-comes-from-the-tree-the-run-had-not-the-tip-it-stands-for.md);
+- a commit that differs from that merge base only in docs;
+- the base named by main's `cost-base` ruling (`<id>\tcost-base\t<the window's tip>\t<its base>\t<why the pair
+  stands on that base>`). This is a kind of its own: `cost-waived` says no pair was needed, `cost-base` that this
+  pair stands on another base.
+
+Why the gate checks it: `--group-plan` compares base commits by name, and a mirror carries no `.git`. So a lane
+that named the pin without merging it would be grouped, and only merge_gate can see the difference. Before the
+check, merge_gate accepted any base on main. A replay of the 110 windows kept in `wpt-results/lanes/` found:
+- 92 whose base was the merge base of their tip;
+- 2 whose base differed from it only in docs;
+- 10 real pairs on an older base, 1 to 14 merges behind, passed unchecked;
+- 6 not ancestors of their tip at all: A/A and proof windows.
+
+The OK line names the cost base of the day when held-files announced the base, and how many first-parent merges
+main moved before the tip's merge base. A day's pair that a later merge of main voided (main changed a file the
+lane changes) is refused, naming the day's base and the two ways on: main's `evidence-stands` ruling for that
+file, or a new pair.
+
+**The cut-over is 12:00 PM ET 2026-12-10** (`cost_base_check_from` in tools/merge_gate.zig, the new merge_gate's
+install, [ruling costbase1-2]). merge_gate compares it with the window's own `WINDOW END h:mm AM ET
+YYYY-MM-DD` stamp in `window.log`, never a file's mtime; WINDOW itself records no time. A window that ended
+before the cut-over is read as before, and its OK line says "before the cost-base check". A window whose END
+line has no date cannot show it came first, so it is checked.
+
+**The one change to what a pair reads: one base build for the day's lanes.** Two builds of one commit are two
+binaries. The three builds of 9e612343f still on chat3 on 2026-12-10 had three different `repl` hashes, so each
+lane's base console was a layout of its own (lesson testing-a-frozen-console-is-one-builds-layout.md). With the
+pin, every lane of the day reads against the SAME build, so a layout accident in that build is shared by the
+day's lanes instead of drawn per lane. Main accepted that risk ([ruling costbase1-1]). Two things flag it:
+- the group log's "is over the bar for k of N members" line, for a row that several members read over at once;
+- the daily full run of main, which times the daily pin's own console as its tip against the previous day's: a
+  row that moves there with no merge touching it points at the build, not the change. A pin main made by hand
+  is built in `costbase-c3` and has no such run.
 
 ### Targeted and adaptive pairs, Linux cost hosts, and the daily run of main
 

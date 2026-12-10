@@ -1240,6 +1240,62 @@ pub fn reloadPendingFor(navigable: *BrowsingContext) bool {
     return false;
 }
 
+/// Whether the cross-document navigation of `navigable`, a child navigable,
+/// is finalized beside its traversable's session history traversal queue -
+/// its change job (step 12's task) queued at once from its response's task,
+/// with no wait behind other frames' finalizes - rather than as "finalize a
+/// cross-document navigation" on that queue: true when the queue holds -
+/// queued or running - nothing but other navigables' finalizes
+/// (.push_replace applies), none of them `navigable`'s own, an ancestor's or
+/// a descendant's. A top-level traversable's navigation always takes the
+/// queue.
+///
+/// Stated deviation, golden rule 2 ([ruling frame1-1], GH #218): HTML has
+/// every navigable's finalize wait its turn on the queue, and each "apply
+/// the history step" there waits for its change job's task (steps 12 and
+/// 14) and the nonchanging navigables' tasks (steps 18-19) - tasks on the
+/// container's event loop for a frame still on its initial about:blank, so
+/// a page whose loop stays busy commits the frames it inserts several of
+/// its tasks apart, one after another (nytimes.com: 46 frames, a median of
+/// 45 s waiting on the queue, the page's load not reached in 90 s). No
+/// engine orders frame commits that way: Chromium records each frame's
+/// commit when its renderer reports it
+/// (content/browser/renderer_host/navigation_controller_impl.cc,
+/// NavigationControllerImpl::RendererDidNavigate: "a slow history
+/// navigation is pending while an auto-subframe commit occurs"), Gecko
+/// records it when its process does (docshell/base/
+/// CanonicalBrowsingContext.cpp, CanonicalBrowsingContext::
+/// SessionHistoryCommit, from ContentParent::RecvHistoryCommit), and
+/// WebKit, which implemented the spec's queue in October 2026 (bug 326453,
+/// 324250@main), scoped it to traversals: a main-frame load is only
+/// something a queued traversal waits for. Chrome 157, Firefox 161 and
+/// Safari 27 load 12 or 24 cross-origin or same-origin frames inserted
+/// together within one or two of a busy container's tasks
+/// (crane/frame1-cross-origin-frames-commit-while-busy.sub.html: Crane
+/// spread them 66 tasks apart). Everything the browsers order against a
+/// commit - a traversal, a reload, an update for navigable creation or
+/// destruction, synchronous navigation steps, an earlier navigation of the
+/// same frame line - keeps it on the queue, as before. whatwg/html#13409.
+pub fn commitsBesideQueue(navigable: *BrowsingContext) bool {
+    if (navigable.parent == null) return false;
+    const top = navigable.getTop();
+    const queue = top.traversal_queue orelse return true;
+    if (queue.running) |item| if (!isOtherLinesFinalize(item, navigable)) return false;
+    for (queue.items.items) |item| if (!isOtherLinesFinalize(item, navigable)) return false;
+    return true;
+}
+
+/// Whether `item` is the finalize (.push_replace apply) of a navigable that
+/// is neither `navigable` nor one of its ancestors or descendants. A
+/// finalize whose navigable is gone does nothing more: it orders nothing.
+fn isOtherLinesFinalize(item: *Item, navigable: *BrowsingContext) bool {
+    if (item.target != null or item.run != &ApplyItem.run) return false;
+    const apply: *ApplyItem = @fieldParentPtr("item", item);
+    if (apply.kind != .push_replace) return false;
+    const other = apply.navigables.byId(apply.commit_navigable) orelse return true;
+    return !isSelfOrUnder(other, navigable) and !isSelfOrUnder(navigable, other);
+}
+
 fn isReloadOf(item: *Item, navigable: u64) bool {
     if (item.run != &ApplyItem.run) return false;
     const apply: *ApplyItem = @fieldParentPtr("item", item);
