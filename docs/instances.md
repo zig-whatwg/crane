@@ -216,8 +216,17 @@ the Profile's memory when posted (`dom.blob_bytes.attachmentsForProfile`), the b
 Profile's and each entry keeps the Profile's copy of its blob's data (`file.BlobURLStore.shared`;
 an entry still leaves at its page's end), and a file a page chooses has its token in the Profile's
 store platform and its source in the Profile's memory (`html.file_selection`), so a Blob of it reads
-in any Browser of the Profile after the one that chose it ended. The rest of the profile column above
-moves batch by batch (tmp/plans/conc1-design.md sections 9-12).
+in any Browser of the Profile after the one that chose it ended. Since B5b the network context is the
+Profile's too, as Chrome's renderers share their BrowserContext's network::NetworkContext: one
+connection pool, one HTTP cache and one configuration - the first Browser's; a later Browser that
+asks for other network options is refused (`NetworkContext.configureShared`,
+`error.ProfileNetworkDiffers`). Its trust store reads the Profile's store platform; a response's
+Clear-Site-Data clears the Profile's HTTP cache and every one of its Browsers' service worker
+registrations for the origin (`clear_site_data.ProfileBrowsers`); Security.setIgnoreCertificateErrors
+switches the whole context's checks (an atomic override); and its DevTools fetch observers are one
+per installing thread, so each Browser's DevTools still hears only its own fetches, and a Browser's end
+clears its thread's. The rest of the profile column above moves batch by batch
+(tmp/plans/conc1-design.md sections 9-12).
 A shared Profile is in memory only (`error.SharedProfileWithDirectory`): the profile directory - its
 lock, its SQLite stores, the storage sequence and commit timers, and the HTTP cache's persistence -
 moves to the Profile with the network in batch B5 ([ruling conc1-19]); until then a context made with

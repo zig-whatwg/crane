@@ -119,6 +119,9 @@ pub const Request = struct {
     post_data: ?[]u8 = null,
     resource_type: []u8,
     frame_id: []u8,
+    /// requestWillBeSent's loaderId: the document the request belongs to
+    /// (a navigation's own request: the new document's).
+    loader_id: []u8,
     is_navigation: bool,
     /// The hops before this request, oldest first.
     chain: []Hop = &.{},
@@ -137,6 +140,7 @@ pub const Request = struct {
         if (self.post_data) |d| allocator.free(d);
         allocator.free(self.resource_type);
         allocator.free(self.frame_id);
+        allocator.free(self.loader_id);
         for (self.chain) |hop| {
             allocator.free(hop.method);
             allocator.free(hop.url);
@@ -224,8 +228,25 @@ pub const Collector = struct {
     }
 
     /// NetworkCollector.splitAfterNavigation: the main frame's last
-    /// navigation request (not the current navigation's) and what came after
-    /// it start the new navigation.
+    /// navigation request (not the current navigation's) and the requests of
+    /// its document that came after it start the new navigation.
+    ///
+    /// chrome-devtools-mcp moves every request from the navigation request on
+    /// (src/collectors/PageCollector.ts, NetworkCollector
+    /// splitAfterNavigation: `requests.splice(lastRequestIdx)`). But the old
+    /// document stays the active one, and keeps starting requests, until the
+    /// new one commits (HTML "navigate": its fetches are aborted at the
+    /// start and when it is unloaded, not the ones it starts in between), so
+    /// those came after the navigation request too and were listed as the
+    /// new page's (GH #306 item 8: a tab navigated from Airbnb listed
+    /// Airbnb's images). Chrome DevTools' own network log keeps, at a
+    /// main-frame navigation, only the requests whose loader is the new main
+    /// frame's (ChromeDevTools/devtools-frontend 355a1a846,
+    /// front_end/models/logs/NetworkLog.ts, onMainFrameNavigated:
+    /// `request.loaderId !== mainFrame.loaderId` is skipped). So the
+    /// requests after the navigation request with another loader - the old
+    /// document's, its frames', its workers' - stay with the old navigation,
+    /// in order, where includePreservedRequests lists them.
     pub fn split(self: *Collector, allocator: Allocator, main_frame_id: []const u8) !void {
         const items = self.requests.currentItems();
         var i = items.len;
@@ -240,7 +261,27 @@ pub const Collector = struct {
         }
         if (found) |at| {
             self.navigation_request = items[at].id;
+            const loader = items[at].loader_id;
             try self.requests.split(allocator, at);
+            // The new navigation (index 0) took items[at..]; the requests of
+            // another loader go back to the old one (index 1), after the
+            // requests it kept - they came after those.
+            // With one navigation kept there is no old one to return them to.
+            if (self.requests.navigations.items.len < 2) return;
+            const fresh = &self.requests.navigations.items[0];
+            const old = &self.requests.navigations.items[1];
+            // Room first, so the move cannot fail halfway (a request in both).
+            try old.ensureUnusedCapacity(allocator, fresh.items.len);
+            var kept: usize = 0;
+            for (fresh.items) |r| {
+                if (std.mem.eql(u8, r.loader_id, loader)) {
+                    fresh.items[kept] = r;
+                    kept += 1;
+                } else {
+                    old.appendAssumeCapacity(r);
+                }
+            }
+            fresh.shrinkRetainingCapacity(kept);
         } else {
             self.navigation_request = null;
             try self.requests.split(allocator, null);
@@ -301,6 +342,8 @@ pub const Collector = struct {
         errdefer allocator.free(method);
         const frame_id = try allocator.dupe(u8, str(params.get("frameId")));
         errdefer allocator.free(frame_id);
+        const loader_id = try allocator.dupe(u8, str(params.get("loaderId")));
+        errdefer allocator.free(loader_id);
         const post_data: ?[]u8 = if (payload.get("postData")) |d| (if (d == .string) try allocator.dupe(u8, d.string) else null) else null;
         errdefer if (post_data) |d| allocator.free(d);
         const owned_chain = try chain.toOwnedSlice(allocator);
@@ -311,6 +354,7 @@ pub const Collector = struct {
             .headers = headers,
             .resource_type = resource_type,
             .frame_id = frame_id,
+            .loader_id = loader_id,
             .is_navigation = std.mem.eql(u8, request_id, str(params.get("loaderId"))) and std.mem.eql(u8, kind, "Document"),
             .has_post_data = if (payload.get("hasPostData")) |h| (h == .bool and h.bool) else false,
             .post_data = post_data,

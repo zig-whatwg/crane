@@ -598,16 +598,37 @@ pub fn get_fetchPriority(instance: *runtime.Instance) anyerror!runtime.DOMString
     });
 }
 
-/// Getter for x
+/// Getter for x - CSSOM View 8: "the scaled x-coordinate of the left border
+/// edge of the first box associated with the element, relative to the
+/// initial containing block origin, ignoring any transforms that apply to the
+/// element and its ancestors, or zero if there is no box." After the style
+/// update a CSSOM View read makes, as Element's geometry reads do.
 pub fn get_x(instance: *runtime.Instance) anyerror!i32 {
-    _ = instance;
-    return error.NotImplemented;
+    dom.style.engine.updateStyleForRead(instance);
+    const origin = boxOrigin(instance) orelse return 0;
+    return origin.x;
 }
 
-/// Getter for y
+/// Getter for y - as x, for the top border edge.
 pub fn get_y(instance: *runtime.Instance) anyerror!i32 {
+    dom.style.engine.updateStyleForRead(instance);
+    const origin = boxOrigin(instance) orelse return 0;
+    return origin.y;
+}
+
+/// The first box's border-edge origin relative to the initial containing
+/// block, transforms ignored: a read on the platform's renderer (6.9), as
+/// Blink's HTMLImageElement::x reads its layout object's
+/// LocalToAbsolutePoint(kIgnoreTransforms) (chromium/chromium 1509ea574,
+/// third_party/blink/renderer/core/html/html_image_element.cc). With no
+/// `layout` capability - every platform Crane builds - the img has no box.
+fn boxOrigin(instance: *runtime.Instance) ?struct { x: i32, y: i32 } {
     _ = instance;
-    return error.NotImplemented;
+    if (platform.capabilities.layout == .unsupported) {
+        return null;
+    } else {
+        @compileError("HTMLImageElement x/y with a renderer: 6.9 has no read for a box's border-edge origin relative to the initial containing block with transforms ignored (layoutBox's offset is relative to the offsetParent); a rendering host adds it with GH #309's reads before it enables `layout`");
+    }
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start,

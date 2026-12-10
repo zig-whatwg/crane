@@ -26,6 +26,7 @@ const boundary_points = @import("dom").boundary_points;
 const dom = @import("dom");
 const Link = @import("dom").same_object.Link;
 const document_internals = @import("dom").document_internals;
+const invariant = @import("invariant");
 
 pub const State = Range.State;
 
@@ -1610,24 +1611,84 @@ pub fn call_intersectsNode(instance: *runtime.Instance, node: *runtime.Instance)
 // CSSOM View Methods (layout-related)
 // =============================================================================
 
-/// CSSOM View - Range.getClientRects()
-/// Returns a DOMRectList representing the area of the screen occupied by the range
-/// Note: Requires layout engine integration
+/// CSSOM View 9, "Extensions to the Range Interface" - getClientRects():
+/// "must return an empty DOMRectList object if the range is not in the
+/// document and otherwise a DOMRectList object containing a list of DOMRect
+/// objects in content order" - the selected elements' border areas and the
+/// selected Text parts (`clientRectsOf`). The list is not live.
+/// Spec: https://drafts.csswg.org/cssom-view/#dom-range-getclientrects
 pub fn call_getClientRects(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    // NOTE: Full implementation requires layout engine
-    // DOMRectList is a sequence of DOMRect objects representing client rectangles
-    return error.NotImplemented;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    updateStyleForRead(internal);
+    // Every rect the list could hold is a renderer's read, and with no
+    // renderer there is none (`clientRectsOf`): the list is the empty one.
+    // A renderer's rects need DOMRect entries DOMRectList does not hold yet
+    // (GH #309), which `clientRectsOf` refuses to compile without.
+    if (clientRectsOf(internal).len != 0) invariant.fail(@src(), "a Range has client rects only with a renderer");
+    return interfaces.DOMRectList.init(runtime.allocatorOf(instance), instance.ctx) catch return error.OutOfMemory;
 }
 
-/// CSSOM View - Range.getBoundingClientRect()
-/// Returns a DOMRect representing the bounding rectangle of the range
-/// Note: Requires layout engine integration
+/// CSSOM View 9 - getBoundingClientRect(), "the result of the following
+/// algorithm" (steps 1-4). [NewObject]: a new DOMRect per call, not live.
+/// Spec: https://drafts.csswg.org/cssom-view/#dom-range-getboundingclientrect
 pub fn call_getBoundingClientRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    // NOTE: Full implementation requires layout engine
-    // Would return a DOMRect with x, y, width, height of the bounding box
-    return error.NotImplemented;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    updateStyleForRead(internal);
+    // Step 1: "Let list be the result of invoking getClientRects() on the
+    // same range this method was invoked on." Its rects: the DOMRectList
+    // object itself is never seen here.
+    const list = clientRectsOf(internal);
+    // Steps 2-4: the empty list's zero rect, the first rect when every rect
+    // has a zero width or height, else the union of the others.
+    const rect = dom.client_rects.boundingRect(list);
+    return interfaces.DOMRect.call_constructor(
+        instance.ctx,
+        webidl.Opt(f64).passed(rect.x),
+        webidl.Opt(f64).passed(rect.y),
+        webidl.Opt(f64).passed(rect.width),
+        webidl.Opt(f64).passed(rect.height),
+    ) catch return error.OutOfMemory;
+}
+
+/// The style update a CSSOM View read makes first, as Element's reads do
+/// (dom.style.engine.updateStyleForRead). Blink's Range::getClientRects and
+/// Range::BoundingRect update the range's owner document
+/// (owner_document_->UpdateStyleAndLayout), so this updates the document the
+/// range is registered with, through its document element.
+fn updateStyleForRead(internal: *InternalState) void {
+    const document = internal.owner_document orelse return;
+    const element = (interfaces.Document.get_documentElement(document) catch null) orelse return;
+    dom.style.engine.updateStyleForRead(element);
+}
+
+/// The rects of CSSOM View 9's getClientRects() list for the range whose
+/// state is `internal`, in content order.
+fn clientRectsOf(internal: *const InternalState) []const dom.client_rects.Rect {
+    // "must return an empty DOMRectList object if the range is not in the
+    // document": its boundary points are in a tree whose root is no
+    // document (a detached subtree), so nothing in it is rendered.
+    const start = internal.start_container orelse return &.{};
+    if (!(interfaces.Node.get_isConnected(start) catch false)) return &.{};
+    // "otherwise a DOMRectList object containing a list of DOMRect objects
+    // in content order that matches the following constraints:
+    // - For each element selected by the range, whose parent is not selected
+    //   by the range, include the border areas returned by invoking
+    //   getClientRects() on the element.
+    // - For each Text node selected or partially selected by the range
+    //   (including when the boundary-points are identical), include scaled
+    //   DOMRect object (for the part that is selected, not the whole line
+    //   box)."
+    // Each of those rects is a READ on the rendering engine the compiled-in
+    // platform plugs in (docs/platform-protocol.md 6.9): Crane never
+    // computes a box itself. With no `layout` capability - every platform
+    // Crane builds - no element and no Text node has a box, so the list is
+    // empty, the answer Element.getClientRects gives for every element.
+    const platform = @import("platform");
+    if (platform.capabilities.layout == .unsupported) {
+        return &.{};
+    } else {
+        @compileError("Range.getClientRects with a renderer: the 6.9 layout capability has no read for a Text node's rects between two offsets (Blink's Range::GetBorderAndTextQuads asks LayoutText::AbsoluteQuadsForRange), and DOMRectList holds no DOMRects yet (traced entries): both are GH #309, which a rendering host adds before it enables `layout`");
+    }
 }
 
 /// HTML 8.5.7 - Range.createContextualFragment(string): `string` parsed as a

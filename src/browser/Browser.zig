@@ -361,6 +361,11 @@ pub const Browser = struct {
         // (tmp/plans/conc1-design.md, appendix B1 edge 3).
         if (config.profile != null and config.profile_dir != null) return error.SharedProfileWithDirectory;
         Process.ensureStarted(.{ .snapshot_path = config.snapshot_path }) catch return error.V8InitFailed;
+        // A Profile's network is configured once, by its first Browser, and a
+        // Browser that asks for other options is refused here, before
+        // anything of it is made (lane conc1 B5b; NetworkContext
+        // .configureShared, error.ProfileNetworkDiffers).
+        if (config.profile) |profile| try (try profile.scope.of(@import("fetch").network.NetworkContext)).configureShared(networkOptions(config, null));
 
         // The platform objects of this Browser, and their side tables, come
         // from its own scope (made below, before its first realm), never from
@@ -496,6 +501,26 @@ pub const Browser = struct {
         return initBrowserWithAgent(memory, agent, agent_host, restored, config, scope, browser_clock);
     }
 
+    /// The network options `config` asks for (NetworkContext.Options), its
+    /// trust store reading `browser_platform` (null: the host's view, or a
+    /// Profile's store platform, NetworkContext.shareIn).
+    fn networkOptions(config: BrowserConfig, browser_platform: ?*platform.BrowserPlatform) @import("fetch").network.NetworkContext.Options {
+        return .{
+            .ca_bundle_path = config.ca_bundle_path,
+            .platform = browser_platform,
+            .user_agent = config.user_agent,
+            .proxy = switch (config.proxy) {
+                .system => .system,
+                .direct => .direct,
+                .manual => |manual| .{ .manual = manual },
+                .rules => |rules| .{ .rules = rules },
+                .pac, .autodetect => invariant.fail(@src(), "init refused pac and autodetect proxies"),
+            },
+            .accept_insecure_certs = config.accept_insecure_certs,
+            .http_cache = config.http_cache,
+        };
+    }
+
     /// Complete browser initialization with its agent.
     fn initBrowserWithAgent(
         allocator: std.mem.Allocator,
@@ -512,6 +537,9 @@ pub const Browser = struct {
         const event_loop = try allocator.create(EventLoop);
         errdefer allocator.destroy(event_loop);
         event_loop.* = try EventLoop.initWithClock(agent, allocator, browser_clock, scope.host_allocator);
+        // A start that fails from here ends the loop it made - its timers,
+        // its sink, what was queued - before the agent ends (GH #310).
+        errdefer event_loop.deinit();
         // The agent's deferred teardown queue, which the loop runs between
         // tasks, and its fetches, which the loop pumps.
         event_loop.deferred_teardown = &agent_host.deferred_teardown;
@@ -547,24 +575,19 @@ pub const Browser = struct {
             if (user_agent_storage.shared) (try scope.of(@import("dom").storage_events.Relay)).hearIn(user_agent_storage, scope, event_loop.taskSink());
         }
         // The Browser's network: its connections, its TLS options, its
-        // WebSocket gate - every request of its realms carries it.
-        try (try scope.of(@import("fetch").network.NetworkContext)).configure(.{
-            .ca_bundle_path = config.ca_bundle_path,
-            .platform = if (scope.existing(@import("html").platform_state.PlatformState)) |state| state.browser else null,
-            .user_agent = config.user_agent,
-            .proxy = switch (config.proxy) {
-                .system => .system,
-                .direct => .direct,
-                .manual => |manual| .{ .manual = manual },
-                .rules => |rules| .{ .rules = rules },
-                .pac, .autodetect => invariant.fail(@src(), "init refused pac and autodetect proxies"),
-            },
-            .accept_insecure_certs = config.accept_insecure_certs,
-            .http_cache = config.http_cache,
-        });
+        // WebSocket gate - every request of its realms carries it. A
+        // Profile's when the Browser shares one, configured at the start
+        // (`init`, lane conc1 B5b).
+        const network = try scope.of(@import("fetch").network.NetworkContext);
+        if (config.profile == null) try network.configure(networkOptions(config, if (scope.existing(@import("html").platform_state.PlatformState)) |state| state.browser else null));
         // What a response's Clear-Site-Data header clears: this Browser's
-        // state, never another's (src/browser/clear_site_data.zig).
-        (try scope.of(@import("fetch").network.NetworkContext)).site_data = @import("clear_site_data.zig").clearerFor(scope);
+        // state, never another's (src/browser/clear_site_data.zig) - or,
+        // when it shares a Profile, the Profile's Browsers' (the Profile's
+        // handler, Profile.create), this one among them until its end.
+        if (config.profile == null) network.site_data = @import("clear_site_data.zig").clearerFor(scope);
+        const site_data_browsers = if (config.profile != null) try scope.of(@import("clear_site_data.zig").ProfileBrowsers) else null;
+        if (site_data_browsers) |browsers| try browsers.attach(scope);
+        errdefer if (site_data_browsers) |browsers| browsers.detach(scope);
 
         // The profile's stores (D6, the user's ruling 2026-11-21): a Browser
         // given a profile directory persists its web state there, its
@@ -717,6 +740,14 @@ pub const Browser = struct {
         // its Profile's storage before the loop's sink goes.
         if (@import("platform_events.zig").of(self.scope)) |platform_events| platform_events.detach();
         if (self.scope.existing(@import("dom").storage_events.Relay)) |relay| relay.stop();
+        // Its Profile's network outlives it (lane conc1 B5b): a response's
+        // Clear-Site-Data no longer reaches this Browser, and its thread's
+        // fetch observer goes, whatever its DevTools did - the OS may give
+        // the thread's id to a later Browser of the Profile.
+        if (self.config.profile != null) {
+            if (self.scope.existing(@import("clear_site_data.zig").ProfileBrowsers)) |browsers| browsers.detach(self.scope);
+            if (self.scope.existing(@import("fetch").network.NetworkContext)) |network| network.clearObserver();
+        }
         if (self.event_loop) |event_loop| {
             event_loop.deinit();
             self.allocator.destroy(event_loop);

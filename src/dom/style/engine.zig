@@ -832,6 +832,17 @@ pub const StyleEngine = struct {
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
+    /// A dynamic state change the style invalidation handled
+    /// (invalidation.stateChanged): no DOM mutation moved the tree version
+    /// and the generation stays, so the next step-16 update walks the marked
+    /// paths; the rendering loop wakes as for notifyDynamicStateChanged.
+    pub fn stateChangeHandled(self: *StyleEngine, document: *runtime.Instance) void {
+        if (self.active == null) return;
+        const rare = self.ensureRare() catch return self.notifyDynamicStateChanged(document);
+        rare.invalidation.pending = true;
+        if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
+    }
+
     /// The active sheets, rebuilt first if anything they depend on moved.
     fn ensureActive(self: *StyleEngine, document: *runtime.Instance) Error!*Active {
         try self.observeEnvironment(hooks.environmentRevision(document));
@@ -1306,6 +1317,10 @@ const Resolution = struct {
     /// collectMatched matched a block of the element's own (its style
     /// attribute's, a presentational hint ElementStyle keeps).
     own_blocks: bool = false,
+    /// The last cascade took a non-inherited value from its parent
+    /// (css.cascade.Dependencies.parent_non_inherited, or a cache hit's
+    /// entry's): the parent's Cached.child_explicit_inheritance.
+    parent_non_inherited: bool = false,
     /// The ::before, ::after and ::marker rules collectMatched found able to
     /// match the element it matched for (pseudo null): Cached.generated.
     generated: element_style.Generated = .{},
@@ -1588,6 +1603,9 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
     var parent_serial: u32 = 0;
     var parent_base_serial: u32 = 0;
     var parent_rendered = true;
+    // The style state of the lineage element above (the flat-tree parent),
+    // whose child_explicit_inheritance a child's `inherit` sets.
+    var parent_state: ?*ElementStyle = null;
     // CSS Transitions 2 3.2: this read is one style change event; its
     // transitions share one generation, taken at the first.
     var generation: ?u64 = null;
@@ -1630,6 +1648,11 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
                 .parent_after_change = parent_after_change,
                 .generation = &generation,
             });
+            // It took a non-inherited value from its parent: the parent's
+            // non-inherited changes reach it from now on.
+            if (res.parent_non_inherited) if (parent_state) |ps| if (ps.cached) |*pc| {
+                pc.child_explicit_inheritance = true;
+            };
             if (resolved.transitions_changed) animation_reader = animations.effect_stack.reader(element);
             const component = if (resolved.transitions_changed) animation_reader.component(e, null) else animated;
             var serial: u32 = @truncate(animations.effect_stack.nextStyleSerial(document.ctx));
@@ -1640,12 +1663,21 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
             // keep their caches - Blink's StyleRecalcChange, which recalcs
             // children only on a change (core/css/style_recalc_change.h) -
             // and the step-16 update walks none of them (updateInvalidated).
+            // Kept when the new style differs from the old only in values no
+            // child reads (`sameForChildren`), not only when it is the same:
+            // Blink's kNonInherited difference leaves the children alone.
+            var child_explicit_inheritance = false;
             if (keep_eligible) if (state.cached) |old| {
                 if (old.base == null and resolved.base == null and old.rendered == resolved.rendered and
-                    !resolved.transitions_changed and component == old.animations and sameForDescendants(old.style, resolved.style))
+                    !resolved.transitions_changed and component == old.animations and sameForChildren(old.style, resolved.style, old.child_explicit_inheritance))
                 {
                     serial = old.serial;
-                    base_serial = old.base_serial;
+                    child_explicit_inheritance = old.child_explicit_inheritance;
+                    // Its own values moved (a style change event): the base
+                    // serial advances, as it does at every change - only the
+                    // serial its children compare stays. The same style
+                    // keeps both.
+                    if (old.style == resolved.style or old.style.nonInheritedEqual(resolved.style)) base_serial = old.base_serial;
                 }
             };
             const deps: element_style.SingletonDeps = .{
@@ -1668,6 +1700,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
                 .parent_base_serial = parent_base_serial,
                 .rendered = resolved.rendered,
                 .generated = res.generated,
+                .child_explicit_inheritance = child_explicit_inheritance,
             });
         }
         const cached = state.cached.?;
@@ -1685,6 +1718,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
             res.root_vertical = mode == .vertical_rl or mode == .vertical_lr;
             res.root_upright = cached.style.keyword(.text_orientation) == .upright;
         }
+        parent_state = state;
         parent_style = cached.style;
         parent_after_change = cached.base orelse cached.style;
         parent_volatile = cached.@"volatile";
@@ -1715,18 +1749,46 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
     return (try pseudoStyle(&res, element, node, state, p, &animation_reader, &generation)).style;
 }
 
-/// Whether a style resolved again computes to what the old one did for
-/// everything a descendant reads from it: every group of values (Blink's
-/// ComputedStyle::InheritedEqual and NonInheritedEqual - non-inherited ones
-/// too, which an explicit `inherit` reads), the custom properties, the
-/// registrations and the other fields inheritance copies.
-fn sameForDescendants(a: *const ComputedStyle, b: *const ComputedStyle) bool {
+/// Whether `b`, an element's style resolved again, reads the same to its
+/// children (and pseudo-elements) as `a`, the one they inherited from:
+/// Blink's ComputedStyle::ComputeDifferenceIgnoringInheritedFirstLineStyle
+/// below kInherited, after which ApplyComputedStyleDiff (element.cc) leaves
+/// the children alone. Every inherited value, the inherited and the
+/// element's own registered custom properties, and the style's other fields
+/// (color scheme, box context, flags, registrations) must match. The
+/// non-inherited values may differ, except where a child reads one:
+/// - `inherit` of a non-inherited value (`explicit`: the style's
+///   child_explicit_inheritance; Blink ChildHasExplicitInheritance);
+/// - its display, which blockifies a flex or grid container's children
+///   (css.cascade.blockifiesChildren; Blink kDescendantAffecting on a
+///   BlockifiesChildren change) and takes a display: none subtree out of
+///   rendering;
+/// - a query container's (container-type, container-name): its
+///   descendants' @container queries read them and the container's values.
+/// The cascade reads nothing else of the parent's (css/cascade.zig: its
+/// inherited values, display, color and fonts).
+fn sameForChildren(a: *const ComputedStyle, b: *const ComputedStyle, explicit: bool) bool {
     if (a == b) return true;
-    return a.inheritedEqual(b) and a.nonInheritedEqual(b) and
-        a.used_color_scheme == b.used_color_scheme and a.box_context == b.box_context and
+    if (!(a.inheritedEqual(b) and a.used_color_scheme == b.used_color_scheme and a.box_context == b.box_context and
         std.meta.eql(a.flags, b.flags) and a.registered == b.registered and
         css.custom_properties.CustomProperties.eql(a.custom, b.custom) and
-        css.custom_properties.CustomProperties.eql(a.custom_own, b.custom_own);
+        css.custom_properties.CustomProperties.eql(a.custom_own, b.custom_own))) return false;
+    if (a.nonInheritedEqual(b)) return true;
+    if (explicit) return false;
+    if (!a.display().eql(b.display())) return false;
+    // A child's lone `legacy` computes to its parent's legacy justify-items
+    // (Align 3 7.1; Blink: a JustifyItems change is kInherited).
+    if (!a.get(.justify_items).eql(b.get(.justify_items))) return false;
+    if (isQueryContainer(a) or isQueryContainer(b)) return false;
+    return true;
+}
+
+/// A container a descendant's @container query can find (CSS Conditional 5
+/// §7: a container-type, or a container-name, makes one).
+fn isQueryContainer(style: *const ComputedStyle) bool {
+    if (style.keyword(.container_type) != .normal) return true;
+    const name = style.get(.container_name);
+    return !(name == .keyword and name.keyword == .none);
 }
 
 /// The cached style of `element`'s pseudo-element `p`, resolved again when
@@ -1764,6 +1826,11 @@ fn pseudoStyle(res: *Resolution, element: *runtime.Instance, node: *NodeBase, st
         .parent_after_change = own.base orelse own.style,
         .generation = generation,
     });
+    // It took a non-inherited value from its originating element: that
+    // element's non-inherited changes reach it from now on.
+    if (res.parent_non_inherited) if (state.cached) |*c| {
+        c.child_explicit_inheritance = true;
+    };
     if (resolved.transitions_changed) animation_reader.* = animations.effect_stack.reader(element);
     const component = if (resolved.transitions_changed) animations.effect_stack.component(element, p) else pseudo_animated;
     const serial: u32 = @truncate(animations.effect_stack.nextStyleSerial(res.document.ctx));
@@ -1968,6 +2035,7 @@ const Resolved = struct {
 fn resolveOne(res: *Resolution, element: *runtime.Instance, node: *NodeBase, state: *ElementStyle, pseudo: ?[]const u8, parent: ?*const ComputedStyle, is_root: bool, reads: *selector_matching.StateReads, change: StyleChange) Error!Resolved {
     res.matched.clearRetainingCapacity();
     res.own_blocks = false;
+    res.parent_non_inherited = false;
     try collectMatched(res, element, node, state, pseudo, reads);
     var random_context: RandomContext = .{
         .engine = res.engine,
@@ -2137,7 +2205,14 @@ fn startingStyleRules(active: *Active) bool {
 /// the cascade runs, records what it read, and the cache shares and keeps
 /// the result. The caller owns the style.
 fn cascadeOrHit(res: *Resolution, ctx: css.cascade.Context, pseudo: ?[]const u8) Error!*ComputedStyle {
-    const cache = res.engine.matchedPropertiesCache() orelse return css.cascade.cascade(ctx, res.matched.items);
+    const cache = res.engine.matchedPropertiesCache() orelse {
+        var deps: css.cascade.Dependencies = .{};
+        var with_deps = ctx;
+        with_deps.dependencies = &deps;
+        const style = try css.cascade.cascade(with_deps, res.matched.items);
+        if (deps.parent_non_inherited) res.parent_non_inherited = true;
+        return style;
+    };
     var lookup: matched_properties_cache.Lookup = .{
         .key = matched_properties_cache.keyOf(res.matched.items, pseudo, ctx.parent),
         .generation = res.key.generation,
@@ -2160,16 +2235,21 @@ fn cascadeOrHit(res: *Resolution, ctx: css.cascade.Context, pseudo: ?[]const u8)
         !ctx.blockify_display and !ctx.top_layer and pseudo_slot != null;
     if (cacheable) {
         lookup.pseudo = pseudo_slot.?;
-        if (cache.find(lookup)) |held| {
+        var hit_inherits = false;
+        if (cache.findReporting(lookup, &hit_inherits)) |held| {
+            if (hit_inherits) res.parent_non_inherited = true;
             const style = try held.clone(ctx.allocator);
             if (comptime builtin.mode == .debug) selfCheck(ctx, res.matched.items, style);
             return style;
         }
     }
+    // Recorded for every resolution, cacheable or not: the parent's
+    // child_explicit_inheritance reads it.
     var dependencies: css.cascade.Dependencies = .{};
     var recording = ctx;
-    if (cacheable) recording.dependencies = &dependencies;
+    recording.dependencies = &dependencies;
     const style = try css.cascade.cascade(recording, res.matched.items);
+    if (dependencies.parent_non_inherited) res.parent_non_inherited = true;
     // A miss with an own block: `add` adopts and admits by its shape key
     // too (a hit never reads it, so it is made here).
     if (res.own_blocks) lookup.shape = matched_properties_cache.shapeOf(res.matched.items, pseudo, ctx.parent);
@@ -2330,7 +2410,7 @@ fn containerEligibility(raw: *anyopaque, axis: css.math_values.Context.Container
 /// above every important declaration (CSS Transitions 2 4.2; Blink's
 /// active_interpolations_for_transitions beside those for animations).
 fn resolveAnimated(res: *Resolution, element: *runtime.Instance, pseudo: ?[]const u8, ctx: css.cascade.Context, base: *const ComputedStyle) Error!?*ComputedStyle {
-    var above: AboveCascade = .{ .ctx = ctx, .matched = res.matched.items };
+    var above: AboveCascade = .{ .ctx = ctx, .matched = res.matched.items, .inherits = &res.parent_non_inherited };
     const cascader: animations.effect_stack.Cascader = .{ .context = &above, .cascadeAbove = AboveCascade.run };
     var animation_block = try animations.effect_stack.animatedBlock(res.allocator, element, pseudo, base, cascader, .animations);
     defer if (animation_block) |*b| b.deinit();
@@ -2341,7 +2421,20 @@ fn resolveAnimated(res: *Resolution, element: *runtime.Instance, pseudo: ?[]cons
     defer res.matched.shrinkRetainingCapacity(restore);
     if (animation_block) |*b| try res.matched.append(res.allocator, .{ .block = b, .source = .{ .origin = .animation } });
     if (transition_block) |*b| try res.matched.append(res.allocator, .{ .block = b, .source = .{ .origin = .transition } });
-    return try css.cascade.cascade(ctx, res.matched.items);
+    return try cascadeRecorded(res, ctx, res.matched.items);
+}
+
+/// The cascade over `matched`, recording whether it took a non-inherited
+/// value from the parent (Resolution.parent_non_inherited): every cascade
+/// a resolution runs - the animated one, SMIL's, @starting-style's - as
+/// cascadeOrHit records its own.
+fn cascadeRecorded(res: *Resolution, ctx: css.cascade.Context, matched: []const Matched) Error!*ComputedStyle {
+    var deps: css.cascade.Dependencies = .{};
+    var recording = ctx;
+    recording.dependencies = &deps;
+    const style = try css.cascade.cascade(recording, matched);
+    if (deps.parent_non_inherited) res.parent_non_inherited = true;
+    return style;
 }
 
 /// SVG Animations 2 2.6: the override style of `element`'s CSS property
@@ -2366,9 +2459,9 @@ fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Co
         without[count] = entry;
         count += 1;
     }
-    const underlying = try css.cascade.cascade(ctx, without[0..count]);
+    const underlying = try cascadeRecorded(res, ctx, without[0..count]);
     defer underlying.destroy();
-    var above: AboveCascade = .{ .ctx = ctx, .matched = without[0..count] };
+    var above: AboveCascade = .{ .ctx = ctx, .matched = without[0..count], .inherits = &res.parent_non_inherited };
     const cascader: animations.effect_stack.Cascader = .{ .context = &above, .cascadeAbove = AboveCascade.run };
     var computed = (try smil_animations.computedOverrideBlock(ctx.allocator, res.document, element, underlying, cascader)) orelse return null;
     const block = res.allocator.create(css.declarations.DeclarationBlock) catch |err| {
@@ -2379,7 +2472,7 @@ fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Co
     out.* = block;
     try res.matched.append(res.allocator, .{ .block = block, .source = res.smil_source });
     res.own_blocks = true;
-    return try css.cascade.cascade(ctx, res.matched.items);
+    return try cascadeRecorded(res, ctx, res.matched.items);
 }
 
 /// The element's cascade with one more block above every origin (5.3.2
@@ -2387,6 +2480,10 @@ fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Co
 const AboveCascade = struct {
     ctx: css.cascade.Context,
     matched: []const Matched,
+    /// Set when a keyframe's or transition's value took a non-inherited
+    /// value from the parent (`inherit` in a keyframe): the resolution's
+    /// Resolution.parent_non_inherited.
+    inherits: *bool,
 
     fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock) Error!*ComputedStyle {
         const self: *AboveCascade = @ptrCast(@alignCast(context));
@@ -2400,7 +2497,12 @@ const AboveCascade = struct {
             len += 1;
         }
         extended[len] = .{ .block = block, .source = .{ .origin = .transition } };
-        return css.cascade.cascade(self.ctx, extended[0 .. len + 1]);
+        var deps: css.cascade.Dependencies = .{};
+        var recording = self.ctx;
+        recording.dependencies = &deps;
+        const style = try css.cascade.cascade(recording, extended[0 .. len + 1]);
+        if (deps.parent_non_inherited) self.inherits.* = true;
+        return style;
     }
 };
 
@@ -3936,6 +4038,9 @@ pub fn dynamicStateChanged(element: *runtime.Instance) void {
     if (!node.is_connected) return;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
+    // The styles that read the element's states, invalidated ([ruling
+    // stylerecalc1-23]); what that does not model makes every style stale.
+    if (invalidation.stateChanged(element)) return engine.stateChangeHandled(document);
     engine.notifyDynamicStateChanged(document);
 }
 

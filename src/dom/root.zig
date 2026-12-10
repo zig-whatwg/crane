@@ -164,6 +164,8 @@ pub const history_traversal = @import("history_traversal.zig");
 pub const auxiliary_navigables = @import("auxiliary_navigables.zig");
 pub const global_settings = @import("global_settings.zig");
 pub const extract_origin = @import("extract_origin.zig");
+/// A hyperlink's url keeps its blob URL entry's origin (HTML "set the url").
+pub const hyperlink_url_origin = @import("hyperlink_url_origin.zig");
 pub const client_message_queues = @import("client_message_queues.zig");
 pub const service_worker_clients = @import("service_worker_clients.zig");
 /// Origin-Agent-Cluster and each browsing context group's historical agent
@@ -401,6 +403,12 @@ pub const xpath = struct {
 };
 
 pub const boundary_points = @import("boundary_points.zig");
+/// CSSOM View: the bounding rect getBoundingClientRect() derives from a
+/// getClientRects() list (Range and Element).
+pub const client_rects = @import("client_rects.zig");
+/// UI Events getModifierState for KeyboardEvent and MouseEvent: one modifier
+/// state, one query.
+pub const modifier_state = @import("modifier_state.zig");
 pub const target_element = @import("target_element.zig");
 pub const fragment_scroll = @import("fragment_scroll.zig");
 pub const ancestor_revealing = @import("ancestor_revealing.zig");

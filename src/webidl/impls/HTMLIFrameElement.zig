@@ -4034,10 +4034,23 @@ fn commitPopulatedResponse(navigables: *Navigables, id: u64, mode: CommitMode) v
     // any session history queue (Chrome's browser process learns of it
     // after, DidCommitNavigation) - it replaces the initial entry below
     // (recordInHistory), the queue being empty (`commitsSynchronously`).
+    // A child navigable's navigation while its traversable's queue holds
+    // nothing but other frames' finalizes does not wait there: its
+    // finalize's change job (apply the history step step 12, a task) is
+    // queued now, as each browser commits a frame's navigation apart from
+    // the other frames' (apply_history_step.commitsBesideQueue states the
+    // deviation: golden rule 2, [ruling frame1-1], GH #218,
+    // whatwg/html#13409). A traversal, a reload, an update or synchronous
+    // navigation steps queued or running keep it on the queue.
+    const beside_queue = if (integration.browsing_context) |bc| html_core.navigation.apply_history_step.commitsBesideQueue(bc) else false;
     if (!synchronous and record.traversal_entry == 0) if (integration.browsing_context) |bc| {
         if (record.navigables.putNavigation(record.id, record)) |_| {
             record.committing = true;
-            if (html_core.navigation.apply_history_step.finalizeCrossDocument(bc, integration.allocator, record.id)) {
+            const handed = if (beside_queue)
+                queueCommitBesideQueue(integration, record.id)
+            else
+                html_core.navigation.apply_history_step.finalizeCrossDocument(bc, integration.allocator, record.id);
+            if (handed) {
                 handed_over = true;
                 return;
             }
@@ -4045,10 +4058,43 @@ fn commitPopulatedResponse(navigables: *Navigables, id: u64, mode: CommitMode) v
             _ = record.navigables.takeNavigation(record.id);
         } else |_| {}
     };
-    // A population, a synchronous commit, or no queue to append to (no
-    // memory): the commit goes on now - a navigation's lists its entry after
-    // the unload (recordInHistory), as before F1.
+    // A population, a synchronous commit, or no queue or task to hand it to
+    // (no memory): the commit goes on now - a navigation's lists its entry
+    // after the unload (recordInHistory), as before F1.
     commitAfterFinalize(integration, record, null);
+}
+
+/// A child navigable's commit beside its traversable's session history
+/// traversal queue (apply_history_step.commitsBesideQueue, [ruling
+/// frame1-1]): "apply the push/replace history step"'s change job - step 12,
+/// a task on the navigation and traversal task source - queued now, with no
+/// wait behind the other frames' finalizes, as the queue's own job is
+/// (History's queueApplyTask: document-less, on the navigable's loop). Until
+/// it runs, navigation `id` stays in `navigations`, committing: mature, as a
+/// queued finalize's is - a newer navigation of the frame does not end it
+/// (setOngoingNavigation), its navigable's end does
+/// (endCommittingNavigationsOf). False when no task was queued: the caller
+/// commits now.
+fn queueCommitBesideQueue(integration: *IFrameIntegration, id: u64) bool {
+    const list = integration.navigables orelse return false;
+    const runtime_ctx: runtime.Context = @ptrCast(@alignCast(integration.runtime_context orelse return false));
+    const loop = runtime_ctx.getOptionalEventLoop() orelse return false;
+    const ticket = Ticket.create(list, id) orelse return false;
+    loop.queueTask(.{ .callback = &runCommitBesideQueue, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal });
+    return true;
+}
+
+/// The change job `queueCommitBesideQueue` queued: the commit goes on, as
+/// the queue's job runs it (`commitQueuedNavigation`), with no apply
+/// waiting on it - the entry is listed after the unload (recordInHistory).
+fn runCommitBesideQueue(context: ?*anyopaque) void {
+    const task = Ticket.redeem(context) orelse return;
+    const record = navigationById(task.navigables, task.id) orelse return;
+    if (!record.committing) return;
+    _ = task.navigables.takeNavigation(task.id);
+    record.committing = false;
+    defer record.destroy();
+    commitAfterFinalize(record.integration, record, null);
 }
 
 /// Whether `record` - its response, about:blank's, just made - commits at
