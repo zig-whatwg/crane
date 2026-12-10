@@ -577,12 +577,13 @@ fn nthChildPrependResolvesTheListOnly() !void {
     const page = try openList(250, "#list > li:nth-child(odd) { background-color: rgb(1, 2, 3); }");
     defer page.close();
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
-    // Every item's parity flips, and its background with it: the list
-    // resolves (its 2,700 elements), the cards (3,250 elements and their
-    // pseudo-elements) do not.
+    // Every item's parity flips, and its background with it: the items
+    // resolve, and their subtrees keep their styles - a background is no
+    // value a child reads (batch 7, the serial chain) - while the cards
+    // (3,250 elements and their pseudo-elements) do not.
     const count = try resolutionsDuring(page, "const li = document.createElement('li'); li.id = 'new'; $('list').prepend(li); $('card20').clientHeight;");
-    if (count < 2700 or count > 3100) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
-    try std.testing.expect(count >= 2700 and count <= 3100);
+    if (count < 250 or count > 400) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
+    try std.testing.expect(count >= 250 and count <= 400);
     try page.run(
         \\if (getComputedStyle($('item0')).backgroundColor === 'rgb(1, 2, 3)') throw new Error('item0 still odd');
         \\if (getComputedStyle($('item1')).backgroundColor !== 'rgb(1, 2, 3)') throw new Error('item1 not odd');
@@ -2510,6 +2511,14 @@ fn parseSnapshot(text: []const u8) !std.StringHashMap(Values) {
 /// and ::after (0: none cached), the document's and every shadow tree's.
 const Serials = struct { element: u32, before: u32, after: u32 };
 
+/// What tells one resolution of a cached style from the next: its serial
+/// (every resolution but one that keeps it for its children - batch 7, the
+/// serial chain: a style whose new values no child reads) and its base
+/// serial (every style change event, those included).
+fn resolution(c: dom.style.element_style.Cached) u32 {
+    return c.serial +% c.base_serial *% 0x9e3779b1;
+}
+
 fn serialsOf(document: *runtime.Instance) !std.StringHashMap(Serials) {
     var map = std.StringHashMap(Serials).init(std.testing.allocator);
     errdefer freeSerials(&map);
@@ -2521,9 +2530,9 @@ fn serialsOf(document: *runtime.Instance) !std.StringHashMap(Serials) {
         const n = data.findAttribute(null, "data-n") orelse continue;
         const state = dom.style.element_style.existingOf(e);
         const serials: Serials = if (state) |st| .{
-            .element = if (st.cached) |c| c.serial else 0,
-            .before = if (st.pseudoCached("before")) |p| p.cached.serial else 0,
-            .after = if (st.pseudoCached("after")) |p| p.cached.serial else 0,
+            .element = if (st.cached) |c| resolution(c) else 0,
+            .before = if (st.pseudoCached("before")) |p| resolution(p.cached) else 0,
+            .after = if (st.pseudoCached("after")) |p| resolution(p.cached) else 0,
         } else .{ .element = 0, .before = 0, .after = 0 };
         const key = try std.testing.allocator.dupe(u8, n.value);
         errdefer std.testing.allocator.free(key);

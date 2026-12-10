@@ -1672,8 +1672,12 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
                     !resolved.transitions_changed and component == old.animations and sameForChildren(old.style, resolved.style, old.child_explicit_inheritance))
                 {
                     serial = old.serial;
-                    base_serial = old.base_serial;
                     child_explicit_inheritance = old.child_explicit_inheritance;
+                    // Its own values moved (a style change event): the base
+                    // serial advances, as it does at every change - only the
+                    // serial its children compare stays. The same style
+                    // keeps both.
+                    if (old.style == resolved.style or old.style.nonInheritedEqual(resolved.style)) base_serial = old.base_serial;
                 }
             };
             const deps: element_style.SingletonDeps = .{
