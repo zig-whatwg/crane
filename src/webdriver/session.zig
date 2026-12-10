@@ -14,7 +14,6 @@ const protocol = @import("protocol.zig");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
-const credentials = @import("credentials");
 const remote_end = @import("remote_end.zig");
 const RemoteEnd = remote_end.RemoteEnd;
 const Signal = @import("runtime").task_sink.Signal;
@@ -225,76 +224,6 @@ pub const Session = struct {
         self.allocator.free(landed);
     }
 
-    /// The WebAuthn WebDriver extension commands (WebAuthn 11.3-11.10).
-    pub const WebAuthnCommand = enum {
-        add_virtual_authenticator,
-        remove_virtual_authenticator,
-        add_credential,
-        get_credentials,
-        remove_credential,
-        remove_all_credentials,
-        set_user_verified,
-        set_credential_properties,
-    };
-
-    /// Run WebAuthn extension command `command` on the current top-level
-    /// browsing context's tab - its virtual authenticator environment,
-    /// enabled first as chromedriver's ExecuteWebAuthnCommand enables it
-    /// (credentials.automation) - on the Browser's thread. `body` is the
-    /// request's JSON (empty for a command that takes none); the outcome is
-    /// OWNED by `allocator`.
-    pub fn webauthn(self: *Session, allocator: Allocator, command: WebAuthnCommand, authenticator_id: []const u8, credential_id: []const u8, body: []const u8) !credentials.automation.Outcome {
-        const tab = try self.currentTab();
-        var parsed: ?std.json.Parsed(std.json.Value) = null;
-        defer if (parsed) |p| p.deinit();
-        switch (command) {
-            .add_virtual_authenticator, .add_credential, .set_user_verified, .set_credential_properties => {
-                parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch
-                    return .{ .failure = .{ .code = .invalid_argument, .message = "the request body is not JSON" } };
-            },
-            else => {},
-        }
-        const Call = struct {
-            allocator: Allocator,
-            tab: Browser.TabId,
-            command: WebAuthnCommand,
-            authenticator_id: []const u8,
-            credential_id: []const u8,
-            parameters: std.json.Value,
-            result: anyerror!credentials.automation.Outcome = error.NoSuchWindow,
-
-            fn run(ctx: ?*anyopaque, b: *Browser) void {
-                const c: *@This() = @ptrCast(@alignCast(ctx.?));
-                const state = (credentials.client.tabStateOfTab(b.scope, c.tab) catch |err| {
-                    c.result = err;
-                    return;
-                }) orelse return;
-                const random = credentials.client.random;
-                const automation = credentials.automation;
-                c.result = switch (c.command) {
-                    .add_virtual_authenticator => automation.addVirtualAuthenticator(c.allocator, state, random, c.parameters),
-                    .remove_virtual_authenticator => automation.removeVirtualAuthenticator(c.allocator, state, random, c.authenticator_id),
-                    .add_credential => automation.addCredential(c.allocator, state, random, c.authenticator_id, c.parameters),
-                    .get_credentials => automation.getCredentials(c.allocator, state, random, c.authenticator_id),
-                    .remove_credential => automation.removeCredential(c.allocator, state, random, c.authenticator_id, c.credential_id),
-                    .remove_all_credentials => automation.removeAllCredentials(c.allocator, state, random, c.authenticator_id),
-                    .set_user_verified => automation.setUserVerified(c.allocator, state, random, c.authenticator_id, c.parameters),
-                    .set_credential_properties => automation.setCredentialProperties(c.allocator, state, random, c.authenticator_id, c.credential_id, c.parameters),
-                };
-            }
-        };
-        var call: Call = .{
-            .allocator = allocator,
-            .tab = tab,
-            .command = command,
-            .authenticator_id = authenticator_id,
-            .credential_id = credential_id,
-            .parameters = if (parsed) |p| p.value else .null,
-        };
-        self.host.call(&call, Call.run) catch return error.NoSuchWindow;
-        return call.result;
-    }
-
     /// Get current URL. OWNED by `allocator`.
     pub fn getUrl(self: *Session, allocator: Allocator) ![]u8 {
         const tab = try self.currentTab();
@@ -378,8 +307,8 @@ pub const Session = struct {
     /// Run `command` on the remote end, on the Browser's thread, with the
     /// URL variable `id` and the request body `body` (JSON; empty for none),
     /// and wait for its answer. error.InvalidJson: the body is no JSON.
-    pub fn runRemote(self: *Session, allocator: Allocator, command: remote_end.Command, id: []const u8, body: []const u8) !RemoteAnswer {
-        const call = try RemoteCall.create(self, allocator, command, id, body);
+    pub fn runRemote(self: *Session, allocator: Allocator, command: remote_end.Command, id: []const u8, id2: []const u8, body: []const u8) !RemoteAnswer {
+        const call = try RemoteCall.create(self, allocator, command, id, id2, body);
         defer call.release();
         if (!self.host.post(call, RemoteCall.start, RemoteCall.dropUnrun)) return error.BrowserGone;
         // The remote end keeps the command's own timeouts (the script
@@ -406,6 +335,7 @@ pub const Session = struct {
         command: remote_end.Command,
         /// OWNED (the session's allocator), as the parsed body is.
         id: []u8,
+        id2: []u8,
         parsed: ?std.json.Parsed(std.json.Value),
         timeouts: remote_end.Timeouts,
         refs: std.atomic.Value(u32) = .init(2),
@@ -413,19 +343,22 @@ pub const Session = struct {
         done: Signal = .{},
         answer: ?RemoteAnswer = null,
 
-        fn create(session: *Session, result_allocator: Allocator, command: remote_end.Command, id: []const u8, body: []const u8) !*RemoteCall {
+        fn create(session: *Session, result_allocator: Allocator, command: remote_end.Command, id: []const u8, id2: []const u8, body: []const u8) !*RemoteCall {
             const allocator = session.allocator;
             const trimmed = std.mem.trim(u8, body, " \t\r\n");
             const parsed: ?std.json.Parsed(std.json.Value) = if (trimmed.len == 0) null else std.json.parseFromSlice(std.json.Value, allocator, trimmed, .{}) catch return error.InvalidJson;
             errdefer if (parsed) |p| p.deinit();
             const copy = try allocator.dupe(u8, id);
             errdefer allocator.free(copy);
+            const copy2 = try allocator.dupe(u8, id2);
+            errdefer allocator.free(copy2);
             const call = try allocator.create(RemoteCall);
             call.* = .{
                 .session = session,
                 .result_allocator = result_allocator,
                 .command = command,
                 .id = copy,
+                .id2 = copy2,
                 .parsed = parsed,
                 .timeouts = .{
                     .script = session.timeouts.script,
@@ -441,6 +374,7 @@ pub const Session = struct {
             if (self.answer) |a| a.deinit(self.result_allocator);
             if (self.parsed) |p| p.deinit();
             allocator.free(self.id);
+            allocator.free(self.id2);
             allocator.destroy(self);
         }
 
@@ -450,6 +384,7 @@ pub const Session = struct {
             remote.run(.{
                 .command = self.command,
                 .id = self.id,
+                .id2 = self.id2,
                 .parameters = if (self.parsed) |p| p.value else .null,
                 .timeouts = self.timeouts,
             }, .{ .context = self, .done = answered });

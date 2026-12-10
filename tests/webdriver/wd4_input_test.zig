@@ -1,0 +1,189 @@
+//! WebDriver's input commands, run by the remote end (src/webdriver) on its
+//! Browser's thread: Perform Actions and Release Actions (15.7-15.8), Element
+//! Click (12.5.1) and Element Send Keys (12.5.3). The events are the
+//! engine's (html.user_input); these pin what the remote end dispatches and
+//! when it answers.
+const std = @import("std");
+const testing = std.testing;
+const h = @import("harness.zig");
+
+const page =
+    \\<!doctype html><body>
+    \\<input id=field>
+    \\<button id=button>go</button>
+    \\<select id=choice><option>a</option><option id=second>b</option></select>
+    \\<input id=file type=file>
+    \\<p id=plain>plain</p>
+    \\<script>
+    \\globalThis.seen = [];
+    \\for (const type of ['keydown', 'keyup', 'click', 'change'])
+    \\  document.addEventListener(type, e => seen.push(type + ':' + (e.key || e.target.id)), true);
+    \\</script>
+    \\</body>
+;
+
+fn reference(harness: *h.Harness, selector: []const u8) ![]u8 {
+    var params: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer params.deinit();
+    try params.writer.writeAll("{\"using\":\"css selector\",\"value\":");
+    try std.json.Stringify.encodeJsonString(selector, .{}, &params.writer);
+    try params.writer.writeByte('}');
+    const answer = try harness.send(.find_element, params.written());
+    defer answer.deinit();
+    return h.referenceOf(try answer.data(), h.element_identifier);
+}
+
+fn seen(harness: *h.Harness) ![]u8 {
+    const json = try harness.eval("const s = seen.join(' '); seen.length = 0; return s;");
+    return json;
+}
+
+fn performsActions() !void {
+    var harness = try h.Harness.start(page);
+    defer harness.deinit();
+    const field = try reference(&harness, "#field");
+    defer testing.allocator.free(field);
+
+    // A pointer source moves to the button and clicks it; a key source types
+    // into the focused field.
+    const button = try reference(&harness, "#button");
+    defer testing.allocator.free(button);
+    const click = try std.fmt.allocPrint(testing.allocator,
+        \\{{"actions":[{{"type":"pointer","id":"mouse","actions":[{{"type":"pointerMove","origin":{{"{s}":"{s}"}},"x":0,"y":0}},{{"type":"pointerDown","button":0}},{{"type":"pointerUp","button":0}}]}}]}}
+    , .{ h.element_identifier, button });
+    defer testing.allocator.free(click);
+    const clicked = try harness.send(.perform_actions, click);
+    defer clicked.deinit();
+    try testing.expectEqualStrings("null", try clicked.data());
+    const after_click = try seen(&harness);
+    defer testing.allocator.free(after_click);
+    try testing.expectEqualStrings("\"click:button\"", after_click);
+
+    try harness.browser.current_context.?.runScript("document.getElementById('field').focus();");
+    const typed = try harness.send(.perform_actions,
+        \\{"actions":[{"type":"key","id":"kb","actions":[{"type":"keyDown","value":"a"},{"type":"keyUp","value":"a"},{"type":"pause","duration":5},{"type":"keyDown","value":"b"},{"type":"keyUp","value":"b"}]}]}
+    );
+    defer typed.deinit();
+    _ = try typed.data();
+    const value = try harness.eval("return document.getElementById('field').value;");
+    defer testing.allocator.free(value);
+    try testing.expectEqualStrings("\"ab\"", value);
+    const keys_seen = try seen(&harness);
+    defer testing.allocator.free(keys_seen);
+    try testing.expectEqualStrings("\"keydown:a keyup:a keydown:b keyup:b\"", keys_seen);
+
+    // A malformed sequence: invalid argument; a wheel scroll: unsupported.
+    const malformed = try harness.send(.perform_actions, "{\"actions\":[{\"type\":\"key\",\"id\":\"kb\",\"actions\":[{\"type\":\"keyDown\",\"value\":\"ab\"}]}]}");
+    defer malformed.deinit();
+    try testing.expectEqual(h.ErrorCode.invalid_argument, try malformed.errorCode());
+    const not_a_list = try harness.send(.perform_actions, "{\"actions\":1}");
+    defer not_a_list.deinit();
+    try testing.expectEqual(h.ErrorCode.invalid_argument, try not_a_list.errorCode());
+
+    // An element origin no command found: no such element, when dispatched.
+    const unknown = try std.fmt.allocPrint(testing.allocator,
+        \\{{"actions":[{{"type":"pointer","id":"mouse","actions":[{{"type":"pointerMove","origin":{{"{s}":"nope"}}}}]}}]}}
+    , .{h.element_identifier});
+    defer testing.allocator.free(unknown);
+    const unknown_answer = try harness.send(.perform_actions, unknown);
+    defer unknown_answer.deinit();
+    try testing.expectEqual(h.ErrorCode.no_such_element, try unknown_answer.errorCode());
+}
+
+test "Perform Actions: pointer and key sources, ticks, and the errors of extraction and dispatch (15.7)" {
+    try h.onFreshThread(performsActions);
+}
+
+fn releasesWhatIsHeld() !void {
+    var harness = try h.Harness.start(page);
+    defer harness.deinit();
+    try harness.browser.current_context.?.runScript("document.getElementById('field').focus();");
+    // Shift goes down and stays down.
+    const held = try harness.send(.perform_actions, "{\"actions\":[{\"type\":\"key\",\"id\":\"kb\",\"actions\":[{\"type\":\"keyDown\",\"value\":\"\\uE008\"}]}]}");
+    defer held.deinit();
+    _ = try held.data();
+    const down = try seen(&harness);
+    defer testing.allocator.free(down);
+    try testing.expectEqualStrings("\"keydown:Shift\"", down);
+    // Release Actions dispatches the input cancel list: Shift's keyUp.
+    const released = try harness.send(.release_actions, "{}");
+    defer released.deinit();
+    try testing.expectEqualStrings("null", try released.data());
+    const up = try seen(&harness);
+    defer testing.allocator.free(up);
+    try testing.expectEqualStrings("\"keyup:Shift\"", up);
+    // The input state was reset: nothing is held, nothing to release.
+    const again = try harness.send(.release_actions, "{}");
+    defer again.deinit();
+    _ = try again.data();
+    const nothing = try seen(&harness);
+    defer testing.allocator.free(nothing);
+    try testing.expectEqualStrings("\"\"", nothing);
+}
+
+test "Release Actions dispatches the input cancel list in reverse and resets the input state (15.8)" {
+    try h.onFreshThread(releasesWhatIsHeld);
+}
+
+fn clicksAndTypes() !void {
+    var harness = try h.Harness.start(page);
+    defer harness.deinit();
+
+    // Element Click on a button: a click at it.
+    const button = try reference(&harness, "#button");
+    defer testing.allocator.free(button);
+    const clicked = try harness.sendTo(.element_click, button, "{}");
+    defer clicked.deinit();
+    try testing.expectEqualStrings("null", try clicked.data());
+    const after = try seen(&harness);
+    defer testing.allocator.free(after);
+    try testing.expectEqualStrings("\"click:button\"", after);
+
+    // On an option: its select is clicked, the option selected, change fired.
+    const option = try reference(&harness, "#second");
+    defer testing.allocator.free(option);
+    const picked = try harness.sendTo(.element_click, option, "{}");
+    defer picked.deinit();
+    _ = try picked.data();
+    const index = try harness.eval("return document.getElementById('choice').selectedIndex;");
+    defer testing.allocator.free(index);
+    try testing.expectEqualStrings("1", index);
+
+    // On a file input: invalid argument.
+    const file = try reference(&harness, "#file");
+    defer testing.allocator.free(file);
+    const file_click = try harness.sendTo(.element_click, file, "{}");
+    defer file_click.deinit();
+    try testing.expectEqual(h.ErrorCode.invalid_argument, try file_click.errorCode());
+
+    // Element Send Keys: focus, then the characters.
+    const field = try reference(&harness, "#field");
+    defer testing.allocator.free(field);
+    const sent = try harness.sendTo(.element_send_keys, field, "{\"text\":\"Hi!\"}");
+    defer sent.deinit();
+    _ = try sent.data();
+    const value = try harness.eval("return [document.activeElement.id, document.getElementById('field').value];");
+    defer testing.allocator.free(value);
+    try testing.expectEqualStrings("[\"field\",\"Hi!\"]", value);
+
+    // An element that takes no keyboard input: element not interactable;
+    // no text: invalid argument.
+    const plain = try reference(&harness, "#plain");
+    defer testing.allocator.free(plain);
+    const refused = try harness.sendTo(.element_send_keys, plain, "{\"text\":\"x\"}");
+    defer refused.deinit();
+    try testing.expectEqual(h.ErrorCode.element_not_interactable, try refused.errorCode());
+    const no_text = try harness.sendTo(.element_send_keys, field, "{}");
+    defer no_text.deinit();
+    try testing.expectEqual(h.ErrorCode.invalid_argument, try no_text.errorCode());
+
+    // A removed element: stale element reference.
+    try harness.browser.current_context.?.runScript("document.getElementById('button').remove();");
+    const stale = try harness.sendTo(.element_click, button, "{}");
+    defer stale.deinit();
+    try testing.expectEqual(h.ErrorCode.stale_element_reference, try stale.errorCode());
+}
+
+test "Element Click and Element Send Keys (12.5.1, 12.5.3)" {
+    try h.onFreshThread(clicksAndTypes);
+}

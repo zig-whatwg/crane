@@ -611,13 +611,17 @@ fn addRunInputTree(b: *std.Build, run: *std.Build.Step.Run, inputs: *ConfigureIn
 /// when absent.
 fn addSuiteRuntimeInputs(b: *std.Build, run: *std.Build.Step.Run, launch: *const TestLaunch, suite_name: []const u8, groups: []const SuiteGroup) void {
     // tests/wpt_runner harness modules: config.zig reads the worklist,
-    // build_compare.zig reads the build-differences table, webdriver_keys.zig
-    // reads the cached WebDriver spec.
+    // build_compare.zig reads the build-differences table.
     if (std.mem.startsWith(u8, suite_name, "wpt_runner-")) {
         run.addFileInput(b.path("tests/wpt_0_1_worklist.txt"));
         run.addFileInput(b.path("tools/wpt_build_differences.txt"));
         run.addFileInput(b.path("tools/wpt_handle_leaks_baseline.txt"));
         run.addFileInput(b.path("tools/wpt_handle_unsettled.txt"));
+        run.addFileInput(b.path("specs/w3c/webdriver2.md"));
+    }
+    // src/webdriver/keys.zig pins its keyboard tables against the cached
+    // WebDriver spec (moved there from tests/wpt_runner/webdriver_keys.zig).
+    if (std.mem.eql(u8, suite_name, "src-webdriver")) {
         run.addFileInput(b.path("specs/w3c/webdriver2.md"));
     }
     // Recorded Chrome traces in tests/devtools/fixtures/ and heap snapshots in tools/mcp_diff/fixtures/.
@@ -5758,7 +5762,6 @@ pub fn build(b: *std.Build) void {
             "src/platform/memory.zig",
             "tests/wpt_runner/options.zig",
             "tests/wpt_runner/discovery.zig",
-            "tests/wpt_runner/webdriver_keys.zig",
             "tests/wpt_runner/wpt_server.zig",
             "tests/wpt_runner/baseline.zig",
             "tests/wpt_runner/test_parser.zig",

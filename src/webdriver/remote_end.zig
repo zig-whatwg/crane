@@ -26,6 +26,10 @@ const protocol = @import("protocol.zig");
 const node_references = @import("node_references.zig");
 const retrieval = @import("retrieval.zig");
 const script = @import("script.zig");
+const input = @import("input.zig");
+const interaction = @import("interaction.zig");
+const state_commands = @import("state_commands.zig");
+const bidi = @import("bidi.zig");
 
 pub const ErrorCode = protocol.ErrorCode;
 const Instance = runtime.Instance;
@@ -34,6 +38,9 @@ const BrowsingContext = dom.browser_state.BrowsingContext;
 
 /// The commands the remote end runs on its Browser's thread.
 pub const Command = enum {
+    // 11.2-11.4
+    get_window_handles,
+    switch_to_window,
     // 11.6-11.7
     switch_to_frame,
     switch_to_parent_frame,
@@ -49,6 +56,34 @@ pub const Command = enum {
     // 13.2
     execute_script,
     execute_async_script,
+    // 11.8
+    get_window_rect,
+    set_window_rect,
+    minimize_window,
+    // 12.4.9-12.4.10
+    get_computed_role,
+    get_computed_label,
+    // 12.5
+    element_click,
+    element_send_keys,
+    // 14
+    get_all_cookies,
+    get_named_cookie,
+    delete_all_cookies,
+    // 15.7-15.8
+    perform_actions,
+    release_actions,
+    // Permissions B.1.1
+    set_permission,
+    // WebAuthn 11.3-11.10
+    add_virtual_authenticator,
+    remove_virtual_authenticator,
+    add_credential,
+    get_credentials,
+    remove_credential,
+    remove_all_credentials,
+    set_user_verified,
+    set_credential_properties,
 };
 
 /// The session timeouts a command reads (8.4): the script timeout, null
@@ -61,8 +96,10 @@ pub const Timeouts = struct {
 pub const Request = struct {
     command: Command,
     /// The URL variable the command's template names: an element id, a
-    /// shadow id. BORROWED for `run`.
+    /// shadow id, a cookie's name, an authenticator id. BORROWED for `run`.
     id: []const u8 = "",
+    /// A second URL variable: a credential id. BORROWED for `run`.
+    id2: []const u8 = "",
     /// The parameters: the request body's JSON. BORROWED for `run`.
     parameters: std.json.Value = .null,
     timeouts: Timeouts = .{},
@@ -92,6 +129,20 @@ pub const Known = union(enum) {
     failure: Failure,
 };
 
+/// Answer `completion` with an error.
+pub fn failWith(completion: Completion, failure: Failure) void {
+    completion.done(completion.context, .{ .failure = failure });
+}
+
+fn remote_end_fail(completion: Completion, code: ErrorCode, message: []const u8) void {
+    completion.done(completion.context, .{ .failure = .{ .code = code, .message = message } });
+}
+
+/// Answer `completion` with success and its data's JSON text.
+pub fn succeedWith(completion: Completion, json: []const u8) void {
+    completion.done(completion.context, .{ .success = json });
+}
+
 pub const RemoteEnd = struct {
     allocator: std.mem.Allocator,
     browser: *Browser,
@@ -105,6 +156,13 @@ pub const RemoteEnd = struct {
     scripts: std.ArrayListUnmanaged(*script.Pending) = .empty,
     /// Find commands waiting out their implicit wait.
     finds: std.ArrayListUnmanaged(*PendingFind) = .empty,
+    /// Input commands dispatching their ticks.
+    runs: std.ArrayListUnmanaged(*interaction.ActionsRun) = .empty,
+    /// Set Permission commands waiting for their change to be delivered.
+    permission_waits: std.ArrayListUnmanaged(*state_commands.PermissionWait) = .empty,
+    /// The input state of each top-level browsing context the session's
+    /// actions used ("browsing context input state map", 15.3).
+    input_states: std.ArrayListUnmanaged(*input.InputState) = .empty,
 
     /// A remote end for `browser`, on its thread. `allocator` outlives it.
     pub fn create(allocator: std.mem.Allocator, browser: *Browser) !*RemoteEnd {
@@ -121,6 +179,12 @@ pub const RemoteEnd = struct {
         self.scripts.deinit(self.allocator);
         for (self.finds.items) |pending| pending.cancel();
         self.finds.deinit(self.allocator);
+        while (self.runs.pop()) |actions_run| actions_run.cancel();
+        self.runs.deinit(self.allocator);
+        while (self.permission_waits.items.len > 0) self.permission_waits.items[self.permission_waits.items.len - 1].cancel();
+        self.permission_waits.deinit(self.allocator);
+        for (self.input_states.items) |state| state.destroy();
+        self.input_states.deinit(self.allocator);
         self.nodes.deinit();
         self.allocator.destroy(self);
     }
@@ -160,6 +224,32 @@ pub const RemoteEnd = struct {
         return loop.timerInterface();
     }
 
+    /// "Get the input state" of the top-level browsing context `top`, made
+    /// when it has none.
+    pub fn inputState(self: *RemoteEnd, top: u64) error{OutOfMemory}!*input.InputState {
+        if (self.existingInputState(top)) |state| return state;
+        const state = try input.InputState.create(self.allocator, top);
+        errdefer state.destroy();
+        try self.input_states.append(self.allocator, state);
+        return state;
+    }
+
+    pub fn existingInputState(self: *RemoteEnd, top: u64) ?*input.InputState {
+        for (self.input_states.items) |state| if (state.top == top) return state;
+        return null;
+    }
+
+    /// "Reset the input state" of `top`: every source and its device state
+    /// goes.
+    pub fn resetInputState(self: *RemoteEnd, top: u64) void {
+        for (self.input_states.items, 0..) |state, i| {
+            if (state.top != top) continue;
+            _ = self.input_states.swapRemove(i);
+            state.destroy();
+            return;
+        }
+    }
+
     pub fn trackScript(self: *RemoteEnd, pending: *script.Pending) error{OutOfMemory}!void {
         try self.scripts.append(self.allocator, pending);
     }
@@ -179,6 +269,8 @@ pub const RemoteEnd = struct {
     /// Run `request`; `completion` hears its answer once, now or later.
     pub fn run(self: *RemoteEnd, request: Request, completion: Completion) void {
         switch (request.command) {
+            .get_window_handles => self.getWindowHandles(completion),
+            .switch_to_window => self.switchToWindow(request, completion),
             .switch_to_frame => self.switchToFrame(request, completion),
             .switch_to_parent_frame => self.switchToParentFrame(completion),
             .find_element => self.find(request, completion, .document, true),
@@ -191,20 +283,40 @@ pub const RemoteEnd = struct {
             .get_element_shadow_root => self.getElementShadowRoot(request, completion),
             .execute_script => script.execute(self, request, completion, false),
             .execute_async_script => script.execute(self, request, completion, true),
+            .get_window_rect => state_commands.window(self, .get_rect, completion),
+            .set_window_rect => state_commands.window(self, .set_rect, completion),
+            .minimize_window => state_commands.window(self, .minimize, completion),
+            .get_computed_role => state_commands.computedAccessibility(self, true, request.id, completion),
+            .get_computed_label => state_commands.computedAccessibility(self, false, request.id, completion),
+            .element_click, .element_send_keys => {
+                // Step 1-3 of each: open, and a known element.
+                _ = self.currentBrowsingContext() orelse return failWith(completion, no_such_window);
+                const element = switch (self.knownElement(request.id)) {
+                    .node => |node| node,
+                    .failure => |f| return failWith(completion, f),
+                };
+                interaction.ActionsRun.start(self, if (request.command == .element_click) .click else .send_keys, element, request.parameters, completion);
+            },
+            .get_all_cookies => state_commands.cookies(self, .get_all, "", completion),
+            .get_named_cookie => state_commands.cookies(self, .get_named, request.id, completion),
+            .delete_all_cookies => state_commands.cookies(self, .delete_all, "", completion),
+            .perform_actions => interaction.ActionsRun.start(self, .perform, null, request.parameters, completion),
+            .release_actions => interaction.ActionsRun.start(self, .release, null, request.parameters, completion),
+            .set_permission => state_commands.setPermission(self, request.parameters, completion),
+            inline .add_virtual_authenticator,
+            .remove_virtual_authenticator,
+            .add_credential,
+            .get_credentials,
+            .remove_credential,
+            .remove_all_credentials,
+            .set_user_verified,
+            .set_credential_properties,
+            => |command| state_commands.webauthn(self, @field(state_commands.WebAuthnCommand, @tagName(command)), request.id, request.id2, request.parameters, completion),
         }
     }
 
-    fn fail(completion: Completion, code: ErrorCode, message: []const u8) void {
-        completion.done(completion.context, .{ .failure = .{ .code = code, .message = message } });
-    }
-
-    fn failWith(completion: Completion, failure: Failure) void {
-        completion.done(completion.context, .{ .failure = failure });
-    }
-
-    fn succeed(completion: Completion, json: []const u8) void {
-        completion.done(completion.context, .{ .success = json });
-    }
+    const fail = remote_end_fail;
+    const succeed = succeedWith;
 
     const no_such_window: Failure = .{ .code = .no_such_window, .message = "the current browsing context is no longer open" };
     const out_of_memory: Failure = .{ .code = .unknown_error, .message = "out of memory" };
@@ -215,7 +327,11 @@ pub const RemoteEnd = struct {
 
     /// "Get a known element" (12) in the current browsing context.
     pub fn knownElement(self: *RemoteEnd, reference: []const u8) Known {
-        const navigable = self.current orelse return .{ .failure = no_such_window };
+        return self.knownElementIn(reference, self.current orelse return .{ .failure = no_such_window });
+    }
+
+    /// "Get a known element" in the browsing context `navigable`.
+    pub fn knownElementIn(self: *RemoteEnd, reference: []const u8, navigable: u64) Known {
         // Step 1.
         if (!self.nodes.isKnown(reference, navigable)) return .{ .failure = .{ .code = .no_such_element, .message = "no element has that reference in the current browsing context" } };
         // Step 2.
@@ -400,6 +516,52 @@ pub const RemoteEnd = struct {
         defer out.deinit();
         self.writeReference(&out.writer, script.shadow_identifier, root) catch return failWith(completion, out_of_memory);
         succeed(completion, out.written());
+    }
+
+    /// Run the WebDriver BiDi command `method` (bidi.zig).
+    pub fn runBidi(self: *RemoteEnd, method: []const u8, params: std.json.Value, completion: Completion) void {
+        bidi.run(self, method, params, completion);
+    }
+
+    // ------------------------------------------------------------------
+    // 11.2-11.4: windows
+    // ------------------------------------------------------------------
+
+    /// Get Window Handles (11.4): every open top-level browsing context's
+    /// window handle - its id - in the Browser's order.
+    fn getWindowHandles(self: *RemoteEnd, completion: Completion) void {
+        var ids: [256]u64 = undefined;
+        const count = @min(self.browser.traversableIds(&ids), ids.len);
+        var out: std.Io.Writer.Allocating = .init(self.allocator);
+        defer out.deinit();
+        const w = &out.writer;
+        const written: anyerror!void = blk: {
+            w.writeByte('[') catch |err| break :blk err;
+            for (ids[0..count], 0..) |id, i| {
+                w.print("{s}\"{d}\"", .{ if (i == 0) "" else ",", id }) catch |err| break :blk err;
+            }
+            w.writeByte(']') catch |err| break :blk err;
+        };
+        written catch return failWith(completion, out_of_memory);
+        succeed(completion, out.written());
+    }
+
+    /// Switch To Window (11.3): the open top-level browsing context whose
+    /// window handle is `handle` becomes the current top-level browsing
+    /// context.
+    fn switchToWindow(self: *RemoteEnd, request: Request, completion: Completion) void {
+        const handle = switch (request.parameters) {
+            .object => |o| switch (o.get("handle") orelse return fail(completion, .invalid_argument, "handle is missing")) {
+                .string => |s| s,
+                else => return fail(completion, .invalid_argument, "handle is not a string"),
+            },
+            else => return fail(completion, .invalid_argument, "the parameters are not an object"),
+        };
+        const id = std.fmt.parseInt(u64, handle, 10) catch return fail(completion, .no_such_window, "no window has that handle");
+        const context = self.openContextById(id) orelse return fail(completion, .no_such_window, "no window has that handle");
+        if (!context.isTopLevel()) return fail(completion, .no_such_window, "no window has that handle");
+        self.setCurrentTopLevel(id);
+        succeed(completion, "null");
     }
 
     // ------------------------------------------------------------------

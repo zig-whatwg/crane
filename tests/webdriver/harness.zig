@@ -55,11 +55,16 @@ pub const Harness = struct {
     /// A Browser whose first page shows `markup` (at http://wd.test/), and a
     /// remote end whose current top-level browsing context is that page.
     pub fn start(markup: []const u8) !Harness {
+        return startAt(markup, "http://wd.test/");
+    }
+
+    /// `start`, the page's URL `url` (https for a secure context).
+    pub fn startAt(markup: []const u8, url: []const u8) !Harness {
         const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
         errdefer browser.deinit();
         try browser.navigate("about:blank", .window);
         const page = browser.current_context orelse return error.NoPage;
-        try page.loadHTML(markup, .{ .base_url = "http://wd.test/" });
+        try page.loadHTML(markup, .{ .base_url = url });
         const remote = try RemoteEnd.create(testing.allocator, browser);
         errdefer remote.destroy();
         remote.setCurrentTopLevel(browser.hostTraversableId() orelse return error.NoPage);

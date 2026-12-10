@@ -41,6 +41,10 @@ pub const commands = @import("commands.zig");
 /// HTTP session and an in-process local end (the WPT runner) both run.
 pub const remote_end = @import("remote_end.zig");
 pub const RemoteEnd = remote_end.RemoteEnd;
+/// WebDriver's keyboard tables (15.6.2).
+pub const keys = @import("keys.zig");
+/// WebDriver BiDi's commands (transport-free).
+pub const bidi = @import("bidi.zig");
 
 test {
     _ = @import("server.zig");
@@ -49,4 +53,6 @@ test {
     _ = @import("commands.zig");
     _ = @import("node_references.zig");
     _ = @import("retrieval.zig");
+    _ = @import("keys.zig");
+    _ = @import("input.zig");
 }
