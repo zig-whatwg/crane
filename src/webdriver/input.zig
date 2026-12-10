@@ -595,7 +595,20 @@ fn dispatchAction(ctx: DispatchContext, action: *Action) ?Failure {
         },
         .pointer_down => {
             const pointer = actionPointer(state, action) orelse return out_of_memory;
-            if (pointer.currentTarget() == null) return unsupportedMove();
+            // A source no move has placed is at the viewport's origin: a
+            // pointer input source's x and y start at 0 (15.2.3), and every
+            // action sequence after a local end's first follows a Release
+            // Actions, which resets the sources (wptrunner's
+            // ActionSequenceAction). Without layout that point hits the root
+            // element (the user's 2026-10-27 ruling), and the press lands
+            // there as a browser's does once its hit test has set the
+            // element under the pointer.
+            if (pointer.currentTarget() == null) {
+                const root = viewportRoot(ctx) orelse return noSuchWindow();
+                pointer.position = .{ .origin = Weak.of(root), .x = 0, .y = 0 };
+                user_input.pointerMove(pointer, root, state.globalModifiers());
+                if (pointer.currentTarget() == null) return unsupportedMove();
+            }
             if (action.pointer_type != .mouse) applyProperties(pointer, action.properties);
             user_input.pointerDown(pointer, action.button, state.globalModifiers());
             return null;
@@ -636,8 +649,12 @@ fn touchAction(ctx: DispatchContext, action: *Action) ?Failure {
             // "If the source's pressed property contains button": a touch
             // already in contact.
             if (pointer.in_contact) return null;
-            const hit = if (pointer.touch_hit) |weak| weak.get() else null;
-            if (hit == null) return unsupportedMove();
+            // A touch no move has placed is at the viewport's origin, the
+            // root element without layout (as a mouse's press, above).
+            if ((if (pointer.touch_hit) |weak| weak.get() else null) == null) {
+                const root = viewportRoot(ctx) orelse return noSuchWindow();
+                pointer.touch_hit = Weak.of(root);
+            }
             applyProperties(pointer, action.properties);
             pointer.touch_change = .pressed;
         },
@@ -737,6 +754,13 @@ fn applyProperties(pointer: *user_input.Pointer, properties: PointerProperties) 
     pointer.twist = properties.twist orelse 0;
     pointer.altitude_angle = properties.altitude_angle;
     pointer.azimuth_angle = properties.azimuth_angle;
+}
+
+/// The element a viewport point hits without layout: the document element
+/// of the document key events go to (the user's 2026-10-27 ruling).
+fn viewportRoot(ctx: DispatchContext) ?*Instance {
+    const document = ctx.document orelse return null;
+    return (interfaces.Document.get_documentElement(document) catch null) orelse null;
 }
 
 pub fn staleElement() Failure {
