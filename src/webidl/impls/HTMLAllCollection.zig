@@ -10,12 +10,16 @@
 //! adapter's: the generated binding marks the template undetectable and
 //! callable, and the call runs `call_item`.
 //!
-//! Like an HTMLCollection (Blink's HTMLAllCollection is one, of type kDocAll),
-//! the collection HOLDS its root (node_holds.MemberHold, the edge in
-//! `live_collections.root_slot`), so script that keeps only `document.all`
-//! keeps its document; and it reads the root's descendants through a
-//! live_collections.IndexCache, so an indexed loop over an unchanged tree is
-//! linear (Blink's CollectionIndexCache).
+//! The collection names its root Document by a link (instance and slab
+//! generation), not a hold: the Document keeps the collection
+//! (Document.get_all's `all_collection_kept`, for its whole life), so a
+//! counted hold back on the Document would be a native cycle neither could
+//! leave (leak2_fresh_result_wrap_failure_test's sweep found it: a
+//! `new Document().all` whose wrap failed was owned by nothing). This is the
+//! ownership the collection had before it had a root; a collection whose
+//! Document is gone answers as an empty one. It reads the root's descendants
+//! through a live_collections.IndexCache, so an indexed loop over an
+//! unchanged tree is linear (Blink's CollectionIndexCache).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -25,7 +29,6 @@ const webidl = @import("webidl");
 const engine = @import("engine");
 const dom = @import("dom");
 const live_collections = dom.live_collections;
-const node_holds = dom.node_holds;
 const tree_ordered_map = dom.tree_ordered_map;
 const HTMLAllCollection = interfaces.HTMLAllCollection;
 
@@ -38,18 +41,11 @@ pub const ImplError = error{ InvalidStateError, IndexSizeError, OutOfMemory };
 pub const construction_args = .{"all_root"};
 
 pub const InternalState = struct {
-    /// The root Document, held for the collection's life.
-    root_hold: node_holds.MemberHold = .{},
+    /// The root Document, while it is the object at that address.
+    root: ?live_collections.Link = null,
     /// The root's descendant elements' count and the last element read, valid
     /// while the root's tree version is unmoved.
     cache: live_collections.IndexCache = .{},
-
-    /// runtime.VTable.trace_held_nodes: the root, in the collector's atomic
-    /// pause (as HTMLCollection traces its root).
-    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
-        const self = getInternal(instance) orelse return;
-        self.root_hold.trace(tracer);
-    }
 };
 
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
@@ -64,21 +60,21 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     const internal = try runtime.arenaOf(instance).create(InternalState);
     internal.* = .{};
     state.own._internal = internal;
-    if (@hasField(@TypeOf(args), "all_root")) internal.root_hold.take(instance, args.all_root, live_collections.root_slot);
+    if (@hasField(@TypeOf(args), "all_root")) internal.root = live_collections.Link.to(args.all_root);
 }
 
 pub fn deinitOwn(instance: *runtime.Instance) void {
     const state = instance.stateAs(State) orelse return;
     const internal = state.own._internal orelse return;
     state.own._internal = null;
-    internal.root_hold.release(instance, live_collections.root_slot);
     runtime.arenaOf(instance).destroy(InternalState, internal);
 }
 
 /// The root Document, while it lives.
 fn rootOf(instance: *runtime.Instance) ?*runtime.Instance {
     const internal = getInternal(instance) orelse return null;
-    return internal.root_hold.get();
+    const link = internal.root orelse return null;
+    return link.get();
 }
 
 /// The elements the collection represents, in tree order: the root's
@@ -121,11 +117,11 @@ fn nextInTreeOrder(node: *dom.NodeBase, root: *dom.NodeBase) ?*dom.NodeBase {
 /// begun again otherwise. Null once the root is gone.
 fn reader(instance: *runtime.Instance) ?struct { internal: *InternalState, walk: Walk } {
     const internal = getInternal(instance) orelse return null;
-    const root = internal.root_hold.get() orelse {
+    const root = rootOf(instance) orelse {
         internal.cache = .{};
         return null;
     };
-    const root_base = internal.root_hold.liveBase() orelse return null;
+    const root_base = dom.instance_bridge.getNodeBase(@ptrCast(root)) orelse return null;
     if (!internal.cache.fresh(root_base)) {
         const document = live_collections.nodeDocument(root);
         const version = if (document) |d| live_collections.treeVersion(d) else null;
