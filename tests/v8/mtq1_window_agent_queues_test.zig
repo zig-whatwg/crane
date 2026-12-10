@@ -15,7 +15,8 @@
 //! The realms here are made with WindowRealmOptions.agent_cluster keys the
 //! way the host makes them (html.agent_clusters.windowAgentKey): A and C in
 //! window agent 1, B in window agent 2, D a frame of A made with 0 - its
-//! parent's queue.
+//! parent's queue - and E a top-level realm of an opaque origin made with 0
+//! and no parent: the engine agent's own queue, the isolate's default.
 //!
 //! Every test aborts or interrupts from inside the checkpoint itself (a
 //! builtin the microtask calls), so nothing here depends on timing. Each
@@ -50,16 +51,18 @@ fn expectAnswer(realm: runtime.Context, source: []const u8, expected: []const u8
 }
 
 /// An agent with Window realms A and C in window agent 1, B in window agent
-/// 2, and D, a frame of A made with key 0.
+/// 2, D, a frame of A made with key 0, and E, a top-level realm of an opaque
+/// origin made with key 0 (the agent's own queue).
 const Realms = struct {
     agent: *engine.Agent,
     a: runtime.Context,
     b: runtime.Context,
     c: runtime.Context,
     d: runtime.Context,
+    e: runtime.Context,
 };
 
-fn windowRealm(agent: *engine.Agent, key: u64, parent: ?runtime.Context, origin: []const u8, entered_for_life: bool) !runtime.Context {
+fn windowRealm(agent: *engine.Agent, key: u64, parent: ?runtime.Context, origin: ?[]const u8, entered_for_life: bool) !runtime.Context {
     return engine.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
         .agent = agent,
@@ -100,7 +103,9 @@ fn withRealms(comptime body: fn (*const Realms) anyerror!void) !void {
             defer engine.destroyWindowRealm(c, .global_detached);
             const d = try windowRealm(agent, 0, a, "https://a.mtq1.test", false);
             defer engine.destroyWindowRealm(d, .navigable_destroyed);
-            try body(&.{ .agent = agent, .a = a, .b = b, .c = c, .d = d });
+            const e = try windowRealm(agent, 0, null, null, false);
+            defer engine.destroyWindowRealm(e, .global_detached);
+            try body(&.{ .agent = agent, .a = a, .b = b, .c = c, .d = d, .e = e });
         }
     };
     var result: anyerror!void = {};
@@ -241,6 +246,53 @@ test "a realm's clean up runs its own window agent's jobs, in order across its r
             // B's is its own event loop's, run at that loop's checkpoint.
             try engine.performMicrotaskCheckpoint(r.agent);
             try testing.expectEqualStrings("1cd2b", log.seen());
+        }
+    }.body);
+}
+
+/// Host steps queued for a realm (engine.queueAgentMicrotask): appends 'h'.
+fn noteHost(data: ?*anyopaque) void {
+    const log: *Log = @ptrCast(@alignCast(data.?));
+    if (log.len < log.labels.len) {
+        log.labels[log.len] = 'h';
+        log.len += 1;
+    }
+}
+
+test "the agent's own queue - a realm with no window agent's, the host's steps for it - waits through two window agents' checkpoints and runs at the event loop's" {
+    try withRealms(struct {
+        fn body(r: *const Realms) !void {
+            var log: Log = .{};
+            var notes = [_]Note{
+                .{ .log = &log, .label = 'a' },
+                .{ .log = &log, .label = 'b' },
+                .{ .log = &log, .label = 'e' },
+            };
+            try notes[0].define(r.a, "noteA");
+            try notes[1].define(r.b, "noteB");
+            try notes[2].define(r.e, "noteE");
+            // A's script, inside which E's (no clean up of its own) queues
+            // a job on the agent's own queue: A's clean up runs A's window
+            // agent's queue alone.
+            const first = try engine.prepareToRunScript(r.a);
+            run(r.a, "Promise.resolve().then(() => noteA());");
+            run(r.e, "Promise.resolve().then(() => noteE());");
+            engine.cleanUpAfterRunningScript(first);
+            try testing.expectEqualStrings("a", log.seen());
+            // Between two window agents' checkpoints the host queues steps
+            // for E: the agent's own queue too.
+            try engine.queueAgentMicrotask(r.e, noteHost, &log);
+            // B's clean up runs B's window agent's queue alone.
+            const second = try engine.prepareToRunScript(r.b);
+            run(r.b, "Promise.resolve().then(() => noteB());");
+            engine.cleanUpAfterRunningScript(second);
+            try testing.expectEqualStrings("ab", log.seen());
+            // The event loop's checkpoint: the agent's own queue first, in
+            // the order queued (Blink's MainThreadSchedulerImpl::
+            // PerformMicrotaskCheckpoint drains the isolate's default queue,
+            // then each agent's).
+            try engine.performMicrotaskCheckpoint(r.agent);
+            try testing.expectEqualStrings("abeh", log.seen());
         }
     }.body);
 }
