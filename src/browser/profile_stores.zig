@@ -34,6 +34,15 @@ const EventLoop = @import("event_loop.zig").EventLoop;
 /// its profile directory - to each persisting part of the Browser's web
 /// state, with the Browser's event loop to arm its commits on.
 pub fn attach(scope: *runtime.BrowserScope, browser: *platform.BrowserPlatform, loop: *EventLoop, profile_dir: []const u8) !void {
+    return attachWith(scope, browser, commitTimer(loop), profile_dir);
+}
+
+/// `attach` with the commits armed on `timer`: a Browser's event loop's
+/// timers (`attach`), or a Profile's thread (Profile.create, lane conc1
+/// B5c-1: the stores are the Profile's, before any Browser; its HTTP cache
+/// attaches when the first Browser's configuration makes it,
+/// `attachHttpCache`).
+pub fn attachWith(scope: *runtime.BrowserScope, browser: *platform.BrowserPlatform, timer: ?storage.profile.CommitTimer, profile_dir: []const u8) !void {
     // Every part that persists exists before the storage sequence: the
     // scope ends its supplements in the reverse of the order they were made,
     // so a Browser whose start fails after this stops the sequence - running
@@ -52,25 +61,30 @@ pub fn attach(scope: *runtime.BrowserScope, browser: *platform.BrowserPlatform, 
     databases.attachSequence(sequence);
     // localStorage (D6 step 2): read per area on first use, committed in
     // batches (storage/profile.zig).
-    try user_agent_storage.attachProfile(browser, commitTimer(loop), sequence);
+    try user_agent_storage.attachProfile(browser, timer, sequence);
     // Cookies (D6 step 3): the jar's persistent cookies read now, its
     // changes committed in batches (cookiestore/storage_integration.zig).
-    try jar.attachProfile(browser, commitTimer(loop), sequence);
+    try jar.attachProfile(browser, timer, sequence);
     // The HTTP cache (D6 step 5): a disk level under the memory cache,
     // capped from the profile volume's free space (Chromium's
     // PreferredCacheSize; fetch/cache/persistence.zig). A Browser
     // configured with no HTTP cache has none to keep.
     if (scope.existing(fetch.network.NetworkContext)) |network| {
-        if (network.http_cache) |cache| {
-            const space: ?platform.VolumeSpace = platform.volumeSpace(platform.Str.from(profile_dir)) catch null;
-            try cache.attachProfile(browser, commitTimer(loop), sequence, if (space) |s| s.available else null);
-        }
+        if (network.http_cache) |cache| try attachHttpCache(cache, browser, timer, sequence, profile_dir);
     }
     // Cache Storage (D6 step 5): it keeps its caches in the store already;
     // its operations run on the sequence from now on, the first of them
     // purging the caches an earlier Browser deleted while Cache objects held
     // them (service_worker/cache/store.zig).
     try caches.attachProfile(browser, sequence);
+}
+
+/// The HTTP cache's disk level under `profile_dir` (D6 step 5), capped from
+/// the profile volume's free space (Chromium's PreferredCacheSize), its
+/// commits armed on `timer`.
+pub fn attachHttpCache(cache: *fetch.network.NetworkContext.HttpCache, browser: *platform.BrowserPlatform, timer: ?storage.profile.CommitTimer, sequence: *storage.StorageSequence, profile_dir: []const u8) !void {
+    const space: ?platform.VolumeSpace = platform.volumeSpace(platform.Str.from(profile_dir)) catch null;
+    try cache.attachProfile(browser, timer, sequence, if (space) |s| s.available else null);
 }
 
 /// Hand `browser` - the Browser's platform state - to the parts of its web
@@ -93,6 +107,10 @@ pub fn attachPlatform(scope: *runtime.BrowserScope, browser: *platform.BrowserPl
 /// is joined (Chromium's BLOCK_SHUTDOWN sequences) - before the event loop
 /// and the platform state end. A post after this is dropped.
 pub fn flush(scope: *runtime.BrowserScope) void {
+    // A Browser of a Profile writes nothing of the Profile's: its stores
+    // are the Profile's, written at its last release (Profile.release, lane
+    // conc1 B5c-1).
+    if (scope.profile != null) return;
     if (scope.existing(storage.UserAgentStorage)) |user_agent_storage| user_agent_storage.flushProfile();
     if (scope.existing(cookiestore.CookieJar)) |jar| jar.flush();
     if (scope.existing(fetch.network.NetworkContext)) |network| {
