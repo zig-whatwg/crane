@@ -2053,6 +2053,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: cost-base wants <id>\\tcost-base\\t<the window's tip>\\t<its base>\\t<why the pair stands on that base>", .{n}));
             continue;
         }
+        if (kind == .@"floor-moved" and (try FloorMoved.parse(arena, key)) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-moved wants <id>\\tfloor-moved\\t<suite>\\t<to suite>[,<to suite>...] (suite names as the launcher prints them, none the suite itself)", .{n}));
+            continue;
+        }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
             continue;
@@ -2208,16 +2212,47 @@ pub fn costBaseOfTheDay(held: []const u8, base: []const u8) ?[]const u8 {
     return found;
 }
 
-/// RED STUB (queue 379): a `floor-moved` ruling's key.
+/// A `floor-moved` ruling's key (queue 379): a suite whose tests moved into
+/// other suites - `<suite>\t<to suite>[,<to suite>...]`, each a suite name as
+/// the launcher prints it, none the suite itself. The per-suite floor then
+/// holds the run to the reference's count across the suite and the suites it
+/// names, not to the suite alone (`floorProblem`).
 pub const FloorMoved = struct {
     from: []const u8,
     to: []const []const u8,
 
-    pub fn parse(key: []const u8) ?FloorMoved {
-        _ = key;
-        return null;
+    pub fn parse(arena: Allocator, key: []const u8) Allocator.Error!?FloorMoved {
+        var it = mem.splitScalar(u8, key, '\t');
+        const from = mem.trim(u8, it.next() orelse return null, " ");
+        const list = mem.trim(u8, it.next() orelse return null, " ");
+        if (it.next() != null or !suiteName(from) or list.len == 0) return null;
+        var to: std.ArrayList([]const u8) = .empty;
+        var names = mem.splitScalar(u8, list, ',');
+        while (names.next()) |raw| {
+            const n = mem.trim(u8, raw, " ");
+            if (!suiteName(n) or mem.eql(u8, n, from)) return null;
+            try to.append(arena, n);
+        }
+        return .{ .from = from, .to = to.items };
+    }
+
+    fn suiteName(n: []const u8) bool {
+        return n.len > 0 and mem.indexOfAny(u8, n, " \t,") == null;
     }
 };
+
+/// Main's `floor-moved` ruling for `suite`, with its held-files line, or null.
+fn floorMovedRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite: []const u8) !?struct { ruling: *Ruling, key: FloorMoved } {
+    for (rulings) |*r| {
+        if (r.kind != .@"floor-moved") continue;
+        const k = (try FloorMoved.parse(arena, r.key)) orelse continue;
+        if (!mem.eql(u8, k.from, suite)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return .{ .ruling = r, .key = k };
+    }
+    return null;
+}
 
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
 /// test run, owned by an open issue -
@@ -2846,18 +2881,45 @@ pub fn floorBase(arena: Allocator, git: Git, run_tree: []const u8, main_ref: []c
     return (try git.mergeBase(arena, run_tree, main_ref)) orelse tip_base;
 }
 
-/// Why `it`'s suites fall below `ref`'s: a suite the reference ran that did
-/// not run here, or one that ran too few of its tests (`floorAllows`); null
-/// when every suite holds.
-fn floorProblem(arena: Allocator, it: Item, ref: Item) !?[]const u8 {
+/// What the per-suite floor finds (queue 284): `problem`, why `it`'s suites
+/// fall below `ref`'s - a suite the reference ran that did not run here, or
+/// one that ran too few of its tests (`floorAllows`) - or null when every
+/// suite holds; `moved`, the suites main's `floor-moved` rulings let stand
+/// (queue 379), for the OK line. A moved suite stands when this run's count
+/// across it and the suites the ruling names reaches the reference's count
+/// across them, within the same slack; each named suite is still held to its
+/// own count.
+const FloorCheck = struct { problem: ?[]const u8 = null, moved: []const u8 = "" };
+
+fn floorProblem(arena: Allocator, it: Item, ref: Item, rulings: []Ruling, held: []const u8) !FloorCheck {
     const at = ref.tree[0..@min(10, ref.tree.len)];
+    var moved: std.ArrayList(u8) = .empty;
     for (ref.suites) |rs| {
-        const got: ?u64 = for (it.suites) |s| {
-            if (mem.eql(u8, s.name, rs.name)) break s.tests;
-        } else null;
-        if (got == null) return try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
-        if (!floorAllows(rs.tests, got.?)) return try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at });
+        const got = suiteTests(it.suites, rs.name);
+        if (got != null and floorAllows(rs.tests, got.?)) continue;
+        if (try floorMovedRuling(arena, rulings, held, rs.name)) |fm| {
+            fm.ruling.used = true;
+            var ref_total: u64 = rs.tests;
+            var run_total: u64 = got orelse 0;
+            for (fm.key.to) |t| {
+                ref_total += suiteTests(ref.suites, t) orelse 0;
+                run_total += suiteTests(it.suites, t) orelse 0;
+            }
+            const names = try mem.join(arena, ", ", fm.key.to);
+            if (!floorAllows(ref_total, run_total))
+                return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} moved to {s} by [ruling {s}], but the reference ran {d} tests across them and this run {d} ({s} at {s})", .{ rs.name, names, fm.ruling.id, ref_total, run_total, ref.file, at }) };
+            try moved.print(arena, "; {s} moved to {s} by [ruling {s}]: the reference ran {d} tests across them, this run {d}", .{ rs.name, names, fm.ruling.id, ref_total, run_total });
+            continue;
+        }
+        if (got == null) return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at }) };
+        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at }) };
     }
+    return .{ .moved = moved.items };
+}
+
+/// How many tests a run's `suite` ran, or null when it did not run.
+fn suiteTests(suites: []const SuiteCount, suite: []const u8) ?u64 {
+    for (suites) |s| if (mem.eql(u8, s.name, suite)) return s.tests;
     return null;
 }
 
@@ -3247,11 +3309,15 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
                 const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
                 if (reference) |ref| {
-                    if (try floorProblem(arena, it, ref)) |p| {
+                    const fc = try floorProblem(arena, it, ref, ev.rulings, held);
+                    if (fc.problem) |p| {
                         if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
                         continue;
                     }
-                    floor_line = try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] });
+                    floor_line = if (fc.moved.len == 0)
+                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
+                    else
+                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
                 } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
             };
             accepted = true;
@@ -6787,13 +6853,13 @@ test "a `floor-moved` ruling: the suite and the suites its tests moved to" {
     try testing.expectEqual(@as(usize, 2), bad.items.len);
     try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:3: floor-moved wants") != null);
     try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:4: floor-moved wants") != null);
-    const k = FloorMoved.parse(rs[1].key).?;
+    const k = (try FloorMoved.parse(ar, rs[1].key)).?;
     try testing.expectEqualStrings("tests-css", k.from);
     try testing.expectEqual(@as(usize, 2), k.to.len);
     try testing.expectEqualStrings("tests-style", k.to[0]);
     try testing.expectEqualStrings("tests-sheet", k.to[1]);
     // A suite cannot move into itself.
-    try testing.expect(FloorMoved.parse("tests-css\ttests-css") == null);
+    try testing.expect((try FloorMoved.parse(ar, "tests-css\ttests-css")) == null);
 }
 
 test "the check: a suite whose tests moved stands by main's `floor-moved` ruling when the run's count across it and the suites it names reaches the reference's (queue 379)" {
