@@ -84,6 +84,21 @@ const Stub = struct {
     cap_ms: std.atomic.Value(u32) = .init(default_cap_ms),
     /// libc's getaddrinfo (dlsym RTLD_NEXT), found on first use.
     next: std.atomic.Value(usize) = .init(0),
+    /// The threads that looked up one of the stub's names or the literal
+    /// 127.0.0.1 - curl's resolver threads, one per lookup - and those of
+    /// them that have ended (`noteLookupThread`). A resolver thread closes
+    /// its lookup's wakeup descriptor itself when it is the last holder of
+    /// the lookup (lib/asyn-thrdd.c addr_ctx_unlink), which with
+    /// CURLOPT_QUICK_EXIT is any lookup whose transfer let go before the
+    /// thread finished (async_thrdd_destroy detaches it): that close lands
+    /// whenever the thread gets there, on its own thread. Its end is the
+    /// recorded moment after it (GH #278).
+    threads_entered: std.atomic.Value(u32) = .init(0),
+    threads_ended: std.atomic.Value(u32) = .init(0),
+    /// The thread-exit key `noteLookupThread` sets (pthread_key_create's
+    /// destructor counts `threads_ended`): 0 none yet, 1 being made, 2 made.
+    key_state: std.atomic.Value(u8) = .init(0),
+    key: std.c.pthread_key_t = undefined,
 
     const default_cap_ms: u32 = 30_000;
 
@@ -102,7 +117,9 @@ const Stub = struct {
         self.open.store(true, .release);
     }
 
-    /// A test's end: every held lookup answers, and has left the stub.
+    /// A test's end: every held lookup answers, and has left the stub - and
+    /// every lookup thread has ended, its descriptors closed, so none of
+    /// them closes one while the next test reads the process's descriptors.
     fn end(self: *Stub) void {
         self.release();
         const deadline = clock.monotonicMillis() + 70_000;
@@ -110,7 +127,35 @@ const Stub = struct {
             if (clock.monotonicMillis() >= deadline) std.debug.panic("a held lookup never left the resolver stub", .{});
             clock.sleep(std.time.ns_per_ms);
         }
+        self.waitForLookupThreads(70_000) catch std.debug.panic("a lookup thread never ended", .{});
         self.cap_ms.store(default_cap_ms, .release);
+    }
+
+    /// The calling thread is a lookup thread: counted once, and its end
+    /// counted by the thread-exit key's destructor (`lookupThreadEnded`),
+    /// which runs after the thread's function has returned.
+    fn noteLookupThread(self: *Stub) void {
+        if (self.key_state.load(.acquire) != 2) {
+            if (self.key_state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) {
+                if (std.c.pthread_key_create(&self.key, lookupThreadEnded) != .SUCCESS) std.debug.panic("pthread_key_create failed", .{});
+                self.key_state.store(2, .release);
+            } else while (self.key_state.load(.acquire) != 2) std.atomic.spinLoopHint();
+        }
+        if (std.c.pthread_getspecific(self.key) != null) return;
+        _ = self.threads_entered.fetchAdd(1, .acq_rel);
+        _ = std.c.pthread_setspecific(self.key, @ptrCast(self));
+    }
+
+    /// Until every lookup thread so far has ended, `guard_ms` at most (a
+    /// guard against a thread that never ends, not a bound under test).
+    fn waitForLookupThreads(self: *Stub, guard_ms: i64) !void {
+        const deadline = clock.monotonicMillis() + guard_ms;
+        while (true) {
+            const entered = self.threads_entered.load(.acquire);
+            if (self.threads_ended.load(.acquire) >= entered) return;
+            if (clock.monotonicMillis() >= deadline) return error.LookupThreadNeverEnded;
+            clock.sleep(std.time.ns_per_ms);
+        }
     }
 
     fn hold(self: *Stub) void {
@@ -173,6 +218,11 @@ const Getaddrinfo = fn (
 // Test-only (this file is built into the tests/fetch executable alone).
 var stub: Stub = .{};
 
+/// A lookup thread ended (the destructor of `Stub.key`).
+fn lookupThreadEnded(_: *anyopaque) callconv(.c) void {
+    _ = stub.threads_ended.fetchAdd(1, .acq_rel);
+}
+
 /// The tests/fetch executable's getaddrinfo (see the file's doc comment).
 export fn getaddrinfo(
     noalias node: ?[*:0]const u8,
@@ -184,11 +234,18 @@ export fn getaddrinfo(
     const name = node orelse return next(node, service, hints, res);
     const host = std.mem.span(name);
     if (std.ascii.eqlIgnoreCase(host, held_name)) {
+        stub.noteLookupThread();
         stub.hold();
         return next("127.0.0.1", service, hints, res);
     }
-    if (std.ascii.eqlIgnoreCase(host, quick_name)) return next("127.0.0.1", service, hints, res);
-    if (std.mem.eql(u8, host, "127.0.0.1")) _ = stub.literals.fetchAdd(1, .acq_rel);
+    if (std.ascii.eqlIgnoreCase(host, quick_name)) {
+        stub.noteLookupThread();
+        return next("127.0.0.1", service, hints, res);
+    }
+    if (std.mem.eql(u8, host, "127.0.0.1")) {
+        stub.noteLookupThread();
+        _ = stub.literals.fetchAdd(1, .acq_rel);
+    }
     return next(node, service, hints, res);
 }
 
@@ -455,6 +512,98 @@ fn openDescriptors() FdSet {
     return set;
 }
 
+/// What an open descriptor refers to - on Linux its /proc/self/fd link
+/// ("pipe:[<inode>]", "socket:[<inode>]") and, for an eventfd, whose link
+/// every eventfd shares ("anon_inode:[eventfd]"), its own id from
+/// /proc/self/fdinfo/<fd> ("eventfd-id"); elsewhere its device and inode. A
+/// number open in two reads as two things was closed and handed out again
+/// between them.
+const Identity = struct { dev: u64 = 0, ino: u64 = 0, eventfd: u64 = 0 };
+
+/// Identities are kept for the descriptors below this (a test process's
+/// own are far below it); above it a number alone stands for a descriptor.
+const identity_limit = 256;
+
+/// The process's open descriptors, each with its identity.
+const Descriptors = struct {
+    open: FdSet,
+    ids: [identity_limit]Identity,
+
+    fn read() Descriptors {
+        var self: Descriptors = .{ .open = openDescriptors(), .ids = @splat(.{}) };
+        for (&self.ids, 0..) |*id, fd| {
+            if (self.open.isSet(fd)) id.* = identityOf(fd);
+        }
+        return self;
+    }
+
+    /// Whether `fd` is open in both reads as the same thing.
+    fn same(self: *const Descriptors, other: *const Descriptors, fd: usize) bool {
+        if (!self.open.isSet(fd) or !other.open.isSet(fd)) return false;
+        if (fd >= identity_limit) return true;
+        return std.meta.eql(self.ids[fd], other.ids[fd]);
+    }
+
+    /// The descriptors of this read that `before` did not have: a number
+    /// closed then, or open then as something else.
+    fn newSince(self: *const Descriptors, before: *const Descriptors) FdSet {
+        var set: FdSet = .empty;
+        var it = self.open.iterator(.{});
+        while (it.next()) |fd| if (!self.same(before, fd)) set.set(fd);
+        return set;
+    }
+
+    /// Whether any of `which`, as this read found them, is still open as
+    /// the same thing in `now`.
+    fn anyStillOpen(self: *const Descriptors, which: FdSet, now: *const Descriptors) bool {
+        var it = which.iterator(.{});
+        while (it.next()) |fd| if (self.same(now, fd)) return true;
+        return false;
+    }
+};
+
+fn identityOf(fd: usize) Identity {
+    if (builtin.os.tag == .linux) {
+        var path_buf: [64]u8 = undefined;
+        const text = std.fmt.bufPrint(path_buf[0..63], "/proc/self/fd/{d}", .{fd}) catch return .{};
+        path_buf[text.len] = 0;
+        var link_buf: [256]u8 = undefined;
+        const n = std.c.readlink(@ptrCast(&path_buf), &link_buf, link_buf.len);
+        if (n <= 0) return .{};
+        return .{ .ino = std.hash.Wyhash.hash(0, link_buf[0..@intCast(n)]), .eventfd = eventfdId(fd) };
+    }
+    var st: std.c.Stat = undefined;
+    if (std.c.fstat(@intCast(fd), &st) != 0) return .{};
+    return .{ .dev = wide(st.dev), .ino = wide(st.ino) };
+}
+
+fn wide(value: anytype) u64 {
+    return switch (@typeInfo(@TypeOf(value)).int.signedness) {
+        .signed => @bitCast(@as(i64, value)),
+        .unsigned => @intCast(value),
+    };
+}
+
+/// The "eventfd-id:" line of /proc/self/fdinfo/<fd>, or 0 (not an eventfd,
+/// or a kernel that does not show it).
+fn eventfdId(fd: usize) u64 {
+    var path_buf: [64]u8 = undefined;
+    const text = std.fmt.bufPrint(path_buf[0..63], "/proc/self/fdinfo/{d}", .{fd}) catch return 0;
+    path_buf[text.len] = 0;
+    const info = std.c.open(@ptrCast(&path_buf), .{}, @as(std.c.mode_t, 0));
+    if (info < 0) return 0;
+    defer _ = std.c.close(info);
+    var buf: [512]u8 = undefined;
+    const n = std.c.read(info, &buf, buf.len);
+    if (n <= 0) return 0;
+    const content = buf[0..@intCast(n)];
+    const key = "eventfd-id:";
+    const at = std.mem.indexOf(u8, content, key) orelse return 0;
+    var rest = std.mem.trimStart(u8, content[at + key.len ..], " \t");
+    if (std.mem.indexOfScalar(u8, rest, '\n')) |end| rest = rest[0..end];
+    return std.fmt.parseUnsigned(u64, std.mem.trim(u8, rest, " \t"), 10) catch 0;
+}
+
 test "a Browser's network ends without waiting for a lookup in flight, and the lookup frees what it holds when it answers" {
     try network.globalInit();
     defer network.globalCleanup();
@@ -473,23 +622,36 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     defer stub.end();
 
     // The network thread, its multi handle and a kept connection exist
-    // before the held lookup starts: what opens after is the lookup's.
+    // before the held lookup starts: what opens after is the lookup's. The
+    // warm-up goes to the IP literal: a name's lookup would leave its context
+    // - and its wakeup descriptor - on the easy handle (lib/asyn-thrdd.c:
+    // Curl_async_is_resolved keeps it), and the held transfer's start on that
+    // handle closes it and makes the new one in its place: the same number,
+    // and on Linux an eventfd with the same eventfd-id, so the held lookup
+    // would seem to open nothing (GH #278). curl resolves a literal itself
+    // on Linux; on macOS it asks getaddrinfo (USE_RESOLVE_ON_IPS) through a
+    // pipe or socketpair, whose inode tells a new one from the one before.
     var quick_buf: [96]u8 = undefined;
-    const quick = get(try server.url(&quick_buf, quick_name), &context);
+    const quick = get(try server.url(&quick_buf, "127.0.0.1"), &context);
     var quick_outcome: Outcome = .{};
     _ = try scheduler.start(testing.allocator, &quick, Outcome.record, &quick_outcome);
     if (!waitForEnd(&scheduler, &quick_outcome, 10_000)) return error.QuickTransferNeverEnded;
     try testing.expect(quick_outcome.body_ok);
-
-    const before = openDescriptors();
+    const before = Descriptors.read();
     var held_buf: [96]u8 = undefined;
     const held = get(try server.url(&held_buf, held_name), &context);
     var held_outcome: Outcome = .{};
     _ = try scheduler.start(testing.allocator, &held, Outcome.record, &held_outcome);
     try waitForHeldLookup();
-    // The lookup's own descriptors: curl's wakeup pipe (or eventfd) for it.
-    var lookup_fds = openDescriptors();
-    lookup_fds.setIntersection(before.complement());
+    // The lookup's own descriptors: curl's wakeup pipe (or eventfd) for it -
+    // what is open now and was not, as that same thing, before. By identity,
+    // not number: the quick lookup's wakeup descriptor lives as long as its
+    // easy handle (lib/asyn-thrdd.c: Curl_async_is_resolved keeps the
+    // lookup; the handle's reset or next resolve, Curl_async_shutdown,
+    // closes it), so it can close between the two reads on the network's
+    // thread and hand its number to the held lookup's (GH #278).
+    const after = Descriptors.read();
+    const lookup_fds = after.newSince(&before);
 
     // The agent ends, then the Browser's network - with the lookup held.
     scheduler.deinit();
@@ -505,14 +667,10 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     // addr_ctx_unlink: the last reference closes the wakeup pipe and frees).
     try testing.expect(lookup_fds.count() >= 1);
     stub.release();
-    const deadline = clock.monotonicMillis() + 10_000;
-    while (true) {
-        var still_open = openDescriptors();
-        still_open.setIntersection(lookup_fds);
-        if (still_open.count() == 0) break;
-        if (clock.monotonicMillis() >= deadline) return error.AbandonedLookupKeptItsDescriptors;
-        clock.sleep(std.time.ns_per_ms);
-    }
+    // Its thread's end is the moment after its last unlink.
+    stub.waitForLookupThreads(10_000) catch return error.AbandonedLookupNeverEnded;
+    const now = Descriptors.read();
+    if (after.anyStillOpen(lookup_fds, &now)) return error.AbandonedLookupKeptItsDescriptors;
 }
 
 test "kit/curl's quick-exit option is curl.h's CURLOPT_QUICK_EXIT" {

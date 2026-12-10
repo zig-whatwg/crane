@@ -1,0 +1,10 @@
+# Debugging: An answer that bypasses a fetch leaves its speculative twin running
+
+**Date**: 2026-12-09
+**Lesson**: When something answers a resource without fetching it - an embedder's loader, a cache outside Fetch - the speculative parser may still have fetched the same URL while the parser waited, and nothing consumes that fetch. It runs on alone and reports its Resource Timing entry whenever its body ends, which can be after the page's own script has started observing. Look for a fetch with no consumer before suspecting the page.
+
+**Why**: HTML's speculative fetch (13.2.8) fetches "the URL that element would fetch if it was processed normally", and the element's own fetch consumes it from the map of preloaded resources: one fetch, one Resource Timing entry, which a script cannot outrun because it runs only after its body ended. An answer that skips the element's fetch skips the consumption too.
+
+**What Happened**: GH #206. clipboard-apis/async-navigator-clipboard-read-resource-load.https.html failed in about one full production WPT run in four ("Should not observe resource loading") and passed every rerun. Lane flk5 ran it behind WebCryptoAPI/serialization/rsa-pss.https.any.js in one runner process on 2 starved CPUs with a scratch trace of every entry marked in the page: 2 of 50 failed, and in both the last entry was /resources/testdriver-vendor.js, marked after the page's inline script had run - after its PerformanceObserver was registered. Its start time equalled user-activation.js's: the preload scanner's fetch. The WPT runner's html.embedder_scripts loader answers that file without a fetch, so the speculative fetch was never consumed. Teaching the speculative fetch about the loader was refused (it would extend a runner-only path into the engine); the fix is removing the loader (GH #283).
+
+**Takeaway**: **A resource answered outside Fetch still has its speculative fetch in flight - trace every Resource Timing entry with when it was marked, and remove the bypass rather than teach the engine about it.**
