@@ -1,104 +1,140 @@
-//! The computed testdriver commands own their pending arguments, independently
-//! of HTML's intentionally weak ARIA associations. Exercise the real timers.
+//! testdriver's actions, as the WPT runner runs them: the page's action
+//! message goes to the runner's local end (testdriver_client.zig), which
+//! runs it through Crane's shipped WebDriver remote end and settles the
+//! page's promise with the answer. Each test drives a real Browser and
+//! turns its event loop as the runner does (`Setup.settle`).
 const std = @import("std");
 const browser_mod = @import("browser");
 const engine = @import("engine");
 const driver_mod = @import("test_driver.zig");
+const client_mod = @import("testdriver_client.zig");
 const html_full = @import("html_full");
+const clock = @import("clock");
 const testing = std.testing;
-const Finish = enum { resolve, reject, cancel, destroy };
 
-fn exercise(comptime finish: Finish) !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
-    defer browser.deinit();
-    try browser.navigate("about:blank", .window);
-    const page = browser.current_context orelse return error.NoPage;
-    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = "about:blank" });
-    var driver: ?*driver_mod.TestDriver = try driver_mod.TestDriver.create(testing.allocator);
-    defer if (driver) |d| d.destroy();
-    driver.?.defineNatives(browser.getRealm() orelse return error.NoRealm);
-    try page.runScript(
-        \\globalThis.argument = document.createElement('div');
-        \\argument.setAttribute('aria-label', 'Own detached name');
-        \\globalThis.weak = new WeakRef(argument);
-        \\globalThis.result = 'pending';
-    );
-    // Leave the job that constructed WeakRef before testing the native hold.
-    _ = try browser.runEventLoopBlocking(20);
-    try page.runScript(
-        \\__crane_test_driver_get_computed_label(argument).then(
-        \\  value => { result = value; },
-        \\  error => { result = 'rejected:' + error; });
-        \\argument = null;
-        \\TestUtils.gc();
-        \\if (weak.deref() === undefined) throw new Error('pending command lost argument');
-    );
-    try testing.expectEqual(@as(usize, 1), driver.?.commands.items.len);
-    switch (finish) {
-        .resolve => {
-            _ = try browser.runEventLoopBlocking(20);
-            try page.runScript("if (result !== 'Own detached name') throw new Error('wrong computed name: ' + result);");
-        },
-        .reject => {
-            // Fail the computation's arena allocation after the real command
-            // has taken its argument, so reject must release that same hold.
-            var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
-            driver.?.allocator = failing.allocator();
-            defer driver.?.allocator = testing.allocator;
-            _ = try browser.runEventLoopBlocking(20);
-            try testing.expect(failing.has_induced_failure);
-            try page.runScript("if (!result.startsWith('rejected:')) throw new Error('command did not reject: ' + result);");
-        },
-        .cancel => {
-            driver.?.endTest();
-            _ = try browser.runEventLoopBlocking(20);
-            try page.runScript("if (result !== 'pending') throw new Error('cancelled command fired');");
-        },
-        .destroy => {
-            driver.?.destroy();
-            driver = null;
-            _ = try browser.runEventLoopBlocking(20);
-            try page.runScript("if (result !== 'pending') throw new Error('destroyed driver fired');");
-        },
+/// A Browser on `url` showing `markup`, the runner's local end and its
+/// transport, the natives on the page's realm, and the test begun.
+const Setup = struct {
+    browser: *browser_mod.Browser,
+    client: *client_mod.Client,
+    driver: *driver_mod.TestDriver,
+
+    fn start(markup: []const u8, url: []const u8) !Setup {
+        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+        errdefer browser.deinit();
+        try browser.navigate("about:blank", .window);
+        const page = browser.current_context orelse return error.NoPage;
+        try page.loadHTML(markup, .{ .base_url = url });
+        const client = try client_mod.Client.create(testing.allocator, browser);
+        errdefer client.destroy();
+        const driver = try driver_mod.TestDriver.create(testing.allocator, client);
+        driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
+        client.beginTest(browser.hostTraversableId() orelse return error.NoPage, clock.monotonicMillis() + 20_000);
+        return .{ .browser = browser, .client = client, .driver = driver };
     }
-    if (driver) |d| try testing.expectEqual(@as(usize, 0), d.commands.items.len);
-    // Each exit must release the argument exactly once: collection proves
-    // there is no surviving root, and the allocator/engine catch over-release.
-    try page.runScript(
-        \\TestUtils.gc();
-        \\if (weak.deref() !== undefined) throw new Error('completed command retained argument');
-    );
-}
 
-fn onFreshThread(comptime finish: Finish) !void {
+    fn deinit(self: *Setup) void {
+        self.driver.endTest();
+        driver_mod.TestDriver.resetPermissions(self.browser.scope);
+        self.driver.destroy();
+        self.client.destroy();
+        self.browser.deinit();
+    }
+
+    /// The event loop and the local end, until the page's `result` is no
+    /// longer "pending".
+    fn settle(self: *Setup) !void {
+        const page = self.browser.current_context orelse return error.NoPage;
+        var turns: usize = 0;
+        while (turns < 100) : (turns += 1) {
+            _ = try self.browser.runEventLoopBlocking(20);
+            self.client.pump();
+            const value = try page.evaluateScriptToString("String(globalThis.result)", testing.allocator);
+            defer testing.allocator.free(value);
+            if (!std.mem.eql(u8, value, "pending")) return;
+        }
+        return error.NeverSettled;
+    }
+
+    fn run(self: *Setup, script: []const u8) !void {
+        const page = self.browser.current_context orelse return error.NoPage;
+        try page.runScript(script);
+    }
+};
+
+fn onFreshThread(comptime body: fn () anyerror!void) !void {
     const Run = struct {
         failure: ?anyerror = null,
-        fn run(self: *@This()) void {
-            exercise(finish) catch |err| {
+        fn thread(self: *@This()) void {
+            body() catch |err| {
                 self.failure = err;
             };
         }
     };
     var run: Run = .{};
-    const thread = try std.Thread.spawn(.{}, Run.run, .{&run});
+    const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
     thread.join();
     if (run.failure) |err| return err;
 }
 
-test "computed command releases its argument after normal resolution" {
-    try onFreshThread(.resolve);
+/// An action message, as testdriver-extra.js's create_action makes it.
+fn action(comptime name: []const u8, comptime params: []const u8) []const u8 {
+    return "__crane_test_driver_action({type: 'action', action: '" ++ name ++ "', params: " ++ params ++ "})";
 }
 
-test "computed command releases its argument after rejection" {
-    try onFreshThread(.reject);
+// ----------------------------------------------------------------------------
+// The answer: a result, wptrunner's error words, or nothing once the test ends
+// ----------------------------------------------------------------------------
+
+fn answersAndErrors() !void {
+    var setup = try Setup.start("<!doctype html><body><button id=b aria-label='Labelled'>x</button></body>", "http://example.test/ar3");
+    defer setup.deinit();
+    // A computed label: the action's result.
+    try setup.run("globalThis.result = 'pending'; " ++ comptime action("get_computed_label", "{selectors: ['#b']}") ++ ".then(v => { result = 'resolved:' + v; }, e => { result = 'rejected:' + e; });");
+    try setup.settle();
+    try setup.run("if (result !== 'resolved:Labelled') throw new Error(result);");
+    // No element: the selector array's ValueError, in wptrunner's words.
+    try setup.run("result = 'pending'; " ++ comptime action("click", "{selectors: ['#missing']}") ++ ".then(v => { result = 'resolved'; }, e => { result = String(e); });");
+    try setup.settle();
+    try setup.run(
+        \\if (result !== "error: Action click failed: Selector array '['#missing']' matches no elements") throw new Error(result);
+    );
+    // An action the runner does not have.
+    try setup.run("result = 'pending'; " ++ comptime action("set_spc_transaction_mode", "{mode: 'none'}") ++ ".then(v => { result = 'resolved'; }, e => { result = String(e); });");
+    try setup.settle();
+    try setup.run("if (result !== 'error: Action set_spc_transaction_mode not implemented') throw new Error(result);");
+    // The test ends with an action unanswered: its promise is given back
+    // unsettled, and the local end forgets it.
+    try setup.run("result = 'pending'; " ++ comptime action("get_window_rect", "{}") ++ ".then(v => { result = 'resolved'; }, e => { result = 'rejected'; });");
+    setup.driver.endTest();
+    _ = try setup.browser.runEventLoopBlocking(20);
+    setup.client.pump();
+    try setup.run("if (result !== 'pending') throw new Error('an ended test heard ' + result);");
 }
 
-test "endTest cancels the timer and releases its pending argument" {
-    try onFreshThread(.cancel);
+test "an action's promise settles with its result or wptrunner's error words, and not once its test ended" {
+    try onFreshThread(answersAndErrors);
 }
 
-test "driver teardown releases a pending argument before its timer fires" {
-    try onFreshThread(.destroy);
+/// A BiDi action runs as a task after the message it came in is freed: its
+/// params are the task's own copy, keys and strings included. They were
+/// borrowed from the freed message, and permissions.setPermission read its
+/// descriptor's name from freed memory ("invalid permission descriptor":
+/// geolocation/tojson.https.window.js ERROR in the lane's first smoke run).
+fn bidiActionOutlivesItsMessage() !void {
+    var setup = try Setup.start("<!doctype html><body></body>", "https://web-platform.test:8443/geolocation/tojson.https.window.html");
+    defer setup.deinit();
+    try setup.run("globalThis.result = 'pending'; " ++ comptime action("bidi.permissions.set_permission", "{descriptor: {name: 'geolocation'}, state: 'granted', origin: location.origin}") ++
+        \\
+        \\  .then(() => navigator.permissions.query({ name: 'geolocation' }))
+        \\  .then(status => { result = status.state; }, error => { result = 'rejected:' + error; });
+    );
+    try setup.settle();
+    try setup.run("if (result !== 'granted') throw new Error('bidi set_permission: ' + result);");
+}
+
+test "a BiDi action's params outlive the message they came in" {
+    try onFreshThread(bidiActionOutlivesItsMessage);
 }
 
 // ----------------------------------------------------------------------------
@@ -116,27 +152,22 @@ test "driver teardown releases a pending argument before its timer fires" {
 /// TestDriver.resetPermissions, its counterpart, beside the cookie jar's
 /// clear.
 fn permissionOverrideEndsWithItsTest() !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
-    defer browser.deinit();
-    try browser.navigate("about:blank", .window);
-    const page = browser.current_context orelse return error.NoPage;
     // A real origin: its statuses and overrides have a permission key.
-    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = "http://127.0.0.1:65533/permissions/event-model.https.html" });
-    const driver = try driver_mod.TestDriver.create(testing.allocator);
-    defer driver.destroy();
-    driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
+    var setup = try Setup.start("<!doctype html><body></body>", "http://127.0.0.1:65533/permissions/event-model.https.html");
+    defer setup.deinit();
+    const browser = setup.browser;
+    const page = browser.current_context orelse return error.NoPage;
     // What event-model.https.html's last test leaves behind.
-    try page.runScript(
-        \\globalThis.result = 'pending';
-        \\__crane_test_driver_set_permission({ descriptor: { name: 'geolocation' }, state: 'granted' })
+    try setup.run("globalThis.result = 'pending'; " ++ comptime action("set_permission", "{permission_params: { descriptor: { name: 'geolocation' }, state: 'granted' }}") ++
+        \\
         \\  .then(() => navigator.permissions.query({ name: 'geolocation' }))
         \\  .then(status => { result = status.state; }, error => { result = 'rejected:' + error; });
     );
-    try runUntilSettled(browser);
+    try setup.settle();
     try page.runScript("if (result !== 'granted') throw new Error('set_permission did not grant: ' + result);");
 
     // The next file's start: the runner's per-file step.
-    driver.endTest();
+    setup.driver.endTest();
     driver_mod.TestDriver.resetPermissions(browser.scope);
 
     try page.runScript(
@@ -189,19 +220,13 @@ test "no permission override outlives its test: the per-file reset drops them" {
 /// override landed before the query's task made the status - which then read
 /// "granted" already and heard no change (TIMEOUT; Chrome 157 passes).
 fn commandStartsAfterQueuedTasks() !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
-    defer browser.deinit();
-    try browser.navigate("about:blank", .window);
-    const page = browser.current_context orelse return error.NoPage;
     // A secure origin: its statuses and overrides have a permission key.
-    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = "http://127.0.0.1:65533/permissions/permissions-garbage-collect.https.html" });
-    const driver = try driver_mod.TestDriver.create(testing.allocator);
-    defer driver.destroy();
-    driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
+    var setup = try Setup.start("<!doctype html><body></body>", "http://127.0.0.1:65533/permissions/permissions-garbage-collect.https.html");
+    defer setup.deinit();
     // Both calls from inside a task (a timer's), as a test's code runs: the
     // query's resolution is queued for a later turn, and the command must
     // not overtake it.
-    try page.runScript(
+    try setup.run(
         \\globalThis.result = 'pending';
         \\const order = [];
         \\setTimeout(() => {
@@ -209,17 +234,15 @@ fn commandStartsAfterQueuedTasks() !void {
         \\    order.push('query:' + status.state);
         \\    status.onchange = () => { order.push('change:' + status.state); result = order.join(' '); };
         \\  });
-        \\  __crane_test_driver_set_permission({ descriptor: { name: 'geolocation' }, state: 'granted' })
+        \\  __crane_test_driver_action({ type: 'action', action: 'set_permission', params: { permission_params: { descriptor: { name: 'geolocation' }, state: 'granted' } } })
         \\    .then(() => order.push('set'), error => { result = 'rejected:' + error; });
         \\}, 0);
     );
-    try runUntilSettled(browser);
-    try page.runScript(
+    try setup.settle();
+    try setup.run(
         \\if (result !== 'query:prompt set change:granted' && result !== 'query:prompt change:granted')
         \\  throw new Error('the command ran before the page\'s earlier task: ' + result);
     );
-    driver.endTest();
-    driver_mod.TestDriver.resetPermissions(browser.scope);
 }
 
 test "a testdriver command starts after the tasks its page queued before it" {
@@ -264,7 +287,8 @@ const ClickRound = enum {
     click_in_frame,
 };
 
-fn clickRounds(browser: *browser_mod.Browser, comptime round: ClickRound, rounds: usize) !void {
+fn clickRounds(setup: *Setup, comptime round: ClickRound, rounds: usize) !void {
+    const browser = setup.browser;
     const page = browser.current_context orelse return error.NoPage;
     for (0..rounds) |_| {
         try page.runScript(
@@ -282,12 +306,15 @@ fn clickRounds(browser: *browser_mod.Browser, comptime round: ClickRound, rounds
         switch (round) {
             .none => try page.runScript("result = 'done';"),
             .click_in_frame => {
+                // The frame's window as the action's context: its
+                // testdriver window id, which the local end searches for.
                 try page.runScript(
-                    \\__crane_test_driver_click(['#codegen1-b'], frame.contentWindow).then(
+                    \\frame.contentWindow.__wptrunner_id = 'codegen1-frame';
+                    \\__crane_test_driver_action({ type: 'action', action: 'click', params: { selectors: ['#codegen1-b'], context: 'codegen1-frame' } }).then(
                     \\  () => { result = clicked ? 'done' : 'resolved with no click'; },
                     \\  error => { result = 'rejected:' + error; });
                 );
-                try runUntilSettled(browser);
+                try setup.settle();
             },
         }
         try page.runScript(
@@ -314,25 +341,19 @@ fn nativeContexts(browser: *browser_mod.Browser) !usize {
 }
 
 fn clickedFrameRealmCollected(comptime round: ClickRound) !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
-    defer browser.deinit();
-    try browser.navigate("about:blank", .window);
-    const page = browser.current_context orelse return error.NoPage;
-    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = "http://example.test/codegen1-click" });
-    const driver = try driver_mod.TestDriver.create(testing.allocator);
-    defer driver.destroy();
-    driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
+    var setup = try Setup.start("<!doctype html><body></body>", "http://example.test/codegen1-click");
+    defer setup.deinit();
+    const browser = setup.browser;
     // A first round, so what one frame and one command make once is made
     // before the reading.
-    try clickRounds(browser, round, 1);
+    try clickRounds(&setup, round, 1);
     try collectAll(browser);
     const before = try nativeContexts(browser);
-    try clickRounds(browser, round, 3);
+    try clickRounds(&setup, round, 3);
     try collectAll(browser);
     const after = try nativeContexts(browser);
     if (before != after) std.debug.print("3 frames ({s}): native contexts {d} -> {d}\n", .{ @tagName(round), before, after });
     try testing.expectEqual(before, after);
-    driver.endTest();
 }
 
 fn onOwnThread(comptime round: ClickRound) !void {
@@ -374,26 +395,19 @@ test "Element Click on a frame's button leaves no native context once the frame 
 /// clipboard was refused: the 0.1 gate's one hard blocker. The steps are the
 /// file's: grant clipboard-read, then the user's click, then readText().
 fn clipboardPermissionIsSettable() !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
-    defer browser.deinit();
-    try browser.navigate("about:blank", .window);
-    const page = browser.current_context orelse return error.NoPage;
     // A secure origin: navigator.clipboard exists, and the override has a
     // permission key (the top-level origin).
-    try page.loadHTML("<!doctype html><body>Body needed for test_driver.click()</body>", .{ .base_url = "https://web-platform.test:8443/clipboard-apis/permissions/readText-granted.https.html" });
-    const driver = try driver_mod.TestDriver.create(testing.allocator);
-    defer driver.destroy();
-    driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
-    defer driver_mod.TestDriver.resetPermissions(browser.scope);
-    defer driver.endTest();
+    var setup = try Setup.start("<!doctype html><body>Body needed for test_driver.click()</body>", "https://web-platform.test:8443/clipboard-apis/permissions/readText-granted.https.html");
+    defer setup.deinit();
+    const page = setup.browser.current_context orelse return error.NoPage;
 
     // tryGrantReadPermission().
     try page.runScript(
         \\globalThis.result = 'pending';
-        \\__crane_test_driver_set_permission({ descriptor: { name: 'clipboard-read' }, state: 'granted' })
+        \\__crane_test_driver_action({ type: 'action', action: 'set_permission', params: { permission_params: { descriptor: { name: 'clipboard-read' }, state: 'granted' } } })
         \\  .then(() => { result = 'set'; }, error => { result = 'rejected:' + String(error); });
     );
-    try runUntilSettled(browser);
+    try setup.settle();
     try page.runScript("if (result !== 'set') throw new Error('set_permission refused clipboard-read: ' + result);");
 
     // waitForUserActivation(): the click's activation, then readText() of
@@ -404,16 +418,16 @@ fn clipboardPermissionIsSettable() !void {
         \\navigator.clipboard.readText()
         \\  .then(text => { result = 'fulfilled:[' + text + ']'; }, error => { result = 'rejected:' + error.name; });
     );
-    try runUntilSettled(browser);
+    try setup.settle();
     try page.runScript("if (result !== 'fulfilled:[]') throw new Error('a granted clipboard-read did not read the empty clipboard: ' + result);");
 
     // tryGrantWritePermission(): accepted too.
     try page.runScript(
         \\result = 'pending';
-        \\__crane_test_driver_set_permission({ descriptor: { name: 'clipboard-write' }, state: 'granted' })
+        \\__crane_test_driver_action({ type: 'action', action: 'set_permission', params: { permission_params: { descriptor: { name: 'clipboard-write' }, state: 'granted' } } })
         \\  .then(() => { result = 'set'; }, error => { result = 'rejected:' + String(error); });
     );
-    try runUntilSettled(browser);
+    try setup.settle();
     try page.runScript("if (result !== 'set') throw new Error('set_permission refused clipboard-write: ' + result);");
 
     // permissions.query keeps refusing the clipboard names (Firefox and
@@ -423,7 +437,7 @@ fn clipboardPermissionIsSettable() !void {
         \\navigator.permissions.query({ name: 'clipboard-read' })
         \\  .then(status => { result = 'fulfilled:' + status.state; }, error => { result = 'rejected:' + error.name; });
     );
-    try runUntilSettled(browser);
+    try setup.settle();
     try page.runScript("if (result !== 'rejected:TypeError') throw new Error('permissions.query answered clipboard-read: ' + result);");
 }
 
