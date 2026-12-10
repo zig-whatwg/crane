@@ -1,0 +1,166 @@
+//! A Browser's tabs, popups and frames take the similar-origin window agent
+//! HTML gives them (GH #162, lane mtq1): one microtask queue per window agent
+//! ("obtain a similar-origin window agent": the browsing context group's
+//! agent cluster for the document's site), and the window agent's own
+//! mutation observer state (DOM 4.3: "each similar-origin window agent has a
+//! mutation observer microtask queued ... pending mutation observers ...
+//! signal slots"; Blink's MutationObserverAgentData, a Supplement<Agent>).
+//!
+//! Before, every Window realm of a Browser shared the engine agent's one
+//! queue and one mutation observer state: a checkpoint a termination ended
+//! discarded every tab's jobs, and one tab's notify microtask, queued and
+//! then discarded, kept every other tab's observers from being notified.
+//!
+//! The tabs (lane inst2's fixture): the host page at http://localhost/host.html;
+//! a popup it opens (same origin, same browsing context group: its window
+//! agent); a same-site frame (its window agent) and a cross-site frame (a
+//! window agent of its own); a tab the host opens at the same origin (a new
+//! browsing context group: a window agent of its own). The checkpoint is
+//! aborted from inside itself (a builtin the microtask calls), so nothing
+//! here depends on timing.
+const std = @import("std");
+const testing = std.testing;
+const runtime = @import("runtime");
+const engine = @import("engine");
+const fixture_mod = @import("inst2_tabs_fixture.zig");
+
+const Fixture = fixture_mod.Fixture;
+const BrowsingContext = fixture_mod.BrowsingContext;
+
+/// `abortAgent()`: engine.abortRunningScript on the agent, as a script
+/// deadline does.
+fn abortSteps(data: ?*anyopaque, _: []const runtime.JSValue) runtime.EngineError!runtime.JSValue {
+    engine.abortRunningScript(@ptrCast(@alignCast(data.?)));
+    return .undefined;
+}
+
+fn realmOf(bc: *BrowsingContext) !runtime.Context {
+    return fixture_mod.activeRealm(bc) orelse error.NoRealm;
+}
+
+/// Run `source` in `realm`; what it throws (a termination included) is
+/// ignored.
+fn run(realm: runtime.Context, source: []const u8) void {
+    const answer = fixture_mod.evaluateIn(realm, source) catch return;
+    testing.allocator.free(answer);
+}
+
+fn expectIn(realm: runtime.Context, source: []const u8, expected: []const u8) !void {
+    const answer = try fixture_mod.evaluateIn(realm, source);
+    defer testing.allocator.free(answer);
+    if (!std.mem.eql(u8, answer, expected)) std.debug.print("{s}\n  expected: {s}\n  got:      {s}\n", .{ source, expected, answer });
+    try testing.expectEqualStrings(expected, answer);
+}
+
+/// The host page's newest frame, once it shows a loaded document at `path`.
+fn loadedFrame(fixture: *Fixture, host: *BrowsingContext, comptime path: []const u8) !*BrowsingContext {
+    var turns: usize = 0;
+    while (turns < 500) : (turns += 1) {
+        if (host.children.items.len > 0) {
+            const frame = host.children.items[host.children.items.len - 1];
+            if (try fixture.shows(frame, path)) return frame;
+        }
+        try fixture.turn(10);
+    }
+    return error.TimedOut;
+}
+
+/// A tab the host opens at `url`, loaded.
+fn hostOpenedTab(fixture: *Fixture, comptime url: []const u8, comptime path: []const u8) !*BrowsingContext {
+    const id = try fixture.browser.createTab(.{ .url = url });
+    var turns: usize = 0;
+    while (turns < 500) : (turns += 1) {
+        if (fixture.tab(id)) |bc| if (try fixture.shows(bc, path)) return bc;
+        try fixture.turn(10);
+    }
+    return error.TimedOut;
+}
+
+test "a checkpoint a termination ends discards only its window agent's jobs: a host-opened tab's and a cross-site frame's run after, a popup's and a same-site frame's went with it" {
+    const fixture = try Fixture.start(testing.allocator);
+    defer fixture.stop();
+    const host = try fixture.hostTab();
+    const popup = try realmOf(try fixture.openTab("globalThis.p = window.open('/page.html', 'p1'); true", "/page.html"));
+    try fixture.run(host, "globalThis.same = document.createElement('iframe'); same.src = '/page.html'; document.body.appendChild(same); true");
+    const same_site = try realmOf(try loadedFrame(fixture, host, "/page.html"));
+    try fixture.run(host, "globalThis.cross = document.createElement('iframe'); cross.src = 'http://xsite.mtq1.test/page.html'; document.body.appendChild(cross); true");
+    const cross_site = try realmOf(try loadedFrame(fixture, host, "/page.html"));
+    const other_tab = try realmOf(try hostOpenedTab(fixture, "http://localhost/other.html", "/other.html"));
+    const host_realm = try realmOf(host);
+    const agent = fixture.browser.getAgent() orelse return error.NoAgent;
+
+    var abort_function: runtime.BuiltinFunction = .{ .steps = abortSteps, .data = agent };
+    try engine.defineBuiltinFunction(host_realm, "abortAgent", 0, &abort_function);
+    // A script of the host page stays open, so nothing checkpoints until its
+    // clean up: the job that aborts is queued first, then a job of each.
+    const scope = try engine.prepareToRunScript(host_realm);
+    run(host_realm, "queueMicrotask(() => { abortAgent(); for (;;) {} });");
+    for ([_]runtime.Context{ popup, same_site, cross_site, other_tab }) |realm| {
+        run(realm, "queueMicrotask(() => { globalThis.ran = 'yes'; });");
+    }
+    // The host page's clean up runs its window agent's checkpoint, which the
+    // abort ends.
+    engine.cleanUpAfterRunningScript(scope);
+    engine.resumeScripts(agent);
+    // The event loop's checkpoint, at its task's end: every window agent's.
+    try engine.performMicrotaskCheckpoint(agent);
+
+    try expectIn(other_tab, "String(globalThis.ran)", "yes");
+    try expectIn(cross_site, "String(globalThis.ran)", "yes");
+    // The host page's window agent's - as Chrome loses them.
+    try expectIn(popup, "String(globalThis.ran)", "undefined");
+    try expectIn(same_site, "String(globalThis.ran)", "undefined");
+}
+
+test "an opener and its popup are one window agent: their jobs run in one queue, in the order they were queued" {
+    const fixture = try Fixture.start(testing.allocator);
+    defer fixture.stop();
+    const host = try fixture.hostTab();
+    _ = try fixture.openTab("globalThis.p = window.open('/page.html', 'p1'); true", "/page.html");
+    // The script's clean up runs its window agent's queue: the popup's job
+    // between the opener's two.
+    try fixture.run(host,
+        \\globalThis.log = [];
+        \\Promise.resolve().then(() => log.push('1'));
+        \\p.Promise.resolve().then(new p.Function('opener.log.push("p")'));
+        \\Promise.resolve().then(() => log.push('2'));
+        \\true
+    );
+    try fixture.expect(host, "log.join()", "1,p,2");
+}
+
+test "a window agent's mutation observers are notified though another window agent's notify was discarded with its aborted checkpoint" {
+    const fixture = try Fixture.start(testing.allocator);
+    defer fixture.stop();
+    const host = try fixture.hostTab();
+    const other_tab = try realmOf(try hostOpenedTab(fixture, "http://localhost/other.html", "/other.html"));
+    const host_realm = try realmOf(host);
+    const agent = fixture.browser.getAgent() orelse return error.NoAgent;
+
+    var abort_function: runtime.BuiltinFunction = .{ .steps = abortSteps, .data = agent };
+    try engine.defineBuiltinFunction(host_realm, "abortAgent", 0, &abort_function);
+    const scope = try engine.prepareToRunScript(host_realm);
+    // The host page's notify microtask is queued behind the job that aborts.
+    run(host_realm,
+        \\globalThis.seen = 0;
+        \\globalThis.node = document.createTextNode('a');
+        \\new MutationObserver(() => { seen++; }).observe(node, { characterData: true });
+        \\queueMicrotask(() => { abortAgent(); for (;;) {} });
+        \\node.data = 'b';
+    );
+    // The other tab's mutation, while that notify is still queued: its own
+    // window agent queues its own.
+    run(other_tab,
+        \\globalThis.seen = 0;
+        \\globalThis.node = document.createTextNode('a');
+        \\new MutationObserver(() => { seen++; }).observe(node, { characterData: true });
+        \\node.data = 'b';
+    );
+    engine.cleanUpAfterRunningScript(scope);
+    engine.resumeScripts(agent);
+    try engine.performMicrotaskCheckpoint(agent);
+    try expectIn(other_tab, "String(seen)", "1");
+    // And it is notified of its next mutation too.
+    run(other_tab, "node.data = 'c';");
+    try expectIn(other_tab, "String(seen)", "2");
+}
