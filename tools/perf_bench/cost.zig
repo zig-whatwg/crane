@@ -1348,7 +1348,9 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             inline for (.{ Measure.time, Measure.instructions }) |m| {
                 if (try reading(gpa, row, m)) |r| if (try secondOf(gpa, options, row, m, r)) |outcome| {
                     any = true;
-                    try w.print("  {s}  {s}: first read {d:.3}, second read ", .{ row.workload, @tagName(m), r.ratio });
+                    // A first read far above the bar is here only because the sides
+                    // share no level: merge_gate reads the words.
+                    try w.print("  {s}  {s}: first read {d:.3}{s}, second read ", .{ row.workload, @tagName(m), r.ratio, if (r.ratio > nearBarLimit(bar)) " (the sides share no level)" else "" });
                     switch (outcome) {
                         .cleared => |sr| try w.print("{d:.3}: CLEARED BY SECOND READ\n", .{sr.ratio}),
                         .confirmed => |sr| try w.print("{d:.3}: OVER IN BOTH READS\n", .{sr.ratio}),

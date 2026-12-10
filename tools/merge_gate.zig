@@ -1847,7 +1847,29 @@ pub const CostRun = struct {
     within: bool = false,
     /// Rows over the bar and not cleared: "<workload> <measure>".
     over: []const []const u8 = &.{},
+    /// WINDOW's `second_read=` line (perf_bench window since lane nearbar1):
+    /// the window reads a near-bar row a second time before its verdict.
+    second_read_rule: bool = false,
+    /// window.log has a `== SECOND READ` line: the second read ran.
+    second_read_logged: bool = false,
+    /// The report's near-bar section (`SecondRead`): every row read twice.
+    second: []const SecondRead = &.{},
 };
+
+/// One row of perf_bench cost's near-bar section: "  <workload>  <measure>:
+/// first read <a>[ (the sides share no level)], second read <b>: <outcome>".
+pub const SecondRead = struct {
+    row: []const u8,
+    first: f64,
+    second: ?f64,
+    no_common_level: bool,
+    cleared: bool,
+    line_no: usize,
+};
+
+/// The largest first-read ratio a second read is run for when the sides
+/// share a level (perf_bench cost.nearBarLimit at the 3% bar).
+pub const near_bar_limit: f64 = 1.065;
 
 /// WINDOW's `key=value` lines.
 pub fn parseWindowFile(arena: Allocator, run: *CostRun, text: []const u8) Allocator.Error!void {
@@ -1872,6 +1894,8 @@ pub fn parseWindowFile(arena: Allocator, run: *CostRun, text: []const u8) Alloca
             while (it.next()) |st| if (mem.eql(u8, st, "M") or mem.eql(u8, st, "P")) {
                 run.memory_pass = true;
             };
+        } else if (mem.eql(u8, key, "second_read")) {
+            run.second_read_rule = true;
         } else if (mem.eql(u8, key, "host")) {
             run.host = value;
         } else if (mem.eql(u8, key, "os")) run.os = value;
@@ -1883,6 +1907,7 @@ pub fn parseWindowLog(run: *CostRun, text: []const u8) void {
     var lines = mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| : (n += 1) {
         const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.startsWith(u8, l, "== SECOND READ")) run.second_read_logged = true;
         if (mem.indexOf(u8, l, "WINDOW END ")) |at| {
             run.end = .{ .line_no = n, .line = l[at..] };
             run.exit = if (numberAfter(l, ": exit ")) |e| @intCast(@min(e, 255)) else null;
@@ -1890,10 +1915,40 @@ pub fn parseWindowLog(run: *CostRun, text: []const u8) void {
     }
 }
 
+/// A near-bar section line: "  <workload>  <measure>: first read <a>[ (the
+/// sides share no level)], second read <b|none>: <CLEARED BY SECOND READ|...>".
+/// The row is "<workload> <measure>", as an over row is named.
+pub fn parseSecondLine(arena: Allocator, l: []const u8) Allocator.Error!?SecondRead {
+    var it = mem.tokenizeAny(u8, l, " :");
+    const workload = it.next() orelse return null;
+    const measure = it.next() orelse return null;
+    if (!mem.eql(u8, measure, "time") and !mem.eql(u8, measure, "instructions")) return null;
+    const at = mem.indexOf(u8, l, "first read ") orelse return null;
+    const first = numberAt(l[at + "first read ".len ..]) orelse return null;
+    const sat = mem.indexOf(u8, l, ", second read ") orelse return null;
+    const second = numberAt(l[sat + ", second read ".len ..]);
+    return .{
+        .row = try std.fmt.allocPrint(arena, "{s} {s}", .{ workload, measure }),
+        .first = first,
+        .second = second,
+        .no_common_level = mem.indexOf(u8, l, "(the sides share no level)") != null,
+        .cleared = mem.indexOf(u8, l, ": CLEARED BY SECOND READ") != null and second != null,
+        .line_no = 0,
+    };
+}
+
+fn numberAt(t: []const u8) ?f64 {
+    var end: usize = 0;
+    while (end < t.len and (std.ascii.isDigit(t[end]) or t[end] == '.')) end += 1;
+    if (end == 0) return null;
+    return std.fmt.parseFloat(f64, t[0..end]) catch null;
+}
+
 /// perf_bench cost's report: the VERDICT line and the rows it did not clear.
 pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
     var over: std.ArrayList([]const u8) = .empty;
-    const Sec = enum { none, time, memory, info };
+    var second: std.ArrayList(SecondRead) = .empty;
+    const Sec = enum { none, time, memory, info, second };
     var sec: Sec = .none;
     var pending: ?[]const u8 = null;
     var n: usize = 1;
@@ -1902,6 +1957,10 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
         const l = mem.trimEnd(u8, raw, "\r");
         if (mem.startsWith(u8, l, "TIME AND INSTRUCTIONS OVER THE BAR")) {
             sec = .time;
+            continue;
+        }
+        if (mem.startsWith(u8, l, "TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME")) {
+            sec = .second;
             continue;
         }
         if (mem.startsWith(u8, l, "MEMORY ABOVE THE BAR ON STEADY OR PEAK")) {
@@ -1944,10 +2003,18 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
                     pending = null;
                 } else if (mem.indexOf(u8, l, "VERDICT: CLEARED") != null) pending = null;
             },
+            .second => if (mem.startsWith(u8, l, "  ") and !mem.startsWith(u8, l, "   ")) {
+                if (try parseSecondLine(arena, l)) |r| {
+                    var row = r;
+                    row.line_no = n;
+                    try second.append(arena, row);
+                }
+            },
             .none, .info => {},
         }
     }
     run.over = over.items;
+    run.second = second.items;
 }
 
 // ---------------------------------------------------------------------------
@@ -3395,11 +3462,43 @@ fn reportCostRun(arena: Allocator, ctx: *Context, run: CostRun, why: []const u8,
 
 /// A verdict over the bar needs a ruling per row it names.
 fn costVerdict(run: CostRun, ev: Evidence, held: []const u8, report: *Report) !void {
+    try secondReads(run, report);
     if (run.within) return;
     if (run.over.len == 0 and !try ruled(ev.rulings, held, .cost, "*", report))
         try report.refused("cost: {s} and no row is named: a `cost *` ruling", .{run.verdict.?.line});
     for (run.over) |row| if (!try ruled(ev.rulings, held, .cost, row, report))
         try report.refused("cost row over the bar without a ruling: {s}", .{row});
+}
+
+/// The near-bar second read (lane nearbar1, [ruling nearbar1-1]): a row the
+/// window's second read cleared needs no ruling - the cost report lists it
+/// with both readings - but only where the window could have read it so: its
+/// WINDOW file names the rule (`second_read=`), its log says the second read
+/// ran, the second reading is there and is not over, and the first read was
+/// one the rule reads again (a ratio at most 1.065, or the sides on no common
+/// level). A row over in both reads stays in the report's over rows and needs
+/// its ruling as always. A window from before the rule has no section.
+pub fn secondReads(run: CostRun, report: *Report) !void {
+    for (run.second) |r| {
+        const shown = if (r.second) |x| try std.fmt.allocPrint(report.arena, "{d:.3}", .{x}) else "none";
+        if (!r.cleared) {
+            try report.note("cost: {s}: first read {d:.3}, second read {s}: over in both reads (or never read twice): it needs its ruling", .{ r.row, r.first, shown });
+            continue;
+        }
+        if (!run.second_read_rule) {
+            try report.refused("cost: {s}/cost-tip-vs-base.txt:{d}: {s} is cleared by a second read, but the window's WINDOW file has no second_read= line (a window of the rule records it)", .{ run.dir, r.line_no, r.row });
+            continue;
+        }
+        if (!run.second_read_logged) {
+            try report.refused("cost: {s}/cost-tip-vs-base.txt:{d}: {s} is cleared by a second read, but window.log has no \"== SECOND READ\" line: the second read did not run in this window", .{ run.dir, r.line_no, r.row });
+            continue;
+        }
+        if (r.first > near_bar_limit and !r.no_common_level) {
+            try report.refused("cost: {s}/cost-tip-vs-base.txt:{d}: {s} read {d:.3} in the first read, above {d:.3}, with the sides on a common level: the rule gives it no second read - a ruling", .{ run.dir, r.line_no, r.row, r.first, near_bar_limit });
+            continue;
+        }
+        try report.ok("cost: {s} cleared by a second read (first read {d:.3}, second read {s}; {s}/cost-tip-vs-base.txt:{d}): no ruling needed", .{ r.row, r.first, shown, run.dir, r.line_no });
+    }
 }
 
 /// What the cost policy at the merge base asks of a lane's diff.
@@ -4414,6 +4513,113 @@ test "perf_bench cost's report: the verdict and the rows it did not clear" {
     try parseWindowFile(ar, &within, "tip=/w/tip-abc abc1234567\nbase=/w/base def7654321\nonly=\n");
     try testing.expectEqualStrings("abc1234567", within.tip);
     try testing.expectEqualStrings("def7654321", within.base);
+}
+
+const second_text =
+    \\TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart)
+    \\  dom.still-over  time: 1.055 (tip 10 ms | base 9 ms)
+    \\    launches, ms   tip: 1 2 3
+    \\TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL
+    \\  none
+    \\TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME (second read: /o/second; a row over ...)
+    \\  storage.local-set-get  time: first read 1.049, second read 1.002: CLEARED BY SECOND READ
+    \\    first read:
+    \\  storage.local-set-get  time: 1.049 (tip 10 ms | base 9 ms)
+    \\  dom.still-over  time: first read 1.060, second read 1.055: OVER IN BOTH READS
+    \\  parser.dom-parser  instructions: first read 1.096 (the sides share no level), second read 1.001: CLEARED BY SECOND READ
+    \\  dom.no-page  time: first read 1.040, second read none: OVER, NO SECOND READ OF THIS ROW (the first read stands)
+    \\SECOND READ: 1 time and 1 instruction rows over the bar in the default pass were cleared by the second read
+    \\VERDICT: OVER THE BAR
+    \\
+;
+
+fn secondRun(ar: Allocator, rule: bool, logged: bool) !CostRun {
+    var run: CostRun = .{ .dir = "cost", .second_read_rule = rule, .second_read_logged = logged };
+    try parseCost(ar, &run, second_text);
+    return run;
+}
+
+fn hasLine(r: Report, prefix: []const u8, needle: []const u8) bool {
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, prefix) and mem.indexOf(u8, l, needle) != null) return true;
+    return false;
+}
+
+test "near bar: the second-read section is parsed, and a cleared row needs no ruling (lane nearbar1, [ruling nearbar1-1])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const run = try secondRun(ar, true, true);
+    try testing.expectEqual(@as(usize, 4), run.second.len);
+    try testing.expectEqualStrings("storage.local-set-get time", run.second[0].row);
+    try testing.expectEqual(@as(f64, 1.049), run.second[0].first);
+    try testing.expectEqual(@as(f64, 1.002), run.second[0].second.?);
+    try testing.expect(run.second[0].cleared and !run.second[0].no_common_level);
+    try testing.expect(!run.second[1].cleared);
+    try testing.expect(run.second[2].cleared and run.second[2].no_common_level);
+    try testing.expect(run.second[3].second == null and !run.second[3].cleared);
+    // The over rows are the section above, as before: cleared rows are not in it.
+    try testing.expectEqual(@as(usize, 1), run.over.len);
+    try testing.expectEqualStrings("dom.still-over time", run.over[0]);
+    try testing.expect(!run.within);
+
+    var report: Report = .{ .arena = ar };
+    try secondReads(run, &report);
+    try testing.expectEqual(@as(u32, 0), report.problems);
+    try testing.expect(hasLine(report, "OK ", "storage.local-set-get time cleared by a second read (first read 1.049, second read 1.002"));
+    try testing.expect(hasLine(report, "OK ", "parser.dom-parser instructions cleared by a second read (first read 1.096"));
+    // A row over in both reads (or never read twice) is a note here; its
+    // ruling is the over row's, as today.
+    try testing.expect(hasLine(report, "NOTE ", "dom.still-over time: first read 1.060, second read 1.055: over in both reads"));
+    try testing.expect(hasLine(report, "NOTE ", "dom.no-page time"));
+}
+
+test "near bar: a cleared row is refused where the window cannot have read it twice" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // No second_read= line in WINDOW (a window of before the rule, or an edited report): both cleared rows refused.
+    var report: Report = .{ .arena = ar };
+    try secondReads(try secondRun(ar, false, true), &report);
+    try testing.expectEqual(@as(u32, 2), report.problems);
+    try testing.expect(hasLine(report, "REFUSED ", "no second_read= line"));
+    // The log says no second read ran.
+    var report2: Report = .{ .arena = ar };
+    try secondReads(try secondRun(ar, true, false), &report2);
+    try testing.expectEqual(@as(u32, 2), report2.problems);
+    try testing.expect(hasLine(report2, "REFUSED ", "no \"== SECOND READ\" line"));
+    // 1.065 in, 1.066 out where the sides share a level.
+    var edge: CostRun = .{ .dir = "cost", .second_read_rule = true, .second_read_logged = true };
+    try parseCost(ar, &edge, "TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME (x)\n" ++
+        "  a.row  time: first read 1.065, second read 1.001: CLEARED BY SECOND READ\n" ++
+        "  b.row  time: first read 1.066, second read 1.001: CLEARED BY SECOND READ\n" ++
+        "  c.row  time: first read 1.066 (the sides share no level), second read 1.001: CLEARED BY SECOND READ\n" ++
+        "VERDICT: within the bar\n");
+    try testing.expect(edge.within);
+    var report3: Report = .{ .arena = ar };
+    try secondReads(edge, &report3);
+    try testing.expectEqual(@as(u32, 1), report3.problems);
+    try testing.expect(hasLine(report3, "REFUSED ", "b.row time read 1.066"));
+    try testing.expect(hasLine(report3, "OK ", "a.row time cleared"));
+    try testing.expect(hasLine(report3, "OK ", "c.row time cleared"));
+}
+
+test "near bar: a window from before the rule has no section, and is read as it was" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var run: CostRun = .{ .dir = "cost" };
+    try parseCost(ar, &run, cost_text);
+    try testing.expectEqual(@as(usize, 0), run.second.len);
+    try testing.expectEqual(@as(usize, 2), run.over.len);
+    var report: Report = .{ .arena = ar };
+    try secondReads(run, &report);
+    try testing.expectEqual(@as(usize, 0), report.lines.items.len);
+    // WINDOW's second_read= key and the log's line.
+    var w: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(ar, &w, "launches=full\nsecond_read=near-bar, full launches\n");
+    try testing.expect(w.second_read_rule);
+    parseWindowLog(&w, "-- D END\n== SECOND READ 9:00 PM ET: 1 row(s)\nWINDOW END 9:30 PM ET -> /o: exit 0 (within)\n");
+    try testing.expect(w.second_read_logged);
 }
 
 test "rulings: an id counts only on main's or the user's held-files line" {
