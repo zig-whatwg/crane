@@ -9,4 +9,6 @@
 
 **Fix**: `crane-pool.sh pin conc1-ct chat3.local; crane-pool.sh pin conc1-cb chat3.local`, the freezes as before, the window, then `unpin` and delete the mirrors.
 
+**Recurrence** (lane canvas1, 2026-12-09): the pins went in while the two console builds were already waiting for a slot, and the builds still landed on chat2. `pool_place_build` (tmp/remote/pool-lib.sh) reads the pin once, when the job starts, not on each wait loop. One build was refused at the move ("home is CLOSED ... not running"); the other built a console on the wrong host and was stopped by its exact pids before it froze anything. An unpinned mirror whose home is closed for a window fares the same: the pool places it on another host and refuses the move, so pin a mirror whose output must live on one host (cost consoles, an A/B's runners) to that host, and the job waits for the host's gap. Pin first, then start the job, and check the "placed on" line before trusting the freeze.
+
 **Takeaway**: **A timed console is built where it is timed: pin the console mirrors to the cost host before the freeze, never copy a console in.**
