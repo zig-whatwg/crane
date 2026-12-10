@@ -200,6 +200,8 @@ pub const Timeouts = struct {
         const parsed = std.json.parseFromSlice(Timeouts, allocator, body, .{
             .ignore_unknown_fields = true,
         }) catch return .{};
+        // Its fields are numbers: the value outlives the parse's arena.
+        defer parsed.deinit();
         return parsed.value;
     }
 };
@@ -208,30 +210,12 @@ pub const Timeouts = struct {
 pub const NavigateRequest = struct {
     url: []const u8,
 
-    pub fn parse(allocator: Allocator, body: []const u8) !NavigateRequest {
-        const parsed = std.json.parseFromSlice(NavigateRequest, allocator, body, .{
+    /// The request, OWNED with its URL: `deinit` the result. (It returned
+    /// the value alone, and leaked the parse's arena on every Navigate To.)
+    pub fn parse(allocator: Allocator, body: []const u8) !std.json.Parsed(NavigateRequest) {
+        return std.json.parseFromSlice(NavigateRequest, allocator, body, .{
             .ignore_unknown_fields = true,
         }) catch return error.InvalidArgument;
-        return parsed.value;
-    }
-};
-
-/// Execute script request body
-pub const ExecuteScriptRequest = struct {
-    script: []const u8,
-    args: ?std.json.Value = null,
-
-    pub fn parse(allocator: Allocator, body: []const u8) !ExecuteScriptRequest {
-        const parsed = std.json.parseFromSlice(struct {
-            script: []const u8,
-            args: ?std.json.Value = null,
-        }, allocator, body, .{
-            .ignore_unknown_fields = true,
-        }) catch return error.InvalidArgument;
-        return .{
-            .script = parsed.value.script,
-            .args = parsed.value.args,
-        };
     }
 };
 

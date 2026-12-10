@@ -197,7 +197,7 @@ pub const BrowserSide = struct {
         self.listening = true;
         // The Browser's fetch observer: Network events, Fetch interception.
         const network = try browser.scope.of(fetch.network.NetworkContext);
-        network.setObserver(fetch_observer.observerFor(self));
+        try network.setObserver(fetch_observer.observerFor(self));
         // The DOM's probes reach this Browser's DOM-enabled sessions.
         try dom_events.install(self, browser.scope);
         // Its workers that start from now on are targets (GH #87).

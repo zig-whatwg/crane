@@ -105,6 +105,7 @@ const custom_elements = @import("custom_elements.zig");
 const element_references = @import("element_references.zig");
 const slot_helpers = @import("slot_helpers.zig");
 const event_listener_list = @import("event_listener_list.zig");
+const origin_record = @import("origin_record.zig");
 
 /// The fields, one presence bit each, in the order of their use.
 pub const Field = enum(u5) {
@@ -175,6 +176,14 @@ pub const Field = enum(u5) {
     inline_style,
     /// SVGElement's className SVGAnimatedString.
     svg_class_name,
+    /// HTMLHyperlinkElementUtils (HTML a and area, SVG a): the origin of its
+    /// url's blob URL entry, which "set the url" captured
+    /// (dom.hyperlink_url_origin) - the entry's environment's origin, an
+    /// opaque one's identity imported, never the Blob. A reference of the
+    /// element's own, released when the url changes and at the element's
+    /// teardown (`releaseField`). Only elements whose href named a live blob
+    /// URL have it.
+    hyperlink_url_origin,
 
     // The node's own fields (lane nm2: NodeBase's fixed NodeRareData became
     // fields of this block). Any node may have them; an element's teardown
@@ -234,6 +243,7 @@ pub fn Value(comptime field: Field) type {
         .references => *element_references.State,
         .slottable => *slot_helpers.SlottableState,
         .registered_observers => *std.DoublyLinkedList,
+        .hyperlink_url_origin => *origin_record.OriginRecord,
         .node_name => *NodeName,
         .event_listeners => *event_listener_list.Header,
     };
@@ -793,6 +803,8 @@ fn releaseField(ctx: Context, holder: *Holder, comptime field: Field) void {
         },
         .slottable, .custom_element_registry => destroyOwn(ctx, field, value),
         .is_value, .nonce => value.destroy(ctx.allocator),
+        // The element's own reference (dom.hyperlink_url_origin.setTheUrl).
+        .hyperlink_url_origin => value.release(),
         .registered_observers => {
             // The node's teardown released every entry first
             // (dom.observer_registrations.releaseList).
