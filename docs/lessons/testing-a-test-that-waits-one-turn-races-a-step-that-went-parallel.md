@@ -13,4 +13,6 @@
 
 Related: [a sweep round bounded by one loop turn ends the sweep early under load](testing-a-sweep-round-bounded-by-one-loop-turn-ends-the-sweep-early-under-load.md) - the same fixed-time wait, there in an out-of-memory sweep.
 
+**Recurred** (2026-12-09, lane flk5, GH #158): tests/html/fraginert_inert_fragment_test.zig's inert-fragment image test asserted the broken data: image's error event after one `runEventLoopBlocking(50)`, and failed once in a loaded gate batch. Not reproduced in 400 starved runs (two CPUs and one CPU), but the wait is the same deadline: it now turns the loop until the condition holds (real time only as loop_settle's guard), then settles and checks the event fired once.
+
 **Takeaway**: **A change that moves a step off the inserting call (parallel fetch, a queued task) must grep the native tests that wait a fixed number of turns for it, and make each wait for the condition it asserts (or for an idle loop: tests/html/loop_settle.zig), not for a turn - then prove each one red and green under starvation, because test-verify on a quiet host never sees it.**

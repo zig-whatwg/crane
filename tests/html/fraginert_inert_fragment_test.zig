@@ -20,6 +20,8 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const dom = @import("dom");
 const html = @import("html");
+const platform = @import("platform");
+const loop_settle = @import("loop_settle.zig");
 
 fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
     const Run = struct {
@@ -80,6 +82,28 @@ fn parseForTarget(browser: *browser_mod.Browser, markup: []const u8, options: ht
 }
 
 const inert: html.dom_parser.FragmentOptions = .{ .allow_declarative_shadow_roots = true, .inert_document = true };
+
+/// Turn the event loop until `source` evaluates to true. The work it waits
+/// for - a fetch, the task that fires its event - takes as long as the host
+/// gives the thread: a fixed `runEventLoopBlocking(50)` before the assertion
+/// was a 50 ms deadline, which a starved host missed (GH #158). Real time is
+/// only the guard (loop_settle.bound_ms).
+fn waitUntilTrue(browser: *browser_mod.Browser, source: []const u8) !void {
+    const realm = browser.getRealm() orelse return error.NoRealm;
+    const deadline = platform.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    while (true) {
+        {
+            const held = try browser.evaluateScript(source);
+            defer held.release();
+            if (engine.toBoolean(realm, held.borrow())) return;
+        }
+        if (platform.monotonicMillis() >= deadline) {
+            std.debug.print("never true: {s}\n", .{source});
+            return error.ConditionNeverMet;
+        }
+        _ = try browser.runEventLoopBlocking(10);
+    }
+}
 
 fn inertDocumentOwnsTheFragment() !void {
     const browser = try open();
@@ -157,7 +181,8 @@ fn imagesWaitForAdoption() !void {
         \\globalThis.errors = 0;
         \\for (const img of frag.children) img.addEventListener('error', () => errors++);
     );
-    _ = try browser.runEventLoopBlocking(50);
+    // Whatever the parse queued has run: the loop has nothing pending.
+    try loop_settle.settle(browser);
     // No load started: no fetch in flight, no error event, no handler run.
     try testing.expectEqual(@as(usize, 0), browser.agent_host.fetches.inFlight());
     try expectTrue(browser, "errors === 0 && globalThis.handled === undefined");
@@ -165,7 +190,9 @@ fn imagesWaitForAdoption() !void {
     // mutation) update its image data: the broken data: image errors, and
     // its handler - compiled now, in the document it runs in - hears it.
     try run(browser, "target.append(frag.firstChild);");
-    _ = try browser.runEventLoopBlocking(50);
+    try waitUntilTrue(browser, "errors === 1 && globalThis.handled === 1");
+    // Once: nothing more is pending, and nothing fired again.
+    try loop_settle.settle(browser);
     try expectTrue(browser, "errors === 1 && globalThis.handled === 1");
 }
 
