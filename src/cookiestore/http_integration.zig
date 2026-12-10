@@ -931,13 +931,15 @@ test "Serialize Cookies: longest path first, a nameless cookie as its value" {
     try std.testing.expectEqualStrings("long=2; short=1; bare", header);
 }
 
-test "a request URL's cookie parts: host without port or userinfo, path without query" {
+test "a request URL's cookie parts: host without port or userinfo, path without query, deemed secure when trustworthy" {
     const Case = struct { url: []const u8, host: []const u8, path: []const u8, secure: bool };
     const cases = [_]Case{
         .{ .url = "http://example.com/a/b?q#f", .host = "example.com", .path = "/a/b", .secure = false },
         .{ .url = "https://u:p@example.com:8443/", .host = "example.com", .path = "/", .secure = true },
-        .{ .url = "http://[::1]:8000/x", .host = "[::1]", .path = "/x", .secure = false },
-        .{ .url = "http://127.0.0.1?q", .host = "127.0.0.1", .path = "/", .secure = false },
+        // A potentially trustworthy http origin is deemed secure (GH #233).
+        .{ .url = "http://[::1]:8000/x", .host = "[::1]", .path = "/x", .secure = true },
+        .{ .url = "http://127.0.0.1?q", .host = "127.0.0.1", .path = "/", .secure = true },
+        .{ .url = "http://localhost:8080/", .host = "localhost", .path = "/", .secure = true },
         .{ .url = "wss://example.com/socket", .host = "example.com", .path = "/socket", .secure = true },
         .{ .url = "ws://example.com", .host = "example.com", .path = "/", .secure = false },
     };
