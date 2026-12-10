@@ -43,7 +43,9 @@
 //!   worklist-removal (the list entry's key), verify (a test path: it
 //!   clears the unstable WPT verify entries of that file only, and every
 //!   entry it clears is printed), evidence-stands (`<path>\t<the
-//!   evidence's tree>\t<why>`: below), and flaky (GitHub #210: below). An id
+//!   evidence's tree>\t<why>`: below), flaky (GitHub #210: below),
+//!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below) and floor-moved
+//!   (`<suite>\t<to suite>[,<to suite>...]`: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
 //!   its own findings.
@@ -145,7 +147,13 @@
 //! the tip's base it was refused until the lane ran the whole test step again
 //! after every merge of main (net2, conc1: 1-2 h each, 2026-12-08). The delta
 //! comes from git alone, so no ruling is asked for. With no reference on an
-//! OS the floor is noted and not checked.
+//! OS the floor is noted and not checked. A suite whose tests main moved into
+//! other suites (queue 379: webdriver_keys into src-webdriver, d5f99b575,
+//! merged by hand twice under [rulings vendor1-4, costbase1-4]) stands by
+//! main's `floor-moved` ruling - `<suite>\t<to suite>[,<to suite>...]` - when
+//! the run's count across it and the suites named reaches the reference's
+//! count across them within the same slack; each named suite is still held
+//! to its own count.
 //!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
