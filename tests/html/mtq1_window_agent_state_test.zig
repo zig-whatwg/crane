@@ -22,6 +22,7 @@ const std = @import("std");
 const testing = std.testing;
 const runtime = @import("runtime");
 const engine = @import("engine");
+const interfaces = @import("interfaces");
 const fixture_mod = @import("inst2_tabs_fixture.zig");
 
 const Fixture = fixture_mod.Fixture;
@@ -52,13 +53,13 @@ fn expectIn(realm: runtime.Context, source: []const u8, expected: []const u8) !v
     try testing.expectEqualStrings(expected, answer);
 }
 
-/// The host page's newest frame, once it shows a loaded document at `path`.
-fn loadedFrame(fixture: *Fixture, host: *BrowsingContext, comptime path: []const u8) !*BrowsingContext {
+/// The host page's frame that shows a loaded document at `url`.
+fn loadedFrame(fixture: *Fixture, host: *BrowsingContext, comptime url: []const u8) !*BrowsingContext {
     var turns: usize = 0;
     while (turns < 500) : (turns += 1) {
-        if (host.children.items.len > 0) {
-            const frame = host.children.items[host.children.items.len - 1];
-            if (try fixture.shows(frame, path)) return frame;
+        for (host.children.items) |frame| {
+            const realm = fixture_mod.activeRealm(frame) orelse continue;
+            if (try fixture_mod.isTrue(realm, "document.readyState === 'complete' && location.href === '" ++ url ++ "'")) return frame;
         }
         try fixture.turn(10);
     }
@@ -82,9 +83,11 @@ test "a checkpoint a termination ends discards only its window agent's jobs: a h
     const host = try fixture.hostTab();
     const popup = try realmOf(try fixture.openTab("globalThis.p = window.open('/page.html', 'p1'); true", "/page.html"));
     try fixture.run(host, "globalThis.same = document.createElement('iframe'); same.src = '/page.html'; document.body.appendChild(same); true");
-    const same_site = try realmOf(try loadedFrame(fixture, host, "/page.html"));
-    try fixture.run(host, "globalThis.cross = document.createElement('iframe'); cross.src = 'http://xsite.mtq1.test/page.html'; document.body.appendChild(cross); true");
-    const cross_site = try realmOf(try loadedFrame(fixture, host, "/page.html"));
+    const same_site = try realmOf(try loadedFrame(fixture, host, "http://localhost/page.html"));
+    // Another site, and a potentially trustworthy one (a loopback address),
+    // so that the secure host page may frame it (no mixed content).
+    try fixture.run(host, "globalThis.cross = document.createElement('iframe'); cross.src = 'http://127.0.0.1/page.html'; document.body.appendChild(cross); true");
+    const cross_site = try realmOf(try loadedFrame(fixture, host, "http://127.0.0.1/page.html"));
     const other_tab = try realmOf(try hostOpenedTab(fixture, "http://localhost/other.html", "/other.html"));
     const host_realm = try realmOf(host);
     const agent = fixture.browser.getAgent() orelse return error.NoAgent;
@@ -163,4 +166,33 @@ test "a window agent's mutation observers are notified though another window age
     // And it is notified of its next mutation too.
     run(other_tab, "node.data = 'c';");
     try expectIn(other_tab, "String(seen)", "2");
+}
+
+test "native code with one tab's realm current queues another tab's mutation observer notify in that other tab's window agent: it runs at that agent's checkpoint though the first's was aborted" {
+    const fixture = try Fixture.start(testing.allocator);
+    defer fixture.stop();
+    const host = try fixture.hostTab();
+    const other = try hostOpenedTab(fixture, "http://localhost/other.html", "/other.html");
+    const other_tab = try realmOf(other);
+    const host_realm = try realmOf(host);
+    const agent = fixture.browser.getAgent() orelse return error.NoAgent;
+
+    try fixture.run(other, "globalThis.seen = 0; new MutationObserver(() => { seen++; }).observe(document.body, { attributes: true }); true");
+    var abort_function: runtime.BuiltinFunction = .{ .steps = abortSteps, .data = agent };
+    try engine.defineBuiltinFunction(host_realm, "abortAgent", 0, &abort_function);
+    // The host page's realm is current - a script of it stays open - and
+    // its job that aborts is queued first.
+    const scope = try engine.prepareToRunScript(host_realm);
+    run(host_realm, "queueMicrotask(() => { abortAgent(); for (;;) {} });");
+    // Native code mutates the other tab's document meanwhile: its record's
+    // notify is the other tab's window agent's, wherever the current realm is.
+    const document: *runtime.Instance = @ptrCast(@alignCast(other.getActiveDocument() orelse return error.NoDocument));
+    const body = (try interfaces.Document.get_body(document)) orelse return error.NoBody;
+    try interfaces.Element.call_setAttribute(body, runtime.DOMString.initInterned("data-mutated"), .{ .domstring = runtime.DOMString.initInterned("1") });
+    // The host page's window agent's checkpoint, aborted.
+    engine.cleanUpAfterRunningScript(scope);
+    engine.resumeScripts(agent);
+    // The other tab's own checkpoint (its script's clean up) notifies it.
+    run(other_tab, "0");
+    try expectIn(other_tab, "String(seen)", "1");
 }
