@@ -178,17 +178,24 @@ pub fn call_captureStream(instance: *runtime.Instance, frameRequestRate: webidl.
 /// capable sRGB unorm8 one), and the other context types, which answer null
 /// as an unsupported value does.
 pub fn call_getContext(instance: *runtime.Instance, contextId: runtime.DOMString, options: webidl.Opt(runtime.JSValue)) anyerror!?typedefs.RenderingContext {
-    _ = options;
     const internal = internalOf(instance) orelse return error.InvalidStateError;
     if (!std.mem.eql(u8, contextId.asSlice(), "2d")) return null;
     switch (internal.mode) {
         // "2d" in the none mode: the 2D context creation algorithm, then the
         // mode is 2d.
         .none => {
+            // 1. Let settings be the result of converting options to the
+            //    dictionary type CanvasRenderingContext2DSettings. (This can
+            //    throw an exception.) Absent, options is null: every member
+            //    its default.
+            const settings: dom.canvas_2d.Settings = if (options.wasPassed())
+                try dom.canvas_2d.convertSettings(engine.currentRealm() orelse instance.ctx, options.getValue(), instance.ctx.allocator)
+            else
+                .{};
             const context = try interfaces.CanvasRenderingContext2D.init(instance.ctx.allocator, instance.ctx);
             errdefer interfaces.CanvasRenderingContext2D.deinit(context);
             const width, const height = bitmapSize(instance);
-            try dom.image_sources.attachContext(context, instance, width, height);
+            try dom.image_sources.attachContext(context, instance, width, height, settings);
             internal.context = context;
             internal.context_kept.made(context);
             internal.mode = .@"2d";

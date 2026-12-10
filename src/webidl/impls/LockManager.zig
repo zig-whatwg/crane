@@ -96,6 +96,7 @@ fn getInternal(instance: *runtime.Instance) ?*InternalState {
 pub fn installHooks() void {
     web_locks.lock_managers.install(.{ .of = lockManagerOf });
     dom.unloading_cleanup.install(&endEnvironment);
+    dom.unloading_cleanup.installGlobalTeardown(&endGlobal);
 }
 
 /// Initialize instance (creates the instance)
@@ -233,6 +234,25 @@ fn endEnvironment(realm: runtime.Context) void {
             record.destroy();
         } else i += 1;
     }
+}
+
+/// The global's end (dom.unloading_cleanup's global teardown: its realm
+/// ends, or a later document of a reused Window is destroyed with no
+/// successor): its Client leaves the registry now, not when the LockManager
+/// object is torn down - a Profile's registry outlives the Browser (lane
+/// conc1 B4), and a Client must not keep its environment's sink and link
+/// past it. Its locks and requests were terminated by `endEnvironment`
+/// (unregister terminates them again, which does nothing). On the
+/// environment's own thread, while its realm lives.
+fn endGlobal(realm: runtime.Context) void {
+    const scope = realm.browser_scope orelse return;
+    const registry = scope.existing(web_locks.Registry) orelse return;
+    const client = registry.clientOf(realm) orelse return;
+    const instance: *runtime.Instance = @ptrCast(@alignCast(client.owner));
+    const internal = getInternal(instance) orelse return;
+    if (internal.client != client) return;
+    internal.client = null;
+    registry.unregister(client);
 }
 
 // ----------------------------------------------------------------------------

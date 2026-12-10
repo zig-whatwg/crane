@@ -53,6 +53,8 @@ fn getOrCreateInternal(instance: *runtime.Instance) !*InternalState {
         .allocator = allocator,
         .context = dom.canvas_2d.Context2D.init(allocator),
     };
+    // The context object keeps its styles' gradients and patterns.
+    internal.context.owner = .of(instance);
     try Registry.set(instance, internal);
     return internal;
 }
@@ -93,8 +95,9 @@ fn contextState(instance: *runtime.Instance) ?*dom.canvas_2d.Context2D {
     return &internal.context;
 }
 
-/// The 2D context creation algorithm, steps 3 and 5, for `canvas`.
-fn attachContext(instance: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32) anyerror!void {
+/// The 2D context creation algorithm, steps 3, 5 and 6, for `canvas`
+/// (step 1, converting the options to `settings`, is getContext's).
+fn attachContext(instance: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32, settings: dom.canvas_2d.Settings) anyerror!void {
     const internal = try getOrCreateInternal(instance);
     // 3. "Initialize context's canvas attribute to point to target."
     try internal.canvas_edge.hold(instance, canvas);
@@ -102,6 +105,9 @@ fn attachContext(instance: *runtime.Instance, canvas: *runtime.Instance, width: 
     // 5. "Set bitmap dimensions to the numeric values of target's width and
     //    height content attributes."
     try setBitmapDimensions(instance, width, height);
+    // 6. "Run the canvas settings output bitmap initialization algorithm,
+    //    given context and settings."
+    internal.context.settings = settings;
 }
 
 /// "Set bitmap dimensions", steps 1 and 2 (steps 4 and 5 set the canvas's

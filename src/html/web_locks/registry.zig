@@ -184,12 +184,21 @@ pub const Error = error{
 };
 
 pub const Registry = struct {
+    /// A Browser's lock managers are its Profile's when the Browser shares
+    /// one (runtime.BrowserScope.ScopeOwner; lane conc1 B4): "separate user
+    /// profiles are separate user agents", and the Browsers of one profile
+    /// are one - a lock one holds is held for all. Each Client leaves at its
+    /// global's end (LockManager's teardown step), so none outlives its
+    /// Browser.
+    pub const scope_owner = .profile;
+
     /// Thread-safe: an entry made on one thread is freed on another.
     allocator: Allocator,
     /// Protects everything below. Held across the lock task queue's steps,
     /// and across a Delivery's `post` - never across its `deinit`.
     mutex: std.Io.Mutex = .init,
-    /// Request ids, unique in this Browser.
+    /// Request ids, unique in this registry (its Browser's, or its
+    /// Profile's).
     next_id: u64 = 1,
     /// For clientIds.
     prng: std.Random.DefaultPrng,

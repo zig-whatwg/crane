@@ -204,8 +204,13 @@ the databases and the caches; each Browser keeps its own for its clock, seed and
 A shared local storage area is read and written under the storage's lock, what it hands script
 copied, and its changes reach every other Browser's Windows as storage events, each Browser firing
 them on its own window thread (HTML 12.2.1 broadcast; `dom.storage_events`); a Browser with no
-Profile keeps today's unlocked maps. sessionStorage is a tab's and never shared. The rest of the
-profile column above moves batch by batch (tmp/plans/conc1-design.md sections 9 and 10).
+Profile keeps today's unlocked maps. sessionStorage is a tab's and never shared. Since B4 the
+BroadcastChannel registry, the Web Locks lock managers, the permission store and the CSP report rate
+limiter are the Profile's too: a message, a held lock or a permission change reaches every Browser of
+the Profile, each delivered to the receiving realm's own thread as before, and every entry a realm
+made leaves its registry at the realm's global's end (so none outlives its Browser in a Profile's
+registry). A Blob sent across Browsers in a message waits for B5 (its BlobData is still its creator's).
+The rest of the profile column above moves batch by batch (tmp/plans/conc1-design.md sections 9-11).
 A shared Profile is in memory only (`error.SharedProfileWithDirectory`): the profile directory - its
 lock, its SQLite stores, the storage sequence and commit timers, and the HTTP cache's persistence -
 moves to the Profile with the network in batch B5 ([ruling conc1-19]); until then a context made with
