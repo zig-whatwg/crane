@@ -7,11 +7,36 @@ const Allocator = std.mem.Allocator;
 /// No units or colors need computation: canonical path text is immutable data.
 /// CSS path() rejects the whole string on error, unlike SVG rendering's prefix.
 pub fn parse(allocator: Allocator, input: []const u8) Allocator.Error!?*values.SharedText {
-    var stream = Stream{ .input = input };
-    stream.whitespace();
-    if (stream.atEnd() or (input[stream.index] != 'M' and input[stream.index] != 'm')) return null;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
+    if (!try canonicalize(allocator, input, &out)) return null;
+    return try values.SharedText.create(allocator, out.items);
+}
+
+/// SVG 2 path data error handling (9.5.4, "Error handling in path data"):
+/// "render a 'path' element up to (but not including) the path command
+/// containing the first error" - the canonical text of every command before
+/// the first error, which may be none (an input that does not begin with a
+/// moveto, or an empty one). HTML's Path2D(path) constructor step 4 reads
+/// path data this way. OWNED by `allocator`, in the form `Reader` and
+/// `Absolutizer` read.
+pub fn parsePrefix(allocator: Allocator, input: []const u8) Allocator.Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    _ = try canonicalize(allocator, input, &out);
+    return out.toOwnedSlice(allocator);
+}
+
+/// Append `input`'s canonical text to `out`, one command at a time: true when
+/// the whole input is valid path data; false at the first error, with `out`
+/// holding the commands before the command that contains it.
+fn canonicalize(allocator: Allocator, input: []const u8, out: *std.ArrayList(u8)) Allocator.Error!bool {
+    var stream = Stream{ .input = input };
+    stream.whitespace();
+    if (stream.atEnd() or (input[stream.index] != 'M' and input[stream.index] != 'm')) return false;
+    // `out`'s length after the last complete command: an error drops what
+    // follows it.
+    var complete: usize = 0;
     var previous: u8 = 0;
     while (!stream.atEnd()) {
         const token = input[stream.index];
@@ -20,33 +45,41 @@ pub fn parse(allocator: Allocator, input: []const u8) Allocator.Error!?*values.S
             stream.index += 1;
             stream.whitespace();
         } else {
-            if (previous == 0 or previous == 'Z' or !numberStart(token)) return null;
+            if (previous == 0 or previous == 'Z' or !numberStart(token)) return fail(out, complete);
             command = switch (previous) {
                 'M' => 'L',
                 'm' => 'l',
                 else => previous,
             };
         }
-        const count = arity(command) orelse return null;
+        const count = arity(command) orelse return fail(out, complete);
         if (out.items.len > 0) try out.append(allocator, ' ');
         try out.append(allocator, if (command == 'z') 'Z' else command);
         for (0..count) |i| {
             if (i > 0) stream.separator();
             const n = if ((command == 'A' or command == 'a') and (i == 3 or i == 4)) stream.flag() else stream.number();
             try out.append(allocator, ' ');
-            try values.appendNumber(n orelse return null, &out, allocator);
+            try values.appendNumber(n orelse return fail(out, complete), out, allocator);
         }
+        complete = out.items.len;
         previous = if (command == 'z') 'Z' else command;
         stream.whitespace();
         if (!stream.atEnd() and input[stream.index] == ',') {
-            if (count == 0) return null;
+            // The comma starts the next command, which the error is in.
+            if (count == 0) return fail(out, complete);
             stream.index += 1;
             stream.whitespace();
             // Commas separate parameters, never commands or end of input.
-            if (stream.atEnd() or !numberStart(input[stream.index])) return null;
+            if (stream.atEnd() or !numberStart(input[stream.index])) return fail(out, complete);
         }
     }
-    return try values.SharedText.create(allocator, out.items);
+    return true;
+}
+
+/// The first error: drop the command it is in.
+fn fail(out: *std.ArrayList(u8), complete: usize) bool {
+    out.shrinkRetainingCapacity(complete);
+    return false;
 }
 
 fn arity(command: u8) ?usize {

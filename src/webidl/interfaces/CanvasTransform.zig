@@ -151,12 +151,12 @@ pub const CanvasTransform = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_rotate = false, // CanvasTransformImpl.call_rotate is a NotImplemented stub
-        .call_scale = false, // CanvasTransformImpl.call_scale is a NotImplemented stub
-        .call_translate = false, // CanvasTransformImpl.call_translate is a NotImplemented stub
-        .call_resetTransform = false, // CanvasTransformImpl.call_resetTransform is a NotImplemented stub
-        .call_transform = false, // CanvasTransformImpl.call_transform is a NotImplemented stub
-        .call_getTransform = false, // CanvasTransformImpl.call_getTransform is a NotImplemented stub
-        .call_setTransform = webidl.exposure.overloadSet("CanvasTransform", "setTransform", .{ false, @hasDecl(CanvasTransformImpl, "call_setTransform__1") }),
+        .call_rotate = @hasDecl(CanvasTransformImpl, "call_rotate"),
+        .call_scale = @hasDecl(CanvasTransformImpl, "call_scale"),
+        .call_translate = @hasDecl(CanvasTransformImpl, "call_translate"),
+        .call_resetTransform = @hasDecl(CanvasTransformImpl, "call_resetTransform"),
+        .call_transform = @hasDecl(CanvasTransformImpl, "call_transform"),
+        .call_getTransform = @hasDecl(CanvasTransformImpl, "call_getTransform"),
+        .call_setTransform = webidl.exposure.overloadSet("CanvasTransform", "setTransform", .{ @hasDecl(CanvasTransformImpl, "call_setTransform"), @hasDecl(CanvasTransformImpl, "call_setTransform__1") }),
     };
 };

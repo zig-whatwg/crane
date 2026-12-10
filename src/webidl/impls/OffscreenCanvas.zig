@@ -213,11 +213,10 @@ fn resized(internal: *InternalState) !void {
 ///      created ("webgl"/"webgpu": "If context is null, then return null").
 ///    - any contextId in detached: an InvalidStateError.
 ///
-/// The settings (alpha, colorSpace, willReadFrequently) are not modelled,
-/// stated, as for the canvas element's context: an sRGB unorm8 context with
-/// alpha.
+/// The offscreen 2D context creation algorithm's step 1 converts options to
+/// its settings (dom.canvas_2d.convertSettings), which the context keeps
+/// for getContextAttributes().
 pub fn call_getContext(instance: *runtime.Instance, contextId: enums.OffscreenRenderingContextId, options: webidl.Opt(runtime.JSValue)) anyerror!?typedefs.OffscreenRenderingContext {
-    _ = options;
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     if (internal.mode == .detached) return error.InvalidStateError;
     switch (contextId) {
@@ -226,13 +225,20 @@ pub fn call_getContext(instance: *runtime.Instance, contextId: enums.OffscreenRe
     }
     switch (internal.mode) {
         .none => {
-            // The offscreen 2D context creation algorithm: a new context
-            // whose associated OffscreenCanvas is this, with an output
-            // bitmap of this's width and height.
+            // The offscreen 2D context creation algorithm: 1. its settings,
+            // converted from options (this can throw; absent, options is
+            // null: every member its default); then a new context whose
+            // associated OffscreenCanvas is this, with an output bitmap of
+            // this's width and height.
+            const settings: dom.canvas_2d.Settings = if (options.wasPassed())
+                try dom.canvas_2d.convertSettings(engine.currentRealm() orelse instance.ctx, options.getValue(), instance.ctx.allocator)
+            else
+                .{};
             const made = try interfaces.OffscreenCanvasRenderingContext2D.initWith(instance.ctx.allocator, instance.ctx, .{
                 .offscreen_canvas = instance,
                 .width = internal.width,
                 .height = internal.height,
+                .settings = settings,
             });
             internal.context_kept.made(made);
             internal.mode = .@"2d";

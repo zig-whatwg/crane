@@ -147,6 +147,9 @@ fn endKeepsInRealm(realm: runtime.Context) void {
         internal.kept = false;
         engine.releasePlatformObject(listener.instance);
     }
+    // The realm's subscriptions leave the store now (lane conc1 B4,
+    // [ruling conc1-29]): a Profile's store outlives the realm's Browser.
+    store.unlistenRealm(realm);
 }
 
 /// 6.3.3: return this's state.

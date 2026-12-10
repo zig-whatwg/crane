@@ -1210,7 +1210,7 @@
     },
     {
       "name": "emulate: user agent, media, viewport",
-      "about": "emulate applies every setting on every call and clears what a call leaves out, and a page tool's answer lists the page's emulation (McpResponse); the color scheme a clear leaves is the host's own (headless Chrome follows the OS appearance), compared with what the page saw before.",
+      "about": "emulate applies every setting on every call and clears what a call leaves out, and a page tool's answer lists the page's emulation (McpResponse); the color scheme a clear leaves is the host's own (headless Chrome follows the OS appearance), compared with what the page saw before. The read after the clear waits up to a second for the cleared viewport to reach the page: Chrome's renderer takes a device metrics clear after the command has answered, and read at once its innerWidth was sometimes still the emulated one (GH #214).",
       "calls": [
         {
           "tool": "navigate_page",
@@ -1266,7 +1266,7 @@
           "tool": "evaluate_script",
           "args": {
             "pageId": 1,
-            "function": "() => [navigator.userAgent === 'Agent/1', matchMedia('(prefers-color-scheme: dark)').matches === window.hostDark, innerWidth === 500]"
+            "function": "async () => { for (let i = 0; i < 100 && innerWidth === 500; i++) await new Promise((resolve) => setTimeout(resolve, 10)); return [navigator.userAgent === 'Agent/1', matchMedia('(prefers-color-scheme: dark)').matches === window.hostDark, innerWidth === 500]; }"
           }
         },
         {
@@ -5299,7 +5299,7 @@
     },
     {
       "name": "structured: emulate: user agent, media, viewport",
-      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate applies every setting on every call and clears what a call leaves out, and a page tool's answer lists the page's emulation (McpResponse); the color scheme a clear leaves is the host's own (headless Chrome follows the OS appearance), compared with what the page saw before.",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate applies every setting on every call and clears what a call leaves out, and a page tool's answer lists the page's emulation (McpResponse); the color scheme a clear leaves is the host's own (headless Chrome follows the OS appearance), compared with what the page saw before. The read after the clear waits up to a second for the cleared viewport to reach the page: Chrome's renderer takes a device metrics clear after the command has answered, and read at once its innerWidth was sometimes still the emulated one (GH #214).",
       "calls": [
         {
           "tool": "navigate_page",
@@ -5355,7 +5355,7 @@
           "tool": "evaluate_script",
           "args": {
             "pageId": 1,
-            "function": "() => [navigator.userAgent === 'Agent/1', matchMedia('(prefers-color-scheme: dark)').matches === window.hostDark, innerWidth === 500]"
+            "function": "async () => { for (let i = 0; i < 100 && innerWidth === 500; i++) await new Promise((resolve) => setTimeout(resolve, 10)); return [navigator.userAgent === 'Agent/1', matchMedia('(prefers-color-scheme: dark)').matches === window.hostDark, innerWidth === 500]; }"
           }
         },
         {
