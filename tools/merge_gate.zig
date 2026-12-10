@@ -10,6 +10,7 @@
 //!   merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<file>]
 //!              [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
 //!   merge_gate --cost-plan --tip=<sha> [--main=<ref>]
+//!   merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
 //!
 //! The evidence directory (default <main checkout>/wpt-results/lanes/<lane>/
 //! evidence/, gitignored: the logs are megabytes, and a committed record
@@ -102,6 +103,21 @@
 //! tip. A merge base from before the row map reads the hot-path list
 //! (tools/merge_gate_hot_paths.txt), any of whose paths needs a pair.
 //!
+//! The A/B's list (lane abfast1, [rulings abfast1-3, -4]; the user's
+//! decision of 2026-12-09, "go 1+2"): the A/B map
+//! (tools/merge_gate_ab_dirs.txt, read at the merge base through
+//! tools/ab_dirs.zig) derives from the lane's paths - a moved tests/wpt
+//! gitlink read through the submodule - the worklist files the A/B must
+//! run: the whole worklist for a WIDE path, else the mapped directories, the
+//! fixed 1-in-4 sample and the changed Crane tests. The A/B out's list.txt
+//! must hold every one (more is allowed) and match the sha256 wpt_ab logged
+//! for it; a diff the map does not name needs no A/B and no ruling. Every
+//! A/B's base must be its tip's merge base with main, or a commit that
+//! differs from it only in docs, or stand by main's `ab-base` ruling
+//! ([ruling abfast1-8]: `<id>\tab-base\t<the A/B's tip>\t<its base>\t<why
+//! main's later non-docs paths are disjoint from the lane's diff and the
+//! A/B's list>`). `--ab-plan` prints the wpt_ab options.
+//!
 //! A release build's graph (lane infra1, queue 244, [ruling infra1-2]): a
 //! lane that changes a file the release builds' configuration depends on
 //! (`changesBuildGraph`: build.zig and the files it imports by path,
@@ -155,6 +171,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const stdout_stream = @import("stdout_stream.zig");
 const cost_rows = @import("cost_rows.zig");
+const ab_dirs = @import("ab_dirs.zig");
 const release_targets = @import("release_targets");
 
 const mem = std.mem;
@@ -1585,6 +1602,12 @@ pub const AbRun = struct {
     compare_file: []const u8 = "",
     bug: BugGate = .{},
     bug_file: []const u8 = "",
+    /// The A/B's list.txt beside its log (lane abfast1), its sha256 as read,
+    /// and the sha256 wpt_ab's log names for the list it ran.
+    list: ?[]const []const u8 = null,
+    list_file: []const u8 = "",
+    list_sha_read: ?[]const u8 = null,
+    list_sha_logged: ?[]const u8 = null,
 
     pub fn hasStep(r: AbRun, s: []const u8) bool {
         for (r.steps) |x| if (mem.eql(u8, x, s)) return true;
@@ -1616,6 +1639,9 @@ pub fn parseAbLog(arena: Allocator, run: *AbRun, text: []const u8) !void {
             run.verify_stable = mem.endsWith(u8, l, ": STABLE");
         } else if (mem.indexOf(u8, l, "== verify: ")) |at| {
             run.verify_not_run = .{ .line_no = n, .line = l[at..] };
+        } else if (mem.indexOf(u8, l, ", list.txt sha256 ")) |at| {
+            // wpt_ab's "list: N files, list.txt sha256 <hex>" (lane abfast1).
+            if (mem.indexOf(u8, l, "list: ") != null) run.list_sha_logged = mem.trim(u8, l[at + ", list.txt sha256 ".len ..], " ");
         }
     }
 }
@@ -1927,7 +1953,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -1953,6 +1979,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
         }
         if (kind == .@"evidence-stands" and EvidenceStands.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: evidence-stands wants <id>\\tevidence-stands\\t<path>\\t<the evidence's tree>\\t<why main's change cannot affect it>", .{n}));
+            continue;
+        }
+        if (kind == .@"ab-base" and AbBaseKey.parse(key) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: ab-base wants <id>\\tab-base\\t<the A/B's tip>\\t<its base>\\t<why main's later non-docs paths are disjoint from the lane's diff and the A/B's list>", .{n}));
             continue;
         }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
@@ -1984,6 +2014,55 @@ pub const EvidenceStands = struct {
         return .{ .path = path, .tree = tree, .reason = reason };
     }
 };
+
+/// An `ab-base` ruling's key ([ruling abfast1-8]): an A/B whose base is not
+/// its tip's merge base with main stands when main rules that main's later
+/// non-docs paths are disjoint from the lane's diff and from the A/B's list -
+/// `<the A/B's tip>\t<its base>\t<why>`, each commit as the A/B's header
+/// names it (any abbreviation of at least 7 digits).
+pub const AbBaseKey = struct {
+    tip: []const u8,
+    base: []const u8,
+    reason: []const u8,
+
+    pub fn parse(key: []const u8) ?AbBaseKey {
+        var it = mem.splitScalar(u8, key, '\t');
+        const tip = mem.trim(u8, it.next() orelse return null, " ");
+        const base = mem.trim(u8, it.next() orelse return null, " ");
+        const reason = mem.trim(u8, it.rest(), " ");
+        if (tip.len < 7 or base.len < 7 or reason.len == 0) return null;
+        return .{ .tip = tip, .base = base, .reason = reason };
+    }
+
+    /// Whether the key names this A/B: its tip and its base, each by a
+    /// common prefix of at least 7 digits.
+    pub fn names(k: AbBaseKey, run: AbRun) bool {
+        return sameCommitPrefix(k.tip, run.compare.tip) and sameCommitPrefix(k.base, run.compare.base);
+    }
+};
+
+/// Two abbreviations of one commit: hex, at least 7 digits each, and the
+/// shorter a prefix of the longer.
+fn sameCommitPrefix(a: []const u8, b: []const u8) bool {
+    if (a.len < 7 or b.len < 7) return false;
+    for (a) |c| if (!std.ascii.isHex(c)) return false;
+    for (b) |c| if (!std.ascii.isHex(c)) return false;
+    const n = @min(a.len, b.len);
+    return mem.eql(u8, a[0..n], b[0..n]);
+}
+
+/// Main's `ab-base` ruling for this A/B, with its held-files line, or null.
+fn abBaseRuling(rulings: []Ruling, held: []const u8, run: AbRun) ?*Ruling {
+    for (rulings) |*r| {
+        if (r.kind != .@"ab-base") continue;
+        const k = AbBaseKey.parse(r.key) orelse continue;
+        if (!k.names(run)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return r;
+    }
+    return null;
+}
 
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
 /// test run, owned by an open issue -
@@ -2240,6 +2319,11 @@ pub const Options = struct {
     memory_paths: ?[]const u8 = null,
     /// `--cost-plan`: print what the tip's cost window must run, and stop.
     cost_plan: bool = false,
+    /// `--ab-plan`: print the wpt_ab list options the tip's A/B must run
+    /// with, and stop (lane abfast1); `--ab-dirs=<file>`: the A/B map from
+    /// this file instead of the merge base's.
+    ab_plan: bool = false,
+    ab_dirs: ?[]const u8 = null,
     /// Where the other lanes' evidence directories are (`<root>/<lane>/
     /// evidence/`): the per-suite floor's references (queue 284). Default:
     /// the main checkout's wpt-results/lanes.
@@ -2359,6 +2443,15 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
                     run.unstable = try parseUnstable(arena, t, 1);
                     run.unstable_file = vp;
                     break;
+                }
+                const list_path = try j(arena, dir, "list.txt");
+                if (text_of(files, list_path)) |t| {
+                    run.list = try ab_dirs.worklistPaths(arena, t);
+                    run.list_file = list_path;
+                    var digest: [32]u8 = undefined;
+                    std.crypto.hash.sha2.Sha256.hash(t, &digest, .{});
+                    const hex = std.fmt.bytesToHex(digest, .lower);
+                    run.list_sha_read = try arena.dupe(u8, &hex);
                 }
                 const bug_path = try j(arena, dir, "bug-compare.txt");
                 if (text_of(files, bug_path)) |t| {
@@ -2698,7 +2791,179 @@ pub const CostPolicy = struct {
     rows: ?[]const u8 = null,
     memory: ?[]const u8 = null,
     suite: ?[]const u8 = null,
+    /// tools/merge_gate_ab_dirs.txt at the merge base (lane abfast1); null:
+    /// a merge base from before the A/B map, whose A/B list nothing checks.
+    ab_dirs: ?[]const u8 = null,
 };
+
+/// What the A/B map at the merge base asks of a lane's diff (lane abfast1,
+/// [rulings abfast1-3, -4]; the user's decision of 2026-12-09, "go 1+2").
+pub const AbNeed = struct {
+    plan: ab_dirs.Plan,
+    /// The worklist files the A/B's list must hold, sorted.
+    required: []const []const u8,
+};
+
+pub const AbDerived = union(enum) {
+    /// No map at the merge base: the A/B's list is not checked.
+    unmapped,
+    /// The map or the tip's worklist does not read: the text says why.
+    bad: []const u8,
+    /// No path the map names changed: no A/B is required.
+    none: ab_dirs.Plan,
+    need: AbNeed,
+};
+
+/// The A/B the diff `base..tip` (its `paths`) needs, from the map in
+/// `policy` and the tip's worklist.
+pub fn deriveAb(arena: Allocator, git: Git, base: []const u8, tip: []const u8, paths: []const []const u8, policy: CostPolicy) !AbDerived {
+    const text = policy.ab_dirs orelse return .unmapped;
+    var problem: ab_dirs.Problem = .{};
+    const map = ab_dirs.parseMap(arena, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.BadLine => return .{ .bad = try std.fmt.allocPrint(arena, "tools/merge_gate_ab_dirs.txt:{d}: {s}", .{ problem.line_no, problem.text }) },
+    };
+    var wpt: ?[]const []const u8 = null;
+    for (paths) |p| if (mem.eql(u8, p, ab_dirs.gitlink)) {
+        wpt = try submoduleChanges(arena, git, base, tip);
+        break;
+    };
+    const p = try ab_dirs.plan(arena, map, paths, wpt);
+    if (!p.required()) return .{ .none = p };
+    const wl_text = (try git.show(arena, tip, "tests/wpt_0_1_worklist.txt")) orelse return .{ .bad = "tests/wpt_0_1_worklist.txt is not at the tip" };
+    const worklist = try ab_dirs.worklistPaths(arena, wl_text);
+    return .{ .need = .{ .plan = p, .required = try ab_dirs.requiredList(arena, p, worklist) } };
+}
+
+/// The paths the tests/wpt gitlink's move changes inside the submodule;
+/// null when either end or the diff cannot be read (a shallow submodule may
+/// lack the old commit): the map's own tests/wpt line decides then.
+fn submoduleChanges(arena: Allocator, git: Git, base: []const u8, tip: []const u8) !?[]const []const u8 {
+    const a = (try gitlinkAt(arena, git, base)) orelse return null;
+    const b = (try gitlinkAt(arena, git, tip)) orelse return null;
+    if (mem.eql(u8, a, b)) return &.{};
+    const out = (try git.run(arena, &.{ "-C", ab_dirs.gitlink, "diff", "--name-only", "--no-renames", a, b })) orelse return null;
+    var list: std.ArrayList([]const u8) = .empty;
+    var it = mem.tokenizeAny(u8, out, "\r\n");
+    while (it.next()) |x| {
+        const t = mem.trim(u8, x, " ");
+        if (t.len > 0) try list.append(arena, t);
+    }
+    return list.items;
+}
+
+/// The commit the tests/wpt gitlink names at `rev`, or null.
+fn gitlinkAt(arena: Allocator, git: Git, rev: []const u8) !?[]const u8 {
+    const out = (try git.run(arena, &.{ "ls-tree", rev, ab_dirs.gitlink })) orelse return null;
+    var it = mem.tokenizeAny(u8, out, " \t\r\n");
+    _ = it.next() orelse return null; // the mode
+    const kind = it.next() orelse return null;
+    if (!mem.eql(u8, kind, "commit")) return null;
+    return it.next();
+}
+
+/// What a plan's list is, for the report.
+fn abScope(arena: Allocator, p: ab_dirs.Plan) ![]const u8 {
+    if (p.wide) return "the whole worklist";
+    var parts: std.ArrayList(u8) = .empty;
+    try parts.appendSlice(arena, "targeted: ");
+    if (p.dirs.len > 0) {
+        try parts.appendSlice(arena, try mem.join(arena, ", ", p.dirs));
+        try parts.appendSlice(arena, " and ");
+    }
+    if (p.crane.len > 0) try parts.print(arena, "{d} changed Crane file(s), ", .{p.crane.len});
+    try parts.appendSlice(arena, "the 1-in-4 sample");
+    return parts.items;
+}
+
+fn reachText(arena: Allocator, r: ab_dirs.Reach) ![]const u8 {
+    return switch (r) {
+        .wide => "the whole worklist",
+        .sample => "the 1-in-4 sample",
+        .none => "no A/B (no runner on the A/B hosts reads it)",
+        .dirs => |d| try mem.join(arena, ",", d),
+    };
+}
+
+/// Why `run`'s list does not stand for `need`, or null.
+pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed) !?[]const u8 {
+    const list = run.list orelse return "no list.txt beside it: copy the A/B out's list.txt with ab.log (the list the A/B ran)";
+    if (run.list_sha_logged) |logged| {
+        const read = run.list_sha_read orelse "";
+        if (!mem.eql(u8, logged, read)) return try std.fmt.allocPrint(arena, "{s} is not the list the A/B ran: its sha256 is {s}, the log names {s}", .{ run.list_file, read, logged });
+    }
+    var have: std.StringHashMapUnmanaged(void) = .empty;
+    for (list) |x| try have.put(arena, x, {});
+    var lacking: usize = 0;
+    var first: []const u8 = "";
+    for (need.required) |r| if (!have.contains(r)) {
+        if (lacking == 0) first = r;
+        lacking += 1;
+    };
+    if (lacking > 0) return try std.fmt.allocPrint(arena, "{s} lacks {d} of the {d} files the diff needs (the first: {s}): an A/B over the list `merge_gate --ab-plan` prints", .{ run.list_file, lacking, need.required.len, first });
+    return null;
+}
+
+/// Whether `run`'s base stands for its tip's merge base with `main_ref`:
+/// the same commit, or one that differs from it only in docs. A base older
+/// or newer than that counts main's own changes as the lane's (or hides a
+/// loss of something main fixed between them) ([ruling abfast1-4]).
+pub fn abBaseStanding(arena: Allocator, git: Git, run: AbRun, main_ref: []const u8) !Standing {
+    const b_text = run.compare.base;
+    const bad = struct {
+        fn f(a: Allocator, comptime fmt: []const u8, args: anytype) !Standing {
+            return .{ .problem = try std.fmt.allocPrint(a, fmt, args), .how = "" };
+        }
+    }.f;
+    const base = (try git.resolve(arena, b_text)) orelse return bad(arena, "its base {s} is no commit here", .{b_text});
+    const atip = (try git.resolve(arena, run.compare.tip)) orelse return bad(arena, "its tip {s} is no commit here", .{run.compare.tip});
+    const mb = (try git.mergeBase(arena, atip, main_ref)) orelse return bad(arena, "its tip {s} has no merge base with {s}", .{ run.compare.tip, main_ref });
+    if (mem.eql(u8, base, mb)) return .{ .problem = null, .how = try std.fmt.allocPrint(arena, "{s} is its tip's merge base with {s}", .{ b_text, main_ref }) };
+    const paths = git.names(arena, base, mb, null) catch return bad(arena, "base {s} is not its tip's merge base with {s} ({s}), and git cannot diff the two", .{ b_text, main_ref, mb[0..10] });
+    var docs: usize = 0;
+    var other: ?[]const u8 = null;
+    for (paths) |p| {
+        if (isDocsPath(p)) docs += 1 else if (other == null) other = p;
+    }
+    if (other) |o| return bad(arena, "base {s} is not its tip's merge base with {s} ({s}): {d} paths differ between them, {s} among them - the A/B would count main's changes as the lane's", .{ b_text, main_ref, mb[0..10], paths.len, o });
+    return .{ .problem = null, .how = try std.fmt.allocPrint(arena, "{s} differs from its tip's merge base with {s} ({s}) only in {d} docs path{s}", .{ b_text, main_ref, mb[0..10], docs, if (docs == 1) "" else "s" }) };
+}
+
+/// What a lane's A/B must list (`merge_gate --ab-plan`).
+pub fn writeAbPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
+    const tip = (try git.resolve(arena, tip_rev)) orelse return w.print("merge_gate --ab-plan: {s} is no commit here\n", .{tip_rev});
+    const base = (try git.mergeBase(arena, tip, main_ref)) orelse return w.print("merge_gate --ab-plan: {s} has no merge base with {s}\n", .{ tip, main_ref });
+    const paths = try git.names(arena, base, tip, null);
+    try w.print("ab plan: tip {s}, merge base {s} with {s}: {d} paths changed\n", .{ tip[0..10], base[0..10], main_ref, paths.len });
+    switch (try deriveAb(arena, git, base, tip, paths, policy)) {
+        .unmapped => try w.print("no A/B map at the merge base (tools/merge_gate_ab_dirs.txt): the A/B's list is not checked\n", .{}),
+        .bad => |why| try w.print("the A/B map at the merge base does not read: {s}\n", .{why}),
+        .none => try w.print("no A/B required: no path the A/B map names changed\n", .{}),
+        .need => |n| {
+            for (n.plan.hits) |h| try w.print("  {s} -> {s} (line {d}): {s}\n", .{ h.path, h.pattern, h.line_no, try reachText(arena, h.reach) });
+            try w.print("list: {d} files ({s})\n", .{ n.required.len, try abScope(arena, n.plan) });
+            if (n.plan.wide) return w.print("wpt_ab options: --full\n", .{});
+            // A listed Crane test by name; any other changed Crane file
+            // (a helper) lists every Crane test: the crane/ directory.
+            var listed: std.StringHashMapUnmanaged(void) = .empty;
+            for (n.required) |r| try listed.put(arena, r, {});
+            var dirs: std.ArrayList([]const u8) = .empty;
+            try dirs.appendSlice(arena, n.plan.dirs);
+            var crane_tests: std.ArrayList([]const u8) = .empty;
+            for (n.plan.crane) |c| {
+                if (listed.contains(c)) try crane_tests.append(arena, c) else {
+                    try dirs.append(arena, ab_dirs.crane_dir);
+                }
+            }
+            const d = try ab_dirs.sortUnique(arena, dirs.items);
+            var opts: std.ArrayList(u8) = .empty;
+            if (d.len > 0) try opts.print(arena, "--dirs={s} ", .{try mem.join(arena, ",", d)});
+            try opts.appendSlice(arena, "--sample");
+            if (crane_tests.items.len > 0) try opts.print(arena, " --crane-tests={s}", .{try mem.join(arena, ",", crane_tests.items)});
+            try w.print("wpt_ab options: {s}\n", .{opts.items});
+        },
+    }
+}
 
 /// What a lane's window must run (`merge_gate --cost-plan`).
 pub fn writeCostPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
@@ -2906,7 +3171,18 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
     // Known timing-bound results, at the merge base like the hot-path list.
     const tb = try parseTimingBound(arena, (try git.show(arena, tip_base, "tools/wpt_loss_dispositions.txt")) orelse "", (try git.show(arena, tip_base, "tools/wpt_build_differences.txt")) orelse "");
 
-    // 2. The A/B and the bug-finding gate.
+    // 2. The A/B and the bug-finding gate. The A/B map at the merge base
+    // says which files its list must hold (lane abfast1, [ruling abfast1-3]).
+    const ab_need = try deriveAb(arena, git, tip_base, tip, lane_paths, policy);
+    switch (ab_need) {
+        .unmapped => {},
+        .bad => |why| try report.refused("A/B map: {s}", .{why}),
+        .none => try report.note("A/B: not required (no path tools/merge_gate_ab_dirs.txt names changed)", .{}),
+        .need => |n| {
+            for (n.plan.hits) |h| try report.note("A/B: {s} -> {s} (line {d}): {s}", .{ h.path, h.pattern, h.line_no, try reachText(arena, h.reach) });
+            try report.note("A/B: its list must hold {d} files ({s})", .{ n.required.len, try abScope(arena, n.plan) });
+        },
+    }
     var ab_ok: ?AbRun = null;
     var ab_nearest: ?[]const u8 = null;
     for (ev.abs) |run| {
@@ -2919,6 +3195,8 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (run.bug.gate == null or run.bug.differences == null or run.bug.build_compare == null) break :blk try std.fmt.allocPrint(arena, "{s} lacks wpt_build_compare's `bug-finding gate:`, `differences:` or `build compare:` line", .{run.bug_file});
             const st = try ctx.standing(run.compare.tip, .runner);
             if (st.problem) |p| break :blk p;
+            if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need)) |p| break :blk p;
+            if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| if (abBaseRuling(ev.rulings, held, run) == null) break :blk p;
             break :blk null;
         };
         if (why) |w| {
@@ -2933,6 +3211,13 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.ok("A/B: {s}, tip {s}", .{ run.file, st.how });
         try report.ok("  {s}:{d}: {s}", .{ run.compare_file, run.compare.header.?.line_no, run.compare.header.?.line });
         try report.ok("  {s}:{d}: {s}", .{ run.file, run.end.?.line_no, run.end.?.line });
+        const base_st = try abBaseStanding(arena, git, run, opts.main_ref);
+        if (base_st.problem) |p| {
+            const r = abBaseRuling(ev.rulings, held, run).?;
+            r.used = true;
+            try report.ok("A/B base: {s} stands by [ruling {s}]: {s} (without it: {s})", .{ run.compare.base, r.id, AbBaseKey.parse(r.key).?.reason, p });
+        } else try report.ok("A/B base: {s}", .{base_st.how});
+        if (ab_need == .need) try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
         try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
         var lost_files: u32 = 0;
         var lost_subs: u32 = 0;
@@ -3018,6 +3303,8 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         } else if (run.compare.files.len + run.compare.subs.len > 0) {
             try report.missing("WPT --repeat=10 --verify: the A/B changed files, and {s} has no `-- verify END ...: STABLE` line", .{run.file});
         } else try report.note("WPT verify: the A/B changed no file and ran no verify (Crane tests the lane added are checked by hand)", .{});
+    } else if (ab_need == .none) {
+        // Noted above: no path the A/B map names changed.
     } else if (!try ruled(ev.rulings, held, .@"ab-waived", "*", &report))
         try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory (a branch that changes nothing a runner runs needs an `ab-waived *` ruling)"});
 
@@ -3341,6 +3628,7 @@ fn policyAt(arena: Allocator, io: Io, git: Git, opts: Options, tip: []const u8) 
     }.f;
     const mb = try git.mergeBase(arena, tip, opts.main_ref);
     var p: CostPolicy = .{};
+    p.ab_dirs = if (opts.ab_dirs) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_ab_dirs.txt") else null;
     if (opts.hot_paths) |path| {
         // An explicit hot-path list: the policy before the row map.
         p.hot = file(arena, io, path);
@@ -3358,6 +3646,7 @@ const usage =
     \\                  [--main=<ref>] [--cost-rows=<file> --memory-paths=<file> | --hot-paths=<file>]
     \\                  [--floor-root=<dir>]
     \\       merge_gate --cost-plan --tip=<sha> [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
+    \\       merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
     \\       (tools/merge_gate.zig says what it checks; --cost-plan prints the rows and passes a tip's
     \\       cost window must run, from the row map and the memory list at its merge base)
     \\
@@ -3371,7 +3660,7 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
                 return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
             }
         }.f;
-        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else {
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else {
             why.* = arg;
             return null;
         }
@@ -3379,6 +3668,13 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
     if (o.cost_plan) {
         if (o.tip.len == 0) {
             why.* = "--cost-plan needs --tip";
+            return null;
+        }
+        return o;
+    }
+    if (o.ab_plan) {
+        if (o.tip.len == 0) {
+            why.* = "--ab-plan needs --tip";
             return null;
         }
         return o;
@@ -3464,6 +3760,11 @@ pub fn main(init: std.process.Init) !u8 {
     if (opts.cost_plan) {
         const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
         try writeCostPlan(arena, w, git, tip_full, opts.main_ref, try policyAt(arena, io, git, opts, tip_full));
+        return @backingInt(Exit.pass);
+    }
+    if (opts.ab_plan) {
+        const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
+        try writeAbPlan(arena, w, git, tip_full, opts.main_ref, try policyAt(arena, io, git, opts, tip_full));
         return @backingInt(Exit.pass);
     }
     if (opts.evidence.len == 0) opts.evidence = try std.fs.path.join(arena, &.{ main_checkout, "wpt-results", "lanes", opts.lane, "evidence" });
@@ -5538,4 +5839,258 @@ test "fixture, a real Linux gate whose one failure was the FLAKY GitHub #199 own
     try testing.expectEqual(@as(usize, 1), t.flaky.len);
     try testing.expectEqualStrings("tests-devtools", t.flaky[0].suite);
     try testing.expectEqualStrings(flaky_name, t.flaky[0].name);
+}
+
+// ---------------------------------------------------------------------------
+// The A/B map (lane abfast1).
+
+const ab_map_text = "src/dom/**\tdom/nodes\tnodes\n" ++ "src/css/**\tcss\tthe cascade\n" ++ "tests/wpt\t*\tthe served tree\n";
+const ab_worklist_text = "# the worklist\ndom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/d.html\nurl/e.html\n";
+
+/// fakeRepo, with a worklist at every commit.
+fn abRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    for ([_][]const u8{ sha_a, sha_b, sha_m, sha_n }) |s| try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:tests/wpt_0_1_worklist.txt", .{s}), ab_worklist_text);
+}
+
+/// The fixture's evidence at `tree`, with `replace` swapped in by path and
+/// `extra` added; paths under `drop` left out.
+fn abEvidence(ar: Allocator, comptime tree: []const u8, replace: []const EvidenceFile, extra: []const EvidenceFile, drop: ?[]const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    outer: for (try evidenceFiles(ar, tree)) |f| {
+        if (drop) |d| if (mem.startsWith(u8, f.path, d)) continue;
+        for (replace) |r| if (mem.eql(u8, r.path, f.path)) {
+            try all.append(ar, r);
+            continue :outer;
+        };
+        try all.append(ar, f);
+    }
+    try all.appendSlice(ar, extra);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings_text });
+    return readEvidence(ar, all.items);
+}
+
+test "the A/B map: the diff's plan and the files it needs, from the map at the merge base and the tip's worklist; no map is the rule before it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    const d = try deriveAb(ar, g.git(), sha_n, sha_b, &.{ "src/dom/a.zig", "tests/dom/a_test.zig", "docs/lessons/l.md" }, .{ .ab_dirs = ab_map_text });
+    try testing.expect(d == .need);
+    // dom/nodes/ and the 1-in-4 sample (the first and the fifth line).
+    try testing.expectEqual(@as(usize, 3), d.need.required.len);
+    try testing.expectEqualStrings("dom/nodes/a.html", d.need.required[0]);
+    try testing.expectEqualStrings("dom/nodes/b.html", d.need.required[1]);
+    try testing.expectEqualStrings("url/e.html", d.need.required[2]);
+    // Nothing the map names.
+    try testing.expect((try deriveAb(ar, g.git(), sha_n, sha_b, &.{ "docs/lessons/l.md", "tests/dom/a_test.zig" }, .{ .ab_dirs = ab_map_text })) == .none);
+    // No map at the merge base.
+    try testing.expect((try deriveAb(ar, g.git(), sha_n, sha_b, &.{"src/dom/a.zig"}, .{})) == .unmapped);
+    // A map that does not parse names its line.
+    const bad = try deriveAb(ar, g.git(), sha_n, sha_b, &.{"src/dom/a.zig"}, .{ .ab_dirs = "src/dom/**\n" });
+    try testing.expect(bad == .bad);
+    try testing.expect(mem.indexOf(u8, bad.bad, "tools/merge_gate_ab_dirs.txt:1") != null);
+}
+
+test "the A/B map: a moved tests/wpt gitlink is read through the submodule; a move it cannot read is the map's tests/wpt line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    const wl = "crane/x1-a.html\ndom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/d.html\nurl/e.html\n";
+    try g.put(ar, "show " ++ sha_b ++ ":tests/wpt_0_1_worklist.txt", wl);
+    try g.put(ar, "ls-tree " ++ sha_n ++ " tests/wpt", "160000 commit 4444444444444444444444444444444444444444\ttests/wpt\n");
+    try g.put(ar, "ls-tree " ++ sha_b ++ " tests/wpt", "160000 commit 5555555555555555555555555555555555555555\ttests/wpt\n");
+    try g.put(ar, "-C tests/wpt diff --name-only --no-renames 4444444444444444444444444444444444444444 5555555555555555555555555555555555555555", "crane/x1-a.html\n");
+    const d = try deriveAb(ar, g.git(), sha_n, sha_b, &.{"tests/wpt"}, .{ .ab_dirs = ab_map_text });
+    try testing.expect(d == .need);
+    try testing.expect(!d.need.plan.wide);
+    // The changed Crane test, and the sample (crane/x1-a.html, url/d.html).
+    try testing.expectEqual(@as(usize, 2), d.need.required.len);
+    try testing.expectEqualStrings("crane/x1-a.html", d.need.required[0]);
+    // sha_m's gitlink is not known: the map's own tests/wpt line, the whole worklist.
+    const w = try deriveAb(ar, g.git(), sha_m, sha_b, &.{"tests/wpt"}, .{ .ab_dirs = ab_map_text });
+    try testing.expect(w == .need);
+    try testing.expect(w.need.plan.wide);
+    try testing.expectEqual(@as(usize, 6), w.need.required.len);
+}
+
+test "wpt_ab's list: the log's list.txt sha256, and the list.txt beside it read with its own" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const list_text = "dom/nodes/a.html\nurl/e.html\n";
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(list_text, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    const ev = try readEvidence(ar, &[_]EvidenceFile{
+        .{ .path = "ab/ab.log", .text = try std.fmt.allocPrint(ar, "list: 2 files, list.txt sha256 {s}\nA/B START 2:56 PM ET 2026-11-28: 2 files; steps ab bug; out /x\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 0 (clean)\n", .{&hex}) },
+        .{ .path = "ab/ab-compare.txt", .text = ab_compare_text },
+        .{ .path = "ab/list.txt", .text = list_text },
+    });
+    const run = ev.abs[0];
+    try testing.expectEqual(@as(usize, 2), run.list.?.len);
+    try testing.expectEqualStrings("ab/list.txt", run.list_file);
+    try testing.expectEqualStrings(&hex, run.list_sha_logged.?);
+    try testing.expectEqualStrings(&hex, run.list_sha_read.?);
+}
+
+test "the check: a targeted A/B's list must hold every file the A/B map needs; a list.txt the A/B did not run is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .ab_dirs = ab_map_text };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+
+    const short = try abEvidence(ar, sha_a, &.{}, &.{.{ .path = "ab/list.txt", .text = "dom/nodes/a.html\nurl/e.html\n" }}, null);
+    const r1 = try check(ar, g.git(), opts, short, held_text, policy);
+    try testing.expect(reportHas(&r1, "MISSING A/B", "ab/list.txt lacks 1 of the 3 files the diff needs (the first: dom/nodes/b.html)"));
+
+    const full = try abEvidence(ar, sha_a, &.{}, &.{.{ .path = "ab/list.txt", .text = "dom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/e.html\n" }}, null);
+    const r2 = try check(ar, g.git(), opts, full, held_text, policy);
+    try testing.expect(reportHas(&r2, "OK A/B list", "ab/list.txt holds the 3 files the diff needs (targeted: dom/nodes and the 1-in-4 sample)"));
+    try testing.expect(!reportHas(&r2, "MISSING A/B", ""));
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+
+    // No list.txt beside the log.
+    const none = try abEvidence(ar, sha_a, &.{}, &.{}, null);
+    const r3 = try check(ar, g.git(), opts, none, held_text, policy);
+    try testing.expect(reportHas(&r3, "MISSING A/B", "no list.txt beside it"));
+
+    // A list.txt that is not the list the A/B ran.
+    const log = "list: 4 files, list.txt sha256 0000000000000000000000000000000000000000000000000000000000000000\nA/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun timers verify; out /x\n-- verify END 3:30 PM ET rc=0 over 2 files: STABLE\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n";
+    const swapped = try abEvidence(ar, sha_a, &.{.{ .path = "ab/ab.log", .text = log }}, &.{.{ .path = "ab/list.txt", .text = "dom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/e.html\n" }}, null);
+    const r4 = try check(ar, g.git(), opts, swapped, held_text, policy);
+    try testing.expect(reportHas(&r4, "MISSING A/B", "is not the list the A/B ran"));
+}
+
+test "the check: a diff the A/B map does not name needs no A/B and no ruling" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    const ev = try abEvidence(ar, sha_a, &.{}, &.{}, "ab/");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n", .ab_dirs = "src/css/**\tcss\tthe cascade\n" });
+    try testing.expect(reportHas(&r, "NOTE A/B: not required", "no path tools/merge_gate_ab_dirs.txt names changed"));
+    try testing.expect(!reportHas(&r, "MISSING A/B", ""));
+    // Before the map, the same evidence is MISSING its A/B.
+    const before = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
+    try testing.expect(reportHas(&before, "MISSING A/B", "no wpt_ab output"));
+}
+
+test "the check: an A/B's base is its tip's merge base with main, or differs from it only in docs" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    // Base sha_n against tip sha_a, whose merge base with main is sha_m.
+    const header = "==== THE A/B 3:14 PM ET: base 2222222222 against tip " ++ sha_a[0..10] ++ "\n";
+    const compare = header ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..];
+    const ev = try abEvidence(ar, sha_a, &.{.{ .path = "ab/ab-compare.txt", .text = compare }}, &.{}, null);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    const r = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r, "MISSING A/B", "base 2222222222 is not its tip's merge base with main (1111111111)"));
+    // Only docs between them: the base stands for the merge base.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "docs/x.md\x00");
+    const r2 = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r2, "OK A/B base", "2222222222 differs from its tip's merge base with main (1111111111) only in 1 docs path"));
+    try testing.expect(!reportHas(&r2, "MISSING A/B", ""));
+    // The fixture's own A/B: its base is its tip's merge base.
+    const own = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r3 = try check(ar, g.git(), opts, own, held_text, policy);
+    try testing.expect(reportHas(&r3, "OK A/B base", "1111111111 is its tip's merge base with main"));
+}
+
+test "--ab-plan prints the wpt_ab list options the diff needs" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    var out: Io.Writer.Allocating = .init(ar);
+    try writeAbPlan(ar, &out.writer, g.git(), sha_b, "main", .{ .ab_dirs = ab_map_text });
+    const t = out.written();
+    try testing.expect(mem.indexOf(u8, t, "ab plan: tip bbbbbbbbbb, merge base 2222222222 with main: 3 paths changed") != null);
+    try testing.expect(mem.indexOf(u8, t, "  src/dom/a.zig -> src/dom/** (line 1): dom/nodes") != null);
+    try testing.expect(mem.indexOf(u8, t, "list: 3 files (targeted: dom/nodes and the 1-in-4 sample)") != null);
+    try testing.expect(mem.indexOf(u8, t, "wpt_ab options: --dirs=dom/nodes --sample") != null);
+    var out2: Io.Writer.Allocating = .init(ar);
+    try writeAbPlan(ar, &out2.writer, g.git(), sha_b, "main", .{ .ab_dirs = "src/css/**\tcss\tx\n" });
+    try testing.expect(mem.indexOf(u8, out2.written(), "no A/B required: no path the A/B map names changed") != null);
+    var out3: Io.Writer.Allocating = .init(ar);
+    try writeAbPlan(ar, &out3.writer, g.git(), sha_b, "main", .{ .ab_dirs = "src/**\t*\tall\n" });
+    try testing.expect(mem.indexOf(u8, out3.written(), "wpt_ab options: --full") != null);
+}
+
+test "the command line: --ab-plan needs --tip" {
+    var why: []const u8 = "";
+    const o = parseArgs(&.{ "--ab-plan", "--tip=abc", "--ab-dirs=/m" }, &why).?;
+    try testing.expect(o.ab_plan);
+    try testing.expectEqualStrings("/m", o.ab_dirs.?);
+    try testing.expect(parseArgs(&.{"--ab-plan"}, &why) == null);
+    try testing.expectEqualStrings("--ab-plan needs --tip", why);
+}
+
+test "an `ab-base` ruling: the A/B's tip, its base and why, each commit by any abbreviation" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-3\tab-base\taaaaaaaaaa\t2222222\tmain's later paths are src/css/m.zig only, outside the lane's diff and its A/B's dom/ list\nx-4\tab-base\taaaaaaaaaa\t2222222\n", &bad);
+    try testing.expectEqual(@as(usize, 1), rs.len);
+    try testing.expectEqual(@as(usize, 1), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: ab-base wants") != null);
+    const k = AbBaseKey.parse(rs[0].key).?;
+    try testing.expectEqualStrings("aaaaaaaaaa", k.tip);
+    try testing.expectEqualStrings("2222222", k.base);
+    var run: AbRun = .{ .file = "ab/ab.log" };
+    run.compare.tip = sha_a[0..10];
+    run.compare.base = "2222222222";
+    try testing.expect(k.names(run));
+    run.compare.base = "1111111111";
+    try testing.expect(!k.names(run));
+}
+
+test "the check: an A/B whose base is not its tip's merge base stands only by an `ab-base` ruling of main's naming that tip and that base" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const header = "==== THE A/B 3:14 PM ET: base 2222222222 against tip " ++ sha_a[0..10] ++ "\n";
+    const compare = header ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..];
+    const held = held_text ++ "- 3:05 PM ET main: [ruling lane1-3] ab-base: main's later paths (src/css/m.zig) are outside the lane's diff and its A/B's list\n";
+    const why = "main's later paths are src/css/m.zig only";
+    const ruled_ev = try abEvidenceRulings(ar, compare, rulings_text ++ "lane1-3\tab-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r = try check(ar, g.git(), opts, ruled_ev, held, policy);
+    try testing.expect(!reportHas(&r, "MISSING A/B", ""));
+    try testing.expect(reportHas(&r, "OK A/B base", "2222222222 stands by [ruling lane1-3]: " ++ why));
+    // A ruling for another base clears nothing.
+    const other = try abEvidenceRulings(ar, compare, rulings_text ++ "lane1-3\tab-base\t" ++ sha_a[0..10] ++ "\t3333333333\t" ++ why ++ "\n");
+    const r2 = try check(ar, g.git(), opts, other, held, policy);
+    try testing.expect(reportHas(&r2, "MISSING A/B", "base 2222222222 is not its tip's merge base"));
+    // A lane's own id (no `[ruling ...]` line from main) clears nothing.
+    const self = try abEvidenceRulings(ar, compare, rulings_text ++ "lane1-9\tab-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r3 = try check(ar, g.git(), opts, self, held, policy);
+    try testing.expect(reportHas(&r3, "MISSING A/B", "base 2222222222 is not its tip's merge base"));
+}
+
+/// The fixture's evidence at sha_a with its ab-compare.txt replaced and
+/// `rulings` as rulings.txt.
+fn abEvidenceRulings(ar: Allocator, compare: []const u8, rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| try all.append(ar, if (mem.eql(u8, f.path, "ab/ab-compare.txt")) .{ .path = f.path, .text = compare } else f);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    return readEvidence(ar, all.items);
 }
