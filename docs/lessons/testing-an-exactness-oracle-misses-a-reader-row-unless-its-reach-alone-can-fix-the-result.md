@@ -34,7 +34,8 @@ Adding them named lang, xml:lang and headingoffset, but not readonly. readonly a
    - a sibling of that anchor: `:has(> :x) + span`. For a state the descendants inherit, the changed element is itself that anchor.
 2. Target an element where the state applies (the number input for `:in-range`, a heading under the `*` targets for `headingoffset`). An attribute case on an element the state does not apply to tests nothing.
 3. Make the oracle name every mismatch before failing. The full recompute after each step leaves styles current, so one missing row cannot hide another.
-4. Keep two groups that one attribute drives from sharing a reach: with a `:has()` rule or a `+` rule on each, one group's walk re-resolves what the other group's row should have reached.
-5. When a drop-one probe still passes, find what covers the row. If it is a fallback that a later batch will narrow (the serial chain, the generation bump), write that down beside the row.
+4. Name the anchor's type in each `:has()` rule (`div:has(...)`, `fieldset:has(...)`). An untyped `:has()` makes every element an anchor, the form among them. Its walk then re-resolved the form whatever the form-owner row said, and the drop-one probe a-form passed until the rules were typed.
+5. Keep two groups that one attribute drives from sharing a reach: with a `:has()` rule or a `+` rule on each, one group's walk re-resolves what the other group's row should have reached.
+6. When a drop-one probe still passes, find what covers the row. If it is a fallback that a later batch will narrow (the serial chain, the generation bump), write that down beside the row.
 
 **Takeaway**: **A reader row is exercised only where its reach is the sole thing that can fix the result: a sibling, a `:has()` anchor, or the element as an anchor for its descendants' state. Put each pseudo-class in those positions in the oracle's sheet, on an element the state applies to, before trusting the oracle's pass.**
