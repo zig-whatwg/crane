@@ -2049,6 +2049,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: ab-base wants <id>\\tab-base\\t<the A/B's tip>\\t<its base>\\t<why main's later non-docs paths are disjoint from the lane's diff and the A/B's list>", .{n}));
             continue;
         }
+        if (kind == .@"cost-base" and AbBaseKey.parse(key) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: cost-base wants <id>\\tcost-base\\t<the window's tip>\\t<its base>\\t<why the pair stands on that base>", .{n}));
+            continue;
+        }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
             continue;
@@ -2128,29 +2132,80 @@ fn abBaseRuling(rulings: []Ruling, held: []const u8, run: AbRun) ?*Ruling {
     return null;
 }
 
-/// RED STUB (lane costbase1): main's `cost-base` ruling for a pair.
+/// Main's `cost-base` ruling for a cost pair whose base is not the merge
+/// base of its window's tip (lane costbase1, [ruling costbase1-1]), with its
+/// held-files line, or null. The key has an `ab-base` key's shape - `<the
+/// window's tip>\t<its base>\t<why the pair stands on that base>` - and is a
+/// kind of its own: a `cost-waived` ruling says no pair was needed, a
+/// `cost-base` ruling that this pair stands on another base.
 pub fn costBaseRuling(rulings: []Ruling, held: []const u8, tip: []const u8, base: []const u8) ?*Ruling {
-    _ = rulings;
-    _ = held;
-    _ = tip;
-    _ = base;
+    for (rulings) |*r| {
+        if (r.kind != .@"cost-base") continue;
+        const k = AbBaseKey.parse(r.key) orelse continue;
+        if (!sameCommitPrefix(k.tip, tip) or !sameCommitPrefix(k.base, base)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return r;
+    }
     return null;
 }
 
-/// RED STUB (lane costbase1): the cost-base check's cut-over.
+/// The cost-base check's cut-over ([ruling costbase1-2]): the US Eastern
+/// minute (YYYYMMDDHHMM, 24-hour) at which the merge_gate that holds a cost
+/// pair's base to its window tip's merge base was installed. A window whose
+/// own WINDOW END line is stamped before it is read as it was before the
+/// check; from it on, every window is checked. Recorded in docs/performance.md
+/// ("The cost base of the day").
 pub const cost_base_check_from: u64 = 202612101200;
 
-/// RED STUB (lane costbase1): a WINDOW END line's stamp.
+/// A window.log `WINDOW END <h:mm> <AM|PM> ET <YYYY-MM-DD> ...` line's stamp,
+/// as `cost_base_check_from` writes one, or null when the line carries no
+/// such time (perf_bench window's `easternTime` with the date).
 pub fn windowEndStamp(line: []const u8) ?u64 {
-    _ = line;
-    return null;
+    const at = mem.indexOf(u8, line, "WINDOW END ") orelse return null;
+    var it = mem.tokenizeScalar(u8, line[at + "WINDOW END ".len ..], ' ');
+    const hm = it.next() orelse return null;
+    const half = it.next() orelse return null;
+    const zone = it.next() orelse return null;
+    const date = it.next() orelse return null;
+    if (!mem.eql(u8, zone, "ET")) return null;
+    const colon = mem.indexOfScalar(u8, hm, ':') orelse return null;
+    const h = std.fmt.parseInt(u64, hm[0..colon], 10) catch return null;
+    const m = std.fmt.parseInt(u64, hm[colon + 1 ..], 10) catch return null;
+    if (h < 1 or h > 12 or m > 59 or hm.len - colon - 1 != 2) return null;
+    const h24 = if (mem.eql(u8, half, "AM")) h % 12 else if (mem.eql(u8, half, "PM")) h % 12 + 12 else return null;
+    if (date.len != 10 or date[4] != '-' or date[7] != '-') return null;
+    const y = std.fmt.parseInt(u64, date[0..4], 10) catch return null;
+    const mo = std.fmt.parseInt(u64, date[5..7], 10) catch return null;
+    const d = std.fmt.parseInt(u64, date[8..10], 10) catch return null;
+    if (mo < 1 or mo > 12 or d < 1 or d > 31) return null;
+    return ((y * 100 + mo) * 100 + d) * 10000 + h24 * 100 + m;
 }
 
-/// RED STUB (lane costbase1): the held-files line that pinned `base`.
+/// The held-files line that announced `base` as a cost base of the day
+/// (tmp/remote/costbase.sh writes "cost base of the day <sha10> ..." through
+/// the window queue's events), the latest such line, or null. Only the
+/// report's wording reads it - no verdict depends on it - so any held-files
+/// line that names the base this way counts.
 pub fn costBaseOfTheDay(held: []const u8, base: []const u8) ?[]const u8 {
-    _ = held;
-    _ = base;
-    return null;
+    const marker = "cost base of the day ";
+    var found: ?[]const u8 = null;
+    var lines = mem.splitScalar(u8, held, '\n');
+    while (lines.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        var from: usize = 0;
+        while (mem.indexOfPos(u8, l, from, marker)) |at| {
+            const start = at + marker.len;
+            var end = start;
+            while (end < l.len and std.ascii.isHex(l[end])) end += 1;
+            if (sameCommitPrefix(l[start..end], base)) {
+                found = l;
+                break;
+            }
+            from = start;
+        }
+    }
+    return found;
 }
 
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
@@ -3008,14 +3063,11 @@ pub fn abBaseStanding(arena: Allocator, git: Git, run: AbRun, main_ref: []const 
     const atip = (try git.resolve(arena, run.compare.tip)) orelse return bad(arena, "its tip {s} is no commit here", .{run.compare.tip});
     const mb = (try git.mergeBase(arena, atip, main_ref)) orelse return bad(arena, "its tip {s} has no merge base with {s}", .{ run.compare.tip, main_ref });
     if (mem.eql(u8, base, mb)) return .{ .problem = null, .how = try std.fmt.allocPrint(arena, "{s} is its tip's merge base with {s}", .{ b_text, main_ref }) };
-    const paths = git.names(arena, base, mb, null) catch return bad(arena, "base {s} is not its tip's merge base with {s} ({s}), and git cannot diff the two", .{ b_text, main_ref, mb[0..10] });
-    var docs: usize = 0;
-    var other: ?[]const u8 = null;
-    for (paths) |p| {
-        if (isDocsPath(p)) docs += 1 else if (other == null) other = p;
-    }
-    if (other) |o| return bad(arena, "base {s} is not its tip's merge base with {s} ({s}): {d} paths differ between them, {s} among them - the A/B would count main's changes as the lane's", .{ b_text, main_ref, mb[0..10], paths.len, o });
-    return .{ .problem = null, .how = try std.fmt.allocPrint(arena, "{s} differs from its tip's merge base with {s} ({s}) only in {d} docs path{s}", .{ b_text, main_ref, mb[0..10], docs, if (docs == 1) "" else "s" }) };
+    return switch (try docsOnlyBetween(arena, git, base, mb)) {
+        .failed => bad(arena, "base {s} is not its tip's merge base with {s} ({s}), and git cannot diff the two", .{ b_text, main_ref, mb[0..10] }),
+        .other => |o| bad(arena, "base {s} is not its tip's merge base with {s} ({s}): {d} paths differ between them, {s} among them - the A/B would count main's changes as the lane's", .{ b_text, main_ref, mb[0..10], o.total, o.path }),
+        .docs => |docs| .{ .problem = null, .how = try std.fmt.allocPrint(arena, "{s} differs from its tip's merge base with {s} ({s}) only in {d} docs path{s}", .{ b_text, main_ref, mb[0..10], docs, if (docs == 1) "" else "s" }) },
+    };
 }
 
 /// Whether `run` was made before the A/B map: its own tip's tree has no
@@ -3460,9 +3512,18 @@ fn findCostRun(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evi
             if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
             if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
             const st = try ctx.standing(run.tip, .build);
-            if (st.problem) |p| break :blk p;
+            if (st.problem) |p| {
+                // A pair on the cost base of the day that a later merge of
+                // main voided: say so, so main can rule on it at once.
+                if (costBaseOfTheDay(ctx.held, run.base) != null) break :blk try dayBaseVoided(arena, ctx, run, p);
+                break :blk p;
+            }
             const base = (try git.resolve(arena, run.base)) orelse break :blk "its base is no commit here";
             if (!try git.isAncestor(arena, base, opts.main_ref)) break :blk try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
+            switch (try costBase(arena, ctx, run)) {
+                .problem => |p| break :blk p,
+                else => {},
+            }
             break :blk null;
         };
         if (why) |w| {
@@ -3474,12 +3535,124 @@ fn findCostRun(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evi
     return .{ .run = null, .nearest = nearest };
 }
 
-/// The window found, and its verdict line, quoted.
+/// The window found, what its base is to its tip, and its verdict line,
+/// quoted.
 fn reportCostRun(arena: Allocator, ctx: *Context, run: CostRun, why: []const u8, report: *Report) !void {
     const st = try ctx.standing(run.tip, .build);
     try report.ok("cost pair ({s}): {s}, tip {s} base {s}, {s}", .{ why, run.dir, run.tip, run.base, st.how });
+    switch (try costBase(arena, ctx, run)) {
+        .before => |ended| try report.ok("cost pair base: {s}: before the cost-base check: the window ended {s}, before its cut-over {s} ([ruling costbase1-2]): its base is read as it was, not checked", .{ run.base, try stampText(arena, ended), try stampText(arena, cost_base_check_from) }),
+        .ok => |how| try report.ok("cost pair base: {s}{s}", .{ how, try dayBaseText(arena, ctx, run) }),
+        .ruled => |by| {
+            by.ruling.used = true;
+            try report.ok("cost pair base: {s} stands by [ruling {s}]: {s} (without it: {s}){s}", .{ run.base, by.ruling.id, AbBaseKey.parse(by.ruling.key).?.reason, by.problem, try dayBaseText(arena, ctx, run) });
+        },
+        // findCostRun refused such a window; never read one as OK.
+        .problem => |p| try report.refused("cost pair base: {s}", .{p}),
+    }
     try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ run.dir, run.verdict.?.line_no, run.verdict.?.line });
     try report.quote(try std.fmt.allocPrint(arena, "cost: {s}", .{run.verdict.?.line}));
+}
+
+/// What a cost window's base is to the tip it timed (lane costbase1, [ruling
+/// costbase1-1]): the merge base of THAT tip with main - the run's own tree,
+/// not the lane's current tip (lesson workflow-a-checks-reference-comes-from-
+/// the-tree-the-run-had-not-the-tip-it-stands-for.md) - or a commit that
+/// differs from it only in docs, or the base main's `cost-base` ruling names.
+/// Any other base would count main's changes between the two as the lane's:
+/// a lane that named the cost base of the day without merging it, or that
+/// merged main after freezing its base console. `--group-plan` cannot see it
+/// (it compares base commits by name, and a mirror has no .git), so the gate
+/// does. A window that ended before the check's cut-over is read as before
+/// ([ruling costbase1-2]); one whose END line has no date is checked.
+const CostBase = union(enum) {
+    /// The window's END stamp, before `cost_base_check_from`.
+    before: u64,
+    ok: []const u8,
+    ruled: struct { ruling: *Ruling, problem: []const u8 },
+    problem: []const u8,
+};
+
+fn costBase(arena: Allocator, ctx: *Context, run: CostRun) !CostBase {
+    if (run.end) |end| if (windowEndStamp(end.line)) |ended| if (ended < cost_base_check_from) return .{ .before = ended };
+    const git = ctx.git;
+    const problem: []const u8 = blk: {
+        const base = (try git.resolve(arena, run.base)) orelse break :blk try std.fmt.allocPrint(arena, "its base {s} is no commit here", .{run.base});
+        const tip = (try git.resolve(arena, run.tip)) orelse break :blk try std.fmt.allocPrint(arena, "its tip {s} is no commit here", .{run.tip});
+        const mb = (try git.mergeBase(arena, tip, ctx.main_ref)) orelse break :blk try std.fmt.allocPrint(arena, "its tip {s} has no merge base with {s}", .{ run.tip, ctx.main_ref });
+        if (mem.eql(u8, base, mb)) return .{ .ok = try std.fmt.allocPrint(arena, "{s} is the merge base of its tip {s} with {s}", .{ run.base, run.tip, ctx.main_ref }) };
+        switch (try docsOnlyBetween(arena, git, base, mb)) {
+            .docs => |n| return .{ .ok = try std.fmt.allocPrint(arena, "{s} differs from the merge base of its tip {s} with {s} ({s}) only in {d} docs path{s}", .{ run.base, run.tip, ctx.main_ref, mb[0..10], n, if (n == 1) "" else "s" }) },
+            .other => |o| break :blk try std.fmt.allocPrint(arena, "base {s} is not the merge base of its tip {s} with {s} ({s}): {d} paths differ between them, {s} among them - the pair would count main's changes as the lane's", .{ run.base, run.tip, ctx.main_ref, mb[0..10], o.total, o.path }),
+            .failed => break :blk try std.fmt.allocPrint(arena, "base {s} is not the merge base of its tip {s} with {s} ({s}), and git cannot diff the two", .{ run.base, run.tip, ctx.main_ref, mb[0..10] }),
+        }
+    };
+    if (costBaseRuling(ctx.rulings, ctx.held, run.tip, run.base)) |r| return .{ .ruled = .{ .ruling = r, .problem = problem } };
+    return .{ .problem = try std.fmt.allocPrint(arena, "{s} (a pair against that tip's merge base, or main's `cost-base` ruling)", .{problem}) };
+}
+
+/// What lies between two commits: only docs (how many), or a path that is
+/// not (the first, and how many differ), or git could not say.
+const BaseDiff = union(enum) { docs: usize, other: struct { path: []const u8, total: usize }, failed };
+
+fn docsOnlyBetween(arena: Allocator, git: Git, a: []const u8, b: []const u8) !BaseDiff {
+    const paths = git.names(arena, a, b, null) catch return .failed;
+    var docs: usize = 0;
+    for (paths) |p| {
+        if (!isDocsPath(p)) return .{ .other = .{ .path = p, .total = paths.len } };
+        docs += 1;
+    }
+    return .{ .docs = docs };
+}
+
+/// " - the cost base of the day <base> (held-files: <its line>)" when a
+/// held-files line pinned the window's base, and "; the tip's merge base
+/// with main is now <m>, <k> first-parent merges of main later" when the
+/// lane merged a newer main after the pair.
+fn dayBaseText(arena: Allocator, ctx: *Context, run: CostRun) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    if (costBaseOfTheDay(ctx.held, run.base)) |line| {
+        const t = mem.trim(u8, line, " ");
+        try out.print(arena, " - the cost base of the day {s} (held-files: {s})", .{ run.base, t[0..@min(t.len, 200)] });
+    }
+    const base = (try ctx.git.resolve(arena, run.base)) orelse return out.items;
+    if (!mem.eql(u8, base, ctx.tip_base)) {
+        try out.print(arena, "; the tip's merge base with {s} is now {s}", .{ ctx.main_ref, ctx.tip_base[0..10] });
+        if (try firstParentCount(arena, ctx.git, base, ctx.tip_base)) |k| try out.print(arena, ", {d} first-parent merges of {s} later", .{ k, ctx.main_ref });
+    }
+    return out.items;
+}
+
+/// The refusal of a pair on the cost base of the day that no longer stands
+/// for the tip (a merge of main changed a file the lane changes, or the lane
+/// changed one again): where the pair stood, and the two ways on.
+fn dayBaseVoided(arena: Allocator, ctx: *Context, run: CostRun, problem: []const u8) ![]const u8 {
+    const base = (try ctx.git.resolve(arena, run.base)) orelse run.base;
+    const tree = (try ctx.git.resolve(arena, run.tip)) orelse run.tip;
+    var moved: []const u8 = "";
+    if (!mem.eql(u8, base, ctx.tip_base)) {
+        const k = try firstParentCount(arena, ctx.git, base, ctx.tip_base);
+        moved = if (k) |n|
+            try std.fmt.allocPrint(arena, ", {d} first-parent merges of {s} before the tip's merge base {s}", .{ n, ctx.main_ref, ctx.tip_base[0..10] })
+        else
+            try std.fmt.allocPrint(arena, ", before the tip's merge base {s}", .{ctx.tip_base[0..10]});
+    }
+    return std.fmt.allocPrint(arena, "a pair on the cost base of the day {s}{s}: {s} - main's `evidence-stands` ruling for that file at {s}, or a new pair", .{ base[0..@min(base.len, 10)], moved, problem, tree[0..@min(tree.len, 10)] });
+}
+
+/// `git rev-list --first-parent --count a..b`, or null.
+fn firstParentCount(arena: Allocator, git: Git, a: []const u8, b: []const u8) !?u64 {
+    const out = (try git.run(arena, &.{ "rev-list", "--first-parent", "--count", try std.fmt.allocPrint(arena, "{s}..{s}", .{ a, b }) })) orelse return null;
+    return std.fmt.parseInt(u64, mem.trim(u8, out, " \t\r\n"), 10) catch null;
+}
+
+/// A `cost_base_check_from` stamp as a person reads it: "h:mm AM ET YYYY-MM-DD".
+fn stampText(arena: Allocator, stamp: u64) ![]const u8 {
+    const m = stamp % 100;
+    const h24 = stamp / 100 % 100;
+    const day = stamp / 10000;
+    const h = if (h24 % 12 == 0) 12 else h24 % 12;
+    return std.fmt.allocPrint(arena, "{d}:{d:0>2} {s} ET {d}-{d:0>2}-{d:0>2}", .{ h, m, if (h24 < 12) "AM" else "PM", day / 10000, day / 100 % 100, day % 100 });
 }
 
 /// A verdict over the bar needs a ruling per row it names.
