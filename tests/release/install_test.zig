@@ -1426,6 +1426,9 @@ const compact_note = [_][]const u8{
     "stack offsets. No URLs, pages or IDs.",
 };
 
+/// Installing on a terminal without the menu asks about crash reports once.
+const answer_crash_question: []const Step = &.{.{ .wait = "[y/N]", .keys = "n\r" }};
+
 /// The one line the installer prints when the menu is skipped and no option
 /// chose the parts: from "install: no menu:" to the end of the line.
 fn noMenuLine(screen: []const u8) ![]const u8 {
@@ -1458,7 +1461,9 @@ test "install: a skipped menu with options that choose no parts says why in one 
     };
     for (cases) |case| {
         for ([_][]const []const u8{ &.{ "--version", "nightly-2026-12-03" }, &.{"--modify-path"} }) |args| {
-            const r = try f.runTerminal(linux_x86, args, case.env, case.t);
+            var t = case.t;
+            t.steps = answer_crash_question;
+            const r = try f.runTerminal(linux_x86, args, case.env, t);
             try testing.expectEqual(@as(u8, 0), r.code);
             const line = try noMenuLine(r.screen);
             var found = false;
@@ -1477,7 +1482,7 @@ test "install: a skipped menu with options that choose no parts says why in one 
         }
     }
     // Options that choose parts say nothing: the flags are the answer.
-    const flags = try f.runTerminal(linux_x86, &.{"--cli"}, &.{}, .{ .rows = 10, .cols = 30 });
+    const flags = try f.runTerminal(linux_x86, &.{"--cli"}, &.{}, .{ .rows = 10, .cols = 30, .steps = answer_crash_question });
     try testing.expectEqual(@as(u8, 0), flags.code);
     try testing.expect(std.mem.indexOf(u8, flags.screen, "no menu") == null);
     // No /dev/tty: a session of its own has none (util-linux's setsid(1)).
@@ -1527,7 +1532,7 @@ test "install: in the compact menu the keys are the full menu's: j and k move, S
     var f: Fixture = try .init(arena.allocator());
     defer f.deinit();
     try fullNightly(&f);
-    const t: Terminal = .{ .rows = 12, .cols = 40, .steps = &.{.{ .wait = compact_ready, .keys = "jj \r" }} };
+    const t: Terminal = .{ .rows = 12, .cols = 40, .steps = &.{.{ .wait = compact_ready, .keys = "j \r" }} };
     const r = try f.runTerminal(linux_x86, &.{}, &.{}, t);
     try testing.expectEqual(@as(u8, 0), r.code);
     try testing.expect(f.exists(nightly_dir ++ "/lib"));
