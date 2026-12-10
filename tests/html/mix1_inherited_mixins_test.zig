@@ -28,11 +28,9 @@ test "includers of inherited mixins alias the exact same delegate function" {
     // NotImplemented stubs, whose delegates then refuse to compile).
     try testing.expectEqual(interfaces.WebGLRenderingContext.call_getContextAttributes, interfaces.WebGL2RenderingContext.call_getContextAttributes);
     try testing.expectEqual(interfaces.WebGLRenderingContext.call_getSupportedExtensions, interfaces.WebGL2RenderingContext.call_getSupportedExtensions);
-    // CanvasPath: every member is a NotImplemented stub, hidden (GH #216),
-    // so the includers' aliases are compared by type and by their shared
-    // `implemented` answer - taking a hidden delegate's value would compile it.
-    try expectHiddenAlias(interfaces.CanvasRenderingContext2D, interfaces.Path2D, "call_moveTo");
-    try expectHiddenAlias(interfaces.CanvasRenderingContext2D, interfaces.OffscreenCanvasRenderingContext2D, "call_arc");
+    // CanvasPath, shared by both 2D contexts and Path2D (implemented: GH #221).
+    try testing.expectEqual(interfaces.CanvasRenderingContext2D.call_moveTo, interfaces.Path2D.call_moveTo);
+    try testing.expectEqual(interfaces.CanvasRenderingContext2D.call_arc, interfaces.OffscreenCanvasRenderingContext2D.call_arc);
     // CanvasState, the 2D contexts' other shared mixin, which is implemented.
     try testing.expectEqual(interfaces.CanvasRenderingContext2D.call_save, interfaces.OffscreenCanvasRenderingContext2D.call_save);
     // PaintTimingMixin

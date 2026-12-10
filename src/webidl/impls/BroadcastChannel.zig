@@ -93,6 +93,13 @@ const Destination = struct {
 /// A Browser's BroadcastChannels that are not closed, in creation order: a
 /// supplement of its scope, reached from any of its threads.
 const Registry = struct {
+    /// A Browser's channels are its Profile's when the Browser shares one
+    /// (runtime.BrowserScope.ScopeOwner; lane conc1 B4): HTML 9.6's
+    /// destinations are every BroadcastChannel of the user agent with the
+    /// name and storage key, in any of its Browsers. Each entry leaves at
+    /// its realm's end (`endInRealm`), so none outlives its Browser.
+    pub const scope_owner = .profile;
+
     allocator: std.mem.Allocator,
     /// Protects `entries`. Never held across a channel's steps: posting to a
     /// sink takes only the sink's own lock.
@@ -118,6 +125,12 @@ const Registry = struct {
     fn of(realm: runtime.Context) ?*Registry {
         const scope = realm.browser_scope orelse return null;
         return scope.of(Registry) catch null;
+    }
+
+    /// The registry if one was made: a realm's end makes none.
+    fn existing(realm: runtime.Context) ?*Registry {
+        const scope = realm.browser_scope orelse return null;
+        return scope.existing(Registry);
     }
 
     fn add(self: *Registry, entry: Entry) !void {
@@ -163,10 +176,12 @@ const Registry = struct {
                 i += 1;
                 continue;
             }
-            // No room to hand it over: it stays listed, and its channel
-            // stays a destination until close() or the channel's teardown.
-            out.append(allocator, self.entries.items[i]) catch return;
-            _ = self.entries.orderedRemove(i);
+            // No room to hand it over: it leaves the list all the same, its
+            // copies freed here (its keep stays, and ends with its realm). A
+            // listed entry must not outlive its realm: a Profile's registry
+            // outlives the realm's Browser (lane conc1 B4).
+            const entry = self.entries.orderedRemove(i);
+            out.append(allocator, entry) catch self.free(entry);
         }
     }
 
@@ -206,7 +221,7 @@ fn register(instance: *runtime.Instance) !void {
 }
 
 fn unregister(instance: *runtime.Instance) void {
-    const registry = Registry.of(instance.ctx) orelse return;
+    const registry = Registry.existing(instance.ctx) orelse return;
     registry.remove(instance);
 }
 
@@ -292,7 +307,7 @@ pub fn installHooks() void {
 /// ends the channel at ContextDestroyed (CloseInternal). The closed flag is
 /// left as script set it: postMessage on such a channel returns at step 1.
 fn endInRealm(realm: runtime.Context) void {
-    const registry = Registry.of(realm) orelse return;
+    const registry = Registry.existing(realm) orelse return;
     var taken: std.ArrayListUnmanaged(Entry) = .empty;
     defer taken.deinit(realm.allocator);
     registry.takeRealm(realm, &taken, realm.allocator);
@@ -357,6 +372,10 @@ pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue) a
     // approximation: the spec decides it now).
     const registry = Registry.of(instance.ctx) orelse return;
     var destinations = try registry.destinationsOf(instance, internal.name, source_key, allocator);
+    // Each delivery is the registry's: freed on its destination's thread,
+    // which may be another Browser's, after this realm and its Browser
+    // ended (lane conc1 B4).
+    const delivery_allocator = registry.allocator;
     defer {
         for (destinations.items) |destination| destination.sink.release();
         destinations.deinit(allocator);
@@ -364,7 +383,7 @@ pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue) a
     // "9. For each destination in destinations, queue a global task on the
     // DOM manipulation task source given destination's relevant global
     // object." Outside the registry's lock: each post allocates.
-    for (destinations.items) |destination| queueDelivery(destination, serialized.serialized, serialized.shared_memory, serialized.attachments, source_origin, allocator);
+    for (destinations.items) |destination| queueDelivery(destination, serialized.serialized, serialized.shared_memory, serialized.attachments, source_origin, delivery_allocator);
 }
 
 /// Nothing is transferred: the transfer list is empty, so this is never
