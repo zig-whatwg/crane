@@ -15,9 +15,9 @@
 //! allocation of Browser.init fails in turn, and the heap's growth probes
 //! (a test build's heap asks the host allocator for a byte before it grows,
 //! runtime.BrowserScope.probeAllocator) are let through. `with_heap_probes`
-//! fails those too, so the first navigate's realm and Window creation fail
-//! part made: the failed Browser's heap then reports what of them it still
-//! holds at its end - GH #313's red, skipped until #313 is fixed.
+//! fails those too, so the first navigate's realm, Window and initial
+//! about:blank document are made in part, and the failed Browser's heap
+//! must hold nothing of them at its end (GH #313).
 //!
 //! tests/html is one executable: nothing here assumes it runs first.
 
@@ -226,15 +226,15 @@ test "#310: Browser.init failing at any of its own allocations leaks nothing and
 }
 
 test "#313: Browser.init failing inside its first navigate's realm and Window creation leaves nothing of them in its heap" {
-    // [ruling conc1-36]: GH #313's red, run once #313 is fixed (delete the
-    // skip then). The heap's growth probes fail too, so the first
-    // navigate's realm and Window are made in part: the failed Browser's
-    // heap reports what it still holds of them at its end (7 such steps on
-    // 2026-12-10: Window.InternalState, State blocks, a node).
-    _ = &sweepWithHeapProbes;
-    return error.SkipZigTest;
-}
-
-fn sweepWithHeapProbes() !void {
+    // The heap's growth probes fail too, so the first navigate's realm,
+    // Window and initial about:blank document are made in part. Until GH
+    // #313 eight steps left blocks (2026-12-10, Linux): the Window's
+    // internal state when its top-level browsing context failed; the
+    // Browser record's tab list when the page failed after announcing its
+    // tab; the initial document, its origin and strings when its html
+    // element failed. A general block alive at the failed Browser's end is
+    // logged as an error, which fails this test. A typed State block (the
+    // Window's internal state) is logged only at warn: its own test pins it
+    // (tests/v8/rfail1_window_init_failure_test.zig; GH #317).
     try sweep(.with_heap_probes);
 }
