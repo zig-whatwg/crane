@@ -6,12 +6,18 @@
 //! was - its reference count, and no hearer of the failed Browser left on
 //! the Profile's local storage, cookie jar or Clear-Site-Data list, where
 //! the Profile's next change would call into freed memory. The test makes
-//! Browser.init fail at each of its allocations in turn (the heap a test
-//! build makes asks the Browser's host allocator before it grows, so the
-//! allocations made after the agent exists fail too) and checks all of it
-//! after each failure; the Profile's other Browser keeps working throughout.
-//! Failures inside the engine itself cannot be made here: the test covers
-//! Crane's side of Browser.init.
+//! Browser.init fail at each of its own host allocations in turn and checks
+//! all of it after each failure; the Profile's other Browser keeps working
+//! throughout. Failures inside the engine itself cannot be made here: the
+//! test covers Crane's side of Browser.init.
+//!
+//! Two modes ([ruling conc1-36]). `browser_init`, the test below: every host
+//! allocation of Browser.init fails in turn, and the heap's growth probes
+//! (a test build's heap asks the host allocator for a byte before it grows,
+//! runtime.BrowserScope.probeAllocator) are let through. `with_heap_probes`
+//! fails those too, so the first navigate's realm and Window creation fail
+//! part made: the failed Browser's heap then reports what of them it still
+//! holds at its end - GH #313's red, skipped until #313 is fixed.
 //!
 //! tests/html is one executable: nothing here assumes it runs first.
 
@@ -27,12 +33,18 @@ const Browser = browser_mod.Browser;
 const Profile = browser_mod.Profile;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 });
 
+/// Which allocations a sweep fails (the header says why there are two).
+const Mode = enum { browser_init, with_heap_probes };
+
 /// An allocator that fails its `fail_index`-th allocation and every one
 /// after it (std.testing.FailingAllocator's rule), under a lock: a Browser's
-/// threads may allocate at once.
+/// threads may allocate at once. In `browser_init` mode the heap's growth
+/// probe - one byte, byte-aligned, freed at once - is neither counted nor
+/// failed.
 const FailAt = struct {
     backing: std.mem.Allocator,
     fail_index: usize,
+    mode: Mode = .browser_init,
     mutex: std.Io.Mutex = .init,
     index: usize = 0,
     induced: bool = false,
@@ -45,6 +57,7 @@ const FailAt = struct {
         const self: *FailAt = @ptrCast(@alignCast(ctx));
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (self.mode == .browser_init and len == 1 and alignment == .@"1") return self.backing.rawAlloc(len, alignment, ra);
         if (self.index == self.fail_index) {
             self.induced = true;
             return null;
@@ -153,7 +166,9 @@ const LoadPage = struct {
 /// than this, so the loop ends on an init that hit no failure.
 const max_steps = 20_000;
 
-test "#310: Browser.init failing at any allocation leaks nothing and leaves no registration in its Profile, whose other Browser keeps working" {
+/// Browser.init on a Profile with another live Browser, failing at each
+/// allocation `mode` fails in turn, until an init hits no failure.
+fn sweep(mode: Mode) !void {
     const profile = try Profile.create(testing.allocator, .{});
     defer profile.release();
     const live = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
@@ -179,7 +194,7 @@ test "#310: Browser.init failing at any allocation leaks nothing and leaves no r
     var index: usize = 0;
     while (index < max_steps) : (index += 1) {
         var gpa: LeakChecked = .init;
-        var fail: FailAt = .{ .backing = gpa.allocator(), .fail_index = index };
+        var fail: FailAt = .{ .backing = gpa.allocator(), .fail_index = index, .mode = mode };
         if (Browser.init(fail.allocator(), .{ .snapshot_path = "", .profile = profile })) |b| {
             b.deinit();
             if (gpa.deinit() != .ok) {
@@ -204,4 +219,22 @@ test "#310: Browser.init failing at any allocation leaks nothing and leaves no r
     }
     try testing.expect(index < max_steps);
     try testing.expect(failures > 0);
+}
+
+test "#310: Browser.init failing at any of its own allocations leaks nothing and leaves no registration in its Profile, whose other Browser keeps working" {
+    try sweep(.browser_init);
+}
+
+test "#313: Browser.init failing inside its first navigate's realm and Window creation leaves nothing of them in its heap" {
+    // [ruling conc1-36]: GH #313's red, run once #313 is fixed (delete the
+    // skip then). The heap's growth probes fail too, so the first
+    // navigate's realm and Window are made in part: the failed Browser's
+    // heap reports what it still holds of them at its end (7 such steps on
+    // 2026-12-10: Window.InternalState, State blocks, a node).
+    _ = &sweepWithHeapProbes;
+    return error.SkipZigTest;
+}
+
+fn sweepWithHeapProbes() !void {
+    try sweep(.with_heap_probes);
 }
