@@ -11,9 +11,13 @@
 //! - Linux (proc_linux.zig, lane tl2): /proc/<pid>/stat and
 //!   /proc/<pid>/status. The footprint is RssAnon + VmSwap, the process's
 //!   own anonymous memory, resident or swapped; CPU moves in clock ticks
-//!   (10 ms); instructions and cycles are not measured (0, which the
-//!   collector writes as "not measured"). Every published figure is macOS's: a Linux row is
-//!   compared only with a Linux row of the same host.
+//!   (10 ms); no process's own instructions or cycles (0). They are the
+//!   launch's instead (`LaunchCounts`, perf_event_linux.zig, lane icount1):
+//!   user-space counters opened before the engine starts and inherited by
+//!   every process and thread it starts, where the host lets the user count
+//!   (kernel.perf_event_paranoid 2 or less); where it does not, none (the
+//!   collector writes "not measured"). Every published figure is macOS's: a
+//!   Linux row is compared only with a Linux row.
 //!
 //! The set is the launched process and all its descendants, plus - for an
 //! engine whose processes launchd starts, Safari's WebKit processes - every
@@ -45,8 +49,9 @@ pub const supported = switch (builtin.os.tag) {
     else => false,
 };
 
-/// Whether the host counts the instructions a process retires
-/// (`Usage.instructions`); where it does not, they read 0.
+/// Whether the host counts the instructions each process retires
+/// (`Usage.instructions`); where it does not, they read 0. Linux counts a
+/// launch's instead, where the host allows it (`LaunchCounts`).
 pub const counts_instructions = builtin.os.tag == .macos;
 
 /// Now, in the clock a process's start time uses.
@@ -225,6 +230,7 @@ pub const Reading = struct {
                 r.count += 1;
             }
         }
+        if (sel.counters) |c| r.counted = c.read();
         return r;
     }
 
@@ -284,6 +290,12 @@ pub const Reading = struct {
             d.instructions += u.instructions -| ins0;
             d.cycles += u.cycles -| cyc0;
         }
+        // The launch's own counters (Linux): every process and thread of the
+        // engine from its first instruction, so nothing is lost to a process
+        // that started or ended between the readings.
+        d.instructions += r.counted.instructions -| before.counted.instructions;
+        d.cycles += r.counted.cycles -| before.counted.cycles;
+        d.main_instructions = r.counted.main_instructions -| before.counted.main_instructions;
         return d;
     }
 };

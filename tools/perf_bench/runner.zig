@@ -317,28 +317,36 @@ const Live = struct {
     notices: Notices = .{},
 
     fn reading(self: *Live) proc.Reading {
-        return self.readingOf(true);
+        return self.readingOf(true, true);
     }
 
     /// The launched trees alone (no process matched by name): what the
     /// runner may kill at a launch's end - a WebKit process matched by name
     /// could still be another app's.
     fn treeReading(self: *Live) proc.Reading {
-        return self.readingOf(false);
+        return self.readingOf(false, false);
     }
 
-    fn readingOf(self: *Live, with_names: bool) proc.Reading {
+    /// The set's memory, its counters left unread: the sampler's (a read of
+    /// a launch's inherited counter reaches every thread of the engine).
+    fn memoryReading(self: *Live) proc.Reading {
+        return self.readingOf(true, false);
+    }
+
+    fn readingOf(self: *Live, with_names: bool, with_counters: bool) proc.Reading {
         // One set, or the sum of an instances row's sets (their pids differ).
         var total: proc.Reading = .{};
         for (self.selectors[0..self.selector_count]) |sel| {
             var s = sel;
             if (!with_names) s.names = &.{};
+            if (!with_counters) s.counters = null;
             const r = proc.Reading.take(s);
             for (r.all()) |u| {
                 if (total.count >= proc.max_processes) break;
                 total.usages[total.count] = u;
                 total.count += 1;
             }
+            total.counted = total.counted.add(r.counted);
         }
         return total;
     }
@@ -402,7 +410,7 @@ const Live = struct {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
             const c = self.collector orelse continue;
-            const r = self.reading();
+            const r = self.memoryReading();
             c.notePeak(r.footprint());
         }
     }
@@ -493,6 +501,8 @@ pub const PressureLink = struct {
 const Process = struct {
     child: std.process.Child,
     pid: i32,
+    /// The launch's counters (Linux; `counting.spawn`), closed at its end.
+    counted: counting.Launch = .{},
     stdin: ?Io.File = null,
     exited: std.atomic.Value(bool) = .init(false),
     term_text: [64]u8 = undefined,
@@ -536,6 +546,7 @@ const Process = struct {
         }
         if (self.waiter) |t| t.join();
         self.waiter = null;
+        self.counted.finish();
     }
 
     fn waitFor(self: *Process, ms: u32) void {
@@ -881,7 +892,7 @@ pub const Runner = struct {
             processes[started] = .{ .child = undefined, .pid = 0, .io = self.io };
             const launched_abs = proc.absoluteNow();
             const p = &processes[started];
-            p.child = std.process.spawn(self.io, .{
+            const spawn_options: std.process.SpawnOptions = .{
                 .argv = l.argv,
                 .environ_map = &env,
                 .stdin = if (l.stdin_pipe) .pipe else .ignore,
@@ -889,10 +900,18 @@ pub const Runner = struct {
                 .stdout = .{ .file = log_file },
                 .stderr = .{ .file = log_file },
                 .pgid = 0,
-            }) catch |err| {
+            };
+            // Linux: through a launcher thread whose counters every process
+            // and thread of the engine inherits (lane icount1).
+            const spawned = if (comptime counting.supported)
+                counting.spawn(&p.counted, self.io, spawn_options)
+            else
+                std.process.spawn(self.io, spawn_options);
+            p.child = spawned catch |err| {
                 ending = .{ .driver = try std.fmt.allocPrint(arena, "spawn {s}: {t}", .{ l.argv[0], err }) };
                 break;
             };
+            if (p.counted.open_error) |err| log_file.writeStreamingAll(self.io, std.fmt.allocPrint(arena, "perf_bench: instructions not counted: perf_event_open: {t} (kernel.perf_event_paranoid must be 2 or less)\n", .{err}) catch "") catch {};
             p.pid = p.child.id.?;
             p.stdin = p.child.stdin;
             p.child.stdin = null;
@@ -901,7 +920,12 @@ pub const Runner = struct {
             {
                 self.live.mutex.lockUncancelable(self.io);
                 defer self.live.mutex.unlock(self.io);
-                self.live.selectors[self.live.selector_count] = .{ .root = p.pid, .names = l.names, .started_after = launched_abs };
+                self.live.selectors[self.live.selector_count] = .{
+                    .root = p.pid,
+                    .names = l.names,
+                    .started_after = launched_abs,
+                    .counters = if (p.counted.instructions != null) p.counted.source() else null,
+                };
                 self.live.selector_count += 1;
             }
             switch (l.drive) {

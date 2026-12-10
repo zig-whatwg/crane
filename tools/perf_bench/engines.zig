@@ -27,6 +27,7 @@
 //!               WebDriver's tree.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const journal = @import("journal.zig");
@@ -280,6 +281,21 @@ pub const chrome_flags = [_][]const u8{
     "--use-mock-keychain",
 };
 
+/// Chrome's flags on the host's OS beside `chrome_flags`. Linux: no sandbox.
+/// Ubuntu 26.04 restricts unprivileged user namespaces to programs with an
+/// AppArmor profile (kernel.apparmor_restrict_unprivileged_userns = 1), and a
+/// Chrome for Testing copy has none, so its namespace sandbox cannot start
+/// and it exits ("No usable sandbox"); puppeteer's documented setting for such
+/// a host is --no-sandbox. The process model is the same (a zygote, renderer,
+/// GPU and utility processes); the renderers run without the seccomp-bpf
+/// filter and the broker. Every row records the flag (lane icount1).
+pub fn chromeOsFlags(os: std.Target.Os.Tag) []const []const u8 {
+    return switch (os) {
+        .linux => &.{"--no-sandbox"},
+        else => &.{},
+    };
+}
+
 /// Crane's console: no proxy (the pages are on loopback), and evaluation and
 /// load ceilings above any page's own timeout (the runner's decide).
 pub const crane_flags = [_][]const u8{ "--proxy=direct", "--timeout=900000" };
@@ -433,6 +449,10 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
         .chrome => {
             try argv.append(arena, pin.binary);
             for (chrome_flags) |f| {
+                try argv.append(arena, f);
+                try flags.append(arena, f);
+            }
+            for (chromeOsFlags(builtin.os.tag)) |f| {
                 try argv.append(arena, f);
                 try flags.append(arena, f);
             }
@@ -609,6 +629,8 @@ test "each engine's command line, and the flags the journal records" {
     try testing.expectEqualStrings("--user-data-dir=/p/1", chrome.argv[chrome.argv.len - 2]);
     try testing.expectEqualStrings(url, chrome.argv[chrome.argv.len - 1]);
     try testing.expectEqualStrings("--user-data-dir=<profile>", chrome.flags[chrome.flags.len - 1]);
+
+    try expectStrings(chromeOsFlags(builtin.os.tag), chrome.argv[1 + chrome_flags.len ..][0..chromeOsFlags(builtin.os.tag).len]);
 
     const firefox = try launch(a, .{ .name = .firefox, .version = "146", .build = "b", .binary = "/f/firefox", .sha256 = sha }, url, "/p/2", 0);
     try expectStrings(&.{ "/f/firefox", "--headless", "--no-remote", "--profile", "/p/2", url }, firefox.argv);
@@ -900,6 +922,11 @@ test "a pin set's Crane builds share one CPU target; the drift control keeps its
     try checkPinSet(&.{ tip, fast, base, native_control }, .{});
     // Still one pin per engine.
     try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, control, control }, .{}));
+}
+
+test "Chrome on Linux runs without its namespace sandbox, which an unprofiled copy cannot start there; on macOS as before" {
+    try expectStrings(&.{"--no-sandbox"}, chromeOsFlags(.linux));
+    try testing.expectEqual(@as(usize, 0), chromeOsFlags(.macos).len);
 }
 
 test "Ladybird's pin needs WebDriver and launches WebDriver headless with a fresh profile" {

@@ -93,19 +93,38 @@ pub const Counter = struct {
 
     /// A counter on thread `pid` (0: the calling thread), any CPU.
     pub fn open(kind: Kind, pid: linux.pid_t, inherit: bool) OpenError!Counter {
-        _ = kind;
-        _ = pid;
-        _ = inherit;
-        return error.Unsupported;
+        if (comptime !supported) return error.Unsupported;
+        var attr = attrFor(kind, inherit);
+        const rc = linux.perf_event_open(&attr, pid, -1, -1, linux.PERF.FLAG.FD_CLOEXEC);
+        return switch (linux.errno(rc)) {
+            .SUCCESS => .{ .fd = @intCast(rc) },
+            .ACCES, .PERM => error.NotPermitted,
+            .SRCH => error.NoSuchProcess,
+            .NOENT, .NODEV, .OPNOTSUPP, .INVAL => error.Unsupported,
+            else => error.Unexpected,
+        };
     }
 
+    /// The count and its times now; null when the read fails.
     pub fn read(self: Counter) ?Value {
-        _ = self;
-        return null;
+        if (comptime !supported) return null;
+        var buf: [3]u64 = undefined;
+        while (true) {
+            const rc = linux.read(self.fd, @ptrCast(&buf), @sizeOf(@TypeOf(buf)));
+            switch (linux.errno(rc)) {
+                .SUCCESS => {
+                    if (rc != @sizeOf(@TypeOf(buf))) return null;
+                    return .{ .count = buf[0], .enabled_ns = buf[1], .running_ns = buf[2] };
+                },
+                .INTR => continue,
+                else => return null,
+            }
+        }
     }
 
     pub fn close(self: Counter) void {
-        _ = self;
+        if (comptime !supported) return;
+        _ = linux.close(self.fd);
     }
 };
 
@@ -124,8 +143,17 @@ pub const Launch = struct {
 
     /// What the counters read now.
     pub fn counts(self: *const Launch) proc.LaunchCounts {
-        _ = self;
-        return .{};
+        return .{
+            .instructions = estimateOf(self.instructions),
+            .cycles = estimateOf(self.cycles),
+            .main_instructions = estimateOf(self.main_instructions),
+        };
+    }
+
+    fn estimateOf(c: ?Counter) u64 {
+        const counter = c orelse return 0;
+        const v = counter.read() orelse return 0;
+        return v.estimate();
     }
 
     /// The counters as a selector reads them.
@@ -141,7 +169,17 @@ pub const Launch = struct {
     /// Releases the launcher thread and closes the counters: after the
     /// launch's processes ended and no reading uses them.
     pub fn finish(self: *Launch) void {
-        _ = self;
+        if (comptime !supported) return;
+        if (self.release_fd >= 0) {
+            _ = linux.close(self.release_fd);
+            self.release_fd = -1;
+        }
+        if (self.thread) |t| t.join();
+        self.thread = null;
+        inline for (.{ "instructions", "cycles", "main_instructions" }) |field| {
+            if (@field(self, field)) |c| c.close();
+            @field(self, field) = null;
+        }
     }
 };
 
@@ -150,8 +188,89 @@ pub const Launch = struct {
 /// thread's counter. A host that refuses the counters gets the spawn alone
 /// (`launch.open_error` says why).
 pub fn spawn(launch: *Launch, io: Io, options: std.process.SpawnOptions) std.process.SpawnError!std.process.Child {
-    _ = launch;
-    return std.process.spawn(io, options);
+    if (comptime !supported) return std.process.spawn(io, options);
+    // Both pipes close on exec: the engine inherits neither end.
+    var ready: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&ready, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
+    var release: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&release, .{ .CLOEXEC = true })) != .SUCCESS) {
+        closeAll(&ready);
+        return error.SystemResources;
+    }
+    var job: Job = .{ .launch = launch, .io = io, .options = &options, .ready_w = ready[1], .release_r = release[0] };
+    const thread = std.Thread.spawn(.{}, launcher, .{&job}) catch {
+        closeAll(&ready);
+        closeAll(&release);
+        return error.SystemResources;
+    };
+    // The launcher writes one byte when the spawn has returned; its fields
+    // are not written after that.
+    waitByte(ready[0]);
+    _ = linux.close(ready[0]);
+    launch.thread = thread;
+    launch.release_fd = release[1];
+    const child = job.result catch |err| {
+        launch.finish();
+        return err;
+    };
+    // The engine's main thread alone (its tid is its pid): opened after the
+    // exec, before any page could send a mark.
+    if (launch.instructions != null) if (child.id) |pid| {
+        launch.main_instructions = Counter.open(.instructions, pid, false) catch null;
+    };
+    return child;
+}
+
+/// What the launcher thread needs; the caller's, valid until the launcher
+/// writes its ready byte.
+const Job = struct {
+    launch: *Launch,
+    io: Io,
+    options: *const std.process.SpawnOptions,
+    result: std.process.SpawnError!std.process.Child = error.SystemResources,
+    ready_w: linux.fd_t,
+    release_r: linux.fd_t,
+};
+
+/// The launcher thread: the counters on itself, inherited by the process
+/// the spawn forks and by everything that process starts; the spawn; the
+/// ready byte; then blocked in read(2) until `Launch.finish` closes the
+/// release pipe's other end - no user-space instruction of its own counted
+/// between the launch's marks.
+fn launcher(job: *Job) void {
+    const ready_w = job.ready_w;
+    const release_r = job.release_r;
+    const launch = job.launch;
+    if (Counter.open(.instructions, 0, true)) |c| {
+        launch.instructions = c;
+        launch.cycles = Counter.open(.cycles, 0, true) catch null;
+    } else |err| {
+        launch.open_error = err;
+    }
+    job.result = std.process.spawn(job.io, job.options.*);
+    const one = [1]u8{1};
+    while (true) {
+        const rc = linux.write(ready_w, &one, 1);
+        if (linux.errno(rc) == .INTR) continue;
+        break;
+    }
+    _ = linux.close(ready_w);
+    waitByte(release_r);
+    _ = linux.close(release_r);
+}
+
+/// Blocks until one byte arrives or the other end is closed.
+fn waitByte(fd: linux.fd_t) void {
+    var b: [1]u8 = undefined;
+    while (true) {
+        const rc = linux.read(fd, &b, 1);
+        if (linux.errno(rc) == .INTR) continue;
+        return;
+    }
+}
+
+fn closeAll(fds: *const [2]linux.fd_t) void {
+    for (fds) |fd| _ = linux.close(fd);
 }
 
 const testing = std.testing;

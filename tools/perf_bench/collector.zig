@@ -207,6 +207,12 @@ pub const Collector = struct {
             r.cpu_ms = delta.cpuMs();
             r.instructions = if (delta.instructions > 0) delta.instructions else null;
             r.cycles = if (delta.cycles > 0) delta.cycles else null;
+            // The engine's main thread alone, where the launch counts it
+            // (Linux, lane icount1): the rest of `instructions` is its other
+            // threads' and processes' (V8's compiler and collector threads).
+            if (delta.main_instructions > 0) r.counters = try self.arena.dupe(journal.Counter, &.{
+                .{ .name = "main_thread_instructions", .value = @floatFromInt(delta.main_instructions) },
+            });
             if (mark.warmup) |wu| r.warmup = .{
                 .min_runs = self.warmup_min_runs,
                 .min_ms = @floatFromInt(self.warmup_min_ms),
