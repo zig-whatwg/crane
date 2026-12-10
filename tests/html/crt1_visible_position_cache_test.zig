@@ -150,13 +150,14 @@ fn removedAndReinsertedNodesAreSeen() !void {
     try page.run("document.body.innerHTML = '<div contenteditable id=host>ab<span id=s>cd</span>ef</div>'; host.focus();");
     try harness.expectEval(page, "forwardFrom(host.firstChild, 2)", "\"cd\"@1");
     // The span removed and inserted again at the end.
-    try page.run("s.remove(); host.append(s);");
+    // (Held in a global: once removed, the span is no longer window.s.)
+    try page.run("globalThis.span = s; span.remove(); host.append(span);");
     try harness.expectEval(page, "forwardFrom(host.firstChild, 2)", "\"ef\"@1");
     // A Text removed, and a new one with other data inserted where it was.
     try page.run("const ef = host.childNodes[1]; host.insertBefore(document.createTextNode('gh'), ef); ef.remove();");
     try harness.expectEval(page, "forwardFrom(host.firstChild, 2)", "\"gh\"@1");
     // And the span put back where it began.
-    try page.run("host.insertBefore(s, host.childNodes[1]);");
+    try page.run("host.insertBefore(span, host.childNodes[1]);");
     try harness.expectEval(page, "forwardFrom(host.firstChild, 2)", "\"cd\"@1");
 }
 
