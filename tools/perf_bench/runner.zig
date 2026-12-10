@@ -36,6 +36,9 @@ const Io = std.Io;
 const journal = @import("journal.zig");
 const suite_mod = @import("suite.zig");
 const proc = @import("proc.zig");
+/// Linux: a launch's instructions and cycles, counted from the engine's first
+/// instruction (lane icount1).
+const counting = @import("perf_event_linux.zig");
 const engines = @import("engines.zig");
 const server_mod = @import("server.zig");
 const collector_mod = @import("collector.zig");
@@ -1383,6 +1386,10 @@ const Driver = struct {
 };
 
 const testing = std.testing;
+
+test {
+    _ = counting;
+}
 
 test "ending processes by exact pid: TERM first, KILL after the grace time" {
     if (!proc.supported) return error.SkipZigTest;
