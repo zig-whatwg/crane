@@ -1678,6 +1678,113 @@ test "attribute oracle, full set 8 of 8 (CRANE_ORACLE_FULL=1): every pair of eve
     try helpers.onFreshThread(attributeOracleFull8);
 }
 
+/// Batch 7 part 2 ([ruling stylerecalc1-23]): an element whose style
+/// changes only in values its children do not read keeps its serial, so its
+/// descendants keep their caches - Blink's ComputedStyle::
+/// ComputeDifferenceIgnoringInheritedFirstLineStyle (kNonInherited) and
+/// ApplyComputedStyleDiff (element.cc): children recalc on an inherited
+/// change, not on a non-inherited one unless a child explicitly inherits it.
+fn nonInheritedChangesStayOnTheirElement() !void {
+    const page = try openHasCards(".bgc { background-color: rgb(1, 2, 3); }", "");
+    defer page.close();
+    _ = try resolutionsDuring(page, "document.body.classList.add('bgc'); $('card20').clientHeight;");
+    try expectResolutions(page, "a background-only class toggle on the body", "document.body.classList.toggle('bgc'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "and back", "document.body.classList.toggle('bgc'); $('card20').clientHeight;", 1, 3);
+}
+
+test "a change of an element's non-inherited values alone leaves its descendants' styles cached" {
+    try helpers.onFreshThread(nonInheritedChangesStayOnTheirElement);
+}
+
+/// Batch 7 part 2's exactness oracle: the ways a child reads its parent's
+/// non-inherited values - the parent's display blockifying it (a flex or
+/// grid parent, Display 3 2.7; the cascade's blockifiesChildren), `inherit`
+/// of a non-inherited longhand or of an `inherits: false` registered custom
+/// property (Blink ChildHasExplicitInheritance; children that hit the
+/// matched-properties cache among them: several siblings match alike), a
+/// container's name and type and its custom properties (@container
+/// queries) - beside inherited and purely non-inherited changes. Seeded
+/// class toggles on the parents; after each, every element's cached style
+/// compared with a full recompute.
+const chain_oracle_setup =
+    \\document.head.innerHTML = `<style>
+    \\@property --y { syntax: '<color>'; inherits: false; initial-value: rgb(0, 0, 0); }
+    \\.p.flex { display: flex; } .p.grid { display: grid; } .p.none { display: none; } .p.contents { display: contents; }
+    \\.p.bd { border-top-color: rgb(1, 1, 1); border-top-style: solid; } .p.bg { background-color: rgb(2, 2, 2); }
+    \\.p.c { color: rgb(3, 3, 3); } .p.y { --y: rgb(4, 4, 4); } .p.k { --k: 1; } .p.ol { outline-color: rgb(5, 5, 5); }
+    \\.p.cq { container-type: inline-size; container-name: c1; } .p.cn { container-name: c2; }
+    \\.inh { border-top-color: inherit; outline-color: inherit; } .yi { --y: inherit; color: var(--y); }
+    \\@container c1 style(--k: 1) { .q { background-color: rgb(6, 6, 6); } }
+    \\@container c2 { .q { border-bottom-color: rgb(7, 7, 7); } }
+    \\</style>`;
+    \\document.body.innerHTML = '';
+    \\for (let i = 0; i < 6; i++) {
+    \\  const p = document.createElement('div');
+    \\  p.className = 'p';
+    \\  p.innerHTML = '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="p"><span class="inh">d</span><em class="q">r</em></div>';
+    \\  document.body.append(p);
+    \\}
+    \\globalThis.chainClasses = ['flex', 'grid', 'none', 'contents', 'bd', 'bg', 'c', 'y', 'k', 'ol', 'cq', 'cn'];
+    \\globalThis.chainParents = [...document.querySelectorAll('.p')];
+    \\globalThis.chainApply = (r) => { const p = chainParents[r % chainParents.length]; p.classList.toggle(chainClasses[(r >>> 8) % chainClasses.length]); };
+    \\const chainProps = ['display', 'color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'borderTopStyle'];
+    \\globalThis.chainSnapshot = () => [...document.querySelectorAll('*')].map((e, n) => n + ' ' + e.localName + ': ' + chainProps.map((p) => getComputedStyle(e)[p]).join('|') + '|' + getComputedStyle(e).getPropertyValue('--y')).join('\n');
+;
+
+fn chainOracle(seed: u64) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(chain_oracle_setup);
+    const document = documentOf(page);
+    const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
+    const warm = try page.evaluate("String(chainSnapshot().length)");
+    std.testing.allocator.free(warm);
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+    var stale: usize = 0;
+    var step: usize = 0;
+    while (step < 120) : (step += 1) {
+        var source: [96]u8 = undefined;
+        const r = random.int(u32);
+        try page.run(try std.fmt.bufPrint(&source, "chainApply({d}); document.body.clientHeight;", .{r}));
+        const cached = try page.evaluate("chainSnapshot()");
+        defer std.testing.allocator.free(cached);
+        engine.environmentChanged();
+        const scratch = try page.evaluate("chainSnapshot()");
+        defer std.testing.allocator.free(scratch);
+        if (!std.mem.eql(u8, cached, scratch)) {
+            const what = try page.evaluate(try std.fmt.bufPrint(&source, "'step {d}: ' + chainParents[{d} % chainParents.length].className", .{ step, r }));
+            defer std.testing.allocator.free(what);
+            var cached_lines = std.mem.splitScalar(u8, cached, '\n');
+            var scratch_lines = std.mem.splitScalar(u8, scratch, '\n');
+            while (cached_lines.next()) |a| {
+                const b = scratch_lines.next() orelse "";
+                if (std.mem.eql(u8, a, b)) continue;
+                std.debug.print("chain oracle (seed {d}) {s}: a cached style differs from a full recompute\n  cached:  {s}\n  scratch: {s}\n", .{ seed, what, a, b });
+                break;
+            }
+            stale += 1;
+        }
+    }
+    if (stale != 0) return error.StaleStyle;
+}
+
+fn chainOracle1() !void {
+    try chainOracle(std.testing.random_seed);
+}
+
+fn chainOracle2() !void {
+    try chainOracle(std.testing.random_seed +% 0x9e3779b97f4a7c15);
+}
+
+test "chain oracle 1 of 2: parents' class toggles leave every child's cached style equal to a full recompute" {
+    try helpers.onFreshThread(chainOracle1);
+}
+
+test "chain oracle 2 of 2: the same, from another seed" {
+    try helpers.onFreshThread(chainOracle2);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
