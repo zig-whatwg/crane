@@ -23,6 +23,7 @@ const testing = std.testing;
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const fixture_mod = @import("inst2_tabs_fixture.zig");
 
 const Fixture = fixture_mod.Fixture;
@@ -195,4 +196,49 @@ test "native code with one tab's realm current queues another tab's mutation obs
     // The other tab's own checkpoint (its script's clean up) notifies it.
     run(other_tab, "0");
     try expectIn(other_tab, "String(seen)", "1");
+}
+
+/// The one listed script of type `invoker_type` in `document`'s frames since
+/// `before`; null when there is none yet.
+fn onlyScriptSince(document: *runtime.Instance, before: usize, invoker_type: dom.frame_timing.InvokerType) !?dom.frame_timing.ScriptTimingInfo {
+    const frames = dom.frame_timing.completedFrames(document);
+    var found: ?dom.frame_timing.ScriptTimingInfo = null;
+    for (frames[@min(before, frames.len)..]) |frame| {
+        for (frame.scripts) |script| {
+            if (script.invoker_type != invoker_type) continue;
+            if (found != null) return error.MoreThanOneScript;
+            found = script;
+        }
+    }
+    return found;
+}
+
+test "the event loop's checkpoint runs the host's after-checkpoint steps once, after every window agent's queue: a second window agent's resolve-promise script closes after its reaction ran" {
+    const fixture = try Fixture.start(testing.allocator);
+    defer fixture.stop();
+    _ = try fixture.hostTab();
+    // A window agent of its own, listed after the host page's: its queue
+    // runs after the default one and the host page's at a task's end.
+    const other = try hostOpenedTab(fixture, "http://localhost/other.html", "/other.html");
+    const document: *runtime.Instance = @ptrCast(@alignCast(other.getActiveDocument() orelse return error.NoDocument));
+    const before = dom.frame_timing.completedFrames(document).len;
+    // Long Animation Frames: a WebIDL promise resolved from a task opens a
+    // resolve-promise script, which "perform a microtask checkpoint" step 8
+    // finishes - after the reaction (busy 60 ms) ran in this window agent's
+    // queue, not at the end of an earlier queue's checkpoint.
+    try fixture.run(other,
+        \\globalThis.done = false;
+        \\globalThis.busy = (ms) => { const t = performance.now(); while (performance.now() - t < ms) {} };
+        \\navigator.permissions.query({ name: 'geolocation' }).then(() => { busy(60); done = true; });
+        \\true
+    );
+    try fixture.waitFor(other, "done === true");
+    var turns: usize = 0;
+    const script = while (turns < 200) : (turns += 1) {
+        if (try onlyScriptSince(document, before, .resolve_promise)) |found| break found;
+        try fixture.turn(10);
+    } else return error.NoScript;
+    const span_ms = @as(f64, @floatFromInt(script.end_ns - script.start_ns)) / std.time.ns_per_ms;
+    if (span_ms < 59) std.debug.print("the resolve-promise script closed after {d:.1} ms\n", .{span_ms});
+    try testing.expect(span_ms >= 59);
 }
