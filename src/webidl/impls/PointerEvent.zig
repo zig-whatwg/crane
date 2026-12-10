@@ -95,6 +95,9 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     state.base.own.buttons = mouse_init.buttons orelse 0;
     // MouseEvent keeps it (dom.event_construction): an edge from this event.
     try event_construction.setMouseRelatedTarget(instance, mouse_init.relatedTarget orelse null);
+    // The rest of the modifier state, for getModifierState() (UI Events
+    // 3.5.3), kept by MouseEvent as its own constructor keeps it.
+    try event_construction.setMouseModifierState(instance, @import("dom").modifier_state.fromInit(modifier_init));
     state.base.own.movementX = mouse_init.movementX orelse 0.0;
     state.base.own.movementY = mouse_init.movementY orelse 0.0;
     state.base.own.pageX = @floatFromInt(clientX);

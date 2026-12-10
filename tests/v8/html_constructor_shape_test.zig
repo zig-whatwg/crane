@@ -147,13 +147,13 @@ test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable s
 /// config, width, height, sandbox and allow; HTMLGeolocationElement isValid,
 /// invalidReason (ActivationBlockersMixin), initialPermissionStatus and
 /// permissionStatus (PowerfulFeatureObserver); HTMLIFrameElement
-/// connectionAllowlist and permissionsPolicy; HTMLImageElement x and y;
-/// HTMLInputElement webkitdirectory and webkitEntries; HTMLInstallElement
+/// connectionAllowlist and permissionsPolicy; HTMLInputElement webkitdirectory and webkitEntries; HTMLInstallElement
 /// isValid and invalidReason; HTMLMarqueeElement start() and stop();
 /// HTMLVideoElement disablePictureInPicture, requestPictureInPicture(),
 /// requestVideoFrameCallback() and cancelVideoFrameCallback(). Implementing
 /// one brings its member back and changes its pin again:
-/// getVideoPlaybackQuality() came back with GH #126 (10 -> 11). HTMLPortalElement, back on the Window since the
+/// getVideoPlaybackQuality() came back with GH #126 (10 -> 11),
+/// HTMLImageElement x and y with GH #307 (28 -> 30). HTMLPortalElement, back on the Window since the
 /// user's ruling of 2026-12-09 (#30's table emptied), is pinned 8 -> 4: its
 /// old pin (413578b8/8) less its stub members src, referrerPolicy,
 /// activate() and postMessage() (#216); onmessage, onmessageerror,
@@ -189,7 +189,7 @@ const prototype_shapes = "{" ++
     "'HTMLHeadingElement':'8c4c7915/3'," ++
     "'HTMLHtmlElement':'a4a8752e/3'," ++
     "'HTMLIFrameElement':'2bc1d5c3/24'," ++
-    "'HTMLImageElement':'4198592a/28'," ++
+    "'HTMLImageElement':'0bc3edcf/30'," ++
     "'HTMLInputElement':'04b835a6/63'," ++
     "'HTMLInstallElement':'b559e791/5'," ++
     "'HTMLLIElement':'9d39cf04/4'," ++

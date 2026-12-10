@@ -238,32 +238,32 @@ pub const VisualViewport = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onresize(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime !@hasDecl(VisualViewportImpl, "get_onresize")) @compileError("VisualViewportImpl.get_onresize was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
+        if (comptime @hasDecl(VisualViewportImpl, "get_onresize")) return try VisualViewportImpl.get_onresize(instance);
         return event_handlers.value(EventHandler, instance, "onresize");
     }
 
     pub fn set_onresize(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime !@hasDecl(VisualViewportImpl, "set_onresize")) @compileError("VisualViewportImpl.set_onresize was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
+        if (comptime @hasDecl(VisualViewportImpl, "set_onresize")) return try VisualViewportImpl.set_onresize(instance, value);
         try event_handlers.setValue(EventHandler, instance, "onresize", value);
     }
 
     pub fn get_onscroll(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime !@hasDecl(VisualViewportImpl, "get_onscroll")) @compileError("VisualViewportImpl.get_onscroll was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
+        if (comptime @hasDecl(VisualViewportImpl, "get_onscroll")) return try VisualViewportImpl.get_onscroll(instance);
         return event_handlers.value(EventHandler, instance, "onscroll");
     }
 
     pub fn set_onscroll(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime !@hasDecl(VisualViewportImpl, "set_onscroll")) @compileError("VisualViewportImpl.set_onscroll was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
+        if (comptime @hasDecl(VisualViewportImpl, "set_onscroll")) return try VisualViewportImpl.set_onscroll(instance, value);
         try event_handlers.setValue(EventHandler, instance, "onscroll", value);
     }
 
     pub fn get_onscrollend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime !@hasDecl(VisualViewportImpl, "get_onscrollend")) @compileError("VisualViewportImpl.get_onscrollend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
+        if (comptime @hasDecl(VisualViewportImpl, "get_onscrollend")) return try VisualViewportImpl.get_onscrollend(instance);
         return event_handlers.value(EventHandler, instance, "onscrollend");
     }
 
     pub fn set_onscrollend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime !@hasDecl(VisualViewportImpl, "set_onscrollend")) @compileError("VisualViewportImpl.set_onscrollend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
+        if (comptime @hasDecl(VisualViewportImpl, "set_onscrollend")) return try VisualViewportImpl.set_onscrollend(instance, value);
         try event_handlers.setValue(EventHandler, instance, "onscrollend", value);
     }
 
@@ -275,13 +275,13 @@ pub const VisualViewport = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_offsetLeft = false, // VisualViewportImpl.get_offsetLeft is a NotImplemented stub
-        .get_offsetTop = false, // VisualViewportImpl.get_offsetTop is a NotImplemented stub
-        .get_pageLeft = false, // VisualViewportImpl.get_pageLeft is a NotImplemented stub
-        .get_pageTop = false, // VisualViewportImpl.get_pageTop is a NotImplemented stub
-        .get_width = false, // VisualViewportImpl.get_width is a NotImplemented stub
-        .get_height = false, // VisualViewportImpl.get_height is a NotImplemented stub
-        .get_scale = false, // VisualViewportImpl.get_scale is a NotImplemented stub
+        .get_offsetLeft = @hasDecl(VisualViewportImpl, "get_offsetLeft"),
+        .get_offsetTop = @hasDecl(VisualViewportImpl, "get_offsetTop"),
+        .get_pageLeft = @hasDecl(VisualViewportImpl, "get_pageLeft"),
+        .get_pageTop = @hasDecl(VisualViewportImpl, "get_pageTop"),
+        .get_width = @hasDecl(VisualViewportImpl, "get_width"),
+        .get_height = @hasDecl(VisualViewportImpl, "get_height"),
+        .get_scale = @hasDecl(VisualViewportImpl, "get_scale"),
         .get_onresize = true,
         .set_onresize = true,
         .get_onscroll = true,

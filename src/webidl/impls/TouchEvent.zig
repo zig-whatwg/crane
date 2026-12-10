@@ -54,22 +54,12 @@ pub const InternalState = struct {
     ctrl_key: bool = false,
     meta_key: bool = false,
     shift_key: bool = false,
-    /// UI Events getModifierState's other keys, from EventModifierInit.
-    modifiers: Modifiers = .{},
+    /// The event's modifier state, from EventModifierInit
+    /// (dom.modifier_state, shared with KeyboardEvent and MouseEvent).
+    modifiers: modifier_state.Set = .{},
 };
 
-const Modifiers = struct {
-    alt_graph: bool = false,
-    caps_lock: bool = false,
-    fn_key: bool = false,
-    fn_lock: bool = false,
-    hyper: bool = false,
-    num_lock: bool = false,
-    scroll_lock: bool = false,
-    super: bool = false,
-    symbol: bool = false,
-    symbol_lock: bool = false,
-};
+const modifier_state = @import("dom").modifier_state;
 
 fn touchSlot(buffer: []u8, list: List, index: usize) engine.TracedSlot {
     return .{ .name = std.fmt.bufPrint(buffer, "{s}.{d}", .{ @tagName(list), index }) catch |err| invariant.unexpected(err, @src()) };
@@ -134,18 +124,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
         .ctrl_key = modifier_init.ctrlKey orelse false,
         .meta_key = modifier_init.metaKey orelse false,
         .shift_key = modifier_init.shiftKey orelse false,
-        .modifiers = .{
-            .alt_graph = modifier_init.modifierAltGraph orelse false,
-            .caps_lock = modifier_init.modifierCapsLock orelse false,
-            .fn_key = modifier_init.modifierFn orelse false,
-            .fn_lock = modifier_init.modifierFnLock orelse false,
-            .hyper = modifier_init.modifierHyper orelse false,
-            .num_lock = modifier_init.modifierNumLock orelse false,
-            .scroll_lock = modifier_init.modifierScrollLock orelse false,
-            .super = modifier_init.modifierSuper orelse false,
-            .symbol = modifier_init.modifierSymbol orelse false,
-            .symbol_lock = modifier_init.modifierSymbolLock orelse false,
-        },
+        .modifiers = modifier_state.fromInit(modifier_init),
     };
     state.own._internal = internal;
 
@@ -239,20 +218,10 @@ pub fn get_shiftKey(instance: *runtime.Instance) anyerror!bool {
 }
 
 /// Operation: getModifierState(keyArg) - "true if it is a modifier key and
-/// the modifier is activated" (UI Events 7.3.1's key values).
+/// the modifier is activated": the query KeyboardEvent and MouseEvent share
+/// (dom.modifier_state, with the per-key browser majority [ruling
+/// survey1-8]).
 pub fn call_getModifierState(instance: *runtime.Instance, keyArg: runtime.DOMString) anyerror!bool {
     const internal = getInternal(instance) orelse return false;
-    const key = keyArg.asSlice();
-    const m = internal.modifiers;
-    const table = [_]struct { []const u8, bool }{
-        .{ "Alt", internal.alt_key },     .{ "Control", internal.ctrl_key },
-        .{ "Meta", internal.meta_key },   .{ "Shift", internal.shift_key },
-        .{ "AltGraph", m.alt_graph },     .{ "CapsLock", m.caps_lock },
-        .{ "Fn", m.fn_key },              .{ "FnLock", m.fn_lock },
-        .{ "Hyper", m.hyper },            .{ "NumLock", m.num_lock },
-        .{ "ScrollLock", m.scroll_lock }, .{ "Super", m.super },
-        .{ "Symbol", m.symbol },          .{ "SymbolLock", m.symbol_lock },
-    };
-    for (table) |row| if (std.mem.eql(u8, key, row[0])) return row[1];
-    return false;
+    return modifier_state.query(internal.modifiers, keyArg.asSlice());
 }
