@@ -87,14 +87,14 @@ pub fn call_arcTo(instance: *runtime.Instance, x1: f64, y1: f64, x2: f64, y2: f6
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .call_arc = false, // CanvasPathImpl.call_arc is a NotImplemented stub
-    .call_rect = false, // CanvasPathImpl.call_rect is a NotImplemented stub
-    .call_closePath = false, // CanvasPathImpl.call_closePath is a NotImplemented stub
-    .call_moveTo = false, // CanvasPathImpl.call_moveTo is a NotImplemented stub
-    .call_bezierCurveTo = false, // CanvasPathImpl.call_bezierCurveTo is a NotImplemented stub
-    .call_roundRect = false, // CanvasPathImpl.call_roundRect is a NotImplemented stub
-    .call_quadraticCurveTo = false, // CanvasPathImpl.call_quadraticCurveTo is a NotImplemented stub
-    .call_ellipse = false, // CanvasPathImpl.call_ellipse is a NotImplemented stub
-    .call_lineTo = false, // CanvasPathImpl.call_lineTo is a NotImplemented stub
-    .call_arcTo = false, // CanvasPathImpl.call_arcTo is a NotImplemented stub
+    .call_arc = @hasDecl(CanvasPathImpl, "call_arc"),
+    .call_rect = @hasDecl(CanvasPathImpl, "call_rect"),
+    .call_closePath = @hasDecl(CanvasPathImpl, "call_closePath"),
+    .call_moveTo = @hasDecl(CanvasPathImpl, "call_moveTo"),
+    .call_bezierCurveTo = @hasDecl(CanvasPathImpl, "call_bezierCurveTo"),
+    .call_roundRect = @hasDecl(CanvasPathImpl, "call_roundRect"),
+    .call_quadraticCurveTo = @hasDecl(CanvasPathImpl, "call_quadraticCurveTo"),
+    .call_ellipse = @hasDecl(CanvasPathImpl, "call_ellipse"),
+    .call_lineTo = @hasDecl(CanvasPathImpl, "call_lineTo"),
+    .call_arcTo = @hasDecl(CanvasPathImpl, "call_arcTo"),
 };

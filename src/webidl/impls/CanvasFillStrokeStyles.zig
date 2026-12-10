@@ -58,7 +58,7 @@ const StyleValue = typedefs.DOMStringOrCanvasGradientOrCanvasPattern;
 /// The getter steps of fillStyle and strokeStyle: "If this's fill (stroke)
 /// style is a CSS color, then return the serialization of that color with
 /// HTML-compatible serialization requested. Return this's fill (stroke)
-/// style."
+/// style" - the very CanvasGradient or CanvasPattern it was set to.
 fn styleValue(instance: *runtime.Instance, style: dom.canvas_2d.Style) !StyleValue {
     switch (style) {
         .color => |color| {
@@ -67,6 +67,8 @@ fn styleValue(instance: *runtime.Instance, style: dom.canvas_2d.Style) !StyleVal
             // returns is freed once its value is made).
             return .{ .domstring = runtime.DOMString.initOwned(text) };
         },
+        .gradient => |gradient| return .{ .canvas_gradient = gradient },
+        .pattern => |pattern| return .{ .canvas_pattern = pattern },
     }
 }
 
@@ -76,26 +78,29 @@ fn styleValue(instance: *runtime.Instance, style: dom.canvas_2d.Style) !StyleVal
 /// (ToString, which may throw - a Symbol's TypeError - before this runs; an
 /// object's toString is called, and null, a number or an Element are strings
 /// that parse as no colour: Chrome 157, Firefox 159 and Safari 27 alike,
-/// probe tmp/probes/bind1-nullmember/report-g3.txt, 2026-11-24). A string
-/// is parsed as a CSS color - "If parsedValue is failure, then return" -
-/// and set.
-fn setStyle(slot: *dom.canvas_2d.Style, value: StyleValue) void {
+/// probe tmp/probes/bind1-nullmember/report-g3.txt, 2026-11-24).
+fn setStyle(state: *dom.canvas_2d.Context2D, kind: dom.canvas_2d.StyleKind, value: StyleValue) !void {
     switch (value) {
+        // 1. If the given value is a string:
         .domstring => |text| {
             // 1.1-1.2. Parse the value (with the canvas element as context;
             //          see dom.canvas_2d.parseColor for currentcolor).
-            const parsed = dom.canvas_2d.parseColor(text.asSlice()) orelse return; // 1.3.
-            // 1.4.
-            slot.* = .{ .color = parsed };
+            // 1.3. If parsedValue is failure, then return.
+            const parsed = dom.canvas_2d.parseColor(text.asSlice()) orelse return;
+            // 1.4. Set this's fill (stroke) style to parsedValue. 1.5. Return.
+            try state.setStyle(kind, .{ .color = parsed });
         },
-        // 2-3. "Set this's fill (stroke) style to the given value." TODO:
-        // neither object can exist yet - createLinearGradient,
-        // createRadialGradient and createConicGradient are not implemented
-        // and createPattern returns null (canvas pixels are 0.2 work) - so
-        // dom.canvas_2d.Style has no arm to keep one in, and the style is
-        // left as it is. The arms take a gradient or a pattern with those
-        // factories.
-        .canvas_gradient, .canvas_pattern => {},
+        // 3. Set this's fill (stroke) style to the given value.
+        .canvas_gradient => |gradient| try state.setStyle(kind, .{ .gradient = gradient }),
+        .canvas_pattern => |pattern| {
+            try state.setStyle(kind, .{ .pattern = pattern });
+            // 2. If the given value is a CanvasPattern object that is marked
+            //    as not origin-clean, then set this's origin-clean flag to
+            //    false. (After step 3 here: the flag is set only once the
+            //    style was, as the steps' order has it when step 3 cannot
+            //    fail - keeping the pattern can, and then nothing changed.)
+            if (dom.image_sources.patternIsNotOriginClean(pattern)) state.bitmap.origin_clean = false;
+        },
     }
 }
 
@@ -113,51 +118,70 @@ pub fn get_fillStyle(instance: *runtime.Instance) anyerror!StyleValue {
 
 /// Setter for strokeStyle (HTML 4.12.5.1.10).
 pub fn set_strokeStyle(instance: *runtime.Instance, value: StyleValue) anyerror!void {
-    const state = try stateOf(instance);
-    setStyle(&state.drawing.stroke_style, value);
+    try setStyle(try stateOf(instance), .stroke, value);
 }
 
 /// Setter for fillStyle (HTML 4.12.5.1.10).
 pub fn set_fillStyle(instance: *runtime.Instance, value: StyleValue) anyerror!void {
-    const state = try stateOf(instance);
-    setStyle(&state.drawing.fill_style, value);
+    try setStyle(try stateOf(instance), .fill, value);
 }
 
-/// Operation: createLinearGradient
+/// A new CanvasGradient of `gradient`'s kind and geometry, in this's
+/// relevant realm.
+fn newGradient(instance: *runtime.Instance, gradient: dom.canvas_2d.Gradient) !*runtime.Instance {
+    return interfaces.CanvasGradient.initWith(instance.ctx.allocator, instance.ctx, .{ .gradient = gradient });
+}
+
+/// Operation: createLinearGradient(x0, y0, x1, y1): "return a linear
+/// CanvasGradient initialized with the specified line" (the arguments are
+/// restricted doubles: the binding threw a TypeError for a non-finite one).
 pub fn call_createLinearGradient(instance: *runtime.Instance, x0: f64, y0: f64, x1: f64, y1: f64) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = x0;
-    _ = y0;
-    _ = x1;
-    _ = y1;
-    return error.NotImplemented;
+    _ = try stateOf(instance);
+    return newGradient(instance, .{ .linear = .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 } });
 }
 
-/// Operation: createPattern
-pub fn call_createPattern(instance: *runtime.Instance, image: typedefs.CanvasImageSource, repetition: runtime.DOMString) anyerror!?*runtime.Instance {
-    _ = instance;
-    _ = image;
-    _ = repetition;
-    return null;
-}
-
-/// Operation: createConicGradient
-pub fn call_createConicGradient(instance: *runtime.Instance, startAngle: f64, x: f64, y: f64) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = startAngle;
-    _ = x;
-    _ = y;
-    return error.NotImplemented;
-}
-
-/// Operation: createRadialGradient
+/// Operation: createRadialGradient(x0, y0, r0, x1, y1, r1): "If either of r0
+/// or r1 are negative, then an IndexSizeError DOMException must be thrown.
+/// Otherwise, the method ... must return a radial CanvasGradient
+/// initialized with the two specified circles."
 pub fn call_createRadialGradient(instance: *runtime.Instance, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = x0;
-    _ = y0;
-    _ = r0;
-    _ = x1;
-    _ = y1;
-    _ = r1;
-    return error.NotImplemented;
+    _ = try stateOf(instance);
+    if (r0 < 0 or r1 < 0) return error.IndexSizeError;
+    return newGradient(instance, .{ .radial = .{ .x0 = x0, .y0 = y0, .r0 = r0, .x1 = x1, .y1 = y1, .r1 = r1 } });
+}
+
+/// Operation: createConicGradient(startAngle, x, y): "return a conic
+/// CanvasGradient initialized with the specified center and angle".
+pub fn call_createConicGradient(instance: *runtime.Instance, startAngle: f64, x: f64, y: f64) anyerror!*runtime.Instance {
+    _ = try stateOf(instance);
+    return newGradient(instance, .{ .conic = .{ .start_angle = startAngle, .x = x, .y = y } });
+}
+
+/// Operation: createPattern(image, repetition).
+pub fn call_createPattern(instance: *runtime.Instance, image: typedefs.CanvasImageSource, repetition: runtime.DOMString) anyerror!?*runtime.Instance {
+    _ = try stateOf(instance);
+    // 1. Let usability be the result of checking the usability of image.
+    //    (An InvalidStateError is the check's own.) An SVG image element and
+    //    a VideoFrame have no usability step yet (dom.image_sources).
+    const usability = dom.image_sources.canvasImageUsability(image) orelse return error.NotSupportedError;
+    const source = switch (usability) {
+        .good => |good| good,
+        // 2. If usability is bad, then return null.
+        .bad => return null,
+        .invalid_state => return error.InvalidStateError,
+    };
+    // 3. Assert: usability is good.
+    // 4. If repetition is the empty string, then set it to "repeat".
+    // 5. If repetition is not identical to one of "repeat", "repeat-x",
+    //    "repeat-y", or "no-repeat", then throw a "SyntaxError"
+    //    DOMException.
+    const behavior = dom.canvas_2d.parseRepetition(repetition.asSlice()) orelse return error.SyntaxError;
+    // 6. Let pattern be a new CanvasPattern object with the image image and
+    //    the repetition behavior given by repetition.
+    // 7. If image is not origin-clean, then mark pattern as not origin-clean.
+    // 8. Return pattern.
+    return try interfaces.CanvasPattern.initWith(instance.ctx.allocator, instance.ctx, .{
+        .repetition = behavior,
+        .not_origin_clean = !source.origin_clean,
+    });
 }
