@@ -2017,7 +2017,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -2207,6 +2207,17 @@ pub fn costBaseOfTheDay(held: []const u8, base: []const u8) ?[]const u8 {
     }
     return found;
 }
+
+/// RED STUB (queue 379): a `floor-moved` ruling's key.
+pub const FloorMoved = struct {
+    from: []const u8,
+    to: []const []const u8,
+
+    pub fn parse(key: []const u8) ?FloorMoved {
+        _ = key;
+        return null;
+    }
+};
 
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
 /// test run, owned by an open issue -
@@ -6723,4 +6734,112 @@ test "the check: a window that ended before the cost-base check's cut-over is re
     });
     const r3 = try check(ar, g.git(), opts, undated, held_text, costbase_policy);
     try testing.expect(reportHas(&r3, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
+}
+
+// ---------------------------------------------------------------------------
+// Queue 379 (lane costbase1, 2026-12-10): a suite whose tests moved into other
+// suites. vendor1 moved webdriver_keys' 6 tests into src-webdriver (main
+// d5f99b575); the per-suite floor, held to a reference from before the move,
+// refused every lane for a suite that no longer exists, and main merged by
+// hand ([rulings vendor1-4, costbase1-4]).
+
+/// The reference before a move: tests-css with 1872 tests.
+const moved_reference_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1870 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-sheet: seed 0x9, batch 10: PASS 10 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 2866/2868 tests passed (2 skipped)
+    \\
+;
+
+/// A run after the move: tests-css is gone; its tests are in tests-style
+/// (`style`) and tests-sheet (`sheet`, which also kept its own 10).
+fn movedRunBody(comptime style: []const u8, comptime sheet: []const u8) []const u8 {
+    return "test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: tests-style: seed 0x9, batch 10: PASS " ++ style ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: tests-sheet: seed 0x9, batch 10: PASS " ++ sheet ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "global state: 219 variables, none above the baseline (214).\n" ++
+        "  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0\n" ++
+        "engine boundary: 0 references in 0 files, none above the baseline.\n" ++
+        "Build Summary: 1056/1056 steps succeeded; 2866/2866 tests passed\n";
+}
+
+/// randomEvidence with `extra` after the fixture's rulings.
+fn movedEvidence(ar: Allocator, comptime body: []const u8, extra: []const u8) !Evidence {
+    var ev = try randomEvidence(ar, body);
+    var bad: std.ArrayList([]const u8) = .empty;
+    ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
+    ev.bad_rulings = bad.items;
+    ev.floor = try floorFiles(ar, sha_m, moved_reference_body);
+    return ev;
+}
+
+test "a `floor-moved` ruling: the suite and the suites its tests moved to" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-1\tfloor-moved\twpt_runner-webdriver_keys\tsrc-webdriver\nx-2\tfloor-moved\ttests-css\ttests-style,tests-sheet\nx-3\tfloor-moved\ttests-css\nx-4\tfloor-moved\ttests-css\ttests-style,\n", &bad);
+    try testing.expectEqual(@as(usize, 2), rs.len);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:3: floor-moved wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:4: floor-moved wants") != null);
+    const k = FloorMoved.parse(rs[1].key).?;
+    try testing.expectEqualStrings("tests-css", k.from);
+    try testing.expectEqual(@as(usize, 2), k.to.len);
+    try testing.expectEqualStrings("tests-style", k.to[0]);
+    try testing.expectEqualStrings("tests-sheet", k.to[1]);
+    // A suite cannot move into itself.
+    try testing.expect(FloorMoved.parse("tests-css\ttests-css") == null);
+}
+
+test "the check: a suite whose tests moved stands by main's `floor-moved` ruling when the run's count across it and the suites it names reaches the reference's (queue 379)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const held = held_text ++ "- 1:00 PM ET main: [ruling lane1-7] floor-moved: tests-css's tests moved to tests-style and tests-sheet\n";
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const moved = "lane1-7\tfloor-moved\ttests-css\ttests-style,tests-sheet\n";
+
+    // Without a ruling: the suite that moved did not run, and is refused as before.
+    const r0 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), ""), held, policy);
+    try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "suite tests-css did not run"));
+
+    // With it: 1500 + 382 here against 1872 + 10 in the reference - every test is still run.
+    const r1 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), moved), held, policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK   per-suite floor", "tests-css moved to tests-style, tests-sheet by [ruling lane1-7]: the reference ran 1882 tests across them, this run 1882"));
+    try testing.expect(!reportHas(&r1, "NOTE rulings.txt", "lane1-7"));
+
+    // The moved tests did not all arrive: refused, with both counts.
+    const r2 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "100"), moved), held, policy);
+    try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "tests-css moved to tests-style, tests-sheet by [ruling lane1-7], but the reference ran 1882 tests across them and this run 1600"));
+
+    // Within the floor's slack (max(3, 5%) of 1882 = 94): 1790 passes, 1787 does not.
+    const r3 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1408", "382"), moved), held, policy);
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    const r4 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1405", "382"), moved), held, policy);
+    try testing.expect(reportHas(&r4, "MISSING zig build test on linux", "this run 1787"));
+
+    // The lane's own id (no `[ruling ...]` line from main) moves nothing.
+    const self = "lane1-9\tfloor-moved\ttests-css\ttests-style,tests-sheet\n";
+    const r5 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), self), held, policy);
+    try testing.expect(reportHas(&r5, "MISSING zig build test on linux", "suite tests-css did not run"));
+
+    // A ruling for another suite moves nothing.
+    const other = "lane1-7\tfloor-moved\ttests-dom\ttests-style\n";
+    const r6 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), other), held, policy);
+    try testing.expect(reportHas(&r6, "MISSING zig build test on linux", "suite tests-css did not run"));
+
+    // A destination suite is still held to its own count: tests-sheet had 10 in the
+    // reference, and 1882 in tests-style alone covers the move but not tests-sheet's own.
+    const r7 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1882", "0"), moved), held, policy);
+    try testing.expect(reportHas(&r7, "MISSING zig build test on linux", "tests-sheet ran 0 tests, the reference 10"));
 }
