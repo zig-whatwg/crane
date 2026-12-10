@@ -724,7 +724,7 @@ pub const Browser = struct {
 
         if (self.agent) |agent| {
             // Release queued handles while the agent exists; AgentHost outlives it.
-            self.agent_host.custom_elements.releasePending();
+            self.agent_host.releasePendingCustomElements();
             // The agent runs no more script: its node wrappers end now, each
             // one's reference let go, so the drain below frees the trees
             // only wrappers held and the sweep after it finds no node a

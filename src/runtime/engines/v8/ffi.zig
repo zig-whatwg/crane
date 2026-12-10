@@ -1198,7 +1198,7 @@ pub extern fn v8_Isolate_RequestGarbageCollection(isolate: *Isolate) void;
 
 // Context management
 pub extern fn v8_Context_New(isolate: *Isolate) ?*Context;
-pub extern fn v8_Context_NewWithGlobalTemplate(isolate: *Isolate, global_template: *ObjectTemplate) ?*Context;
+pub extern fn v8_Context_NewWithGlobalTemplate(isolate: *Isolate, global_template: *ObjectTemplate, microtask_queue: ?*MicrotaskQueue) ?*Context;
 /// Create a context using a FunctionTemplate's InstanceTemplate as the global.
 /// This ensures that the global object inherits from the FunctionTemplate's prototype,
 /// which is necessary for cross-realm Window support.
@@ -2959,6 +2959,29 @@ pub extern fn v8_Isolate_EnqueueMicrotask(
 /// Runs all pending microtasks to completion.
 pub extern fn v8_Isolate_PerformMicrotaskCheckpoint(isolate: *Isolate) void;
 
+/// [window_agent_microtask_queues] One similar-origin window agent's
+/// microtask queue, as the adapter holds it (v8_wrapper.cpp
+/// WindowAgentQueueHolder: a cppgc::Persistent, made and deleted on the
+/// isolate's thread, deleted before the isolate is disposed).
+pub const WindowAgentQueueHolder = opaque {};
+pub extern fn v8_WindowAgentQueue_New(isolate: *Isolate) ?*WindowAgentQueueHolder;
+/// The queue the holder keeps, BORROWED while the holder lives.
+pub extern fn v8_WindowAgentQueue_Get(holder: *WindowAgentQueueHolder) ?*MicrotaskQueue;
+pub extern fn v8_WindowAgentQueue_Delete(holder: *WindowAgentQueueHolder) void;
+/// MicrotaskQueue::PerformCheckpoint, for any of the isolate's queues.
+pub extern fn v8_MicrotaskQueue_PerformCheckpoint(isolate: *Isolate, queue: *MicrotaskQueue) void;
+pub extern fn v8_MicrotaskQueue_IsRunningMicrotasks(queue: *MicrotaskQueue) bool;
+pub extern fn v8_MicrotaskQueue_EnqueueMicrotask(isolate: *Isolate, queue: *MicrotaskQueue, callback: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;
+pub extern fn v8_MicrotaskQueue_AddMicrotasksCompletedCallback(queue: *MicrotaskQueue, callback: *const fn (*Isolate, ?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;
+pub extern fn v8_MicrotaskQueue_RemoveMicrotasksCompletedCallback(queue: *MicrotaskQueue, callback: *const fn (*Isolate, ?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;
+/// The current context's queue; null with no context current, or one whose
+/// global was detached.
+pub extern fn v8_Isolate_CurrentContextMicrotaskQueue(isolate: *Isolate) ?*MicrotaskQueue;
+/// Whether an adapter suppression scope (NativeStepScope,
+/// v8_RunWithMicrotasksSuppressed, the callback call helpers) is open: the
+/// host then checkpoints none of the isolate's queues.
+pub extern fn v8_Isolate_HostMicrotasksSuppressed(isolate: *Isolate) bool;
+
 /// Run one foreground task V8 has posted to the platform for `isolate`, if
 /// one is due. Returns whether a task ran. Never blocks; call with `isolate`
 /// entered.
@@ -3766,14 +3789,14 @@ pub fn v8_Isolate_NewFromSnapshot(
 ///
 /// @param isolate - Isolate created from v8_Isolate_NewFromSnapshot
 /// @return New context with snapshot state
-pub extern fn v8_Context_NewFromSnapshot(isolate: *Isolate) ?*Context;
+pub extern fn v8_Context_NewFromSnapshot(isolate: *Isolate, microtask_queue: ?*MicrotaskQueue) ?*Context;
 
 /// Create a context from the snapshot's context 0 around an existing,
 /// detached global proxy (v8_Context_DetachGlobal), which keeps its identity:
 /// a navigable's WindowProxy across the Windows its navigations create
 /// (Blink's LocalWindowProxy::CreateContext). The returned context is the
 /// caller's; `global_proxy` is not consumed.
-pub extern fn v8_Context_NewFromSnapshotWithGlobal(isolate: *Isolate, global_proxy: *Object) ?*Context;
+pub extern fn v8_Context_NewFromSnapshotWithGlobal(isolate: *Isolate, global_proxy: *Object, microtask_queue: ?*MicrotaskQueue) ?*Context;
 
 /// Create a NEW context for an isolate that was created from a snapshot
 ///
@@ -4106,7 +4129,7 @@ pub extern fn v8_Value_GetFunctionRealm(value: *Value, revoked_proxy: *bool) ?*C
 
 /// A context from `global_template` around the detached `global_proxy`.
 /// OWNED: v8_Context_Dispose.
-pub extern fn v8_Context_NewWithGlobalTemplateAndProxy(isolate: *Isolate, global_template: *ObjectTemplate, global_proxy: *Object) ?*Context;
+pub extern fn v8_Context_NewWithGlobalTemplateAndProxy(isolate: *Isolate, global_template: *ObjectTemplate, global_proxy: *Object, microtask_queue: ?*MicrotaskQueue) ?*Context;
 
 /// Whether JavaScript frames are on the isolate's stack.
 pub extern fn v8_Isolate_HasJavaScriptOnStack(isolate: *Isolate) bool;

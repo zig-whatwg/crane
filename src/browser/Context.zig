@@ -1364,7 +1364,9 @@ fn runTimerSteps(opaque_data: ?*anyopaque) void {
     };
 
     // Runs ahead of any microtask the callback enqueues; see resetNestingMicrotask.
-    if (level) |l| if (data.realm.agent) |agent| engine.queueMicrotask(agent, resetNestingMicrotask, l) catch {};
+    // [window_agent_microtask_queues] In the timer's realm's window agent's
+    // queue (engine.queueAgentMicrotask), ahead of the callback's own.
+    if (level) |l| if (data.realm.agent != null) engine.queueAgentMicrotask(data.realm, resetNestingMicrotask, l) catch {};
 
     // This handler owns the wrapper for the duration of the callback, so a
     // clearTimeout/clearInterval from inside it defers the free to us.

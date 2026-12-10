@@ -320,6 +320,9 @@ pub fn performMicrotaskCheckpoint(_: *Agent) Error!void {}
 pub fn queueMicrotask(_: *Agent, _: engine.RealmSteps, _: ?*anyopaque) Error!void {
     return error.NotSupported;
 }
+pub fn queueAgentMicrotask(_: Context, _: engine.RealmSteps, _: ?*anyopaque) Error!void {
+    return error.NotSupported;
+}
 pub fn extractErrorInformation(_: Context, _: JSValue, _: Allocator) Error!engine.ErrorInfo {
     return error.NotSupported;
 }

@@ -80,7 +80,7 @@ pub const capabilities: engine.Capabilities = .{
     .script_abort = .native,
     // Isolate::RequestInterrupt (protocol_agents.zig).
     .script_interrupt = .native,
-    .window_agent_microtask_queues = .unsupported,
+    .window_agent_microtask_queues = .native,
     // Isolate::SetModifyCodeGenerationFromStringsCallback and
     // SetAllowWasmCodeGenerationCallback (protocol_agents.zig).
     .code_generation_checks = .native,
@@ -605,6 +605,10 @@ pub fn performMicrotaskCheckpoint(agent: *Agent) Error!void {
 
 pub fn queueMicrotask(agent: *Agent, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
     return protocol_agents.queueMicrotask(agent, steps, data);
+}
+
+pub fn queueAgentMicrotask(realm: Context, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
+    return protocol_agents.queueAgentMicrotask(realm, steps, data);
 }
 
 pub fn extractErrorInformation(realm: Context, value: JSValue, allocator: Allocator) Error!engine.ErrorInfo {

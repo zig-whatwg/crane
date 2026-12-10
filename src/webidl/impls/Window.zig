@@ -89,6 +89,14 @@ pub const InternalState = struct {
     /// This prevents double-free when iframe cleanup also frees the BC.
     owns_browsing_context: bool = true,
 
+    /// [window_agent_microtask_queues] The agent host and window agent key
+    /// this Window holds the window agent's state of
+    /// (html AgentHost.retainWindow), given back at its end
+    /// (`dropWindowAgent`); null when it holds none (a realm with no agent
+    /// host, or key 0).
+    window_agent_host: ?*html_core.agent_host.AgentHost = null,
+    window_agent_key: u64 = 0,
+
     /// Whether this window is closed
     closed: bool = false,
 
@@ -463,6 +471,34 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     internal.browser_clock = @import("html").platform_state.browserClockOf(instance.ctx);
     if (!internal.browser_clock.isReal()) internal.time_origin_ns = @intCast(internal.browser_clock.monotonicNow().ns);
     state.own._internal = internal;
+    carryWindowAgent(instance, internal);
+}
+
+/// [window_agent_microtask_queues] The Window holds its similar-origin window
+/// agent's state - its mutation observers' and custom elements' (html
+/// AgentHost.WindowAgent; lane mtq1, GH #162) - from its making to its end
+/// (`dropWindowAgent`): a window agent no Window holds goes once idle. The
+/// realm's key is the engine's (runtime.ContextData.agent_cluster, set
+/// before the Window is made).
+fn carryWindowAgent(instance: *runtime.Instance, internal: *InternalState) void {
+    const key = instance.ctx.agent_cluster;
+    if (key == 0) return;
+    const host = @import("dom").agent_hosts.ofOwnAgent(instance.ctx) orelse return;
+    const window_agent = host.retainWindow(key) orelse return;
+    internal.window_agent_host = host;
+    internal.window_agent_key = key;
+    // Found from the realm in one load while held (ContextData.window_agent_state).
+    instance.ctx.window_agent_state = window_agent;
+}
+
+/// The Window ends: it holds its window agent's state no more
+/// (`carryWindowAgent`) - nor does its realm, which the engine may keep
+/// past the Window's end.
+fn dropWindowAgent(instance: *runtime.Instance, internal: *InternalState) void {
+    const host = internal.window_agent_host orelse return;
+    internal.window_agent_host = null;
+    instance.ctx.window_agent_state = null;
+    host.releaseWindow(internal.window_agent_key);
 }
 
 // ============================================================================
@@ -1032,6 +1068,8 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 
         // Its realm lets its tab go (`carryTab`).
         dropTab(instance);
+        // And its window agent's state (`carryWindowAgent`).
+        dropWindowAgent(instance, internal);
 
         // The browsing context it shows and does not own: held until now
         // (BrowsingContext.window_holds), released below, once nothing of
