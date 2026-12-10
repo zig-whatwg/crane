@@ -49,7 +49,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 /// given). The bitmap is sRGB, so no colour space conversion is made; a
 /// display-p3 ImageData gets the sRGB values (not modelled, stated).
 pub fn call_getImageData(instance: *runtime.Instance, sx: i32, sy: i32, sw: i32, sh: i32, settings: webidl.Opt(dictionaries.ImageDataSettings)) anyerror!*runtime.Instance {
-    const bitmap = dom.image_sources.outputBitmap(instance) orelse return error.NotImplemented;
+    const bitmap = dom.image_sources.outputBitmap(instance) orelse return error.InvalidStateError;
     // 1. If either sw or sh is zero, throw an "IndexSizeError" DOMException.
     if (sw == 0 or sh == 0) return error.IndexSizeError;
     // 2. If the origin-clean flag is false, throw a "SecurityError"
@@ -141,11 +141,11 @@ pub fn call_createImageData__1(instance: *runtime.Instance, imageData: *runtime.
     return newImageData(instance, width, height, settings);
 }
 
-/// "this's color space": a context's is "srgb" unless its settings chose
-/// another, which is not modelled.
+/// "this's color space": the color space the context was created with
+/// (CanvasSettings' color space, from getContext's settings).
 fn contextColorSpace(instance: *runtime.Instance) enums.PredefinedColorSpace {
-    _ = instance;
-    return ._srgb_;
+    const state = dom.canvas_2d.stateOf(instance) orelse return ._srgb_;
+    return state.settings.color_space;
 }
 
 /// A new ImageData of `width` x `height` transparent black pixels, made in
@@ -179,7 +179,7 @@ pub fn call_putImageData__1(instance: *runtime.Instance, imageData: *runtime.Ins
 /// compositing and shadows do not apply: pixels are replaced wholesale,
 /// premultiplied (4.12.5.7).
 fn putPixels(instance: *runtime.Instance, image_data: *runtime.Instance, dx: i32, dy: i32, given_dirty_x: i32, given_dirty_y: i32, given_dirty_width: i32, given_dirty_height: i32) anyerror!void {
-    const bitmap = dom.image_sources.outputBitmap(instance) orelse return error.NotImplemented;
+    const bitmap = dom.image_sources.outputBitmap(instance) orelse return error.InvalidStateError;
     const realm = engine.currentRealm() orelse instance.ctx;
     const data_union = try interfaces.ImageData.get_data(image_data);
     defer switch (data_union) {
@@ -227,6 +227,7 @@ fn putPixels(instance: *runtime.Instance, image_data: *runtime.Instance, dx: i32
     // 6. Nothing left: return.
     if (dirty_width <= 0 or dirty_height <= 0) return;
     // 7. Each pixel (x, y) of the dirty rectangle to (dx + x, dy + y).
+    const opaque_bitmap = if (dom.canvas_2d.stateOf(instance)) |state| !state.settings.alpha else false;
     var y = dirty_y;
     while (y < dirty_y + dirty_height) : (y += 1) {
         const ty = dy + y;
@@ -239,11 +240,15 @@ fn putPixels(instance: *runtime.Instance, image_data: *runtime.Instance, dx: i32
             if (from + 4 > source.len) continue;
             const p = source[from..][0..4];
             const to: usize = @intCast((ty * bitmap.width + tx) * 4);
+            // A context whose alpha is false keeps every pixel opaque:
+            // "the putImageData() method effectively ignores every fourth
+            // byte in its input" (4.12.5.1.2).
+            const alpha = if (opaque_bitmap) 255 else p[3];
             bitmap.pixels[to..][0..4].* = .{
-                dom.image_sources.premultiply(p[0], p[3]),
-                dom.image_sources.premultiply(p[1], p[3]),
-                dom.image_sources.premultiply(p[2], p[3]),
-                p[3],
+                dom.image_sources.premultiply(p[0], alpha),
+                dom.image_sources.premultiply(p[1], alpha),
+                dom.image_sources.premultiply(p[2], alpha),
+                alpha,
             };
         }
     }

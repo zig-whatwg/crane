@@ -107,6 +107,6 @@ pub const CanvasUserInterface = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_drawFocusIfNeeded = webidl.exposure.overloadSet("CanvasUserInterface", "drawFocusIfNeeded", .{ false, @hasDecl(CanvasUserInterfaceImpl, "call_drawFocusIfNeeded__1") }),
+        .call_drawFocusIfNeeded = webidl.exposure.overloadSet("CanvasUserInterface", "drawFocusIfNeeded", .{ @hasDecl(CanvasUserInterfaceImpl, "call_drawFocusIfNeeded"), @hasDecl(CanvasUserInterfaceImpl, "call_drawFocusIfNeeded__1") }),
     };
 };

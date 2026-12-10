@@ -110,6 +110,51 @@ pub fn installHooks() void {
     // (`endObservationsIn`). Document-only: ResizeObserver is a Window's, and
     // the Browser's list of observing ResizeObservers is the window thread's.
     dom.unloading_cleanup.installDocumentOnly(&endObservationsIn);
+    // A node torn down stops being observed (dom.intersection_targets: the
+    // observers' one list of target-destroyed steps; GitHub #174).
+    dom.intersection_targets.install(.{ .target_destroyed = &targetDestroyed });
+}
+
+/// dom.intersection_targets: `node` is being torn down - from Node.deinit,
+/// before its storage is freed, so the address is still that node's - and
+/// no resize observer observes it from now on: an observer whose last
+/// target it was lets its keep go (3.5: alive while observing). WebKit's
+/// Element::~Element() -> disconnectFromResizeObservers() ->
+/// ResizeObserver::targetDestroyed -> removeObservation, which drops the
+/// target's observation and its wait for a first observation
+/// (Source/WebCore/page/ResizeObserver.cpp). Before, the observer noticed
+/// only at its next observe() or gather (`forgetCollectedTargets`), and a
+/// page that requests no frame runs no gather: it stayed kept for the
+/// page's life (lane keepaudit1's gc_bench: +1 live per cycle). Nothing is
+/// delivered and no script runs; targets are weak, so no node's lifetime
+/// changes.
+fn targetDestroyed(node: *runtime.Instance) void {
+    // Nothing before an observer of this Browser has observed.
+    const observing = browser_object_lists.existing(node, .resize_observers) orelse return;
+    var i: usize = 0;
+    while (i < observing.slice().len) {
+        const observer = observing.slice()[i];
+        const internal = getInternal(observer);
+        var forgot = false;
+        var j: usize = 0;
+        while (j < internal.observations.items.len) {
+            if (internal.observations.items[j].target.instance == node) {
+                _ = internal.observations.orderedRemove(j);
+                forgot = true;
+            } else j += 1;
+        }
+        // [[activeTargets]]: a gather's target not yet broadcast.
+        j = 0;
+        while (j < internal.active.items.len) {
+            if (internal.active.items[j].instance == node) {
+                _ = internal.active.orderedRemove(j);
+            } else j += 1;
+        }
+        // holdWhileObserving may take the observer off the list.
+        const before = observing.slice().len;
+        if (forgot) holdWhileObserving(observer, internal);
+        if (observing.slice().len == before) i += 1;
+    }
 }
 
 /// An unloading document cleanup step: `realm`'s document is destroyed, and

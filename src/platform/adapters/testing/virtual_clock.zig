@@ -32,6 +32,16 @@ const platform = @import("platform");
 /// event loop's last idle period start, the frame clock's last opportunity).
 pub const monotonic_origin_ns: u64 = 1_000 * std.time.ns_per_s;
 
+/// How far the monotonic clock moves at most: 2^62 ns, about 146 years
+/// (GitHub #175). The Browser's readers keep its time in i64 nanoseconds and
+/// add intervals to it - a frame, an idle period, a deadline in whole
+/// milliseconds - and the wall clock adds its start date; the other half of
+/// i64 is their headroom. A wake-up past it (a timer armed further ahead:
+/// AbortSignal.timeout() takes up to 2^53 - 1 ms) is one this clock never
+/// reaches, as a real clock never reaches a timer centuries away: the loop
+/// waits for it instead (`fastForwardTo` answers false).
+pub const max_monotonic_ns: u64 = 1 << 62;
+
 pub const VirtualClock = struct {
     /// Whether the Browser asked for it; a Browser that did not reads the
     /// platform's own clocks (`browserClock` answers `.real`).
@@ -83,8 +93,21 @@ pub const VirtualClock = struct {
     }
 
     fn fastForwardTo(context: ?*anyopaque, wake_up: u64) callconv(.c) bool {
+        const self = of(context);
+        // Never past the clock's range (`max_monotonic_ns`), nor where its
+        // wall time would leave i64: such a wake-up never comes, and the
+        // loop waits (GitHub #175: it moved to a timer 2^53 - 1 ms ahead and
+        // the next Date.now() overflowed).
+        if (wake_up > self.lastInstant()) return false;
         // Never back: a wake-up already past only means nothing need wait.
-        _ = of(context).now_ns.fetchMax(wake_up, .acq_rel);
+        _ = self.now_ns.fetchMax(wake_up, .acq_rel);
         return true;
+    }
+
+    /// The latest monotonic time the clock moves to: `max_monotonic_ns`, or
+    /// less where the wall clock (the start plus it) would pass i64.
+    fn lastInstant(self: *const VirtualClock) u64 {
+        const wall_room: u64 = @intCast(std.math.maxInt(i64) - @max(self.wall_offset_ns, 0));
+        return @min(max_monotonic_ns, wall_room);
     }
 };

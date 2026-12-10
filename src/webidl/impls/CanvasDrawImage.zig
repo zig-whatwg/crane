@@ -58,10 +58,16 @@ pub fn call_drawImage__2(instance: *runtime.Instance, image: typedefs.CanvasImag
 /// A destination rectangle; a null size defaults to the source's.
 const Destination = struct { x: f64, y: f64, w: ?f64, h: ?f64 };
 
-/// HTML 4.12.5.1.15, the drawImage() method steps, as pixel copies: this
-/// context has no transformation matrix, global alpha, shadows, clipping
-/// region or compositing operator other than the defaults (identity, 1.0,
-/// none, none, source-over), whose effects are exactly a source-over copy.
+/// HTML 4.12.5.1.15, the drawImage() method steps, as pixel copies - painted
+/// only where that is exact ([ruling user-canvas-a], [ruling canvas1-5]:
+/// dom.canvas_2d.exactImagePainting): an axis-aligned current
+/// transformation matrix with a positive scale, applied to the destination
+/// rectangle, no clipping region or a rectangular one that holds the whole
+/// destination ([ruling canvas1-10]), a global alpha of 1, no shadow,
+/// source-over and no filter, whose effects are exactly a source-over copy.
+/// Otherwise every step runs and nothing is painted (Crane 0.1 has no
+/// rasterizer); the origin-clean flag is still cleared for an image that is
+/// not origin-clean.
 ///
 /// Drawing at a different size, or at a fractional position, resamples
 /// (`paintScaled`): bilinear filtering, imageSmoothingEnabled's default -
@@ -70,26 +76,17 @@ const Destination = struct { x: f64, y: f64, w: ?f64, h: ?f64 };
 /// always true here). Video, VideoFrame and SVG image sources are not
 /// implemented.
 fn drawImage(instance: *runtime.Instance, image: typedefs.CanvasImageSource, given_source: ?[4]f64, given_destination: Destination) anyerror!void {
-    const bitmap = dom.image_sources.outputBitmap(instance) orelse return error.NotImplemented;
+    const state = dom.canvas_2d.stateOf(instance) orelse return error.InvalidStateError;
+    const bitmap = &state.bitmap;
     // 1. "If any of the arguments are infinite or NaN, then return."
     if (given_source) |values| for (values) |v| if (!std.math.isFinite(v)) return;
     for ([_]?f64{ given_destination.x, given_destination.y, given_destination.w, given_destination.h }) |value| {
         if (value) |v| if (!std.math.isFinite(v)) return;
     }
-    // 2. Let usability be the result of checking the usability of image.
-    const usability: dom.image_sources.Usability = switch (image) {
-        .htmlor_svgimage_element => |element| switch (element) {
-            .htmlimage_element => |img| dom.image_sources.imageUsability(img),
-            // An SVG image element would be an img's twin; not implemented.
-            .svgimage_element => return error.NotImplemented,
-        },
-        .htmlcanvas_element => |canvas| dom.image_sources.canvasUsability(canvas),
-        .image_bitmap => |image_bitmap| dom.image_sources.imageBitmapUsability(image_bitmap),
-        .offscreen_canvas => |canvas| dom.image_sources.offscreenCanvasUsability(canvas),
-        // A video's readyState is not modelled past HAVE_NOTHING here: bad.
-        .htmlvideo_element => .bad,
-        .video_frame => return error.NotImplemented,
-    };
+    // 2. Let usability be the result of checking the usability of image (an
+    //    SVG image element and a VideoFrame have no usability step yet:
+    //    dom.image_sources.canvasImageUsability).
+    const usability = dom.image_sources.canvasImageUsability(image) orelse return error.NotSupportedError;
     // 3. If usability is bad, return without drawing anything; an
     //    InvalidStateError is thrown by the check itself.
     const source_image = switch (usability) {
@@ -129,6 +126,23 @@ fn drawImage(instance: *runtime.Instance, image: typedefs.CanvasImageSource, giv
     }
     // 5. "If one of the sw or sh arguments is zero, then return."
     if (sw == 0 or sh == 0) return;
+    // Painting is exact only under dom.canvas_2d.exactImagePainting; the
+    // destination rectangle passes through its (axis-aligned, positive)
+    // matrix, and a clip rectangle must hold all of it. Otherwise nothing is
+    // painted, and step 7 still runs.
+    const exact = dom.canvas_2d.exactImagePainting(state) orelse {
+        if (!source_image.origin_clean) bitmap.origin_clean = false;
+        return;
+    };
+    const t = exact.transform;
+    dx = t.a * dx + t.e;
+    dy = t.d * dy + t.f;
+    dw *= t.a;
+    dh *= t.d;
+    if (exact.clip) |region| if (dx < region.left or dy < region.top or dx + dw > region.right or dy + dh > region.bottom) {
+        if (!source_image.origin_clean) bitmap.origin_clean = false;
+        return;
+    };
     // A same-size copy at whole-pixel positions is a pixel copy; anything
     // else is resampled.
     if (dw != sw or dh != sh or !isWhole(sx) or !isWhole(sy) or !isWhole(sw) or !isWhole(sh) or !isWhole(dx) or !isWhole(dy)) {

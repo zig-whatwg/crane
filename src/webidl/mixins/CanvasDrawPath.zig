@@ -143,9 +143,9 @@ pub const interface_arguments = .{
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
     .call_clip = webidl.exposure.overloadSet("CanvasDrawPath", "clip", .{ @hasDecl(CanvasDrawPathImpl, "call_clip"), @hasDecl(CanvasDrawPathImpl, "call_clip__1") }),
-    .call_isPointInStroke = webidl.exposure.overloadSet("CanvasDrawPath", "isPointInStroke", .{ false, @hasDecl(CanvasDrawPathImpl, "call_isPointInStroke__1") }),
+    .call_isPointInStroke = webidl.exposure.overloadSet("CanvasDrawPath", "isPointInStroke", .{ @hasDecl(CanvasDrawPathImpl, "call_isPointInStroke"), @hasDecl(CanvasDrawPathImpl, "call_isPointInStroke__1") }),
     .call_beginPath = @hasDecl(CanvasDrawPathImpl, "call_beginPath"),
-    .call_isPointInPath = webidl.exposure.overloadSet("CanvasDrawPath", "isPointInPath", .{ false, @hasDecl(CanvasDrawPathImpl, "call_isPointInPath__1") }),
+    .call_isPointInPath = webidl.exposure.overloadSet("CanvasDrawPath", "isPointInPath", .{ @hasDecl(CanvasDrawPathImpl, "call_isPointInPath"), @hasDecl(CanvasDrawPathImpl, "call_isPointInPath__1") }),
     .call_fill = webidl.exposure.overloadSet("CanvasDrawPath", "fill", .{ @hasDecl(CanvasDrawPathImpl, "call_fill"), @hasDecl(CanvasDrawPathImpl, "call_fill__1") }),
     .call_stroke = webidl.exposure.overloadSet("CanvasDrawPath", "stroke", .{ @hasDecl(CanvasDrawPathImpl, "call_stroke"), @hasDecl(CanvasDrawPathImpl, "call_stroke__1") }),
 };
