@@ -1403,8 +1403,16 @@ after windows move into their own scope ([ruling costfast1-6]), and a server tha
 with that A/A as its evidence. Until then `crane-pool.sh cost-host` names the Mac with the shorter queue
 ([ruling costfast1-7]).
 
-`crane-pool.sh cost-host` names the timing host whose window queue is shorter (`--os linux` for the
-servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there.
+`crane-pool.sh cost-host` names the timing host where a window queued now would start first (`--os linux` for the
+servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there. Each
+keeper's `waits` reports `start_in` (lane drain2, [ruling drain2-1], 2026-12-10), the sum of:
+- the running window's time left, or the estimated time left of the build jobs holding its slots (each job's
+  estimate, from `tmp/remote/pool/jobs.log`, recorded in its slot);
+- the queued windows' estimates.
+
+A host whose `start_in` is within `COST_HOST_LEAD_MIN` (30, about the time a lane takes to freeze its consoles)
+counts as quiet now, and a tie goes to chat3.local. In 12-03..10 a lane's cost window drained 16 minutes at the
+median and 65 at the 90th percentile, waiting on jobs that were already running when it queued.
 The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
 ## Concurrent page loads: `perf_bench load`
