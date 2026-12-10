@@ -1706,7 +1706,11 @@ test "a change of an element's non-inherited values alone leaves its descendants
 /// container's name and type and its custom properties (@container
 /// queries), a lone `legacy` justify-items taking its parent's (Align 3
 /// 7.1), and an animation's `inherit` keyframe (WPT's
-/// web-animations/responsive/*) - beside inherited and purely non-inherited
+/// web-animations/responsive/*); and every other case batch 7's design
+/// lists from Blink's ComputeDifferenceIgnoringInheritedFirstLineStyle -
+/// text decoration (propagated, Text Decoration 3 §2), the color scheme
+/// (a system color child), inherited custom properties (a var() child),
+/// display: list-item, zoom - beside inherited and purely non-inherited
 /// changes. Seeded
 /// class toggles on the parents; after each, every element's cached style
 /// compared with a full recompute.
@@ -1718,6 +1722,8 @@ const chain_oracle_setup =
     \\.p.c { color: rgb(3, 3, 3); } .p.y { --y: rgb(4, 4, 4); } .p.k { --k: 1; } .p.ol { outline-color: rgb(5, 5, 5); }
     \\.p.cq { container-type: inline-size; container-name: c1; } .p.cn { container-name: c2; }
     \\.p.ji { justify-items: legacy center; } .p.op { opacity: 0.2; } .p.fo { flood-opacity: 0.3; }
+    \\.p.td { text-decoration-line: underline; } .p.cs { color-scheme: dark; } .p.li { display: list-item; } .p.zm { zoom: 2; } .p.kk { --k: 2; }
+    \\.kv { padding-left: calc(var(--k, 0) * 2px); } .sys { color: CanvasText; } .wz { width: 10px; }
     \\.inh { border-top-color: inherit; outline-color: inherit; } .yi { --y: inherit; color: var(--y); }
     \\@container c1 style(--k: 1) { .q { background-color: rgb(6, 6, 6); } }
     \\@container c2 { .q { border-bottom-color: rgb(7, 7, 7); } }
@@ -1726,15 +1732,15 @@ const chain_oracle_setup =
     \\for (let i = 0; i < 6; i++) {
     \\  const p = document.createElement('div');
     \\  p.className = 'p';
-    \\  p.innerHTML = '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="p"><span class="inh">d</span><em class="q">r</em></div>';
+    \\  p.innerHTML = '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="wz kv">w</div><small class="sys">c</small><div class="p"><span class="inh">d</span><em class="q">r</em></div>';
     \\  document.body.append(p);
     \\}
     \\// A paused animation whose first keyframe inherits non-inherited values: its value follows the parent's.
     \\for (const p of document.querySelectorAll('.p')) { const a = p.querySelector('em').animate([{ opacity: 'inherit', floodOpacity: 'inherit' }, { opacity: '0.5', floodOpacity: '0.5' }], 1000000); a.pause(); a.currentTime = 500000; }
-    \\globalThis.chainClasses = ['flex', 'grid', 'none', 'contents', 'bd', 'bg', 'c', 'y', 'k', 'ol', 'cq', 'cn', 'ji', 'op', 'fo'];
+    \\globalThis.chainClasses = ['flex', 'grid', 'none', 'contents', 'bd', 'bg', 'c', 'y', 'k', 'ol', 'cq', 'cn', 'ji', 'op', 'fo', 'td', 'cs', 'li', 'zm', 'kk'];
     \\globalThis.chainParents = [...document.querySelectorAll('.p')];
     \\globalThis.chainApply = (r) => { const p = chainParents[r % chainParents.length]; p.classList.toggle(chainClasses[(r >>> 8) % chainClasses.length]); };
-    \\const chainProps = ['display', 'color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'borderTopStyle', 'justifyItems', 'opacity', 'floodOpacity'];
+    \\const chainProps = ['display', 'color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'borderTopStyle', 'justifyItems', 'opacity', 'floodOpacity', 'textDecorationLine', 'paddingLeft', 'width', 'zoom'];
     \\globalThis.chainSnapshot = () => [...document.querySelectorAll('*')].map((e, n) => n + ' ' + e.localName + ': ' + chainProps.map((p) => getComputedStyle(e)[p]).join('|') + '|' + getComputedStyle(e).getPropertyValue('--y')).join('\n');
 ;
 
