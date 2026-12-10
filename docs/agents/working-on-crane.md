@@ -85,8 +85,36 @@ ReleaseSafe runner build about 12, and a sweep over an hour. Never pay those for
   adapter or the event loop also runs the bug-finding runner (`wpt_runner_bug_finding`) over the same files
   and reports its gate and its differences, never its pass counts (.claude/rules/wpt-workflow.md, "The two
   runs").
+- **A cost pair runs on the cost base of the day** (the user, 2026-12-10). Run `tmp/remote/costbase.sh check`;
+  on USE, merge the pinned base (not a newer main) at the start of the gate round, and queue the pair `--share`
+  against the store's console, so up to four lanes share one window (docs/performance.md "The cost base of the
+  day").
 - **Merge current main into your branch before you report.** If your gated tip's tree is the tree the
   integrator would merge, your gates stand and the merge needs no re-run.
+
+### The real-site survey before merge (the user, GH #306, 2026-12-10)
+
+WPT does not see what a real page does with a member it calls without feature detection. On 2026-12-10
+hiding the whole-body stubs (#216) turned Airbnb's Range.getBoundingClientRect() from a NotSupportedError
+into `TypeError: t.getBoundingClientRect is not a function` on every load, and every gate was green
+([lesson](../lessons/workflow-hiding-stubs-before-backfilling-what-every-browser-ships.md)).
+
+- **When:** a change that alters which members are exposed (a stub made or backfilled, codegen's
+  exposure, an IDL or `[Exposed]` change), or that changes navigation or loading (navigate, history,
+  iframes, fetch of documents or subresources, document abort/unload, the load event).
+- **What:** load each site of the survey - YouTube home and a watch page, a GitHub issues list, Airbnb,
+  Reddit, NYT, ESPN, vercel.com - through the Crane MCP (`navigate_page`, then
+  `list_console_messages` and `list_network_requests`), once with the base (the nightly or main's
+  release console at the branch's merge base) and once with the branch's release console, built as the
+  release smoke builds it (`zig build repl-exe -Dwpt-runner-release -Dcpu=apple_m1` on a pool Mac) and run
+  as an MCP server (`repl --mcp` over stdio, or the daemon's `--mcp-port`). Logged out, one tab, the
+  same machine for both sides.
+- **The merge report quotes, per site, the console errors before and after** (message and source
+  location, with counts), and the network failures that changed. A new error is a finding: triage it in
+  Chrome first ([lesson](../lessons/debugging-triage-a-real-site-error-in-chrome-and-an-isolated-shape-before-reading-crane.md)),
+  and a TypeError for a missing member every browser ships blocks the merge until that member is
+  implemented. A site that serves a challenge page (Reddit's reCAPTCHA) is reported as what it served;
+  never try to get past it.
 
 ## Timed windows: the window queue (2026-11-20)
 

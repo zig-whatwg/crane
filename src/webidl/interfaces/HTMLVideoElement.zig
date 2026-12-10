@@ -623,7 +623,7 @@ pub const HTMLVideoElement = struct {
         .set_disablePictureInPicture = false, // HTMLVideoElementImpl.set_disablePictureInPicture is a NotImplemented stub
         .call_requestVideoFrameCallback = false, // HTMLVideoElementImpl.call_requestVideoFrameCallback is a NotImplemented stub
         .call_cancelVideoFrameCallback = false, // HTMLVideoElementImpl.call_cancelVideoFrameCallback is a NotImplemented stub
-        .call_getVideoPlaybackQuality = false, // HTMLVideoElementImpl.call_getVideoPlaybackQuality is a NotImplemented stub
+        .call_getVideoPlaybackQuality = @hasDecl(HTMLVideoElementImpl, "call_getVideoPlaybackQuality"),
         .call_requestPictureInPicture = false, // HTMLVideoElementImpl.call_requestPictureInPicture is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLVideoElementImpl, "call_constructor"),
     };

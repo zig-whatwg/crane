@@ -261,8 +261,44 @@ pub fn call_requestVideoFrameCallback(instance: *runtime.Instance, callback: cal
     return error.NotImplemented;
 }
 
-/// Operation: getVideoPlaybackQuality
+/// Media Playback Quality, getVideoPlaybackQuality(): a snapshot of this
+/// element's frame counts, made anew on every call.
+/// Spec: https://w3c.github.io/media-playback-quality/#dom-htmlvideoelement-getvideoplaybackquality
 pub fn call_getVideoPlaybackQuality(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    // Step 1: "Let playbackQuality be a new instance of VideoPlaybackQuality."
+    // It is made below with every value steps 2-5 set.
+
+    // Step 2: "Set playbackQuality.creationTime to the current high
+    // resolution time" - performance.now() of the relevant global, as
+    // Chromium's VideoPlaybackQuality constructor reads
+    // DOMWindowPerformance::performance(window)->now()
+    // (third_party/blink/renderer/modules/mediasource/video_playback_quality.cc).
+    // A realm with no Performance (a native test's) has no time origin: 0.
+    const creation_time = dom.performance_timeline.now(instance.ctx) orelse 0;
+
+    // Steps 3-5: the element's total, dropped and [DEPRECATED] corrupted
+    // video frame counts. Each is 0 when the element is created and reset to
+    // 0 by the media element load algorithm, and grows only as a decoder
+    // displays, drops or finds corrupted frames. Chromium reads them from the
+    // element's player (HTMLVideoElementMediaSource::getVideoPlaybackQuality:
+    // WebMediaPlayer DecodedFrameCount, DroppedFrameCount and
+    // CorruptedFrameCount, and 0, 0, 0 with no player); a new resource gets
+    // a new player, which is the load algorithm's reset.
+    // TODO(media_decoding, docs/platform-protocol.md 6.10.5): the protocol's
+    // decoder has no frame-count read yet, and no decoder a Crane platform
+    // compiles in decodes video (kit/media_decoding is WAV linear PCM), so no
+    // video frame is ever decoded, displayed, dropped or found corrupted:
+    // every count is 0. A video decoder adds that read and these steps ask
+    // the element's decoder for it.
+    const counts: struct { total: u32, dropped: u32, corrupted: u32 } = .{ .total = 0, .dropped = 0, .corrupted = 0 };
+
+    // Step 6: "Return playbackQuality."
+    return interfaces.VideoPlaybackQuality.initWith(runtime.allocatorOf(instance), instance.ctx, .{
+        .playback_quality = .{
+            .creation_time = creation_time,
+            .total_video_frames = counts.total,
+            .dropped_video_frames = counts.dropped,
+            .corrupted_video_frames = counts.corrupted,
+        },
+    });
 }

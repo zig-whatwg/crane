@@ -1,0 +1,15 @@
+# Workflow: Hiding stubs before backfilling what every browser ships turns an error into a TypeError
+
+**Date**: 2026-12-10
+**Lesson**: Before a change hides members, implement the hidden members that Chrome, Firefox and Safari all ship and that pages call without feature detection, and rerun the real-site survey: a page that never checks for a member every browser has fails whether the member throws or is absent.
+
+**Why**: "Not implemented means not exposed" (GH #216) is right for a member a page might detect: `'getBattery' in navigator` then answers what a call would do. A member every browser ships is not detected first; pages call it directly, so hiding it changes only the error - the stub's `NotSupportedError` becomes `TypeError: x is not a function` at the same call - and the page still fails where every browser succeeds. Hiding fixes nothing for those members; only implementing them does. WPT does not show this: the idlharness files for those members are rarely in the worklist, and no WPT test calls a missing method from inside a real site's bundle.
+
+**What Happened**: #216 hid every whole-body NotImplemented stub on 2026-12-08. Range.getClientRects and Range.getBoundingClientRect were still stubs, so they disappeared from Range.prototype. #126 (getVideoPlaybackQuality) and #127 (the Range rects) had been meant to land before the hiding; they did not. The next real-site survey (crane-nightly b0737ec45, 2026-12-10) showed Airbnb's inline LCP script throwing `TypeError: t.getBoundingClientRect is not a function` 9 times per load where the 12-08 build had thrown 8 NotSupportedErrors. Chrome 157 on the same page logged nothing. Every gate of #216 had been green. A refreshed count found 1,058 members still hidden that all three browsers ship, among them VisualViewport's numbers (`visualViewport.width` reads undefined), `document.all.length` and `MouseEvent.getModifierState`.
+
+**Fix**:
+1. Before hiding (or making) a stub, list the affected members with who ships them (a per-member exposure probe of the three browsers, or BCD). The all-three ones that pages call without detection are implemented first, or the hiding waits for them.
+2. Every change that alters which members are exposed, or navigation and loading, reruns the real-site survey through the Crane MCP before merge, and the merge report quotes the console errors before and after per site (docs/agents/working-on-crane.md, "The real-site survey before merge").
+3. Range's rects then came back with the no-box answer every browser gives a range with no layout box (an empty DOMRectList and a zero DOMRect), and getVideoPlaybackQuality with zero frame counts: each a real implementation of the spec steps, with the renderer's or the decoder's read behind its own gate.
+
+**Takeaway**: **Hiding a member every browser ships is a regression for every page that calls it without feature detection: backfill those members before hiding the rest, and let the real-site survey, not WPT alone, say the hiding is safe.**
