@@ -2369,7 +2369,12 @@ pub inline fn performMicrotaskCheckpoint(agent: *Agent) Error!void {
 /// the surrounding agent's event loop's microtask queue: with
 /// [window_agent_microtask_queues], the window agent's of the realm current
 /// when it is queued (the realm whose script or native step queues it), so it
-/// runs in order with that realm's promise jobs, else the agent's own.
+/// runs in order with that realm's promise jobs, else the agent's own. Not
+/// the agent's own queue always: the runtime.EventLoop interface's
+/// microtasks (the streams' async promise steps, an image element's update)
+/// come here from their realm's script, and in the agent's own queue they
+/// would run out of order with that realm's promise jobs. Steps that are a
+/// window agent's whatever realm is current go through `queueAgentMicrotask`.
 /// `data` BORROWED until then; a microtask still queued when
 /// the agent is torn down is dropped. The steps run with no realm entered:
 /// what needs one enters it (runInRealm). There is no dropped end: a
