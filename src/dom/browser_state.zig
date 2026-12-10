@@ -136,6 +136,17 @@ pub fn blobURLStoreOf(realm: runtime.Context) ?*file.BlobURLStore {
     return scope.of(file.BlobURLStore) catch null;
 }
 
+/// The memory of what `realm`'s Browser shares with the other Browsers of
+/// its Profile (lane conc1 B5a): the Profile's heap's allocator - its
+/// registries' and its supplements' - which outlives each of them. Null
+/// when the Browser shares no Profile, or `realm` has no Browser: no other
+/// Browser reaches its data then, and its own memory is the data's.
+pub fn profileAllocatorOf(realm: runtime.Context) ?std.mem.Allocator {
+    const scope = realm.browser_scope orelse return null;
+    const profile = scope.profile orelse return null;
+    return profile.allocator;
+}
+
 /// `realm`'s Browser's blob URL store if it made one; never makes one (a
 /// revoke, or an environment's end, in a Browser that never made a blob URL
 /// has nothing to remove).

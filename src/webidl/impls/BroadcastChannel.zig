@@ -354,6 +354,18 @@ pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue) a
     const allocator = instance.ctx.allocator;
     var serialized = try engine.structuredSerializeWithTransfer(instance.ctx, message, &.{}, &nothingTransferable, null, allocator);
     defer serialized.deinit(allocator);
+    // A Blob carried by reference - a file-backed one, its data in the
+    // sidecar - reaches other Browsers when the channel's registry is a
+    // Profile's: the sidecar each destination keeps is the Profile's, its
+    // data copied there, so it outlives this Browser (lane conc1 B5a,
+    // [ruling conc1-31]; Chromium's blobs are the browser context's,
+    // file.BlobData.copyForRegistry).
+    const profile_attachments = if (serialized.attachments) |attachments|
+        if (dom.browser_state.profileAllocatorOf(instance.ctx)) |profile_allocator| try dom.blob_bytes.attachmentsForProfile(attachments, profile_allocator) else null
+    else
+        null;
+    defer if (profile_attachments) |attachments| attachments.release();
+    const delivered_attachments = profile_attachments orelse serialized.attachments;
     // "4. Let sourceOrigin be this's relevant settings object's origin."
     // "5. Let sourceStorageKey be the result of running obtain a storage key
     // for non-storage purposes with this's relevant settings object."
@@ -383,7 +395,7 @@ pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue) a
     // "9. For each destination in destinations, queue a global task on the
     // DOM manipulation task source given destination's relevant global
     // object." Outside the registry's lock: each post allocates.
-    for (destinations.items) |destination| queueDelivery(destination, serialized.serialized, serialized.shared_memory, serialized.attachments, source_origin, delivery_allocator);
+    for (destinations.items) |destination| queueDelivery(destination, serialized.serialized, serialized.shared_memory, delivered_attachments, source_origin, delivery_allocator);
 }
 
 /// Nothing is transferred: the transfer list is empty, so this is never
