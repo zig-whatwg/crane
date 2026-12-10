@@ -78,13 +78,35 @@ pub const PointerSource = struct {
     }
 };
 
+/// The mouse of one top-level browsing context: the device, whose element
+/// under it is the browser's own and outlives every input state (Release
+/// Actions resets the sources, not where the mouse is: Blink keeps it in
+/// EventHandler's last node under the mouse, third_party/blink/renderer/
+/// core/input/event_handler.cc; Gecko in EventStateManager's
+/// mLastMouseOverElement, dom/events/EventStateManager.cpp). Its remote end
+/// owns it, and gives it up when the session ends (`gone`).
+pub const Mouse = struct {
+    top: u64,
+    pointer: user_input.Pointer = .{},
+
+    pub fn gone(self: *Mouse) void {
+        user_input.pointerGone(&self.pointer);
+    }
+};
+
 /// An input state (15.3) of one top-level browsing context.
 pub const InputState = struct {
     allocator: std.mem.Allocator,
     /// The top-level browsing context it is the input state of.
     top: u64,
-    /// Every mouse source moves the one mouse (a page has one).
-    mouse: user_input.Pointer = .{},
+    /// Every mouse source moves the one mouse (a page has one): the
+    /// context's, BORROWED from the remote end.
+    mouse: *user_input.Pointer,
+    /// Whether a move of this input state's mouse sources has placed the
+    /// mouse. A pointer input source starts at the viewport's (0, 0)
+    /// (15.2.3), wherever the device was left: until a move places it, a
+    /// press is at that origin.
+    mouse_placed: bool = false,
     pointer_sources: std.ArrayListUnmanaged(*PointerSource) = .empty,
     keyboard: user_input.Keyboard = .{},
     key_sources: std.ArrayListUnmanaged(KeySource) = .empty,
@@ -93,13 +115,15 @@ pub const InputState = struct {
     /// which Release Actions dispatches in reverse order.
     cancel_list: std.ArrayListUnmanaged(Action) = .empty,
 
-    pub fn create(allocator: std.mem.Allocator, top: u64) error{OutOfMemory}!*InputState {
+    pub fn create(allocator: std.mem.Allocator, top: u64, mouse: *user_input.Pointer) error{OutOfMemory}!*InputState {
         const self = try allocator.create(InputState);
-        self.* = .{ .allocator = allocator, .top = top };
+        self.* = .{ .allocator = allocator, .top = top, .mouse = mouse };
         return self;
     }
 
-    /// "Reset the input state": every source and its device state goes.
+    /// "Reset the input state": every source goes, and with a pen or touch
+    /// source its device. The mouse stays over what it was over; only where
+    /// WebDriver last put it, for the drag threshold, is forgotten.
     pub fn destroy(self: *InputState) void {
         for (self.cancel_list.items) |*action| action.deinit(self.allocator);
         self.cancel_list.deinit(self.allocator);
@@ -107,7 +131,7 @@ pub const InputState = struct {
         self.key_sources.deinit(self.allocator);
         for (self.pointer_sources.items) |source| source.destroy(self.allocator);
         self.pointer_sources.deinit(self.allocator);
-        user_input.pointerGone(&self.mouse);
+        self.mouse.position = null;
         self.allocator.destroy(self);
     }
 
@@ -536,7 +560,7 @@ pub fn dispatchTick(ctx: DispatchContext, tick: *Tick) ?Failure {
 
 /// The pointer a pointer action of a mouse or pen source drives.
 fn actionPointer(state: *InputState, action: *const Action) ?*user_input.Pointer {
-    if (action.pointer_type == .mouse) return &state.mouse;
+    if (action.pointer_type == .mouse) return state.mouse;
     const source = state.existingPointerSource(action.source_id) orelse return null;
     return &source.pointer;
 }
@@ -586,9 +610,14 @@ fn dispatchAction(ctx: DispatchContext, action: *Action) ?Failure {
                     // positions (the drag threshold): an offset from the
                     // origin's centre (the root element for the viewport).
                     pointer.position = .{ .origin = Weak.of(t.origin), .x = action.x, .y = action.y };
+                    if (action.pointer_type == .mouse) state.mouse_placed = true;
                     user_input.pointerMove(pointer, t.hit, state.globalModifiers());
                 },
-                .stay => {},
+                // The source stays where it is: for a mouse no move of
+                // this input state has placed, the viewport's origin.
+                .stay => if (action.pointer_type == .mouse and !state.mouse_placed) {
+                    if (placeAtViewportOrigin(ctx, pointer)) |failure| return failure;
+                },
                 .failure => |failure| return failure,
             }
             return null;
@@ -603,12 +632,11 @@ fn dispatchAction(ctx: DispatchContext, action: *Action) ?Failure {
             // element (the user's 2026-10-27 ruling), and the press lands
             // there as a browser's does once its hit test has set the
             // element under the pointer.
-            if (pointer.currentTarget() == null) {
-                const root = viewportRoot(ctx) orelse return noSuchWindow();
-                pointer.position = .{ .origin = Weak.of(root), .x = 0, .y = 0 };
-                user_input.pointerMove(pointer, root, state.globalModifiers());
-                if (pointer.currentTarget() == null) return unsupportedMove();
-            }
+            // The mouse a previous input state left over an element is no
+            // placed source either: its press moves it to the origin first,
+            // with the boundary events a browser's hit test there fires.
+            const unplaced = if (action.pointer_type == .mouse) !state.mouse_placed else pointer.currentTarget() == null;
+            if (unplaced) if (placeAtViewportOrigin(ctx, pointer)) |failure| return failure;
             if (action.pointer_type != .mouse) applyProperties(pointer, action.properties);
             user_input.pointerDown(pointer, action.button, state.globalModifiers());
             return null;
@@ -625,6 +653,17 @@ fn dispatchAction(ctx: DispatchContext, action: *Action) ?Failure {
         .pointer_cancel => return null,
         .key_down, .key_up => return dispatchKeyAction(ctx, action),
     }
+}
+
+/// Move `pointer` to the viewport's (0, 0), where a source starts: the root
+/// element without layout (the user's ruling, 2026-10-27).
+fn placeAtViewportOrigin(ctx: DispatchContext, pointer: *user_input.Pointer) ?Failure {
+    const root = viewportRoot(ctx) orelse return noSuchWindow();
+    pointer.position = .{ .origin = Weak.of(root), .x = 0, .y = 0 };
+    if (pointer.pointer_type == .mouse) ctx.state.mouse_placed = true;
+    user_input.pointerMove(pointer, root, ctx.state.globalModifiers());
+    if (pointer.currentTarget() == null) return unsupportedMove();
+    return null;
 }
 
 /// A touch source's action in this tick: its contact's change in the tick's

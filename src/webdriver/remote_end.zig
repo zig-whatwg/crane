@@ -163,6 +163,9 @@ pub const RemoteEnd = struct {
     /// The input state of each top-level browsing context the session's
     /// actions used ("browsing context input state map", 15.3).
     input_states: std.ArrayListUnmanaged(*input.InputState) = .empty,
+    /// Each top-level browsing context's mouse, which outlives its input
+    /// states (`input.Mouse`).
+    mice: std.ArrayListUnmanaged(*input.Mouse) = .empty,
 
     /// A remote end for `browser`, on its thread. `allocator` outlives it.
     pub fn create(allocator: std.mem.Allocator, browser: *Browser) !*RemoteEnd {
@@ -185,6 +188,11 @@ pub const RemoteEnd = struct {
         self.permission_waits.deinit(self.allocator);
         for (self.input_states.items) |state| state.destroy();
         self.input_states.deinit(self.allocator);
+        for (self.mice.items) |mouse| {
+            mouse.gone();
+            self.allocator.destroy(mouse);
+        }
+        self.mice.deinit(self.allocator);
         self.nodes.deinit();
         self.allocator.destroy(self);
     }
@@ -228,7 +236,8 @@ pub const RemoteEnd = struct {
     /// when it has none.
     pub fn inputState(self: *RemoteEnd, top: u64) error{OutOfMemory}!*input.InputState {
         if (self.existingInputState(top)) |state| return state;
-        const state = try input.InputState.create(self.allocator, top);
+        const mouse = try self.mouseOf(top);
+        const state = try input.InputState.create(self.allocator, top, &mouse.pointer);
         errdefer state.destroy();
         try self.input_states.append(self.allocator, state);
         return state;
@@ -239,8 +248,18 @@ pub const RemoteEnd = struct {
         return null;
     }
 
-    /// "Reset the input state" of `top`: every source and its device state
-    /// goes.
+    /// The mouse of the top-level browsing context `top`, made when new.
+    fn mouseOf(self: *RemoteEnd, top: u64) error{OutOfMemory}!*input.Mouse {
+        for (self.mice.items) |mouse| if (mouse.top == top) return mouse;
+        const mouse = try self.allocator.create(input.Mouse);
+        errdefer self.allocator.destroy(mouse);
+        mouse.* = .{ .top = top };
+        try self.mice.append(self.allocator, mouse);
+        return mouse;
+    }
+
+    /// "Reset the input state" of `top`: every source goes, and the devices
+    /// of its pen and touch sources (the mouse stays: `input.Mouse`).
     pub fn resetInputState(self: *RemoteEnd, top: u64) void {
         for (self.input_states.items, 0..) |state, i| {
             if (state.top != top) continue;
