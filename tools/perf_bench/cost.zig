@@ -640,6 +640,14 @@ pub const Options = struct {
     /// starts from, so their steady and peak figures are not the bar's.
     pressure: ?*const Pass = null,
     pressure_name: []const u8 = "",
+    /// The near-bar second read (lane nearbar1, [ruling nearbar1-1], the
+    /// user's rule of 2026-12-09): the pages of the rows `nearBarRows` named,
+    /// timed again in the same window at the full launch count. A row over in
+    /// the default pass that qualifies is over only if this pass reads it
+    /// over too. Null: no second read ran (an older window, or none was
+    /// needed), and the report is the report it always was.
+    second: ?*const Pass = null,
+    second_name: []const u8 = "",
 };
 
 /// A memory-pass figure over the bar that rule (a) does not clear: what
@@ -859,6 +867,87 @@ pub fn pagesToExtend(gpa: Allocator, pass: *const Pass, memory: bool, bar: f64) 
     return out.items;
 }
 
+/// The p95 of how far a row's ratio moved from one window to another over
+/// one pair of consoles (.034 over 150 time rows, lane costfast1, docs/
+/// performance.md "The full method's own spread"), rounded up: a row over the
+/// bar by no more than this much may be a window's luck.
+pub const near_bar_spread = 0.035;
+
+/// The largest median ratio a row over the bar may read and still be read a
+/// second time: the bar plus `near_bar_spread` (1.065 at the 3% bar), in
+/// thousandths as the report prints it.
+pub fn nearBarLimit(bar: f64) f64 {
+    return @round((bar + near_bar_spread) * 1000) / 1000;
+}
+
+/// Whether a time or instruction reading is read a second time: over the
+/// bar by the default pass's rule (`speedVerdictOf`) and either over it by
+/// the medians at most `nearBarLimit`, or read by the plain rule because its
+/// two sides share no level (a ratio far over the bar there is the levels'
+/// own gap, not a cost). A row over by more, on shared levels or one level,
+/// goes to a ruling as it always did.
+pub fn nearBar(r: Reading, bar: f64) bool {
+    if (speedVerdictOf(r, bar) != .over) return false;
+    if (r.ratio <= nearBarLimit(bar)) return true;
+    if (r.levels) |l| return !l.shared();
+    return false;
+}
+
+/// A row that is read a second time.
+pub const SecondRow = struct {
+    page: []const u8,
+    workload: []const u8,
+    measure: Measure,
+    ratio: f64,
+};
+
+/// The default pass's time and instruction rows that are read a second time,
+/// in the pass's order.
+pub fn nearBarRows(gpa: Allocator, pass: *const Pass, bar: f64) Allocator.Error![]const SecondRow {
+    var out: std.ArrayList(SecondRow) = .empty;
+    for (pass.rows) |*row| {
+        for ([_]Measure{ .time, .instructions }) |m| {
+            const r = (try reading(gpa, row, m)) orelse continue;
+            if (nearBar(r, bar)) try out.append(gpa, .{ .page = row.page, .workload = row.workload, .measure = m, .ratio = r.ratio });
+        }
+    }
+    return out.items;
+}
+
+/// The pages of `nearBarRows`, once each, in the pass's order.
+pub fn nearBarPages(gpa: Allocator, rows: []const SecondRow) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (rows) |r| {
+        for (out.items) |p| {
+            if (std.mem.eql(u8, p, r.page)) break;
+        } else try out.append(gpa, r.page);
+    }
+    return out.items;
+}
+
+/// How the second read ended a row.
+pub const SecondOutcome = union(enum) {
+    /// The second read does not read the row over: within the bar, or above
+    /// it and cleared level against level.
+    cleared: Reading,
+    /// The second read is over too.
+    confirmed: Reading,
+    /// No second reading of the row (its page is not in the second pass): the
+    /// first read stands.
+    no_read,
+};
+
+/// What the second pass says of a default-pass row's reading `r` of `m`; null
+/// when the row is not read a second time (no second pass, or `r` does not
+/// qualify).
+pub fn secondOf(gpa: Allocator, options: Options, row: *const Row, m: Measure, r: Reading) Allocator.Error!?SecondOutcome {
+    const pass = options.second orelse return null;
+    if (!nearBar(r, options.bar)) return null;
+    const srow = pass.row(row.workload) orelse return .no_read;
+    const sr = (try reading(gpa, srow, m)) orelse return .no_read;
+    return if (speedVerdictOf(sr, options.bar) == .over) .{ .confirmed = sr } else .{ .cleared = sr };
+}
+
 /// What the cost command decided, beside its text.
 pub const Summary = struct {
     /// Time and instruction rows over the bar (`speedVerdictOf`).
@@ -868,6 +957,10 @@ pub const Summary = struct {
     /// level ([ruling tools2-6]).
     time_cleared_levels: usize = 0,
     instructions_cleared_levels: usize = 0,
+    /// Time and instruction rows over the bar in the default pass and
+    /// cleared by the second read (`secondOf`).
+    time_cleared_second: usize = 0,
+    instructions_cleared_second: usize = 0,
     /// Steady and peak figures of the MEMORY pass above the bar...
     memory_over: usize = 0,
     /// ... of which cleared by (a), by (b), and not cleared.
@@ -1083,6 +1176,9 @@ const CellKind = union(enum) {
     /// A memory figure of the memory pass: `!` above the bar and not
     /// cleared, `c` above it and cleared.
     judged: Verdict,
+    /// A time or instruction figure over the bar in the default pass that
+    /// the second read cleared: `s`.
+    second_cleared,
 };
 
 /// A table cell: the ratio, its flag (`CellKind`), and `*` when the two
@@ -1093,6 +1189,7 @@ fn writeCell(w: W, r: ?Reading, bar: f64, kind: CellKind) !void {
         .speed => |verdict| if (verdict.cleared()) "c" else "!",
         .information => "i",
         .judged => |verdict| if (verdict.cleared()) "c" else "!",
+        .second_cleared => "s",
     };
     try w.print("  {d:>6.3}{s}{s}", .{ x.ratio, flag, if (x.apart) "*" else " " });
 }
@@ -1209,9 +1306,16 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         if (options.memory_only) break;
         inline for (.{ Measure.time, Measure.instructions }) |m| {
             if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .over) {
-                any = true;
-                if (m == .time) summary.time_over += 1 else summary.instructions_over += 1;
-                try writeSpeedFinding(w, gpa, row, m, r);
+                const second = try secondOf(gpa, options, row, m, r);
+                if (second != null and second.? == .cleared) {
+                    // Over by the first read, not by the second: listed in
+                    // the section below, never an over row.
+                    if (m == .time) summary.time_cleared_second += 1 else summary.instructions_cleared_second += 1;
+                } else {
+                    any = true;
+                    if (m == .time) summary.time_over += 1 else summary.instructions_over += 1;
+                    try writeSpeedFinding(w, gpa, row, m, r);
+                }
             };
         }
     }
@@ -1229,6 +1333,36 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
                     if (m == .time) summary.time_cleared_levels += 1 else summary.instructions_cleared_levels += 1;
                     try writeSpeedFinding(w, gpa, row, m, r);
                     try w.writeAll("      VERDICT: CLEARED (a) - both sides reached a common level, and each level they share reads within the bar\n");
+                };
+            }
+        }
+        if (!any) try w.writeAll("  none\n");
+    }
+
+    // The near-bar second read: every row read a second time, both
+    // readings in full.
+    if (options.second != null and !options.memory_only) {
+        try w.print("TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME (second read: {s}; a row over the bar by its medians at most {d:.3}, or read by the plain rule with the sides on no common level, is read again at the full launch count in the same window, and is over only if the second read is over too - [ruling nearbar1-1])\n", .{ options.second_name, nearBarLimit(bar) });
+        any = false;
+        for (default.rows) |*row| {
+            inline for (.{ Measure.time, Measure.instructions }) |m| {
+                if (try reading(gpa, row, m)) |r| if (try secondOf(gpa, options, row, m, r)) |outcome| {
+                    any = true;
+                    try w.print("  {s}  {s}: first read {d:.3}, second read ", .{ row.workload, @tagName(m), r.ratio });
+                    switch (outcome) {
+                        .cleared => |sr| try w.print("{d:.3}: CLEARED BY SECOND READ\n", .{sr.ratio}),
+                        .confirmed => |sr| try w.print("{d:.3}: OVER IN BOTH READS\n", .{sr.ratio}),
+                        .no_read => try w.writeAll("none: OVER, NO SECOND READ OF THIS ROW (the first read stands)\n"),
+                    }
+                    try w.writeAll("    first read:\n");
+                    try writeSpeedFinding(w, gpa, row, m, r);
+                    switch (outcome) {
+                        .cleared, .confirmed => |sr| {
+                            try w.writeAll("    second read:\n");
+                            try writeSpeedFinding(w, gpa, options.second.?.row(row.workload).?, m, sr);
+                        },
+                        .no_read => {},
+                    }
                 };
             }
         }
@@ -1306,7 +1440,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     if (!any) try w.writeAll("  none\n");
 
     // Every row.
-    try w.writeAll("ALL ROWS (tip / base; ! = above the bar, c = above the bar and cleared by the rule (a time or instruction figure level against level; a memory-pass figure by (a) or (b)), i = a default-pass memory figure above the bar: for information, * = the two sides' launches apart, L = two levels)\n");
+    try w.print("ALL ROWS (tip / base; ! = above the bar, c = above the bar and cleared by the rule (a time or instruction figure level against level; a memory-pass figure by (a) or (b)), i = a default-pass memory figure above the bar: for information, * = the two sides' launches apart, L = two levels{s})\n", .{if (options.second != null) ", s = a time or instruction figure over the bar in the default pass and cleared by the second read" else ""});
     try w.print("  {s:<34} {s:>9} {s:>9} {s:>9} {s:>9}", .{ "default pass, then | memory pass", "time", "instr", "steady", "peak" });
     if (memory != null) try w.print(" | {s:>9} {s:>9} {s:>9}", .{ "steady", "peak", "collected" });
     try w.writeByte('\n');
@@ -1319,7 +1453,10 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             if (comptime m.isMemory()) {
                 try writeCell(w, r, bar, .information);
             } else {
-                try writeCell(w, r, bar, .{ .speed = if (r) |x| speedVerdictOf(x, bar) else .within });
+                const cleared_second = if (r) |x| (if (try secondOf(gpa, options, row, m, x)) |o| o == .cleared else false) else false;
+                if (cleared_second) {
+                    try writeCell(w, r, bar, .second_cleared);
+                } else try writeCell(w, r, bar, .{ .speed = if (r) |x| speedVerdictOf(x, bar) else .within });
                 if (r) |x| speed_levels[mi] = x.levels;
             }
         }
@@ -1357,6 +1494,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     try w.print("SUMMARY: time {d} and instructions {d} rows over the bar ({d} and {d} above it, cleared level against level); memory (the memory pass) {d} steady or peak figures above it - {d} cleared by (a) common levels within the bar, {d} cleared by (b) the collected figure, {d} NOT CLEARED; {d} memory figures whose sides share no level; {d} default-pass memory figures above the bar, for information\n", .{
         summary.time_over, summary.instructions_over, summary.time_cleared_levels, summary.instructions_cleared_levels, summary.memory_over, summary.memory_cleared_levels, summary.memory_cleared_collected, summary.memory_not_cleared, summary.memory_apart_levels, summary.default_pass_above,
     });
+    if (options.second != null) try w.print("SECOND READ: {d} time and {d} instruction rows over the bar in the default pass were cleared by the second read; the rows over above are over in both reads, or are not near the bar\n", .{ summary.time_cleared_second, summary.instructions_cleared_second });
     try w.print("VERDICT: {s}{s}\n", .{
         if (summary.failed()) "OVER THE BAR" else "within the bar",
         if (options.memory_only) " on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)" else if (summary.memory_judged) "" else " on time and instructions; MEMORY NOT JUDGED (no memory pass)",
@@ -2629,4 +2767,185 @@ test "adaptive: the pages to extend - one entry a page, its first unclear row - 
     try testing.expectEqual(@as(usize, 1), m.len);
     try testing.expectEqualStrings("workloads/c.html", m[0].page);
     try testing.expectEqual(Measure.steady, m[0].measure);
+}
+
+// ---------------------------------------------------------------------------
+// The near-bar second read (lane nearbar1, [ruling nearbar1-1]).
+
+/// A default pass of one row, `workload`: every tip launch about `tip_ms`,
+/// every base launch about `base_ms` (each launch a step of .001 above the
+/// last, so the figures are not one value), `n` launches a side, instructions
+/// equal.
+fn flatPass(a: Allocator, workload: []const u8, tip_ms: f64, base_ms: f64, n: usize) !Pass {
+    const tip = try a.alloc(f64, n);
+    const base = try a.alloc(f64, n);
+    const instr = try a.alloc(f64, n);
+    @memset(instr, 2000);
+    for (tip, base, 0..) |*t, *b, i| {
+        t.* = tip_ms + @as(f64, @floatFromInt(i)) * 0.001;
+        b.* = base_ms + @as(f64, @floatFromInt(i)) * 0.001;
+    }
+    return levelPass(a, workload, instr, instr, tip, base);
+}
+
+fn timeOf(a: Allocator, pass: *const Pass) !Reading {
+    return (try reading(a, pass.row("blob.slice").?, .time)).?;
+}
+
+test "near bar: the qualification boundary - 1.065 is read again, 1.066 goes to a ruling" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try testing.expectEqual(@as(f64, 1.065), nearBarLimit(default_bar));
+    const inside = try flatPass(a, "blob.slice", 10.62, 10, 7);
+    const r_in = try timeOf(a, &inside);
+    try testing.expectEqual(Verdict.over, speedVerdictOf(r_in, default_bar));
+    try testing.expect(nearBar(r_in, default_bar));
+    // The boundary is on the medians (one level, so no levels to read): exactly
+    // 1.065 in, 1.066 out.
+    var exact = r_in;
+    exact.levels = null;
+    exact.ratio = 1.065;
+    try testing.expect(nearBar(exact, default_bar));
+    exact.ratio = 1.066;
+    try testing.expect(!nearBar(exact, default_bar));
+    // Tight launches wholly apart read as two levels the sides do not share,
+    // which the plain rule reads at any ratio: read again.
+    const beyond = try flatPass(a, "blob.slice", 10.7, 10, 7);
+    try testing.expect(nearBar(try timeOf(a, &beyond), default_bar));
+    // A row within the bar is not read again; nor is one the launches
+    // overlap on (the plain rule reads it within).
+    const within = try flatPass(a, "blob.slice", 10.2, 10, 7);
+    try testing.expect(!nearBar(try timeOf(a, &within), default_bar));
+    var overlap = r_in;
+    overlap.apart = false;
+    try testing.expect(!nearBar(overlap, default_bar));
+    // The plan: this row, its page, once.
+    const rows = try nearBarRows(a, &inside, default_bar);
+    try testing.expectEqual(@as(usize, 1), rows.len);
+    try testing.expectEqualStrings("blob.slice", rows[0].workload);
+    try testing.expectEqual(Measure.time, rows[0].measure);
+    const pages = try nearBarPages(a, rows);
+    try testing.expectEqual(@as(usize, 1), pages.len);
+    try testing.expectEqualStrings("workloads/streams.html", pages[0]);
+}
+
+test "near bar: sides that share no level are read again at any ratio; sides that share one are read again only within 1.065" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const ms: [7]f64 = @splat(10);
+    // The tip's launches all on the high level, the base's all on the low:
+    // 13% apart, no common level - the plain rule reads it (parser.dom-parser
+    // of lane snap1, instructions 1.096).
+    const base = [_]f64{ 2750, 2751, 2752, 2753, 2754, 2755, 2756 };
+    const tip = [_]f64{ 3120, 3121, 3122, 3123, 3124, 3125, 3126 };
+    const apart = try levelPass(a, "blob.slice", &tip, &base, &ms, &ms);
+    const r = (try reading(a, apart.row("blob.slice").?, .instructions)).?;
+    try testing.expect(r.ratio > nearBarLimit(default_bar));
+    try testing.expect(r.levels != null and !r.levels.?.shared());
+    try testing.expectEqual(Verdict.over, speedVerdictOf(r, default_bar));
+    try testing.expect(nearBar(r, default_bar));
+    // Two shared levels and the tip 8% above the base on both: over level
+    // against level, 1.08, a real cost: not read again.
+    const base2 = [_]f64{ 2750, 2751, 2752, 2753, 4000, 4001, 4002 };
+    var tip2: [7]f64 = undefined;
+    for (base2, &tip2) |b, *t| t.* = b * 1.08;
+    const shared = try levelPass(a, "blob.slice", &tip2, &base2, &ms, &ms);
+    const r2 = (try reading(a, shared.row("blob.slice").?, .instructions)).?;
+    try testing.expect(r2.levels != null and r2.levels.?.shared());
+    try testing.expectEqual(Verdict.over, speedVerdictOf(r2, default_bar));
+    try testing.expect(!nearBar(r2, default_bar));
+    // The same at 5%: within 1.065, read again.
+    var tip3: [7]f64 = undefined;
+    for (base2, &tip3) |b, *t| t.* = b * 1.05;
+    const shared5 = try levelPass(a, "blob.slice", &tip3, &base2, &ms, &ms);
+    try testing.expect(nearBar((try reading(a, shared5.row("blob.slice").?, .instructions)).?, default_bar));
+}
+
+fn costText(a: Allocator, first: *const Pass, second: ?*const Pass) !struct { text: []const u8, summary: Summary } {
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, first, null, .{ .second = second, .second_name = "second" });
+    return .{ .text = out.written(), .summary = summary };
+}
+
+test "near bar: over in the first read and not in the second is cleared; over in both stays over; the report prints both readings and every launch" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const first = try flatPass(a, "blob.slice", 10.62, 10, 7);
+    // Cleared: the second read within the bar.
+    const calm = try flatPass(a, "blob.slice", 10.1, 10, 7);
+    const cleared = try costText(a, &first, &calm);
+    try testing.expect(!cleared.summary.failed());
+    try testing.expectEqual(@as(usize, 0), cleared.summary.time_over);
+    try testing.expectEqual(@as(usize, 1), cleared.summary.time_cleared_second);
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME") != null);
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "  blob.slice  time: first read 1.062, second read 1.010: CLEARED BY SECOND READ") != null);
+    // Every launch of both reads (seven a side each, twice).
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "    first read:\n  blob.slice  time: 1.062") != null);
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "    second read:\n  blob.slice  time: 1.010") != null);
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "10.620 10.621 10.622 10.623 10.624 10.625 10.626") != null);
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "10.100 10.101 10.102 10.103 10.104 10.105 10.106") != null);
+    try testing.expect(std.mem.indexOf(u8, cleared.text, "TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart; a row on two levels both sides reached is read level against level, rule (a) - [ruling tools2-6])\n  none\n") != null);
+    try testing.expect(std.mem.endsWith(u8, cleared.text, "VERDICT: within the bar on time and instructions; MEMORY NOT JUDGED (no memory pass)\n"));
+    try testing.expect(std.mem.indexOf(u8, tableLine(cleared.text, "blob.slice"), " 1.062s*") != null);
+
+    // Over in both reads: the row stays in the over section, the verdict
+    // is over.
+    const again = try flatPass(a, "blob.slice", 10.55, 10, 7);
+    const over = try costText(a, &first, &again);
+    try testing.expect(over.summary.failed());
+    try testing.expectEqual(@as(usize, 1), over.summary.time_over);
+    try testing.expectEqual(@as(usize, 0), over.summary.time_cleared_second);
+    try testing.expect(std.mem.indexOf(u8, over.text, "  blob.slice  time: first read 1.062, second read 1.055: OVER IN BOTH READS") != null);
+    try testing.expect(std.mem.indexOf(u8, over.text, "level against level, rule (a) - [ruling tools2-6])\n  blob.slice  time: 1.062 (tip") != null);
+    try testing.expect(std.mem.endsWith(u8, over.text, "VERDICT: OVER THE BAR on time and instructions; MEMORY NOT JUDGED (no memory pass)\n"));
+
+    // A second pass with no reading of the row: the first read stands.
+    const other = try flatPass(a, "blob.other", 10, 10, 7);
+    const none = try costText(a, &first, &other);
+    try testing.expect(none.summary.failed());
+    try testing.expect(std.mem.indexOf(u8, none.text, "second read none: OVER, NO SECOND READ OF THIS ROW") != null);
+
+    // No second pass at all: the report of an older window - no section, no
+    // second-read line, the row over.
+    var plain: Io.Writer.Allocating = .init(a);
+    const s = try write(&plain.writer, a, &first, null, .{});
+    try testing.expect(s.failed());
+    try testing.expect(std.mem.indexOf(u8, plain.written(), "READ A SECOND TIME") == null);
+    try testing.expect(std.mem.indexOf(u8, plain.written(), "SECOND READ:") == null);
+    try testing.expect(std.mem.indexOf(u8, plain.written(), ", s = a time") == null);
+}
+
+test "near bar: a row over by more than 1.065 is not given a second read, whatever the second pass says; memory rows are never read twice" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const ms: [7]f64 = @splat(10);
+    const base2 = [_]f64{ 2750, 2751, 2752, 2753, 4000, 4001, 4002 };
+    var tip2: [7]f64 = undefined;
+    for (base2, &tip2) |b, *t| t.* = b * 1.08;
+    // Two shared levels, 1.08 on both: over level against level.
+    const first = try levelPass(a, "blob.slice", &tip2, &base2, &ms, &ms);
+    const calm = try levelPass(a, "blob.slice", &base2, &base2, &ms, &ms);
+    const r = try costText(a, &first, &calm);
+    try testing.expect(r.summary.failed());
+    try testing.expectEqual(@as(usize, 1), r.summary.instructions_over);
+    try testing.expectEqual(@as(usize, 0), r.summary.time_cleared_second + r.summary.instructions_cleared_second);
+    try testing.expect(std.mem.indexOf(u8, r.text, "first read 1.08") == null);
+
+    // A memory figure over the bar (110 MB against 100 MB) stays NOT
+    // CLEARED with a second pass beside it.
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..3) |i| {
+        try records.append(a, try testRecord(a, .crane, "t", "blob.slice", @intCast(i), 10, 1000, 110 * mib, 120 * mib, null));
+        try records.append(a, try testRecord(a, .crane_base, "b", "blob.slice", @intCast(i), 10, 1000, 100 * mib, 110 * mib, null));
+    }
+    const memory = try passOf(a, records.items);
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, &calm, &memory, .{ .second = &calm, .second_name = "second" });
+    try testing.expect(summary.failed());
+    try testing.expectEqual(@as(usize, 2), summary.memory_not_cleared); // steady and peak
+    try testing.expectEqual(@as(usize, 0), summary.time_cleared_second + summary.instructions_cleared_second);
 }

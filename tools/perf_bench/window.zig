@@ -974,6 +974,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     var have_memory = false;
     var have_pressure = false;
     var memory_records: []const journal.Record = &.{};
+    var default_records: []const journal.Record = &.{};
     // --steps naming P: a full pressure pass, where the steps put it (the
     // base-vs-base proof, a re-measure). Otherwise P runs on demand, before
     // the verdict, for just the pages it is needed for ([ruling mempress1-3]).
@@ -996,7 +997,10 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
                 switch (try w.runPass(kind, step, opts.only, workloads, pin_args.items, sides.items)) {
                     .end => |code| return ended(&w, opts.out, code),
                     .ok => |records| switch (kind) {
-                        .default => have_default = true,
+                        .default => {
+                            have_default = true;
+                            default_records = records;
+                        },
                         .memory => {
                             have_memory = true;
                             memory_records = records;
@@ -1028,7 +1032,25 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
                         }
                     }
                 }
-                const args = (try costArgs(arena, opts.out, have_default, have_memory, have_pressure)) orelse {
+                // The near-bar second read (lane nearbar1, [ruling nearbar1-1]):
+                // the pages of the default pass's rows over the bar by at most
+                // 1.065 (or read by the plain rule with no common level), timed
+                // again at the full launch count, before the verdict reads them.
+                var have_second = false;
+                if (have_default) {
+                    const plan = try nearBarPlan(arena, default_records);
+                    if (plan.rows.len > 0) {
+                        const only = try onlyOf(arena, plan.pages);
+                        w.say("== SECOND READ {s}: {d} row(s) over the bar by at most {d:.3}, or with no common level, are read again - {s}, {d} launches a side (--launches=full), the verdict reads them over only if this read is over too:", .{ w.when(false), plan.rows.len, cost.nearBarLimit(cost.default_bar), only, opts.runs });
+                        for (plan.rows) |r| w.say("   {s} {t} {d:.3} ({s})", .{ r.workload, r.measure, r.ratio, r.page });
+                        const second_workloads = try selectedWorkloads(arena, s, only);
+                        switch (try w.runPart(.default, .D, only, second_workloads, pin_args.items, sides.items, 0, opts.runs, try std.fs.path.join(arena, &.{ opts.out, "second" }))) {
+                            .end => |code| return ended(&w, opts.out, code),
+                            .ok => have_second = true,
+                        }
+                    }
+                }
+                const args = (try costArgsWith(arena, opts.out, have_default, have_memory, have_pressure, have_second)) orelse {
                     w.say("== C: no complete pass in this window: no verdict", .{});
                     return ended(&w, opts.out, .incomplete);
                 };
@@ -1083,13 +1105,33 @@ pub fn onDemandPressure(arena: Allocator, memory_records: []const journal.Record
 /// instructions not judged (main, 2026-11-30: a whole memory pass with no
 /// default pass still gives the memory verdict).
 pub fn costArgs(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool, have_pressure: bool) Allocator.Error!?[]const []const u8 {
+    return costArgsWith(arena, out, have_default, have_memory, have_pressure, false);
+}
+
+/// `costArgs`, and the near-bar second read's pass (`<out>/second`) where
+/// the window ran one: the verdict reads it for the rows it was run for
+/// (cost.Options.second).
+pub fn costArgsWith(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool, have_pressure: bool, have_second: bool) Allocator.Error!?[]const []const u8 {
     if (!have_default and !have_memory) return null;
     var args: std.ArrayList([]const u8) = .empty;
     try args.append(arena, "cost");
     if (have_default) try args.append(arena, try std.fmt.allocPrint(arena, "--default={s}/default", .{out}));
     if (have_memory) try args.append(arena, try std.fmt.allocPrint(arena, "--memory={s}/memory", .{out}));
     if (have_pressure) try args.append(arena, try std.fmt.allocPrint(arena, "--pressure={s}/pressure", .{out}));
+    if (have_second and have_default) try args.append(arena, try std.fmt.allocPrint(arena, "--second={s}/second", .{out}));
     return args.items;
+}
+
+/// The rows of the default pass that are read a second time, with their
+/// pages (cost.nearBarRows): none when the pass has no pair to judge (the
+/// window says why elsewhere).
+pub fn nearBarPlan(arena: Allocator, default_records: []const journal.Record) !struct { rows: []const cost.SecondRow, pages: []const []const u8 } {
+    const pass = cost.passOf(arena, default_records) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return .{ .rows = &.{}, .pages = &.{} },
+    };
+    const rows = try cost.nearBarRows(arena, &pass, cost.default_bar);
+    return .{ .rows = rows, .pages = try cost.nearBarPages(arena, rows) };
 }
 
 /// The pressure pass's --only for `pages`: comma-separated (runner.pageSelected).
@@ -1503,10 +1545,11 @@ pub fn memberWindowText(arena: Allocator, j: Joined, base: Console, steps_text: 
 
 /// The WINDOW lines lane costfast1 added, which merge_gate reads: how the
 /// launches were counted, the workloads the window measured, and the OS
-/// that timed it.
+/// that timed it, and that a verdict over a near-bar row is read a second time
+/// (lane nearbar1: a window without this line has no second read).
 pub fn windowTail(arena: Allocator, opts: Options, workloads: []const []const u8, os: TimingOs) Allocator.Error![]const u8 {
     const launches = if (opts.adaptive) try std.fmt.allocPrint(arena, "adaptive {d}", .{cost.start_launches}) else "full";
-    return std.fmt.allocPrint(arena, "launches={s}\nworkloads={s}\nos={t}\n", .{ launches, try std.mem.join(arena, ",", workloads), os });
+    return std.fmt.allocPrint(arena, "launches={s}\nworkloads={s}\nos={t}\nsecond_read=near-bar, full launches\n", .{ launches, try std.mem.join(arena, ",", workloads), os });
 }
 
 /// The rows a cost report puts over the bar and leaves uncleared, as
@@ -1742,7 +1785,10 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
     var have_memory = false;
     const have_pressure = try arena.alloc(bool, members.len);
     @memset(have_pressure, false);
+    const have_second = try arena.alloc(bool, members.len);
+    @memset(have_second, false);
     var memory_records: []const journal.Record = &.{};
+    var default_records: []const journal.Record = &.{};
     for (opts.steps) |step| {
         if (w.stopFile()) |f| {
             w.say("STOP ({s}) before {t}", .{ f, step });
@@ -1763,7 +1809,10 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
                     .ok => |records| {
                         try projectPass(&w, kind, members, pins.items, every);
                         switch (kind) {
-                            .default => have_default = true,
+                            .default => {
+                                have_default = true;
+                                default_records = records;
+                            },
                             .memory => {
                                 have_memory = true;
                                 memory_records = records;
@@ -1818,11 +1867,51 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
                         }
                     }
                 }
+                // The near-bar second read, once for the group: the pages each
+                // member's own rows need, together, run by the base and the
+                // members that need any, at the full launch count.
+                if (have_default) {
+                    var union_pages: std.ArrayList([]const u8) = .empty;
+                    var needing: std.ArrayList(usize) = .empty;
+                    for (members, 0..) |j, i| {
+                        const own = try recordsOf(arena, default_records, pins.items, &.{ 0, i + 1 });
+                        const plan = try nearBarPlan(arena, own);
+                        if (plan.rows.len == 0) continue;
+                        try needing.append(arena, i);
+                        w.sayMember(i, "== SECOND READ for {s}: {d} row(s) over the bar by at most {d:.3}, or with no common level, are read again - {s}, {d} launches a side (--launches=full):", .{ j.member.owner, plan.rows.len, cost.nearBarLimit(cost.default_bar), try onlyOf(arena, plan.pages), opts.runs });
+                        for (plan.rows) |r| w.sayMember(i, "   {s} {t} {d:.3} ({s})", .{ r.workload, r.measure, r.ratio, r.page });
+                        for (plan.pages) |page| {
+                            for (union_pages.items) |u| {
+                                if (std.mem.eql(u8, u, page)) break;
+                            } else try union_pages.append(arena, page);
+                        }
+                    }
+                    if (needing.items.len > 0) {
+                        const only = try onlyOf(arena, union_pages.items);
+                        var p_args: std.ArrayList([]const u8) = .empty;
+                        var p_pins: std.ArrayList(engines.Pin) = .empty;
+                        try p_args.append(arena, pin_args.items[0]);
+                        try p_pins.append(arena, pins.items[0]);
+                        for (needing.items) |i| {
+                            try p_args.append(arena, pin_args.items[i + 1]);
+                            try p_pins.append(arena, pins.items[i + 1]);
+                        }
+                        w.say("== SECOND READ {s}: {s}, the base and {d} member(s), {d} launches a side", .{ w.when(false), only, needing.items.len, opts.runs });
+                        const second_workloads = try selectedWorkloads(arena, s, only);
+                        switch (try w.runPart(.default, .D, only, second_workloads, p_args.items, p_pins.items, 0, opts.runs, try std.fs.path.join(arena, &.{ group_out, "second" }))) {
+                            .end => |code| return Ended.all(&w, members, exits, group_out, code),
+                            .ok => {
+                                try projectDir(&w, "second", members, pins.items, needing.items);
+                                for (needing.items) |i| have_second[i] = true;
+                            },
+                        }
+                    }
+                }
                 // Each member's verdict: perf_bench cost over its own journals.
                 var overs: std.ArrayList([]const []const u8) = .empty;
                 for (members, 0..) |j, i| {
                     const out = j.member.opts.out;
-                    const args = (try costArgs(arena, out, have_default, have_memory, have_pressure[i])) orelse {
+                    const args = (try costArgsWith(arena, out, have_default, have_memory, have_pressure[i], have_second[i])) orelse {
                         w.sayMember(i, "== C: no complete pass in this window: no verdict", .{});
                         exits[i] = .incomplete;
                         try overs.append(arena, &.{});
@@ -1874,9 +1963,15 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
 /// the base's records and its tip's, byte for byte (`members_in` the
 /// members whose tips ran it).
 fn projectPass(w: *Window, kind: PassKind, members: []const Joined, pins: []const engines.Pin, members_in: []const usize) !void {
+    return projectDir(w, @tagName(kind), members, pins, members_in);
+}
+
+/// `projectPass` for the pass in `<out>/<name>`: a kind's own, or the
+/// near-bar second read's (`second`).
+fn projectDir(w: *Window, pass_name: []const u8, members: []const Joined, pins: []const engines.Pin, members_in: []const usize) !void {
     const arena = w.arena;
     const io = w.io;
-    const pass_dir = try std.fs.path.join(arena, &.{ w.opts.out, @tagName(kind) });
+    const pass_dir = try std.fs.path.join(arena, &.{ w.opts.out, pass_name });
     // The pass's journal, and an adaptive pass's extension beside it.
     for ([_][]const u8{ "journal.jsonl", "more/journal.jsonl" }, 0..) |name, n| {
         const text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ pass_dir, name }), arena, .limited(1 << 30)) catch |err| {
@@ -1885,7 +1980,7 @@ fn projectPass(w: *Window, kind: PassKind, members: []const Joined, pins: []cons
         };
         for (members_in) |i| {
             const own = try projectJournal(arena, text, pins, &.{ 0, i + 1 });
-            const path = try std.fs.path.join(arena, &.{ members[i].member.opts.out, @tagName(kind), name });
+            const path = try std.fs.path.join(arena, &.{ members[i].member.opts.out, pass_name, name });
             try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
             try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = own });
         }
@@ -2458,7 +2553,7 @@ test "a member's WINDOW: the lines merge_gate reads (the tip's and the base's co
     try testing.expect(std.mem.indexOf(u8, text, "base=/w/head-bins/main-0d3ce3b39 0d3ce3b39\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "shared=/w/head-bins/costgroup-1\nmembers=2\nmember=2 netthread1-c\n") != null);
     // Lane costfast1: the launches, the workloads measured and the OS.
-    try testing.expect(std.mem.indexOf(u8, text, "launches=adaptive 3\nworkloads=dom.build-tree,load.news\nos=macos\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "launches=adaptive 3\nworkloads=dom.build-tree,load.news\nos=macos\nsecond_read=near-bar, full launches\n") != null);
 }
 
 test "the rows a cost report leaves over the bar, and the group's exit" {
@@ -2643,7 +2738,42 @@ test "the WINDOW lines merge_gate reads since lane costfast1: launches, workload
     defer arena.deinit();
     const a = arena.allocator();
     var o: Options = .{ .tip = "/w/t", .tip_commit = "a", .out = "/w/o" };
-    try testing.expectEqualStrings("launches=adaptive 3\nworkloads=fetch.loopback-small,load.news\nos=linux\n", try windowTail(a, o, &.{ "fetch.loopback-small", "load.news" }, .linux));
+    try testing.expectEqualStrings("launches=adaptive 3\nworkloads=fetch.loopback-small,load.news\nos=linux\nsecond_read=near-bar, full launches\n", try windowTail(a, o, &.{ "fetch.loopback-small", "load.news" }, .linux));
     o.adaptive = false;
-    try testing.expectEqualStrings("launches=full\nworkloads=\nos=macos\n", try windowTail(a, o, &.{}, .macos));
+    try testing.expectEqualStrings("launches=full\nworkloads=\nos=macos\nsecond_read=near-bar, full launches\n", try windowTail(a, o, &.{}, .macos));
+}
+
+test "the near-bar second read: the window's plan is the rows cost reads again, its pages once each, and its cost command names the pass" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // One page: blob.slice 1.062 over (launches apart), another row within.
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..7) |i| {
+        for ([_]struct { engines.Name, f64 }{ .{ .crane, 10.62 }, .{ .crane_base, 10 } }) |side| {
+            var r = countRecord(side[0], "blob.slice", @intCast(i), .ok);
+            r.wall_ms = try a.dupe(f64, &.{side[1] + @as(f64, @floatFromInt(i)) * 0.001});
+            r.page = "workloads/blob.html";
+            try records.append(a, r);
+            var q = countRecord(side[0], "blob.read", @intCast(i), .ok);
+            q.wall_ms = try a.dupe(f64, &.{10});
+            q.page = "workloads/blob.html";
+            try records.append(a, q);
+        }
+    }
+    const plan = try nearBarPlan(a, records.items);
+    try testing.expectEqual(@as(usize, 1), plan.rows.len);
+    try testing.expectEqualStrings("blob.slice", plan.rows[0].workload);
+    try testing.expectEqual(@as(usize, 1), plan.pages.len);
+    try testing.expectEqualStrings("workloads/blob.html", plan.pages[0]);
+    // No pair, no plan (the window says why elsewhere).
+    try testing.expectEqual(@as(usize, 0), (try nearBarPlan(a, &.{})).rows.len);
+    // The cost command: --second only with a default pass and a second read.
+    const with = (try costArgsWith(a, "/o", true, true, false, true)).?;
+    try testing.expectEqualStrings("--second=/o/second", with[with.len - 1]);
+    const without = (try costArgsWith(a, "/o", true, true, false, false)).?;
+    try testing.expectEqual(with.len - 1, without.len);
+    const memory_only = (try costArgsWith(a, "/o", false, true, false, true)).?;
+    try testing.expectEqual(@as(usize, 2), memory_only.len);
+    try testing.expectEqualDeep(try costArgs(a, "/o", true, true, true), try costArgsWith(a, "/o", true, true, true, false));
 }
