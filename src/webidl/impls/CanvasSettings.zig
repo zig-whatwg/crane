@@ -1,4 +1,8 @@
 //! Implementation for CanvasSettings interface
+//!
+//! HTML 4.12.5.1.2: the settings a 2D context was created with (alpha,
+//! desynchronized, color space, color type, will read frequently), kept in
+//! its dom.canvas_2d state by "initialize a CanvasSettings output bitmap".
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -7,6 +11,7 @@ const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const callbacks = @import("callbacks");
+const dom = @import("dom");
 const CanvasSettings = interfaces.CanvasSettings;
 
 pub const State = CanvasSettings.State;
@@ -39,8 +44,19 @@ pub fn deinit(instance: *runtime.Instance) void {
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
-/// Operation: getContextAttributes
+/// Operation: getContextAttributes - return <<[ "alpha" -> this's alpha,
+/// "desynchronized" -> this's desynchronized, "colorSpace" -> this's color
+/// space, "toneMapping" -> ..., "colorType" -> this's color type,
+/// "willReadFrequently" -> this's will read frequently ]>>. (The tone
+/// mapping is not in the IDL Crane's bindings are generated from.)
 pub fn call_getContextAttributes(instance: *runtime.Instance) anyerror!dictionaries.CanvasRenderingContext2DSettings {
-    _ = instance;
-    return error.NotImplemented;
+    const state = dom.canvas_2d.stateOf(instance) orelse return error.InvalidStateError;
+    const settings = state.settings;
+    return .{
+        .alpha = settings.alpha,
+        .desynchronized = settings.desynchronized,
+        .colorSpace = settings.color_space,
+        .colorType = settings.color_type,
+        .willReadFrequently = settings.will_read_frequently,
+    };
 }

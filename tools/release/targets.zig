@@ -208,6 +208,31 @@ pub const Root = struct {
     }
 };
 
+/// Makes the root ready to build in: its `zig-lib` link to the toolchain's
+/// lib directory `lib_dir` and its `v8` link to the archives' directory
+/// `engine_dir`, each to an absolute path (a relative one would be read from
+/// the root, not from where the run started: error.RelativeLinkTarget), then
+/// its caches. `log.line(fmt, args)` names each link it makes or changes.
+/// A dry run prepares the root as the nightly does (lane drain1): it builds
+/// exactly as the nightly does, and on a fresh root - a Linux pool host's
+/// first dry run - nothing else makes the links.
+pub fn prepareRoot(io: std.Io, r: Root, lib_dir: []const u8, engine_dir: []const u8, log: anytype) !void {
+    for ([_][2][]const u8{ .{ r.zig_lib, lib_dir }, .{ r.engine_link, engine_dir } }) |link| {
+        if (!std.fs.path.isAbsolute(link[1])) {
+            log.line("crane_release: {s} would link to the relative path {s}: refused", .{ link[0], link[1] });
+            return error.RelativeLinkTarget;
+        }
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        if (std.Io.Dir.cwd().readLink(io, link[0], &buffer)) |n| {
+            if (std.mem.eql(u8, buffer[0..n], link[1])) continue;
+        } else |_| {}
+        log.line("release root: {s} -> {s}", .{ link[0], link[1] });
+        try std.Io.Dir.cwd().symLinkAtomic(io, link[1], link[0], .{ .is_directory = true });
+    }
+    try std.Io.Dir.cwd().createDirPath(io, r.caches);
+    try std.Io.Dir.cwd().createDirPath(io, r.global_cache);
+}
+
 /// The toolchain's lib directory in `zig env`'s output (a ZON struct whose
 /// `.lib_dir` is a string), or null.
 pub fn libDirFromZigEnv(text: []const u8) ?[]const u8 {

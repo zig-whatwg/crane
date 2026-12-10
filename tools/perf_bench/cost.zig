@@ -777,6 +777,88 @@ pub fn speedVerdictOf(r: Reading, bar: f64) Verdict {
     return if (r.ratio > bar and r.apart) .over else .within;
 }
 
+// ---------------------------------------------------------------------------
+// Adaptive launches (lane costfast1, [ruling costfast1-1]; the user's decision
+// of 2026-12-09: targeted and adaptive lane cost checks). A window starts
+// every page at `start_launches` a side, and only a page with a row whose
+// verdict is not yet clear goes on to the full count (7 default, 9 memory).
+// What "clear" is was chosen by replaying the 91 cost windows whose full
+// journals were kept (docs/performance.md, "Adaptive launches"): with this
+// rule none of them changes an over-bar row.
+
+/// The launches a side every page starts with.
+pub const start_launches = 3;
+
+/// A time or instruction row whose launches, both sides together, spread
+/// wider than this (largest over smallest) may hide a second level.
+pub const clear_spread = 1.05;
+
+/// Why a row's verdict is not clear after the first launches.
+pub const Unclear = enum {
+    /// Not within: over the bar, or above it and cleared level against level.
+    not_within,
+    /// Both sides' launches form two levels: rules (a) and (b) need theirs.
+    two_levels,
+    /// Within, but above half the bar.
+    near_bar,
+    /// Time or instructions: the launches spread wider than `clear_spread`.
+    wide,
+};
+
+/// Why `row`'s `m` is not clear, or null when it is (or has no figure).
+/// Time and instructions are read as the default pass's rule reads them,
+/// steady and peak as the memory pass's.
+pub fn rowUnclear(gpa: Allocator, row: *const Row, m: Measure, bar: f64) Allocator.Error!?Unclear {
+    const r = (try reading(gpa, row, m)) orelse return null;
+    const half = 1 + (bar - 1) / 2;
+    if (m.isMemory()) {
+        if (r.ratio > bar) return .not_within;
+        if (r.levels != null) return .two_levels;
+        if (r.ratio > half) return .near_bar;
+        return null;
+    }
+    if (speedVerdictOf(r, bar) != .within) return .not_within;
+    if (r.levels != null) return .two_levels;
+    if (r.ratio > half) return .near_bar;
+    // The launches of both sides together: a spread wider than the bar's
+    // allowance may hide a second level the next launches would show.
+    const tip = row.tip.of(m);
+    const base = row.base.of(m);
+    const lo = @min(std.mem.min(f64, tip), std.mem.min(f64, base));
+    const hi = @max(std.mem.max(f64, tip), std.mem.max(f64, base));
+    if (lo > 0 and hi / lo > clear_spread) return .wide;
+    return null;
+}
+
+/// A page that goes on to the full count, and the first row that sent it.
+pub const Extend = struct {
+    page: []const u8,
+    workload: []const u8,
+    measure: Measure,
+    why: Unclear,
+    ratio: f64,
+};
+
+/// The pages of `pass` with a row whose verdict is not clear: the default
+/// pass's time and instructions, or (`memory`) the memory pass's steady and
+/// peak. One entry a page, in the pass's order.
+pub fn pagesToExtend(gpa: Allocator, pass: *const Pass, memory: bool, bar: f64) Allocator.Error![]const Extend {
+    var out: std.ArrayList(Extend) = .empty;
+    const measures: []const Measure = if (memory) &.{ .steady, .peak } else &.{ .time, .instructions };
+    for (pass.rows) |*row| {
+        const listed = for (out.items) |e| {
+            if (std.mem.eql(u8, e.page, row.page)) break true;
+        } else false;
+        if (listed) continue;
+        for (measures) |m| if (try rowUnclear(gpa, row, m, bar)) |why| {
+            const r = (try reading(gpa, row, m)).?;
+            try out.append(gpa, .{ .page = row.page, .workload = row.workload, .measure = m, .why = why, .ratio = r.ratio });
+            break;
+        };
+    }
+    return out.items;
+}
+
 /// What the cost command decided, beside its text.
 pub const Summary = struct {
     /// Time and instruction rows over the bar (`speedVerdictOf`).
@@ -2446,4 +2528,105 @@ test "time level against level: this lane's A/A of one console, blob.slice's sam
     try testing.expect(std.mem.indexOf(u8, tableLine(text, "blob.slice"), " 1.195c ") != null);
     try testing.expect(std.mem.indexOf(u8, text, "  blob.slice  time: 1.195 (tip 11.500 ms | base 9.625 ms)") != null);
     try testing.expect(std.mem.indexOf(u8, text, "levels of both sides together: 9.375 and 11.500 ms; tip 3 low / 6 high, base 5 low / 4 high; level against level: low 0.974 high 1.011;") != null);
+}
+
+// ---------------------------------------------------------------------------
+// Adaptive launches (lane costfast1).
+
+const AdaptiveRow = struct {
+    page: []const u8 = "workloads/a.html",
+    workload: []const u8,
+    tip_ms: []const f64 = &.{ 10, 10, 10 },
+    base_ms: []const f64 = &.{ 10, 10, 10 },
+    tip_mb: []const f64 = &.{ 100, 100, 100 },
+    base_mb: []const f64 = &.{ 100, 100, 100 },
+};
+
+fn adaptivePass(a: Allocator, rows: []const AdaptiveRow) !Pass {
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (rows) |row| {
+        for (row.tip_ms, row.tip_mb, 0..) |ms, size_mb, i| {
+            const b: u64 = @intFromFloat(size_mb * 1024 * 1024);
+            var r = try testRecord(a, .crane, "t", row.workload, @intCast(i), ms, 1000, b, b, null);
+            r.page = row.page;
+            try records.append(a, r);
+        }
+        for (row.base_ms, row.base_mb, 0..) |ms, size_mb, i| {
+            const b: u64 = @intFromFloat(size_mb * 1024 * 1024);
+            var r = try testRecord(a, .crane_base, "b", row.workload, @intCast(i), ms, 1000, b, b, null);
+            r.page = row.page;
+            try records.append(a, r);
+        }
+    }
+    return passOf(a, records.items);
+}
+
+test "adaptive: time is clear at 3 launches when within, on one level, at most half the bar and within 5%" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pass = try adaptivePass(a, &.{
+        .{ .workload = "clear", .tip_ms = &.{ 10.0, 10.1, 10.05 }, .base_ms = &.{ 10.0, 10.02, 10.08 } },
+        // 1.02: within the bar, above half of it.
+        .{ .workload = "near", .tip_ms = &.{ 10.2, 10.25, 10.2 }, .base_ms = &.{ 10.0, 10.0, 10.05 } },
+        .{ .workload = "over", .tip_ms = &.{ 11, 11, 11 }, .base_ms = &.{ 10, 10, 10 } },
+        // 0.99, but the six launches span 6%.
+        .{ .workload = "wide", .tip_ms = &.{ 10.0, 10.6, 10.2 }, .base_ms = &.{ 10.1, 10.4, 10.3 } },
+        // Two levels both sides reached; the medians read 0.833.
+        .{ .workload = "levels", .tip_ms = &.{ 10, 10, 12 }, .base_ms = &.{ 10, 12, 12 } },
+        // Faster by 1%, tight: clear. (A row 10% faster reads as two levels
+        // the sides do not share, and goes on, as the replayed rule did.)
+        .{ .workload = "faster", .tip_ms = &.{ 9.9, 9.9, 9.92 }, .base_ms = &.{ 10, 10, 10.02 } },
+    });
+    const bar = default_bar;
+    try testing.expectEqual(@as(?Unclear, null), try rowUnclear(a, pass.row("clear").?, .time, bar));
+    try testing.expectEqual(@as(?Unclear, .near_bar), try rowUnclear(a, pass.row("near").?, .time, bar));
+    try testing.expectEqual(@as(?Unclear, .not_within), try rowUnclear(a, pass.row("over").?, .time, bar));
+    try testing.expectEqual(@as(?Unclear, .wide), try rowUnclear(a, pass.row("wide").?, .time, bar));
+    try testing.expectEqual(@as(?Unclear, .two_levels), try rowUnclear(a, pass.row("levels").?, .time, bar));
+    try testing.expectEqual(@as(?Unclear, null), try rowUnclear(a, pass.row("faster").?, .time, bar));
+    // Instructions equal on both sides: clear.
+    try testing.expectEqual(@as(?Unclear, null), try rowUnclear(a, pass.row("near").?, .instructions, bar));
+}
+
+test "adaptive: memory is clear at 3 launches at most half the bar on one level; a lower figure is clear" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pass = try adaptivePass(a, &.{
+        .{ .workload = "same", .tip_mb = &.{ 100, 100.5, 100.2 }, .base_mb = &.{ 100.1, 100.3, 100.0 } },
+        .{ .workload = "near", .tip_mb = &.{ 102, 102, 102 }, .base_mb = &.{ 100, 100, 100 } },
+        .{ .workload = "lower", .tip_mb = &.{ 97, 97, 97.2 }, .base_mb = &.{ 100, 100, 100.1 } },
+        .{ .workload = "over", .tip_mb = &.{ 110, 110, 110 }, .base_mb = &.{ 100, 100, 100 } },
+        .{ .workload = "levels", .tip_mb = &.{ 100, 100, 110 }, .base_mb = &.{ 100, 110, 110 } },
+    });
+    const bar = default_bar;
+    try testing.expectEqual(@as(?Unclear, null), try rowUnclear(a, pass.row("same").?, .steady, bar));
+    try testing.expectEqual(@as(?Unclear, .near_bar), try rowUnclear(a, pass.row("near").?, .steady, bar));
+    try testing.expectEqual(@as(?Unclear, null), try rowUnclear(a, pass.row("lower").?, .peak, bar));
+    try testing.expectEqual(@as(?Unclear, .not_within), try rowUnclear(a, pass.row("over").?, .peak, bar));
+    try testing.expectEqual(@as(?Unclear, .two_levels), try rowUnclear(a, pass.row("levels").?, .steady, bar));
+}
+
+test "adaptive: the pages to extend - one entry a page, its first unclear row - and none when every row is clear" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pass = try adaptivePass(a, &.{
+        .{ .page = "workloads/a.html", .workload = "a.clear" },
+        .{ .page = "workloads/a.html", .workload = "a.near", .tip_ms = &.{ 10.2, 10.25, 10.2 }, .base_ms = &.{ 10.0, 10.0, 10.05 } },
+        .{ .page = "workloads/a.html", .workload = "a.over", .tip_ms = &.{ 11, 11, 11 } },
+        .{ .page = "workloads/b.html", .workload = "b.clear" },
+        .{ .page = "workloads/c.html", .workload = "c.memory", .tip_mb = &.{ 102, 102, 102 } },
+    });
+    const d = try pagesToExtend(a, &pass, false, default_bar);
+    try testing.expectEqual(@as(usize, 1), d.len);
+    try testing.expectEqualStrings("workloads/a.html", d[0].page);
+    try testing.expectEqualStrings("a.near", d[0].workload);
+    try testing.expectEqual(Measure.time, d[0].measure);
+    try testing.expectEqual(Unclear.near_bar, d[0].why);
+    const m = try pagesToExtend(a, &pass, true, default_bar);
+    try testing.expectEqual(@as(usize, 1), m.len);
+    try testing.expectEqualStrings("workloads/c.html", m[0].page);
+    try testing.expectEqual(Measure.steady, m[0].measure);
 }

@@ -266,3 +266,117 @@ test "the unit holds the queues before anything waits, and releases and reports 
     try testing.expect(stop_post);
     try testing.expectEqual(@as(?u64, nightly_hold.unit_timeout_hours), timeout_hours);
 }
+
+// ---- A dry run's macOS host (lane drain1, [ruling drain1-5]) ----
+
+test "a dry run's macOS hosts: CRANE_MAC_HOSTS split on spaces and commas, each once, in order" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqualStrings("CRANE_MAC_HOSTS", nightly_hold.mac_hosts_env);
+    const hosts = try nightly_hold.macCandidates(a, " chat3.local, chat.local  chat3.local,,chat2.local\n");
+    try testing.expectEqual(@as(usize, 3), hosts.len);
+    try testing.expectEqualStrings("chat3.local", hosts[0]);
+    try testing.expectEqualStrings("chat.local", hosts[1]);
+    try testing.expectEqualStrings("chat2.local", hosts[2]);
+    try testing.expectEqual(@as(usize, 0), (try nightly_hold.macCandidates(a, " , ")).len);
+}
+
+test "a Mac's probe line: ready, the minutes its running window has left, its holds, and why not" {
+    const ready = nightly_hold.parseMacProbe("chat3.local", "Welcome\nready=1 run_left=42 queued_min=90 queued=1 holds=- why=-\n");
+    try testing.expect(ready.ready);
+    try testing.expectEqual(@as(u32, 42), ready.run_left);
+    try testing.expectEqualStrings("-", ready.holds);
+    try testing.expect(!ready.heldByRelease());
+    const held = nightly_hold.parseMacProbe("chat.local", "ready=1 run_left=0 queued_min=0 queued=0 holds=nightly,bshold why=-");
+    try testing.expect(held.ready and held.heldByRelease());
+    try testing.expect(nightly_hold.parseMacProbe("m", "ready=1 run_left=0 holds=nightly-dryrun why=-").heldByRelease());
+    try testing.expect(!nightly_hold.parseMacProbe("m", "ready=1 run_left=0 holds=bshold,nightly-x why=-").heldByRelease());
+    const not = nightly_hold.parseMacProbe("chat3.local", "ready=0 run_left=0 holds=- why=no writable /opt/crane; no ~/crane-release-assets/sentry-dsn;");
+    try testing.expect(!not.ready);
+    try testing.expectEqualStrings("no writable /opt/crane; no ~/crane-release-assets/sentry-dsn;", not.why);
+    // No answer (ssh failed, a login banner only): not ready.
+    const silent = nightly_hold.parseMacProbe("chat3.local", "ssh: connect to host chat3.local port 22: Host is down\n");
+    try testing.expect(!silent.ready);
+    try testing.expectEqualStrings("no answer", silent.why);
+}
+
+test "a dry run takes the ready Mac whose running window ends first, never one a nightly or another dry run holds" {
+    const P = nightly_hold.MacProbe;
+    // 12-09: snap1's dry run waited about 5 h for chat.local; chat3 was free.
+    const probes = [_]P{
+        .{ .host = "chat.local", .ready = true, .run_left = 80, .holds = "-", .why = "-" },
+        .{ .host = "chat3.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
+    };
+    try testing.expectEqualStrings("chat3.local", nightly_hold.chooseMac(&probes, "chat.local").?);
+    // Not ready, or held by a release: never taken, however free.
+    const skip = [_]P{
+        .{ .host = "chat2.local", .ready = false, .run_left = 0, .holds = "-", .why = "no writable /opt/crane;" },
+        .{ .host = "chat3.local", .ready = true, .run_left = 0, .holds = "nightly-dryrun", .why = "-" },
+        .{ .host = "chat.local", .ready = true, .run_left = 120, .holds = "-", .why = "-" },
+    };
+    try testing.expectEqualStrings("chat.local", nightly_hold.chooseMac(&skip, "chat.local").?);
+    // A tie goes to the host that is not the nightly's own, whatever the order.
+    const tie = [_]P{
+        .{ .host = "chat.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
+        .{ .host = "chat3.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
+    };
+    try testing.expectEqualStrings("chat3.local", nightly_hold.chooseMac(&tie, "chat.local").?);
+    // None can take it: null, and the summary names each host's reason.
+    const none = [_]P{
+        .{ .host = "chat.local", .ready = true, .run_left = 0, .holds = "nightly", .why = "-" },
+        .{ .host = "chat3.local", .ready = false, .run_left = 0, .holds = "-", .why = "no answer" },
+    };
+    try testing.expectEqual(@as(?[]const u8, null), nightly_hold.chooseMac(&none, "chat.local"));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    try testing.expectEqualStrings("chat.local: held by nightly; chat3.local: not ready (no answer)", try nightly_hold.macSummary(arena.allocator(), &none));
+    try testing.expectEqualStrings("chat.local: ready, its running window has 80 min left; chat3.local: ready, its running window has 0 min left", try nightly_hold.macSummary(arena.allocator(), &probes));
+}
+
+test "the Mac probe, run under bash on a fake host: ready with everything, and says what is missing" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const home = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+    try tmp.dir.createDirPath(testing.io, "opt-crane");
+    try tmp.dir.createDirPath(testing.io, "crane-toolchains/zig/bin");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "crane-toolchains/zig/bin/zig", .data = "#!/bin/sh\n", .flags = .{ .permissions = .executable_file } });
+    try tmp.dir.createDirPath(testing.io, "crane-release-assets/v8/15.7.112.43/macos-arm64-static");
+    try tmp.dir.createDirPath(testing.io, "crane-release-assets/v8/15.7.112.43/macos-x86_64-static");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "crane-release-assets/sentry-dsn", .data = "https://key@example.invalid/1\n" });
+    // The window queue answers `waits` as crane-wq.sh does.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "crane-wq.sh", .data = "[ \"$1\" = waits ] && echo 'run_left=17 queued_min=60 queued=1 holds=-'\n" });
+    // A C compiler on PATH, as the library consumer check needs.
+    try tmp.dir.createDirPath(testing.io, "bin");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "bin/cc", .data = "#!/bin/sh\n", .flags = .{ .permissions = .executable_file } });
+    const root_dir = try std.fs.path.join(a, &.{ home, "opt-crane" });
+    const script = try nightly_hold.macProbeScript(a, root_dir, "$HOME/crane-toolchains/zig/bin/zig", "15.7.112.43");
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try env.put("HOME", home);
+    try env.put("PATH", try std.fmt.allocPrint(a, "{s}/bin:/usr/bin:/bin", .{home}));
+    const run = struct {
+        fn probe(ar: std.mem.Allocator, e: *const std.process.Environ.Map, command: []const u8) !nightly_hold.MacProbe {
+            const r = try std.process.run(ar, testing.io, .{ .argv = &.{ "/bin/sh", "-c", command }, .environ_map = e });
+            try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, r.term);
+            return nightly_hold.parseMacProbe("fake", r.stdout);
+        }
+    };
+    // ssh hands the script to the remote login shell as `bash -c '<script>'`.
+    const command = try remote.bashCommand(a, script);
+    const ready = try run.probe(a, &env, command);
+    try testing.expect(ready.ready);
+    try testing.expectEqual(@as(u32, 17), ready.run_left);
+    try testing.expectEqualStrings("-", ready.why);
+    // Without the DSN and the x86_64 archive it is not ready, and says why.
+    try tmp.dir.deleteFile(testing.io, "crane-release-assets/sentry-dsn");
+    try tmp.dir.deleteDir(testing.io, "crane-release-assets/v8/15.7.112.43/macos-x86_64-static");
+    const not = try run.probe(a, &env, command);
+    try testing.expect(!not.ready);
+    try testing.expect(std.mem.indexOf(u8, not.why, "sentry-dsn") != null);
+    try testing.expect(std.mem.indexOf(u8, not.why, "macos-x86_64-static") != null);
+    try testing.expect(std.mem.indexOf(u8, not.why, "macos-arm64-static") == null);
+}

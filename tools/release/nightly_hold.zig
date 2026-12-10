@@ -236,3 +236,150 @@ pub fn outcome(arena: Allocator, ending: Ending, log: ?LogSeen) !Line {
     const why: []const u8 = if (std.mem.eql(u8, result, "timeout")) ": it ran past the unit's TimeoutStartSec" else "";
     return .{ .alert = true, .text = try std.fmt.allocPrint(arena, "{s} did not publish: systemd result {s}{s}{s}{s}{s}; last: '{s}'. Log ~/{s}", .{ tag, result, if (how.len > 0) " (" else "", how, if (how.len > 0) ")" else "", why, summary, seen.path_from_home }) };
 }
+
+// A dry run's macOS host (lane drain1; the user, 2026-12-09 8:02 AM ET: "go
+// 1+2", [ruling drain1-5]). A dry run held server1 and chat.local, and on
+// 12-09 snap1's waited about 5 h behind the nightly and other windows. It
+// may now take any macOS pool host that has what the Mac targets need:
+// `crane-pool.sh dryrun` queues it on the Linux host with the shortest queue
+// and names the macOS hosts in CRANE_MAC_HOSTS; at its start
+// `nightly --dry-run` probes each (`macProbeScript`) and builds the Mac
+// targets on the ready one that no nightly or other dry run holds and whose
+// running window ends first (`chooseMac`), and holds only that one beside
+// its own. The nightly keeps its macOS host (CRANE_MAC_HOST, default
+// chat.local): CRANE_MAC_HOSTS is read by a dry run only.
+
+/// The environment variable naming the macOS hosts a dry run may take.
+pub const mac_hosts_env = "CRANE_MAC_HOSTS";
+
+/// The hosts in CRANE_MAC_HOSTS: split on spaces and commas, each once, in
+/// the order given.
+pub fn macCandidates(arena: Allocator, text: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, text, ", \t\r\n");
+    next: while (it.next()) |h| {
+        for (out.items) |seen| if (std.mem.eql(u8, seen, h)) continue :next;
+        try out.append(arena, h);
+    }
+    return out.items;
+}
+
+/// One macOS host's answer to `macProbeScript`.
+pub const MacProbe = struct {
+    host: []const u8,
+    /// It has the release root, the pinned Zig, the DSN, both macOS V8
+    /// archives, a C compiler and a window queue.
+    ready: bool,
+    /// Minutes the window running there has left by its estimate (0 at
+    /// least; 0 with none). A dry run's hold stops a drain and starts no
+    /// window, so its builds wait for the running window only.
+    run_left: u32,
+    /// The live holds of its window queue, comma-separated, or "-".
+    holds: []const u8,
+    /// Why it cannot take the dry run ("-" when it can).
+    why: []const u8,
+
+    /// A nightly or another dry run builds there now: both use its release
+    /// root's checkout and dist, so it is not taken.
+    pub fn heldByRelease(p: MacProbe) bool {
+        var it = std.mem.tokenizeScalar(u8, p.holds, ',');
+        while (it.next()) |w| {
+            if (std.mem.eql(u8, w, who) or std.mem.eql(u8, w, dry_run_who)) return true;
+        }
+        return false;
+    }
+};
+
+/// The probe's answer: its last line that starts "ready=" ("ready=<0|1>
+/// run_left=<min> queued_min=<min> queued=<n> holds=<who,...|-> why=<text>",
+/// `why` running to the line's end). No such line: not ready, "no answer".
+pub fn parseMacProbe(host: []const u8, output: []const u8) MacProbe {
+    var probe: MacProbe = .{ .host = host, .ready = false, .run_left = 0, .holds = "-", .why = "no answer" };
+    var line: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, output, '\n');
+    while (lines.next()) |raw| {
+        const l = std.mem.trim(u8, raw, " \t\r");
+        if (std.mem.startsWith(u8, l, "ready=")) line = l;
+    }
+    const l = line orelse return probe;
+    const why_at = std.mem.indexOf(u8, l, " why=");
+    const head = if (why_at) |w| l[0..w] else l;
+    var fields = std.mem.tokenizeScalar(u8, head, ' ');
+    var ready_seen = false;
+    while (fields.next()) |f| {
+        const eq = std.mem.indexOfScalar(u8, f, '=') orelse continue;
+        const key = f[0..eq];
+        const value = f[eq + 1 ..];
+        if (std.mem.eql(u8, key, "ready")) {
+            ready_seen = true;
+            probe.ready = std.mem.eql(u8, value, "1");
+        } else if (std.mem.eql(u8, key, "run_left")) {
+            probe.run_left = std.fmt.parseUnsigned(u32, value, 10) catch 0;
+        } else if (std.mem.eql(u8, key, "holds")) {
+            probe.holds = if (value.len == 0) "-" else value;
+        }
+    }
+    probe.why = if (why_at) |w| std.mem.trim(u8, l[w + " why=".len ..], " ") else "-";
+    if (!ready_seen) {
+        probe.ready = false;
+        probe.why = "no answer";
+    }
+    return probe;
+}
+
+/// The macOS host a dry run builds on: of the ready hosts that no nightly
+/// or other dry run holds, the one whose running window ends first; a tie
+/// goes to a host that is not the nightly's own (`nightly_mac`), then to the
+/// earlier in CRANE_MAC_HOSTS. Null when none can take it: the dry run then
+/// stops at once and says why (`macSummary`), rather than build beside
+/// another release's checkout.
+pub fn chooseMac(probes: []const MacProbe, nightly_mac: []const u8) ?[]const u8 {
+    var best: ?MacProbe = null;
+    for (probes) |p| {
+        if (!p.ready or p.heldByRelease()) continue;
+        if (best) |b| {
+            const p_nightly = std.mem.eql(u8, p.host, nightly_mac);
+            const b_nightly = std.mem.eql(u8, b.host, nightly_mac);
+            if (p.run_left < b.run_left or (p.run_left == b.run_left and b_nightly and !p_nightly)) best = p;
+        } else best = p;
+    }
+    return if (best) |b| b.host else null;
+}
+
+/// One line for the log: each probed host and what it said.
+pub fn macSummary(arena: Allocator, probes: []const MacProbe) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (probes, 0..) |p, i| {
+        if (i > 0) try out.appendSlice(arena, "; ");
+        if (!p.ready) {
+            try out.print(arena, "{s}: not ready ({s})", .{ p.host, p.why });
+        } else if (p.heldByRelease()) {
+            try out.print(arena, "{s}: held by {s}", .{ p.host, p.holds });
+        } else {
+            try out.print(arena, "{s}: ready, its running window has {d} min left", .{ p.host, p.run_left });
+        }
+    }
+    return out.items;
+}
+
+/// The bash script that probes a macOS host for a dry run, run there under
+/// bash (tools/release/remote.zig): the release root `root_dir` writable,
+/// the pinned Zig `zig` (as buildOnMac names it: "$HOME/..." is expanded
+/// there), ~/crane-release-assets/sentry-dsn, both macOS V8 archives of
+/// `engine_version`, a C compiler (the library consumer check), and its
+/// window queue's `waits` (crane-wq.sh). It prints one "ready=..." line.
+pub fn macProbeScript(arena: Allocator, root_dir: []const u8, zig: []const u8, engine_version: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena,
+        \\r="{s}"; z="{s}"; v="$HOME/crane-release-assets/v8/{s}"; why=""
+        \\{{ [ -d "$r" ] && [ -w "$r" ]; }} || why="$why no writable $r;"
+        \\[ -x "$z" ] || why="$why no pinned Zig ($z);"
+        \\[ -s "$HOME/crane-release-assets/sentry-dsn" ] || why="$why no ~/crane-release-assets/sentry-dsn;"
+        \\for t in macos-arm64 macos-x86_64; do [ -d "$v/$t-static" ] || why="$why no V8 archive $t-static;"; done
+        \\command -v cc > /dev/null 2>&1 || why="$why no cc;"
+        \\w=""
+        \\if [ -f "$HOME/crane-wq.sh" ]; then w=$(bash "$HOME/crane-wq.sh" waits 2> /dev/null | tail -n 1); else why="$why no ~/crane-wq.sh;"; fi
+        \\case "$w" in run_left=*) ;; *) [ ! -f "$HOME/crane-wq.sh" ] || why="$why its window queue did not answer;"; w="run_left=0 holds=-" ;; esac
+        \\if [ -z "$why" ]; then echo "ready=1 $w why=-"; else echo "ready=0 $w why=${{why# }}"; fi
+        \\
+    , .{ root_dir, zig, engine_version });
+}
