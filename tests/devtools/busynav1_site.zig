@@ -1,0 +1,200 @@
+//! The site busynav1_busy_page_navigation_test.zig navigates from and to
+//! (GH #220): pages that keep their agent's thread busy with work that
+//! always returns - tasks posted back to back, fetches back to back, an
+//! infinite scroll whose sentinel always intersects (GH #217's reddit.com
+//! feed) - and the plain page a navigation goes to. The shape of
+//! mcp_timeout_site.zig, on tests/support/loopback_listener.zig: one request
+//! per connection (`Connection: close`), each answered on a thread of its
+//! own.
+//!
+//! - `/other.html`: a plain page, where every navigation away goes.
+//! - `/timers.html`: 32 setTimeout(0) chains.
+//! - `/messages.html`: 32 window.postMessage loops, each message posting the
+//!   next.
+//! - `/channel.html`: 32 MessageChannel ping-pongs.
+//! - `/fetches.html`: 32 fetch loops, each fetch starting the next - more
+//!   than the six connections a browser opens to one host.
+//! - `/fanout.html`: fetches of `/slow` started at every interval turn,
+//!   never waited for: more requests than the host's connections finish.
+//! - `/feed.html`: an IntersectionObserver infinite scroll - each new
+//!   sentinel intersects at once, so the page fetches the next page of 25
+//!   posts (each with an image) back to back, its document growing.
+//! - `/mixed.html`: all of the above at once.
+//! - `/data?..`: a short text; `/slow?..`: the same after 100 ms;
+//!   `/img?..`: a 1x1 GIF.
+//!
+//! Every busy page counts its work in `window.n`.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const LoopbackListener = @import("loopback_listener").LoopbackListener;
+
+pub const other_html = "<!doctype html><title>other</title><p>other";
+
+const timers_js =
+    \\for (let i = 0; i < 32; i++) { (function f() { window.n = (window.n || 0) + 1; setTimeout(f, 0); })(); }
+;
+
+const messages_js =
+    \\addEventListener('message', (e) => { if (typeof e.data !== 'number') return; window.n = (window.n || 0) + 1; postMessage(e.data, '*'); });
+    \\for (let i = 0; i < 32; i++) postMessage(i, '*');
+;
+
+const channel_js =
+    \\window.channels = [];
+    \\for (let i = 0; i < 32; i++) {
+    \\  const c = new MessageChannel();
+    \\  c.port1.onmessage = () => { window.n = (window.n || 0) + 1; c.port1.postMessage(0); };
+    \\  c.port2.onmessage = () => { window.n = (window.n || 0) + 1; c.port2.postMessage(0); };
+    \\  c.port1.postMessage(0);
+    \\  window.channels.push(c);
+    \\}
+;
+
+const fetches_js =
+    \\for (let i = 0; i < 32; i++) {
+    \\  (async () => { for (;;) { try { await (await fetch('/data?loop' + i + '-' + (window.n || 0))).text(); } catch (x) {} window.n = (window.n || 0) + 1; } })();
+    \\}
+;
+
+const fanout_js =
+    \\window.started = 0;
+    \\setInterval(() => { for (let i = 0; i < 4; i++) fetch('/slow?' + (window.started++)).then(() => { window.n = (window.n || 0) + 1; }, () => {}); }, 0);
+;
+
+const feed_js =
+    \\(() => {
+    \\  const feed = document.getElementById('feed');
+    \\  let sentinel = null;
+    \\  let page = 0;
+    \\  const io = new IntersectionObserver(async (entries) => {
+    \\    if (!entries.some((e) => e.isIntersecting)) return;
+    \\    io.unobserve(sentinel);
+    \\    let text = '';
+    \\    try { text = await (await fetch('/data?page' + page)).text(); } catch (x) {}
+    \\    for (let i = 0; i < 25; i++) {
+    \\      const a = document.createElement('article');
+    \\      a.innerHTML = '<h3>post ' + (page * 25 + i) + '</h3><p>' + text + '</p><img src="/img?' + (page * 25 + i) + '">';
+    \\      feed.appendChild(a);
+    \\    }
+    \\    page++;
+    \\    window.n = (window.n || 0) + 1;
+    \\    next();
+    \\  });
+    \\  function next() { sentinel = document.createElement('div'); feed.appendChild(sentinel); io.observe(sentinel); }
+    \\  next();
+    \\})();
+;
+
+fn page(comptime title: []const u8, comptime body: []const u8, comptime script: []const u8) []const u8 {
+    return "<!doctype html><title>" ++ title ++ "</title>" ++ body ++ "<script>window.n = 0;\n" ++ script ++ "</script>";
+}
+
+pub const timers_html = page("timers", "<p>timers", timers_js);
+pub const messages_html = page("messages", "<p>messages", messages_js);
+pub const channel_html = page("channel", "<p>channel", channel_js);
+pub const fetches_html = page("fetches", "<p>fetches", fetches_js);
+pub const fanout_html = page("fanout", "<p>fanout", fanout_js);
+pub const feed_html = page("feed", "<div id=feed></div>", feed_js);
+pub const mixed_html = page("mixed", "<div id=feed></div>", timers_js ++ messages_js ++ channel_js ++ fetches_js ++ fanout_js ++ feed_js);
+
+/// A 1x1 transparent GIF.
+const gif = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+
+pub const Site = struct {
+    allocator: Allocator,
+    listener: LoopbackListener,
+    thread: ?std.Thread = null,
+    active: std.atomic.Value(u32) = .init(0),
+    /// How many requests for `/other.html` came.
+    other_requests: std.atomic.Value(u32) = .init(0),
+
+    pub fn start(allocator: Allocator) !*Site {
+        const self = try allocator.create(Site);
+        errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .listener = try LoopbackListener.open(.{}) };
+        errdefer self.listener.close();
+        self.thread = try std.Thread.spawn(.{}, serve, .{self});
+        return self;
+    }
+
+    pub fn stop(self: *Site) void {
+        self.listener.stop();
+        self.thread.?.join();
+        self.listener.close();
+        while (self.active.load(.acquire) != 0) std.Thread.yield() catch {};
+        self.allocator.destroy(self);
+    }
+
+    /// `http://127.0.0.1:<port><path>`, into `buffer`.
+    pub fn url(self: *const Site, buffer: []u8, path: []const u8) ![]const u8 {
+        return std.fmt.bufPrint(buffer, "http://127.0.0.1:{d}{s}", .{ self.listener.port(), path });
+    }
+
+    fn serve(self: *Site) void {
+        while (self.listener.accept()) |stream| {
+            _ = self.active.fetchAdd(1, .acq_rel);
+            const thread = std.Thread.spawn(.{}, answerAndClose, .{ stream, self }) catch {
+                _ = self.active.fetchSub(1, .acq_rel);
+                stream.close(std.testing.io);
+                continue;
+            };
+            thread.detach();
+        }
+    }
+
+    fn answerAndClose(stream: std.Io.net.Stream, self: *Site) void {
+        defer _ = self.active.fetchSub(1, .acq_rel);
+        defer stream.close(std.testing.io);
+        self.answer(stream) catch {};
+    }
+
+    fn answer(self: *Site, stream: std.Io.net.Stream) !void {
+        var input: [16384]u8 = undefined;
+        var reader = stream.reader(std.testing.io, &input);
+        while (std.mem.indexOf(u8, reader.interface.buffered(), "\r\n\r\n") == null) try reader.interface.fillMore();
+        const head = reader.interface.buffered();
+        const line_end = std.mem.indexOf(u8, head, "\r\n") orelse return;
+        var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
+        _ = parts.next() orelse return;
+        const target = parts.next() orelse return;
+        const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
+        const Body = struct { content_type: []const u8 = "text/html", body: []const u8 };
+        const body: ?Body = if (std.mem.eql(u8, path, "/other.html")) blk: {
+            _ = self.other_requests.fetchAdd(1, .acq_rel);
+            break :blk .{ .body = other_html };
+        } else if (std.mem.eql(u8, path, "/timers.html"))
+            .{ .body = timers_html }
+        else if (std.mem.eql(u8, path, "/messages.html"))
+            .{ .body = messages_html }
+        else if (std.mem.eql(u8, path, "/channel.html"))
+            .{ .body = channel_html }
+        else if (std.mem.eql(u8, path, "/fetches.html"))
+            .{ .body = fetches_html }
+        else if (std.mem.eql(u8, path, "/fanout.html"))
+            .{ .body = fanout_html }
+        else if (std.mem.eql(u8, path, "/feed.html"))
+            .{ .body = feed_html }
+        else if (std.mem.eql(u8, path, "/mixed.html"))
+            .{ .body = mixed_html }
+        else if (std.mem.eql(u8, path, "/data"))
+            .{ .content_type = "text/plain", .body = "data" }
+        else if (std.mem.eql(u8, path, "/slow")) blk: {
+            std.Io.sleep(std.testing.io, .fromMilliseconds(100), .awake) catch {};
+            break :blk .{ .content_type = "text/plain", .body = "slow" };
+        } else if (std.mem.eql(u8, path, "/img"))
+            .{ .content_type = "image/gif", .body = gif }
+        else
+            null;
+        var output: [4096]u8 = undefined;
+        var writer = stream.writer(std.testing.io, &output);
+        const out = &writer.interface;
+        if (body) |b| {
+            try out.print("HTTP/1.1 200 OK\r\nContent-Type: {s}\r\nContent-Length: {d}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", .{ b.content_type, b.body.len });
+            try out.writeAll(b.body);
+        } else {
+            try out.writeAll("HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nnot found");
+        }
+        try out.flush();
+    }
+};
