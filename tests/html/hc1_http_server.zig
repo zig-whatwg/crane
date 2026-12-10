@@ -15,6 +15,8 @@ pub const Route = struct {
     content_type: []const u8 = "text/plain",
     cache_control: []const u8 = "max-age=600",
     etag: ?[]const u8 = null,
+    /// More header lines, each ending "\r\n" (a Clear-Site-Data, ...).
+    headers: []const u8 = "",
 };
 
 pub const max_routes = 8;
@@ -141,6 +143,7 @@ pub const Server = struct {
             route.cache_control,
         });
         if (route.etag) |etag| try writer.print("ETag: {s}\r\n", .{etag});
+        try writer.writeAll(route.headers);
         try writer.writeAll("\r\n");
         try writer.writeAll(body);
         try writer.flush();

@@ -554,3 +554,49 @@ test "two tabs on two renderers: a file DOM.setFileInputFiles chose in one, sent
     allocator.free(sent);
     try waitFor(pool, &b, "globalThis.t", "chosen in a");
 }
+
+/// The URL of the next Network.requestWillBeSent on `tab`'s session for one
+/// of the test's own fetches (a URL with "?from="), OWNED; the page's other
+/// requests (its icon) are passed over.
+fn nextTestRequestOn(pool: *Pool, tab: *const Tab) ![]u8 {
+    for (0..20) |_| {
+        const event = try pool.client.waitEventOn("Network.requestWillBeSent", tab.session);
+        defer event.deinit();
+        const url = cdp.stringAt(event.value, "params.request.url") orelse continue;
+        if (std.mem.indexOf(u8, url, "?from=") == null) continue;
+        return pool.allocator.dupe(u8, url);
+    }
+    return error.NoTestRequest;
+}
+
+test "two tabs on two renderers: each renderer's DevTools hears its own tab's fetches only, on the context's one network (lane conc1 B5b)" {
+    // The renderers share their Profile's network context; its fetch
+    // observers are one per renderer thread ([ruling conc1-33] (b)), so a's
+    // Network domain is told of a's fetch and b's of b's - never of each
+    // other's (one observer slot would be the last renderer's alone).
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    (try send(pool.client, "Network.enable", "{}", a.session)).deinit();
+    (try send(pool.client, "Network.enable", "{}", b.session)).deinit();
+    _ = pool.client.dropQueued("Network.requestWillBeSent");
+    const from_a = try pool.evaluate(&a, "fetch('/frame.html?from=a'); 'sent'");
+    allocator.free(from_a);
+    const heard_a = try nextTestRequestOn(pool, &a);
+    defer allocator.free(heard_a);
+    try testing.expect(std.mem.endsWith(u8, heard_a, "/frame.html?from=a"));
+    const from_b = try pool.evaluate(&b, "fetch('/frame.html?from=b'); 'sent'");
+    allocator.free(from_b);
+    // b's session's next request is b's own: a's never reached it.
+    const heard_b = try nextTestRequestOn(pool, &b);
+    defer allocator.free(heard_b);
+    try testing.expect(std.mem.endsWith(u8, heard_b, "/frame.html?from=b"));
+}

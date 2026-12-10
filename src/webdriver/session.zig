@@ -14,7 +14,10 @@ const protocol = @import("protocol.zig");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
-const credentials = @import("credentials");
+const remote_end = @import("remote_end.zig");
+const RemoteEnd = remote_end.RemoteEnd;
+const Signal = @import("runtime").task_sink.Signal;
+const platform = @import("platform");
 
 /// WebDriver Session
 ///
@@ -34,6 +37,9 @@ pub const Session = struct {
     /// Send Alert Text's text for the open prompt (OWNED), which Accept Alert
     /// answers it with.
     alert_text: ?[]u8 = null,
+    /// The remote end's state and steps for this session, on the Browser's
+    /// thread (remote_end.zig): made there at New Session, ended there.
+    remote: ?*RemoteEnd = null,
 
     /// Create a new session with a fresh Browser on a thread of its own.
     /// `allocator` must be thread-safe (the Browser's thread allocates from
@@ -74,6 +80,13 @@ pub const Session = struct {
         // a prompt stays open until a command handles it), so it claims each
         // as it opens: the platform's dialog does not answer it.
         host.call(session, addPromptListener) catch {};
+        // The remote end, made on the Browser's thread, its current
+        // top-level browsing context the first page's.
+        host.call(session, createRemote) catch {};
+        if (session.remote == null) {
+            host.call(session, removePromptListener) catch {};
+            return error.SessionNotCreated;
+        }
 
         return session;
     }
@@ -90,6 +103,34 @@ pub const Session = struct {
     fn removePromptListener(ctx: ?*anyopaque, b: *Browser) void {
         const self: *Session = @ptrCast(@alignCast(ctx.?));
         b.removeListener(self.promptListener());
+    }
+
+    fn createRemote(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *Session = @ptrCast(@alignCast(ctx.?));
+        const remote = RemoteEnd.create(self.allocator, b) catch return;
+        if (self.current_tab) |tab| remote.setCurrentTopLevel(tab);
+        self.remote = remote;
+    }
+
+    fn destroyRemote(ctx: ?*anyopaque, _: *Browser) void {
+        const self: *Session = @ptrCast(@alignCast(ctx.?));
+        const remote = self.remote orelse return;
+        self.remote = null;
+        remote.destroy();
+    }
+
+    /// "Set the current top-level browsing context" on the remote end: a
+    /// window switched to, or a navigation of it (Navigate To, Back,
+    /// Forward and Refresh end on the top-level browsing context).
+    fn resetRemoteContext(self: *Session) void {
+        const Reset = struct {
+            fn run(ctx: ?*anyopaque, _: *Browser) void {
+                const session: *Session = @ptrCast(@alignCast(ctx.?));
+                const remote = session.remote orelse return;
+                if (session.current_tab) |tab| remote.setCurrentTopLevel(tab);
+            }
+        };
+        self.host.call(self, Reset.run) catch {};
     }
 
     /// On the Browser's thread: a prompt opening is claimed.
@@ -112,6 +153,7 @@ pub const Session = struct {
         }
         // The CDP endpoint first: its sessions detach while the Browser runs.
         self.cdp.stop();
+        self.host.call(self, destroyRemote) catch {};
         self.host.call(self, removePromptListener) catch {};
         if (self.alert_text) |text| self.allocator.free(text);
         self.host.stop();
@@ -136,6 +178,8 @@ pub const Session = struct {
     pub fn navigate(self: *Session, url: []const u8) !void {
         std.log.info("Session {s}: navigating to {s}", .{ self.id, url });
         const tab = try self.currentTab();
+        // Step 9: the current browsing context is the top-level one.
+        defer self.resetRemoteContext();
         const landed = self.host.navigate(self.allocator, tab, url, .{ .wait = .complete, .timeout_ms = self.pageLoadTimeout() }) catch |err| switch (err) {
             // The page opened a prompt while it loaded: the navigation
             // command is done, the prompt left for the next command.
@@ -149,6 +193,7 @@ pub const Session = struct {
     /// for the navigation to complete.
     pub fn back(self: *Session) !void {
         const tab = try self.currentTab();
+        defer self.resetRemoteContext();
         _ = self.host.traverseHistoryAndWait(tab, -1, .{ .wait = .complete, .timeout_ms = self.pageLoadTimeout() }) catch |err| switch (err) {
             error.UserPromptOpen => return,
             else => return mapTabError(err),
@@ -159,6 +204,7 @@ pub const Session = struct {
     /// wait for the navigation to complete.
     pub fn forward(self: *Session) !void {
         const tab = try self.currentTab();
+        defer self.resetRemoteContext();
         _ = self.host.traverseHistoryAndWait(tab, 1, .{ .wait = .complete, .timeout_ms = self.pageLoadTimeout() }) catch |err| switch (err) {
             error.UserPromptOpen => return,
             else => return mapTabError(err),
@@ -170,81 +216,12 @@ pub const Session = struct {
     /// navigation to complete.
     pub fn refresh(self: *Session) !void {
         const tab = try self.currentTab();
+        defer self.resetRemoteContext();
         const landed = self.host.reload(self.allocator, tab, .{ .wait = .complete, .timeout_ms = self.pageLoadTimeout() }) catch |err| switch (err) {
             error.UserPromptOpen => return,
             else => return mapTabError(err),
         };
         self.allocator.free(landed);
-    }
-
-    /// The WebAuthn WebDriver extension commands (WebAuthn 11.3-11.10).
-    pub const WebAuthnCommand = enum {
-        add_virtual_authenticator,
-        remove_virtual_authenticator,
-        add_credential,
-        get_credentials,
-        remove_credential,
-        remove_all_credentials,
-        set_user_verified,
-        set_credential_properties,
-    };
-
-    /// Run WebAuthn extension command `command` on the current top-level
-    /// browsing context's tab - its virtual authenticator environment,
-    /// enabled first as chromedriver's ExecuteWebAuthnCommand enables it
-    /// (credentials.automation) - on the Browser's thread. `body` is the
-    /// request's JSON (empty for a command that takes none); the outcome is
-    /// OWNED by `allocator`.
-    pub fn webauthn(self: *Session, allocator: Allocator, command: WebAuthnCommand, authenticator_id: []const u8, credential_id: []const u8, body: []const u8) !credentials.automation.Outcome {
-        const tab = try self.currentTab();
-        var parsed: ?std.json.Parsed(std.json.Value) = null;
-        defer if (parsed) |p| p.deinit();
-        switch (command) {
-            .add_virtual_authenticator, .add_credential, .set_user_verified, .set_credential_properties => {
-                parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch
-                    return .{ .failure = .{ .code = .invalid_argument, .message = "the request body is not JSON" } };
-            },
-            else => {},
-        }
-        const Call = struct {
-            allocator: Allocator,
-            tab: Browser.TabId,
-            command: WebAuthnCommand,
-            authenticator_id: []const u8,
-            credential_id: []const u8,
-            parameters: std.json.Value,
-            result: anyerror!credentials.automation.Outcome = error.NoSuchWindow,
-
-            fn run(ctx: ?*anyopaque, b: *Browser) void {
-                const c: *@This() = @ptrCast(@alignCast(ctx.?));
-                const state = (credentials.client.tabStateOfTab(b.scope, c.tab) catch |err| {
-                    c.result = err;
-                    return;
-                }) orelse return;
-                const random = credentials.client.random;
-                const automation = credentials.automation;
-                c.result = switch (c.command) {
-                    .add_virtual_authenticator => automation.addVirtualAuthenticator(c.allocator, state, random, c.parameters),
-                    .remove_virtual_authenticator => automation.removeVirtualAuthenticator(c.allocator, state, random, c.authenticator_id),
-                    .add_credential => automation.addCredential(c.allocator, state, random, c.authenticator_id, c.parameters),
-                    .get_credentials => automation.getCredentials(c.allocator, state, random, c.authenticator_id),
-                    .remove_credential => automation.removeCredential(c.allocator, state, random, c.authenticator_id, c.credential_id),
-                    .remove_all_credentials => automation.removeAllCredentials(c.allocator, state, random, c.authenticator_id),
-                    .set_user_verified => automation.setUserVerified(c.allocator, state, random, c.authenticator_id, c.parameters),
-                    .set_credential_properties => automation.setCredentialProperties(c.allocator, state, random, c.authenticator_id, c.credential_id, c.parameters),
-                };
-            }
-        };
-        var call: Call = .{
-            .allocator = allocator,
-            .tab = tab,
-            .command = command,
-            .authenticator_id = authenticator_id,
-            .credential_id = credential_id,
-            .parameters = if (parsed) |p| p.value else .null,
-        };
-        self.host.call(&call, Call.run) catch return error.NoSuchWindow;
-        return call.result;
     }
 
     /// Get current URL. OWNED by `allocator`.
@@ -291,6 +268,7 @@ pub const Session = struct {
         const url = self.host.tabUrl(self.allocator, id) catch return error.NoSuchWindow;
         self.allocator.free(url);
         self.current_tab = id;
+        self.resetRemoteContext();
         self.host.activateTab(id) catch {};
     }
 
@@ -312,49 +290,134 @@ pub const Session = struct {
         return std.fmt.allocPrint(allocator, "{d}", .{id});
     }
 
-    /// Execute synchronous JavaScript and return its result as a JSON string
-    /// (W3C WebDriver "Execute Script": the script is a function body whose
-    /// return value is the result).
-    pub fn executeScript(self: *Session, allocator: Allocator, script: []const u8, args: ?std.json.Value) !?[]const u8 {
-        _ = args; // TODO(webdriver): handle args (JSON deserialization of arguments, web element references)
+    /// A command's answer as an HTTP session hands it on: the success data's
+    /// JSON text, or an error. OWNED by the allocator `runRemote` was given.
+    pub const RemoteAnswer = union(enum) {
+        success: []u8,
+        failure: struct { code: protocol.ErrorCode, message: []u8 },
 
-        // The function body's return value, as JSON.
-        const wrapped = try std.fmt.allocPrint(allocator,
-            \\(function() {{
-            \\    var __result = (function() {{ {s} }})();
-            \\    return JSON.stringify(__result === undefined ? null : __result);
-            \\}})()
-        , .{script});
-        defer allocator.free(wrapped);
+        pub fn deinit(self: RemoteAnswer, allocator: Allocator) void {
+            switch (self) {
+                .success => |json| allocator.free(json),
+                .failure => |f| allocator.free(f.message),
+            }
+        }
+    };
 
-        return try self.executeScriptReturningString(allocator, wrapped);
+    /// Run `command` on the remote end, on the Browser's thread, with the
+    /// URL variable `id` and the request body `body` (JSON; empty for none),
+    /// and wait for its answer. error.InvalidJson: the body is no JSON.
+    pub fn runRemote(self: *Session, allocator: Allocator, command: remote_end.Command, id: []const u8, id2: []const u8, body: []const u8) !RemoteAnswer {
+        const call = try RemoteCall.create(self, allocator, command, id, id2, body);
+        defer call.release();
+        if (!self.host.post(call, RemoteCall.start, RemoteCall.dropUnrun)) return error.BrowserGone;
+        // The remote end keeps the command's own timeouts (the script
+        // timeout, the implicit wait); this bounds only a Browser that never
+        // answers. A null script timeout is no bound at all.
+        const bound: ?u64 = if (self.timeouts.script) |script| script +| (self.timeouts.implicit orelse 0) +| 60_000 else null;
+        if (bound) |ms| {
+            if (!waitSignal(&call.done, ms)) {
+                call.abandoned.store(true, .release);
+                return error.Timeout;
+            }
+        } else call.done.wait();
+        const answer = call.answer orelse return error.BrowserGone;
+        call.answer = null;
+        return answer;
     }
 
-    /// W3C WebDriver "Execute Async Script": the script is a function body
-    /// called with a resolving function as its last argument; the result is
-    /// what it is called with (the spec's promise, awaited on the Browser's
-    /// own loop - no polling), within the session script timeout.
-    pub fn executeAsyncScript(self: *Session, allocator: Allocator, script: []const u8, args: ?std.json.Value) !?[]const u8 {
-        _ = args; // TODO(webdriver): handle args (JSON deserialization of arguments, web element references)
+    /// One `runRemote`: shared by its caller, who may stop waiting
+    /// (`abandoned`), and the command on the Browser's thread, whose answer
+    /// may come much later (a script's promise).
+    const RemoteCall = struct {
+        session: *Session,
+        result_allocator: Allocator,
+        command: remote_end.Command,
+        /// OWNED (the session's allocator), as the parsed body is.
+        id: []u8,
+        id2: []u8,
+        parsed: ?std.json.Parsed(std.json.Value),
+        timeouts: remote_end.Timeouts,
+        refs: std.atomic.Value(u32) = .init(2),
+        abandoned: std.atomic.Value(bool) = .init(false),
+        done: Signal = .{},
+        answer: ?RemoteAnswer = null,
 
-        const wrapped = try std.fmt.allocPrint(allocator,
-            \\new Promise(function (resolve, reject) {{
-            \\    (function() {{ {s} }}).apply(null, [resolve]);
-            \\}}).then(function (result) {{ return JSON.stringify(result === undefined ? null : result); }})
-        , .{script});
-        defer allocator.free(wrapped);
+        fn create(session: *Session, result_allocator: Allocator, command: remote_end.Command, id: []const u8, id2: []const u8, body: []const u8) !*RemoteCall {
+            const allocator = session.allocator;
+            const trimmed = std.mem.trim(u8, body, " \t\r\n");
+            const parsed: ?std.json.Parsed(std.json.Value) = if (trimmed.len == 0) null else std.json.parseFromSlice(std.json.Value, allocator, trimmed, .{}) catch return error.InvalidJson;
+            errdefer if (parsed) |p| p.deinit();
+            const copy = try allocator.dupe(u8, id);
+            errdefer allocator.free(copy);
+            const copy2 = try allocator.dupe(u8, id2);
+            errdefer allocator.free(copy2);
+            const call = try allocator.create(RemoteCall);
+            call.* = .{
+                .session = session,
+                .result_allocator = result_allocator,
+                .command = command,
+                .id = copy,
+                .id2 = copy2,
+                .parsed = parsed,
+                .timeouts = .{
+                    .script = session.timeouts.script,
+                    .implicit = session.timeouts.implicit orelse protocol.Timeouts.default_implicit,
+                },
+            };
+            return call;
+        }
 
-        const tab = try self.currentTab();
-        const timeout = self.timeouts.script orelse protocol.Timeouts.default_script;
-        const answer = self.host.evaluate(allocator, tab, wrapped, .{ .await_promise = true }, timeout) catch |err| switch (err) {
-            error.Timeout => return error.ScriptTimeout,
-            // A prompt the script opened: null, the prompt left open.
-            error.UserPromptOpen => return try allocator.dupe(u8, "null"),
-            else => return mapTabError(err),
-        };
-        defer answer.deinit(allocator);
-        if (answer.kind == .exception) return error.JavascriptError;
-        return try stringOfRemoteValue(allocator, answer.json);
+        fn release(self: *RemoteCall) void {
+            if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+            const allocator = self.session.allocator;
+            if (self.answer) |a| a.deinit(self.result_allocator);
+            if (self.parsed) |p| p.deinit();
+            allocator.free(self.id);
+            allocator.free(self.id2);
+            allocator.destroy(self);
+        }
+
+        fn start(ctx: ?*anyopaque, _: *Browser) void {
+            const self: *RemoteCall = @ptrCast(@alignCast(ctx.?));
+            const remote = self.session.remote orelse return answered(self, .{ .failure = .{ .code = .invalid_session_id, .message = "the session has ended" } });
+            remote.run(.{
+                .command = self.command,
+                .id = self.id,
+                .id2 = self.id2,
+                .parameters = if (self.parsed) |p| p.value else .null,
+                .timeouts = self.timeouts,
+            }, .{ .context = self, .done = answered });
+        }
+
+        fn answered(context: *anyopaque, result: remote_end.Answer) void {
+            const self: *RemoteCall = @ptrCast(@alignCast(context));
+            defer self.release();
+            if (!self.abandoned.load(.acquire)) {
+                const allocator = self.result_allocator;
+                self.answer = switch (result) {
+                    .success => |json| if (allocator.dupe(u8, json)) |copy| .{ .success = copy } else |_| null,
+                    .failure => |f| if (allocator.dupe(u8, f.message)) |copy| .{ .failure = .{ .code = f.code, .message = copy } } else |_| null,
+                };
+            }
+            self.done.set();
+        }
+
+        fn dropUnrun(ctx: ?*anyopaque) void {
+            const self: *RemoteCall = @ptrCast(@alignCast(ctx.?));
+            self.done.set();
+            self.release();
+        }
+    };
+
+    /// Block until `signal` is set, at most `timeout_ms`: whether it was.
+    fn waitSignal(signal: *Signal, timeout_ms: u64) bool {
+        const deadline = platform.monotonicNow().ns +| timeout_ms *| std.time.ns_per_ms;
+        while (true) {
+            const now = platform.monotonicNow().ns;
+            if (now >= deadline) return signal.isSet();
+            if (signal.waitTimeout(deadline - now)) return true;
+        }
     }
 
     /// Evaluate `script` in the current top-level browsing context and

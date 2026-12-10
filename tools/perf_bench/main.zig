@@ -811,6 +811,13 @@ fn writeCost(arena: Allocator, io: Io, args: *const Args) !void {
     // ([ruling mempress1-3]).
     var pressure: ?cost.Pass = null;
     if (args.get("pressure")) |dir| pressure = try costPass(arena, io, dir);
+    // --second: the near-bar second read's pass (lane nearbar1): the pages of
+    // the default pass's rows near the bar, timed again in the same window.
+    var second: ?cost.Pass = null;
+    if (args.get("second")) |dir| {
+        if (memory_only) fail("--second is a default pass's second read: it needs --default", .{});
+        second = try costPass(arena, io, dir);
+    }
     const bar = if (args.get("bar")) |text| std.fmt.parseFloat(f64, text) catch fail("--bar={s} is not a ratio", .{text}) else cost.default_bar;
     if (!(bar > 1)) fail("--bar={d} is not above 1: the bar is the tip's figure over the base's", .{bar});
     var out: Io.Writer.Allocating = .init(arena);
@@ -821,6 +828,8 @@ fn writeCost(arena: Allocator, io: Io, args: *const Args) !void {
         .memory_only = memory_only,
         .pressure = if (pressure) |*p| p else null,
         .pressure_name = args.get("pressure") orelse "",
+        .second = if (second) |*p| p else null,
+        .second_name = args.get("second") orelse "",
     });
     // The table is the command's result: on stdout, appended (a streaming
     // write: stdout may be a log other processes write to).

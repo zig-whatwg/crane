@@ -177,6 +177,8 @@ has to end right before the samples.)
 | `style.geometry-read-svg-attr-3000` | an SVG path's `d` changed, then `clientHeight`, over 3,000 elements: a presentation attribute reaches its own element, not the document (lane stylerecalc1 batch 6: the audited attribute reader table) | |
 | `style.geometry-read-insert-button-3000` | a subtree holding a button and an input inserted into a card and removed, each followed by `clientHeight`, over 3,000 elements: a form control reaches its subtree when no selector reads form-owner states (lane stylerecalc1 batch 6) | |
 | `style.geometry-read-has-subject-3000` | a class `body:has(.flag)` reads toggled on a card's span while another `.flag` keeps the match, then `clientHeight`, over 3,000 elements: a subject :has() anchor is invalidated alone (lane stylerecalc1 batch 6) | |
+| `style.geometry-read-background-toggle-3000` | a class that sets only `background-color` toggled on the body, then `clientHeight`, over 3,000 elements: a change of non-inherited values alone leaves the descendants cached (lane stylerecalc1 batch 7, the serial chain) | |
+| `style.geometry-read-defined-3000` | a custom element appended and then defined (its upgrade makes it `:defined`, which `:not(:defined)` reads), then `clientHeight`, over 3,000 elements: a dynamic state change reaches its readers, not the document (lane stylerecalc1 batch 7, cause C) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |
@@ -1133,13 +1135,61 @@ by |r1/r2 - 1| of .008 at the median, .023 at the 90th percentile, .034 at the 9
 `events.add-remove-listener` 1.016 / 1.037 over, `url.anchor-search-get` 1.242 cleared / 1.230 over). A
 row near the bar is read by the window it lands in.
 
-**Confirm a near-bar row in a second read: approved by the user 2026-12-09; lands in a follow-up lane
-after this one (queue 373). Not built yet: until it lands, the verdict is read as above.** A time or instruction
-row OVER by the medians at most `bar + .035` (the 95th percentile of that spread: 1.065), or one the
-plain rule reads because the sides share no level (`parser.dom-parser` above), is read again in the
-same window after the verdict - its page alone, `--only=<page> --steps=D,C --launches=full`, a minute or
-two - and is over only when the second read is over too; both readings are printed. A row over by more
-goes to a ruling as today. Memory rows keep rules (a) and (b) and the 15-launch re-measure.
+**A near-bar row is confirmed in a second read** (approved by the user 2026-12-09; lane nearbar1,
+[ruling nearbar1-1], capped by [ruling nearbar1-4]). A time or instruction row of the default pass is
+read a second time, in the same window, when the verdict rule (`speedVerdictOf`) reads it OVER and its
+medians are over the bar by at most `bar + .035` (1.065 at the 3% bar: the 95th percentile of the
+window-to-window spread above; the limit is on the medians, 1.065 in and 1.066 out) - whatever the levels
+say: a row whose sides share no level (`parser.dom-parser` above) is read again only within the cap too,
+since the user approved a re-measure for a row 3.0% to 6.5% over, and a noisy second read must not be
+able to clear a real 60% regression. A row over by more than 1.065, shared level or not, and every
+memory row (rules (a) and (b), the pressure pass and the 15-launch re-measure), are untouched: they go
+to a ruling as before.
+
+How the window does it (`tools/perf_bench/window.zig`, `cost.zig`): after the default and memory passes
+(and the on-demand pressure pass), before the verdict, `cost.nearBarRows` names the rows from the
+default pass's records, and the window runs ONE `perf_bench run` of their pages (`--only=a,b`) at the
+FULL default-pass count (`--runs`, 7 launches a side - not the adaptive start of 3, and never fewer), in
+the same console order, into `<out>/second/`; a shared window runs the union once with the base and the
+members that need it, as the on-demand pressure pass does, and projects it into each member's
+`second/`. Its `window.log` line is `== SECOND READ ...` (rows, pages, launches), and WINDOW records
+`second_read=near-bar, full launches`. Then `perf_bench cost --second=<out>/second` writes the verdict
+(`cost-tip-vs-base.txt`): a row over in both reads stays in "TIME AND INSTRUCTIONS OVER THE BAR" and
+fails the verdict, a row the second read does not read over leaves it, and the section "TIME AND
+INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME" prints each qualifying row with both readings -
+`first read 1.049, second read 0.998: CLEARED BY SECOND READ`, or `OVER IN BOTH READS`, or `NO SECOND
+READ OF THIS ROW (the first read stands)` - and, under it, the whole finding of each read: both
+medians and every launch of both sides. The ALL ROWS table flags such a figure `s`; the SUMMARY adds a
+`SECOND READ:` line. A cost report without `--second` (a window from before the rule, or one with no
+qualifying row) is byte-for-byte the report it was.
+
+What merge_gate reads (`tools/merge_gate.zig`, `secondReads`): a row the report lists as CLEARED BY
+SECOND READ needs no ruling, and is printed `OK ... cleared by a second read (first read a, second read b)`;
+it is REFUSED when the window's WINDOW file has no `second_read=` line, when `window.log` has no `== SECOND
+READ` line (the second read did not run in that window), or when its first read is above 1.065. A row over in both reads is in the over rows and needs
+its `cost` ruling, as ever; a window with no section (every older window) is read as before.
+
+**What the rule changes, replayed** (lane nearbar1; the 177 cost reports under `wpt-results/lanes/`
+with a first-read verdict). 56 of them put a time or instruction row over the bar (194 rows); 117 of those rows are over by at most
+1.065 and so are read a second time (8 of them read by the plain rule with the sides on no common level),
+and 32 windows hold no other time or instruction row, so the rule would have asked no ruling of them for
+those rows if the second reads cleared them. The other 77 rows go to a ruling as before; they include 7
+rows read with the sides on no common level that were over by 1.07 to 1.607 (`style.geometry-read`
+1.607, a real regression), which the user's approval does not cover. Where a second reading exists, it
+clears every near-bar row that was ruled on 2026-12-09:
+conc1 B3 (`style.computed-read-toggle` instructions 1.049, then 0.977 in its 15-launch re-measure, and
+`style.geometry-read-insert-3000` level against level 0.892 / 1.001), conc1 B4
+(`style.geometry-read-toggle-300` time 1.031, a 125 us clock tick on a 4 ms row; the re-measure window
+read within the bar), canvas1 A (`storage.local-set-get` time 1.037, then 1.031 with the launches
+overlapping, instructions 1.000), and snap1's `dom.create-element` (1.036: 0.954 adaptive, 0.995 in the
+control); snap1's `parser.dom-parser` instructions 1.096 (sides on different levels; 0.999 and 1.004 in the
+two re-reads) is over the cap and goes to a ruling. That is 4 windows, 3 of whose rulings (conc1-27,
+conc1-30, canvas1-20) a second read would have made unnecessary - and each of those was a judgment the
+integrator made by hand that a measurement now makes. Where the rule does not help: a real cost
+reproduces. `events.add-remove-listener` of the same snap1 pair read 1.115 in the adaptive window (over
+the 1.065 limit: a ruling, as before) and 1.035 over in the full control; a second read of that row would
+have read over again. The rule can also pass a real 3 to 6% cost whose second read lands within the bar
+by the window-to-window spread above: the daily full run of main is the net under that.
 
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
@@ -1355,8 +1405,16 @@ after windows move into their own scope ([ruling costfast1-6]), and a server tha
 with that A/A as its evidence. Until then `crane-pool.sh cost-host` names the Mac with the shorter queue
 ([ruling costfast1-7]).
 
-`crane-pool.sh cost-host` names the timing host whose window queue is shorter (`--os linux` for the
-servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there.
+`crane-pool.sh cost-host` names the timing host where a window queued now would start first (`--os linux` for the
+servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there. Each
+keeper's `waits` reports `start_in` (lane drain2, [ruling drain2-1], 2026-12-10), the sum of:
+- the running window's time left, or the estimated time left of the build jobs holding its slots (each job's
+  estimate, from `tmp/remote/pool/jobs.log`, recorded in its slot);
+- the queued windows' estimates.
+
+A host whose `start_in` is within `COST_HOST_LEAD_MIN` (30, about the time a lane takes to freeze its consoles)
+counts as quiet now, and a tie goes to chat3.local. In 12-03..10 a lane's cost window drained 16 minutes at the
+median and 65 at the 90th percentile, waiting on jobs that were already running when it queued.
 The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
 ## Concurrent page loads: `perf_bench load`

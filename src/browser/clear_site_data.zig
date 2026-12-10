@@ -15,9 +15,20 @@
 //! cleared under its own lock, and what a realm must see is queued as a task
 //! of that realm: nothing here runs script or touches a realm.
 //!
+//! A Browser that shares a Profile clears what the Profile's Browsers share
+//! (lane conc1 B5b, [ruling conc1-33]): the handler is the Profile's
+//! (`clearerForProfile`, which Profile.create gives the Profile's network
+//! context), and clears the Profile's HTTP cache once and every one of its
+//! Browsers' service worker registrations for the origin - the user agent's
+//! (4.2.5 step 4), as Chrome's ClearSiteDataHandler clears the whole browser
+//! context's through its BrowsingDataRemover - whichever Browser fetched
+//! the response. Each Browser of the Profile is on its list
+//! (`ProfileBrowsers`) from its start to its end.
+//!
 //! Spec: https://w3c.github.io/webappsec-clear-site-data/#clear-response
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const fetch = @import("fetch");
 const service_worker = @import("service_worker");
@@ -33,9 +44,99 @@ pub fn clearerFor(scope: *runtime.BrowserScope) SiteDataClearer {
     return .{ .context = scope, .clear = clear };
 }
 
-/// 4.2 steps 4-6 for `origin` (serialized) and `types`.
+/// The clearer for the Profile whose scope is `profile_scope` (BORROWED:
+/// the Profile outlives every fetch of its Browsers): Profile.create gives
+/// it the Profile's network context (NetworkContext.shareIn).
+pub fn clearerForProfile(profile_scope: *runtime.BrowserScope) SiteDataClearer {
+    return .{ .context = profile_scope, .clear = clearProfile };
+}
+
+/// The Browsers of a Profile, for its Clear-Site-Data handler: each one's
+/// scope, from its start (Browser.init) to its end (Browser.deinit, before
+/// its scope ends). A supplement of the Profile's scope.
+pub const ProfileBrowsers = struct {
+    /// The Profile's (runtime.BrowserScope.ScopeOwner).
+    pub const scope_owner = .profile;
+
+    allocator: std.mem.Allocator,
+    /// Guards `scopes`; held while a response's clearing runs through them,
+    /// so none ends under it.
+    mutex: std.Io.Mutex = .init,
+    scopes: std.ArrayListUnmanaged(*runtime.BrowserScope) = .empty,
+
+    pub fn init(allocator: std.mem.Allocator) ProfileBrowsers {
+        return .{ .allocator = allocator };
+    }
+
+    /// The Profile's end: every Browser of it ended first.
+    pub fn deinit(self: *ProfileBrowsers) void {
+        invariant.assert(self.scopes.items.len == 0, @src());
+        self.scopes.deinit(self.allocator);
+    }
+
+    /// Browser.init: `scope`'s Browser is the Profile's from now on.
+    pub fn attach(self: *ProfileBrowsers, scope: *runtime.BrowserScope) std.mem.Allocator.Error!void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        try self.scopes.append(self.allocator, scope);
+    }
+
+    /// Browser.deinit (or a failed Browser.init): no response's clearing
+    /// reaches `scope` from now on - one running now has ended.
+    pub fn detach(self: *ProfileBrowsers, scope: *runtime.BrowserScope) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        for (self.scopes.items, 0..) |held, i| if (held == scope) {
+            _ = self.scopes.swapRemove(i);
+            return;
+        };
+    }
+};
+
+/// 4.2 steps 4-6 for a Profile's Browsers: what they share once, then
+/// each one's own.
+fn clearProfile(context: *anyopaque, origin: []const u8, types: Types) void {
+    const profile_scope: *runtime.BrowserScope = @ptrCast(@alignCast(context));
+    log.debug("Clear-Site-Data for {s}, the Profile's Browsers", .{origin});
+    // The HTTP cache is the Profile's network context's.
+    if (types.cache) clearCache(profile_scope, origin);
+    const browsers = profile_scope.existing(ProfileBrowsers) orelse return;
+    std.Io.Threaded.mutexLockUncancelable(&browsers.mutex);
+    defer std.Io.Threaded.mutexUnlock(&browsers.mutex);
+    for (browsers.scopes.items) |scope| clearOwn(scope, origin, types);
+}
+
+/// 4.2 steps 4-6 for `origin` (serialized) and `types`, for a Browser with
+/// no Profile: its own state.
 fn clear(context: *anyopaque, origin: []const u8, types: Types) void {
     const scope: *runtime.BrowserScope = @ptrCast(@alignCast(context));
+    if (types.cache) clearCache(scope, origin);
+    clearOwn(scope, origin, types);
+}
+
+/// 4.2.3 "clear cache for origin", in the HTTP cache of `scope`'s network
+/// context (a Profile's when `scope` is one).
+fn clearCache(scope: *runtime.BrowserScope, origin: []const u8) void {
+    // 4.2.3 "clear cache for origin": the spec removes every network
+    // cache entry whose target URI's host is the origin's host - any
+    // scheme or port. Chrome and Safari clear the exact origin instead:
+    // Chromium's SiteDataClearer adds the origin to the cache's filter
+    // (clear_site_data_utils.cc, `AddOrigin(origin_)`, a URL filter over
+    // every partition), WebKit's processClearSiteDataHeader removes
+    // DiskCache and MemoryCache for a ClientOrigin whose origin is the
+    // response URL's (NetworkResourceLoader.cpp). Golden rule 2: the two
+    // shipping browsers agree, no newer spec text - the exact origin, in
+    // every partition of the Browser's HTTP cache.
+    // TODO(Clear-Site-Data cache): the CORS-preflight cache's entries
+    // (NetworkContext.preflight_cache) and any script or module cache
+    // keyed by the origin.
+    if (scope.existing(fetch.network.NetworkContext)) |network| {
+        if (network.http_cache) |http_cache| http_cache.clearOrigin(origin);
+    }
+}
+
+/// 4.2 steps 4-6 but the HTTP cache, for one Browser's own state.
+fn clearOwn(scope: *runtime.BrowserScope, origin: []const u8, types: Types) void {
     log.debug("Clear-Site-Data for {s}: cache={} cookies={} storage={} executionContexts={} clientHints={}", .{
         origin, types.cache, types.cookies, types.storage, types.execution_contexts, types.client_hints,
     });
@@ -48,25 +149,7 @@ fn clear(context: *anyopaque, origin: []const u8, types: Types) void {
     // the Browser's navigables, sandboxed here; the list then reloads in
     // step 6.
 
-    // 5. Each type.
-    if (types.cache) {
-        // 4.2.3 "clear cache for origin": the spec removes every network
-        // cache entry whose target URI's host is the origin's host - any
-        // scheme or port. Chrome and Safari clear the exact origin instead:
-        // Chromium's SiteDataClearer adds the origin to the cache's filter
-        // (clear_site_data_utils.cc, `AddOrigin(origin_)`, a URL filter over
-        // every partition), WebKit's processClearSiteDataHeader removes
-        // DiskCache and MemoryCache for a ClientOrigin whose origin is the
-        // response URL's (NetworkResourceLoader.cpp). Golden rule 2: the two
-        // shipping browsers agree, no newer spec text - the exact origin, in
-        // every partition of the Browser's HTTP cache.
-        // TODO(Clear-Site-Data cache): the CORS-preflight cache's entries
-        // (NetworkContext.preflight_cache) and any script or module cache
-        // keyed by the origin.
-        if (scope.existing(fetch.network.NetworkContext)) |network| {
-            if (network.http_cache) |http_cache| http_cache.clearOrigin(origin);
-        }
-    }
+    // 5. Each type (the HTTP cache's, 4.2.3, is `clearCache`).
     if (types.cookies) {
         // 4.2.4 "clear cookies for origin": every cookie in the jar whose
         // domain domain-matches the registered domain of the origin's host
