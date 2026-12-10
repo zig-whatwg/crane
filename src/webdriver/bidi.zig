@@ -6,6 +6,8 @@
 //! webSocketUrl) is its own work (GH #297).
 //!
 //! The modules here are the ones testdriver.js reaches:
+//! - session.subscribe / session.unsubscribe, with the log module's
+//!   log.entryAdded event (bidi_log.zig),
 //! - permissions.setPermission (the Permissions specification's BiDi
 //!   module),
 //! - emulation.setGeolocationOverride (WebDriver BiDi 7.4).
@@ -31,6 +33,8 @@ fn invalid(message: []const u8) Failure {
 pub fn run(remote: *RemoteEnd, method: []const u8, params: std.json.Value, completion: Completion) void {
     if (std.mem.eql(u8, method, "permissions.setPermission")) return setPermission(remote, params, completion);
     if (std.mem.eql(u8, method, "emulation.setGeolocationOverride")) return setGeolocationOverride(remote, params, completion);
+    if (std.mem.eql(u8, method, "session.subscribe")) return remote.events.subscribe(remote, params, completion);
+    if (std.mem.eql(u8, method, "session.unsubscribe")) return remote.events.unsubscribe(params, completion);
     remote_end.failWith(completion, .{ .code = .unknown_command, .message = "the remote end has no such BiDi command" });
 }
 
