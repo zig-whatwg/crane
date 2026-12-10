@@ -182,6 +182,32 @@ fn evaluateUntil(fx: *Fixture, session: []const u8, expression: []const u8, expe
     }
 }
 
+/// The most a new tab's or window's page may take to load: a guard against a
+/// page that never loads, not a bound under test.
+const page_load_guard_ms: i64 = 30_000;
+
+/// Until the tab of `session` shows its own document at `path`, loaded. Its
+/// readiness alone says nothing: a new tab's initial about:blank document is
+/// "complete" from its creation (HTML: a Document's current document
+/// readiness is initially "complete"), before the navigation to `path`
+/// commits - and a same-origin commit that comes after the test went on
+/// replaces that document in the same Window, ending the timers it had
+/// (hung tab 12 and 14 lost the other tab's timer that way on a starved
+/// host: GH #261, #200).
+fn waitForPage(fx: *Fixture, session: []const u8, path: []const u8) !void {
+    var expected_buffer: [128]u8 = undefined;
+    const expected = try std.fmt.bufPrint(&expected_buffer, "{s} complete", .{path});
+    try evaluateUntil(fx, session, "location.pathname + ' ' + document.readyState", expected, page_load_guard_ms);
+}
+
+/// `waitForPage` for the window the first page opened as `w`, read from the
+/// first page's session.
+fn waitForOpenedPage(fx: *Fixture, path: []const u8) !void {
+    var expected_buffer: [128]u8 = undefined;
+    const expected = try std.fmt.bufPrint(&expected_buffer, "{s} complete", .{path});
+    try evaluateUntil(fx, fx.page_session, "String(w.location.pathname) + ' ' + String(w.document.readyState)", expected, page_load_guard_ms);
+}
+
 /// The -32000 error an evaluate's answer carries.
 fn expectServerError(answer: std.json.Value, message: ?[]const u8) !void {
     const err = cdp.at(answer, "error") orelse {
@@ -213,7 +239,7 @@ test "hung tab 1: Target.closeTarget on a tab running while(true) ends it within
 
     // The tab made during the loop is there and loads.
     try b.attach(&fx, 1000);
-    try evaluateUntil(&fx, b.session(), "location.pathname + ' ' + document.readyState", "/other/page.html complete", 5000);
+    try waitForPage(&fx, b.session(), "/other/page.html");
 }
 
 test "hung tab 2: Page.navigate away from a tab running while(true) stops its script, commits and loads" {
@@ -276,7 +302,7 @@ test "hung tab 4: an abort is only ever for its own tab - closing an idle tab le
     defer fx.close();
     var b = try createTab(&fx, "/other/page.html", null, 5000);
     try b.attach(&fx, 5000);
-    try evaluateUntil(&fx, b.session(), "document.readyState", "complete", 5000);
+    try waitForPage(&fx, b.session(), "/other/page.html");
     const c = try createTab(&fx, "/other/page.html", null, 5000);
 
     // Closing idle tab C while A runs a 1 s script: A's script runs to its end.
@@ -330,7 +356,7 @@ test "hung tab 5: Target.disposeBrowserContext and Server.stop come back promptl
         const context = cdp.stringAt(made.value, "result.browserContextId").?;
         var tab = try createTab(&fx, "/page.html", context, 5000);
         try tab.attach(&fx, 5000);
-        try evaluateUntil(&fx, tab.session(), "document.readyState", "complete", 5000);
+        try waitForPage(&fx, tab.session(), "/page.html");
         _ = try fx.sendOnly("Runtime.evaluate", forever, tab.session());
         sleepMs(300);
         // Round 1: the abort closeTarget asks for is still on its way as
@@ -384,7 +410,7 @@ test "hung tab 6: a target created while another tab loops takes its session's c
     const evaluated = try expectAnswer(&fx, where, 5000, "B's evaluate");
     defer evaluated.deinit();
     try testing.expectEqualStrings("evaluated", cdp.stringAt(evaluated.value, "result.result.value") orelse "");
-    try evaluateUntil(&fx, b.session(), "location.pathname + ' ' + document.readyState", "/other/page.html complete", 5000);
+    try waitForPage(&fx, b.session(), "/other/page.html");
 
     // C is no target and no tab.
     const listed = try fx.call("Target.getTargets", "{}", "");
@@ -407,7 +433,7 @@ test "hung tab 7: stress - tabs made, closed, terminated and navigated while scr
     for (0..3) |_| {
         var a = try createTab(&fx, "/page.html", context, 5000);
         try a.attach(&fx, 5000);
-        try evaluateUntil(&fx, a.session(), "document.readyState", "complete", 5000);
+        try waitForPage(&fx, a.session(), "/page.html");
         _ = try fx.sendOnly("Runtime.evaluate", forever, a.session());
         var ids: [12]i64 = undefined;
         var n: usize = 0;
@@ -464,7 +490,7 @@ test "hung tab 9: an abort that reaches a tab's script at its last interrupt che
     defer fx.close();
     var b = try createTab(&fx, "/other/page.html", null, 5000);
     try b.attach(&fx, 5000);
-    try evaluateUntil(&fx, b.session(), "document.readyState", "complete", 5000);
+    try waitForPage(&fx, b.session(), "/other/page.html");
     const enabled = try fx.call("Page.enable", "{}", fx.page_session);
     enabled.deinit();
 
@@ -501,7 +527,7 @@ test "hung tab 10: a terminateExecution that finds the tab inside a microtask ch
     const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
     const opened_answer = try expectAnswer(&fx, opened, 5000, "window.open");
     opened_answer.deinit();
-    try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
+    try waitForOpenedPage(&fx, "/page.html");
 
     // With no abort, a job of A's that queues a reaction of B's has B run it.
     const control = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"Promise.resolve().then(() => { w.Promise.resolve().then(new w.Function('window.ranControl = 1')); }); 'queued'\",\"returnByValue\":true}", fx.page_session);
@@ -554,7 +580,7 @@ test "hung tab 12: a tab's script that terminateExecution ended takes nothing of
     const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
     const opened_answer = try expectAnswer(&fx, opened, 5000, "window.open");
     opened_answer.deinit();
-    try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
+    try waitForOpenedPage(&fx, "/page.html");
 
     // A's timer - a task of the page's own, which the host runs as a script
     // (prepare, call, clean up and its checkpoint), as a crawled page's
@@ -614,7 +640,7 @@ test "hung tab 14: an abort that reaches a tab's event listener at its last inte
     const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
     const opened_answer = try expectAnswer(&fx, opened, 5000, "window.open");
     opened_answer.deinit();
-    try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
+    try waitForOpenedPage(&fx, "/page.html");
     const enabled = try fx.call("Page.enable", "{}", fx.page_session);
     enabled.deinit();
 

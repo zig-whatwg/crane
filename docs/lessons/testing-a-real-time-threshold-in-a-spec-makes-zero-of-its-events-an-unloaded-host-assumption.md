@@ -12,4 +12,6 @@
 2. Replace "zero events" with "every event meets the threshold", measured against a reading the test takes itself (a CompletedFrame of a paint-timing-eligible root has no end time; the settle reading bounds it).
 3. Reproduce with the strongest contained starvation: on Linux, the test and 32 spinners on one CPU. 8 was not enough for a frame-length stall.
 
+**Recurred** (2026-12-09, lane flk5, GH #159): in a unit test, between two lines. src/browser/event_loop.zig's "the next timer brings an idle period's deadline forward" armed a 20 ms timer on the REAL clock, then started an idle period; idle periods shorter than min_idle_period_ns (1 ms) do not start, so a 20 ms stall between the two lines failed `startIdlePeriod(now)`. Reproduced at its line 1 of about 170 runs with the test on ONE CPU beside 8 busy loops (0 of 200 on two CPUs: the stall has to hit the test's own thread). The test's subject is deadline arithmetic, so it now runs on a Browser clock that stands still unless the test moves it (EventLoop.initWithClock) and asserts the exact deadlines - and pins the stalled case as its own expectation.
+
 **Takeaway**: **If the spec measures real time, "nothing happened" is a claim about the host; assert the spec's threshold on what did happen, and reproduce with starvation strong enough to stretch one task past it.**
