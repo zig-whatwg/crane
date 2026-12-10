@@ -28,9 +28,21 @@
 //! its client's (`InternalRequest.network`), as it carries the cookie jar; a
 //! request with none - a unit test's - uses the defaults and shares nothing.
 //!
-//! Reached from every thread of the Browser: the options are fixed by
-//! `configure` before any request, the share is made once under `mutex` and
-//! locked by curl through its lock callbacks, and the gate is under `mutex`.
+//! A Profile's when the Browser shares one (`scope_owner`; lane conc1 B5b,
+//! [rulings conc1-31, conc1-33]): every Browser of the Profile - a renderer
+//! of one browser context - sends its requests through this one context, as
+//! Chrome's renderers of a BrowserContext share its network::NetworkContext:
+//! one connection pool, one HTTP cache, one configuration. Profile.create
+//! makes it the Profile's (`shareIn`: its trust store reads the Profile's
+//! store platform, and Clear-Site-Data clears through the Profile), and each
+//! Browser configures it with `configureShared` - the first configures, the
+//! others must ask for the same. What stays a Browser's: its DevTools fetch
+//! observer (one per installing thread, `setObserver`).
+//!
+//! Reached from every thread of the Browser - of each of its Profile's
+//! Browsers: the options are fixed by `configure` before any request, the
+//! share is made once under `mutex` and locked by curl through its lock
+//! callbacks, and the gate is under `mutex`.
 //!
 //! What stays process-wide is curl's global initialization (curl_backend's
 //! reference count), which crane.Process holds from its start to its end: a
@@ -81,6 +93,10 @@ fn addPlatformTrustAnchor(context: ?*anyopaque, kind: platform.TrustAnchorKind, 
 }
 
 pub const NetworkContext = struct {
+    /// A Profile's when the Browser shares one (runtime.BrowserScope
+    /// .ScopeOwner; the header says how its Browsers share it).
+    pub const scope_owner = .profile;
+
     allocator: Allocator,
     /// Guards the share's making and the CONNECTING gate.
     mutex: std.Io.Mutex = .init,
@@ -93,6 +109,14 @@ pub const NetworkContext = struct {
     share_tried: bool = false,
     /// What `configure` set. OWNED copies.
     tls: CertVerifyOptions = .{},
+    /// Security.setIgnoreCertificateErrors' override of `tls`'s checks
+    /// ([ruling conc1-31] Q2 (b)): the whole context's - a Profile's, every
+    /// Browser of it - as Chrome applies it to its browser context
+    /// (content/browser/devtools/protocol/security_handler.cc
+    /// SetIgnoreCertificateErrors: the certificate error override of the
+    /// network context). Atomic: set on any Browser's thread
+    /// (`overrideCertErrors`), read by every request's `certOptions`.
+    cert_override: std.atomic.Value(CertOverride) = .init(.configured),
     /// The certificates the Browser's connections verify against: the
     /// platform's trust store (platform.systemTrustAnchors - on macOS the
     /// trust settings domains, so a Keychain root an administrator or a
@@ -125,9 +149,19 @@ pub const NetworkContext = struct {
     /// What clears the Browser's site data for a response's
     /// `Clear-Site-Data` header (Clear Site Data 4.2; Chromium's
     /// NetworkContextClient::OnClearSiteData): set by the Browser before any
-    /// realm exists, fixed after - so read on any thread without a lock.
-    /// Null: nothing is cleared (a context a test makes).
+    /// realm exists - a Profile's by Profile.create (`shareIn`), clearing
+    /// for every Browser of it - fixed after, so read on any thread without
+    /// a lock. Null: nothing is cleared (a context a test makes).
     site_data: ?SiteDataClearer = null,
+    /// Whether a Profile's Browsers share this context (`shareIn`), and so
+    /// configure it with `configureShared`.
+    shared: bool = false,
+    /// Whether `configureShared` configured it, and with what it compares a
+    /// later Browser's options: the two `tls` and `http_cache` do not keep
+    /// (both guarded by `mutex`).
+    shared_configured: bool = false,
+    shared_insecure_certs: bool = false,
+    shared_http_cache: HttpCacheConfig = .{},
     /// The Browser's network thread (scheduler.zig, NetworkThread): every transfer of
     /// the Browser runs on it, its multi handle the one curl drives the
     /// Browser's connections from. Made by the first transfer
@@ -136,34 +170,98 @@ pub const NetworkContext = struct {
     /// Whether making it failed: then every transfer fails as a network
     /// error, and it is not tried again.
     network_thread_failed: bool = false,
-    /// The Browser's fetch observer (observer.zig): told of each fetch's
-    /// progress and able to hold a request before the network. Null: nobody
-    /// observes. Set and cleared on the thread that installs it
-    /// (`setObserver`, `clearObserver`: the Browser's window thread), and
-    /// read on that thread ALONE (`observerHere`): a worker's fetch, on its
-    /// own thread, never reads it (GH #114).
-    observer: ?@import("observer.zig").Observer = null,
-    /// The thread `observer` belongs to, 0 with none: the one value other
-    /// threads read, so that only that thread reads `observer` itself.
-    observer_thread: std.atomic.Value(u64) = .init(0),
+    /// The fetch observers (observer.zig): each told of a fetch's progress
+    /// and able to hold a request before the network. One per thread that
+    /// installed one (`setObserver`): the window thread of each Browser that
+    /// uses this context - its DevTools - so one Browser's DevTools hears
+    /// its own fetches and never another Browser's of the Profile (lane
+    /// conc1 B5b, [ruling conc1-33]). A list of slots, each read on its own
+    /// thread ALONE (`observerHere`): a worker's fetch, on its own thread,
+    /// reads none (GH #114). Slots are made under `mutex`, published with
+    /// release, and freed only by `deinit`; a slot is its thread's while it
+    /// holds that thread's id, and only that thread reads its observer or
+    /// frees the slot again (`clearObserver`). Null: nobody ever observed.
+    observers: std.atomic.Value(?*ObserverSlot) = .init(null),
 
     pub const SiteDataClearer = @import("../algorithms/clear_site_data.zig").Clearer;
+    const Observer = @import("observer.zig").Observer;
 
-    /// The installing thread (the Browser's window thread): `observer` is
-    /// `o` from now on, for this thread's fetches. Written before the
-    /// thread's id is published (release), so the thread that passes
-    /// `observerHere`'s check - this one - finds it whole.
-    pub fn setObserver(self: *NetworkContext, o: @import("observer.zig").Observer) void {
-        self.observer = o;
-        self.observer_thread.store(currentThreadId(), .release);
+    /// One thread's observer (`observers`).
+    const ObserverSlot = struct {
+        /// The installing thread's id; 0: free, for the next installer.
+        thread: std.atomic.Value(u64) = .init(0),
+        /// Written while the slot is free (by an installer, under `mutex`)
+        /// or by its own thread, always before its id is published.
+        observer: Observer = undefined,
+        /// The slot made before it; fixed before the slot is published.
+        next: ?*ObserverSlot = null,
+    };
+
+    /// What Security.setIgnoreCertificateErrors made of the configured
+    /// checks (`cert_override`): nothing, none (ignore every certificate
+    /// error), or every check on.
+    pub const CertOverride = enum(u8) { configured, ignore, verify };
+
+    /// Security.setIgnoreCertificateErrors: `override` from now on, for
+    /// every request of every Browser that uses this context. Any thread.
+    pub fn overrideCertErrors(self: *NetworkContext, override: CertOverride) void {
+        self.cert_override.store(override, .release);
     }
 
-    /// The installing thread: nobody observes from now on. The id goes
-    /// first, so no thread passes `observerHere`'s check from here on; the
-    /// field is cleared on the only thread that reads it.
+    /// The installing thread (a Browser's window thread): `o` observes this
+    /// thread's fetches from now on - in place of the one this thread
+    /// installed before, if any. Out of memory only for a thread's first.
+    pub fn setObserver(self: *NetworkContext, o: Observer) Allocator.Error!void {
+        return self.setObserverOn(currentThreadId(), o);
+    }
+
+    /// The installing thread: nobody observes this thread's fetches from
+    /// now on; its slot is free for the next installer. Also called at its
+    /// Browser's end (Browser.deinit), whatever its DevTools did: the OS
+    /// may give its thread's id to a later Browser of the Profile.
     pub fn clearObserver(self: *NetworkContext) void {
-        self.observer_thread.store(0, .release);
-        self.observer = null;
+        self.clearObserverOn(currentThreadId());
+    }
+
+    /// Whether the thread `thread` has an observer installed (tests).
+    pub fn observesThread(self: *const NetworkContext, thread: u64) bool {
+        return self.slotOf(thread) != null;
+    }
+
+    fn setObserverOn(self: *NetworkContext, thread: u64, o: Observer) Allocator.Error!void {
+        // Its own slot: only this thread reads its observer.
+        if (self.slotOf(thread)) |slot| {
+            slot.observer = o;
+            return;
+        }
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        const head = self.observers.load(.acquire);
+        var it = head;
+        while (it) |slot| : (it = slot.next) {
+            if (slot.thread.load(.acquire) != 0) continue;
+            // A free slot: no thread reads its observer.
+            slot.observer = o;
+            slot.thread.store(thread, .release);
+            return;
+        }
+        const made = try self.allocator.create(ObserverSlot);
+        made.* = .{ .observer = o, .next = head };
+        made.thread.store(thread, .release);
+        self.observers.store(made, .release);
+    }
+
+    fn clearObserverOn(self: *NetworkContext, thread: u64) void {
+        if (self.slotOf(thread)) |slot| slot.thread.store(0, .release);
+    }
+
+    fn slotOf(self: *const NetworkContext, thread: u64) ?*ObserverSlot {
+        if (thread == 0) return null;
+        var it = self.observers.load(.acquire);
+        while (it) |slot| : (it = slot.next) {
+            if (slot.thread.load(.acquire) == thread) return slot;
+        }
+        return null;
     }
 
     /// The observer, for a fetch on the thread that installed it; null on
@@ -177,12 +275,12 @@ pub const NetworkContext = struct {
     /// only on the sequence that owns it
     /// (content/browser/devtools/devtools_url_loader_interceptor.cc,
     /// protocol/network_handler.cc; Chromium 157.0.8103.78, BSD-3: the
-    /// design, not the code). With none installed - every WPT and perf run
-    /// - one atomic load, no thread id read.
-    pub fn observerHere(self: *const NetworkContext) ?*const @import("observer.zig").Observer {
-        const thread = self.observer_thread.load(.acquire);
-        if (thread == 0 or thread != currentThreadId()) return null;
-        return if (self.observer) |*o| o else null;
+    /// design, not the code). With none ever installed - every WPT and perf
+    /// run - one atomic load, no thread id read.
+    pub fn observerHere(self: *const NetworkContext) ?*const Observer {
+        if (self.observers.load(.acquire) == null) return null;
+        const slot = self.slotOf(currentThreadId()) orelse return null;
+        return &slot.observer;
     }
 
     fn currentThreadId() u64 {
@@ -263,6 +361,13 @@ pub const NetworkContext = struct {
         if (self.network_thread) |thread| thread.destroy();
         self.network_thread = null;
         self.network_thread_failed = false;
+        // No fetch is left to ask for an observer.
+        var slots = self.observers.load(.acquire);
+        while (slots) |slot| {
+            slots = slot.next;
+            self.allocator.destroy(slot);
+        }
+        self.observers.store(null, .release);
         // The stored responses go now; a body writer still collecting keeps
         // the cache's core until it ends, and stores nothing.
         if (self.http_cache) |cache| cache.close();
@@ -351,6 +456,73 @@ pub const NetworkContext = struct {
         }
     }
 
+    /// Make this the network context a Profile's Browsers share (lane conc1
+    /// B5b): its trust store reads `store` - the Profile's store platform,
+    /// which outlives each of them, never a Browser's - and a response's
+    /// Clear-Site-Data clears through `site_data`, the Profile's (for every
+    /// Browser of it). Profile.create's, before any Browser; each Browser
+    /// then configures it with `configureShared`.
+    pub fn shareIn(self: *NetworkContext, store: *platform.BrowserPlatform, site_data: SiteDataClearer) void {
+        self.trust.source = platformTrustSource(store);
+        self.site_data = site_data;
+        self.shared = true;
+    }
+
+    /// A Browser of the Profile sharing this context (`shareIn`) configures
+    /// it: the first with its options (`configure`), the others only if they
+    /// ask for the same - a browser context has one network configuration,
+    /// as Chrome's BrowserContext has one network::NetworkContext. A Browser
+    /// that asks for another is refused (error.ProfileNetworkDiffers) and
+    /// changes nothing: freeing the user agent or the proxy another Browser
+    /// reads would be a use after free. `options.platform` is not used: the
+    /// trust store reads the Profile's store platform (`shareIn`). Under
+    /// `mutex`: Browsers of a Profile start on threads of their own, and none
+    /// makes a request before its own call has returned.
+    pub fn configureShared(self: *NetworkContext, options: Options) (Allocator.Error || error{ProfileNetworkDiffers})!void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (self.shared_configured) {
+            if (!self.sameOptions(options)) return error.ProfileNetworkDiffers;
+            return;
+        }
+        var own = options;
+        own.platform = null;
+        try self.configure(own);
+        self.shared_configured = true;
+        self.shared_insecure_certs = options.accept_insecure_certs;
+        self.shared_http_cache = options.http_cache;
+    }
+
+    /// Whether `options` are the ones `configureShared` configured with.
+    fn sameOptions(self: *const NetworkContext, options: Options) bool {
+        if (!optionalEql(self.tls.ca_bundle_path, options.ca_bundle_path)) return false;
+        if (!optionalEql(self.user_agent, options.user_agent)) return false;
+        if (self.shared_insecure_certs != options.accept_insecure_certs) return false;
+        if (!std.meta.eql(self.shared_http_cache, options.http_cache)) return false;
+        return proxyEql(self.proxy, options.proxy);
+    }
+
+    fn optionalEql(a: ?[]const u8, b: ?[]const u8) bool {
+        if (a == null or b == null) return a == null and b == null;
+        return std.mem.eql(u8, a.?, b.?);
+    }
+
+    fn proxyEql(a: Proxy, b: Proxy) bool {
+        return switch (a) {
+            .system => b == .system,
+            .direct => b == .direct,
+            .manual => |x| switch (b) {
+                .manual => |y| optionalEql(x.http, y.http) and optionalEql(x.https, y.https) and optionalEql(x.no_proxy, y.no_proxy),
+                else => false,
+            },
+            // Rules mean what their texts say (proxy_rules.Rules.clone).
+            .rules => |x| switch (b) {
+                .rules => |y| std.mem.eql(u8, x.proxy_server, y.proxy_server) and std.mem.eql(u8, x.bypass_list, y.bypass_list),
+                else => false,
+            },
+        };
+    }
+
     /// The Browser's user agent string: Fetch's "environment default
     /// `User-Agent` value" for every environment settings object of the
     /// Browser - the `User-Agent` its requests send, navigator.userAgent in
@@ -434,6 +606,17 @@ pub const NetworkContext = struct {
     pub fn certOptions(self: *NetworkContext) CertVerifyOptions {
         var options = self.tls;
         options.trust = &self.trust;
+        switch (self.cert_override.load(.acquire)) {
+            .configured => {},
+            .ignore => {
+                options.verify_peer = false;
+                options.verify_host = false;
+            },
+            .verify => {
+                options.verify_peer = true;
+                options.verify_host = true;
+            },
+        }
         return options;
     }
 
@@ -1138,4 +1321,105 @@ test "the user agent string and insecure certificates are the Browser's options"
     try std.testing.expectEqualStrings("5.0 (Test) Crane/1", context.appVersion());
     try std.testing.expect(!context.certOptions().verify_peer);
     try std.testing.expect(!context.certOptions().verify_host);
+}
+
+/// An observer whose context names it (the tests below compare contexts).
+fn testObserver(tag: *u8) @import("observer.zig").Observer {
+    return .{ .context = tag };
+}
+
+test "fetch observers are one per installing thread: each thread finds its own, a thread with none finds none, and a thread id the OS reuses after its thread cleared starts with the new observer only" {
+    // Lane conc1 B5b, [ruling conc1-33] (b): a Profile's Browsers share the
+    // context, each Browser's window thread installs its DevTools'.
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    var first: u8 = 1;
+    var second: u8 = 2;
+    var later: u8 = 3;
+    try context.setObserverOn(7, testObserver(&first));
+    try context.setObserverOn(8, testObserver(&second));
+    try std.testing.expectEqual(@as(*anyopaque, &first), context.slotOf(7).?.observer.context);
+    try std.testing.expectEqual(@as(*anyopaque, &second), context.slotOf(8).?.observer.context);
+    try std.testing.expect(context.slotOf(9) == null);
+    // This test's own thread installed none.
+    try std.testing.expect(context.observerHere() == null);
+    // Thread 7's Browser ends (Browser.deinit clears it); the OS gives its
+    // id to a later Browser's thread, which installs its own.
+    context.clearObserverOn(7);
+    try std.testing.expect(!context.observesThread(7));
+    try std.testing.expect(context.observesThread(8));
+    try context.setObserverOn(7, testObserver(&later));
+    try std.testing.expectEqual(@as(*anyopaque, &later), context.slotOf(7).?.observer.context);
+    try std.testing.expectEqual(@as(*anyopaque, &second), context.slotOf(8).?.observer.context);
+    // The freed slot was reused: two slots for two threads.
+    var slots: usize = 0;
+    var it = context.observers.load(.acquire);
+    while (it) |slot| : (it = slot.next) slots += 1;
+    try std.testing.expectEqual(@as(usize, 2), slots);
+}
+
+test "fetch observers on two threads at once: each thread's observerHere is its own" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const Side = struct {
+        tag: u8 = 0,
+        failure: ?anyerror = null,
+        fn main(self: *@This(), network: *NetworkContext) void {
+            self.run(network) catch |err| {
+                self.failure = err;
+            };
+        }
+        fn run(self: *@This(), network: *NetworkContext) !void {
+            try network.setObserver(testObserver(&self.tag));
+            defer network.clearObserver();
+            for (0..1000) |_| {
+                const here = network.observerHere() orelse return error.NoObserver;
+                if (here.context != @as(*anyopaque, &self.tag)) return error.AnotherThreadsObserver;
+            }
+        }
+    };
+    var a: Side = .{ .tag = 1 };
+    var b: Side = .{ .tag = 2 };
+    const ta = try std.Thread.spawn(.{}, Side.main, .{ &a, &context });
+    const tb = try std.Thread.spawn(.{}, Side.main, .{ &b, &context });
+    ta.join();
+    tb.join();
+    if (a.failure) |err| return err;
+    if (b.failure) |err| return err;
+    try std.testing.expect(context.observerHere() == null);
+}
+
+test "Security.setIgnoreCertificateErrors' override: none, every check on, or the configured checks again" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    try context.configure(.{ .accept_insecure_certs = true });
+    try std.testing.expect(!context.certOptions().verify_peer);
+    context.overrideCertErrors(.verify);
+    try std.testing.expect(context.certOptions().verify_peer and context.certOptions().verify_host);
+    context.overrideCertErrors(.ignore);
+    try std.testing.expect(!context.certOptions().verify_peer and !context.certOptions().verify_host);
+    context.overrideCertErrors(.configured);
+    try std.testing.expect(!context.certOptions().verify_peer);
+}
+
+test "a shared context: the first Browser configures it, a later one with the same options changes nothing, one with others is refused" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    var rules = try proxy_rules.Rules.parse(std.testing.allocator, "http=a.test:1", "");
+    defer rules.deinit();
+    var same_rules = try proxy_rules.Rules.parse(std.testing.allocator, "http=a.test:1", "");
+    defer same_rules.deinit();
+    var other_rules = try proxy_rules.Rules.parse(std.testing.allocator, "http=b.test:1", "");
+    defer other_rules.deinit();
+    try context.configureShared(.{ .user_agent = "UA/1", .proxy = .{ .rules = &rules }, .http_cache = .{ .max_bytes = 1024 } });
+    const user_agent_bytes = context.userAgent().ptr;
+    try context.configureShared(.{ .user_agent = "UA/1", .proxy = .{ .rules = &same_rules }, .http_cache = .{ .max_bytes = 1024 } });
+    // Nothing was made again: the string another Browser reads stays.
+    try std.testing.expectEqual(user_agent_bytes, context.userAgent().ptr);
+    try std.testing.expectError(error.ProfileNetworkDiffers, context.configureShared(.{ .user_agent = "UA/2", .proxy = .{ .rules = &same_rules }, .http_cache = .{ .max_bytes = 1024 } }));
+    try std.testing.expectError(error.ProfileNetworkDiffers, context.configureShared(.{ .user_agent = "UA/1", .proxy = .{ .rules = &other_rules }, .http_cache = .{ .max_bytes = 1024 } }));
+    try std.testing.expectError(error.ProfileNetworkDiffers, context.configureShared(.{ .user_agent = "UA/1", .proxy = .{ .rules = &same_rules }, .accept_insecure_certs = true, .http_cache = .{ .max_bytes = 1024 } }));
+    try std.testing.expectError(error.ProfileNetworkDiffers, context.configureShared(.{ .user_agent = "UA/1", .proxy = .{ .rules = &same_rules } }));
+    try std.testing.expectEqualStrings("UA/1", context.userAgent());
+    try std.testing.expectEqualStrings("http://a.test:1", context.proxyFor("http://x.test/").?.url);
 }

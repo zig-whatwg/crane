@@ -1,7 +1,8 @@
 //! The Security domain on page sessions (tmp/plans/cdp-part1-design.md 3.2):
 //! Security.setIgnoreCertificateErrors switches the Browser's network
-//! context's certificate checks at run time - NetworkContext's TLS options,
-//! the ones WebDriver's acceptInsecureCerts sets at the start (Chrome:
+//! context's certificate checks at run time - NetworkContext's override of
+//! the TLS options WebDriver's acceptInsecureCerts sets at the start, the
+//! whole context's (a Profile's when the Browser shares one) (Chrome:
 //! content/browser/devtools/protocol/security_handler.cc
 //! SetIgnoreCertificateErrors, which sets the certificate error override of
 //! the page's network context). The browser target's command reaches every
@@ -33,11 +34,14 @@ pub fn setIgnoreCertificateErrors(session: *PageSession, params: S.setIgnoreCert
 }
 
 /// Browser thread: certificates of this Browser's requests from now on are
-/// not verified (neither the chain nor the host name), or are again.
+/// not verified (neither the chain nor the host name), or are again - of
+/// every Browser of its Profile when it shares one, whose network context
+/// is the Profile's ([ruling conc1-31] Q2 (b): Chrome's override is its
+/// browser context's network context's). An atomic store: the context's
+/// requests read it on their own threads (NetworkContext.certOptions).
 fn setIgnore(b: *host_bridge.Browser, ignore: bool) !void {
     const network = try b.scope.of(fetch.network.NetworkContext);
-    network.tls.verify_peer = !ignore;
-    network.tls.verify_host = !ignore;
+    network.overrideCertErrors(if (ignore) .ignore else .verify);
 }
 
 /// Post `setIgnore` to a Browser's thread.
