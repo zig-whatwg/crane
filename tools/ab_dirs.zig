@@ -552,4 +552,12 @@ test "the committed map: it parses, every worklist directory is reached, every p
     try testing.expect(firstMatch(map, "build.zig").?.reach == .wide);
     try testing.expect(firstMatch(map, gitlink).?.reach == .wide);
     try testing.expect(firstMatch(map, "docs/performance.md") == null);
+    // Canvas ([ruling abfast1-11]): the canvas mixins' impls and the DOM's
+    // canvas and Path2D files are the embedded-content area, not WIDE.
+    for ([_][]const u8{ "src/webidl/impls/CanvasDrawImage.zig", "src/webidl/interfaces/CanvasImageData.zig", "src/dom/canvas_path.zig", "src/dom/canvas_2d.zig", "src/dom/path2d.zig" }) |p| {
+        const reach = firstMatch(map, p).?.reach;
+        try testing.expect(reach == .dirs);
+        try testing.expectEqualStrings("html/semantics/embedded-content", reach.dirs[0]);
+        try testing.expectEqualStrings("html/dom", reach.dirs[1]);
+    }
 }
