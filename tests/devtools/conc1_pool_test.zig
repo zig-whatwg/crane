@@ -493,3 +493,64 @@ test "two tabs on two renderers: a BroadcastChannel message one posts arrives in
     try waitFor(pool, &b, "heard.join()", "across renderers");
     try waitFor(pool, &a, "String(heard.length)", "0");
 }
+
+test "two tabs on two renderers: a blob URL one makes is fetched by the other (lane conc1 B5a)" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    // The context's blob URL store is its Profile's: a URL one renderer's
+    // page makes resolves in the other's, of the same storage key.
+    const url = try pool.evaluate(&a, "URL.createObjectURL(new Blob(['across renderers']))");
+    defer allocator.free(url);
+    var buffer: [512]u8 = undefined;
+    const started = try pool.evaluate(&b, try std.fmt.bufPrint(&buffer, "globalThis.t = 'pending'; fetch('{s}').then(r => r.text()).then(t => {{ globalThis.t = t; }}, e => {{ globalThis.t = 'failed: ' + e.name; }}); 'started'", .{url}));
+    allocator.free(started);
+    try waitFor(pool, &b, "globalThis.t", "across renderers");
+}
+
+test "two tabs on two renderers: a file DOM.setFileInputFiles chose in one, sent over BroadcastChannel, reads in the other (lane conc1 B5a)" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "pool.txt", .data = "chosen in a" });
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = path_buffer[0..try tmp.dir.realPathFile(testing.io, "pool.txt", &path_buffer)];
+    const path_json = try std.json.Stringify.valueAlloc(allocator, path, .{});
+    defer allocator.free(path_json);
+
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    const listen = try pool.evaluate(&b, "globalThis.t = 'pending'; globalThis.channel = new BroadcastChannel('pool-file'); channel.onmessage = e => e.data.text().then(t => { globalThis.t = t; }, err => { globalThis.t = 'failed: ' + err.name; }); 'ok'");
+    allocator.free(listen);
+    const made = try pool.evaluate(&a, "document.body.innerHTML = '<input type=file>'; 'ok'");
+    allocator.free(made);
+    // The file is chosen as a remote end chooses it: the context's Profile
+    // keeps its token (html.file_selection), so the other renderer reads it.
+    const document = try send(pool.client, "DOM.getDocument", "{}", a.session);
+    defer document.deinit();
+    const root = (cdp.at(document.value, "result.root.nodeId") orelse return error.NoDocument).integer;
+    var buffer: [512]u8 = undefined;
+    const found = try send(pool.client, "DOM.querySelector", try std.fmt.bufPrint(&buffer, "{{\"nodeId\":{d},\"selector\":\"input\"}}", .{root}), a.session);
+    defer found.deinit();
+    const input = (cdp.at(found.value, "result.nodeId") orelse return error.NoInput).integer;
+    (try send(pool.client, "DOM.setFileInputFiles", try std.fmt.bufPrint(&buffer, "{{\"nodeId\":{d},\"files\":[{s}]}}", .{ input, path_json }), a.session)).deinit();
+    const sent = try pool.evaluate(&a, "new BroadcastChannel('pool-file').postMessage(document.querySelector('input').files[0]); 'sent'");
+    allocator.free(sent);
+    try waitFor(pool, &b, "globalThis.t", "chosen in a");
+}
