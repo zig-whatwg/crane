@@ -361,6 +361,14 @@ pub const MatchedPropertiesCache = struct {
     /// caller clones it), or null. Blink MatchedPropertiesCache::Find, most
     /// recent entry first.
     pub fn find(self: *MatchedPropertiesCache, lookup: Lookup) ?*const ComputedStyle {
+        var ignored = false;
+        return self.findReporting(lookup, &ignored);
+    }
+
+    /// `find`, and on a hit `parent_non_inherited` set to the hit entry's
+    /// (its cascade took a non-inherited value from the parent), for the
+    /// parent's child_explicit_inheritance ([ruling stylerecalc1-24]).
+    pub fn findReporting(self: *MatchedPropertiesCache, lookup: Lookup, parent_non_inherited: *bool) ?*const ComputedStyle {
         self.enter(lookup.generation);
         // No parent (the root): no entry stands for it.
         if (lookup.parent) |parent| if (self.buckets.getPtr(lookup.key)) |bucket| {
@@ -375,6 +383,7 @@ pub const MatchedPropertiesCache = struct {
                 entry.last_used = self.tick();
                 hit.served = true;
                 self.hits +%= 1;
+                parent_non_inherited.* = hit.parent_non_inherited;
                 return entry.holder;
             }
         };

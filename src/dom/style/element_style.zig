@@ -95,6 +95,15 @@ pub const Cached = struct {
     /// descendants stay cached (engine.resolvedStyle; Blink's
     /// StyleRecalcChange recalcs children only on a change).
     keep_serial: bool = false,
+    /// A child's (or pseudo-element's) cascade took a non-inherited value
+    /// from this style - `inherit` of a non-inherited longhand or of an
+    /// `inherits: false` registered custom property (css.cascade.
+    /// Dependencies.parent_non_inherited): a change of its non-inherited
+    /// values then reaches its children, and its serial moves with them
+    /// (engine.sameForChildren; Blink ComputedStyle::
+    /// SetChildHasExplicitInheritance and ChildHasExplicitInheritance in
+    /// ComputeDifferenceIgnoringInheritedFirstLineStyle).
+    child_explicit_inheritance: bool = false,
     /// The pseudo-elements that make a box of their own and that a rule of
     /// the element's sheets can match (Blink's
     /// ComputedStyle::HasPseudoElementStyle): the ones the step-16 update

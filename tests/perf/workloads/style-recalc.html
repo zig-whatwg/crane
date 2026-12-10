@@ -320,5 +320,55 @@ nav ul li a { padding: 1px; }
     },
     teardown() { clear(); this.sheet.remove(); },
   });
+  // A class that sets only a non-inherited value (a background) toggled on the body, then
+  // `clientHeight`, over 3,000 elements: the body's descendants keep their styles (lane
+  // stylerecalc1 batch 7, the serial chain; Blink's kNonInherited style difference).
+  perf.add('style.geometry-read-background-toggle-3000', {
+    ops: 2000,
+    setup() {
+      this.sheet = document.createElement('style');
+      this.sheet.textContent = '.bgt { background-color: rgb(0, 0, 90); }';
+      document.head.append(this.sheet);
+      this.cards = build(3000);
+      this.cards[0].clientHeight;
+    },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        document.body.classList.toggle('bgt');
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { document.body.classList.remove('bgt'); clear(); this.sheet.remove(); },
+  });
+  // A custom element appended and then defined (its upgrade makes it :defined), then
+  // `clientHeight`, over 3,000 elements: the definition reaches the element and what reads its
+  // state, not the document (lane stylerecalc1 batch 7, cause C).
+  perf.add('style.geometry-read-defined-3000', {
+    ops: 100,
+    setup() {
+      this.sheet = document.createElement('style');
+      this.sheet.textContent = ':not(:defined) { outline-color: rgb(0, 90, 0); }';
+      document.head.append(this.sheet);
+      this.cards = build(3000);
+      this.next = 0;
+      this.cards[0].clientHeight;
+    },
+    run(n) {
+      const cards = this.cards;
+      const host = cards[0].parentNode;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const name = 'x-defined-' + this.next++;
+        host.append(document.createElement(name));
+        customElements.define(name, class extends HTMLElement {});
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); this.sheet.remove(); },
+  });
 })();
 </script>

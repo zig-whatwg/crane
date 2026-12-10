@@ -577,12 +577,13 @@ fn nthChildPrependResolvesTheListOnly() !void {
     const page = try openList(250, "#list > li:nth-child(odd) { background-color: rgb(1, 2, 3); }");
     defer page.close();
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
-    // Every item's parity flips, and its background with it: the list
-    // resolves (its 2,700 elements), the cards (3,250 elements and their
-    // pseudo-elements) do not.
+    // Every item's parity flips, and its background with it: the items
+    // resolve, and their subtrees keep their styles - a background is no
+    // value a child reads (batch 7, the serial chain) - while the cards
+    // (3,250 elements and their pseudo-elements) do not.
     const count = try resolutionsDuring(page, "const li = document.createElement('li'); li.id = 'new'; $('list').prepend(li); $('card20').clientHeight;");
-    if (count < 2700 or count > 3100) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
-    try std.testing.expect(count >= 2700 and count <= 3100);
+    if (count < 250 or count > 400) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
+    try std.testing.expect(count >= 250 and count <= 400);
     try page.run(
         \\if (getComputedStyle($('item0')).backgroundColor === 'rgb(1, 2, 3)') throw new Error('item0 still odd');
         \\if (getComputedStyle($('item1')).backgroundColor !== 'rgb(1, 2, 3)') throw new Error('item1 not odd');
@@ -1678,6 +1679,298 @@ test "attribute oracle, full set 8 of 8 (CRANE_ORACLE_FULL=1): every pair of eve
     try helpers.onFreshThread(attributeOracleFull8);
 }
 
+/// Batch 7 part 2 ([ruling stylerecalc1-23]): an element whose style
+/// changes only in values its children do not read keeps its serial, so its
+/// descendants keep their caches - Blink's ComputedStyle::
+/// ComputeDifferenceIgnoringInheritedFirstLineStyle (kNonInherited) and
+/// ApplyComputedStyleDiff (element.cc): children recalc on an inherited
+/// change, not on a non-inherited one unless a child explicitly inherits it.
+fn nonInheritedChangesStayOnTheirElement() !void {
+    const page = try openHasCards(".bgc { background-color: rgb(1, 2, 3); }", "");
+    defer page.close();
+    _ = try resolutionsDuring(page, "document.body.classList.add('bgc'); $('card20').clientHeight;");
+    try expectResolutions(page, "a background-only class toggle on the body", "document.body.classList.toggle('bgc'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "and back", "document.body.classList.toggle('bgc'); $('card20').clientHeight;", 1, 3);
+}
+
+test "a change of an element's non-inherited values alone leaves its descendants' styles cached" {
+    try helpers.onFreshThread(nonInheritedChangesStayOnTheirElement);
+}
+
+/// Batch 7 part 2: the readers of a parent's non-inherited values the FULL
+/// A/B at 91ffbe50f found sameForChildren missing, as WPT's
+/// css/css-align/parsing/justify-items-computed.html ("justify-items legacy
+/// depends on inherited value") and web-animations/responsive/*.html
+/// exercise them: a parent's inline style changed between two reads of a
+/// child whose lone `legacy` justify-items, or whose paused animation's
+/// `inherit` keyframe, takes the parent's value.
+fn parentReadsFollowTheParent() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.body.innerHTML = '<div id="container"><div id="target"></div><div id="child"></div></div>';
+        \\const container = document.getElementById('container'), target = document.getElementById('target'), child = document.getElementById('child');
+        \\target.style.justifyItems = 'legacy';
+        \\container.style.justifyItems = 'legacy left';
+        \\if (getComputedStyle(target).justifyItems !== 'legacy left') throw new Error('legacy left: ' + getComputedStyle(target).justifyItems);
+        \\container.style.justifyItems = 'legacy right';
+        \\if (getComputedStyle(target).justifyItems !== 'legacy right') throw new Error('legacy right: ' + getComputedStyle(target).justifyItems);
+        \\container.style.opacity = '1';
+        \\const player = child.animate([{ opacity: 'inherit' }, { opacity: '0.5' }], 10);
+        \\player.pause();
+        \\player.currentTime = 5;
+        \\if (getComputedStyle(child).opacity !== '0.75') throw new Error('opacity at 1: ' + getComputedStyle(child).opacity);
+        \\container.style.opacity = '0.25';
+        \\if (getComputedStyle(child).opacity !== '0.375') throw new Error('opacity at 0.25: ' + getComputedStyle(child).opacity);
+        \\container.style.columnRuleColor = 'rgb(170, 70, 70)';
+        \\const rule = child.animate([{ columnRuleColor: 'inherit' }, { columnRuleColor: 'rgb(70, 70, 170)' }], 10);
+        \\rule.pause();
+        \\rule.currentTime = 5;
+        \\if (getComputedStyle(child).columnRuleColor !== 'rgb(120, 70, 120)') throw new Error('rule 1: ' + getComputedStyle(child).columnRuleColor);
+        \\container.style.columnRuleColor = 'rgb(70, 170, 70)';
+        \\if (getComputedStyle(child).columnRuleColor !== 'rgb(70, 120, 120)') throw new Error('rule 2: ' + getComputedStyle(child).columnRuleColor);
+    );
+}
+
+test "a child's lone legacy justify-items and an inherit keyframe follow the parent's non-inherited changes" {
+    try helpers.onFreshThread(parentReadsFollowTheParent);
+}
+
+/// Batch 7 part 2's exactness oracle: the ways a child reads its parent's
+/// non-inherited values - the parent's display blockifying it (a flex or
+/// grid parent, Display 3 2.7; the cascade's blockifiesChildren), `inherit`
+/// of a non-inherited longhand or of an `inherits: false` registered custom
+/// property (Blink ChildHasExplicitInheritance; children that hit the
+/// matched-properties cache among them: several siblings match alike), a
+/// container's name and type and its custom properties (@container
+/// queries), a lone `legacy` justify-items taking its parent's (Align 3
+/// 7.1), and an animation's `inherit` keyframe (WPT's
+/// web-animations/responsive/*); and every other case batch 7's design
+/// lists from Blink's ComputeDifferenceIgnoringInheritedFirstLineStyle -
+/// text decoration (propagated, Text Decoration 3 §2), the color scheme
+/// (a system color child), inherited custom properties (a var() child),
+/// display: list-item, zoom - beside inherited and purely non-inherited
+/// changes. Seeded
+/// class toggles on the parents; after each, every element's cached style
+/// compared with a full recompute.
+const chain_oracle_setup =
+    \\document.head.innerHTML = `<style>
+    \\@property --y { syntax: '<color>'; inherits: false; initial-value: rgb(0, 0, 0); }
+    \\.p.flex { display: flex; } .p.grid { display: grid; } .p.none { display: none; } .p.contents { display: contents; }
+    \\.p.bd { border-top-color: rgb(1, 1, 1); border-top-style: solid; } .p.bg { background-color: rgb(2, 2, 2); }
+    \\.p.c { color: rgb(3, 3, 3); } .p.y { --y: rgb(4, 4, 4); } .p.k { --k: 1; } .p.ol { outline-color: rgb(5, 5, 5); }
+    \\.p.cq { container-type: inline-size; container-name: c1; } .p.cn { container-name: c2; }
+    \\.p.ji { justify-items: legacy center; } .p.op { opacity: 0.2; } .p.fo { flood-opacity: 0.3; }
+    \\.p.td { text-decoration-line: underline; } .p.cs { color-scheme: dark; } .p.li { display: list-item; } .p.zm { zoom: 2; } .p.kk { --k: 2; }
+    \\.kv { padding-left: calc(var(--k, 0) * 2px); } .sys { color: CanvasText; } .wz { width: 10px; }
+    \\.inh { border-top-color: inherit; outline-color: inherit; } .yi { --y: inherit; color: var(--y); }
+    \\@container c1 style(--k: 1) { .q { background-color: rgb(6, 6, 6); } }
+    \\@container c2 { .q { border-bottom-color: rgb(7, 7, 7); } }
+    \\</style>`;
+    \\document.body.innerHTML = '';
+    \\for (let i = 0; i < 6; i++) {
+    \\  const p = document.createElement('div');
+    \\  p.className = 'p';
+    \\  // Half the parents have children that inherit non-inherited values explicitly (which keeps
+    \\  // them from ever keeping their serial); the other half only the readers that need no flag,
+    \\  // so a missing reader there shows.
+    \\  p.innerHTML = i % 2
+    \\    ? '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="p"><span class="inh">d</span><em class="q">r</em></div>'
+    \\    : '<span>s</span><em class="q">q</em><div class="wz kv">w</div><small class="sys">c</small><i>j</i><div class="p"><span>d</span><em class="q">r</em><b>k</b></div>';
+    \\  document.body.append(p);
+    \\}
+    \\// A paused animation whose first keyframe inherits non-inherited values: its value follows the parent's.
+    \\for (const p of document.querySelectorAll('.p')) { const a = p.querySelector('em').animate([{ opacity: 'inherit', floodOpacity: 'inherit' }, { opacity: '0.5', floodOpacity: '0.5' }], 1000000); a.pause(); a.currentTime = 500000; }
+    \\globalThis.chainClasses = ['flex', 'grid', 'none', 'contents', 'bd', 'bg', 'c', 'y', 'k', 'ol', 'cq', 'cn', 'ji', 'op', 'fo', 'td', 'cs', 'li', 'zm', 'kk'];
+    \\globalThis.chainParents = [...document.querySelectorAll('.p')];
+    \\globalThis.chainApply = (r) => { const p = chainParents[r % chainParents.length]; p.classList.toggle(chainClasses[(r >>> 8) % chainClasses.length]); };
+    \\const chainProps = ['display', 'color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'borderTopStyle', 'justifyItems', 'opacity', 'floodOpacity', 'textDecorationLine', 'paddingLeft', 'width', 'zoom'];
+    \\globalThis.chainSnapshot = () => [...document.querySelectorAll('*')].map((e, n) => n + ' ' + e.localName + ': ' + chainProps.map((p) => getComputedStyle(e)[p]).join('|') + '|' + getComputedStyle(e).getPropertyValue('--y')).join('\n');
+;
+
+fn chainOracle(seed: u64) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(chain_oracle_setup);
+    const document = documentOf(page);
+    const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
+    const warm = try page.evaluate("String(chainSnapshot().length)");
+    std.testing.allocator.free(warm);
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+    var stale: usize = 0;
+    var step: usize = 0;
+    while (step < 120) : (step += 1) {
+        var source: [96]u8 = undefined;
+        const r = random.int(u32);
+        try page.run(try std.fmt.bufPrint(&source, "chainApply({d}); document.body.clientHeight;", .{r}));
+        const cached = try page.evaluate("chainSnapshot()");
+        defer std.testing.allocator.free(cached);
+        engine.environmentChanged();
+        const scratch = try page.evaluate("chainSnapshot()");
+        defer std.testing.allocator.free(scratch);
+        if (!std.mem.eql(u8, cached, scratch)) {
+            const what = try page.evaluate(try std.fmt.bufPrint(&source, "'step {d}: ' + chainParents[{d} % chainParents.length].className", .{ step, r }));
+            defer std.testing.allocator.free(what);
+            var cached_lines = std.mem.splitScalar(u8, cached, '\n');
+            var scratch_lines = std.mem.splitScalar(u8, scratch, '\n');
+            while (cached_lines.next()) |a| {
+                const b = scratch_lines.next() orelse "";
+                if (std.mem.eql(u8, a, b)) continue;
+                std.debug.print("chain oracle (seed {d}) {s}: a cached style differs from a full recompute\n  cached:  {s}\n  scratch: {s}\n", .{ seed, what, a, b });
+                break;
+            }
+            stale += 1;
+        }
+    }
+    if (stale != 0) return error.StaleStyle;
+}
+
+fn chainOracle1() !void {
+    try chainOracle(std.testing.random_seed);
+}
+
+fn chainOracle2() !void {
+    try chainOracle(std.testing.random_seed +% 0x9e3779b9);
+}
+
+test "chain oracle 1 of 2: parents' class toggles leave every child's cached style equal to a full recompute" {
+    try helpers.onFreshThread(chainOracle1);
+}
+
+test "chain oracle 2 of 2: the same, from another seed" {
+    try helpers.onFreshThread(chainOracle2);
+}
+
+/// Batch 7 part 1 ([ruling stylerecalc1-23]): a dynamic state change -
+/// a form control's value, checkedness, validity or picker, a custom
+/// element's definition or custom states, a media element's muted state -
+/// reaches the elements whose styles read it, not the document.
+fn stateChangesStayLocal() !void {
+    const page = try openHasCards(
+        \\:checked + span { color: rgb(1, 2, 3); } :invalid { outline-color: rgb(4, 5, 6); } :defined { border-top-color: rgb(7, 8, 9); }
+        \\:state(on) { background-color: rgb(1, 1, 1); } x-el:not(:defined) { color: rgb(2, 2, 2); }
+    , "<input id=\"box\" type=\"checkbox\"><span>s</span><input id=\"num\" type=\"number\" min=\"1\" max=\"9\"><x-el id=\"xel\">x</x-el><x-st id=\"xst\">y</x-st>");
+    defer page.close();
+    try page.run(
+        \\customElements.define('x-st', class extends HTMLElement { constructor() { super(); this.internals = this.attachInternals(); } });
+        \\$('card20').clientHeight;
+    );
+    try expectResolutions(page, "a checkbox checked", "$('box').checked = true; $('card20').clientHeight;", 1, 4);
+    try expectResolutions(page, "a number input's value set", "$('num').value = '12'; $('card20').clientHeight;", 1, 4);
+    try expectResolutions(page, "a custom element defined", "customElements.define('x-el', class extends HTMLElement {}); $('card20').clientHeight;", 1, 4);
+    try expectResolutions(page, "a custom state added", "$('xst').internals.states.add('on'); $('card20').clientHeight;", 1, 4);
+}
+
+test "a dynamic state change reaches the elements reading it, not the document" {
+    try helpers.onFreshThread(stateChangesStayLocal);
+}
+
+/// Batch 7 part 1's exactness oracle: seeded dynamic state changes - a
+/// checkbox's and a radio group's checkedness, a text and a number input's
+/// value, indeterminate, setCustomValidity, a select's option, a custom
+/// element's definition (one per step, fresh names) and custom states, a
+/// video's muted - under rules reading each state as a subject, from a
+/// sibling, from an ancestor, in typed :has() anchors, and through a form's
+/// and a fieldset's validity; after each, every element's cached style
+/// compared with a full recompute.
+const state_oracle_setup =
+    \\document.head.innerHTML = `<style>
+    \\:checked + span { color: rgb(1, 0, 0); } :checked { outline-color: rgb(1, 1, 0); } :indeterminate ~ i { color: rgb(2, 0, 0); }
+    \\:valid + b { color: rgb(3, 0, 0); } :invalid { outline-color: rgb(3, 1, 0); } form:invalid span { background-color: rgb(3, 2, 0); }
+    \\fieldset:valid > i { border-top-color: rgb(3, 3, 0); } :user-invalid { border-bottom-color: rgb(3, 4, 0); }
+    \\:in-range ~ b { border-top-color: rgb(4, 0, 0); } :out-of-range { color: rgb(4, 1, 0); } :placeholder-shown + span { color: rgb(5, 0, 0); }
+    \\option:checked { color: rgb(6, 0, 0); } select:valid + span { color: rgb(6, 1, 0); }
+    \\:defined > span { color: rgb(7, 0, 0); } :not(:defined) { outline-color: rgb(7, 1, 0); } :state(on) + i { color: rgb(8, 0, 0); } :state(on) span { background-color: rgb(8, 1, 0); }
+    \\:muted + span { color: rgb(9, 0, 0); } div:has(> :checked) + p { color: rgb(10, 0, 0); } div:has(> :state(on)) + p { background-color: rgb(10, 1, 0); }
+    \\div:has(> :invalid) + p { outline-color: rgb(10, 2, 0); } div:has(> :defined) + p { border-top-color: rgb(10, 3, 0); }
+    \\</style>`;
+    \\document.body.innerHTML = `
+    \\<form id="f"><fieldset id="fs"><input id="cb" type="checkbox"><span>s</span><i>i</i>
+    \\<input type="radio" name="g" id="r1" required><span>s</span><input type="radio" name="g" id="r2"><span>s</span><b>b</b>
+    \\<input id="tx" required placeholder="p"><span>s</span><b>b</b><input id="nm" type="number" min="1" max="9" value="5"><span>s</span><b>b</b>
+    \\<select id="sl" required><option value="">-</option><option>a</option><option>b</option></select><span>s</span><i>i</i></fieldset><span>s</span></form>
+    \\<div id="d1"><input id="cb2" type="checkbox"><x-a id="xa"><span>a</span></x-a><span>s</span></div><p>p</p>
+    \\<div id="d2"><x-s id="xs"><span>s</span></x-s><i>i</i><input id="tx2" required></div><p>p</p>
+    \\<div id="d3"><video id="vd"></video><span>s</span><x-b id="xb"><span>b</span></x-b></div><p>p</p>`;
+    \\customElements.define('x-s', class extends HTMLElement { constructor() { super(); this.internals = this.attachInternals(); } });
+    \\globalThis.stateDefined = 0;
+    \\globalThis.stateApply = (r) => {
+    \\  const k = r % 14, v = (r >>> 4) & 1;
+    \\  const $ = (id) => document.getElementById(id);
+    \\  switch (k) {
+    \\    case 0: $('cb').checked = !$('cb').checked; break;
+    \\    case 1: $('cb').indeterminate = !$('cb').indeterminate; break;
+    \\    case 2: (v ? $('r1') : $('r2')).checked = true; break;
+    \\    case 3: $('tx').value = v ? '' : 'x'; break;
+    \\    case 4: $('nm').value = v ? '12' : '5'; break;
+    \\    case 5: $('tx').setCustomValidity(v ? 'bad' : ''); break;
+    \\    case 6: $('sl').selectedIndex = (r >>> 5) % 3; break;
+    \\    case 7: if (globalThis.stateDefined < 2) { customElements.define(globalThis.stateDefined ? 'x-b' : 'x-a', class extends HTMLElement {}); globalThis.stateDefined++; } break;
+    \\    case 8: v ? $('xs').internals.states.add('on') : $('xs').internals.states.delete('on'); break;
+    \\    case 9: $('vd').muted = !$('vd').muted; break;
+    \\    case 10: $('cb2').checked = !$('cb2').checked; break;
+    \\    case 11: $('tx2').value = v ? '' : 'y'; break;
+    \\    case 12: $('nm').value = v ? '0' : '7'; break;
+    \\    case 13: $('tx').reportValidity(); break;
+    \\  }
+    \\};
+    \\const stateProps = ['color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor'];
+    \\globalThis.stateSnapshot = () => [...document.querySelectorAll('*')].map((e, n) => n + ' ' + e.localName + ': ' + stateProps.map((p) => getComputedStyle(e)[p]).join('|')).join('\n');
+;
+
+fn stateOracle(seed: u64) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(state_oracle_setup);
+    const document = documentOf(page);
+    const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
+    const warm = try page.evaluate("String(stateSnapshot().length)");
+    std.testing.allocator.free(warm);
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+    var stale: usize = 0;
+    var step: usize = 0;
+    while (step < 150) : (step += 1) {
+        var source: [96]u8 = undefined;
+        const r = random.int(u32);
+        try page.run(try std.fmt.bufPrint(&source, "stateApply({d}); document.body.clientHeight;", .{r}));
+        const cached = try page.evaluate("stateSnapshot()");
+        defer std.testing.allocator.free(cached);
+        engine.environmentChanged();
+        const scratch = try page.evaluate("stateSnapshot()");
+        defer std.testing.allocator.free(scratch);
+        if (!std.mem.eql(u8, cached, scratch)) {
+            var cached_lines = std.mem.splitScalar(u8, cached, '\n');
+            var scratch_lines = std.mem.splitScalar(u8, scratch, '\n');
+            while (cached_lines.next()) |a| {
+                const b = scratch_lines.next() orelse "";
+                if (std.mem.eql(u8, a, b)) continue;
+                std.debug.print("state oracle (seed {d}) step {d}, change {d}: a cached style differs from a full recompute\n  cached:  {s}\n  scratch: {s}\n", .{ seed, step, r % 14, a, b });
+                break;
+            }
+            stale += 1;
+        }
+    }
+    if (stale != 0) return error.StaleStyle;
+}
+
+fn stateOracle1() !void {
+    try stateOracle(std.testing.random_seed);
+}
+
+fn stateOracle2() !void {
+    try stateOracle(std.testing.random_seed +% 0x9e3779b9);
+}
+
+test "state oracle 1 of 2: dynamic state changes leave every cached style equal to a full recompute" {
+    try helpers.onFreshThread(stateOracle1);
+}
+
+test "state oracle 2 of 2: the same, from another seed" {
+    try helpers.onFreshThread(stateOracle2);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
@@ -2274,6 +2567,14 @@ fn parseSnapshot(text: []const u8) !std.StringHashMap(Values) {
 /// and ::after (0: none cached), the document's and every shadow tree's.
 const Serials = struct { element: u32, before: u32, after: u32 };
 
+/// What tells one resolution of a cached style from the next: its serial
+/// (every resolution but one that keeps it for its children - batch 7, the
+/// serial chain: a style whose new values no child reads) and its base
+/// serial (every style change event, those included).
+fn resolution(c: dom.style.element_style.Cached) u32 {
+    return c.serial +% c.base_serial *% 0x9e3779b1;
+}
+
 fn serialsOf(document: *runtime.Instance) !std.StringHashMap(Serials) {
     var map = std.StringHashMap(Serials).init(std.testing.allocator);
     errdefer freeSerials(&map);
@@ -2285,9 +2586,9 @@ fn serialsOf(document: *runtime.Instance) !std.StringHashMap(Serials) {
         const n = data.findAttribute(null, "data-n") orelse continue;
         const state = dom.style.element_style.existingOf(e);
         const serials: Serials = if (state) |st| .{
-            .element = if (st.cached) |c| c.serial else 0,
-            .before = if (st.pseudoCached("before")) |p| p.cached.serial else 0,
-            .after = if (st.pseudoCached("after")) |p| p.cached.serial else 0,
+            .element = if (st.cached) |c| resolution(c) else 0,
+            .before = if (st.pseudoCached("before")) |p| resolution(p.cached) else 0,
+            .after = if (st.pseudoCached("after")) |p| resolution(p.cached) else 0,
         } else .{ .element = 0, .before = 0, .after = 0 };
         const key = try std.testing.allocator.dupe(u8, n.value);
         errdefer std.testing.allocator.free(key);

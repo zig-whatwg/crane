@@ -177,6 +177,8 @@ has to end right before the samples.)
 | `style.geometry-read-svg-attr-3000` | an SVG path's `d` changed, then `clientHeight`, over 3,000 elements: a presentation attribute reaches its own element, not the document (lane stylerecalc1 batch 6: the audited attribute reader table) | |
 | `style.geometry-read-insert-button-3000` | a subtree holding a button and an input inserted into a card and removed, each followed by `clientHeight`, over 3,000 elements: a form control reaches its subtree when no selector reads form-owner states (lane stylerecalc1 batch 6) | |
 | `style.geometry-read-has-subject-3000` | a class `body:has(.flag)` reads toggled on a card's span while another `.flag` keeps the match, then `clientHeight`, over 3,000 elements: a subject :has() anchor is invalidated alone (lane stylerecalc1 batch 6) | |
+| `style.geometry-read-background-toggle-3000` | a class that sets only `background-color` toggled on the body, then `clientHeight`, over 3,000 elements: a change of non-inherited values alone leaves the descendants cached (lane stylerecalc1 batch 7, the serial chain) | |
+| `style.geometry-read-defined-3000` | a custom element appended and then defined (its upgrade makes it `:defined`, which `:not(:defined)` reads), then `clientHeight`, over 3,000 elements: a dynamic state change reaches its readers, not the document (lane stylerecalc1 batch 7, cause C) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |
@@ -1403,8 +1405,16 @@ after windows move into their own scope ([ruling costfast1-6]), and a server tha
 with that A/A as its evidence. Until then `crane-pool.sh cost-host` names the Mac with the shorter queue
 ([ruling costfast1-7]).
 
-`crane-pool.sh cost-host` names the timing host whose window queue is shorter (`--os linux` for the
-servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there.
+`crane-pool.sh cost-host` names the timing host where a window queued now would start first (`--os linux` for the
+servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there. Each
+keeper's `waits` reports `start_in` (lane drain2, [ruling drain2-1], 2026-12-10), the sum of:
+- the running window's time left, or the estimated time left of the build jobs holding its slots (each job's
+  estimate, from `tmp/remote/pool/jobs.log`, recorded in its slot);
+- the queued windows' estimates.
+
+A host whose `start_in` is within `COST_HOST_LEAD_MIN` (30, about the time a lane takes to freeze its consoles)
+counts as quiet now, and a tie goes to chat3.local. In 12-03..10 a lane's cost window drained 16 minutes at the
+median and 65 at the 90th percentile, waiting on jobs that were already running when it queued.
 The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
 ## Concurrent page loads: `perf_bench load`
