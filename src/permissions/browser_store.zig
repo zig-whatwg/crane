@@ -10,6 +10,13 @@ const OverrideStore = @import("override_store.zig").OverrideStore;
 const ChangeBatch = @import("change_batch.zig").ChangeBatch;
 
 pub const BrowserStore = struct {
+    /// A Browser's permission values are its Profile's when the Browser
+    /// shares one (runtime.BrowserScope.ScopeOwner; lane conc1 B4): a
+    /// permission's state is the user agent's (Permissions 3), and every
+    /// Browser's PermissionStatus objects hear a change. A realm's
+    /// subscriptions leave at its global's end (`unlistenRealm`).
+    pub const scope_owner = .profile;
+
     allocator: std.mem.Allocator,
     mutex: std.Io.Mutex = .init,
     overrides: OverrideStore,
@@ -85,6 +92,26 @@ pub const BrowserStore = struct {
         });
         if (!same_allocator) key_allocator.free(key);
         return state;
+    }
+
+    /// `realm`'s global ends (PermissionStatus's teardown step, on its own
+    /// thread): every subscription of the realm leaves now, its sink
+    /// released - not when each status is torn down. A Profile's store
+    /// outlives the realm's Browser (lane conc1 B4), and an entry left would
+    /// keep the Browser's sink and be compared with a realm address its heap
+    /// may reuse.
+    pub fn unlistenRealm(self: *BrowserStore, realm: runtime.Context) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        var i: usize = 0;
+        while (i < self.entries.items.len) {
+            if (self.entries.items[i].realm != realm) {
+                i += 1;
+                continue;
+            }
+            self.freeEntry(self.entries.swapRemove(i));
+        }
+        if (self.entries.items.len == 0) self.entries.clearAndFree(self.allocator);
     }
 
     pub fn unlisten(self: *BrowserStore, listener: *runtime.Instance) void {

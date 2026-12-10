@@ -470,3 +470,26 @@ test "two tabs on two renderers share the context's localStorage, and each hears
     try waitFor(pool, &a, "heard.join()", "pool=from b");
     try waitFor(pool, &a, "localStorage.getItem('pool')", "from b");
 }
+
+test "two tabs on two renderers: a BroadcastChannel message one posts arrives in the other (lane conc1 B4)" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    const listen = "globalThis.heard = []; globalThis.channel = new BroadcastChannel('pool'); channel.onmessage = e => heard.push(e.data); 'ok'";
+    const ok_a = try pool.evaluate(&a, listen);
+    allocator.free(ok_a);
+    const ok_b = try pool.evaluate(&b, listen);
+    allocator.free(ok_b);
+    const sent = try pool.evaluate(&a, "channel.postMessage('across renderers'); 'sent'");
+    allocator.free(sent);
+    try waitFor(pool, &b, "heard.join()", "across renderers");
+    try waitFor(pool, &a, "String(heard.length)", "0");
+}
