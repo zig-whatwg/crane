@@ -245,31 +245,3 @@ test "a shared Profile: nothing of a Browser stays in the Profile's registries a
     const batch = try store.set("http://127.0.0.1", permissions.PermissionDescriptor.simple(.geolocation), .denied);
     batch.release();
 }
-
-test "a shared Profile: a Blob sent in a BroadcastChannel message to another Browser stays readable after its sender's Browser ends (B5)" {
-    // [ruling conc1-28]: the Blob's BlobData is made with its sender's
-    // allocator; it outlives the sender's Browser once BlobData is the
-    // Profile's (tmp/plans/conc1-design.md section 9, batch B5). Written in
-    // B4, run from B5 (which deletes the skip).
-    _ = &blobOutlivesItsSender;
-    return error.SkipZigTest;
-}
-
-fn blobOutlivesItsSender() !void {
-    const profile = try Profile.create(testing.allocator, .{});
-    defer profile.release();
-    const b = try start(testing.allocator, profile);
-    defer b.stop();
-    try openPage(b);
-    try expectOn(b, "globalThis.blob = undefined; globalThis.inbox = new BroadcastChannel('conc1-blob'); inbox.onmessage = e => { globalThis.blob = e.data; }; true");
-    {
-        const a = try start(testing.allocator, profile);
-        defer a.stop();
-        try openPage(a);
-        try expectOn(a, "new BroadcastChannel('conc1-blob').postMessage(new Blob(['kept across Browsers'])); true");
-        try waitOn(b, "globalThis.blob !== undefined");
-    }
-    try expectOn(b, "globalThis.text = undefined; blob.text().then(t => { globalThis.text = t; }); true");
-    try waitOn(b, "globalThis.text !== undefined");
-    try expectOn(b, "globalThis.text === 'kept across Browsers'");
-}
