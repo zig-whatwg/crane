@@ -194,6 +194,14 @@ pub const Server = struct {
     /// target, which every renderer started later takes too.
     insecure_certs: ?bool = null,
 
+    /// The in-process links (`openLocal`) not yet closed, by their
+    /// connection's id, under `local_links_lock` (any thread opens and
+    /// closes one). A link reads the server when it sends or closes, so the
+    /// server must outlive every one: `stop` refuses to free it under an
+    /// open link, naming it (GitHub #202) - the MCP server stops first.
+    local_links: std.ArrayList(u32) = .empty,
+    local_links_lock: std.Io.Mutex = .init,
+
     /// Start the server: its listener and/or pipe, the devtools thread, and
     /// the default browser context's record on its Browser. OWNED by the
     /// caller until `stop`.
@@ -283,6 +291,13 @@ pub const Server = struct {
     /// Target.createBrowserContext made stop; the default Browser keeps
     /// running (it is the embedder's). Frees the server.
     pub fn stop(self: *Server) void {
+        // An in-process link still open would read the server after it is
+        // freed: its LocalLink.send and .close reach `connection.server`.
+        // The embedder's order - the MCP server's link closed first, then the
+        // DevTools server stopped (tools/crane.zig, the MCP test harnesses) -
+        // is the contract, and breaking it fails here, naming the link,
+        // instead of as a use-after-free later (GitHub #202).
+        self.refuseStopWithOpenLink();
         self.stopThreads();
         // No worker posts to the inbox from here on - it is released next,
         // and a worker of a Browser the server does not own runs on
@@ -304,12 +319,26 @@ pub const Server = struct {
         self.navigate_watches.deinit(self.allocator);
         self.abort_watches.deinit(self.allocator);
         self.connections.deinit(self.allocator);
+        // Empty (`refuseStopWithOpenLink`): an openLocal racing the stop was
+        // refused by the closed inbox and took itself off.
+        self.local_links.deinit(self.allocator);
         // Every browser session ended above (`freeSession`), and every door
         // let go of nothing it still needs: the doors that outlive the server
         // (a worker that runs on) hold their own reference.
         const browser_fetch = self.browser_fetch;
         self.allocator.destroy(self);
         browser_fetch.release();
+    }
+
+    /// `stop`'s first check: no in-process link may be open.
+    fn refuseStopWithOpenLink(self: *Server) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.local_links_lock);
+        const open = self.local_links.items.len;
+        const first = if (open > 0) self.local_links.items[0] else 0;
+        std.Io.Threaded.mutexUnlock(&self.local_links_lock);
+        if (open == 0) return;
+        log.err("devtools: Server.stop with {d} in-process link(s) still open, the first on connection {d}: close the link (stop the MCP server) before the DevTools server", .{ open, first });
+        invariant.fail(@src(), "devtools Server.stop with an in-process LocalLink (the MCP server's) still open: the link reads the server when it sends or closes, so the MCP server stops first");
     }
 
     fn stopThreads(self: *Server) void {
@@ -1378,16 +1407,39 @@ pub const Server = struct {
             connection.release();
             return err;
         };
+        // Listed open before the devtools thread can see it (`stop` refuses
+        // to free the server under it), until `LocalLink.close`.
+        self.noteLocalLink(connection.id) catch |err| {
+            connection.release();
+            self.allocator.destroy(link);
+            return err;
+        };
         // The link holds the creation's reference; the devtools thread's
         // list, the task's.
         link.* = .{ .connection = connection, .allocator = self.allocator };
         if (!self.postTask(AddConnection, .{ .connection = connection.retain() })) {
             // The refused task dropped its reference.
+            self.forgetLocalLink(connection.id);
             connection.release();
             self.allocator.destroy(link);
             return error.Stopping;
         }
         return link;
+    }
+
+    fn noteLocalLink(self: *Server, id: u32) Allocator.Error!void {
+        std.Io.Threaded.mutexLockUncancelable(&self.local_links_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.local_links_lock);
+        try self.local_links.append(self.allocator, id);
+    }
+
+    fn forgetLocalLink(self: *Server, id: u32) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.local_links_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.local_links_lock);
+        for (self.local_links.items, 0..) |open, i| if (open == id) {
+            _ = self.local_links.swapRemove(i);
+            return;
+        };
     }
 
     fn acceptorMain(context: ?*anyopaque) callconv(.c) void {
@@ -2310,10 +2362,16 @@ pub const LocalLink = struct {
     /// free the link.
     pub fn close(self: *LocalLink) void {
         const server = self.connection.server;
+        const id = self.connection.id;
         _ = server.postTask(ClosedTask, .{ .connection = self.connection.retain() });
         for (self.pending.items) |item| self.allocator.free(item.bytes);
         self.pending.deinit(self.allocator);
+        // A last release frees the connection through the server, which the
+        // open link keeps from stopping until the next line.
         self.connection.release();
+        // No longer open: the server may stop from here on, and nothing
+        // below reads it (`allocator` is the embedder's, copied).
+        server.forgetLocalLink(id);
         self.allocator.destroy(self);
     }
 };
