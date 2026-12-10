@@ -6,7 +6,9 @@
 //! Spec: https://html.spec.whatwg.org/multipage/links.html#api-for-a-and-area-elements
 //!
 //! The element's "url" is its href content attribute parsed relative to its
-//! node document ("set the url"), parsed afresh on every access.
+//! node document ("set the url"), parsed afresh on every access - all but
+//! its blob URL entry's origin, which "set the url" keeps for the
+//! extraction steps (dom.hyperlink_url_origin).
 //!
 //! Its includers - HTMLAnchorElement, HTMLAreaElement - inherit these members
 //! by alias; `this` is the element. target is [Reflect]: the generated mixin
@@ -39,6 +41,19 @@ pub const InternalState = struct {};
 
 pub fn installHooks() void {
     @import("dom").extract_origin.install(.hyperlink, .{ .owns = &ownsOriginExtraction, .extract = &extractOrigin });
+    // HTML "set the url": "whenever those elements have their href content
+    // attribute set, changed, or removed" - and when they are created, whose
+    // attributes are appended through the same steps.
+    @import("dom").attribute_change_steps.installForAttribute(html_namespace, "href", .{ .change = &hrefChanged });
+}
+
+const html_namespace = "http://www.w3.org/1999/xhtml";
+
+/// HTML "set the url", for an a or area element's href (no namespace).
+fn hrefChanged(instance: *runtime.Instance, _: []const u8, _: ?[]const u8, value: ?[]const u8, namespace: ?[]const u8) void {
+    if (namespace != null) return;
+    if (!ownsOriginExtraction(instance)) return;
+    @import("dom").hyperlink_url_origin.setTheUrl(instance, value);
 }
 
 fn ownsOriginExtraction(instance: *runtime.Instance) bool {
@@ -47,12 +62,9 @@ fn ownsOriginExtraction(instance: *runtime.Instance) bool {
 }
 
 /// HTML hyperlink extract-an-origin steps 1-2: null for no URL, otherwise
-/// its origin. Reuse "set the url"'s encoding parse without a URL wrapper.
+/// its origin - its blob URL entry's, when "set the url" captured one.
 fn extractOrigin(instance: *runtime.Instance) !?*@import("dom").origin_record.OriginRecord {
-    const href = hrefAttribute(instance) orelse return null;
-    const serialized = (try html.encoding_parse.encodingParseAndSerialize(instance, href)) orelse return null;
-    defer instance.ctx.allocator.free(serialized);
-    return @import("dom").extract_origin.ownedRecordForUrl(instance.ctx.allocator, serialized);
+    return @import("dom").hyperlink_url_origin.extract(instance, hrefAttribute(instance));
 }
 
 /// Initialize instance (creates the instance)

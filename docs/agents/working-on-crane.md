@@ -113,11 +113,37 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
 
   When the window ends, the host opens, or the next window takes it.
 - **Kinds:** `ab` is a FULL A/B and its steps (server1). `sweep` is a generation sweep. `cost` is a perf_bench
-  pair and runs on macOS only (chat.local). `short` is anything else. Give `--est` in minutes. Give a `--note`:
-  held-files.md shows it in place of the command.
+  pair and runs on macOS only (chat.local). `short` is anything else that needs a quiet host. Give `--est` in
+  minutes. Give a `--note`: held-files.md shows it in place of the command.
+- **Work that needs no quiet is a `job`, not a window** (lane drain2, [ruling drain2-2], 2026-12-10): a deletion,
+  a release dry run, a load-stress run that makes its own load. `crane-pool.sh queue <host> <mirror> job ...`
+  takes the same options and `queue-wait`. The keeper never drains or closes the host for a job:
+  - it starts the job as soon as no window holds the host: at once on an open host, otherwise at the next
+    handoff, before the next window drains;
+  - the job runs beside the builds;
+  - a window's drain waits for a running job as it does for a build.
+
+  So a job never runs inside someone's window, and windows that follow each other cannot starve it. On server1 in
+  12-03..09, 33 short windows drew 16.4 h of drain, most of them work that timed nothing.
+- **The Linux hosts have roles** (lane drain2, [ruling drain2-2], 2026-12-10):
+  - server1 is the **window host**: generation sweeps, A/Bs and the frozen and A/B base stores. It takes no lane
+    builds (`tmp/remote/pool/nobuild/server1`), except for a mirror pinned there.
+  - server2 is the **build host**: lane Linux builds and targeted tests. It takes no windows
+    (`pool/nowindow/server2`), so it never drains, and `queue` refuses a window there.
+  - A mirror built on server2 follows its window to server1: `queue server1 <mirror> ...` copies the mirror's
+    zig-out, tmp/ and `<mirror>-bins` from its home first, as a build that lands on another host brings them. It
+    refuses while a job of that mirror still runs on its home.
+- **A job with no `--os` goes to its mirror's OS, and a new mirror to Linux** (same ruling; lane compute1's rank 1:
+  87-110 Mac slot-hours a week of targeted tests ran on the Macs only because macOS was the default, at 5-7 min each
+  against about 2 on Linux). A command that needs macOS stays there:
+  - `leaks --atExit`, MallocScribble, check-ios, an apple_m1 console, or a command naming perf_bench;
+  - a new mirror named as the pool names its macOS mirrors: `<x>-m`, `<x>-m<N>`, `<x>-c`, `<x>-c<N>`.
+
+  Any other macOS repro or macOS gate in a new mirror says `--os macos`.
 - **The command runs in the foreground until its work is done**, so never use `&` without `wait`. The window
   ends when the command exits.
-- **A release dry run takes whichever hosts are free** (the user, 2026-12-09 8:02 AM ET: "go 1+2"; lane drain1):
+- **A release dry run takes whichever hosts are free** (the user, 2026-12-09 8:02 AM ET: "go 1+2"; lane drain1;
+  a `job` since lane drain2: it no longer drains or closes its Linux host):
   `crane-pool.sh dryrun <mirror> --commit <full sha> [--est <min>] [--note '<text>'] [--script <file>]`.
   - It queues the dry run as a short window on the Linux pool host where a window queued now starts first, by
     each keeper's `crane-wq.sh waits`. Only a host that can build the release counts: the release root, the Sentry
@@ -138,6 +164,16 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
   host stays open until those jobs have their slots, for at most 15 minutes (`WQ_BUILD_GAP_MAX_MIN`). Then the
   drain starts and waits for them to finish. A build you ask for after the gap began waits for the next
   handoff.
+  - The gap is for jobs that have nowhere else to go (lane drain2, [ruling drain2-1], 2026-12-10). Every job
+    carries an estimate from `tmp/remote/pool/jobs.log`: the longest of its mirror's last three successful runs of
+    the same build steps, else the steps' or the kind's 75th percentile. A job whose estimate does not fit a gap's
+    minutes left takes a free slot on another host instead, and does not count as waiting for the gap's host while
+    such a slot exists.
+  - With no other free host, the job is admitted as before. Pinned jobs and other jobs bound to one host never
+    move.
+  - Lane drain2's replay of 12-03..10 found that refusing non-fitting jobs outright moves time from windows to
+    builds on saturated Macs (about 1 drain minute saved for every 3 build minutes of extra waiting), so the gap
+    never refuses a job that has nowhere else to go.
 - **A window that is not moving is reported.** Ten minutes after the window starts, and every ten minutes after
   that, the keeper looks for CPU use in the window's process tree, or a changed file under your mirror's
   `tmp/`, `wpt-results/` or `-bins/`. If it finds neither, it writes `ALERT <time> <host> <mirror>: window

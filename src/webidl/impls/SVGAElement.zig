@@ -26,6 +26,9 @@ pub const InternalState = struct {};
 /// by crane.Process through the generated interface (docs/instances.md).
 pub fn installHooks() void {
     @import("dom").extract_origin.install(.svg_anchor, .{ .owns = &ownsOriginExtraction, .extract = &extractOrigin });
+    // HTML "set the url" for the url the extraction steps read: href, or
+    // xlink:href in its absence - a change of either changes it.
+    @import("dom").attribute_change_steps.installForAttribute(svg_namespace, "href", .{ .change = &hrefChanged });
     // Its activation behaviour: following its hyperlink (dom.activation).
     @import("dom").activation.install(.{ .has = &hasActivationBehavior, .run = &runActivationBehavior });
 }
@@ -42,10 +45,22 @@ fn ownsOriginExtraction(instance: *runtime.Instance) bool {
 fn extractOrigin(instance: *runtime.Instance) !?*@import("dom").origin_record.OriginRecord {
     // Share SVGAnimatedString's scalar reflection steps without acquiring a
     // cached animated object that a native caller never wraps or owns.
-    const href = (try @import("dom").reflected_with_fallback.value(instance, "href", xlink_namespace)) orelse return null;
-    const serialized = (try @import("dom").encoding_parse.encodingParseAndSerialize(instance, href)) orelse return null;
-    defer instance.ctx.allocator.free(serialized);
-    return @import("dom").extract_origin.ownedRecordForUrl(instance.ctx.allocator, serialized);
+    const href = try @import("dom").reflected_with_fallback.value(instance, "href", xlink_namespace);
+    return @import("dom").hyperlink_url_origin.extract(instance, href);
+}
+
+const svg_namespace = "http://www.w3.org/2000/svg";
+
+/// HTML "set the url" for an SVG a: its href or xlink:href changed, so the
+/// url is the one they give now (dom.hyperlink_url_origin keeps its blob URL
+/// entry's origin). Another namespace's href is no URL of the element's.
+fn hrefChanged(instance: *runtime.Instance, _: []const u8, _: ?[]const u8, _: ?[]const u8, namespace: ?[]const u8) void {
+    if (namespace) |ns| if (!std.mem.eql(u8, ns, xlink_namespace)) return;
+    if (instance.stateAs(State) == null) return;
+    // An xlink:href beside an href changes nothing: the url is href's.
+    if (namespace != null) if (@import("dom").reflected_with_fallback.value(instance, "href", null) catch null) |_| return;
+    const href = @import("dom").reflected_with_fallback.value(instance, "href", xlink_namespace) catch null;
+    @import("dom").hyperlink_url_origin.setTheUrl(instance, href);
 }
 
 /// Initialize instance (creates the instance)
