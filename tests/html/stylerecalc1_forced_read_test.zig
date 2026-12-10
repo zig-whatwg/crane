@@ -1704,7 +1704,10 @@ test "a change of an element's non-inherited values alone leaves its descendants
 /// property (Blink ChildHasExplicitInheritance; children that hit the
 /// matched-properties cache among them: several siblings match alike), a
 /// container's name and type and its custom properties (@container
-/// queries) - beside inherited and purely non-inherited changes. Seeded
+/// queries), a lone `legacy` justify-items taking its parent's (Align 3
+/// 7.1), and an animation's `inherit` keyframe (WPT's
+/// web-animations/responsive/*) - beside inherited and purely non-inherited
+/// changes. Seeded
 /// class toggles on the parents; after each, every element's cached style
 /// compared with a full recompute.
 const chain_oracle_setup =
@@ -1714,6 +1717,7 @@ const chain_oracle_setup =
     \\.p.bd { border-top-color: rgb(1, 1, 1); border-top-style: solid; } .p.bg { background-color: rgb(2, 2, 2); }
     \\.p.c { color: rgb(3, 3, 3); } .p.y { --y: rgb(4, 4, 4); } .p.k { --k: 1; } .p.ol { outline-color: rgb(5, 5, 5); }
     \\.p.cq { container-type: inline-size; container-name: c1; } .p.cn { container-name: c2; }
+    \\.p.ji { justify-items: legacy center; } .p.op { opacity: 0.2; } .p.fo { flood-opacity: 0.3; }
     \\.inh { border-top-color: inherit; outline-color: inherit; } .yi { --y: inherit; color: var(--y); }
     \\@container c1 style(--k: 1) { .q { background-color: rgb(6, 6, 6); } }
     \\@container c2 { .q { border-bottom-color: rgb(7, 7, 7); } }
@@ -1725,10 +1729,12 @@ const chain_oracle_setup =
     \\  p.innerHTML = '<span>s</span><span class="inh">a</span><span class="inh">b</span><span class="inh">c</span><b class="yi">y</b><i class="yi">z</i><em class="q">q</em><div class="p"><span class="inh">d</span><em class="q">r</em></div>';
     \\  document.body.append(p);
     \\}
-    \\globalThis.chainClasses = ['flex', 'grid', 'none', 'contents', 'bd', 'bg', 'c', 'y', 'k', 'ol', 'cq', 'cn'];
+    \\// A paused animation whose first keyframe inherits non-inherited values: its value follows the parent's.
+    \\for (const p of document.querySelectorAll('.p')) { const a = p.querySelector('em').animate([{ opacity: 'inherit', floodOpacity: 'inherit' }, { opacity: '0.5', floodOpacity: '0.5' }], 1000000); a.pause(); a.currentTime = 500000; }
+    \\globalThis.chainClasses = ['flex', 'grid', 'none', 'contents', 'bd', 'bg', 'c', 'y', 'k', 'ol', 'cq', 'cn', 'ji', 'op', 'fo'];
     \\globalThis.chainParents = [...document.querySelectorAll('.p')];
     \\globalThis.chainApply = (r) => { const p = chainParents[r % chainParents.length]; p.classList.toggle(chainClasses[(r >>> 8) % chainClasses.length]); };
-    \\const chainProps = ['display', 'color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'borderTopStyle'];
+    \\const chainProps = ['display', 'color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'borderTopStyle', 'justifyItems', 'opacity', 'floodOpacity'];
     \\globalThis.chainSnapshot = () => [...document.querySelectorAll('*')].map((e, n) => n + ' ' + e.localName + ': ' + chainProps.map((p) => getComputedStyle(e)[p]).join('|') + '|' + getComputedStyle(e).getPropertyValue('--y')).join('\n');
 ;
 
