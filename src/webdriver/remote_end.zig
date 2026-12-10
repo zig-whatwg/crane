@@ -518,6 +518,20 @@ pub const RemoteEnd = struct {
         succeed(completion, out.written());
     }
 
+    /// "JSON clone" (13.2) of `value`, read in `realm`, its node references
+    /// seen in the browsing context `navigable`: what Execute Script answers
+    /// for it, as JSON text. OWNED by the remote end's allocator.
+    /// error.JavascriptError, StaleElementReference or DetachedShadowRoot
+    /// as the clone's own.
+    pub fn cloneJson(self: *RemoteEnd, realm: runtime.Context, value: runtime.JSValue, navigable: u64) ![]u8 {
+        var out: std.Io.Writer.Allocating = .init(self.allocator);
+        errdefer out.deinit();
+        var clone: script.Clone = .{ .remote = self, .realm = realm, .navigable = navigable, .out = &out.writer };
+        defer clone.deinit();
+        try clone.value(value);
+        return out.toOwnedSlice();
+    }
+
     /// Run the WebDriver BiDi command `method` (bidi.zig).
     pub fn runBidi(self: *RemoteEnd, method: []const u8, params: std.json.Value, completion: Completion) void {
         bidi.run(self, method, params, completion);

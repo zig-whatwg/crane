@@ -15,6 +15,12 @@
 // (window.__wpt_results / __wpt_complete) as wptrunner's executor reads its message
 // queue through WebDriver.
 (function() {
+  // As wptrunner's report does: this is the "main" test browsing context, whose
+  // testdriver actions go to the runner itself rather than being posted to another
+  // window (tools/wptrunner/wptrunner/testharnessreport.js; testdriver-extra.js
+  // is_test_context).
+  window.__wptrunner_is_test_context = true;
+
   if (typeof add_completion_callback !== "function") return;
 
   // No results table and no per-assertion bookkeeping: nothing reads either in a

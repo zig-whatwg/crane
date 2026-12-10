@@ -5839,6 +5839,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cookiestore", .module = testing_graph.cookiestore },
             .{ .name = "permissions", .module = testing_graph.permissions },
             .{ .name = "credentials", .module = testing_graph.credentials },
+            // The runner's testdriver local end drives the shipped remote end.
+            .{ .name = "webdriver", .module = testing_graph.webdriver },
         };
         if (test_selection.file == null or std.mem.eql(u8, test_selection.file.?, command_lifetime_test)) {
             _ = addTestRoot(b, test_step, command_lifetime_test, "ar3-command-lifetime", null, target, &command_test_imports, true, launch, tests_engine_link);
@@ -8212,6 +8214,10 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
         // WebAuthn's WebDriver extension commands, for testdriver's virtual
         // authenticator commands (test_driver.zig; lane webauthn1).
         .{ .name = "credentials", .module = graph.credentials },
+        // Crane's shipped WebDriver remote end, which the runner drives as
+        // wptrunner's executor drives a browser's (testdriver_client.zig;
+        // lane vendor1, GH #283).
+        .{ .name = "webdriver", .module = graph.webdriver },
         // The bounded fatal path (tools/crash_handler.zig BoundedStdHandler;
         // lane infra1, queue 254).
         .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = ctx.target, .optimize = config.modes.root }) },

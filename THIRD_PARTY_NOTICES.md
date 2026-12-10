@@ -115,12 +115,12 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: the code, copied without change but for its `export` keywords, joined into one expression that returns `textQuerySelectorAll` - what Puppeteer's `text/` query runs in a frame's utility world (wait_for).
 - License: Apache-2.0 (the same text as above). Copyright line: Copyright 2022 Google Inc.
 
-### `tests/wpt_runner/resources/testdriver-vendor.js` (`get_context`, `get_selector`, `get_selector_array`; copied)
+### `tests/wpt_runner/resources/testdriver-vendor.js` (wptrunner's testdriver client; copied)
 
 - Upstream project: web-platform-tests, https://github.com/web-platform-tests/wpt
-- Revision: `2358bd48357992d5f3f9d6aaa2040aa018aaa093` (the upstream commit Crane's WPT checkout is synced to)
-- Upstream file: `tools/wptrunner/wptrunner/testdriver-extra.js` (`get_context`, `get_selector`, `get_selector_array`)
-- What was derived: the three functions, copied without change. They turn an element passed to test_driver into the selector array and context wptrunner's client sends to its executor. Crane's runner finds the element by them when the command runs, as wptrunner does (lane loaf2, queue 53).
+- Revision: `dbb019b7c929ad7a7f49ae83b06ac45f8bcc062b` (the revision of Crane's WPT checkout)
+- Upstream file: `tools/wptrunner/wptrunner/testdriver-extra.js` (`is_test_context`, `rand_int`, `to_hex`, `get_window_id`, `get_context`, `get_selector`, `get_selector_array`, `create_context_action`, and the `test_driver_internal` functions for click, send_keys, action_sequence, the window, cookie, computed accessibility, set_permission and WebAuthn actions, `bidi.permissions.set_permission` and `bidi.emulation.set_geolocation_override`)
+- What was derived: those functions, copied without change; `create_action` sends the message through the runner's native rather than wptrunner's message queue. They turn a test_driver call into the action message wptrunner's client sends its executor (an element as its selector array and context, a window as its testdriver window id), which Crane's runner runs through its WebDriver remote end as wptrunner's executor runs it (lanes loaf2, queue 53, and vendor1, GH #283).
 - License: BSD-3-Clause, text D below. Copyright line: Copyright © web-platform-tests contributors.
 
 ### `src/devtools/mcp/json_error.zig` (translated)

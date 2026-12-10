@@ -40,6 +40,7 @@ const Context = browser_mod.Context;
 
 const test_harness = @import("test_harness.zig");
 const test_driver = @import("test_driver.zig");
+const testdriver_client = @import("testdriver_client.zig");
 const test_parser = @import("test_parser.zig");
 const host = @import("host");
 const config = @import("config.zig");
@@ -90,8 +91,10 @@ pub const WptBrowser = struct {
     test_wait_js: ?[]const u8 = null,
     /// Number of tests run
     tests_run: usize,
-    /// testdriver.js's automation backend (the WebDriver remote end), whose
-    /// natives the vendor file wires into each test realm.
+    /// testdriver's local end: wptrunner's executor half, a WebDriver
+    /// client of Crane's shipped remote end (testdriver_client.zig).
+    client: *testdriver_client.Client,
+    /// testdriver's transport into each test realm, for now (test_driver.zig).
     test_driver: *test_driver.TestDriver,
     /// Ends script still running past a run's ceiling (script_deadline.zig):
     /// its thread runs only where the engine can abort a running script.
@@ -138,7 +141,9 @@ pub const WptBrowser = struct {
         // embedder option `.host`.
         if (browser_instance.scope.heap) |heap| if (heap.general_pools and !browser_instance.scope.general) return error.GeneralMemoryNotProduction;
 
-        const driver = try test_driver.TestDriver.create(allocator);
+        const client = try testdriver_client.Client.create(allocator, browser_instance);
+        errdefer client.destroy();
+        const driver = try test_driver.TestDriver.create(allocator, client);
         errdefer driver.destroy();
 
         self.* = WptBrowser{
@@ -146,6 +151,7 @@ pub const WptBrowser = struct {
             .browser = browser_instance,
             .wpt_root = try allocator.dupe(u8, wpt_root),
             .tests_run = 0,
+            .client = client,
             .test_driver = driver,
         };
         if (comptime engine.capabilities.script_abort != .unsupported) try self.script_deadline.start();
@@ -305,6 +311,7 @@ pub const WptBrowser = struct {
         // engine is still up.
         test_driver.unregisterForFrames(self.browser.scope);
         self.test_driver.destroy();
+        self.client.destroy();
 
         if (self.test_wait_js) |js| self.allocator.free(js);
         self.allocator.free(self.wpt_root);
@@ -493,6 +500,11 @@ pub const WptBrowser = struct {
 
         const load_ms = lapMs(&phase);
 
+        // testdriver's local end takes the test from here, as wptrunner's
+        // executor does once WebDriver's navigate has returned: the test's
+        // window is its current one, its actions released.
+        self.beginTestDriver(deadline);
+
         // Run event loop until test completes or timeout
         var result = try self.waitForCompletion(ctx, deadline, timeout_ms, test_path);
         result.nav_ms = nav_ms;
@@ -557,6 +569,7 @@ pub const WptBrowser = struct {
             _ = self.browser.spinEventLoopUntil(.{ .context = &loaded, .met = PageLoaded.met }, @intCast(@max(1, deadline - clock.monotonicMillis()))) catch null;
         }
         const load_ms = lapMs(&phase);
+        self.beginTestDriver(deadline);
 
         var result = try test_harness.TestResult.init(self.allocator, test_path);
         errdefer result.deinit(self.allocator);
@@ -605,7 +618,7 @@ pub const WptBrowser = struct {
             }
             const now = clock.monotonicMillis();
             if (now >= deadline) break;
-            _ = self.browser.runEventLoopBlocking(@min(@as(u64, @intCast(deadline - now)), 50)) catch {};
+            self.turn(@min(@as(u64, @intCast(deadline - now)), 50));
         }
         result.status = .timeout;
         result.message = try std.fmt.allocPrint(self.allocator, "Crashtest did not finish (load, then test-wait) within {}ms", .{timeout_ms});
@@ -698,6 +711,40 @@ pub const WptBrowser = struct {
         return true;
     }
 
+    /// testdriver's local end starts the test in the host page's window, to
+    /// end by `deadline`.
+    fn beginTestDriver(self: *WptBrowser, deadline: i64) void {
+        const window = self.browser.hostTraversableId() orelse return;
+        self.client.beginTest(window, deadline);
+    }
+
+    /// Turn the event loop for at most `wait_ms` - waking as soon as the page
+    /// has sent a testdriver action - then run the actions it sent, from
+    /// outside any task, as a WebDriver client's commands reach a browser.
+    fn turn(self: *WptBrowser, wait_ms: u64) void {
+        // runEventLoopBlocking's turns: at least one, then on while the loop
+        // has work - and no further once the page has sent an action.
+        const Goal = struct {
+            client: *testdriver_client.Client,
+            browser: *Browser,
+            turns: u32 = 0,
+
+            fn met(context: *anyopaque) bool {
+                const goal: *@This() = @ptrCast(@alignCast(context));
+                if (testdriver_client.Client.hasWork(goal.client)) return true;
+                defer goal.turns += 1;
+                if (goal.turns == 0) return false;
+                const loop = goal.browser.event_loop orelse return true;
+                return !loop.hasPendingWork();
+            }
+        };
+        var goal: Goal = .{ .client = self.client, .browser = self.browser };
+        _ = self.browser.spinEventLoopUntil(.{ .context = &goal, .met = Goal.met }, wait_ms) catch {
+            _ = self.browser.runEventLoopBlocking(wait_ms) catch {};
+        };
+        self.client.pump();
+    }
+
     /// A run whose script was aborted at its ceiling reached that ceiling: it
     /// is TIMEOUT, whatever the harness made of the abort (an aborted script
     /// can reach it as an uncaught error, which it reports as ERROR). The
@@ -741,9 +788,9 @@ pub const WptBrowser = struct {
             const remaining: u64 = @intCast(deadline - now);
             const wait_time = @min(remaining, check_interval_ms);
 
-            // Block on event loop - this runs timer callbacks, I/O, etc.
-            // Uses efficient libuv blocking, waking when timers fire
-            _ = self.browser.runEventLoopBlocking(wait_time) catch {};
+            // Turn the event loop - timer callbacks, I/O, the page's tasks -
+            // and run the testdriver actions the page sent.
+            self.turn(wait_time);
 
             // Check if test is complete
             if (self.isComplete(ctx)) {
@@ -773,7 +820,7 @@ pub const WptBrowser = struct {
             }
             const now = clock.monotonicMillis();
             if (now >= grace_deadline or self.script_deadline.abortedThisRun()) break;
-            _ = self.browser.runEventLoopBlocking(@min(@as(u64, @intCast(grace_deadline - now)), check_interval_ms)) catch {};
+            self.turn(@min(@as(u64, @intCast(grace_deadline - now)), check_interval_ms));
         }
         _ = self.endScriptDeadline();
 
