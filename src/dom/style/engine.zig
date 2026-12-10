@@ -832,6 +832,17 @@ pub const StyleEngine = struct {
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
+    /// A dynamic state change the style invalidation handled
+    /// (invalidation.stateChanged): no DOM mutation moved the tree version
+    /// and the generation stays, so the next step-16 update walks the marked
+    /// paths; the rendering loop wakes as for notifyDynamicStateChanged.
+    pub fn stateChangeHandled(self: *StyleEngine, document: *runtime.Instance) void {
+        if (self.active == null) return;
+        const rare = self.ensureRare() catch return self.notifyDynamicStateChanged(document);
+        rare.invalidation.pending = true;
+        if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
+    }
+
     /// The active sheets, rebuilt first if anything they depend on moved.
     fn ensureActive(self: *StyleEngine, document: *runtime.Instance) Error!*Active {
         try self.observeEnvironment(hooks.environmentRevision(document));
@@ -3998,6 +4009,9 @@ pub fn dynamicStateChanged(element: *runtime.Instance) void {
     if (!node.is_connected) return;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
+    // The styles that read the element's states, invalidated ([ruling
+    // stylerecalc1-23]); what that does not model makes every style stale.
+    if (invalidation.stateChanged(element)) return engine.stateChangeHandled(document);
     engine.notifyDynamicStateChanged(document);
 }
 

@@ -666,13 +666,16 @@ pub const Features = struct {
                 .Checked => self.notePseudo(.checked, relation, ctx),
                 .Required, .Optional => self.notePseudo(.required, relation, ctx),
                 .ReadOnly, .ReadWrite => self.notePseudo(.read_write, relation, ctx),
-                .PlaceholderShown => self.notePseudo(.placeholder, relation, ctx),
+                .PlaceholderShown, .Autofill => self.notePseudo(.placeholder, relation, ctx),
                 .InRange, .OutOfRange => self.notePseudo(.range, relation, ctx),
                 .Open, .Modal => self.notePseudo(.open, relation, ctx),
                 .PopoverOpen => self.notePseudo(.popover, relation, ctx),
                 .Lang => self.notePseudo(.lang, relation, ctx),
                 .Dir => self.notePseudo(.dir, relation, ctx),
                 .Heading => self.notePseudo(.heading, relation, ctx),
+                .Playing, .Paused, .Seeking, .Buffering, .Stalled, .Muted, .VolumeLocked => self.notePseudo(.media, relation, ctx),
+                .Defined => self.notePseudo(.defined, relation, ctx),
+                .State => self.notePseudo(.custom_state, relation, ctx),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| {
                     if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
@@ -892,9 +895,9 @@ const Modelled = enum { class, id, style, other };
 
 /// The attribute-driven pseudo-classes, grouped by the attributes that
 /// drive them (`readersOf`).
-const PseudoGroup = enum(u4) { link, disabled, checked, default, indeterminate, required, read_write, placeholder, validity, range, open, popover, lang, dir, heading };
+const PseudoGroup = enum(u5) { link, disabled, checked, default, indeterminate, required, read_write, placeholder, validity, range, open, popover, lang, dir, heading, media, defined, custom_state };
 
-const PseudoGroups = packed struct(u16) {
+const PseudoGroups = packed struct(u32) {
     link: bool = false,
     disabled: bool = false,
     checked: bool = false,
@@ -910,7 +913,10 @@ const PseudoGroups = packed struct(u16) {
     lang: bool = false,
     dir: bool = false,
     heading: bool = false,
-    _: u1 = 0,
+    media: bool = false,
+    defined: bool = false,
+    custom_state: bool = false,
+    _: u14 = 0,
 };
 
 /// What reads an attribute of an element ([ruling stylerecalc1-13], the
@@ -1381,6 +1387,111 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     if (by_sets and !invalidateDescendantsOnce(features, node, &change.sets)) return;
     if (!invalidateSiblings(node, relation)) return;
     handled(engine);
+}
+
+/// A dynamic pseudo-class state of `element` changed with no DOM mutation
+/// (engine.dynamicStateChanged: a form control's value, checkedness,
+/// indeterminacy, validity or picker, a custom element's definition or
+/// custom states, a media element's playback or muted state): the styles
+/// that read the states the element's kind has (`stateGroupsOf`)
+/// invalidated - the element, and what the sheets reach from it (its
+/// siblings, its subtree, the :has() anchors above it) - and, when the
+/// sheets read a form owner's state, the forms, fieldsets and select above
+/// it (Blink ListedElement::FormOwnerSetNeedsValidityCheck and
+/// FieldSetAncestorsSetNeedsValidityCheck; HTMLOptionElement's select).
+/// [ruling stylerecalc1-23]: Blink's Element::PseudoStateChanged per state,
+/// keyed here by the element's kind rather than per call. Returns whether it
+/// was handled; when not (a radio button under sheets that read a group's
+/// state, a form owner named by a `form` attribute, what the invalidation
+/// does not model), the caller makes every style of the document stale.
+pub fn stateChanged(element: *runtime.Instance) bool {
+    const node = instance_bridge.getNodeBase(element) orelse return false;
+    if (!node.is_connected) return true;
+    const document_base = node.getNodeDocument() orelse return false;
+    if (!document_base.documentBits().styles_read) return true;
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
+    const engine = hooks.engineOf(document) orelse return false;
+    if (!engine.hasActiveSheets()) return true;
+    if (refcount.treeVersion(document) == null) return false;
+    if (engine.resolving) return false;
+    if (@import("../animations/registry.zig").of(document.ctx) == null) return false;
+    if (inUseShadowTree(node)) return false;
+    const features = featuresOf(engine) orelse return false;
+    if (features.opaque_selector) return false;
+    const kind = stateGroupsOf(element);
+    // A form owner's or radio group's state reads it (:valid, :invalid,
+    // :default and :indeterminate on a form, fieldset or radio).
+    var holders: [8]*NodeBase = undefined;
+    var held: usize = 0;
+    if (kind.form and features.reads_form_aggregate) {
+        const data = element_data.of(element) orelse return false;
+        // Another radio of its group: not walked.
+        if (std.mem.eql(u8, data.localName(), "input")) if (data.findValue(null, "type")) |t| if (std.ascii.eqlIgnoreCase(t, "radio")) return false;
+        // A form owner elsewhere in the tree.
+        if (data.findValue(null, "form") != null) return false;
+        var at = node.parent_node;
+        while (at) |a| : (at = a.parent_node) {
+            if (a.node_type != NodeBase.ELEMENT_NODE) break;
+            const ancestor = a.registeredInstance() orelse return false;
+            const ancestor_data = element_data.of(ancestor) orelse continue;
+            const name = ancestor_data.localName();
+            if (!std.mem.eql(u8, name, "form") and !std.mem.eql(u8, name, "fieldset") and !std.mem.eql(u8, name, "select") and !std.mem.eql(u8, name, "datalist")) continue;
+            if (held == holders.len) return false;
+            holders[held] = a;
+            held += 1;
+        }
+    }
+    features.noteSerial(node);
+    if (!stateReaches(features, node, kind.groups)) return false;
+    const aggregate: PseudoGroups = .{ .validity = true, .checked = true, .default = true, .indeterminate = true };
+    for (holders[0..held]) |holder| if (!stateReaches(features, holder, aggregate)) return false;
+    return true;
+}
+
+/// The states an element's kind has (`stateChanged`): a form control's,
+/// a media element's, a custom element's (its definition and custom
+/// states); `form` when a form owner's or radio group's state may follow.
+fn stateGroupsOf(element: *runtime.Instance) struct { groups: PseudoGroups, form: bool } {
+    var groups: PseudoGroups = .{ .defined = true, .custom_state = true };
+    var form = false;
+    const data = element_data.of(element) orelse return .{ .groups = all_states, .form = true };
+    const tag = data.localName();
+    const is = struct {
+        fn eq(a: []const u8, b: []const u8) bool {
+            return std.mem.eql(u8, a, b);
+        }
+    }.eq;
+    if (is(tag, "input") or is(tag, "button") or is(tag, "select") or is(tag, "textarea") or is(tag, "option") or
+        is(tag, "optgroup") or is(tag, "output") or is(tag, "fieldset") or is(tag, "form") or is(tag, "progress") or
+        is(tag, "meter") or is(tag, "object") or @import("../custom_elements.zig").isFormAssociated(element))
+    {
+        groups = @bitCast(@as(u32, @bitCast(groups)) | @as(u32, @bitCast(all_form_states)));
+        form = true;
+    }
+    if (is(tag, "video") or is(tag, "audio")) groups.media = true;
+    return .{ .groups = groups, .form = form };
+}
+
+const all_states: PseudoGroups = blk: {
+    var groups = all_form_states;
+    groups.media = true;
+    groups.defined = true;
+    groups.custom_state = true;
+    break :blk groups;
+};
+
+/// The styles `node`'s state change in `groups` reaches, invalidated: the
+/// element, and what the sheets' relations for those states reach from it.
+fn stateReaches(features: *Features, node: *NodeBase, groups: PseudoGroups) bool {
+    const relation = features.pseudoRelation(groups);
+    if (relation.document) return false;
+    if (relation.in_has) {
+        if (features.has_opaque) return false;
+        const parent = node.parent_node orelse return false;
+        if (!walkHasAnchors(features, parent, elementSibling(node, false))) return false;
+    }
+    if (!invalidate(node, keepsSubtree(relation) and !node.is_shadow_host)) return false;
+    return invalidateSiblings(node, relation);
 }
 
 /// The engine's Features for the active sheets (`invalidationFeatures`),
