@@ -204,7 +204,7 @@ src/webidl/*/HTMLObjectElement.zig	html/semantics/embedded-content	object
 src/webidl/*/HTMLEmbedElement.zig	html/semantics/embedded-content	embed
 src/webidl/*/HTMLCanvasElement.zig	html/semantics/embedded-content,html/dom,FileAPI	canvas
 src/webidl/*/OffscreenCanvas*.zig	html/semantics/embedded-content,workers,webmessaging	canvas
-src/webidl/*/CanvasRenderingContext2D.zig	html/semantics/embedded-content,html/dom	canvas
+src/webidl/*/Canvas*.zig	html/semantics/embedded-content,html/dom	canvas: the context, its mixins and their impls ([ruling abfast1-11]; html/canvas is in no worklist, so a canvas lane adds --extra-dirs=html/canvas/element,html/canvas/offscreen by hand)
 src/webidl/*/HTMLForm*.zig	html/semantics/forms,html/browsers,html/dom,custom-elements	forms
 src/webidl/*/HTMLInputElement.zig	html/semantics/forms,html/semantics/selectors,css/selectors,html/dom,editing,selection,FileAPI,html-aam,accname	forms
 src/webidl/*/HTMLSelect*.zig	html/semantics/forms,html/dom,css/selectors,html-aam	forms
@@ -432,7 +432,8 @@ src/dom/live_range_list.zig	dom/ranges,selection,editing,dom/nodes	live ranges
 src/dom/selection.zig	selection,editing,dom/ranges,html/semantics/forms	selection
 src/dom/editor_states.zig	editing,selection	editing
 src/dom/drag_data_store.zig	editing,clipboard-apis	drag and drop
-src/dom/canvas_2d.zig	html/semantics/embedded-content,html/dom	canvas
+src/dom/canvas_*.zig	html/semantics/embedded-content,html/dom	canvas ([ruling abfast1-11]; html/canvas by --extra-dirs, above)
+src/dom/path2d*.zig	html/semantics/embedded-content,html/dom	Path2D
 src/dom/client_message_queues.zig	webmessaging,workers,service-workers,html/webappapis	messaging
 src/dom/message_ports.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging
 src/dom/port_channels.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging

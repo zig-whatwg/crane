@@ -2929,6 +2929,13 @@ pub fn abBaseStanding(arena: Allocator, git: Git, run: AbRun, main_ref: []const 
     return .{ .problem = null, .how = try std.fmt.allocPrint(arena, "{s} differs from its tip's merge base with {s} ({s}) only in {d} docs path{s}", .{ b_text, main_ref, mb[0..10], docs, if (docs == 1) "" else "s" }) };
 }
 
+/// Whether `run` was made before the A/B map: its own tip's tree has no
+/// tools/merge_gate_ab_dirs.txt (the transition, [ruling abfast1-11]).
+pub fn abPredatesMap(arena: Allocator, git: Git, run: AbRun) !bool {
+    const atip = (try git.resolve(arena, run.compare.tip)) orelse return false;
+    return (try git.show(arena, atip, "tools/merge_gate_ab_dirs.txt")) == null;
+}
+
 /// What a lane's A/B must list (`merge_gate --ab-plan`).
 pub fn writeAbPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
     const tip = (try git.resolve(arena, tip_rev)) orelse return w.print("merge_gate --ab-plan: {s} is no commit here\n", .{tip_rev});
@@ -3195,8 +3202,11 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (run.bug.gate == null or run.bug.differences == null or run.bug.build_compare == null) break :blk try std.fmt.allocPrint(arena, "{s} lacks wpt_build_compare's `bug-finding gate:`, `differences:` or `build compare:` line", .{run.bug_file});
             const st = try ctx.standing(run.compare.tip, .runner);
             if (st.problem) |p| break :blk p;
-            if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need)) |p| break :blk p;
-            if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| if (abBaseRuling(ev.rulings, held, run) == null) break :blk p;
+            // An A/B made before the map is held to the rules it was made under.
+            if (!try abPredatesMap(arena, git, run)) {
+                if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need)) |p| break :blk p;
+                if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| if (abBaseRuling(ev.rulings, held, run) == null) break :blk p;
+            }
             break :blk null;
         };
         if (why) |w| {
@@ -3211,13 +3221,16 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.ok("A/B: {s}, tip {s}", .{ run.file, st.how });
         try report.ok("  {s}:{d}: {s}", .{ run.compare_file, run.compare.header.?.line_no, run.compare.header.?.line });
         try report.ok("  {s}:{d}: {s}", .{ run.file, run.end.?.line_no, run.end.?.line });
+        const legacy = try abPredatesMap(arena, git, run);
         const base_st = try abBaseStanding(arena, git, run, opts.main_ref);
-        if (base_st.problem) |p| {
+        if (legacy) {
+            try report.note("A/B: {s} predates the A/B map (its tip {s} has no tools/merge_gate_ab_dirs.txt): its list and base are checked by hand, as before ([ruling abfast1-11])", .{ run.file, run.compare.tip });
+        } else if (base_st.problem) |p| {
             const r = abBaseRuling(ev.rulings, held, run).?;
             r.used = true;
             try report.ok("A/B base: {s} stands by [ruling {s}]: {s} (without it: {s})", .{ run.compare.base, r.id, AbBaseKey.parse(r.key).?.reason, p });
         } else try report.ok("A/B base: {s}", .{base_st.how});
-        if (ab_need == .need) try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
+        if (ab_need == .need and !legacy) try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
         try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
         var lost_files: u32 = 0;
         var lost_subs: u32 = 0;
@@ -4476,6 +4489,9 @@ fn fakeRepo(ar: Allocator, g: *FakeGit) !void {
         try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s[0..10]}), s);
     }
     try g.put(ar, "merge-base " ++ sha_b ++ " main", sha_n);
+    // The A/B map is in the lane's trees: its A/Bs are new-format (abPredatesMap).
+    try g.put(ar, "show " ++ sha_a ++ ":tools/merge_gate_ab_dirs.txt", "");
+    try g.put(ar, "show " ++ sha_b ++ ":tools/merge_gate_ab_dirs.txt", "");
     try g.put(ar, "merge-base " ++ sha_a ++ " main", sha_m);
     try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " main", "");
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00");
@@ -6093,4 +6109,28 @@ fn abEvidenceRulings(ar: Allocator, compare: []const u8, rulings: []const u8) !E
     for (try evidenceFiles(ar, sha_a)) |f| try all.append(ar, if (mem.eql(u8, f.path, "ab/ab-compare.txt")) .{ .path = f.path, .text = compare } else f);
     try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
     return readEvidence(ar, all.items);
+}
+
+test "the check: an A/B made before the A/B map (its tip's tree has no tools/merge_gate_ab_dirs.txt) is held to the old rules: its list and base are not checked" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .ab_dirs = ab_map_text };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    // An A/B against base sha_n, its tip sha_a's merge base sha_m, and no list.txt.
+    const header = "==== THE A/B 3:14 PM ET: base 2222222222 against tip " ++ sha_a[0..10] ++ "\n";
+    const compare = header ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..];
+    const ev = try abEvidence(ar, sha_a, &.{.{ .path = "ab/ab-compare.txt", .text = compare }}, &.{}, null);
+    // Made from a tree with the map: both checks.
+    const r1 = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r1, "MISSING A/B", ""));
+    // Made from a tree without it: the rules it was made under.
+    try testing.expect(g.answers.remove("show " ++ sha_a ++ ":tools/merge_gate_ab_dirs.txt"));
+    const r2 = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(!reportHas(&r2, "MISSING A/B", ""));
+    try testing.expect(reportHas(&r2, "NOTE A/B: ab/ab.log predates the A/B map", "its tip " ++ sha_a[0..10] ++ " has no tools/merge_gate_ab_dirs.txt): its list and base are checked by hand"));
+    try testing.expect(reportHas(&r2, "OK A/B: ab/ab.log", ""));
 }
