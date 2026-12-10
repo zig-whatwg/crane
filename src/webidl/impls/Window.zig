@@ -452,6 +452,11 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     // Initialize Window's own internal state
     const state = instance.getState(State);
     const internal = try runtime.arenaOf(instance).create(InternalState);
+    // A step below that fails gives the block back: the generated chain's
+    // errdefer unwinds EventTarget's part and the slot, never this block,
+    // which only `state.own._internal` - set last - hands to deinitOwn
+    // (GH #313: a failed top-level browsing context left it in the heap).
+    errdefer runtime.arenaOf(instance).destroy(InternalState, internal);
     // The Window's own top-level context, on its Browser's list - until a
     // navigable it is shown in replaces it (replaceBrowsingContext).
     const navigables = @import("dom").browser_state.navigablesOf(instance.ctx) orelse return error.NoBrowserScope;
