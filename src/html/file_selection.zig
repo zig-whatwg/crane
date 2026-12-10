@@ -387,6 +387,15 @@ fn userDirectory(allocator: std.mem.Allocator, browser: *platform.BrowserPlatfor
 
 /// Owns a platform `FileToken` until the last `file.FileBacking` reference
 /// drops (from any thread), releasing it via `platform.releasePickedFile`.
+///
+/// Its token is the store platform's (platform_state.storeOf) and its memory
+/// the Profile's when the page's Browser shares a Profile (lane conc1 B5a,
+/// [ruling conc1-31]): the File's data may then reach another Browser of
+/// the Profile - in a BroadcastChannel message, a blob URL's entry - and be
+/// read there after this Browser ended, as Chromium keeps a chosen file's
+/// blob item in the browser context's BlobStorageContext, not in the
+/// renderer that chose it (BlobRegistryImpl::Register, file.BlobData.
+/// copyForRegistry). A Browser with no Profile keeps both, as before.
 const PlatformFileBacking = struct {
     allocator: std.mem.Allocator,
     browser: *platform.BrowserPlatform,
@@ -471,18 +480,21 @@ fn releaseMissing(_: *anyopaque) void {}
 /// The lazy file-backed File for `picked`: takes ownership of `picked.token`
 /// (releasing it on any error before the File takes ownership, or when the
 /// File's last BlobData reference drops). Does NOT read bytes at selection.
-fn fileOfPicked(realm: runtime.Context, allocator: std.mem.Allocator, browser: *platform.BrowserPlatform, picked: *const Picked) !*runtime.Instance {
+/// `browser` holds the token and `sources` is the memory of its backing
+/// (`setFilesFromPaths`); the File and its BlobData are `allocator`'s, the
+/// realm's.
+fn fileOfPicked(realm: runtime.Context, allocator: std.mem.Allocator, sources: std.mem.Allocator, browser: *platform.BrowserPlatform, picked: *const Picked) !*runtime.Instance {
     var token_owned = true;
     errdefer if (token_owned) platform.releasePickedFile(browser, picked.token);
 
-    const backing_ctx = try allocator.create(PlatformFileBacking);
+    const backing_ctx = try sources.create(PlatformFileBacking);
     backing_ctx.* = .{
-        .allocator = allocator,
+        .allocator = sources,
         .browser = browser,
         .token = picked.token,
     };
-    const backing = blob_bytes.FileBacking.init(allocator, backing_ctx, &PlatformFileBacking.ops, picked.size, picked.modified_ns) catch |err| {
-        allocator.destroy(backing_ctx);
+    const backing = blob_bytes.FileBacking.init(sources, backing_ctx, &PlatformFileBacking.ops, picked.size, picked.modified_ns) catch |err| {
+        sources.destroy(backing_ctx);
         return err;
     };
     // `backing` now owns `backing_ctx` and `picked.token`.
@@ -505,17 +517,17 @@ fn fileOfPicked(realm: runtime.Context, allocator: std.mem.Allocator, browser: *
 /// The File for the host's `path`: a lazy file-backed File for the platform's
 /// picked file, or - a path that names none - a 0-byte File whose read fails
 /// with `NotFoundError` (Blink's File::CreateForUserProvidedFile).
-fn fileOfPath(realm: runtime.Context, allocator: std.mem.Allocator, browser: *platform.BrowserPlatform, path: []const u8) !*runtime.Instance {
+fn fileOfPath(realm: runtime.Context, allocator: std.mem.Allocator, sources: std.mem.Allocator, browser: *platform.BrowserPlatform, path: []const u8) !*runtime.Instance {
     var picked = (try userFile(allocator, browser, path)) orelse {
         const name = std.fs.path.basename(path);
-        const backing = try blob_bytes.FileBacking.init(allocator, @constCast(&missing_sentinel), &missing_file_ops, 0, 0);
+        const backing = try blob_bytes.FileBacking.init(sources, @constCast(&missing_sentinel), &missing_file_ops, 0, 0);
         defer backing.release();
         const blob_data = try blob_bytes.BlobData.initFile(allocator, backing, wellKnownTypeForName(name));
         errdefer blob_data.deinit();
         return blob_bytes.createFileFromData(realm, blob_data, name, null, "");
     };
     defer picked.deinit(allocator);
-    return fileOfPicked(realm, allocator, browser, &picked);
+    return fileOfPicked(realm, allocator, sources, browser, &picked);
 }
 
 // ---------------------------------------------------------------------------
@@ -533,7 +545,11 @@ pub fn setFilesFromPaths(input: *runtime.Instance, paths: []const []const u8) !v
     // Files are made, and the list handed on, through the realm's engine.
     if (!realm.hasEngine()) return error.NoEngine;
     const allocator = realm.allocator;
-    const browser = platform_state.of(realm) orelse return error.NoPlatform;
+    // Who keeps the chosen files: the store platform holds their tokens, and
+    // the Profile's memory - or the Browser's, with no Profile - their
+    // sources (`PlatformFileBacking`).
+    const browser = platform_state.storeOf(realm) orelse return error.NoPlatform;
+    const sources = dom.browser_state.profileAllocatorOf(realm) orelse allocator;
     const list = try interfaces.FileList.init(allocator, realm);
     const list_generation = runtime.SlabAllocator.generationOf(list);
     // Set as the input's files below, the list is the input's; otherwise
@@ -549,12 +565,12 @@ pub fn setFilesFromPaths(input: *runtime.Instance, paths: []const []const u8) !v
             for (files) |*picked| {
                 // `fileOfPicked` always consumes (takes or releases) `picked.token`.
                 consumed += 1;
-                try appendFile(list, try fileOfPicked(realm, allocator, browser, picked));
+                try appendFile(list, try fileOfPicked(realm, allocator, sources, browser, picked));
             }
         }
     } else {
         const count = if (try hasAttribute(input, "multiple")) paths.len else 1;
-        for (paths[0..count]) |path| try appendFile(list, try fileOfPath(realm, allocator, browser, path));
+        for (paths[0..count]) |path| try appendFile(list, try fileOfPath(realm, allocator, sources, browser, path));
     }
     try setFilesAndDispatchEvents(input, list);
 }

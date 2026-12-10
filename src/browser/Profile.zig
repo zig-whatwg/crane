@@ -34,6 +34,7 @@ const runtime = @import("runtime");
 const platform = @import("platform");
 const html = @import("html");
 const storage = @import("storage");
+const dom = @import("dom");
 
 pub const Profile = struct {
     /// The host's allocator, thread-safe: this record and its scope's.
@@ -75,6 +76,11 @@ pub const Profile = struct {
         // the same maps, each under the storage's lock, and hears the
         // others' changes (storage.UserAgentStorage `shared`).
         (try scope.of(storage.UserAgentStorage)).shared = true;
+        // Its blob URL store, shared: a blob URL one Browser's page makes
+        // resolves in another's of the same storage key, and its entry keeps
+        // the Profile's copy of the blob's data (file.BlobURLStore `shared`;
+        // lane conc1 B5a).
+        (try scope.of(dom.browser_state.BlobURLStore)).shared = true;
         self.* = .{ .allocator = allocator, .scope = scope };
         return self;
     }

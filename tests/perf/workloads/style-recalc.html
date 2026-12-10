@@ -254,5 +254,71 @@ nav ul li a { padding: 1px; }
     },
     teardown() { clear(); },
   });
+  // Lane stylerecalc1 batch 6 (queue 233 follow-up, causes 1 and 2; LAST on the page, so the rows
+  // before them keep their collections where they were): `-svg-attr-` changes an SVG path's
+  // presentation attribute (its own style, not the document: the audited reader table),
+  // `-insert-button-` inserts and removes a subtree holding a button and an input (a form control
+  // reaches only its subtree when no selector reads form-owner states), `-has-subject-` changes an
+  // argument class of `body:has(.flag)` without flipping its match (a subject anchor is invalidated
+  // alone, not its subtree).
+  perf.add('style.geometry-read-svg-attr-3000', {
+    ops: 2000,
+    setup() {
+      this.cards = build(3000);
+      document.getElementById('host').insertAdjacentHTML('beforeend', '<svg><path d="M0 0 L5 5" fill="rgb(1, 2, 3)"></path></svg>');
+      this.path = document.querySelector('#host path');
+      this.cards[0].clientHeight;
+    },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        this.path.setAttribute('d', i % 2 ? 'M0 0 L5 5' : 'M1 1 L6 6');
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  perf.add('style.geometry-read-insert-button-3000', {
+    ops: 200,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const box = document.createElement('div');
+        box.innerHTML = '<button>b</button><input>';
+        cards[i % cards.length].append(box);
+        k += cards[(i * 7) % cards.length].clientHeight;
+        box.remove();
+        k += cards[(i * 5) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  perf.add('style.geometry-read-has-subject-3000', {
+    ops: 2000,
+    setup() {
+      this.sheet = document.createElement('style');
+      this.sheet.textContent = 'body:has(.flag) { outline-color: rgb(0, 0, 120); }';
+      document.head.append(this.sheet);
+      this.cards = build(3000);
+      this.cards[1].querySelector('.meta span').classList.add('flag');
+      this.span = this.cards[2].querySelector('.meta span');
+      this.cards[0].clientHeight;
+    },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        this.span.classList.toggle('flag');
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); this.sheet.remove(); },
+  });
 })();
 </script>

@@ -396,6 +396,11 @@ const parse_stack_bytes = 8192;
 /// observeTopLayer / observeFocusVisible rather than marking styles volatile.
 pub const StateReads = struct {
     @"volatile": bool = false,
+    /// How many compounds left of a combinator (or arguments matched against
+    /// other elements) the match is inside: a :has() evaluated there makes a
+    /// non-subject anchor (`recordHas`; Blink's SelectorChecker
+    /// in_rightmost_compound).
+    non_subject: u16 = 0,
     any_focus: bool = false,
     any_hover: bool = false,
     any_active: bool = false,
@@ -427,7 +432,7 @@ noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: Pse
             recordStructure(node, .backward);
         },
         .Empty => recordStructure(node, .empty),
-        .Has => |list| recordHas(node, list),
+        .Has => |list| recordHas(node, list, reads.non_subject != 0),
         else => {},
     }
 }
@@ -442,11 +447,11 @@ noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: Pse
 /// invalidation's walk (invalidation.walkHasAnchors) treats an ancestor with
 /// no style state as one whose flag was lost, and leaves the change to the
 /// whole document.
-noinline fn recordHas(node: *NodeBase, list: *const SelectorList) void {
+noinline fn recordHas(node: *NodeBase, list: *const SelectorList, non_subject: bool) void {
     if (node.node_type != ELEMENT_NODE) return;
     const element = instanceOf(node) orelse return;
     const state = element_style.of(element) orelse return;
-    state.structure.has_anchor = true;
+    if (non_subject) state.structure.has_non_subject_anchor = true else state.structure.has_anchor = true;
     for (list.selectors) |*relative| switch (relative.initial_combinator orelse .Descendant) {
         .NextSibling, .SubsequentSibling => {
             const parent = node.parent_node orelse return;
@@ -461,12 +466,14 @@ noinline fn recordHas(node: *NodeBase, list: *const SelectorList) void {
 }
 
 /// A featureless shadow host's :host:has() (matchesHostHas), whose
-/// arguments read the host's shadow tree: the host is its anchor.
+/// arguments read the host's shadow tree: the host is its anchor - taken as
+/// both kinds, as the compound's position is not followed here.
 noinline fn recordHostHas(host: *NodeBase) void {
     if (host.node_type != ELEMENT_NODE) return;
     const element = instanceOf(host) orelse return;
     const state = element_style.of(element) orelse return;
     state.structure.has_anchor = true;
+    state.structure.has_non_subject_anchor = true;
 }
 
 /// A style match's sibling combinator from `subject` (`matchCombinators`).
@@ -1123,8 +1130,27 @@ const Matcher = struct {
     /// A relative selector's last step is its anchor (3.4).
     fn matchChain(self: *const Matcher, complex: *const ComplexSelector, index: usize, subject: Subject) Result {
         const compound = if (index == 0) &complex.compound else &complex.combinators[index - 1].compound;
-        if (!self.matchesCompound(subject, compound)) return .not_matched_restart_from_closest_later_sibling;
+        if (!(if (index == 0) self.matchesCompound(subject, compound) else self.matchesNonSubject(subject, compound))) return .not_matched_restart_from_closest_later_sibling;
         return self.matchCombinators(complex, index, subject);
+    }
+
+    /// `matchesCompound` for a compound left of a combinator: a :has() it
+    /// evaluates makes a non-subject anchor (`StateReads.non_subject`).
+    fn matchesNonSubject(self: *const Matcher, subject: Subject, compound: *const CompoundSelector) bool {
+        const reads = self.state_reads orelse return self.matchesCompound(subject, compound);
+        reads.non_subject += 1;
+        defer reads.non_subject -= 1;
+        return self.matchesCompound(subject, compound);
+    }
+
+    /// `matchesList` for a list matched against other elements than the
+    /// one whose style is resolved through it (:nth-child(of S) against the
+    /// siblings, :host(S) against the host from its shadow tree).
+    fn matchesListNonSubject(self: *const Matcher, subject: Subject, list: *const SelectorList) bool {
+        const reads = self.state_reads orelse return self.matchesList(subject, list);
+        reads.non_subject += 1;
+        defer reads.non_subject -= 1;
+        return self.matchesList(subject, list);
     }
 
     /// The rest of matchChain, once the compound at `index` matched `subject`.
@@ -1578,7 +1604,7 @@ const Matcher = struct {
     /// CSS Scoping 3.2.1 :host(<compound>): the host matches the compound,
     /// as an ordinary element.
     fn hostMatches(self: *const Matcher, host: *NodeBase, list: *const SelectorList) bool {
-        return self.matchesList(.{ .node = host }, list);
+        return self.matchesListNonSubject(.{ .node = host }, list);
     }
 
     /// Selectors 4 4.5 :has(): one of the relative selectors matches an
@@ -1630,11 +1656,11 @@ const Matcher = struct {
     /// match too, with "of S".
     fn matchesNthChild(self: *const Matcher, node: *NodeBase, pattern: NthPattern, from_end: bool) bool {
         if (pattern.of) |of| {
-            if (!self.matchesList(.{ .node = node }, of)) return false;
+            if (!self.matchesListNonSubject(.{ .node = node }, of)) return false;
             var index: i64 = 1;
             var sibling = if (from_end) nextElementSibling(node) else previousElementSibling(node);
             while (sibling) |s| : (sibling = if (from_end) nextElementSibling(s) else previousElementSibling(s)) {
-                if (self.matchesList(.{ .node = s }, of)) index += 1;
+                if (self.matchesListNonSubject(.{ .node = s }, of)) index += 1;
             }
             return matchesNth(index, pattern);
         }

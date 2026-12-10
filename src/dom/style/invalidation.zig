@@ -149,10 +149,28 @@ pub const Relation = packed struct(u8) {
     }
 };
 
-/// One rule's subject compound: a key (`Kind` and name) every element it
-/// matches carries - an id, a class, an attribute name or a local name - or
-/// `whole` when it names none of them.
-const Subject = union(enum) { whole, key: []const u8 };
+/// One rule's subject compound: keys (`Kind` and name) one of which every
+/// element it matches carries - an id, a class, an attribute name or a
+/// local name; or, when it names none, one of each argument's of an :is()
+/// or :where() in it whose every argument's subject compound has one
+/// (Blink's ExtractInvalidationSetFeaturesFromSelectorList: NarrowToFeatures
+/// when all_sub_selectors_have_features) - or `whole` when there are none.
+const Subject = union(enum) { whole, keys: SubjectKeys };
+
+const SubjectKeys = struct {
+    items: [capacity][]const u8 = undefined,
+    len: u8 = 0,
+
+    const capacity = 8;
+
+    fn add(self: *SubjectKeys, key: []const u8) bool {
+        for (self.items[0..self.len]) |known| if (known.ptr == key.ptr) return true;
+        if (self.len == capacity) return false;
+        self.items[self.len] = key;
+        self.len += 1;
+        return true;
+    }
+};
 
 /// A descendant invalidation set (Blink's DescendantInvalidationSet): the
 /// subject features (`Subject`) of the rules that name something in
@@ -324,6 +342,17 @@ pub const Features = struct {
     subject_keys: std.StringHashMapUnmanaged(void) = .empty,
     /// The subject feature of the rule being added (`addContents`).
     subject: Subject = .whole,
+    /// Some selector reads a state a form control's presence elsewhere can
+    /// change: a form's or fieldset's :valid/:invalid (or :user-valid,
+    /// :user-invalid), a :default submit button, a radio group's
+    /// :indeterminate (`insertionReachesDocument`).
+    reads_form_aggregate: bool = false,
+    /// How the compounds holding each attribute-driven pseudo-class
+    /// (`PseudoGroup`) relate to their selector's subject, merged: what a
+    /// change of an attribute driving it reaches beyond the element itself
+    /// (Blink's pseudo invalidation sets, scheduled by
+    /// Element::PseudoStateChanged).
+    pseudo: [@typeInfo(PseudoGroup).@"enum".field_names.len]Relation = @splat(.{}),
     /// How many descendant walks (`invalidateDescendants`) changes of this
     /// document have made: a count tests read.
     descendant_walks: u64 = 0,
@@ -555,6 +584,25 @@ pub const Features = struct {
         @field(self.structural, part) = @field(self.structural, part).merge(add);
     }
 
+    /// An attribute-driven pseudo-class in a compound of relation `outer`.
+    fn notePseudo(self: *Features, group: PseudoGroup, outer: Outer, ctx: Context) void {
+        const add: Relation = switch (ctx) {
+            .plain => relationFor(outer),
+            .has => .{ .in_has = true },
+            .scope => .{ .document = true },
+        };
+        self.pseudo[@backingInt(group)] = self.pseudo[@backingInt(group)].merge(add);
+    }
+
+    /// The merged relation of the pseudo-classes in `groups`.
+    fn pseudoRelation(self: *const Features, groups: PseudoGroups) Relation {
+        var relation: Relation = .{};
+        inline for (@typeInfo(PseudoGroup).@"enum".field_names, @typeInfo(PseudoGroup).@"enum".field_values) |name, value| {
+            if (@field(groups, name)) relation = relation.merge(self.pseudo[value]);
+        }
+        return relation;
+    }
+
     fn addCompound(self: *Features, compound: *const selector.CompoundSelector, relation: Outer, ctx: Context) Allocator.Error!void {
         if (ctx == .has and !carriesValue(compound)) self.has_universal = true;
         for (compound.simple_selectors) |*simple| switch (simple.*) {
@@ -601,6 +649,30 @@ pub const Features = struct {
                     self.noteStructural("backward", relation, ctx);
                 },
                 .Empty => self.noteStructural("empty", relation, ctx),
+                .Valid, .Invalid, .UserValid, .UserInvalid => {
+                    self.reads_form_aggregate = true;
+                    self.notePseudo(.validity, relation, ctx);
+                },
+                .Default => {
+                    self.reads_form_aggregate = true;
+                    self.notePseudo(.default, relation, ctx);
+                },
+                .Indeterminate => {
+                    self.reads_form_aggregate = true;
+                    self.notePseudo(.indeterminate, relation, ctx);
+                },
+                .Link, .AnyLink, .Visited => self.notePseudo(.link, relation, ctx),
+                .Enabled, .Disabled => self.notePseudo(.disabled, relation, ctx),
+                .Checked => self.notePseudo(.checked, relation, ctx),
+                .Required, .Optional => self.notePseudo(.required, relation, ctx),
+                .ReadOnly, .ReadWrite => self.notePseudo(.read_write, relation, ctx),
+                .PlaceholderShown => self.notePseudo(.placeholder, relation, ctx),
+                .InRange, .OutOfRange => self.notePseudo(.range, relation, ctx),
+                .Open, .Modal => self.notePseudo(.open, relation, ctx),
+                .PopoverOpen => self.notePseudo(.popover, relation, ctx),
+                .Lang => self.notePseudo(.lang, relation, ctx),
+                .Dir => self.notePseudo(.dir, relation, ctx),
+                .Heading => self.notePseudo(.heading, relation, ctx),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| {
                     if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
@@ -696,7 +768,7 @@ pub const Features = struct {
                 set.whole = true;
                 set.keys.clearAndFree(self.allocator);
             },
-            .key => |key| {
+            .keys => |keys| for (keys.items[0..keys.len]) |key| {
                 try set.keys.put(self.allocator, key, {});
                 set.kinds.include(key);
             },
@@ -709,6 +781,14 @@ pub const Features = struct {
     /// a local name - each one every element the compound matches carries;
     /// `whole` when it names none (`*`, a pseudo-class alone).
     fn subjectOf(self: *Features, compound: *const selector.CompoundSelector) Allocator.Error!Subject {
+        var keys: SubjectKeys = .{};
+        if (!try self.addSubjectKeys(compound, &keys, 0)) return .whole;
+        return .{ .keys = keys };
+    }
+
+    /// The keys of `compound` (`Subject`) into `keys`; false when it names
+    /// none, or more than `keys` holds.
+    fn addSubjectKeys(self: *Features, compound: *const selector.CompoundSelector, keys: *SubjectKeys, depth: u8) Allocator.Error!bool {
         var best: ?struct { kind: Kind, name: []const u8 } = null;
         for (compound.simple_selectors) |*simple| switch (simple.*) {
             .Id => |id| best = .{ .kind = .id, .name = id.id },
@@ -726,9 +806,38 @@ pub const Features = struct {
             },
             else => {},
         };
-        const found = best orelse return .whole;
+        if (best) |found| {
+            const key = try self.internSubjectKey(found.kind, found.name) orelse return false;
+            return keys.add(key);
+        }
+        // An :is() or :where() whose every argument's subject compound names
+        // something: one of theirs (NarrowToFeatures). Bounded in depth.
+        if (depth == 4) return false;
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .PseudoClass => |pseudo| switch (pseudo.kind) {
+                .Is, .Where => |list| {
+                    const mark = keys.len;
+                    var all = list.selectors.len != 0;
+                    for (list.selectors) |*complex| {
+                        if (!try self.addSubjectKeys(&complex.compound, keys, depth + 1)) {
+                            all = false;
+                            break;
+                        }
+                    }
+                    if (all) return true;
+                    keys.len = mark;
+                },
+                else => {},
+            },
+            else => {},
+        };
+        return false;
+    }
+
+    /// `kind`:`name` interned in `subject_keys`; null when too long to key.
+    fn internSubjectKey(self: *Features, kind: Kind, name: []const u8) Allocator.Error!?[]const u8 {
         var buffer: [key_capacity]u8 = undefined;
-        const key = keyOf(&buffer, found.kind, found.name) orelse return .whole;
+        const key = keyOf(&buffer, kind, name) orelse return null;
         const entry = try self.subject_keys.getOrPut(self.allocator, key);
         if (!entry.found_existing) {
             entry.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
@@ -736,7 +845,7 @@ pub const Features = struct {
                 return err;
             };
         }
-        return .{ .key = entry.key_ptr.* };
+        return entry.key_ptr.*;
     }
 
     fn lookup(self: *const Features, kind: Kind, name: []const u8) Relation {
@@ -781,24 +890,218 @@ fn keyOf(buffer: *[key_capacity]u8, kind: Kind, name: []const u8) ?[]const u8 {
 /// instance follows), and every attribute not listed.
 const Modelled = enum { class, id, style, other };
 
-fn modelled(local_name: []const u8, element_namespace: ?[]const u8) ?Modelled {
-    if (std.mem.eql(u8, local_name, "class")) return .class;
-    if (std.mem.eql(u8, local_name, "id")) return .id;
-    if (std.mem.eql(u8, local_name, "style")) return .style;
-    if (std.mem.startsWith(u8, local_name, "data-") or std.mem.startsWith(u8, local_name, "aria-")) return .other;
-    for (inert_attributes) |name| if (std.mem.eql(u8, local_name, name)) return .other;
-    if (std.mem.eql(u8, local_name, "width") or std.mem.eql(u8, local_name, "height")) {
-        const ns = element_namespace orelse return null;
-        if (std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return .other;
+/// The attribute-driven pseudo-classes, grouped by the attributes that
+/// drive them (`readersOf`).
+const PseudoGroup = enum(u4) { link, disabled, checked, default, indeterminate, required, read_write, placeholder, validity, range, open, popover, lang, dir, heading };
+
+const PseudoGroups = packed struct(u16) {
+    link: bool = false,
+    disabled: bool = false,
+    checked: bool = false,
+    default: bool = false,
+    indeterminate: bool = false,
+    required: bool = false,
+    read_write: bool = false,
+    placeholder: bool = false,
+    validity: bool = false,
+    range: bool = false,
+    open: bool = false,
+    popover: bool = false,
+    lang: bool = false,
+    dir: bool = false,
+    heading: bool = false,
+    _: u1 = 0,
+};
+
+/// What reads an attribute of an element ([ruling stylerecalc1-13], the
+/// audited reader table; it replaces ruling stylerecalc1-2's allowlist,
+/// whose default was the whole document). Every attribute is read by the
+/// selectors naming it (keyed by its local name, as Blink's
+/// StyleEngine::AttributeChangedForElement keys every attribute, namespaced
+/// or not), and the element itself is always invalidated - which covers
+/// every reader of the element's own style: presentational hints (Blink's
+/// IsPresentationAttribute / CollectStyleForPresentationAttribute), SVG
+/// presentation attributes (SVGElement::CollectStyleForPresentationAttribute),
+/// the style attribute. The rows are the readers beyond the element: the
+/// pseudo-classes an attribute drives (Blink's per-element
+/// PseudoStateChanged calls in ParseAttribute), inherited state (its
+/// subtree), and the few attributes that reach the whole document. The
+/// attribute oracle in tests/html/stylerecalc1_forced_read_test.zig checks
+/// the table against a full recompute; a reader it finds gets a row.
+const Readers = struct {
+    which: Modelled = .other,
+    pseudo: PseudoGroups = .{},
+    /// The element's subtree reads it (an inherited state).
+    subtree: bool = false,
+    /// A form-owner or radio-group state reads it: the whole document when
+    /// the sheets read one (Features.reads_form_aggregate).
+    form: bool = false,
+    /// It may change a dir=auto ancestor's direction.
+    auto_dir_ancestor: bool = false,
+    /// The whole document reads it.
+    document: bool = false,
+};
+
+const html_ns = "http://www.w3.org/1999/xhtml";
+const svg_ns = "http://www.w3.org/2000/svg";
+const xlink_ns = "http://www.w3.org/1999/xlink";
+const xml_ns = "http://www.w3.org/XML/1998/namespace";
+
+fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]const u8, old: ?[]const u8, new: ?[]const u8) Readers {
+    const data = element_data.of(element) orelse return .{ .document = true };
+    const element_ns = data.namespaceSlice() orelse "";
+    const html = std.mem.eql(u8, element_ns, html_ns);
+    const svg = std.mem.eql(u8, element_ns, svg_ns);
+    const tag = data.localName();
+    const is = struct {
+        fn eq(a: []const u8, b: []const u8) bool {
+            return std.mem.eql(u8, a, b);
+        }
+    }.eq;
+    // A namespaced attribute: xml:lang reads as lang (Blink
+    // Element::AttributeChanged: xml:lang -> PseudoStateChanged(kPseudoLang)
+    // for this and descendants), xlink:href on an SVG a as href (its :link);
+    // the rest - xmlns declarations, xml:space, xlink:title - by the
+    // selectors naming them.
+    if (namespace) |ns| {
+        if (is(ns, xml_ns) and is(local_name, "lang")) return .{ .pseudo = .{ .lang = true }, .subtree = true };
+        if (is(ns, xlink_ns) and is(local_name, "href") and svg) return .{ .pseudo = .{ .link = true } };
+        return .{};
+    }
+    if (is(local_name, "class")) return .{ .which = .class };
+    if (is(local_name, "id")) return .{ .which = .id };
+    if (is(local_name, "style")) return .{ .which = .style };
+    // :lang() of the element and every descendant without its own (Blink
+    // Element::AttributeChanged, kLangAttr: PseudoStateChangedForThisAndDescendants).
+    if (is(local_name, "lang")) return .{ .pseudo = .{ .lang = true }, .subtree = true };
+    // :dir() of the element and its descendants, and a dir=auto ancestor's
+    // direction, which skips descendants with a dir attribute (Blink
+    // HTMLElement::DirAttributeChanged and
+    // AdjustDirectionalityIfNeededAfterChildAttributeChanged).
+    if (is(local_name, "dir")) return .{ .pseudo = .{ .dir = true }, .subtree = true, .auto_dir_ancestor = true };
+    // The slot a light child is assigned to, or a slot's name: the
+    // assignment (Blink HTMLSlotElement / Element::SlotAttributeChanged ->
+    // slot assignment recalc).
+    if (is(local_name, "slot")) return .{ .document = true };
+    if (svg) {
+        // An SVG a's link (Blink SVGAElement::SvgAttributeChanged ->
+        // PseudoStateChanged(kPseudoLink)).
+        if (is(local_name, "href") and is(tag, "a")) return .{ .pseudo = .{ .link = true } };
+        return .{};
+    }
+    if (!html) return .{};
+    if (is(tag, "slot") and is(local_name, "name")) return .{ .document = true };
+    // The computed heading levels of the element's shadow-including
+    // descendant headings, which add every HTML ancestor's headingoffset up
+    // to the first with headingreset (HTML "get an element's computed
+    // heading offset"; :heading()): WebKit HTMLElement::attributeChanged,
+    // headingoffset / headingreset ->
+    // updateEffectiveHeadingOffsetForElementAndDescendants; Gecko
+    // nsGenericHTMLElement::AfterSetAttr -> UpdateHeadingElementsOffsetChange
+    // ("all shadow-including descendant heading elements should be
+    // updated").
+    if (is(local_name, "headingoffset") or is(local_name, "headingreset")) return .{ .pseudo = .{ .heading = true }, .subtree = true };
+    // A hyperlink's :link / :any-link / :visited (Blink HTMLAnchorElement::
+    // ParseAttribute and HTMLAreaElement: PseudoStateChanged(kPseudoLink)).
+    if (is(local_name, "href") and (is(tag, "a") or is(tag, "area") or is(tag, "link"))) return .{ .pseudo = .{ .link = true } };
+    // The base URL every relative URL resolves against.
+    if (is(local_name, "href") and is(tag, "base")) return .{ .document = true };
+    // The body's link colors (Blink HTMLBodyElement::ParseAttribute: link,
+    // vlink, alink set the document's TextLinkColors and restyle all).
+    if (is(tag, "body") and (is(local_name, "link") or is(local_name, "vlink") or is(local_name, "alink"))) return .{ .document = true };
+    // A color-scheme meta: the root's used color scheme (Blink
+    // HTMLMetaElement::NameRemoved / ProcessContent -> ColorSchemeMetaChanged).
+    if (is(tag, "meta") and (is(local_name, "name") or is(local_name, "content"))) {
+        const named = data.findValue(null, "name") orelse "";
+        const was = if (is(local_name, "name")) old orelse "" else named;
+        const now = if (is(local_name, "name")) new orelse "" else named;
+        if (std.ascii.eqlIgnoreCase(was, "color-scheme") or std.ascii.eqlIgnoreCase(now, "color-scheme")) return .{ .document = true };
+        return .{};
+    }
+    // A table's borders, padding and spacing style its cells (Blink
+    // HTMLTableElement::ParseAttribute -> SetNeedsTableStyleRecalc and
+    // AdditionalCellStyle). Crane has no cellpadding hint yet (GitHub #238):
+    // the row stands for when it has.
+    if (is(tag, "table") and (is(local_name, "border") or is(local_name, "cellpadding") or is(local_name, "cellspacing") or is(local_name, "rules") or is(local_name, "frame"))) return .{ .subtree = true };
+    // Editing hosts' :read-write (Blink HTMLElement::ParseAttribute,
+    // contenteditable -> PseudoStateChangedForThisAndDescendants).
+    if (is(local_name, "contenteditable")) return .{ .pseudo = .{ .read_write = true }, .subtree = true };
+    // Exported parts reach the host's shadow trees' ::part() matches.
+    if (is(local_name, "exportparts")) return .{ .subtree = true };
+    // A dialog's or details' openness; a popover's (Blink
+    // HTMLDetailsElement / HTMLDialogElement ParseAttribute ->
+    // PseudoStateChanged(kPseudoOpen); HTMLElement popover).
+    if (is(local_name, "open")) return .{ .pseudo = .{ .open = true }, .subtree = true };
+    if (is(local_name, "popover")) return .{ .pseudo = .{ .popover = true } };
+    // disabled: the element's and, for a fieldset, an optgroup or a select,
+    // their descendants' :disabled / :enabled (Blink
+    // HTMLFormControlElement::DisabledAttributeChanged,
+    // HTMLFieldSetElement::DisabledAttributeChanged ->
+    // InvalidateDisabledStateUnder, HTMLOptGroupElement).
+    // A disabled control is barred from constraint validation, so it
+    // matches neither :in-range nor :out-of-range (HTML's :in-range is for
+    // candidates for constraint validation; Crane's range() reads
+    // willValidate).
+    if (is(local_name, "disabled")) return .{
+        .pseudo = .{ .disabled = true, .read_write = true, .validity = true, .default = true, .range = true },
+        .subtree = is(tag, "fieldset") or is(tag, "optgroup") or is(tag, "select") or is(tag, "option"),
+        .form = true,
+    };
+    // The form-control states (Blink HTMLInputElement::ParseAttribute and
+    // its InputType, HTMLOptionElement, HTMLTextAreaElement,
+    // HTMLSelectElement: PseudoStateChanged for each), and the form owner's
+    // and radio group's when the sheets read them.
+    const form_control = is(tag, "input") or is(tag, "button") or is(tag, "select") or is(tag, "textarea") or is(tag, "option") or
+        is(tag, "optgroup") or is(tag, "output") or is(tag, "fieldset") or is(tag, "form") or is(tag, "progress") or is(tag, "meter") or
+        is(tag, "object") or @import("../custom_elements.zig").isFormAssociated(element);
+    if (form_control) {
+        if (is(local_name, "type")) return .{ .pseudo = all_form_states, .subtree = true, .form = true };
+        if (is(local_name, "checked") or is(local_name, "selected")) return .{ .pseudo = .{ .checked = true, .default = true, .indeterminate = true, .validity = true }, .subtree = is(tag, "option"), .form = true };
+        if (is(local_name, "value")) return .{ .pseudo = .{ .placeholder = true, .validity = true, .range = true, .indeterminate = true, .checked = true }, .subtree = is(tag, "option"), .form = true };
+        if (is(local_name, "name")) return .{ .pseudo = .{ .checked = true, .indeterminate = true, .validity = true }, .form = true };
+        if (is(local_name, "required")) return .{ .pseudo = .{ .required = true, .validity = true }, .form = true };
+        // "A readonly input matches neither :in-range nor :out-of-range"
+        // (Blink HTMLInputElement::ParseAttribute, kReadonlyAttr ->
+        // InputType::InRangeChanged).
+        if (is(local_name, "readonly")) return .{ .pseudo = .{ .read_write = true, .validity = true, .range = true }, .form = true };
+        if (is(local_name, "placeholder")) return .{ .pseudo = .{ .placeholder = true } };
+        if (is(local_name, "min") or is(local_name, "max") or is(local_name, "step") or is(local_name, "pattern") or
+            is(local_name, "minlength") or is(local_name, "maxlength") or is(local_name, "low") or is(local_name, "high") or is(local_name, "optimum"))
+            return .{ .pseudo = .{ .validity = true, .range = true }, .form = true };
+        if (is(local_name, "multiple") or is(local_name, "size")) return .{ .pseudo = .{ .validity = true }, .subtree = is(tag, "select"), .form = true };
+        if (is(local_name, "form") or is(local_name, "novalidate") or is(local_name, "formnovalidate")) return .{ .pseudo = .{ .validity = true, .default = true }, .form = true };
+        if (is(local_name, "label") or is(local_name, "list")) return .{ .subtree = is(tag, "option") or is(tag, "optgroup") };
+    }
+    return .{};
+}
+
+const all_form_states: PseudoGroups = .{
+    .disabled = true,
+    .checked = true,
+    .default = true,
+    .indeterminate = true,
+    .required = true,
+    .read_write = true,
+    .placeholder = true,
+    .validity = true,
+    .range = true,
+    .link = true,
+    .open = true,
+};
+
+/// The nearest ancestor whose direction is auto and reads `node`'s
+/// subtree's text - the walk stops at an ancestor with any other dir.
+fn autoDirectionAncestor(node: *NodeBase) ?*NodeBase {
+    var at = node.parent_node;
+    while (at) |ancestor| : (at = ancestor.parent_node) {
+        if (ancestor.node_type != NodeBase.ELEMENT_NODE) return null;
+        const element = ancestor.registeredInstance() orelse return null;
+        const data = element_data.of(element) orelse return null;
+        if (data.findValue(null, "dir")) |dir| return if (std.ascii.eqlIgnoreCase(dir, "auto")) ancestor else null;
+        if (std.mem.eql(u8, data.localName(), "bdi")) return ancestor;
     }
     return null;
 }
-
-const inert_attributes = [_][]const u8{
-    "title", "role",    "alt",        "src",         "srcset",         "sizes",
-    "nonce", "loading", "decoding",   "crossorigin", "referrerpolicy", "integrity",
-    "async", "defer",   "http-equiv",
-};
 
 /// What a change of `local_name` from `old` to `new` reaches through the
 /// sheets' names (`Change`).
@@ -956,7 +1259,6 @@ fn elementSibling(node: *NodeBase, comptime forward: bool) ?*NodeBase {
 /// reaches what this does not model, when the tree version's move stands
 /// and every style of the document is stale, as before.
 pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old: ?[]const u8, new: ?[]const u8, namespace: ?[]const u8) void {
-    if (namespace != null) return;
     const node = instance_bridge.getNodeBase(element) orelse return;
     // A document whose style was never read has none cached: the move
     // costs nothing, and nothing here is looked up (NodeBase.DocumentBits.
@@ -973,7 +1275,9 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // (`readEngine`): tests/perf's dom.setter-loop and dom.class-list build
     // detached trees attribute by attribute.
     if (!node.is_connected) return detachedChangeHandled(node);
-    const which = modelled(local_name, if (element_data.of(element)) |data| data.namespaceSlice() else null) orelse return;
+    const reads = readersOf(element, local_name, namespace, old, new);
+    if (reads.document) return;
+    const which = reads.which;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
     // A document whose style was never read has none cached: the move
@@ -1027,6 +1331,17 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // The serial this change's walk memos stand under (WalkMemo).
     features.noteSerial(node);
     var change = changeOf(features, which, local_name, old, new);
+    // What reads the attribute beyond the selectors naming it: the states
+    // of the pseudo-classes it drives, where the sheets read them, and the
+    // element's subtree for an inherited one (`readersOf`).
+    if (reads.form and features.reads_form_aggregate) return;
+    const pseudo = features.pseudoRelation(reads.pseudo);
+    change.relation = change.relation.merge(pseudo);
+    if (pseudo.ancestor or reads.subtree) {
+        change.relation.ancestor = true;
+        change.whole = true;
+    }
+    if (reads.auto_dir_ancestor) if (autoDirectionAncestor(node)) |ancestor| if (!invalidate(ancestor, false)) return;
     const relation = change.relation;
     if (relation.document) return;
     // A :has() argument names it: the anchors above it and before it
@@ -1036,6 +1351,16 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // through the :has() rule sets).
     if (relation.in_has) {
         if (features.has_opaque) return;
+        // A state the element's descendants take from it (`reads.subtree`:
+        // lang, dir, headingoffset, a fieldset's disabled): the element is
+        // an anchor above them as well, whose :has() rules reach its
+        // siblings (Blink's PseudoStateChangedForThisAndDescendants and
+        // Gecko's UpdateHeadingElementsOffsetChange change each
+        // descendant's state, and each change invalidates that
+        // descendant's :has() anchors - the element among them; WPT's
+        // css/selectors/invalidation/heading-pseudo-class-in-has-with-
+        // headingoffset.html, `#ancestor:has(:heading(1)) ~ #x`).
+        if (reads.subtree) if (element_style.existingOf(element)) |state| if (!invalidateHasAnchor(features, node, state.structure)) return;
         const parent = node.parent_node orelse return;
         if (!walkHasAnchors(features, parent, elementSibling(node, false))) return;
     }
@@ -1370,6 +1695,36 @@ fn documentWideElement(element: *runtime.Instance) ?DocumentWide {
     return null;
 }
 
+/// Whether inserting or removing `element` (of `kind`) reaches a style
+/// beyond its own subtree. Form controls: only through a state that reads
+/// their presence elsewhere - a form's or fieldset's validity, the form's
+/// default button, a radio group's indeterminacy (Blink invalidates exactly
+/// those from HTMLFormControlElement::InsertedInto / RemovedFrom and
+/// HTMLFormElement::Associate / Disassociate: PseudoStateChanged(
+/// kPseudoDefault / kPseudoValid / kPseudoInvalid / kPseudoIndeterminate)),
+/// so when no selector reads one, nothing else; a legend: the disabledness
+/// of its fieldset's other descendants (HTMLFieldSetElement::
+/// ChildrenChanged -> InvalidateDisabledStateUnder). A meta: only the
+/// pragma that sets the content language (:lang()) or the meta that names
+/// the color schemes (the root's used color scheme) - Blink
+/// HTMLMetaElement::ProcessContent. A base, a slot and the root elements:
+/// always.
+fn insertionReachesDocument(features: *const Features, element: *runtime.Instance, kind: DocumentWide) bool {
+    const data = element_data.of(element) orelse return true;
+    const name = data.localName();
+    return switch (kind) {
+        .form => features.reads_form_aggregate or std.mem.eql(u8, name, "legend"),
+        .document_metadata => if (std.mem.eql(u8, name, "meta")) metaReachesDocument(data) else true,
+        .slot, .root => true,
+    };
+}
+
+fn metaReachesDocument(data: element_data.View) bool {
+    if (data.findValue(null, "http-equiv")) |pragma| if (std.ascii.eqlIgnoreCase(pragma, "content-language")) return true;
+    if (data.findValue(null, "name")) |meta_name| if (std.ascii.eqlIgnoreCase(meta_name, "color-scheme")) return true;
+    return false;
+}
+
 fn documentWideParent(element: *runtime.Instance) bool {
     const data = element_data.of(element) orelse return true;
     const ns = data.namespaceSlice() orelse return false;
@@ -1381,11 +1736,11 @@ fn documentWideParent(element: *runtime.Instance) bool {
 
 /// Whether `root`'s inclusive light subtree holds an element of
 /// `documentWideElement`.
-fn subtreeIsDocumentWide(root: *NodeBase) bool {
+fn subtreeIsDocumentWide(features: *const Features, root: *NodeBase) bool {
     var at: ?*NodeBase = root;
     while (at) |node| {
         if (node.node_type == NodeBase.ELEMENT_NODE) {
-            if (node.registeredInstance()) |element| if (documentWideElement(element) != null) return true;
+            if (node.registeredInstance()) |element| if (documentWideElement(element)) |kind| if (insertionReachesDocument(features, element, kind)) return true;
             if (node.firstChild()) |child| {
                 at = child;
                 continue;
@@ -1500,20 +1855,32 @@ fn invalidateStructural(element: *NodeBase, relation: Relation) bool {
 /// animation on it starts there. False when its ancestors cannot be marked.
 fn markInserted(node: *NodeBase) bool {
     const element = node.registeredInstance() orelse return false;
-    const state = element_style.of(element) orelse return false;
-    if (state.cached) |*cached| {
-        cached.keep_serial = false;
-        cached.invalidated = true;
-        for (state.pseudo.items) |*p| p.cached.invalidated = true;
+    // An element never styled carries no mark and gets no style state here
+    // ([ruling stylerecalc1-18]): a control's first ElementStyle is its first
+    // style (its style-state-created hook, read by
+    // font_loading.controlValueChanged). The marked update resolves a
+    // state-less element it reaches under a marked ancestor as a whole
+    // subtree (engine.collectMarked) - Blink's inserted node carries its own
+    // NeedsStyleRecalc flag (Node::SetNeedsStyleRecalc), no ComputedStyle.
+    if (element_style.existingOf(element)) |state| {
+        if (state.cached) |*cached| {
+            cached.keep_serial = false;
+            cached.invalidated = true;
+            for (state.pseudo.items) |*p| p.cached.invalidated = true;
+        }
+        state.walk.subtree = true;
     }
-    state.walk.subtree = true;
+    // The ancestors that have a style state carry the mark down to it
+    // (Blink's Node::MarkAncestorsWithChildNeedsStyleRecalc); one never
+    // styled is passed over - the update reaches it under the next marked
+    // ancestor up, and resolves its whole subtree.
     var at = node;
     while (shadowIncludingParentElement(at)) |parent| {
+        at = parent;
         const parent_element = parent.registeredInstance() orelse return false;
-        const parent_state = element_style.existingOf(parent_element) orelse return false;
+        const parent_state = element_style.existingOf(parent_element) orelse continue;
         if (parent_state.walk.descendants) break;
         parent_state.walk.descendants = true;
-        at = parent;
     }
     return true;
 }
@@ -1607,10 +1974,10 @@ fn walkHasAnchors(features: *Features, from: *NodeBase, before: ?*NodeBase) bool
             while (at) |sibling| : (at = elementSibling(sibling, false)) {
                 const sibling_element = sibling.registeredInstance() orelse return false;
                 const sibling_state = element_style.existingOf(sibling_element) orelse continue;
-                if (sibling_state.structure.has_anchor and !invalidateHasAnchor(features, sibling)) return false;
+                if (!invalidateHasAnchor(features, sibling, sibling_state.structure)) return false;
             }
         };
-        if (holder_state.structure.has_anchor and !invalidateHasAnchor(features, holder)) return false;
+        if (!invalidateHasAnchor(features, holder, holder_state.structure)) return false;
         if (host != null) return true;
         scan = elementSibling(parent, false);
         parent = parent.parent_node orelse return true;
@@ -1632,7 +1999,16 @@ fn shadowHostOf(node: *NodeBase) ?*NodeBase {
 /// subtree (through its serial), its next or later siblings (Blink's
 /// StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc for a
 /// subject :has(), the :has() invalidation sets for a non-subject one).
-fn invalidateHasAnchor(features: *Features, anchor: *NodeBase) bool {
+fn invalidateHasAnchor(features: *Features, anchor: *NodeBase, structure: element_style.ElementStyle.Structure) bool {
+    // An anchor of :has() in subject compounds only: itself, keeping its
+    // serial when its style comes out equal (Blink's
+    // StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc
+    // with kLocalStyleChange for AffectedBySubjectHas). The sheets'
+    // has_outer is what matches on a non-subject anchor.
+    if (!structure.has_non_subject_anchor) {
+        if (!structure.has_anchor) return true;
+        return invalidate(anchor, !anchor.is_shadow_host);
+    }
     const outer = features.has_outer;
     // A :has() in an ancestor position: the anchor as a subject, and the
     // descendants its rules' subjects can match (queue 233), unless one of
@@ -1683,10 +2059,11 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // Document-wide, by what the change reaches (each a reason above):
     // a :has() whose argument can match above its anchor;
     if (features.has_opaque) return false;
-    // a Document's or a shadow root's children carry no flags (the
-    // matcher records on elements), and a use element's instances match
-    // another tree's sheets;
-    if (parent.node_type != NodeBase.ELEMENT_NODE) return false;
+    // a Document's children (a shadow root's are handled below, with every
+    // structural relation taken as read), and a use element's instances,
+    // which match another tree's sheets;
+    const shadow_root = parent.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE and shadowHostOf(parent) != null;
+    if (parent.node_type != NodeBase.ELEMENT_NODE and !shadow_root) return false;
     if (inUseShadowTree(parent)) return false;
     // a shadow host's light children are assigned to slots;
     if (parent.is_shadow_host) return false;
@@ -1695,19 +2072,39 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // assignment; a select's, an optgroup's, an option's or a datalist's
     // are the options and the button whose states and inheritance
     // (engine.isSelectButton) follow their order;
-    if (documentWideParent(parent_element)) return false;
+    if (!shadow_root and documentWideParent(parent_element)) return false;
     // the elements whose insertion or removal reaches a style outside the
     // selectors (`DocumentWide`);
-    if (node.node_type == NodeBase.ELEMENT_NODE and subtreeIsDocumentWide(node)) return false;
+    if (node.node_type == NodeBase.ELEMENT_NODE and subtreeIsDocumentWide(features, node)) return false;
     // what reads the text and the elements under the parent: a dir=auto
     // element's direction, a textarea's value; a host's light tree, a
     // select's contents.
     const readers = textReaders(parent);
     if (readers == .document_wide) return false;
-    // A parent with no style state may have lost a structural flag the
-    // matcher could not record (selector_matching.recordStructure).
-    const parent_state = element_style.existingOf(parent_element) orelse return false;
-    const flags = parent_state.structure;
+    // A parent whose style was never resolved records no structure (the
+    // matcher records it while it matches the parent's children:
+    // selector_matching.recordStructure), and no cached style under it can
+    // exist - a read of anything under it resolves it first (the lineage):
+    // its :empty and its children's positions reach no cached style (Blink's
+    // ContainerNode::ChildrenChanged checks the ChildrenAffectedBy* flags
+    // style recalc sets, none on an element never recalculated). The :has()
+    // anchors above it and the text readers are still reached.
+    //
+    // A shadow root records no structure: the matcher records a child's
+    // structural reads on its parent element, and a shadow root is none
+    // (Blink records them on the ShadowRoot itself - SelectorChecker sets
+    // the ContainerNode's ChildrenAffectedBy* restyle flags on the
+    // parentNode, and ContainerNode::CheckForSiblingStyleChanges reads them
+    // for any container). Every structural relation of its children is
+    // taken as read: the cost is its children, not the document's elements.
+    const flags: element_style.ElementStyle.Structure = if (shadow_root) .{
+        .first_child = true,
+        .last_child = true,
+        .forward = true,
+        .backward = true,
+        .direct_adjacent = true,
+        .indirect_adjacent = true,
+    } else if (element_style.existingOf(parent_element)) |state| state.structure else .{};
     // The :has() anchors the change may reach: when an argument reads
     // positions or any element, or names something in the inserted or
     // removed subtree (Blink's StyleEngine::
