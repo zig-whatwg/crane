@@ -1774,7 +1774,7 @@ fn chainOracle1() !void {
 }
 
 fn chainOracle2() !void {
-    try chainOracle(std.testing.random_seed +% 0x9e3779b97f4a7c15);
+    try chainOracle(std.testing.random_seed +% 0x9e3779b9);
 }
 
 test "chain oracle 1 of 2: parents' class toggles leave every child's cached style equal to a full recompute" {
@@ -1903,7 +1903,7 @@ fn stateOracle1() !void {
 }
 
 fn stateOracle2() !void {
-    try stateOracle(std.testing.random_seed +% 0x9e3779b97f4a7c15);
+    try stateOracle(std.testing.random_seed +% 0x9e3779b9);
 }
 
 test "state oracle 1 of 2: dynamic state changes leave every cached style equal to a full recompute" {
