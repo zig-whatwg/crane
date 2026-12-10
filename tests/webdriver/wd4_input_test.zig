@@ -247,3 +247,56 @@ fn originsOfAMove() !void {
 test "a pointerMove with no origin is the viewport's; a stale element origin is stale element reference (15.5, 15.6)" {
     try h.onFreshThread(originsOfAMove);
 }
+
+/// A pointerMove to `selector`'s element, as Perform Actions parameters.
+fn moveTo(harness: *h.Harness, selector: []const u8) !void {
+    const element = try reference(harness, selector);
+    defer testing.allocator.free(element);
+    const params = try std.fmt.allocPrint(testing.allocator,
+        \\{{"actions":[{{"type":"pointer","id":"mouse","actions":[{{"type":"pointerMove","x":0,"y":0,"origin":{{"{s}":"{s}"}}}}]}}]}}
+    , .{ h.element_identifier, element });
+    defer testing.allocator.free(params);
+    const moved = try harness.send(.perform_actions, params);
+    defer moved.deinit();
+    _ = try moved.data();
+}
+
+fn mouseOutlivesItsSource() !void {
+    var harness = try h.Harness.start(
+        \\<!doctype html><body><div id=a>a</div><div id=b>b</div>
+        \\<script>
+        \\globalThis.seen = [];
+        \\for (const type of ['mouseout', 'mouseleave', 'pointerout', 'pointerleave', 'mouseover', 'pointerover'])
+        \\  document.addEventListener(type, e => seen.push(type + ':' + e.target.localName + (e.target.id ? '#' + e.target.id : '') + (a.matches(':hover') ? ' a:hover' : '') + (b.matches(':hover') ? ' b:hover' : '')), true);
+        \\</script>
+        \\</body>
+    );
+    defer harness.deinit();
+    try moveTo(&harness, "#a");
+    const first = try seen(&harness);
+    defer testing.allocator.free(first);
+    // Release Actions resets the input state - the sources - and the mouse
+    // stays where it was: a browser's element under the mouse is its own
+    // (Blink's EventHandler last node under the mouse, Gecko's
+    // EventStateManager), not WebDriver's. wptrunner releases before every
+    // action sequence after a test's first, and css/selectors/
+    // hover-boundary-events.html moves from #a to #b across that release.
+    const released = try harness.send(.release_actions, "{}");
+    defer released.deinit();
+    _ = try released.data();
+    const still = try harness.eval("return a.matches(':hover');");
+    defer testing.allocator.free(still);
+    try testing.expectEqualStrings("true", still);
+    try moveTo(&harness, "#b");
+    const events = try seen(&harness);
+    defer testing.allocator.free(events);
+    // The boundary events leave #a, with :hover already on #b.
+    try testing.expect(std.mem.indexOf(u8, events, "pointerout:div#a b:hover") != null);
+    try testing.expect(std.mem.indexOf(u8, events, "mouseout:div#a b:hover") != null);
+    try testing.expect(std.mem.indexOf(u8, events, "mouseleave:div#a b:hover") != null);
+    try testing.expect(std.mem.indexOf(u8, events, "mouseover:div#b b:hover") != null);
+}
+
+test "the mouse stays over its element across Release Actions: the next move leaves it with boundary events (15.8)" {
+    try h.onFreshThread(mouseOutlivesItsSource);
+}
