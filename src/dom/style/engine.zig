@@ -1776,6 +1776,9 @@ fn sameForChildren(a: *const ComputedStyle, b: *const ComputedStyle, explicit: b
     if (a.nonInheritedEqual(b)) return true;
     if (explicit) return false;
     if (!a.display().eql(b.display())) return false;
+    // A child's lone `legacy` computes to its parent's legacy justify-items
+    // (Align 3 7.1; Blink: a JustifyItems change is kInherited).
+    if (!a.get(.justify_items).eql(b.get(.justify_items))) return false;
     if (isQueryContainer(a) or isQueryContainer(b)) return false;
     return true;
 }
@@ -2407,7 +2410,7 @@ fn containerEligibility(raw: *anyopaque, axis: css.math_values.Context.Container
 /// above every important declaration (CSS Transitions 2 4.2; Blink's
 /// active_interpolations_for_transitions beside those for animations).
 fn resolveAnimated(res: *Resolution, element: *runtime.Instance, pseudo: ?[]const u8, ctx: css.cascade.Context, base: *const ComputedStyle) Error!?*ComputedStyle {
-    var above: AboveCascade = .{ .ctx = ctx, .matched = res.matched.items };
+    var above: AboveCascade = .{ .ctx = ctx, .matched = res.matched.items, .inherits = &res.parent_non_inherited };
     const cascader: animations.effect_stack.Cascader = .{ .context = &above, .cascadeAbove = AboveCascade.run };
     var animation_block = try animations.effect_stack.animatedBlock(res.allocator, element, pseudo, base, cascader, .animations);
     defer if (animation_block) |*b| b.deinit();
@@ -2418,7 +2421,20 @@ fn resolveAnimated(res: *Resolution, element: *runtime.Instance, pseudo: ?[]cons
     defer res.matched.shrinkRetainingCapacity(restore);
     if (animation_block) |*b| try res.matched.append(res.allocator, .{ .block = b, .source = .{ .origin = .animation } });
     if (transition_block) |*b| try res.matched.append(res.allocator, .{ .block = b, .source = .{ .origin = .transition } });
-    return try css.cascade.cascade(ctx, res.matched.items);
+    return try cascadeRecorded(res, ctx, res.matched.items);
+}
+
+/// The cascade over `matched`, recording whether it took a non-inherited
+/// value from the parent (Resolution.parent_non_inherited): every cascade
+/// a resolution runs - the animated one, SMIL's, @starting-style's - as
+/// cascadeOrHit records its own.
+fn cascadeRecorded(res: *Resolution, ctx: css.cascade.Context, matched: []const Matched) Error!*ComputedStyle {
+    var deps: css.cascade.Dependencies = .{};
+    var recording = ctx;
+    recording.dependencies = &deps;
+    const style = try css.cascade.cascade(recording, matched);
+    if (deps.parent_non_inherited) res.parent_non_inherited = true;
+    return style;
 }
 
 /// SVG Animations 2 2.6: the override style of `element`'s CSS property
@@ -2443,9 +2459,9 @@ fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Co
         without[count] = entry;
         count += 1;
     }
-    const underlying = try css.cascade.cascade(ctx, without[0..count]);
+    const underlying = try cascadeRecorded(res, ctx, without[0..count]);
     defer underlying.destroy();
-    var above: AboveCascade = .{ .ctx = ctx, .matched = without[0..count] };
+    var above: AboveCascade = .{ .ctx = ctx, .matched = without[0..count], .inherits = &res.parent_non_inherited };
     const cascader: animations.effect_stack.Cascader = .{ .context = &above, .cascadeAbove = AboveCascade.run };
     var computed = (try smil_animations.computedOverrideBlock(ctx.allocator, res.document, element, underlying, cascader)) orelse return null;
     const block = res.allocator.create(css.declarations.DeclarationBlock) catch |err| {
@@ -2456,7 +2472,7 @@ fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Co
     out.* = block;
     try res.matched.append(res.allocator, .{ .block = block, .source = res.smil_source });
     res.own_blocks = true;
-    return try css.cascade.cascade(ctx, res.matched.items);
+    return try cascadeRecorded(res, ctx, res.matched.items);
 }
 
 /// The element's cascade with one more block above every origin (5.3.2
@@ -2464,6 +2480,10 @@ fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Co
 const AboveCascade = struct {
     ctx: css.cascade.Context,
     matched: []const Matched,
+    /// Set when a keyframe's or transition's value took a non-inherited
+    /// value from the parent (`inherit` in a keyframe): the resolution's
+    /// Resolution.parent_non_inherited.
+    inherits: *bool,
 
     fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock) Error!*ComputedStyle {
         const self: *AboveCascade = @ptrCast(@alignCast(context));
@@ -2477,7 +2497,12 @@ const AboveCascade = struct {
             len += 1;
         }
         extended[len] = .{ .block = block, .source = .{ .origin = .transition } };
-        return css.cascade.cascade(self.ctx, extended[0 .. len + 1]);
+        var deps: css.cascade.Dependencies = .{};
+        var recording = self.ctx;
+        recording.dependencies = &deps;
+        const style = try css.cascade.cascade(recording, extended[0 .. len + 1]);
+        if (deps.parent_non_inherited) self.inherits.* = true;
+        return style;
     }
 };
 
