@@ -537,6 +537,9 @@ pub const Browser = struct {
         const event_loop = try allocator.create(EventLoop);
         errdefer allocator.destroy(event_loop);
         event_loop.* = try EventLoop.initWithClock(agent, allocator, browser_clock, scope.host_allocator);
+        // A start that fails from here ends the loop it made - its timers,
+        // its sink, what was queued - before the agent ends (GH #310).
+        errdefer event_loop.deinit();
         // The agent's deferred teardown queue, which the loop runs between
         // tasks, and its fetches, which the loop pumps.
         event_loop.deferred_teardown = &agent_host.deferred_teardown;
