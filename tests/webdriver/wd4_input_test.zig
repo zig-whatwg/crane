@@ -187,3 +187,63 @@ fn clicksAndTypes() !void {
 test "Element Click and Element Send Keys (12.5.1, 12.5.3)" {
     try h.onFreshThread(clicksAndTypes);
 }
+
+fn pressesAtTheViewportOrigin() !void {
+    var harness = try h.Harness.start(page);
+    defer harness.deinit();
+    try harness.browser.current_context.?.runScript("document.addEventListener('pointerdown', e => seen.push('pointerdown:' + e.target.localName), true);");
+    // A mouse no action has moved: its press is at the viewport's (0, 0),
+    // the root element without layout.
+    const pressed = try harness.send(.perform_actions,
+        \\{"actions":[{"type":"pointer","id":"fresh","actions":[{"type":"pointerDown","button":0},{"type":"pointerUp","button":0}]}]}
+    );
+    defer pressed.deinit();
+    try testing.expectEqualStrings("null", try pressed.data());
+    const events = try seen(&harness);
+    defer testing.allocator.free(events);
+    try testing.expect(std.mem.indexOf(u8, events, "pointerdown:html") != null);
+    // After Release Actions the sources start again at the origin.
+    const released = try harness.send(.release_actions, "{}");
+    defer released.deinit();
+    _ = try released.data();
+    const again = try harness.send(.perform_actions,
+        \\{"actions":[{"type":"pointer","id":"fresh","actions":[{"type":"pointerDown","button":0},{"type":"pointerUp","button":0}]}]}
+    );
+    defer again.deinit();
+    _ = try again.data();
+}
+
+test "a pointerDown no move placed presses at the viewport's origin: the root element without layout (15.2.3)" {
+    try h.onFreshThread(pressesAtTheViewportOrigin);
+}
+
+fn originsOfAMove() !void {
+    var harness = try h.Harness.start(page);
+    defer harness.deinit();
+    // No origin: the viewport (15.5 "process a pointer move action" step 6),
+    // whose every point is the root element without layout.
+    const moved = try harness.send(.perform_actions,
+        \\{"actions":[{"type":"pointer","id":"m","actions":[{"type":"pointerMove","x":5,"y":5}]}]}
+    );
+    defer moved.deinit();
+    _ = try moved.data();
+    const hovered = try harness.eval("return document.documentElement.matches(':hover');");
+    defer testing.allocator.free(hovered);
+    try testing.expectEqualStrings("true", hovered);
+    // An element origin whose element left the document: stale element
+    // reference, when the action is dispatched ("get a WebElement origin").
+    const button = try reference(&harness, "#button");
+    defer testing.allocator.free(button);
+    try harness.browser.current_context.?.runScript("document.getElementById('button').remove();");
+    const params = try std.fmt.allocPrint(testing.allocator,
+        \\{{"actions":[{{"type":"pointer","id":"m","actions":[{{"type":"pointerMove","origin":{{"{s}":"{s}"}}}}]}}]}}
+    , .{ h.element_identifier, button });
+    defer testing.allocator.free(params);
+    const stale = try harness.send(.perform_actions, params);
+    defer stale.deinit();
+    try testing.expectEqual(h.ErrorCode.stale_element_reference, try stale.errorCode());
+}
+
+test "a pointerMove with no origin is the viewport's; a stale element origin is stale element reference (15.5, 15.6)" {
+    try h.onFreshThread(originsOfAMove);
+}

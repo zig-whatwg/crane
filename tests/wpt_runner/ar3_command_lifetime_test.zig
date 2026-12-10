@@ -116,6 +116,27 @@ test "an action's promise settles with its result or wptrunner's error words, an
     try onFreshThread(answersAndErrors);
 }
 
+/// A BiDi action runs as a task after the message it came in is freed: its
+/// params are the task's own copy, keys and strings included. They were
+/// borrowed from the freed message, and permissions.setPermission read its
+/// descriptor's name from freed memory ("invalid permission descriptor":
+/// geolocation/tojson.https.window.js ERROR in the lane's first smoke run).
+fn bidiActionOutlivesItsMessage() !void {
+    var setup = try Setup.start("<!doctype html><body></body>", "https://web-platform.test:8443/geolocation/tojson.https.window.html");
+    defer setup.deinit();
+    try setup.run("globalThis.result = 'pending'; " ++ comptime action("bidi.permissions.set_permission", "{descriptor: {name: 'geolocation'}, state: 'granted', origin: location.origin}") ++
+        \\
+        \\  .then(() => navigator.permissions.query({ name: 'geolocation' }))
+        \\  .then(status => { result = status.state; }, error => { result = 'rejected:' + error; });
+    );
+    try setup.settle();
+    try setup.run("if (result !== 'granted') throw new Error('bidi set_permission: ' + result);");
+}
+
+test "a BiDi action's params outlive the message they came in" {
+    try onFreshThread(bidiActionOutlivesItsMessage);
+}
+
 // ----------------------------------------------------------------------------
 // Lane flaky5: no permission override outlives its test
 // ----------------------------------------------------------------------------

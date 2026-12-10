@@ -1076,9 +1076,12 @@ fn emptyText() []u8 {
     return @constCast(@as([]const u8, ""));
 }
 
-/// A deep copy of a JSON value, in `arena`.
+/// A deep copy of a JSON value, in `arena` - its strings and keys too: a
+/// command queued as a task outlives the message it was read from.
 fn deepCopy(arena: std.mem.Allocator, value: std.json.Value) !std.json.Value {
     return switch (value) {
+        .string => |text| .{ .string = try arena.dupe(u8, text) },
+        .number_string => |text| .{ .number_string = try arena.dupe(u8, text) },
         .array => |list| blk: {
             var copy = std.json.Array.init(arena);
             for (list.items) |item| try copy.append(try deepCopy(arena, item));
@@ -1087,7 +1090,7 @@ fn deepCopy(arena: std.mem.Allocator, value: std.json.Value) !std.json.Value {
         .object => |object| blk: {
             var copy: std.json.ObjectMap = .empty;
             var it = object.iterator();
-            while (it.next()) |entry| try copy.put(arena, entry.key_ptr.*, try deepCopy(arena, entry.value_ptr.*));
+            while (it.next()) |entry| try copy.put(arena, try arena.dupe(u8, entry.key_ptr.*), try deepCopy(arena, entry.value_ptr.*));
             break :blk .{ .object = copy };
         },
         else => value,
