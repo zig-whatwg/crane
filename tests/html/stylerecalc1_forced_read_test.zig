@@ -1697,6 +1697,45 @@ test "a change of an element's non-inherited values alone leaves its descendants
     try helpers.onFreshThread(nonInheritedChangesStayOnTheirElement);
 }
 
+/// Batch 7 part 2: the readers of a parent's non-inherited values the FULL
+/// A/B at 91ffbe50f found sameForChildren missing, as WPT's
+/// css/css-align/parsing/justify-items-computed.html ("justify-items legacy
+/// depends on inherited value") and web-animations/responsive/*.html
+/// exercise them: a parent's inline style changed between two reads of a
+/// child whose lone `legacy` justify-items, or whose paused animation's
+/// `inherit` keyframe, takes the parent's value.
+fn parentReadsFollowTheParent() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.body.innerHTML = '<div id="container"><div id="target"></div><div id="child"></div></div>';
+        \\const container = document.getElementById('container'), target = document.getElementById('target'), child = document.getElementById('child');
+        \\target.style.justifyItems = 'legacy';
+        \\container.style.justifyItems = 'legacy left';
+        \\if (getComputedStyle(target).justifyItems !== 'legacy left') throw new Error('legacy left: ' + getComputedStyle(target).justifyItems);
+        \\container.style.justifyItems = 'legacy right';
+        \\if (getComputedStyle(target).justifyItems !== 'legacy right') throw new Error('legacy right: ' + getComputedStyle(target).justifyItems);
+        \\container.style.opacity = '1';
+        \\const player = child.animate([{ opacity: 'inherit' }, { opacity: '0.5' }], 10);
+        \\player.pause();
+        \\player.currentTime = 5;
+        \\if (getComputedStyle(child).opacity !== '0.75') throw new Error('opacity at 1: ' + getComputedStyle(child).opacity);
+        \\container.style.opacity = '0.25';
+        \\if (getComputedStyle(child).opacity !== '0.375') throw new Error('opacity at 0.25: ' + getComputedStyle(child).opacity);
+        \\container.style.columnRuleColor = 'rgb(170, 70, 70)';
+        \\const rule = child.animate([{ columnRuleColor: 'inherit' }, { columnRuleColor: 'rgb(70, 70, 170)' }], 10);
+        \\rule.pause();
+        \\rule.currentTime = 5;
+        \\if (getComputedStyle(child).columnRuleColor !== 'rgb(120, 70, 120)') throw new Error('rule 1: ' + getComputedStyle(child).columnRuleColor);
+        \\container.style.columnRuleColor = 'rgb(70, 170, 70)';
+        \\if (getComputedStyle(child).columnRuleColor !== 'rgb(70, 120, 120)') throw new Error('rule 2: ' + getComputedStyle(child).columnRuleColor);
+    );
+}
+
+test "a child's lone legacy justify-items and an inherit keyframe follow the parent's non-inherited changes" {
+    try helpers.onFreshThread(parentReadsFollowTheParent);
+}
+
 /// Batch 7 part 2's exactness oracle: the ways a child reads its parent's
 /// non-inherited values - the parent's display blockifying it (a flex or
 /// grid parent, Display 3 2.7; the cascade's blockifiesChildren), `inherit`
