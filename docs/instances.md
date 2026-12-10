@@ -209,8 +209,15 @@ BroadcastChannel registry, the Web Locks lock managers, the permission store and
 limiter are the Profile's too: a message, a held lock or a permission change reaches every Browser of
 the Profile, each delivered to the receiving realm's own thread as before, and every entry a realm
 made leaves its registry at the realm's global's end (so none outlives its Browser in a Profile's
-registry). A Blob sent across Browsers in a message waits for B5 (its BlobData is still its creator's).
-The rest of the profile column above moves batch by batch (tmp/plans/conc1-design.md sections 9-11).
+registry). Since B5a a Blob's data that reaches another Browser is the Profile's, as Chrome keeps a
+Blob's data in the browser context's BlobStorageContext, not in the renderer that made it: a Blob
+carried by reference in a BroadcastChannel message (a file-backed or composite one) is copied into
+the Profile's memory when posted (`dom.blob_bytes.attachmentsForProfile`), the blob URL store is the
+Profile's and each entry keeps the Profile's copy of its blob's data (`file.BlobURLStore.shared`;
+an entry still leaves at its page's end), and a file a page chooses has its token in the Profile's
+store platform and its source in the Profile's memory (`html.file_selection`), so a Blob of it reads
+in any Browser of the Profile after the one that chose it ended. The rest of the profile column above
+moves batch by batch (tmp/plans/conc1-design.md sections 9-12).
 A shared Profile is in memory only (`error.SharedProfileWithDirectory`): the profile directory - its
 lock, its SQLite stores, the storage sequence and commit timers, and the HTTP cache's persistence -
 moves to the Profile with the network in batch B5 ([ruling conc1-19]); until then a context made with

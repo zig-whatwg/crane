@@ -80,6 +80,17 @@ pub fn of(realm: runtime.Context) ?*platform.BrowserPlatform {
     return state.browser;
 }
 
+/// The store platform of `realm`'s Browser: its Profile's platform state when
+/// the Browser shares one - where what the Profile's Browsers share is kept:
+/// its IndexedDB and Cache Storage stores (lane conc1 B3), the files its
+/// pages choose (B5a) - else the Browser's own. Null as `of`.
+pub fn storeOf(realm: runtime.Context) ?*platform.BrowserPlatform {
+    const scope = realm.browserScope() orelse return null;
+    const owner = scope.profile orelse scope;
+    const state = owner.existing(PlatformState) orelse return null;
+    return state.browser;
+}
+
 /// Who asks, for a per-Browser platform request made in `realm` (contract
 /// section 4): what `platform.Requester` borrows, owned here. `deinit` frees
 /// it once the operation has returned (the platform copies what it keeps).
