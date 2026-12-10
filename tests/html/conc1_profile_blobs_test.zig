@@ -221,6 +221,11 @@ const ChosenFile = struct {
         self.path = self.buffer[0..len];
     }
 
+    /// The file changed since it was chosen: other bytes, another size.
+    fn change(self: *ChosenFile) !void {
+        try self.tmp.dir.writeFile(testing.io, .{ .sub_path = "chosen.txt", .data = "changed since it was chosen" });
+    }
+
     fn deinit(self: *ChosenFile) void {
         self.tmp.cleanup();
     }
@@ -355,4 +360,43 @@ test "a shared Profile: a blob URL of a chosen File, fetched by another Browser,
     try expectOn(b, "p.then(r => r.text()).then(t => { globalThis.t = t; }, e => { globalThis.t = 'failed: ' + e.name; }); true");
     try waitOn(b, "globalThis.t !== undefined");
     try expectOn(b, "globalThis.t === 'chosen bytes'");
+}
+
+test "a shared Profile: a chosen File sent to another Browser keeps its snapshot there: once the file changed, its read fails with NotReadableError, after its sender's Browser ended" {
+    // [ruling conc1-32]: the token is registered with the Profile when the
+    // file is chosen, with the size and modification time it had then
+    // (File API 7.1: a changed snapshot state is NotReadableError), so the
+    // receiving Browser reads it against that snapshot, not the file's state
+    // when it crossed.
+    var gpa_profile: LeakChecked = .init;
+    defer testing.expect(gpa_profile.deinit() == .ok) catch @panic("leak (profile)");
+    var gpa_a: LeakChecked = .init;
+    defer testing.expect(gpa_a.deinit() == .ok) catch @panic("leak (a)");
+    var gpa_b: LeakChecked = .init;
+    defer testing.expect(gpa_b.deinit() == .ok) catch @panic("leak (b)");
+    var chosen: ChosenFile = .{ .tmp = undefined };
+    try chosen.init();
+    defer chosen.deinit();
+
+    const profile = try Profile.create(gpa_profile.allocator(), .{});
+    defer profile.release();
+    const b = try start(gpa_b.allocator(), profile);
+    defer b.stop();
+    try openPage(b);
+    try expectOn(b, "globalThis.got = undefined; globalThis.inbox = new BroadcastChannel('conc1-snapshot'); inbox.onmessage = e => { globalThis.got = e.data; }; true");
+    {
+        const a = try start(gpa_a.allocator(), profile);
+        defer a.stop();
+        try openPageWith(a, "<!doctype html><body><input type=file></body>");
+        try choose(a, chosen.path);
+        try expectOn(a, "new BroadcastChannel('conc1-snapshot').postMessage(document.querySelector('input').files[0]); true");
+        try waitOn(b, "globalThis.got !== undefined");
+    }
+    try expectOn(b, "globalThis.before = undefined; got.text().then(t => { globalThis.before = t; }, e => { globalThis.before = 'failed: ' + e.name; }); true");
+    try waitOn(b, "globalThis.before !== undefined");
+    try expectOn(b, "globalThis.before === 'chosen bytes'");
+    try chosen.change();
+    try expectOn(b, "globalThis.after = undefined; got.text().then(t => { globalThis.after = t; }, e => { globalThis.after = 'failed: ' + e.name; }); true");
+    try waitOn(b, "globalThis.after !== undefined");
+    try expectOn(b, "globalThis.after === 'failed: NotReadableError'");
 }
