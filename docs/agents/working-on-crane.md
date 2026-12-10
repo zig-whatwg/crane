@@ -117,6 +117,22 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
   held-files.md shows it in place of the command.
 - **The command runs in the foreground until its work is done**, so never use `&` without `wait`. The window
   ends when the command exits.
+- **A release dry run takes whichever hosts are free** (the user, 2026-12-09 8:02 AM ET: "go 1+2"; lane drain1):
+  `crane-pool.sh dryrun <mirror> --commit <full sha> [--est <min>] [--note '<text>'] [--script <file>]`.
+  - It queues the dry run as a short window on the Linux pool host where a window queued now starts first, by
+    each keeper's `crane-wq.sh waits`. Only a host that can build the release counts: the release root, the Sentry
+    files and sentry-cli, the Linux V8 archives, llvm-objcopy 21 and the arm64 emulator. When none can, it refuses
+    and says what each host lacks.
+  - At its start, `crane_release` builds the macOS targets on the free Mac among the pool's macOS hosts
+    (`CRANE_MAC_HOSTS`): ready, held by no nightly or other dry run, and with the running window that ends first.
+    It holds only those two hosts.
+  - The default script, `tmp/remote/release-dryrun.sh`, fetches the commit, builds the tool from it and runs
+    `crane_release nightly --dry-run --commit=<sha>`. A lane's own `--script` gets the sha as `$1`.
+  - The nightly keeps its hosts (server1, chat.local), its timer and the CI runner.
+- **A build and a CI job never run beside a window.** Every window's drain waits for them. A CI job beside a window
+  at CPUWeight=idle (#13) was reverted on 2026-12-09 (lane drain1, [ruling drain1-9]). The idle weight was not honoured
+  against windows, and even placed as siblings, idle builds that went wide slowed a full WPT run's files 1.5x at p95
+  and timed one out ([lesson](../lessons/workflow-a-cgroups-idle-weight-yields-only-to-its-siblings.md)).
 - **Builds are not starved between windows.** Before each drain, the keeper opens a BUILD GAP when build jobs
   were already waiting for that host (`crane-remote.sh` records which hosts each waiting job could take). The
   host stays open until those jobs have their slots, for at most 15 minutes (`WQ_BUILD_GAP_MAX_MIN`). Then the

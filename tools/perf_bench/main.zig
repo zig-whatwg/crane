@@ -68,6 +68,15 @@
 //!       (default 60) - exit 2 naming each engine that gave none
 //!   perf_bench check-suite --suite=... --root=...
 //!       the suite against its pages (zig build test runs it)
+//!   perf_bench check-suite ... --cost-rows=<map> --memory-paths=<list>
+//!       also every workload named by a targeted line of the row map or its
+//!       baseline, and the memory list parsed (lane costfast1)
+//!   perf_bench daily-report --cost=<cost-tip-vs-base.txt> --merges=<git log file>
+//!                  --today=<sha> --previous=<sha> [--host=<name>] [--out=<file>]
+//!       the daily full cost run of main's report (daily.zig): the verdict,
+//!       every row over the bar and the merges between the two mains; its
+//!       last line, SUMMARY:, is the one held-files.md gets. Exit 0 within,
+//!       1 over, 4 no verdict
 //!   perf_bench gc-bench --gc-bench=<binary> --pin=<a Crane pin> --out=<dir>
 //!                  --round=<n> --runs=<n> [--rows=a,b,...]
 //!       gc_bench's rows, the Crane-only rows, into <out>/journal.jsonl
@@ -114,6 +123,8 @@ pub const chart = @import("chart.zig");
 pub const cost = @import("cost.zig");
 pub const window = @import("window.zig");
 pub const load = @import("load.zig");
+pub const daily = @import("daily.zig");
+const cost_rows = @import("cost_rows");
 
 /// The fatal path, bounded (lane infra1, queue 254, [ruling infra1-4]):
 /// Zig std's segfault handler and panic, after the fatal signals are given
@@ -197,6 +208,16 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "check-suite")) {
         const s = try loadSuite(arena, io, args.need("suite"), args.need("root"));
         std.debug.print("perf_bench: suite OK: {d} pages, {d} workloads\n", .{ s.pages.len, countWorkloads(s) });
+        if (args.get("cost-rows")) |path| try checkCostRows(arena, io, s, path);
+        if (args.get("memory-paths")) |path| {
+            const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(1 << 20)) catch |err| fail("{s}: {t}", .{ path, err });
+            var problem: cost_rows.Problem = .{};
+            const list = cost_rows.parseMemory(arena, text, &problem) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                error.BadLine => fail("{s}:{d}: {s}", .{ path, problem.line_no, problem.text }),
+            };
+            std.debug.print("perf_bench: {s} OK: {d} path patterns, {d} calls\n", .{ path, list.patterns.len, list.calls.len });
+        }
     } else if (std.mem.eql(u8, cmd, "check")) {
         const inputs = try checkInputs(arena, io, &args);
         try checkLaunches(init.gpa, arena, io, &args, inputs, init.environ_map);
@@ -211,6 +232,13 @@ pub fn main(init: std.process.Init) !void {
             .profile_root = args.get("profiles") orelse try std.fmt.allocPrint(arena, "{s}/profiles", .{out}),
             .round = args.int(u32, "round", 0),
             .runs = args.int(u32, "runs", 1),
+            // An adaptive pass's extension (lane costfast1): runs first-run
+            // to runs - 1.
+            .first_run = blk: {
+                const first = args.int(u32, "first-run", 0);
+                if (first >= args.int(u32, "runs", 1)) fail("--first-run={d} is not below --runs", .{first});
+                break :blk first;
+            },
             .pins = inputs.pins,
             .host = try hostInfo(arena, io),
             .environ = init.environ_map,
@@ -294,6 +322,18 @@ pub fn main(init: std.process.Init) !void {
         try writeReport(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "cost")) {
         try writeCost(arena, io, &args);
+    } else if (std.mem.eql(u8, cmd, "daily-report")) {
+        const read = struct {
+            fn f(a: Allocator, i: Io, path: []const u8) []const u8 {
+                return Io.Dir.cwd().readFileAlloc(i, path, a, .limited(64 << 20)) catch "";
+            }
+        }.f;
+        var out: Io.Writer.Allocating = .init(arena);
+        const daily_report = try daily.write(arena, &out.writer, read(arena, io, args.need("cost")), read(arena, io, args.need("merges")), args.need("today"), args.need("previous"), args.get("host") orelse "?");
+        try out.writer.print("SUMMARY: {s}\n", .{daily_report.summary});
+        if (args.get("out")) |path| try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.written() });
+        try Io.File.stdout().writeStreamingAll(io, out.written());
+        std.process.exit(daily_report.outcome.exitCode());
     } else if (std.mem.eql(u8, cmd, "load")) {
         const urls: []const []const u8 = if (args.get("urls")) |path| try load.readUrls(arena, io, path) else &load.default_urls;
         const options: load.Options = .{
@@ -321,6 +361,24 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("{s}", .{usage});
         std.process.exit(2);
     }
+}
+
+/// Every workload of the suite is named by a line of the row map with
+/// globs, or by its baseline (lane costfast1, [ruling costfast1-1]): no row
+/// is measured only when a lane's diff happens to touch a whole-suite path.
+fn checkCostRows(arena: Allocator, io: Io, s: suite.Suite, path: []const u8) !void {
+    const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(1 << 20)) catch |err| fail("{s}: {t}", .{ path, err });
+    var problem: cost_rows.Problem = .{};
+    const map = cost_rows.parseMap(arena, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.BadLine => fail("{s}:{d}: {s}", .{ path, problem.line_no, problem.text }),
+    };
+    var pages: std.ArrayList(cost_rows.Page) = .empty;
+    for (s.pages) |p| try pages.append(arena, .{ .page = p.page, .workloads = p.workloads });
+    const left = try cost_rows.unreached(arena, map, pages.items);
+    for (left) |w| std.debug.print("perf_bench: {s}: no line with workload globs, and not the baseline, names {s}\n", .{ path, w });
+    if (left.len > 0) fail("{d} workloads of the suite are measured only by a whole-suite pair: name each in {s}", .{ left.len, path });
+    std.debug.print("perf_bench: {s} OK: {d} lines; every workload is named by a targeted line or the baseline\n", .{ path, map.lines.len });
 }
 
 fn countWorkloads(s: suite.Suite) usize {
@@ -870,4 +928,5 @@ test {
     _ = cost;
     _ = window;
     _ = load;
+    _ = daily;
 }
