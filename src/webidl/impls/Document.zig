@@ -6072,10 +6072,12 @@ pub fn call_createElementNS(instance: *runtime.Instance, namespace: ?runtime.DOM
     });
 }
 
-/// Operation: captureEvents
+/// Operation: captureEvents - HTML 16.3.3, "Other elements, attributes and
+/// APIs" (Document's obsolete members): "The clear(), captureEvents(), and
+/// releaseEvents() methods must do nothing." All three browsers ship it, and
+/// pages call it without feature detection.
 pub fn call_captureEvents(instance: *runtime.Instance) anyerror!void {
     _ = instance;
-    return error.NotImplemented;
 }
 
 /// Operation: createNodeIterator
