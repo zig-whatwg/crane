@@ -13,7 +13,8 @@
 //! ## Store Semantics
 //!
 //! Per spec §8:
-//! - One store for the user agent - here, for each Browser
+//! - One store for the user agent - here, for each Browser, or for each
+//!   Profile its Browsers share (lane conc1 B5a)
 //! - A blob URL is used only from an environment whose storage key equals its
 //!   creator's (File API 8.3.2): the same origin, under the same top-level
 //!   site, with the same has-cross-site-ancestor bit - except by a top-level
@@ -23,9 +24,10 @@
 //!
 //! ## Thread Safety
 //!
-//! One store per Browser, reached from its window thread and its workers'
-//! threads: every method locks it (see `BlobURLStore`). Cross-origin access
-//! is blocked by URL resolution.
+//! One store per Browser - or per Profile, every thread of each of its
+//! Browsers - reached from its window thread and its workers' threads:
+//! every method locks it (see `BlobURLStore`). Cross-origin access is
+//! blocked by URL resolution.
 
 const std = @import("std");
 const clock = @import("clock");
@@ -76,7 +78,12 @@ pub const BlobURLEntry = struct {
 /// and `deinit` are the supplement's), which every realm of the Browser
 /// reaches (dom.browser_state.blobURLStoreOf), and which ends with the
 /// Browser, releasing every entry still in it. A blob URL made in one Browser
-/// resolves in no other Browser of the process.
+/// resolves in no other Browser of the process - unless the two share a
+/// Profile (lane conc1 B5a): the store is then the Profile's
+/// (`scope_owner`), as Chromium's BlobUrlRegistry is its StoragePartition's,
+/// which every renderer of the browser context reaches; a page's entries
+/// still leave with its environment (`removeEntriesFor`), so none outlives
+/// its Browser, and each entry's data is the Profile's (`shared`).
 ///
 /// Every thread of a Browser reaches it (a page makes a URL, its worker
 /// fetches it - docs/instances.md), so every method takes `mutex`, and
@@ -88,9 +95,21 @@ pub const BlobURLEntry = struct {
 /// form is canonical, so equal keys are equal bytes, and the origin is the
 /// text before the first space.
 pub const BlobURLStore = struct {
+    /// A Profile's when the Browser shares one (runtime.BrowserScope
+    /// .ScopeOwner): every Browser of it reads one store.
+    pub const scope_owner = .profile;
+
     /// Protects `entries` and `prng`; held for one store operation, never
     /// across a call out of this file.
     mutex: std.Io.Mutex = .init,
+
+    /// The store a Profile's Browsers share (set once, by Profile.create,
+    /// before any Browser reaches it): an entry keeps a copy of its blob's
+    /// data in the store's memory - the Profile's - never the data of the
+    /// Browser that made it, which ends with that Browser while another
+    /// Browser's fetch still reads the entry it resolved
+    /// (`BlobData.copyForRegistry`; [ruling conc1-31]).
+    shared: bool = false,
 
     /// Map from UUID string to blob entry
     entries: std.StringHashMap(BlobURLEntry),
@@ -192,6 +211,12 @@ pub const BlobURLStore = struct {
     /// store outlives one Browser (tmp/plans/conc1-design.md, the Profile).
     /// The entry the store keeps is made with its own.
     pub fn createObjectURLIn(self: *BlobURLStore, allocator: std.mem.Allocator, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
+        // A shared store's entry holds the Profile's copy of the data
+        // (`shared`), made before the lock: it copies the bytes.
+        const shared_copy = if (self.shared) try blob.copyForRegistry(self.allocator) else null;
+        defer if (shared_copy) |copy| copy.deinit();
+        const held = shared_copy orelse blob;
+
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         const origin = originOfKey(storage_key);
@@ -204,7 +229,7 @@ pub const BlobURLStore = struct {
         const url = try std.fmt.allocPrint(allocator, "blob:{s}/{s}", .{ origin, uuid });
         errdefer allocator.free(url);
 
-        const captured = try CapturedEntry.create(self.allocator, storage_key, origin_nonce, blob, .{
+        const captured = try CapturedEntry.create(self.allocator, storage_key, origin_nonce, held, .{
             .retain = &retainPayload,
             .release = &releasePayload,
             .read = &readPayload,
@@ -219,7 +244,7 @@ pub const BlobURLStore = struct {
         self.guard.beforeInsert(&self.entries);
         self.entries.putAssumeCapacity(uuid, .{
             .captured = captured,
-            .blob = blob,
+            .blob = held,
             .storage_key = captured.storage_key,
             .origin = captured.origin,
             .environment = environment,
@@ -753,4 +778,28 @@ test "BlobURLStore: blob URLs made and revoked page after page keep half the sto
         std.debug.print("BlobURLStore.entries: {d} of 300 pages starved; worst mean miss {d} (capacity {d}, live {d}, free {d})\n", .{ starved, worst, counts.capacity, counts.live, counts.free });
         return error.TombstonesFilledTheMap;
     }
+}
+
+test "BlobURLStore - a shared store's entry keeps the store's copy of the blob's data, so the memory of the Browser that made it may end first" {
+    // The maker's own leak-checking allocator (a Browser's heap, which ends
+    // with that Browser): nothing of it is left once its Blob is gone, and
+    // the entry still reads (lane conc1 B5a).
+    var maker_gpa: @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 }) = .init;
+    const allocator = std.testing.allocator;
+    var store = BlobURLStore.init(allocator);
+    defer store.deinit();
+    store.shared = true;
+
+    const url = made: {
+        const blob = try BlobData.initWithType(maker_gpa.allocator(), "kept", "text/plain;charset=UTF-8");
+        defer blob.deinit();
+        break :made try store.createObjectURL(blob, "https://example.com", null);
+    };
+    defer allocator.free(url);
+    try std.testing.expect(maker_gpa.deinit() == .ok);
+
+    const resolved = store.resolve(url, .{ .environment = "https://example.com" }) orelse return error.NotResolved;
+    defer resolved.deinit();
+    try std.testing.expectEqualStrings("kept", resolved.memoryBytes().?);
+    try std.testing.expectEqualStrings("text/plain;charset=UTF-8", resolved.getType());
 }

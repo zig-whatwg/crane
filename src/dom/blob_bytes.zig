@@ -222,6 +222,36 @@ pub fn setExactType(blob: *runtime.Instance, serialized_type: []const u8) !void 
     try s.set_exact_type(blob, serialized_type);
 }
 
+/// A serialization's sidecar `attachments`, as a registry the Browsers of a
+/// Profile share carries it (lane conc1 B5a): a new sidecar in `allocator` -
+/// the Profile's (browser_state.profileAllocatorOf) - whose every Blob
+/// attachment is a copy of its data there (`file.BlobData.copyForRegistry`:
+/// bytes copied, file parts the Profile's already). The sender's sidecar and
+/// data are its Browser's memory, which ends with that Browser while a
+/// delivery queued to another Browser, or the Blob deserialized there, still
+/// holds them [ruling conc1-31]. Reads nothing. One reference, the caller's.
+/// An attachment of any other kind is one no Profile can hold:
+/// DataCloneError (Blob's serialization steps attach nothing else).
+pub fn attachmentsForProfile(attachments: *const runtime.SerializedAttachments, allocator: std.mem.Allocator) (error{ OutOfMemory, DataCloneError })!*runtime.SerializedAttachments {
+    const copied = try runtime.SerializedAttachments.create(allocator);
+    errdefer copied.release();
+    for (attachments.items.items) |entry| {
+        if (entry.tag != runtime.SerializedAttachments.blob_tag) return error.DataCloneError;
+        const data: *const file.BlobData = @ptrCast(@alignCast(entry.ptr));
+        const copy = try data.copyForRegistry(allocator);
+        _ = copied.append(entry.tag, copy, &releaseBlobData) catch |err| {
+            copy.deinit();
+            return err;
+        };
+    }
+    return copied;
+}
+
+fn releaseBlobData(ptr: *anyopaque) void {
+    const data: *file.BlobData = @ptrCast(@alignCast(ptr));
+    data.deinit();
+}
+
 // ============================================================================
 // Reading a Blob a chunk at a time, each chunk in a task of its own
 // ============================================================================
