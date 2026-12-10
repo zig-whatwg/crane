@@ -85,6 +85,10 @@ ReleaseSafe runner build about 12, and a sweep over an hour. Never pay those for
   adapter or the event loop also runs the bug-finding runner (`wpt_runner_bug_finding`) over the same files
   and reports its gate and its differences, never its pass counts (.claude/rules/wpt-workflow.md, "The two
   runs").
+- **A cost pair runs on the cost base of the day** (the user, 2026-12-10). Run `tmp/remote/costbase.sh check`;
+  on USE, merge the pinned base (not a newer main) at the start of the gate round, and queue the pair `--share`
+  against the store's console, so up to four lanes share one window (docs/performance.md "The cost base of the
+  day").
 - **Merge current main into your branch before you report.** If your gated tip's tree is the tree the
   integrator would merge, your gates stand and the merge needs no re-run.
 
