@@ -82,11 +82,22 @@ pub const NamedKind = enum {
     document,
     /// The elements among a Window's named objects.
     window,
+    /// HTMLAllCollection's "all"-named element(s) (HTML 2.6.4.1): an
+    /// "all"-named element whose name attribute is the name, or any element
+    /// whose ID is. WALKED on every read: no map keeps it - it has no `Kind`
+    /// and no entry - so the mutation path (`inserted`, `removed`, `moved`,
+    /// `beginChange`/`endChange`), which updates only the map kinds of
+    /// `kindsOf`, never knows it exists, and a document no script asks
+    /// `document.all` by name pays nothing for it.
+    all,
 
-    fn kind(self: NamedKind) Kind {
+    /// The map kind that keeps this kind's names; null for `.all`, which only
+    /// a walk answers.
+    fn kind(self: NamedKind) ?Kind {
         return switch (self) {
             .document => .document_named,
             .window => .window_named,
+            .all => null,
         };
     }
 };
@@ -138,6 +149,45 @@ fn factsOf(node: *NodeBase) ?Facts {
     if (node.node_type != NodeBase.ELEMENT_NODE) return null;
     const data = element_data.of(instanceOf(node) orelse return null) orelse return null;
     return factsOfData(data);
+}
+
+/// HTML 2.6.4.1's "all"-named elements: "a, button, embed, form, frame,
+/// frameset, iframe, img, input, map, meta, object, select, and textarea".
+fn isAllNamed(data: element_data.View) bool {
+    if (!data.name.isHtml()) return false;
+    const local = data.localName();
+    // Case-sensitive, as `namedTypeOf`'s.
+    inline for (.{ "a", "button", "embed", "form", "frame", "frameset", "iframe", "img", "input", "map", "meta", "object", "select", "textarea" }) |name| {
+        if (std.mem.eql(u8, local, name)) return true;
+    }
+    return false;
+}
+
+/// An element's keys as HTMLAllCollection reads them (`NamedKind.all`), ID
+/// first: its ID, and its name attribute's value when it is an "all"-named
+/// element - the empty string for none, and for a name equal to the ID (the
+/// supported property names' "they differ from each other").
+fn allKeysOf(node: *NodeBase) ?[2][]const u8 {
+    if (node.node_type != NodeBase.ELEMENT_NODE) return null;
+    const data = element_data.of(instanceOf(node) orelse return null) orelse return null;
+    const id = data.idValue();
+    var name: []const u8 = "";
+    if (isAllNamed(data)) {
+        if (element_data.getAttributeByNamespaceAndLocalName(data, null, "name")) |attribute| name = attribute.value;
+    }
+    if (std.mem.eql(u8, id, name)) name = "";
+    return .{ id, name };
+}
+
+/// The first element of `root`'s light tree with `key` as an "all"-named
+/// name or ID; with `start` set, the first one after it.
+fn findAllFrom(root: *NodeBase, start: ?*NodeBase, key: []const u8) ?*NodeBase {
+    var at = if (start) |node| nextInTree(node, root) else root.firstChild();
+    while (at) |node| : (at = nextInTree(node, root)) {
+        const keys = allKeysOf(node) orelse continue;
+        if (std.mem.eql(u8, keys[0], key) or std.mem.eql(u8, keys[1], key)) return node;
+    }
+    return null;
 }
 
 /// The keys an element with `facts` has as a `kind`, ID first (HTML's
@@ -202,17 +252,20 @@ const Slot = std.EnumArray(Kind, Entry);
 const Collections = struct {
     document: ?Link = null,
     window: ?Link = null,
+    all: ?Link = null,
 
     fn of(self: *Collections, kind: NamedKind) *?Link {
         return switch (kind) {
             .document => &self.document,
             .window => &self.window,
+            .all => &self.all,
         };
     }
 
     fn live(self: Collections) bool {
         if (self.document) |link| if (link.get() != null) return true;
         if (self.window) |link| if (link.get() != null) return true;
+        if (self.all) |link| if (link.get() != null) return true;
         return false;
     }
 };
@@ -748,8 +801,14 @@ pub fn idElements(root: *NodeBase, id: []const u8, all: bool) ?IdElements {
 pub fn named(document: *runtime.Instance, kind: NamedKind, name: []const u8) Answer {
     if (name.len == 0) return .{};
     const root = instance_bridge.getNodeBase(document) orelse return .{};
-    const readable = readableMaps(document) orelse return walkAnswer(root, kind.kind(), name);
-    return answerFrom(readable.maps, readable.root, kind.kind(), name, false) orelse walkAnswer(readable.root, kind.kind(), name);
+    const map_kind = kind.kind() orelse {
+        // `.all`: a walk, counting to two.
+        const first = findAllFrom(root, null, name) orelse return .{};
+        const second = findAllFrom(root, first, name);
+        return .{ .count = if (second == null) 1 else 2, .first = instanceOf(first) };
+    };
+    const readable = readableMaps(document) orelse return walkAnswer(root, map_kind, name);
+    return answerFrom(readable.maps, readable.root, map_kind, name, false) orelse walkAnswer(readable.root, map_kind, name);
 }
 
 /// Whether `name` is one of `document`'s named elements' (or its Window's
@@ -758,8 +817,9 @@ pub fn named(document: *runtime.Instance, kind: NamedKind, name: []const u8) Ans
 pub fn isNamed(document: *runtime.Instance, kind: NamedKind, name: []const u8) bool {
     if (name.len == 0) return false;
     const root = instance_bridge.getNodeBase(document) orelse return false;
-    const readable = readableMaps(document) orelse return findFrom(root, null, kind.kind(), name) != null;
-    return readable.maps.entryOf(kind.kind(), name) != null;
+    const map_kind = kind.kind() orelse return findAllFrom(root, null, name) != null;
+    const readable = readableMaps(document) orelse return findFrom(root, null, map_kind, name) != null;
+    return readable.maps.entryOf(map_kind, name) != null;
 }
 
 /// Add each of `document`'s elements named `name` as a `kind`, in tree
@@ -775,14 +835,20 @@ pub fn collectNamed(
 ) !void {
     if (name.len == 0) return;
     const root = instance_bridge.getNodeBase(document) orelse return;
+    const map_kind = kind.kind() orelse {
+        // `.all`: a walk.
+        var at = findAllFrom(root, null, name);
+        while (at) |node| : (at = findAllFrom(root, node, name)) try add(context, node.instance());
+        return;
+    };
     if (readableMaps(document)) |readable| {
-        if (orderedFrom(readable.maps, readable.root, kind.kind(), name)) |list| {
+        if (orderedFrom(readable.maps, readable.root, map_kind, name)) |list| {
             for (list) |link| try add(context, link.get().?);
             return;
         }
     }
-    var at = findFrom(root, null, kind.kind(), name);
-    while (at) |node| : (at = findFrom(root, node, kind.kind(), name)) try add(context, node.instance());
+    var at = findFrom(root, null, map_kind, name);
+    while (at) |node| : (at = findFrom(root, node, map_kind, name)) try add(context, node.instance());
 }
 
 /// The entry's elements in tree order (Blink GetAllElementsById): kept,
@@ -828,8 +894,11 @@ fn orderedFrom(maps: *Maps, root: *NodeBase, kind: Kind, key: []const u8) ?[]con
 /// walk - only enumeration asks - and none when the maps hold no name.
 pub fn supportedNames(document: *runtime.Instance, kind: NamedKind, allocator: std.mem.Allocator) ![]runtime.DOMString {
     const root = instance_bridge.getNodeBase(document) orelse return &.{};
-    if (readableMaps(document)) |readable| {
-        if (readable.maps.totals.get(kind.kind()) == 0) return &.{};
+    const map_kind = kind.kind();
+    if (map_kind) |k| {
+        if (readableMaps(document)) |readable| {
+            if (readable.maps.totals.get(k) == 0) return &.{};
+        }
     }
     var names: std.ArrayList(runtime.DOMString) = .empty;
     errdefer {
@@ -840,8 +909,8 @@ pub fn supportedNames(document: *runtime.Instance, kind: NamedKind, allocator: s
     defer seen.deinit(allocator);
     var at = root.firstChild();
     while (at) |node| : (at = nextInTree(node, root)) {
-        const facts = factsOf(node) orelse continue;
-        for (keysOf(facts, kind.kind())) |key| {
+        const keys = if (map_kind) |k| keysOf(factsOf(node) orelse continue, k) else allKeysOf(node) orelse continue;
+        for (keys) |key| {
             if (key.len == 0) continue;
             const gop = try seen.getOrPut(allocator, key);
             if (gop.found_existing) continue;
