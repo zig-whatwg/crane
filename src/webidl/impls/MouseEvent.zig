@@ -43,6 +43,25 @@ pub const InternalState = struct {
 
 const modifier_state = @import("dom").modifier_state;
 
+/// Record the modifier state `set` gives beyond the four attributes - the
+/// rest of an EventModifierInit - for getModifierState(). Kept only when it
+/// holds something. Also PointerEvent's and WheelEvent's constructors' step
+/// (dom.event_construction.setMouseModifierState): they fill MouseEvent's
+/// attributes themselves.
+fn setModifierState(instance: *runtime.Instance, set: modifier_state.Set) error{OutOfMemory}!void {
+    var extra = set;
+    inline for (.{ .Control, .Shift, .Alt, .Meta }) |held_by_attribute| extra.remove(held_by_attribute);
+    if (extra.count() == 0) return;
+    const state = instance.stateAs(State) orelse return;
+    if (state.own._internal) |internal| {
+        internal.extra = extra;
+        return;
+    }
+    const internal = try runtime.arenaOf(instance).create(InternalState);
+    internal.* = .{ .extra = extra };
+    state.own._internal = internal;
+}
+
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
     const state = instance.stateAs(State) orelse return null;
     return state.own._internal;
@@ -60,7 +79,7 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 /// by crane.Process through the generated interface (docs/instances.md):
 /// PointerEvent and WheelEvent set their relatedTarget through it.
 pub fn installHooks() void {
-    event_construction.installMouseEvent(.{ .set_related_target = &setRelatedTarget });
+    event_construction.installMouseEvent(.{ .set_related_target = &setRelatedTarget, .set_modifier_state = &setModifierState });
 }
 
 /// Initialize the event's relatedTarget to `target`, and keep it: the edge
@@ -142,13 +161,7 @@ fn initialize(instance: *runtime.Instance, event_type: runtime.DOMString, event_
     state.own.metaKey = modifier_init.metaKey orelse false;
     // The other modifier states getModifierState() is queried for (UI Events
     // 3.5.3 "Event Modifier Initializers", as dom.modifier_state reads them).
-    var extra = modifier_state.fromInit(modifier_init);
-    inline for (.{ .Control, .Shift, .Alt, .Meta }) |held_by_attribute| extra.remove(held_by_attribute);
-    if (extra.count() != 0) {
-        const internal = try runtime.arenaOf(instance).create(InternalState);
-        internal.* = .{ .extra = extra };
-        state.own._internal = internal;
-    }
+    try setModifierState(instance, modifier_state.fromInit(modifier_init));
     state.own.button = event_init.button orelse 0;
     state.own.buttons = event_init.buttons orelse 0;
     try setRelatedTarget(instance, event_init.relatedTarget orelse null);
@@ -336,13 +349,13 @@ pub fn call_initMouseEvent(instance: *runtime.Instance, typeArg: runtime.DOMStri
 /// for KeyboardEvent's getModifierState - the one query they share
 /// (dom.modifier_state, with the per-key browser majority).
 pub fn call_getModifierState(instance: *runtime.Instance, keyArg: runtime.DOMString) anyerror!bool {
-    const state = instance.stateAs(State) orelse return false;
-    // The whole modifier state: the four attributes (initMouseEvent may have
-    // set them since construction) and the rest from construction.
+    // The whole modifier state: the four attributes, read as their getters
+    // read them (initMouseEvent may have set them since construction), and
+    // the rest from construction.
     var set: modifier_state.Set = if (getInternal(instance)) |internal| internal.extra else .{};
-    if (state.own.ctrlKey) set.insert(.Control);
-    if (state.own.shiftKey) set.insert(.Shift);
-    if (state.own.altKey) set.insert(.Alt);
-    if (state.own.metaKey) set.insert(.Meta);
+    if (try get_ctrlKey(instance)) set.insert(.Control);
+    if (try get_shiftKey(instance)) set.insert(.Shift);
+    if (try get_altKey(instance)) set.insert(.Alt);
+    if (try get_metaKey(instance)) set.insert(.Meta);
     return modifier_state.query(set, keyArg.asSlice());
 }
