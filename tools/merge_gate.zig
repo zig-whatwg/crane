@@ -2017,7 +2017,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -2125,6 +2125,22 @@ fn abBaseRuling(rulings: []Ruling, held: []const u8, run: AbRun) ?*Ruling {
         if (rulingSource(held, r.id, &buf) == null) continue;
         return r;
     }
+    return null;
+}
+
+/// RED STUB (lane costbase1): main's `cost-base` ruling for a pair.
+pub fn costBaseRuling(rulings: []Ruling, held: []const u8, tip: []const u8, base: []const u8) ?*Ruling {
+    _ = rulings;
+    _ = held;
+    _ = tip;
+    _ = base;
+    return null;
+}
+
+/// RED STUB (lane costbase1): the held-files line that pinned `base`.
+pub fn costBaseOfTheDay(held: []const u8, base: []const u8) ?[]const u8 {
+    _ = held;
+    _ = base;
     return null;
 }
 
@@ -6335,4 +6351,146 @@ test "the check: an A/B made before the A/B map (its tip's tree has no tools/mer
     try testing.expect(!reportHas(&r2, "MISSING A/B", ""));
     try testing.expect(reportHas(&r2, "NOTE A/B: ab/ab.log predates the A/B map", "its tip " ++ sha_a[0..10] ++ " has no tools/merge_gate_ab_dirs.txt): its list and base are checked by hand"));
     try testing.expect(reportHas(&r2, "OK A/B: ab/ab.log", ""));
+}
+
+// ---------------------------------------------------------------------------
+// Lane costbase1 ([ruling costbase1-1], 2026-12-10): a cost pair's base is the
+// merge base of the tip the window timed, and the cost base of the day.
+
+/// A whole cost window of the lane's tree `tree` against `base`.
+fn baseWindow(comptime tree: []const u8, comptime base: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = "cost/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=D M C\nonly=\nhost=chat3\n" },
+        .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
+    };
+}
+
+const costbase_policy: CostPolicy = .{ .rows = "src/dom/**\t*\tnodes\n", .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+
+/// The lane's gate evidence at sha_a with `cost` as its cost window and
+/// `extra` after the fixture's rulings.
+fn costbaseEvidence(ar: Allocator, cost: []const EvidenceFile, extra: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| if (!mem.startsWith(u8, f.path, "cost/")) try all.append(ar, f);
+    try all.append(ar, .{ .path = "rulings.txt", .text = try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }) });
+    try all.appendSlice(ar, cost);
+    return readEvidence(ar, all.items);
+}
+
+test "a `cost-base` ruling: the window's tip, its base and why, each commit by any abbreviation" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-5\tcost-base\taaaaaaaaaa\t2222222\tmain's later path src/css/m.zig is outside every row the pair reads\nx-6\tcost-base\taaaaaaaaaa\t2222222\n", &bad);
+    try testing.expectEqual(@as(usize, 1), rs.len);
+    try testing.expectEqual(RulingKind.@"cost-base", rs[0].kind);
+    try testing.expectEqual(@as(usize, 1), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: cost-base wants") != null);
+    const held = "- 3:05 PM ET main: [ruling x-5] cost-base: the pair stands on 2222222\n";
+    try testing.expect(costBaseRuling(rs, held, sha_a[0..10], "2222222222") != null);
+    try testing.expect(costBaseRuling(rs, held, sha_a, sha_n) != null);
+    try testing.expect(costBaseRuling(rs, held, sha_a[0..10], "1111111111") == null);
+    try testing.expect(costBaseRuling(rs, held, sha_b[0..10], "2222222222") == null);
+    // No `[ruling x-5]` line from main: nothing.
+    try testing.expect(costBaseRuling(rs, "", sha_a[0..10], "2222222222") == null);
+    // An `ab-base` ruling is the A/B's: it never stands for a cost pair.
+    const ab = try parseRulings(ar, "x-5\tab-base\taaaaaaaaaa\t2222222\tthe A/B's\n", &bad);
+    try testing.expect(costBaseRuling(ab, held, sha_a[0..10], "2222222222") == null);
+}
+
+test "the cost base of the day: the held-files line that announced a base, the latest one, by any abbreviation" {
+    const held =
+        \\- 4:24 AM ET wq chat3.local: cost base of the day 9e612343f1 (main 9e612343f15a729826b4a57cf0a7e8f926700950): first pin
+        \\- 9:00 AM ET main: something else about 9e612343f1
+        \\- 10:30 AM ET wq chat3.local: cost base of the day 4e4112bcb5 (main 4e4112bcb5aa): pinned by main
+        \\- 11:00 AM ET wq chat3.local: cost base of the day 9e612343f1 (main 9e612343f15a729826b4a57cf0a7e8f926700950): pinned again
+        \\
+    ;
+    try testing.expect(mem.indexOf(u8, costBaseOfTheDay(held, "9e612343f15a729826b4a57cf0a7e8f926700950").?, "pinned again") != null);
+    try testing.expect(mem.indexOf(u8, costBaseOfTheDay(held, "4e4112b").?, "pinned by main") != null);
+    try testing.expect(costBaseOfTheDay(held, "1111111111") == null);
+    // Fewer than 7 digits name no commit.
+    try testing.expect(costBaseOfTheDay(held, "9e612") == null);
+    try testing.expect(costBaseOfTheDay("", "9e612343f1") == null);
+}
+
+test "the check: a cost pair's base is the merge base of the tip the window timed, or differs from it only in docs; any other base stands only by main's `cost-base` ruling" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    // The window's tip is sha_a (its merge base with main sha_m); its base is sha_n,
+    // main's newer commit, which the tip never merged: the pair of a lane that named
+    // a base it did not merge. The negative case.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    const other_base = try evidenceWithCost(ar, sha_a, &baseWindow(sha_a, "2222222222"));
+    const r1 = try check(ar, g.git(), opts, other_base, held_text, costbase_policy);
+    try testing.expect(reportHas(&r1, "MISSING cost pair", "base 2222222222 is not the merge base of its tip " ++ sha_a[0..10] ++ " with main (1111111111): 1 paths differ between them, src/css/m.zig among them - the pair would count main's changes as the lane's"));
+    try testing.expectEqual(@as(u32, 1), r1.problems);
+    // The window on the tip's own merge base: OK, and the report says so.
+    const own = try evidenceWithCost(ar, sha_a, &baseWindow(sha_a, "1111111111"));
+    const r2 = try check(ar, g.git(), opts, own, held_text, costbase_policy);
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost pair base", "1111111111 is the merge base of its tip " ++ sha_a[0..10] ++ " with main"));
+    // Only docs between the base and the merge base: the base stands for it.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "docs/x.md\x00");
+    const r3 = try check(ar, g.git(), opts, other_base, held_text, costbase_policy);
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK cost pair base", "2222222222 differs from the merge base of its tip " ++ sha_a[0..10] ++ " with main (1111111111) only in 1 docs path"));
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    // Main's `cost-base` ruling naming that tip and that base: the pair stands on it.
+    const why = "main's later path src/css/m.zig is outside every row the pair reads";
+    const held = held_text ++ "- 3:05 PM ET main: [ruling lane1-5] cost-base: " ++ why ++ "\n";
+    const ruled = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-5\tcost-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r4 = try check(ar, g.git(), opts, ruled, held, costbase_policy);
+    for (r4.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+    try testing.expect(reportHas(&r4, "OK cost pair base", "2222222222 stands by [ruling lane1-5]: " ++ why ++ " (without it: base 2222222222 is not the merge base of its tip"));
+    // A ruling for another base, or the lane's own id, clears nothing.
+    const wrong = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-5\tcost-base\t" ++ sha_a[0..10] ++ "\t3333333333\t" ++ why ++ "\n");
+    const r5 = try check(ar, g.git(), opts, wrong, held, costbase_policy);
+    try testing.expect(reportHas(&r5, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
+    const self = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-9\tcost-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r6 = try check(ar, g.git(), opts, self, held, costbase_policy);
+    try testing.expect(reportHas(&r6, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
+    // `cost-waived *` is another ruling: no pair was needed - not a pair on another base.
+    const waived = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-6\tcost-waived\t*\n");
+    const r7 = try check(ar, g.git(), opts, waived, held_text ++ "- 3:06 PM ET main: [ruling lane1-6] no pair needed\n", costbase_policy);
+    try testing.expect(reportHas(&r7, "OK ruling lane1-6 (cost-waived *)", "no pair needed"));
+    try testing.expect(!reportHas(&r7, "OK cost pair base", ""));
+}
+
+test "the check: a pair on the cost base of the day says so, and how far main has moved since; when main's merge voids it, the refusal names the day's base" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // sha_m is the day's base: the lane merged it (sha_a), timed its pair there, then
+    // merged main's newer sha_n (the tip sha_b), 3 first-parent merges later.
+    try g.put(ar, "rev-list --first-parent --count " ++ sha_m ++ ".." ++ sha_n, "3\n");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const pin = "- 4:24 AM ET wq chat3.local: cost base of the day 1111111111 (main " ++ sha_m ++ "): pinned by daily-cost\n";
+    const ev = try evidenceWithCost(ar, sha_a, &baseWindow(sha_a, "1111111111"));
+    const r1 = try check(ar, g.git(), opts, ev, held_text ++ pin, costbase_policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK cost pair base", "1111111111 is the merge base of its tip " ++ sha_a[0..10] ++ " with main - the cost base of the day 1111111111 (held-files: - 4:24 AM ET wq chat3.local: cost base of the day 1111111111"));
+    try testing.expect(reportHas(&r1, "OK cost pair base", "; the tip's merge base with main is now 2222222222, 3 first-parent merges of main later"));
+    // No pin line: the same pair, no day's base named.
+    const r2 = try check(ar, g.git(), opts, ev, held_text, costbase_policy);
+    try testing.expect(!reportHas(&r2, "OK cost pair base", "cost base of the day"));
+    try testing.expect(reportHas(&r2, "OK cost pair base", "the tip's merge base with main is now 2222222222, 3 first-parent merges of main later"));
+    // Main's merge changed a file the lane changes: the pair no longer stands, and
+    // the refusal names the day's base so main can rule on it.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00");
+    const r3 = try check(ar, g.git(), opts, ev, held_text ++ pin, costbase_policy);
+    try testing.expect(reportHas(&r3, "MISSING cost pair", "cost: a pair on the cost base of the day 1111111111, 3 first-parent merges of main before the tip's merge base 2222222222: at " ++ sha_a[0..10] ++ ", which differs from the tip in src/dom/a.zig"));
+    try testing.expect(reportHas(&r3, "MISSING cost pair", "main's `evidence-stands` ruling for that file at " ++ sha_a[0..10] ++ ", or a new pair"));
 }
