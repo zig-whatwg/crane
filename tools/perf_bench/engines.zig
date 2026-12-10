@@ -452,14 +452,14 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
                 try argv.append(arena, f);
                 try flags.append(arena, f);
             }
-            for (chromeOsFlags(builtin.os.tag)) |f| {
-                try argv.append(arena, f);
-                try flags.append(arena, f);
-            }
             if (options.collect) for (chrome_collect_flags) |f| {
                 try argv.append(arena, f);
                 try flags.append(arena, f);
             };
+            for (chromeOsFlags(builtin.os.tag)) |f| {
+                try argv.append(arena, f);
+                try flags.append(arena, f);
+            }
             try argv.append(arena, try std.fmt.allocPrint(arena, "--user-data-dir={s}", .{profile}));
             try flags.append(arena, "--user-data-dir=<profile>");
             try argv.append(arena, url);
