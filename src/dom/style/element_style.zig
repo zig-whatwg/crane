@@ -326,11 +326,12 @@ pub const ElementStyle = struct {
         indirect_adjacent: bool = false,
         /// Whether the element itself has no element or text child (:empty).
         empty: bool = false,
-        /// A style match evaluated a :has() on the element itself - its
-        /// anchor (Blink's AffectedBySubjectHas and AffectedByNonSubjectHas,
-        /// set in SelectorChecker::CheckPseudoHas): a change in its
-        /// descendants or later siblings an argument names invalidates it
-        /// (invalidation.walkHasAnchors).
+        /// A style match evaluated a :has() in a rule's subject compound on
+        /// the element itself - its anchor, whose own match alone depends on
+        /// it (Blink's AffectedBySubjectHas, set in SelectorChecker::
+        /// CheckPseudoHas when in_rightmost_compound): a change in its
+        /// descendants or later siblings an argument names invalidates the
+        /// element (invalidation.walkHasAnchors).
         has_anchor: bool = false,
         /// Some child is the anchor of a :has() whose argument starts with
         /// `+` or `~`: a change at a child, or in a child's subtree, looks
@@ -338,7 +339,13 @@ pub const ElementStyle = struct {
         /// SiblingsAffectedByHas flags; WebKit's
         /// affectedByHasWith*SiblingRelationship on the parent).
         sibling_has_anchors: bool = false,
-        _: u7 = 0,
+        /// The same for a :has() in a compound left of a combinator, or in
+        /// an argument matched against other elements (:nth-child(of S),
+        /// :host(S)): what matches on the anchor - its descendants, its
+        /// later siblings - may change too (Blink's AffectedByNonSubjectHas;
+        /// invalidation.invalidateHasAnchor applies the sheets' has_outer).
+        has_non_subject_anchor: bool = false,
+        _: u6 = 0,
 
         pub fn any(self: Structure) bool {
             return @as(u16, @bitCast(self)) != 0;
