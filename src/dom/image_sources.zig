@@ -11,14 +11,21 @@
 //! It also names the node ids Crane's geometry reads pass the platform's
 //! layout operations (`layoutNode`).
 //!
-//! lint-impls: hook for HTMLImageElement, HTMLCanvasElement, CanvasRenderingContext2D, ImageBitmap, OffscreenCanvas, OffscreenCanvasRenderingContext2D
+//! It also reaches, for the same mixins, the two canvas objects with no IDL
+//! member for what they hold: a Path2D's path (CanvasPath and CanvasDrawPath
+//! build and read it) and whether a CanvasPattern is origin-clean (the
+//! fillStyle and strokeStyle setters' step 2).
+//!
+//! lint-impls: hook for HTMLImageElement, HTMLCanvasElement, CanvasRenderingContext2D, ImageBitmap, OffscreenCanvas, OffscreenCanvasRenderingContext2D, Path2D, CanvasPattern
 
 const std = @import("std");
 const runtime = @import("runtime");
 const platform = @import("platform");
+const typedefs = @import("typedefs");
 const Hook = @import("hook.zig").Hook;
 const image_bitmaps = @import("image_bitmaps.zig");
 const canvas_2d = @import("canvas_2d.zig");
+const canvas_path = @import("canvas_path.zig");
 
 /// Pixels a context can draw: `width` x `height`, RGBA8, rows top down.
 /// BORROWED for the call that asked: the source's owner keeps them.
@@ -103,13 +110,18 @@ pub const Implementation = struct {
     /// OffscreenCanvasRenderingContext2D: its state and resize (dom.canvas_2d).
     offscreen_context: ?canvas_2d.OffscreenSteps = null,
     /// CanvasRenderingContext2D (its output bitmap is its dom.canvas_2d
-    /// state's): the 2D context creation algorithm's steps 3
-    /// and 5 for a context just made for `canvas` - its canvas attribute,
-    /// and its bitmap dimensions.
-    attach_context: ?*const fn (context: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32) anyerror!void = null,
+    /// state's): the 2D context creation algorithm's steps 3, 5 and 6 for a
+    /// context just made for `canvas` - its canvas attribute, its bitmap
+    /// dimensions, and its settings.
+    attach_context: ?*const fn (context: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32, settings: canvas_2d.Settings) anyerror!void = null,
     /// CanvasRenderingContext2D: "set bitmap dimensions" steps 1 and 2 -
     /// reset the context to its default state and resize its output bitmap.
     set_bitmap_dimensions: ?*const fn (context: *runtime.Instance, width: u32, height: u32) anyerror!void = null,
+    /// Path2D: its path, or null for an object that is not a Path2D.
+    path2d_path: ?*const fn (path: *runtime.Instance) ?*canvas_path.Owned = null,
+    /// CanvasPattern: whether it is marked as not origin-clean
+    /// (createPattern step 7); null for an object that is not a pattern.
+    pattern_not_origin_clean: ?*const fn (pattern: *runtime.Instance) ?bool = null,
 };
 
 // process-wide: hook table written only by its owners at process start (B0); immutable while Browsers run, comptime in B9
@@ -169,11 +181,35 @@ pub fn installCanvasElement(usability: *const fn (*runtime.Instance) Usability) 
 }
 
 pub fn installContext2D(
-    attach_context: *const fn (*runtime.Instance, *runtime.Instance, u32, u32) anyerror!void,
+    attach_context: *const fn (*runtime.Instance, *runtime.Instance, u32, u32, canvas_2d.Settings) anyerror!void,
     set_bitmap_dimensions: *const fn (*runtime.Instance, u32, u32) anyerror!void,
 ) void {
     implementation.installField("attach_context", attach_context);
     implementation.installField("set_bitmap_dimensions", set_bitmap_dimensions);
+}
+
+/// Path2D's installHooks.
+pub fn installPath2D(path_of: *const fn (*runtime.Instance) ?*canvas_path.Owned) void {
+    implementation.installField("path2d_path", path_of);
+}
+
+/// CanvasPattern's installHooks.
+pub fn installCanvasPattern(not_origin_clean: *const fn (*runtime.Instance) ?bool) void {
+    implementation.installField("pattern_not_origin_clean", not_origin_clean);
+}
+
+/// `path`'s path when it is a Path2D; null for anything else (or when no
+/// owner installed the step).
+pub fn path2dPath(path: *runtime.Instance) ?*canvas_path.Owned {
+    const step = implementation.read().path2d_path orelse return null;
+    return step(path);
+}
+
+/// Whether `pattern`, a CanvasPattern, is marked as not origin-clean; false
+/// for anything else.
+pub fn patternIsNotOriginClean(pattern: *runtime.Instance) bool {
+    const step = implementation.read().pattern_not_origin_clean orelse return false;
+    return step(pattern) orelse false;
 }
 
 pub fn installImageBitmap(usability: *const fn (*runtime.Instance) Usability) void {
@@ -209,6 +245,27 @@ pub fn canvasUsability(canvas: *runtime.Instance) Usability {
     return steps(canvas);
 }
 
+/// "Check the usability of the image argument" (4.12.5.1.9) for a
+/// CanvasImageSource, switching on its type; null for a VideoFrame, which no
+/// owner answers yet (TODO: its display size and [[Detached]]). An SVG image
+/// element is "not fully decodable" - Crane does not fetch its href yet
+/// (TODO: SVG image loading, an img's twin), so its image never becomes
+/// available - and is bad, as an img not yet loaded is. A video's
+/// readyState is not modelled past HAVE_NOTHING: bad.
+pub fn canvasImageUsability(image: typedefs.CanvasImageSource) ?Usability {
+    return switch (image) {
+        .htmlor_svgimage_element => |element| switch (element) {
+            .htmlimage_element => |img| imageUsability(img),
+            .svgimage_element => .bad,
+        },
+        .htmlcanvas_element => |canvas| canvasUsability(canvas),
+        .image_bitmap => |image_bitmap| imageBitmapUsability(image_bitmap),
+        .offscreen_canvas => |canvas| offscreenCanvasUsability(canvas),
+        .htmlvideo_element => .bad,
+        .video_frame => null,
+    };
+}
+
 /// `context`'s output bitmap, if it has one: a CanvasRenderingContext2D's
 /// or an OffscreenCanvasRenderingContext2D's (dom.canvas_2d).
 pub fn outputBitmap(context: *runtime.Instance) ?*OutputBitmap {
@@ -216,9 +273,9 @@ pub fn outputBitmap(context: *runtime.Instance) ?*OutputBitmap {
     return &state.bitmap;
 }
 
-pub fn attachContext(context: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32) !void {
+pub fn attachContext(context: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32, settings: canvas_2d.Settings) !void {
     const steps = implementation.read().attach_context orelse return error.NotSupported;
-    return steps(context, canvas, width, height);
+    return steps(context, canvas, width, height, settings);
 }
 
 pub fn setBitmapDimensions(context: *runtime.Instance, width: u32, height: u32) !void {

@@ -273,6 +273,79 @@ crane-pool.sh queue server1 <mirror> ab --est <min> \
   2 an input check; 3 STOP; 4 incomplete. Every START/END line is 12-hour US Eastern from the
   clock.
 
+**Main's side runs once per base point and is shared** (the user's decision, 2026-12-09 8:42 AM ET,
+"go 1+2"; lane abfast1, [rulings abfast1-1, -2, -4]). Why: A/B windows run one at a time per Linux
+host, and each ran BOTH sides over its list while the base was the same main for every lane that
+merged it in the same hour; on the night of 2026-12-08 server1 held about 3 hours of queued A/Bs. A
+side's time is its list's summed wall time over the runners (snap1's full base: 8,333 s over 16
+runners, 8.7 min), so the base is about a third of a window (base 9, tip 8, bug-finding 9, the rest
+1-2 minutes for a full list).
+
+- **Base points.** After each merge round main names a base point in held-files.md and freezes it
+  (`tmp/remote/abbase.sh freeze <sha>`: main's production `wpt_runner` built ONCE on Linux and the same
+  bytes copied to each Linux A/B host - two builds of one commit are different binaries). A lane merges
+  main AT the base point before its A/B; a later merge of main still stands for the A/B by merge_gate's
+  MAIN-ONLY rule.
+- **The store** is `~/crane-abbase/<sha>/` on each Linux host: `frozen/` (the base side, a frozen dir
+  wpt_ab checks as any other), `parts/NNN/` (base runs: each a journal and its result streams) and
+  `MANIFEST`, which names for each file the part that holds its run. A run is keyed by the host (the
+  `--pair` rule: never compare runs of two hosts), the store's one frozen runner, the runner count
+  (`r16`), the file's served bytes (sha256) and its fingerprint: the host's font set (`fc-list`, or the
+  font files fontconfig would find), the harness files, and for a Crane test the Crane helpers
+  (`crane/resources/`). A file whose bytes or fingerprint moved is run again.
+- **`wpt_ab --base-shared=<main sha> --store=$HOME/crane-abbase`** in place of `--base`: the window
+  reads every compared file the store holds, runs the rest on the store's runner FIRST and adds them
+  as a new part (the first lane on a base point runs its whole base, as before; the next reads it), then
+  runs the tip. Lane cwl1's ADDED rule applies against `frozen/worklist.txt`.
+- **Fairness:** the stored base ran at another time, so every file the comparison changed is run
+  again on BOTH sides inside the lane's window (`--reruns`, default 3, at least 1), from the store's
+  runner. A stored record that EVERY in-window base run contradicts (status or passed count) is
+  STALE: the first in-window base run stands in for it, and the window's SHARED BASE section (after
+  THE A/B block and ADDED) names it. The verdict stays STRICT ([ruling abfast1-2]): a loss against the
+  base still needs a ruling or a timing-bound disposition, as before. Measured before the change: two
+  runs of main 5a4bfd4a7 on server1 an hour apart, two different builds of it, differed in one file of
+  3,981 - service-workers/service-worker/navigation-timing-extended.https.html, the known
+  timing-bound one.
+- **`--sample`** adds the fixed 1-in-4 sample of the tip's worklist (`awk 'NR%4==1'` over its
+  non-comment lines: about a fifth of a full side's time) to a targeted list.
+
+**Which files an A/B runs is the A/B map's, and merge_gate holds the list to it** (the same
+decision; lane abfast1, [rulings abfast1-3, -4]). `tools/merge_gate_ab_dirs.txt`, read at the merge
+base through `tools/ab_dirs.zig` (the cost-row map's design: `<path pattern> TAB <worklist prefixes |
+* | - | none> TAB why`, first match wins), maps each changed path:
+
+- `*` WIDE, the whole worklist (`--full`): the runner and its list, build.zig and the build files,
+  the engine adapter, the Browser and its event loop, the bindings' core and codegen, the DOM's core
+  (nodes, trees, events, documents, navigables, about 40 named files), src/html's script, parser,
+  navigation, window and workers, the platform's adapters, posix and curl, url, infra, base, process;
+- prefixes: every other area, by its files (impls and generated interfaces by name, the rest of
+  src/dom file by file, src/html's feature files);
+- `-` the sample alone (a file the runner links that no directory is its own), `none` no A/B (a
+  file no runner on the A/B hosts links: another OS's adapter, another engine, the runner's unit tests);
+- a path no line names (docs, specs, `*_test.zig`, tools outside the runner) needs no A/B and no
+  `ab-waived` ruling.
+
+A targeted A/B's list is the matched prefixes' worklist files, `--sample`, and the Crane tests the
+lane's tests/wpt gitlink changes (read through the submodule: a changed Crane test by name, a changed
+Crane helper all of crane/, any other WPT file - an update of the tree - the whole worklist).
+`merge_gate --ab-plan --tip=<sha>` prints the wpt_ab options. merge_gate refuses an A/B whose
+`list.txt` (copy it beside `ab.log` into evidence/) lacks a file the diff needs, or is not the list the
+A/B ran (wpt_ab logs its sha256), and an A/B whose base is not its tip's merge base with main (or a
+commit that differs from it only in docs: an older base counts main's own changes as the lane's, or
+hides a loss of something main fixed since) unless main rules `ab-base` for it - `<id>\tab-base\t<the
+A/B's tip>\t<its base>\t<why>`, when main's later non-docs paths are disjoint from the lane's diff and
+from the A/B's list ([ruling abfast1-8]; with a shared base a rerun at the merge base is cheap, so the
+strict default stands). A lane may always run more. `zig build test` holds every
+worklist directory (html/, css/ and dom/ to their second level) to a targeted line and every prefix to
+a worklist file (`zig build test-ab-dirs`).
+
+Replayed over the 62 lane A/Bs of 2026-12-01 to 12-09: the brief's first WIDE set (all of src/dom,
+src/webidl, src/browser, src/html, the build files) made 57 FULL, the map above 54, where 26 had run
+FULL. Most of the rest touched what the old written rule already sent to FULL (the engine adapter,
+the event loop, codegen output, the curl kit's build): the map enforces it. The time comes from
+sharing main's side: on server2, a store read in place of a base run took stylerecalc1's 6,162-file
+window from 5 to 3 minutes and snap1's full one from 18 to 8, with the original verdicts.
+
 ### The runner's build modes
 
 **The production runner's modes are the release console's** (above):

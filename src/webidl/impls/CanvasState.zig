@@ -63,13 +63,13 @@ pub fn call_isContextLost(instance: *runtime.Instance) anyerror!bool {
 }
 
 /// Operation: reset - "reset the rendering context to its default state":
-/// 1. clear the bitmap to transparent black; 2. empty the current default
-/// path (not modelled); 3. clear the drawing state stack; 4. reset the
-/// drawing state to its initial values.
+/// 1. clear the bitmap to transparent black; 2. empty the list of subpaths
+/// in the current default path; 3. clear the drawing state stack; 4. reset
+/// the drawing state to its initial values.
 pub fn call_reset(instance: *runtime.Instance) anyerror!void {
     const state = try stateOf(instance);
     state.clearBitmap(); // 1.
-    state.reset(); // 3-4.
+    state.reset(); // 2-4.
 }
 
 /// Operation: save - "push a copy of the current drawing state onto the

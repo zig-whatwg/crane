@@ -6782,6 +6782,19 @@ pub fn build(b: *std.Build) void {
     const cost_rows_tests_run = addSuiteRun(b, launch, cost_rows_tests, "tools-cost_rows", null);
     test_step.dependOn(&cost_rows_tests_run.step);
     b.step("test-cost-rows", "Run tools/cost_rows.zig's own tests").dependOn(&cost_rows_tests_run.step);
+    // The WPT directories a lane's A/B must cover (tools/ab_dirs.zig, lane
+    // abfast1): a suite of its own, run in the repository's root, whose
+    // committed-map test reads the map and the worklist ([ruling abfast1-5]).
+    const ab_dirs_tests_run = addSuiteRun(b, launch, b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/ab_dirs.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) }), "tools-ab_dirs", null);
+    ab_dirs_tests_run.setCwd(b.path("."));
+    ab_dirs_tests_run.addFileInput(b.path("tools/merge_gate_ab_dirs.txt"));
+    ab_dirs_tests_run.addFileInput(b.path("tests/wpt_0_1_worklist.txt"));
+    test_step.dependOn(&ab_dirs_tests_run.step);
+    b.step("test-ab-dirs", "Run tools/ab_dirs.zig's own tests").dependOn(&ab_dirs_tests_run.step);
     // tools/stdout_stream.zig, which many tools import by path, in a suite
     // of its own: tools/ holds many suites' roots, and test-verify takes a
     // file there from the one rooted at it.
