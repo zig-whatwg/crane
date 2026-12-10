@@ -398,7 +398,15 @@ const Fixture = struct {
             \\stty rows "$CRANE_TEST_ROWS" cols "$CRANE_TEST_COLS"
             \\stty -g >"$CRANE_TEST_DIR/stty.before"
             \\rm -f "$CRANE_TEST_DIR/status" "$CRANE_TEST_DIR/stty.after"
-            \\/bin/sh "$CRANE_TEST_SCRIPT" "$@"
+            \\# CRANE_TEST_STTY_FAIL: an stty that fails, first on the installer's PATH only.
+            \\stub=""
+            \\if [ -n "${CRANE_TEST_STTY_FAIL:-}" ]; then
+            \\    mkdir -p "$CRANE_TEST_DIR/stub"
+            \\    printf '#!/bin/sh\nexit 1\n' >"$CRANE_TEST_DIR/stub/stty"
+            \\    chmod +x "$CRANE_TEST_DIR/stub/stty"
+            \\    stub="$CRANE_TEST_DIR/stub:"
+            \\fi
+            \\PATH="$stub$PATH" /bin/sh "$CRANE_TEST_SCRIPT" "$@"
             \\echo $? >"$CRANE_TEST_DIR/status"
             \\stty -g >"$CRANE_TEST_DIR/stty.after"
             \\
@@ -1443,6 +1451,7 @@ test "install: a skipped menu with options that choose no parts says why in one 
         .{ .t = .{ .term = "dumb" }, .env = &.{}, .why = &.{"TERM is dumb"}, .how = "interactive terminal" },
         .{ .t = .{ .term = null }, .env = &.{}, .why = &.{ "TERM is not set", "TERM is dumb" }, .how = "interactive terminal" },
         .{ .t = .{}, .env = &.{.{ "CI", "true" }}, .why = &.{"CI is set"}, .how = "interactive terminal" },
+        .{ .t = .{}, .env = &.{.{ "CRANE_TEST_STTY_FAIL", "1" }}, .why = &.{"stty cannot read the terminal"}, .how = "interactive terminal" },
         .{ .t = .{ .rows = 10, .cols = 30 }, .env = &.{}, .why = &.{"this terminal is 30x10 and the menu needs 40x12"}, .how = "Enlarge the window" },
         .{ .t = .{ .rows = 11, .cols = 40 }, .env = &.{}, .why = &.{"this terminal is 40x11 and the menu needs 40x12"}, .how = "Enlarge the window" },
         .{ .t = .{ .rows = 30, .cols = 39 }, .env = &.{}, .why = &.{"this terminal is 39x30 and the menu needs 40x12"}, .how = "Enlarge the window" },
