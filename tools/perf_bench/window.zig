@@ -1034,14 +1034,14 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
                 }
                 // The near-bar second read (lane nearbar1, [ruling nearbar1-1]):
                 // the pages of the default pass's rows over the bar by at most
-                // 1.065 (or read by the plain rule with no common level), timed
+                // 1.065, timed
                 // again at the full launch count, before the verdict reads them.
                 var have_second = false;
                 if (have_default) {
                     const plan = try nearBarPlan(arena, default_records);
                     if (plan.rows.len > 0) {
                         const only = try onlyOf(arena, plan.pages);
-                        w.say("== SECOND READ {s}: {d} row(s) over the bar by at most {d:.3}, or with no common level, are read again - {s}, {d} launches a side (--launches=full), the verdict reads them over only if this read is over too:", .{ w.when(false), plan.rows.len, cost.nearBarLimit(cost.default_bar), only, opts.runs });
+                        w.say("== SECOND READ {s}: {d} row(s) over the bar by at most {d:.3}, are read again - {s}, {d} launches a side (--launches=full), the verdict reads them over only if this read is over too:", .{ w.when(false), plan.rows.len, cost.nearBarLimit(cost.default_bar), only, opts.runs });
                         for (plan.rows) |r| w.say("   {s} {t} {d:.3} ({s})", .{ r.workload, r.measure, r.ratio, r.page });
                         const second_workloads = try selectedWorkloads(arena, s, only);
                         switch (try w.runPart(.default, .D, only, second_workloads, pin_args.items, sides.items, 0, opts.runs, try std.fs.path.join(arena, &.{ opts.out, "second" }))) {
@@ -1878,7 +1878,7 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
                         const plan = try nearBarPlan(arena, own);
                         if (plan.rows.len == 0) continue;
                         try needing.append(arena, i);
-                        w.sayMember(i, "== SECOND READ for {s}: {d} row(s) over the bar by at most {d:.3}, or with no common level, are read again - {s}, {d} launches a side (--launches=full):", .{ j.member.owner, plan.rows.len, cost.nearBarLimit(cost.default_bar), try onlyOf(arena, plan.pages), opts.runs });
+                        w.sayMember(i, "== SECOND READ for {s}: {d} row(s) over the bar by at most {d:.3}, are read again - {s}, {d} launches a side (--launches=full):", .{ j.member.owner, plan.rows.len, cost.nearBarLimit(cost.default_bar), try onlyOf(arena, plan.pages), opts.runs });
                         for (plan.rows) |r| w.sayMember(i, "   {s} {t} {d:.3} ({s})", .{ r.workload, r.measure, r.ratio, r.page });
                         for (plan.pages) |page| {
                             for (union_pages.items) |u| {

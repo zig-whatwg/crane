@@ -1134,16 +1134,15 @@ by |r1/r2 - 1| of .008 at the median, .023 at the 90th percentile, .034 at the 9
 row near the bar is read by the window it lands in.
 
 **A near-bar row is confirmed in a second read** (approved by the user 2026-12-09; lane nearbar1,
-[ruling nearbar1-1]). A time or instruction row of the default pass is read a second time, in the
-same window, when the verdict rule (`speedVerdictOf`) reads it OVER and either
-
-- its medians are over the bar by at most `bar + .035` (1.065 at the 3% bar: the 95th percentile of the
-  window-to-window spread above; the limit is on the medians, 1.065 in and 1.066 out), or
-- the plain rule reads it because its two sides share no level (`parser.dom-parser` above; a row
-  clean-apart launches form this way too), whatever its ratio.
-
-A row over by more than 1.065 on a level both sides reached, and every memory row (rules (a) and (b),
-the pressure pass and the 15-launch re-measure), are untouched: they go to a ruling as before.
+[ruling nearbar1-1], capped by [ruling nearbar1-4]). A time or instruction row of the default pass is
+read a second time, in the same window, when the verdict rule (`speedVerdictOf`) reads it OVER and its
+medians are over the bar by at most `bar + .035` (1.065 at the 3% bar: the 95th percentile of the
+window-to-window spread above; the limit is on the medians, 1.065 in and 1.066 out) - whatever the levels
+say: a row whose sides share no level (`parser.dom-parser` above) is read again only within the cap too,
+since the user approved a re-measure for a row 3.0% to 6.5% over, and a noisy second read must not be
+able to clear a real 60% regression. A row over by more than 1.065, shared level or not, and every
+memory row (rules (a) and (b), the pressure pass and the 15-launch re-measure), are untouched: they go
+to a ruling as before.
 
 How the window does it (`tools/perf_bench/window.zig`, `cost.zig`): after the default and memory passes
 (and the on-demand pressure pass), before the verdict, `cost.nearBarRows` names the rows from the
@@ -1165,30 +1164,30 @@ qualifying row) is byte-for-byte the report it was.
 What merge_gate reads (`tools/merge_gate.zig`, `secondReads`): a row the report lists as CLEARED BY
 SECOND READ needs no ruling, and is printed `OK ... cleared by a second read (first read a, second read b)`;
 it is REFUSED when the window's WINDOW file has no `second_read=` line, when `window.log` has no `== SECOND
-READ` line (the second read did not run in that window), or when its first read is above 1.065 and the
-report does not say the sides share no level. A row over in both reads is in the over rows and needs
+READ` line (the second read did not run in that window), or when its first read is above 1.065. A row over in both reads is in the over rows and needs
 its `cost` ruling, as ever; a window with no section (every older window) is read as before.
 
 **What the rule changes, replayed** (lane nearbar1; the 177 cost reports under `wpt-results/lanes/`
-with a first-read verdict). 56 of them put a time or instruction row over the bar (194 rows); 124 of those rows qualify for a
-second read (109 are over by at most 1.065, 15 are read by the plain rule with the sides on no common
-level, 7 of them above 1.065 and up to 1.607), and 36 windows hold no other time or
-instruction row, so the rule would have asked no ruling of them for those rows if the second reads
-cleared them. Where a second reading exists, it clears every near-bar row that was ruled on 2026-12-09:
+with a first-read verdict). 56 of them put a time or instruction row over the bar (194 rows); 117 of those rows are over by at most
+1.065 and so are read a second time (8 of them read by the plain rule with the sides on no common level),
+and 32 windows hold no other time or instruction row, so the rule would have asked no ruling of them for
+those rows if the second reads cleared them. The other 77 rows go to a ruling as before; they include 7
+rows read with the sides on no common level that were over by 1.07 to 1.607 (`style.geometry-read`
+1.607, a real regression), which the user's approval does not cover. Where a second reading exists, it
+clears every near-bar row that was ruled on 2026-12-09:
 conc1 B3 (`style.computed-read-toggle` instructions 1.049, then 0.977 in its 15-launch re-measure, and
 `style.geometry-read-insert-3000` level against level 0.892 / 1.001), conc1 B4
 (`style.geometry-read-toggle-300` time 1.031, a 125 us clock tick on a 4 ms row; the re-measure window
 read within the bar), canvas1 A (`storage.local-set-get` time 1.037, then 1.031 with the launches
-overlapping, instructions 1.000), and snap1's two rows (`dom.create-element` 1.036 and `parser.dom-parser`
-instructions 1.096, sides on different levels: 0.954 and 0.999 adaptive, 0.995 and 1.004 in the control).
-That is 4 windows, 3 of whose rulings (conc1-27, conc1-30, canvas1-20) a second read would have made
-unnecessary - and each of those was a judgment the integrator made by hand that a measurement now
-makes. Where the rule does not help: a real cost reproduces. `events.add-remove-listener` of the same
-snap1 pair read 1.115 in the adaptive window (over the 1.065 limit: a ruling, as before) and 1.035 over
-in the full control; a second read of that row would have read over again. The rule can also pass a
-real 3 to 6% cost whose second read lands within the bar by the window-to-window spread above: the daily
-full run of main is the net under that. No row over 1.065 on a shared
-level is touched, so no ruling about a real regression moves.
+overlapping, instructions 1.000), and snap1's `dom.create-element` (1.036: 0.954 adaptive, 0.995 in the
+control); snap1's `parser.dom-parser` instructions 1.096 (sides on different levels; 0.999 and 1.004 in the
+two re-reads) is over the cap and goes to a ruling. That is 4 windows, 3 of whose rulings (conc1-27,
+conc1-30, canvas1-20) a second read would have made unnecessary - and each of those was a judgment the
+integrator made by hand that a measurement now makes. Where the rule does not help: a real cost
+reproduces. `events.add-remove-listener` of the same snap1 pair read 1.115 in the adaptive window (over
+the 1.065 limit: a ruling, as before) and 1.035 over in the full control; a second read of that row would
+have read over again. The rule can also pass a real 3 to 6% cost whose second read lands within the bar
+by the window-to-window spread above: the daily full run of main is the net under that.
 
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),

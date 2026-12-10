@@ -881,16 +881,14 @@ pub fn nearBarLimit(bar: f64) f64 {
 }
 
 /// Whether a time or instruction reading is read a second time: over the
-/// bar by the default pass's rule (`speedVerdictOf`) and either over it by
-/// the medians at most `nearBarLimit`, or read by the plain rule because its
-/// two sides share no level (a ratio far over the bar there is the levels'
-/// own gap, not a cost). A row over by more, on shared levels or one level,
-/// goes to a ruling as it always did.
+/// bar by the default pass's rule (`speedVerdictOf`) and over it by the
+/// medians by at most `nearBarLimit` - whatever the levels say. A row over
+/// by more goes to a ruling as it always did, even where the sides share no
+/// level (`main`, [ruling nearbar1-4]: the user approved a re-measure for a
+/// row between 3.0% and 6.5% over, never for a larger one: a noisy second
+/// read could clear a real 60% regression).
 pub fn nearBar(r: Reading, bar: f64) bool {
-    if (speedVerdictOf(r, bar) != .over) return false;
-    if (r.ratio <= nearBarLimit(bar)) return true;
-    if (r.levels) |l| return !l.shared();
-    return false;
+    return speedVerdictOf(r, bar) == .over and r.ratio <= nearBarLimit(bar);
 }
 
 /// A row that is read a second time.
@@ -1342,15 +1340,13 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     // The near-bar second read: every row read a second time, both
     // readings in full.
     if (options.second != null and !options.memory_only) {
-        try w.print("TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME (second read: {s}; a row over the bar by its medians at most {d:.3}, or read by the plain rule with the sides on no common level, is read again at the full launch count in the same window, and is over only if the second read is over too - [ruling nearbar1-1])\n", .{ options.second_name, nearBarLimit(bar) });
+        try w.print("TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME (second read: {s}; a row over the bar by its medians at most {d:.3} is read again at the full launch count in the same window, and is over only if the second read is over too - [ruling nearbar1-1])\n", .{ options.second_name, nearBarLimit(bar) });
         any = false;
         for (default.rows) |*row| {
             inline for (.{ Measure.time, Measure.instructions }) |m| {
                 if (try reading(gpa, row, m)) |r| if (try secondOf(gpa, options, row, m, r)) |outcome| {
                     any = true;
-                    // A first read far above the bar is here only because the sides
-                    // share no level: merge_gate reads the words.
-                    try w.print("  {s}  {s}: first read {d:.3}{s}, second read ", .{ row.workload, @tagName(m), r.ratio, if (r.ratio > nearBarLimit(bar)) " (the sides share no level)" else "" });
+                    try w.print("  {s}  {s}: first read {d:.3}, second read ", .{ row.workload, @tagName(m), r.ratio });
                     switch (outcome) {
                         .cleared => |sr| try w.print("{d:.3}: CLEARED BY SECOND READ\n", .{sr.ratio}),
                         .confirmed => |sr| try w.print("{d:.3}: OVER IN BOTH READS\n", .{sr.ratio}),
@@ -2803,18 +2799,26 @@ test "near bar: the qualification boundary - 1.065 is read again, 1.066 goes to 
     const r_in = try timeOf(a, &inside);
     try testing.expectEqual(Verdict.over, speedVerdictOf(r_in, default_bar));
     try testing.expect(nearBar(r_in, default_bar));
-    // The boundary is on the medians (one level, so no levels to read): exactly
-    // 1.065 in, 1.066 out.
+    // The boundary is on the medians: exactly 1.065 in, 1.066 out - with the
+    // levels as they are (this pass's sides share no level) and without.
     var exact = r_in;
+    try testing.expect(exact.levels != null and !exact.levels.?.shared());
+    exact.ratio = 1.065;
+    try testing.expect(nearBar(exact, default_bar));
+    exact.ratio = 1.066;
+    try testing.expect(!nearBar(exact, default_bar));
     exact.levels = null;
     exact.ratio = 1.065;
     try testing.expect(nearBar(exact, default_bar));
     exact.ratio = 1.066;
     try testing.expect(!nearBar(exact, default_bar));
-    // Tight launches wholly apart read as two levels the sides do not share,
-    // which the plain rule reads at any ratio: read again.
+    // Tight launches 7% above the base's read as two levels the sides do not
+    // share, which the plain rule reads at any ratio - and the rule gives them
+    // no second read past 1.065 ([ruling nearbar1-4]).
     const beyond = try flatPass(a, "blob.slice", 10.7, 10, 7);
-    try testing.expect(nearBar(try timeOf(a, &beyond), default_bar));
+    try testing.expectEqual(Verdict.over, speedVerdictOf(try timeOf(a, &beyond), default_bar));
+    try testing.expect(!nearBar(try timeOf(a, &beyond), default_bar));
+    try testing.expectEqual(@as(usize, 0), (try nearBarRows(a, &beyond, default_bar)).len);
     // A row within the bar is not read again; nor is one the launches
     // overlap on (the plain rule reads it within).
     const within = try flatPass(a, "blob.slice", 10.2, 10, 7);
@@ -2832,14 +2836,14 @@ test "near bar: the qualification boundary - 1.065 is read again, 1.066 goes to 
     try testing.expectEqualStrings("workloads/streams.html", pages[0]);
 }
 
-test "near bar: sides that share no level are read again at any ratio; sides that share one are read again only within 1.065" {
+test "near bar: sides that share no level are read again within 1.065 only; so are sides that share one" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
     const ms: [7]f64 = @splat(10);
     // The tip's launches all on the high level, the base's all on the low:
-    // 13% apart, no common level - the plain rule reads it (parser.dom-parser
-    // of lane snap1, instructions 1.096).
+    // 13% apart, no common level (parser.dom-parser of lane snap1, instructions
+    // 1.096): over by the plain rule, and over by more than 1.065 - a ruling.
     const base = [_]f64{ 2750, 2751, 2752, 2753, 2754, 2755, 2756 };
     const tip = [_]f64{ 3120, 3121, 3122, 3123, 3124, 3125, 3126 };
     const apart = try levelPass(a, "blob.slice", &tip, &base, &ms, &ms);
@@ -2847,9 +2851,16 @@ test "near bar: sides that share no level are read again at any ratio; sides tha
     try testing.expect(r.ratio > nearBarLimit(default_bar));
     try testing.expect(r.levels != null and !r.levels.?.shared());
     try testing.expectEqual(Verdict.over, speedVerdictOf(r, default_bar));
-    try testing.expect(nearBar(r, default_bar));
+    try testing.expect(!nearBar(r, default_bar));
+    // The same sides 4% apart: no common level, within 1.065: read again.
+    var tip4: [7]f64 = undefined;
+    for (base, &tip4) |b, *t| t.* = b * 1.04;
+    const near = try levelPass(a, "blob.slice", &tip4, &base, &ms, &ms);
+    const r4 = (try reading(a, near.row("blob.slice").?, .instructions)).?;
+    try testing.expect(r4.levels != null and !r4.levels.?.shared());
+    try testing.expect(nearBar(r4, default_bar));
     // Two shared levels and the tip 8% above the base on both: over level
-    // against level, 1.08, a real cost: not read again.
+    // against level, 1.08: not read again.
     const base2 = [_]f64{ 2750, 2751, 2752, 2753, 4000, 4001, 4002 };
     var tip2: [7]f64 = undefined;
     for (base2, &tip2) |b, *t| t.* = b * 1.08;
