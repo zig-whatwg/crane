@@ -317,6 +317,66 @@ pub const BlobData = struct {
         return self;
     }
 
+    /// A copy of this BlobData for a registry whose memory is `allocator`:
+    /// a Profile's, which every Browser of it reaches and which outlives
+    /// each of them (lane conc1 B5a; tmp/plans/conc1-design.md section 12).
+    /// What the Browsers of a Profile share - a Blob in a BroadcastChannel
+    /// message, a blob URL's entry - must not be one Browser's memory, which
+    /// ends with that Browser while another still holds the data.
+    ///
+    /// Its bytes are copied, its type kept exactly (it was made already);
+    /// its file parts share their `FileBacking`, which is the registry's
+    /// already - in `allocator`, its token the registry's store platform's:
+    /// html/file_selection registers the files a Profile's page chooses with
+    /// the Profile [ruling conc1-31]. Nothing is read. Chromium's model: a
+    /// Blob's data is the browser context's, never its renderer's -
+    /// BlobRegistryImpl::Register builds it, file items and all
+    /// (ResolvedAllBlobDependencies: AppendFile with the path, range and
+    /// expected modification time), in the BlobStorageContext that
+    /// ChromeBlobStorageContext::GetFor keeps per BrowserContext
+    /// (storage/browser/blob/blob_registry_impl.cc; content/browser/
+    /// blob_storage/chrome_blob_storage_context.cc; chromium main
+    /// 2026-12-09, read, not copied).
+    ///
+    /// The copy is the caller's: one reference (`deinit` drops it).
+    pub fn copyForRegistry(self: *const BlobData, allocator: std.mem.Allocator) error{OutOfMemory}!*BlobData {
+        switch (self.storage) {
+            .memory => |mem| return initWithType(allocator, mem.bytes, self.mime_type),
+            .parts => |parts| {
+                const items = try allocator.alloc(Part, parts.items.len);
+                var made: usize = 0;
+                errdefer {
+                    for (items[0..made]) |part| switch (part) {
+                        .bytes => |b| if (b.len > 0) allocator.free(@constCast(b)),
+                        .file => |f| f.backing.release(),
+                    };
+                    allocator.free(items);
+                }
+                for (parts.items) |part| {
+                    items[made] = switch (part) {
+                        .bytes => |b| .{ .bytes = if (b.len > 0) try allocator.dupe(u8, b) else "" },
+                        .file => |f| shared: {
+                            // The registry's backing (above): shared, never
+                            // copied - its token is the registry's to read.
+                            invariant.assert(f.backing.allocator.ptr == allocator.ptr, @src());
+                            break :shared .{ .file = .{ .backing = f.backing.retain(), .offset = f.offset, .length = f.length } };
+                        },
+                    };
+                    made += 1;
+                }
+                const mime_type = if (self.mime_type.len > 0) try allocator.dupe(u8, self.mime_type) else "";
+                errdefer if (mime_type.len > 0) allocator.free(mime_type);
+                const copy = try allocator.create(BlobData);
+                copy.* = .{
+                    .storage = .{ .parts = .{ .items = items, .total_size = parts.total_size } },
+                    .mime_type = mime_type,
+                    .allocator = allocator,
+                };
+                return copy;
+            },
+        }
+    }
+
     /// Take another reference: the data stays until each holder has called
     /// `deinit`. Returns `self`, for the holder to keep.
     pub fn retain(self: *BlobData) *BlobData {
@@ -688,4 +748,64 @@ test "BlobData - empty bytes" {
     defer blob.deinit();
 
     try std.testing.expectEqual(@as(u64, 0), blob.size());
+}
+
+/// A file source for the tests below: its bytes, and whether it was let go.
+const TestFile = struct {
+    bytes: []const u8,
+    released: std.atomic.Value(u32) = .init(0),
+
+    const ops: FileSourceOps = .{ .read = &read, .release = &release };
+
+    fn read(ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) FileReadError![]u8 {
+        const self: *TestFile = @ptrCast(@alignCast(ctx));
+        const start: usize = @intCast(@min(offset, self.bytes.len));
+        return allocator.dupe(u8, self.bytes[start..][0..@min(@as(usize, length), self.bytes.len - start)]);
+    }
+
+    fn release(ctx: *anyopaque) void {
+        const self: *TestFile = @ptrCast(@alignCast(ctx));
+        _ = self.released.fetchAdd(1, .acq_rel);
+    }
+};
+
+test "BlobData - a copy for a registry is the registry's memory: the maker's allocator ends while the copy lives, and file parts share the registry's backing" {
+    // The maker's own leak-checking allocator: everything of it is freed
+    // before the copies are read (lane conc1 B5a).
+    var maker_gpa: @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 }) = .init;
+    const registry = std.testing.allocator;
+    var source: TestFile = .{ .bytes = "0123456789" };
+
+    const memory_copy, const parts_copy = copies: {
+        const maker = maker_gpa.allocator();
+        const memory = try BlobData.initWithType(maker, "in memory", "Text/Plain;charset=UTF-8");
+        defer memory.deinit();
+        // A composite: bytes, a slice of the file, bytes (`new Blob(['<',
+        // file.slice(2, 5), '>'])`); the backing is the registry's.
+        const backing = try FileBacking.init(registry, &source, &TestFile.ops, 10, 1);
+        defer backing.release();
+        const items = try maker.alloc(Part, 3);
+        items[0] = .{ .bytes = try maker.dupe(u8, "<") };
+        items[1] = .{ .file = .{ .backing = backing.retain(), .offset = 2, .length = 3 } };
+        items[2] = .{ .bytes = try maker.dupe(u8, ">") };
+        const parts = try BlobData.initParts(maker, items, 5, "application/x-test");
+        defer parts.deinit();
+        break :copies .{ try memory.copyForRegistry(registry), try parts.copyForRegistry(registry) };
+    };
+    defer memory_copy.deinit();
+    try std.testing.expect(maker_gpa.deinit() == .ok);
+
+    // The memory copy keeps its exact type (specification-created types are
+    // not normalized again).
+    try std.testing.expectEqualStrings("in memory", memory_copy.memoryBytes().?);
+    try std.testing.expectEqualStrings("Text/Plain;charset=UTF-8", memory_copy.getType());
+    try std.testing.expectEqual(@as(u64, 5), parts_copy.size());
+    try std.testing.expectEqualStrings("application/x-test", parts_copy.getType());
+    const bytes = try parts_copy.materialize(registry);
+    defer registry.free(bytes);
+    try std.testing.expectEqualStrings("<234>", bytes);
+    // The backing is shared: let go only with the last part holding it.
+    try std.testing.expectEqual(@as(u32, 0), source.released.load(.acquire));
+    parts_copy.deinit();
+    try std.testing.expectEqual(@as(u32, 1), source.released.load(.acquire));
 }
