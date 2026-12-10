@@ -55,6 +55,11 @@
   // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
   // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+    // wptrunner's report marks the test window (__wptrunner_is_test_context). The
+    // runner's report gains that mark with the message queue, when the served report
+    // and this file move to wpt serve together; until then no window is marked, so
+    // each context action names its window by its __wptrunner_id and the runner finds
+    // it among the windows (wptrunner's ActionContext), the test window included.
     function is_test_context() {
       return !!window.__wptrunner_is_test_context;
     }
