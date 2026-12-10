@@ -117,7 +117,7 @@ fn start(profile: *Profile) !*BrowserHost {
 /// A temporary profile directory, its absolute path.
 const Dir = struct {
     tmp: testing.TmpDir,
-    path: []u8,
+    path: [:0]u8,
 
     fn make() !Dir {
         var tmp = testing.tmpDir(.{});

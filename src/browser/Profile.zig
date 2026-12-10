@@ -85,7 +85,11 @@ pub const Profile = struct {
         // platform locks it), else in memory - so every Browser of it reads
         // and writes the same data. Each Browser keeps its own platform
         // state for its clock, its seed and its platform events.
-        const store_platform = try html.platform_state.createWith(scope, &.{ .profile_dir = if (profile_dir) |dir| platform.Str.from(dir) else null }, no_events);
+        const store_platform = html.platform_state.createWith(scope, &.{ .profile_dir = if (profile_dir) |dir| platform.Str.from(dir) else null }, no_events) catch |err| return switch (err) {
+            // Another live Profile (or Browser) holds the profile directory.
+            error.Busy => error.ProfileInUse,
+            else => err,
+        };
         try @import("profile_stores.zig").attachPlatform(scope, store_platform);
         // Its local storage, shared: every Browser of it reads and writes
         // the same maps, each under the storage's lock, and hears the
