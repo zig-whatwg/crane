@@ -43,7 +43,9 @@
 //!   worklist-removal (the list entry's key), verify (a test path: it
 //!   clears the unstable WPT verify entries of that file only, and every
 //!   entry it clears is printed), evidence-stands (`<path>\t<the
-//!   evidence's tree>\t<why>`: below), and flaky (GitHub #210: below). An id
+//!   evidence's tree>\t<why>`: below), flaky (GitHub #210: below),
+//!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below) and floor-moved
+//!   (`<suite>\t<to suite>[,<to suite>...]`: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
 //!   its own findings.
@@ -145,7 +147,13 @@
 //! the tip's base it was refused until the lane ran the whole test step again
 //! after every merge of main (net2, conc1: 1-2 h each, 2026-12-08). The delta
 //! comes from git alone, so no ruling is asked for. With no reference on an
-//! OS the floor is noted and not checked.
+//! OS the floor is noted and not checked. A suite whose tests main moved into
+//! other suites (queue 379: webdriver_keys into src-webdriver, d5f99b575,
+//! merged by hand twice under [rulings vendor1-4, costbase1-4]) stands by
+//! main's `floor-moved` ruling - `<suite>\t<to suite>[,<to suite>...]` - when
+//! the run's count across it and the suites named reaches the reference's
+//! count across them within the same slack; each named suite is still held
+//! to its own count.
 //!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
@@ -2017,7 +2025,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -2051,6 +2059,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
         }
         if (kind == .@"cost-base" and AbBaseKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: cost-base wants <id>\\tcost-base\\t<the window's tip>\\t<its base>\\t<why the pair stands on that base>", .{n}));
+            continue;
+        }
+        if (kind == .@"floor-moved" and (try FloorMoved.parse(arena, key)) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-moved wants <id>\\tfloor-moved\\t<suite>\\t<to suite>[,<to suite>...] (suite names as the launcher prints them, none the suite itself)", .{n}));
             continue;
         }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
@@ -2206,6 +2218,48 @@ pub fn costBaseOfTheDay(held: []const u8, base: []const u8) ?[]const u8 {
         }
     }
     return found;
+}
+
+/// A `floor-moved` ruling's key (queue 379): a suite whose tests moved into
+/// other suites - `<suite>\t<to suite>[,<to suite>...]`, each a suite name as
+/// the launcher prints it, none the suite itself. The per-suite floor then
+/// holds the run to the reference's count across the suite and the suites it
+/// names, not to the suite alone (`floorProblem`).
+pub const FloorMoved = struct {
+    from: []const u8,
+    to: []const []const u8,
+
+    pub fn parse(arena: Allocator, key: []const u8) Allocator.Error!?FloorMoved {
+        var it = mem.splitScalar(u8, key, '\t');
+        const from = mem.trim(u8, it.next() orelse return null, " ");
+        const list = mem.trim(u8, it.next() orelse return null, " ");
+        if (it.next() != null or !suiteName(from) or list.len == 0) return null;
+        var to: std.ArrayList([]const u8) = .empty;
+        var names = mem.splitScalar(u8, list, ',');
+        while (names.next()) |raw| {
+            const n = mem.trim(u8, raw, " ");
+            if (!suiteName(n) or mem.eql(u8, n, from)) return null;
+            try to.append(arena, n);
+        }
+        return .{ .from = from, .to = to.items };
+    }
+
+    fn suiteName(n: []const u8) bool {
+        return n.len > 0 and mem.indexOfAny(u8, n, " \t,") == null;
+    }
+};
+
+/// Main's `floor-moved` ruling for `suite`, with its held-files line, or null.
+fn floorMovedRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite: []const u8) !?struct { ruling: *Ruling, key: FloorMoved } {
+    for (rulings) |*r| {
+        if (r.kind != .@"floor-moved") continue;
+        const k = (try FloorMoved.parse(arena, r.key)) orelse continue;
+        if (!mem.eql(u8, k.from, suite)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return .{ .ruling = r, .key = k };
+    }
+    return null;
 }
 
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
@@ -2835,18 +2889,45 @@ pub fn floorBase(arena: Allocator, git: Git, run_tree: []const u8, main_ref: []c
     return (try git.mergeBase(arena, run_tree, main_ref)) orelse tip_base;
 }
 
-/// Why `it`'s suites fall below `ref`'s: a suite the reference ran that did
-/// not run here, or one that ran too few of its tests (`floorAllows`); null
-/// when every suite holds.
-fn floorProblem(arena: Allocator, it: Item, ref: Item) !?[]const u8 {
+/// What the per-suite floor finds (queue 284): `problem`, why `it`'s suites
+/// fall below `ref`'s - a suite the reference ran that did not run here, or
+/// one that ran too few of its tests (`floorAllows`) - or null when every
+/// suite holds; `moved`, the suites main's `floor-moved` rulings let stand
+/// (queue 379), for the OK line. A moved suite stands when this run's count
+/// across it and the suites the ruling names reaches the reference's count
+/// across them, within the same slack; each named suite is still held to its
+/// own count.
+const FloorCheck = struct { problem: ?[]const u8 = null, moved: []const u8 = "" };
+
+fn floorProblem(arena: Allocator, it: Item, ref: Item, rulings: []Ruling, held: []const u8) !FloorCheck {
     const at = ref.tree[0..@min(10, ref.tree.len)];
+    var moved: std.ArrayList(u8) = .empty;
     for (ref.suites) |rs| {
-        const got: ?u64 = for (it.suites) |s| {
-            if (mem.eql(u8, s.name, rs.name)) break s.tests;
-        } else null;
-        if (got == null) return try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
-        if (!floorAllows(rs.tests, got.?)) return try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at });
+        const got = suiteTests(it.suites, rs.name);
+        if (got != null and floorAllows(rs.tests, got.?)) continue;
+        if (try floorMovedRuling(arena, rulings, held, rs.name)) |fm| {
+            fm.ruling.used = true;
+            var ref_total: u64 = rs.tests;
+            var run_total: u64 = got orelse 0;
+            for (fm.key.to) |t| {
+                ref_total += suiteTests(ref.suites, t) orelse 0;
+                run_total += suiteTests(it.suites, t) orelse 0;
+            }
+            const names = try mem.join(arena, ", ", fm.key.to);
+            if (!floorAllows(ref_total, run_total))
+                return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} moved to {s} by [ruling {s}], but the reference ran {d} tests across them and this run {d} ({s} at {s})", .{ rs.name, names, fm.ruling.id, ref_total, run_total, ref.file, at }) };
+            try moved.print(arena, "; {s} moved to {s} by [ruling {s}]: the reference ran {d} tests across them, this run {d}", .{ rs.name, names, fm.ruling.id, ref_total, run_total });
+            continue;
+        }
+        if (got == null) return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at }) };
+        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at }) };
     }
+    return .{ .moved = moved.items };
+}
+
+/// How many tests a run's `suite` ran, or null when it did not run.
+fn suiteTests(suites: []const SuiteCount, suite: []const u8) ?u64 {
+    for (suites) |s| if (mem.eql(u8, s.name, suite)) return s.tests;
     return null;
 }
 
@@ -3236,11 +3317,15 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
                 const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
                 if (reference) |ref| {
-                    if (try floorProblem(arena, it, ref)) |p| {
+                    const fc = try floorProblem(arena, it, ref, ev.rulings, held);
+                    if (fc.problem) |p| {
                         if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
                         continue;
                     }
-                    floor_line = try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] });
+                    floor_line = if (fc.moved.len == 0)
+                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
+                    else
+                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
                 } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
             };
             accepted = true;
@@ -6723,4 +6808,112 @@ test "the check: a window that ended before the cost-base check's cut-over is re
     });
     const r3 = try check(ar, g.git(), opts, undated, held_text, costbase_policy);
     try testing.expect(reportHas(&r3, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
+}
+
+// ---------------------------------------------------------------------------
+// Queue 379 (lane costbase1, 2026-12-10): a suite whose tests moved into other
+// suites. vendor1 moved webdriver_keys' 6 tests into src-webdriver (main
+// d5f99b575); the per-suite floor, held to a reference from before the move,
+// refused every lane for a suite that no longer exists, and main merged by
+// hand ([rulings vendor1-4, costbase1-4]).
+
+/// The reference before a move: tests-css with 1872 tests.
+const moved_reference_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1870 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-sheet: seed 0x9, batch 10: PASS 10 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 2866/2868 tests passed (2 skipped)
+    \\
+;
+
+/// A run after the move: tests-css is gone; its tests are in tests-style
+/// (`style`) and tests-sheet (`sheet`, which also kept its own 10).
+fn movedRunBody(comptime style: []const u8, comptime sheet: []const u8) []const u8 {
+    return "test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: tests-style: seed 0x9, batch 10: PASS " ++ style ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: tests-sheet: seed 0x9, batch 10: PASS " ++ sheet ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "global state: 219 variables, none above the baseline (214).\n" ++
+        "  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0\n" ++
+        "engine boundary: 0 references in 0 files, none above the baseline.\n" ++
+        "Build Summary: 1056/1056 steps succeeded; 2866/2866 tests passed\n";
+}
+
+/// randomEvidence with `extra` after the fixture's rulings.
+fn movedEvidence(ar: Allocator, comptime body: []const u8, extra: []const u8) !Evidence {
+    var ev = try randomEvidence(ar, body);
+    var bad: std.ArrayList([]const u8) = .empty;
+    ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
+    ev.bad_rulings = bad.items;
+    ev.floor = try floorFiles(ar, sha_m, moved_reference_body);
+    return ev;
+}
+
+test "a `floor-moved` ruling: the suite and the suites its tests moved to" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-1\tfloor-moved\twpt_runner-webdriver_keys\tsrc-webdriver\nx-2\tfloor-moved\ttests-css\ttests-style,tests-sheet\nx-3\tfloor-moved\ttests-css\nx-4\tfloor-moved\ttests-css\ttests-style,\n", &bad);
+    try testing.expectEqual(@as(usize, 2), rs.len);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:3: floor-moved wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:4: floor-moved wants") != null);
+    const k = (try FloorMoved.parse(ar, rs[1].key)).?;
+    try testing.expectEqualStrings("tests-css", k.from);
+    try testing.expectEqual(@as(usize, 2), k.to.len);
+    try testing.expectEqualStrings("tests-style", k.to[0]);
+    try testing.expectEqualStrings("tests-sheet", k.to[1]);
+    // A suite cannot move into itself.
+    try testing.expect((try FloorMoved.parse(ar, "tests-css\ttests-css")) == null);
+}
+
+test "the check: a suite whose tests moved stands by main's `floor-moved` ruling when the run's count across it and the suites it names reaches the reference's (queue 379)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const held = held_text ++ "- 1:00 PM ET main: [ruling lane1-7] floor-moved: tests-css's tests moved to tests-style and tests-sheet\n";
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const moved = "lane1-7\tfloor-moved\ttests-css\ttests-style,tests-sheet\n";
+
+    // Without a ruling: the suite that moved did not run, and is refused as before.
+    const r0 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), ""), held, policy);
+    try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "suite tests-css did not run"));
+
+    // With it: 1500 + 382 here against 1872 + 10 in the reference - every test is still run.
+    const r1 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), moved), held, policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK   per-suite floor", "tests-css moved to tests-style, tests-sheet by [ruling lane1-7]: the reference ran 1882 tests across them, this run 1882"));
+    try testing.expect(!reportHas(&r1, "NOTE rulings.txt", "lane1-7"));
+
+    // The moved tests did not all arrive: refused, with both counts.
+    const r2 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "100"), moved), held, policy);
+    try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "tests-css moved to tests-style, tests-sheet by [ruling lane1-7], but the reference ran 1882 tests across them and this run 1600"));
+
+    // Within the floor's slack (max(3, 5%) of 1882 = 94): 1790 passes, 1787 does not.
+    const r3 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1408", "382"), moved), held, policy);
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    const r4 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1405", "382"), moved), held, policy);
+    try testing.expect(reportHas(&r4, "MISSING zig build test on linux", "this run 1787"));
+
+    // The lane's own id (no `[ruling ...]` line from main) moves nothing.
+    const self = "lane1-9\tfloor-moved\ttests-css\ttests-style,tests-sheet\n";
+    const r5 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), self), held, policy);
+    try testing.expect(reportHas(&r5, "MISSING zig build test on linux", "suite tests-css did not run"));
+
+    // A ruling for another suite moves nothing.
+    const other = "lane1-7\tfloor-moved\ttests-dom\ttests-style\n";
+    const r6 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1500", "382"), other), held, policy);
+    try testing.expect(reportHas(&r6, "MISSING zig build test on linux", "suite tests-css did not run"));
+
+    // A destination suite is still held to its own count: tests-sheet had 10 in the
+    // reference, and 1882 in tests-style alone covers the move but not tests-sheet's own.
+    const r7 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1882", "0"), moved), held, policy);
+    try testing.expect(reportHas(&r7, "MISSING zig build test on linux", "tests-sheet ran 0 tests, the reference 10"));
 }
