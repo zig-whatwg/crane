@@ -1241,12 +1241,14 @@ pub fn reloadPendingFor(navigable: *BrowsingContext) bool {
 }
 
 /// Whether the cross-document navigation of `navigable`, a child navigable,
-/// may commit now, from its response's task, rather than as "finalize a
-/// cross-document navigation" on its traversable's session history
-/// traversal queue: true when that queue holds - queued or running -
-/// nothing but other navigables' finalizes (.push_replace applies), none of
-/// them `navigable`'s own, an ancestor's or a descendant's. A top-level
-/// traversable's navigation always takes the queue.
+/// is finalized beside its traversable's session history traversal queue -
+/// its change job (step 12's task) queued at once from its response's task,
+/// with no wait behind other frames' finalizes - rather than as "finalize a
+/// cross-document navigation" on that queue: true when the queue holds -
+/// queued or running - nothing but other navigables' finalizes
+/// (.push_replace applies), none of them `navigable`'s own, an ancestor's or
+/// a descendant's. A top-level traversable's navigation always takes the
+/// queue.
 ///
 /// Stated deviation, golden rule 2 ([ruling frame1-1], GH #218): HTML has
 /// every navigable's finalize wait its turn on the queue, and each "apply
