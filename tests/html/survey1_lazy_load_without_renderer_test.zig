@@ -5,10 +5,10 @@
 //! intersection observer (dom.lazy_load_observer) keeps lane ifr1's answer -
 //! a frame that is being rendered loads at the next rendering opportunity,
 //! one that is not (display:none) waits - and img loads at once, display:none
-//! or not. IntersectionObserver's no-box answer (GitHub #320: with no renderer
-//! no target has a box, so none intersects) must not reach it: a script's
-//! IntersectionObserver on the same frame reports it as not intersecting
-//! while the frame loads.
+//! or not. IntersectionObserver answers the same way for script ([ruling
+//! survey1-23]): without a renderer a target that is being rendered
+//! intersects, and one with no box (display:none, display:contents,
+//! disconnected) does not (GitHub #320).
 const std = @import("std");
 const helpers = @import("edges_node_holders_helpers.zig");
 
@@ -46,11 +46,12 @@ fn renderedLazyFrameLoads() !void {
         \\new IntersectionObserver(list => entries.push(...list)).observe(frame);
     );
     try pumpUntil(page, "loads === 1 && frame.contentDocument.getElementById('p') !== null && entries.length === 1", 400);
-    // The frame loaded, and the script's observer says no box.
-    try expectValue(page, "String(entries[0].isIntersecting) + ' ' + entries[0].intersectionRatio", "false 0");
+    // The frame loaded, and the script's observer sees it intersecting:
+    // rendered stands in for visible without a renderer.
+    try expectValue(page, "String(entries[0].isIntersecting) + ' ' + entries[0].intersectionRatio", "true 1");
 }
 
-test "a rendered loading=lazy iframe loads without a renderer though IntersectionObserver reports it not intersecting" {
+test "a rendered loading=lazy iframe loads without a renderer, and IntersectionObserver reports it intersecting" {
     try helpers.onFreshThread(renderedLazyFrameLoads);
 }
 

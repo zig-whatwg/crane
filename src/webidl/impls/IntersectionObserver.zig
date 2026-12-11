@@ -857,9 +857,8 @@ fn computeIntersections(internal: *InternalState) !void {
         const rects: []const @import("platform").Rect = if (skipped) &.{} else try @import("html").layout_reads.clientRects(target, rects_allocator);
         defer rects_allocator.free(rects);
         // A target with NO BOX - display:none on it or an ancestor,
-        // display:contents, disconnected, and with no renderer every target
-        // (D3; docs/platform-protocol.md 6.9) - intersects nothing: its one
-        // entry has isIntersecting false, intersectionRatio 0, and a zero
+        // display:contents, disconnected - intersects nothing: its one entry
+        // has isIntersecting false, intersectionRatio 0, and a zero
         // boundingClientRect, intersectionRect and rootBounds. Golden rule 2,
         // no newer spec, all three browsers aligned: read literally, step 11
         // makes step 7's zero rect at the origin edge-adjacent to rootBounds,
@@ -871,9 +870,23 @@ fn computeIntersections(internal: *InternalState) !void {
         // invalid geometry, Gecko DOMIntersectionObserver::Update returns
         // with no frame before computing rootBounds, WebKit's
         // computeIntersectionState never computes without a renderer.
-        // [ruling survey1-18], GitHub #320: the zero-area answer below made
-        // every lazy slot on a page intersect.
-        const no_box = !skipped and rects.len == 0;
+        // [ruling survey1-18], GitHub #320.
+        //
+        // With a renderer, the box is its answer: a target has one when the
+        // renderer gives it client rects. With none (every platform Crane
+        // builds today), "being rendered" stands in for having a box - HTML's
+        // layout-less answer, dom.style.engine.isBeingRendered (ruling Q4) -
+        // and a rendered target keeps the stand-in geometry below (a zero
+        // rect at the origin, intersecting the stand-in root): the user's
+        // lazy-loading ruling applied to script, so lazy loaders, infinite
+        // scroll and visibility-gated features keep working without a
+        // renderer ([ruling survey1-23]; the lazy load observer's "rendered
+        // means load", lane ifr1, [ruling survey1-21]).
+        const has_box = if (@import("platform").capabilities.layout == .unsupported)
+            dom.style.engine.isBeingRendered(target) catch false
+        else
+            rects.len != 0;
+        const no_box = !skipped and !has_box;
         const box = dom.client_rects.boundingRect(rects);
         const bounding_rect = try interfaces.DOMRectReadOnly.call_constructor(internal.ctx, webidl.Opt(f64).passed(box.x), webidl.Opt(f64).passed(box.y), webidl.Opt(f64).passed(box.width), webidl.Opt(f64).passed(box.height));
         // The entry made below takes the rect; an observation that queues
