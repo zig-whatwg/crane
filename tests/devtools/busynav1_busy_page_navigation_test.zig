@@ -39,9 +39,16 @@ const Site = site_mod.Site;
 const LeakChecked = fixture.LeakChecked;
 
 /// How long a navigation away from a busy page may take to load the new
-/// page. /heavy.html's queue holds about 2 s of tasks: Chrome loads a
-/// same-site page after one queue and commits it after one task.
-const bound_ms: i64 = 3_000;
+/// page. /heavy.html's queue holds about 2 s of tasks (each chain queues its
+/// next task as it runs, so about four tasks are always queued). The
+/// browser's own steps wait only for the task running at the moment - the
+/// command once, the response once - and the commit's task waits its turn
+/// behind the page's, as the spec and Gecko have it ([ruling busynav1-1]):
+/// one queue and two tasks, 3 s, measured 2.85 to 3.0 s (busynav1 at
+/// ef448ef40). Chrome commits an urgent message after one task and loads
+/// after one queue (2.25 s); before the fix Crane took 6.4 to 8 s. The bound
+/// leaves 1 s for a loaded host.
+const bound_ms: i64 = 4_000;
 /// How long the test waits before it calls a navigation a hang.
 const guard_ms: u64 = 30_000;
 /// How long the busy page runs before the navigation starts.
@@ -93,7 +100,7 @@ test "busy page 2: the address bar navigates away from an infinite scroll that h
     try navigateAwayFrom("/feed.html", 5_000);
 }
 
-test "busy page 3: the address bar navigates away from a page whose every task runs 500 ms, within one queue" {
+test "busy page 3: the address bar navigates away from a page whose every task runs 500 ms, within one queue and two tasks" {
     try navigateAwayFrom("/heavy.html", busy_ms);
 }
 
@@ -164,11 +171,11 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
     try cdpNavigateAwayFrom("/mixed.html");
 }
 
-test "busy page 5: CDP Page.navigate away from a page whose every task runs 500 ms is answered and the new page loads within one queue" {
+test "busy page 5: CDP Page.navigate away from a page whose every task runs 500 ms is answered and the new page loads within one queue and two tasks" {
     try cdpNavigateAwayFrom("/heavy.html");
 }
 
-test "busy page 6: MCP navigate_page away from a page whose every task runs 500 ms navigates within its 3 s timeout" {
+test "busy page 6: MCP navigate_page away from a page whose every task runs 500 ms navigates within a 4 s timeout" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const site = try Site.start(gpa.allocator());
@@ -185,7 +192,7 @@ test "busy page 6: MCP navigate_page away from a page whose every task runs 500 
     sleepMs(busy_ms);
 
     const other = try a.dupe(u8, try site.url(&url_buffer, "/other.html"));
-    const r = try h.tool("navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":{f},\"timeout\":3000}}", .{std.json.fmt(other, .{})}));
+    const r = try h.tool("navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":{f},\"timeout\":4000}}", .{std.json.fmt(other, .{})}));
     const want = try std.fmt.allocPrint(a, "Successfully navigated to {s}.\n", .{other});
     if (!std.mem.startsWith(u8, r.text, want)) std.debug.print("navigate_page answered: {s}\n", .{r.text});
     try testing.expect(std.mem.startsWith(u8, r.text, want));

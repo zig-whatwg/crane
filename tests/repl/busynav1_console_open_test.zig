@@ -4,8 +4,9 @@
 //! (Browser.navigateTraversable, user involvement "browser UI").
 //!
 //! - From a page that keeps the agent's thread busy with tasks that each
-//!   return, the new page loads within the bound Chrome keeps: one queue of
-//!   the old page's tasks and a task
+//!   return, the new page loads within one queue of the old page's tasks and
+//!   two tasks (the line and the response each wait for the task running
+//!   then; the commit's task waits its turn), and a second for a loaded host
 //!   (tests/devtools/busynav1_busy_page_navigation_test.zig has Chrome's
 //!   numbers and the design). Before the fix the line, the navigation's
 //!   response and its commit each waited behind the page's queued tasks.
@@ -177,11 +178,11 @@ fn openAwayFrom(from: []const u8, run_ms: u64, send_after_ms: u64) !struct { too
     return .{ .took = took, .watchdog_fired = fired };
 }
 
-test "busy page: .open, read by the terminal, navigates away from a page whose every task runs 500 ms, and the new page loads within one queue" {
+test "busy page: .open, read by the terminal, navigates away from a page whose every task runs 500 ms, and the new page loads within one queue and two tasks" {
     const r = try openAwayFrom("/heavy.html", 1_500, 0);
-    if (r.took > 3_000) std.debug.print(".open took {d} ms\n", .{r.took});
+    if (r.took > 4_000) std.debug.print(".open took {d} ms\n", .{r.took});
     try testing.expect(!r.watchdog_fired);
-    try testing.expect(r.took <= 3_000);
+    try testing.expect(r.took <= 4_000);
 }
 
 test "hung page: .open, read by the terminal, stops the script of a page that never yields, and the new page loads" {
