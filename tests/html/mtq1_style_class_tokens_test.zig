@@ -180,25 +180,35 @@ fn tableFinds(page: helpers.Page) usize {
 fn fullUpdateLooksUpEachNameOnce() !void {
     const page = try openAtomic(60);
     defer page.close();
-    try page.run("document.getElementById('c3').getBoundingClientRect();");
-    const before = tableFinds(page);
-    // A rule inserted: the next read is a full update, every element's
-    // rules matched again.
+    // Descendant rules whose ancestor class no element has: an element with
+    // the subject class walks every ancestor trying the name, and the walk
+    // never stops early.
     try page.run(
-        \\document.styleSheets[0].insertRule('.zz { color: blue; }', 0);
+        \\{
+        \\  let css = '';
+        \\  for (let i = 0; i < 300; i++) css += '.ghost' + i + ' .a' + i + ' { padding-top: 1px; }\n';
+        \\  const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
+        \\}
+        \\document.getElementById('c3').getBoundingClientRect();
+    );
+    const before = tableFinds(page);
+    // Every ghost name on body: each element's ghost rules now match at
+    // body, so every element under it is matched again.
+    try page.run(
+        \\{ let names = ''; for (let i = 0; i < 300; i++) names += ' ghost' + i; document.body.className = names; }
         \\document.getElementById('c7').getBoundingClientRect();
+        \\if (getComputedStyle(document.getElementById('c7')).paddingTop !== '1px') throw new Error('ghost rules did not match: ' + getComputedStyle(document.getElementById('c7')).paddingTop);
     );
     const made = tableFinds(page) - before;
-    // The sheet's selectors hold 543 class names (`.card`, 300 one-class
-    // rules, 120 descendant rules of two, `.a1` again, `.zz`): each looked up
-    // at most once in the update, by the selector's own bytes, whatever the
-    // number of checks (GitHub #315, [ruling mtq1-12]). Before, every class
-    // check of every element, and of every ancestor a descendant combinator
-    // walks, was a look-up: thousands for these 240 elements.
-    if (made > 600) std.debug.print("a full update made {d} look-ups of class names\n", .{made});
-    try std.testing.expect(made <= 600);
+    // The sheets' selectors hold 1,143 class names (the atomic sheet's 543,
+    // the ghost sheet's 600): each looked up at most once in the update, by
+    // the selector's own bytes, whatever the number of checks (GitHub #315,
+    // [ruling mtq1-12]). Before, every class check was a look-up: 15,558 in
+    // this update (every element's 12 ghost rules walking up to body).
+    if (made > 1500) std.debug.print("a style update made {d} look-ups of class names\n", .{made});
+    try std.testing.expect(made <= 1500);
 }
 
-test "a full style update looks up each selector class name once, not once per check" {
+test "a style update looks up each selector class name once, not once per check" {
     try helpers.onFreshThread(fullUpdateLooksUpEachNameOnce);
 }
