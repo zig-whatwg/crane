@@ -1049,7 +1049,9 @@ const Matcher = struct {
     /// A DOM query (querySelector, querySelectorAll, matches, closest): class
     /// checks compare ids and fill the compiled selector's class operands
     /// (`hasClass`). The style engine's matching - whose rules' selectors no
-    /// query cache owns - compares bytes.
+    /// query cache owns, the process-wide UA sheet's among them - compares
+    /// the element's tokens with the table's record of the name, and writes
+    /// nothing to the selector (`hasClassToken`).
     class_ids: bool = false,
 
     fn init(scope: *NodeBase, scope_instance: *runtime.Instance) Matcher {
@@ -1383,9 +1385,10 @@ const Matcher = struct {
     /// ElementData::ClassNames().Contains(selector.Value()), a scan of the
     /// SpaceSplitString's vector). In quirks mode both sides are the ASCII
     /// lowercase (Blink's SetClassFoldingCase and SetValue(value,
-    /// match_lower_case)). The style engine's matching compares bytes.
+    /// match_lower_case)). The style engine's matching reads the same tokens
+    /// (`hasClassToken`, GitHub #315).
     fn hasClass(self: *const Matcher, data: ElementData, class: *const selector.ClassSelector) bool {
-        if (!self.class_ids) return self.hasClassBytes(data, class.class_name);
+        if (!self.class_ids) return self.hasClassToken(data, class.class_name);
         const id = data.classId();
         if (id == .empty) return false;
         // A class value means its Browser made its values table.
@@ -1420,9 +1423,49 @@ const Matcher = struct {
         return id;
     }
 
-    /// The byte compare (the style engine's matching, a name too long to
-    /// keep as an id, no memory for a token list): Selectors 4 6.6 over the
-    /// value's bytes.
+    /// The style engine's class check (GitHub #315): the element's class
+    /// value's tokens, as a DOM query's (`hasClass`), compared with the
+    /// table's record of `name` - found, never interned, and written to no
+    /// selector. A style rule's compiled selector may be the process-wide UA
+    /// sheet's, which every Browser's thread reads (ua_sheet.zig), so its
+    /// class operand cell, a weak per-table cache for the query matcher
+    /// (selector.ClassOperand), stays the query matcher's; and interning
+    /// each rule's name would park a record for every class of every sheet,
+    /// whose churn frees records the cells name. A name with no record is
+    /// no element's token: an element's tokens are counted records while
+    /// its value's token list lives, which is made before the look-up. Blink
+    /// compares the element's SpaceSplitString atoms with the selector's
+    /// (SelectorChecker::CheckOne, kClass: ClassNames().Contains(selector.
+    /// Value()); core/css/selector_checker.cc, core/dom/space_split_string.h,
+    /// Chromium 157.0.8103.51, read for the design). Before, every class
+    /// selector the style matcher tried scanned the element's whole class
+    /// attribute (`hasClassBytes`): 78% of Airbnb's load profile.
+    fn hasClassToken(self: *const Matcher, data: ElementData, name: []const u8) bool {
+        const id = data.classId();
+        if (id == .empty) return false;
+        // A class value means its Browser made its values table.
+        const table = attribute_values.classTable(data.scope) orelse return self.hasClassBytes(data, name);
+        if (!self.quirks) {
+            // The tokens first: a look-up then finds every one of them. In a
+            // style update the name is looked up once, not per check
+            // (`Table.findForStyle`, keyed by the selector's bytes).
+            if (!id.isOneToken()) _ = table.classNames(id) catch return self.hasClassBytes(data, name);
+            const token = table.findForStyle(name) orelse return false;
+            return table.hasToken(id, token) catch self.hasClassBytes(data, name);
+        }
+        // Quirks mode: both sides ASCII-lowercased (`hasFoldedToken`), the
+        // folded name in a buffer of this call's - looked up each time (the
+        // kept look-ups are keyed by a selector's own bytes).
+        var buffer: [256]u8 = undefined;
+        if (name.len > buffer.len) return self.hasClassBytes(data, name);
+        const folded = table.foldedOf(id) catch return self.hasClassBytes(data, name);
+        if (!folded.isOneToken()) _ = table.classNames(folded) catch return self.hasClassBytes(data, name);
+        const token = table.find(std.ascii.lowerString(buffer[0..name.len], name)) orelse return false;
+        return table.hasToken(folded, token) catch self.hasClassBytes(data, name);
+    }
+
+    /// The byte compare (no values table, a name too long to keep as an id,
+    /// no memory for a token list): Selectors 4 6.6 over the value's bytes.
     fn hasClassBytes(self: *const Matcher, data: ElementData, name: []const u8) bool {
         const classes = data.classValue();
         // A pass over a class value's bytes (attribute_values.Table.class_scans).
