@@ -17,13 +17,15 @@
 //! every thread of every attached Browser through the heap's locked path:
 //! it outlives each Browser, so nothing it keeps may be a Browser's.
 //!
-//! In memory only for now: a Profile with a profile directory would carry
-//! the directory's lock, its stores and their writer (the storage
-//! sequence), which ride one Browser's platform state and event loop today
-//! (design appendix B1, edge 3) - Browser.init refuses to share a Profile
-//! with one (error.SharedProfileWithDirectory). CDP's
-//! Target.createBrowserContext contexts are in memory (off the record), as
-//! Chrome's are.
+//! In memory, or with a profile directory (`Options.profile_dir`; lane
+//! conc1 B5c-1, [ruling conc1-35]): the directory's lock, its stores, their
+//! writer (the storage sequence) and the commit timers (the Profile's
+//! thread, profile_thread.zig) are the Profile's, made here before any
+//! Browser and ended at its last release - as Chrome's browser process
+//! keeps a BrowserContext's stores, never one of its renderers. A Browser of
+//! the Profile writes nothing of them at its end; the last release writes
+//! everything still pending. CDP's Target.createBrowserContext contexts are
+//! in memory (off the record), as Chrome's are.
 //!
 //! Counted: its maker's reference, and one per Browser made with it, let
 //! go at that Browser's end (after its scope ended). The last ends it.
@@ -37,6 +39,8 @@ const storage = @import("storage");
 const dom = @import("dom");
 const fetch = @import("fetch");
 const clear_site_data = @import("clear_site_data.zig");
+const profile_thread = @import("profile_thread.zig");
+const log = std.log.scoped(.profile);
 
 pub const Profile = struct {
     /// The host's allocator, thread-safe: this record and its scope's.
@@ -45,15 +49,24 @@ pub const Profile = struct {
     /// its `allocator` is the Profile's heap's general allocator.
     scope: *runtime.BrowserScope,
     refs: std.atomic.Value(u32) = .init(1),
+    /// Its profile directory (`Options.profile_dir`), OWNED by `allocator`;
+    /// null: in memory.
+    profile_dir: ?[]u8 = null,
 
-    pub const Options = struct {};
+    pub const Options = struct {
+        /// Where the Profile's stores live (BrowserOptions.profile_dir: the
+        /// platform locks it, error.ProfileInUse when another holds it).
+        /// Null: in memory. Copied.
+        profile_dir: ?[]const u8 = null,
+    };
 
     /// A Profile held by its maker: `release` it when done; each Browser
     /// made with it holds it too, until that Browser's end.
     pub fn create(allocator: std.mem.Allocator, options: Options) !*Profile {
-        _ = options;
         const self = try allocator.create(Profile);
         errdefer allocator.destroy(self);
+        const profile_dir: ?[]u8 = if (options.profile_dir) |dir| try allocator.dupe(u8, dir) else null;
+        errdefer if (profile_dir) |dir| allocator.free(dir);
         const scope = try allocator.create(runtime.BrowserScope);
         errdefer allocator.destroy(scope);
         scope.* = runtime.BrowserScope.init(allocator);
@@ -68,16 +81,33 @@ pub const Profile = struct {
         };
         // The store platform (lane conc1 B3): the platform state whose
         // stores keep the Profile's IndexedDB databases and Cache Storage
-        // entries - in memory, as a shared Profile has no profile directory
-        // until batch B5 - so every Browser of it reads and writes the same
-        // data. Each Browser keeps its own platform state for its clock,
-        // its seed and its platform events.
-        const store_platform = try html.platform_state.createWith(scope, &.{}, no_events);
+        // entries - in its profile directory when it has one (B5c-1; the
+        // platform locks it), else in memory - so every Browser of it reads
+        // and writes the same data. Each Browser keeps its own platform
+        // state for its clock, its seed and its platform events.
+        const store_platform = html.platform_state.createWith(scope, &.{ .profile_dir = if (profile_dir) |dir| platform.Str.from(dir) else null }, no_events) catch |err| return switch (err) {
+            // Another live Profile (or Browser) holds the profile directory.
+            error.Busy => error.ProfileInUse,
+            else => err,
+        };
         try @import("profile_stores.zig").attachPlatform(scope, store_platform);
         // Its local storage, shared: every Browser of it reads and writes
         // the same maps, each under the storage's lock, and hears the
         // others' changes (storage.UserAgentStorage `shared`).
         (try scope.of(storage.UserAgentStorage)).shared = true;
+        // Its thread (B5c-1): the profile directory's commit timers and the
+        // answer to memory pressure, apart from any Browser. Its HTTP cache
+        // gives memory back there (`releaseMemory`), and the Profile heap's
+        // pressure hook reports there.
+        const thread = try scope.of(profile_thread.ProfileThread);
+        thread.on_pressure = .{ .context = scope, .call = releaseMemory };
+        try thread.start();
+        if (scope.existingHeapEngine()) |heap| heap.pressure_hook = .{ .context = thread, .call = profile_thread.ProfileThread.heapPressure };
+        // Its profile directory's stores, once, before any Browser: the
+        // storage sequence starts, localStorage, the cookie jar, IndexedDB
+        // and Cache Storage attach (profile_stores.attachWith), their
+        // commits armed on the Profile's thread.
+        if (profile_dir) |dir| try @import("profile_stores.zig").attachWith(scope, store_platform, thread.commitTimer(), dir);
         // Its blob URL store, shared: a blob URL one Browser's page makes
         // resolves in another's of the same storage key, and its entry keeps
         // the Profile's copy of the blob's data (file.BlobURLStore `shared`;
@@ -91,9 +121,42 @@ pub const Profile = struct {
         // (clear_site_data.ProfileBrowsers, the Browsers' list, made first:
         // supplements end in reverse, the context before the list).
         _ = try scope.of(clear_site_data.ProfileBrowsers);
-        (try scope.of(fetch.network.NetworkContext)).shareIn(store_platform, clear_site_data.clearerForProfile(scope));
-        self.* = .{ .allocator = allocator, .scope = scope };
+        // With a profile directory its HTTP cache keeps a disk level there,
+        // attached when the first Browser's configuration makes the cache.
+        (try scope.of(fetch.network.NetworkContext)).shareIn(store_platform, clear_site_data.clearerForProfile(scope), if (profile_dir != null) .{ .context = self, .attach = attachHttpCache } else null);
+        self.* = .{ .allocator = allocator, .scope = scope, .profile_dir = profile_dir };
         return self;
+    }
+
+    /// Whether `dir` names this Profile's own profile directory: a Browser
+    /// made with the Profile may name it, or none (Browser.init).
+    pub fn hasDirectory(self: *const Profile, dir: []const u8) bool {
+        const own = self.profile_dir orelse return false;
+        return std.mem.eql(u8, own, dir);
+    }
+
+    /// The Profile's thread under memory pressure: its HTTP cache gives
+    /// memory back (HttpCache.releaseMemory, Chrome's
+    /// MemBackendImpl::OnReleaseMemory).
+    fn releaseMemory(context: *anyopaque, level: platform.MemoryPressureLevel) void {
+        const scope: *runtime.BrowserScope = @ptrCast(@alignCast(context));
+        const network = scope.existing(fetch.network.NetworkContext) orelse return;
+        if (network.http_cache) |cache| cache.releaseMemory(level);
+    }
+
+    /// NetworkContext.configureShared made the HTTP cache: its disk level in
+    /// the profile directory, its commits on the Profile's thread.
+    fn attachHttpCache(context: *anyopaque, cache: *fetch.network.NetworkContext.HttpCache) void {
+        const self: *Profile = @ptrCast(@alignCast(context));
+        const scope = self.scope;
+        const dir = self.profile_dir orelse return;
+        const state = scope.existing(html.platform_state.PlatformState) orelse return;
+        const store_platform = state.browser orelse return;
+        const thread = scope.existing(profile_thread.ProfileThread) orelse return;
+        const sequence = scope.existing(storage.StorageSequence) orelse return;
+        @import("profile_stores.zig").attachHttpCache(cache, store_platform, thread.commitTimer(), sequence, dir) catch |err| {
+            log.err("the Profile's HTTP cache keeps no disk level ({s})", .{@errorName(err)});
+        };
     }
 
     /// The store platform's sink: a Profile has no event loop, and nothing
@@ -116,8 +179,16 @@ pub const Profile = struct {
         const before = self.refs.fetchSub(1, .acq_rel);
         invariant.assert(before > 0, @src());
         if (before != 1) return;
+        // Its thread first: no commit runs from here, and a timer still
+        // armed is dropped - the flush below writes what it would have.
+        if (self.scope.existing(profile_thread.ProfileThread)) |thread| thread.stop();
+        // What its profile directory's stores still have pending is written,
+        // and the storage sequence runs it all and stops, before the scope
+        // ends the stores and lets the directory go.
+        @import("profile_stores.zig").flush(self.scope);
         self.scope.deinit();
         self.allocator.destroy(self.scope);
+        if (self.profile_dir) |dir| self.allocator.free(dir);
         self.allocator.destroy(self);
     }
 };
