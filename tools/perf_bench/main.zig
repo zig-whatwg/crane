@@ -7,6 +7,7 @@
 //!                  [--iterations=<n>] [--warmup=<n>] [--warmup-ms=<n>] [--settle-ms=<n>] [--port=<n>]
 //!                  [--collected | --pressure] [--max-timeouts=<n>] [--same-commit]
 //!                  [--shared] [--order=rotate|balanced] [--sample-ms=50]
+//!                  [--skip=<engine>:<page> ...]
 //!       every engine pinned on every page of the suite, <runs> times, in
 //!       alternating order; the journal is <out>/journal.jsonl. --collected
 //!       (a memory-only pass of a lane's cost pair, never a round): each
@@ -26,6 +27,7 @@
 //!       (runner.Order), as a shared window runs; rotate (the default) as
 //!       every other run
 //!   perf_bench cost [--default=<dir>] [--memory=<dir>] [--pressure=<dir>] [--bar=<ratio>]
+//!                  [--second=<dir>] [--judge=instructions|all]
 //!       a lane's cost pair (crane against crane_base) read against the 3%
 //!       bar: time, CPU and instructions from the default pass's journals,
 //!       memory judged on the memory pass alone (the default pass's memory
@@ -103,6 +105,10 @@
 //!                  [--rename=<from>:<to> ...] [--build=<engine>:<text> ...] <journal>...
 //!       a journal made into a published round's by a stated rule
 //!       (relabel.zig): the round, engines dropped, renamed, their build text
+//!   perf_bench shadow --mac=<pair out> --linux=<pair out> [--bar=1.03]
+//!       one lane pair read both ways in the shadow week (shadow.zig): the
+//!       Mac window's verdict and the Linux instruction job's, row by row;
+//!       its last line, SHADOW:, is held-files.md's. Exit 1 on a disagreement
 //!   perf_bench serve --root=<tests/perf> [--port=<n>]
 //!       the pages alone, for a person to open in a browser
 //!   perf_bench load --engine=crane|chrome --bin=<path> --out=<dir> [--ctx]
@@ -138,6 +144,7 @@ pub const load = @import("load.zig");
 pub const daily = @import("daily.zig");
 pub const linux_report = @import("linux_report.zig");
 pub const relabel = @import("relabel.zig");
+pub const shadow = @import("shadow.zig");
 const cost_rows = @import("cost_rows");
 
 /// The fatal path, bounded (lane infra1, queue 254, [ruling infra1-4]):
@@ -156,7 +163,7 @@ const crash_handler = @import("crash_handler");
 const fatal_deadline_s = 15;
 
 const usage =
-    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|relabel|cost|window|serve|load [options]
+    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|relabel|cost|window|shadow|serve|load [options]
     \\       (docs/performance.md; tools/perf_bench/main.zig lists every option)
     \\
 ;
@@ -258,6 +265,13 @@ pub fn main(init: std.process.Init) !void {
             .environ = init.environ_map,
             .stop_files = try args.all(arena, "stop-file"),
             .only = args.get("only"),
+            // --skip=<engine>:<page>, repeated: an engine left out of a page
+            // (lane linperf1: the Linux report's Lightpanda).
+            .skips = blk: {
+                var list: std.ArrayList(runner.Skip) = .empty;
+                for (try args.all(arena, "skip")) |text| try list.append(arena, runner.parseSkip(text) orelse fail("--skip={s}: <engine>:<page>", .{text}));
+                break :blk list.items;
+            },
             .iterations = args.int(u32, "iterations", 10),
             .warmup = args.int(u32, "warmup", 3),
             // A timed workload warms up for at least this long as well
@@ -336,6 +350,8 @@ pub fn main(init: std.process.Init) !void {
         if (args.get("archive") != null) try writeLinuxReport(arena, io, &args) else try writeReport(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "relabel")) {
         try runRelabel(arena, io, &args);
+    } else if (std.mem.eql(u8, cmd, "shadow")) {
+        try runShadow(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "cost")) {
         try writeCost(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "daily-report")) {
@@ -846,6 +862,9 @@ fn writeCost(arena: Allocator, io: Io, args: *const Args) !void {
         .pressure_name = args.get("pressure") orelse "",
         .second = if (second) |*p| p else null,
         .second_name = args.get("second") orelse "",
+        // --judge=instructions: an instruction verdict (a Linux job): time
+        // reported, never judged (lane linperf1).
+        .judge_time = if (args.get("judge")) |j| (if (std.mem.eql(u8, j, "instructions")) false else if (std.mem.eql(u8, j, "all")) true else fail("--judge={s}: instructions or all", .{j})) else true,
     });
     // The table is the command's result: on stdout, appended (a streaming
     // write: stdout may be a log other processes write to).
@@ -966,6 +985,27 @@ fn runRelabel(arena: Allocator, io: Io, args: *const Args) !void {
     std.debug.print("perf_bench: relabel: {d} of {d} records written to {s}\n", .{ out_records.len, records.items.len, out_path });
 }
 
+/// `perf_bench shadow` (shadow.zig): one pair's two outs, a Mac window's and
+/// a Linux instruction job's.
+fn runShadow(arena: Allocator, io: Io, args: *const Args) !void {
+    const bar = if (args.get("bar")) |b| std.fmt.parseFloat(f64, b) catch fail("--bar={s} is not a number", .{b}) else cost.default_bar;
+    var passes: [2]cost.Pass = undefined;
+    var seconds: [2]?cost.Pass = .{ null, null };
+    for ([_][]const u8{ "mac", "linux" }, 0..) |key, i| {
+        const out = args.need(key);
+        passes[i] = try costPass(arena, io, try std.fs.path.join(arena, &.{ out, "default" }));
+        const second = try std.fs.path.join(arena, &.{ out, "second" });
+        if (Io.Dir.cwd().access(io, second, .{})) |_| {
+            seconds[i] = try costPass(arena, io, second);
+        } else |_| {}
+    }
+    const r = try shadow.compare(arena, .{ .default = &passes[0], .second = if (seconds[0]) |*p| p else null }, .{ .default = &passes[1], .second = if (seconds[1]) |*p| p else null }, bar);
+    var out: Io.Writer.Allocating = .init(arena);
+    try shadow.write(&out.writer, r, passes[0].tip_version, passes[0].base_version);
+    try Io.File.stdout().writeStreamingAll(io, out.written());
+    std.process.exit(if (r.agrees()) 0 else 1);
+}
+
 /// The daily rounds' notes: every note.txt below `dir_path` (linux_report.parseNote).
 fn readNotes(arena: Allocator, io: Io, dir_path: []const u8) ![]const linux_report.Note {
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch |err| fail("{s}: {t}", .{ dir_path, err });
@@ -1044,4 +1084,5 @@ test {
     _ = daily;
     _ = linux_report;
     _ = relabel;
+    _ = shadow;
 }
