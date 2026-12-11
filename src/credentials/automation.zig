@@ -1,9 +1,11 @@
 //! The WebAuthn WebDriver extension commands' remote end steps (WebAuthn
 //! 11.3-11.10), on a tab's virtual authenticator environment
-//! (virtual.TabState). src/webdriver's HTTP routes and the WPT runner's
-//! test_driver (a WebDriver remote end: tests/wpt_runner/test_driver.zig)
-//! both run these; the CDP WebAuthn domain reaches the same environment
-//! through its own handlers (src/devtools/domains/webauthn.zig).
+//! (virtual.TabState). Crane's WebDriver remote end runs these
+//! (src/webdriver/state_commands.zig), for its HTTP routes and for the WPT
+//! runner's testdriver, which is a WebDriver client of that remote end
+//! (tests/wpt_runner/testdriver_client.zig); the CDP WebAuthn domain reaches
+//! the same environment through its own handlers
+//! (src/devtools/domains/webauthn.zig).
 //!
 //! Each command first enables the tab's environment, as chromedriver sends
 //! "WebAuthn.enable" before every WebAuthn command

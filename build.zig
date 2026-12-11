@@ -9461,6 +9461,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // stores, and storage's commit timer (cookiestore/storage_integration.zig).
     cookiestore_mod.addImport("platform", platform_mod);
     cookiestore_mod.addImport("storage", storage_mod);
+    // Secure Contexts "is origin potentially trustworthy?", which decides
+    // whether a request URL is deemed secure for cookies (GH #233).
+    cookiestore_mod.addImport("referrer_policy", referrer_policy_mod);
     // A Browser's network context keeps its connection share in the kit,
     // and fetch's transfers and WebSocket's handshakes take the Browser's
     // network options (proxy, TLS, user agent) from it.

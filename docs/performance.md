@@ -1597,7 +1597,10 @@ peak 1.066, `timers.post-message-self` peak 1.030 - and the pressure pass's coll
 rule (b); the VERDICT is within the bar. Mean / median |1 - r|: steady .0078 / .0029, peak .0057 / .0018,
 collected .0046 / .0027. The Macs' A/A bar is steady .005 and peak .003, so the Linux memory pass is not
 calibrated yet: memory verdicts stay on the Macs, a memory-relevant lane takes its memory pass from chat3 (the
-split pair), and only the collected figure reads within a Mac's spread.
+split pair), and only the collected figure reads within a Mac's spread. A second calibration on server1 at a quiet hour
+(12:23-12:49 AM ET 2026-12-11, load under 1; `c/memcal-server1/`) read one figure above the bar
+(`dom.event-ctor-dict` steady 1.159, cleared by (b), its collected launches in two modes) and steady .0059 / .0022,
+peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
 
 **A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
 the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.

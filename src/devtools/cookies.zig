@@ -366,9 +366,9 @@ pub fn forUrls(arena: Allocator, jar: *CookieJar, urls: []const []const u8, top_
         var cookies = blk: {
             jar.lock();
             defer jar.unlock();
-            // A Secure cookie only for https and wss: Chrome also sends one
-            // to http://localhost, a trustworthy URL, which Crane's store
-            // does not yet treat as secure (GH #233).
+            // A Secure cookie only for a URL deemed secure: https, wss, or
+            // a potentially trustworthy http URL such as http://localhost,
+            // as Chrome's IncludeForRequestURL (RequestUrl.secure).
             break :blk try jar.retrieve(.{
                 .host = request.host,
                 .path = request.path,

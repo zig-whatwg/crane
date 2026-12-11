@@ -137,5 +137,6 @@ pub fn createDictionaryObject(realm: runtime.Context, members: []const runtime.D
 /// `endAgent` instead of leaking.
 pub fn queueMicrotask(realm: runtime.Context, steps: runtime.RealmSteps, data: ?*anyopaque) EngineError!void {
     const isolate = agentOf(realm) orelse return EngineError.OperationFailed;
-    @import("protocol_agents.zig").enqueueMicrotask(isolate, steps, data) catch return EngineError.OutOfMemory;
+    // [window_agent_microtask_queues] `realm`'s window agent's queue.
+    @import("protocol_agents.zig").enqueueAgentMicrotaskOf(isolate, realm, steps, data) catch return EngineError.OutOfMemory;
 }
