@@ -2135,6 +2135,8 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         .http_version = .http_2,
         // Its internal priority (Fetch "fetch" step 15), on the wire.
         .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = p.incremental } else null,
+        // A navigation's: its news is handled between tasks (GH #220).
+        .navigation = request.mode == .navigate,
         // The browsers' connect limit (network.backend.connect_cap_ms): the
         // operating system's own TCP timeout under Chrome's 4 minutes.
         .connect_timeout_ms = network.backend.connect_cap_ms,

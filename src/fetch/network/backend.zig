@@ -167,6 +167,12 @@ pub const NetworkRequest = struct {
     /// HEADERS frame's dependency and weight, as Chrome sends them; nothing
     /// on HTTP/1.1. Null: none (a request made outside Fetch).
     priority: ?StreamPriority = null,
+    /// A navigation's request (Fetch request mode "navigate": the navigate
+    /// algorithm's fetch): its news is handled at the agent's next task
+    /// boundary rather than once a turn (Port.navigation_news; GH #220), as
+    /// a browser handles a navigation's response the moment it arrives, in
+    /// its browser process (Chromium's NavigationURLLoader).
+    navigation: bool = false,
     /// HTTP-network fetch step 5's forceNewConnection: "obtain a connection"
     /// with new = "yes" - a new connection, never one from the pool - for
     /// HTTP-network-or-cache fetch step 17's retry of a 421 (Misdirected

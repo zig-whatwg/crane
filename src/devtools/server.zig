@@ -484,8 +484,13 @@ pub const Server = struct {
     /// than Chrome's immediate answer while a script holds it; at once
     /// otherwise. Stopping at once instead hit the tab's next script - a
     /// host script of the new document - whenever the tab was busy but not
-    /// hung (tests/devtools/fw2_navigate_holds_commands_test.zig).
-    pub const navigate_hang_ms: i64 = 1000;
+    /// hung (tests/devtools/fw2_navigate_holds_commands_test.zig). The
+    /// marker and the navigation go between tasks (host_bridge.
+    /// postSessionMessageUrgent; GH #220), so they wait only for the task
+    /// running now: a page whose tasks each return is never stopped. The
+    /// value is BrowserHost's, which the address bar's navigations watch
+    /// with too.
+    pub const navigate_hang_ms: i64 = host_bridge.navigate_hang_ms;
 
     /// Devtools thread: Page.navigate on `target`'s tab is on its way. A
     /// marker goes ahead of it to the Browser's thread; if the marker has
@@ -496,7 +501,7 @@ pub const Server = struct {
         const marker = self.allocator.create(NavigateMarker) catch return;
         marker.* = .{ .allocator = self.allocator };
         const side = target.context.side;
-        if (!host_bridge.postSessionMessage(side.host, marker, NavigateMarker.run, NavigateMarker.drop)) {
+        if (!host_bridge.postSessionMessageUrgent(side.host, marker, NavigateMarker.run, NavigateMarker.drop)) {
             // Dropped (its reference gone): the Browser has ended.
             marker.release();
             return;
@@ -514,8 +519,8 @@ pub const Server = struct {
     /// - is asked again, and for how long at most: past the checkpoint bound
     /// (ScriptAbort.microtask_bound_ns), after which a checkpoint still
     /// running is aborted where it stands.
-    pub const abort_renew_ms: i64 = 50;
-    pub const abort_renew_for_ms: i64 = 3000;
+    pub const abort_renew_ms: i64 = host_bridge.abort_renew_ms;
+    pub const abort_renew_for_ms: i64 = host_bridge.abort_renew_for_ms;
 
     /// Devtools thread: an abort was just asked for `tab` of `context`
     /// (host_bridge.abortTabScript). Renew it every `abort_renew_ms` while
@@ -1745,9 +1750,24 @@ pub const Server = struct {
             };
             return;
         }
-        browser_side.MessageTask.post(target.context.side, page, raw) catch {
+        // A navigation the browser starts goes between tasks (GH #220):
+        // Chrome's browser process answers these without the renderer.
+        const posted = if (startsNavigation(command.method))
+            browser_side.MessageTask.postUrgent(target.context.side, page, raw)
+        else
+            browser_side.MessageTask.post(target.context.side, page, raw);
+        posted catch {
             dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
         };
+    }
+
+    /// Whether `method` starts a navigation that Chrome's browser process
+    /// answers itself (content/browser/devtools/protocol/page_handler.cc:
+    /// PageHandler::Navigate, Reload, NavigateToHistoryEntry).
+    fn startsNavigation(method: []const u8) bool {
+        return std.mem.eql(u8, method, protocol.Page.navigate.method) or
+            std.mem.eql(u8, method, protocol.Page.reload.method) or
+            std.mem.eql(u8, method, protocol.Page.navigateToHistoryEntry.method);
     }
 
     fn answerDialog(self: *Server, session: *targets.Session, arena: Allocator, command: *const json_rpc.Command) void {

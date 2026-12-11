@@ -219,6 +219,22 @@ pub const Task = struct {
     /// the loop's next turn - a message posted in the last task, say.
     drop: ?*const fn (context: ?*anyopaque) void = null,
 
+    /// Not a task: steps a specification runs IN PARALLEL - the navigate
+    /// algorithm's after its synchronous part, the session history
+    /// traversal queue (a parallel queue, HTML 8.1.6 "starting a new
+    /// parallel queue") - which Crane runs on the agent's thread. A window
+    /// event loop runs them at its next task boundary, ahead of the page's
+    /// queued tasks, in the order they came (src/browser/event_loop.zig
+    /// `between_tasks`): "in parallel" waits for no task of the event loop,
+    /// and every browser runs these steps outside the page's thread -
+    /// Chromium's NavigationRequest and Gecko's DocumentLoadListener in the
+    /// browser (parent) process. `source` names the source of what they
+    /// stand for. A step that QUEUES a task (a global task on the navigation
+    /// and traversal task source) queues a task, behind the page's. A loop
+    /// with no such lane (a worker's) runs them as tasks. GH #220, [ruling
+    /// busynav1-1].
+    in_parallel: bool = false,
+
     /// HTML 8.1.7.1: the task's document, or null. A Document - this module
     /// cannot name runtime.Instance - BORROWED: the task does not keep it.
     /// "A task is runnable if its document is either null or fully active":

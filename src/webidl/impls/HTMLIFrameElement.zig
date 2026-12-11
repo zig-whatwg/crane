@@ -2522,15 +2522,89 @@ fn aboutBlankReferrer(record: *Navigation) ?[]u8 {
     return record.allocator.dupe(u8, determined) catch null;
 }
 
-/// Queue `callback` for navigation `id` on the navigable's event loop - a
-/// global task on the navigation and traversal task source - its context a
-/// `Ticket`, which the callback redeems (`Ticket.redeem`) and the loop frees
-/// if it drops the task. Never run in the caller: a navigable no event loop
-/// runs (no realm, or a realm no Browser drives) cannot go on, and its
-/// navigation ends here, as a planned form navigation with no loop does
-/// (lane life1: it used to run inline for a context built for tests, a path
-/// no browser has - every navigable's active window has an event loop).
+/// Queue `callback` for navigation `id` on the navigable's event loop, its
+/// context a `Ticket`, which the callback redeems (`Ticket.redeem`) and the
+/// loop frees if it drops the step. The steps queued here stand for the
+/// navigate algorithm's in-parallel and fetch steps (navigate step 24 and
+/// on: the fetch, "finalize a cross-document navigation"), which wait for
+/// no task of the event loop: Task.in_parallel, run at the loop's
+/// next task boundary, ahead of the page's queued tasks, as every browser
+/// runs them outside the page's thread - Chromium's NavigationRequest in
+/// the browser process, Gecko's DocumentLoadListener in the parent (GH
+/// #220, [ruling busynav1-1]). Behind the page's tasks, a page whose tasks
+/// each ran long held a navigation away from it for three and a half
+/// queues. The commit's global task stays a task (`queueCommitBesideQueue`,
+/// apply_history_step's JobTask).
+///
+/// Stated deviation, golden rule 2 ([ruling busynav1-3]; no newer spec):
+/// `runCommit` is "attempt to populate the history entry's document" step
+/// 5, which HTML makes a global task on the navigation and traversal task
+/// source - so the spec's commit waits behind the page's tasks twice: the
+/// new document made there, the old one unloaded and the new one activated
+/// in "apply the history step" step 12's task. The three engines do both in
+/// ONE task of the page's thread, the old document unloaded and the new one
+/// made together:
+/// - Chromium: FrameLoader::CommitNavigation runs DetachDocument (the old
+///   document's unload events) and then CommitDocumentLoader (the new
+///   DocumentLoader) in one call (third_party/blink/renderer/core/loader/
+///   frame_loader.cc, Chromium 29629dfc99);
+/// - Gecko: nsDocShell::CreateDocumentViewer makes the new viewer, then
+///   fires pageswap and FirePageHideNotification (the old document's
+///   pagehide and unload), then Embed (docshell/base/nsDocShell.cpp,
+///   firefox c2d0c09e15);
+/// - WebKit: DocumentLoader::commitLoad runs commitIfReady ->
+///   FrameLoader::commitProvisionalLoad (pageswap, closeOldDataSources,
+///   transitionToCommitted), then commitData's DocumentWriter::begin makes
+///   the new Document - "Both unloading the old page and parsing the new
+///   page may execute JavaScript" (Source/WebCore/loader/DocumentLoader.cpp,
+///   FrameLoader.cpp, WebKit 1d1e812fbb).
+/// So a top-level push or replace's populate step runs between tasks, and
+/// the one wait behind the page's tasks is the commit's unload and
+/// activation; where `runCommit` commits itself it is that wait
+/// (`queueCommit`). Nothing of it is
+/// visible to the old page before that: its tasks run against the old
+/// document until its pagehide (tests/devtools/
+/// busynav1_busy_page_navigation_test.zig, busy page 7). (The engines'
+/// citations: their code read for the algorithm, none copied.)
+///
+/// Never run in the caller: a navigable no
+/// event loop runs (no realm, or a realm no Browser drives) cannot go on,
+/// and its navigation ends here, as a planned form navigation with no loop
+/// does (lane life1: it used to run inline for a context built for tests,
+/// a path no browser has - every navigable's active window has an event
+/// loop).
 fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
+    queueNavigationStep(integration, id, callback, true);
+}
+
+/// Queue `record`'s `runCommit`: between tasks (`queueNavigationTask`) where
+/// the commit's unload and activation wait for a task of their own - a
+/// top-level traversable's push or replace, which "apply the history step"
+/// commits in its step-12 task (apply_history_step's JobTask) - and as a
+/// task where `runCommit` commits itself: a child navigable's commit beside
+/// the traversal queue and a traversal's or reload's population. That task
+/// is then the one wait behind the page's tasks [ruling busynav1-3] keeps,
+/// as the browsers' commit is: Chromium sends only an outermost main
+/// frame's CommitNavigation urgent (RenderFrameHostImpl::
+/// MakeUrgentMessageScopeIfNeeded returns none for any other frame), so a
+/// subframe's commits in order behind the frame's queued tasks, the
+/// rendering update posted before it included
+/// (tests/html/timeline1_frame_at_its_moment_test.zig).
+fn queueCommit(record: *Navigation) void {
+    queueNavigationStep(record.integration, record.id, &runCommit, commitHasItsOwnTask(record));
+}
+
+fn commitHasItsOwnTask(record: *const Navigation) bool {
+    const bc = record.integration.browsing_context orelse return false;
+    if (bc.parent != null or record.traversal_entry != 0) return false;
+    return !html_core.navigation.apply_history_step.commitsBesideQueue(bc);
+}
+
+/// `queueNavigationTask`, its step in parallel or - `runCommit` that commits
+/// itself (`queueCommit`), a global task whose navigable has no active
+/// window yet (`queueNavigationGlobalTask`) - a task on the navigation and
+/// traversal task source.
+fn queueNavigationStep(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void, in_parallel: bool) void {
     const list = integration.navigables orelse return;
     const loop = loop: {
         const runtime_ctx: runtime.Context = @ptrCast(@alignCast(integration.runtime_context orelse break :loop null));
@@ -2541,7 +2615,7 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
         return endLoadDelay(integration);
     };
     const ticket = Ticket.create(list, id) orelse return;
-    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal });
+    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal, .in_parallel = in_parallel });
 }
 
 /// Navigate steps 21.2 (a javascript: URL; "step 20" at its caller, an
@@ -2549,14 +2623,13 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
 /// initiated navigation's): "queue a global task on the navigation and
 /// traversal task source given navigable's active window" - named by that
 /// Window (runtime.global_tasks), so a removed frame's is dropped and a
-/// cached page's waits (lane queuetask1). The navigate algorithm's other tasks
-/// stand for parallel-queue and fetch steps, and stay document-less
-/// (`queueNavigationTask`). A navigable with no active window yet queues
-/// them as before.
+/// cached page's waits (lane queuetask1). The navigate algorithm's other
+/// steps run in parallel, document-less (`queueNavigationTask`). A navigable
+/// with no active window yet queues them as a document-less task, as before.
 fn queueNavigationGlobalTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
-    const browsing_context = integration.browsing_context orelse return queueNavigationTask(integration, id, callback);
-    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationTask(integration, id, callback)));
-    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationTask(integration, id, callback);
+    const browsing_context = integration.browsing_context orelse return queueNavigationStep(integration, id, callback, false);
+    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationStep(integration, id, callback, false)));
+    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationStep(integration, id, callback, false);
     const list = integration.navigables orelse return;
     const ticket = Ticket.create(list, id) orelse return;
     runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, callback, ticket, &Ticket.dropTask) catch Ticket.dropTask(ticket);
@@ -2799,7 +2872,7 @@ fn startNetworkFetch(record: *Navigation, request: *fetch_mod.internal.InternalR
     const ticket = Ticket.create(record.navigables, record.id) orelse {
         request.deinit();
         record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     };
     const client: fetch_mod.algorithms.AsyncFetch.Client = .{
         .context = ticket,
@@ -2818,7 +2891,7 @@ fn startNetworkFetch(record: *Navigation, request: *fetch_mod.internal.InternalR
         // owns no ticket.
         ticket.destroy();
         record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     };
     // Never paused for a reader behind: a response committed whole is
     // read only once all of it has arrived (as `start` collected it),
@@ -2831,7 +2904,7 @@ fn startNetworkFetch(record: *Navigation, request: *fetch_mod.internal.InternalR
 fn failBeforeSend(record: *Navigation, request: *fetch_mod.internal.InternalRequest) void {
     request.deinit();
     record.response = navigation_fetch.networkErrorResult(record.allocator, record.url) catch return endNavigation(record.navigables, record.id);
-    queueNavigationTask(record.integration, record.id, &runCommit);
+    queueCommit(record);
 }
 
 /// "Create navigation params by fetching" step 3's request body when it is a
@@ -2947,7 +3020,7 @@ fn startFetch(record: *Navigation) void {
     // targeting another frame or a popup. javascript: has its separate path.
     if (navigationBlockedByCSP(record, url, 0)) {
         record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     }
 
     // A cross-document navigation to about:srcdoc with no srcdoc resource
@@ -2961,13 +3034,13 @@ fn startFetch(record: *Navigation) void {
         // At about:srcdoc - or, for a traversal to a fragment entry of one,
         // at that entry's URL (about:srcdoc#yo).
         record.response = htmlResponse(allocator, url, html) catch navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     }
     if (record.markup) |html| {
         // The embedder's markup for the entry's URL, which it never served:
         // the document is re-created from it.
         record.response = htmlResponse(allocator, url, html) catch navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     }
     if (navigate_steps.matchesAboutBlank(url)) {
         record.response = htmlResponse(allocator, url, "") catch navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
@@ -2990,7 +3063,7 @@ fn startFetch(record: *Navigation) void {
         // rule 2, mechanism by mechanism: `commitsSynchronously` has the
         // conditions.
         if (commitsSynchronously(record)) return commitPopulatedResponse(record.navigables, record.id, .synchronous);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     }
 
     // Deviation, stated: a frame's navigation to a URL that two of its
@@ -3078,13 +3151,13 @@ fn startFetch(record: *Navigation) void {
             .policy_container = if (record.initiator_policy_container) |*container| container else null,
         }) catch {
             record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         };
         // CSPEE §2.4 item 7: set the request header from the target snapshot.
         if (record.required_csp) |required| request.header_list.set("Sec-Required-CSP", required) catch {
             request.deinit();
             record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         };
         // Main fetch steps 4 and 7 report the request's CSP violations to its
         // client's global (CSP 2.4.2). The record outlives the fetch: its
@@ -3104,7 +3177,7 @@ fn startFetch(record: *Navigation) void {
         if (record.request_origin) |origin| request.setOrigin(origin) catch {
             request.deinit();
             record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         };
         // "Create navigation params by fetching" steps 7-8: a traversal to the
         // entry the navigable is on is a reload - its document state's reload
@@ -3161,7 +3234,7 @@ fn startFetch(record: *Navigation) void {
                 request.header_list.set("Content-Type", content_type) catch {
                     request.deinit();
                     record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-                    return queueNavigationTask(record.integration, record.id, &runCommit);
+                    return queueCommit(record);
                 };
             }
         }
@@ -3209,7 +3282,7 @@ fn startFetch(record: *Navigation) void {
         // (row 115 Q18).
         const blob_storage_key = if (destination == .document) null else reservedBlobStorageKey(allocator, record.integration, url) catch {
             record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         };
         defer if (blob_storage_key) |key| allocator.free(key);
         const request = navigation_fetch.navigationRequest(allocator, url, .{
@@ -3226,11 +3299,11 @@ fn startFetch(record: *Navigation) void {
             .policy_container = if (record.initiator_policy_container) |*container| container else null,
         }) catch {
             record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         };
         if (record.csp_reporter) |*reporter| request.csp_violation_reporter = reporter.reporter();
         record.response = navigation_fetch.fetchRequestNow(allocator, url, request) catch navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-        return queueNavigationTask(record.integration, record.id, &runCommit);
+        return queueCommit(record);
     }
     // Navigate step 24.10: "attempt to populate the history entry's
     // document" runs in parallel - its fetch is not the caller's. data:,
@@ -3436,7 +3509,7 @@ fn fetchDone(context: *anyopaque, outcome: fetch_mod.algorithms.FetchError!fetch
             terminateFetch(f);
             record.coop_sandbox_error_at_hop = true;
             record.response = navigation_fetch.networkErrorResult(record.allocator, record.url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         }
         return followManualRedirect(record, f);
     };
@@ -3539,7 +3612,7 @@ fn respond(record: *Navigation, result: ?*fetch_mod.algorithms.FetchResult, curr
     if (record.response == null) {
         record.response = navigation_fetch.networkErrorResult(record.allocator, record.url) catch return endNavigation(record.navigables, id);
     }
-    queueNavigationTask(record.integration, id, &runCommit);
+    queueCommit(record);
 }
 
 /// Move `result`'s arriving body, and its fetch `f`, into `response`.
@@ -3789,7 +3862,7 @@ fn followManualRedirect(record: *Navigation, f: *fetch_mod.algorithms.AsyncFetch
             record.fetch = null;
             terminateFetch(f);
             record.response = navigation_fetch.networkErrorResult(record.allocator, record.url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
+            return queueCommit(record);
         }
         const scheme = navigate_steps.schemeOf(location);
         const http = std.mem.eql(u8, scheme, "http") or std.mem.eql(u8, scheme, "https");
@@ -3823,10 +3896,14 @@ fn followManualRedirect(record: *Navigation, f: *fetch_mod.algorithms.AsyncFetch
     f.processNextManualRedirect(record.reserved_client, dom_module.service_worker_clients.routeOfReserved(record.reserved_client));
 }
 
-/// The task that ends a navigation with a response: HTML "finalize a
+/// The step that ends a navigation with a response: HTML "attempt to
+/// populate the history entry's document" step 5, then "finalize a
 /// cross-document navigation" and the history step it applies. Unload the
 /// active document and its descendants, then create the new document, make
-/// it active, and load it.
+/// it active, and load it. Between tasks for a top-level push or replace,
+/// whose unload and activation wait for a task of their own
+/// (`queueNavigationTask` states the deviation: [ruling busynav1-3]); a
+/// task where it commits itself (`queueCommit`).
 fn runCommit(context: ?*anyopaque) void {
     const task = Ticket.redeem(context) orelse return;
     commitPopulatedResponse(task.navigables, task.id, .queued);
