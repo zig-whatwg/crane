@@ -1592,7 +1592,7 @@ tmp/remote/crane-pool.sh cost-host --os linux --job
 # 5. the job: the whole suite or the row map's --only, D and C, seven launches a side
 crane-pool.sh queue <server> <mirror> job --est 60 --note '...' \
   '<bins>/tip-<sha>/perf_bench window --verdict=instructions --tip=<bins>/tip-<sha> --tip-commit=<sha> \
-     $(costbase.sh words <server>) --steps=D,C --out=<mirror>/tmp/linux-<sha> --tree-head=... --stop-file=...'
+     <the words `costbase.sh words <server>` prints> --steps=D,C --out=<mirror>/tmp/linux-<sha> --tree-head=... --stop-file=...'
 # 6. both outs done (the Mac pair as before): the shadow line
 tmp/remote/shadow-pair.sh <lane> <mac host> <mac out> <server> <linux out>
 ```
