@@ -202,7 +202,11 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     // 6-7. outsidePort: a new MessagePort in outsideSettings' realm, this's
     // port. Its channel's other end waits for the worker's realm, where it
     // becomes the inside port (manager step 5.5, or "run a worker").
-    const channel = try port_channels.Channel.create(allocator);
+    // In the memory of the realm's channels (port_channels.allocatorFor):
+    // a Profile's heap when this Browser shares one, since the inside end
+    // goes to a worker the Profile hosts, which outlives this Browser while
+    // another Browser's page owns it (lane conc1 B6a-1, [ruling conc1-45]).
+    const channel = try port_channels.Channel.create(port_channels.allocatorFor(ctx));
     const inside_end = channel.end(1);
     var inside_end_owned = true;
     errdefer if (inside_end_owned) inside_end.discard();

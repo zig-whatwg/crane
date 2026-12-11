@@ -288,7 +288,7 @@ test "a shared worker is suspended when its only owner is cached, and resumed wh
     defer manager.deinit();
     const link = try WorkerLink.create(testing.allocator, sink);
     defer link.release();
-    try manager.add(key, classic, link, &host_data, &realm_a);
+    try manager.add(key, classic, link, &host_data, .{ .realm = &realm_a });
 
     {
         var transitions = SharedWorkerManager.Transitions.init(testing.allocator, true);
@@ -321,8 +321,8 @@ test "a shared worker with another fully active owner is not suspended; the last
     defer manager.deinit();
     const link = try WorkerLink.create(testing.allocator, sink);
     defer link.release();
-    try manager.add(key, classic, link, &host_data, &realm_a);
-    const found = (try manager.connect(key, classic, &realm_b)).?;
+    try manager.add(key, classic, link, &host_data, .{ .realm = &realm_a });
+    const found = (try manager.connect(key, classic, .{ .realm = &realm_b })).?;
     found.link.release();
     try testing.expect(!found.resumes);
 
@@ -345,7 +345,7 @@ test "a shared worker with another fully active owner is not suspended; the last
     try testing.expect(link.isSuspended());
 
     // A new Document connects: the worker is actively needed again.
-    const again = (try manager.connect(key, classic, &realm_b)).?;
+    const again = (try manager.connect(key, classic, .{ .realm = &realm_b })).?;
     again.link.release();
     try testing.expect(again.resumes);
     _ = manager.removeOwner(&realm_a, null, null);
@@ -360,7 +360,7 @@ test "a shared worker in extended lifetime is suspended only once the timeout pa
     const link = try WorkerLink.create(testing.allocator, sink);
     defer link.release();
     const extended: SharedWorkerManager.Options = .{ .worker_type = .classic, .credentials = .same_origin, .extended_lifetime = true };
-    try manager.add(key, extended, link, &host_data, &realm_a);
+    try manager.add(key, extended, link, &host_data, .{ .realm = &realm_a });
 
     var transitions = SharedWorkerManager.Transitions.init(testing.allocator, true);
     defer transitions.deinit();
@@ -394,8 +394,10 @@ const DoomProbe = struct {
     asked: usize = 0,
     realms: usize = 0,
 
-    fn doom(context: *anyopaque, realms: []const *const anyopaque) bool {
+    fn doom(context: *anyopaque, scope: ?*runtime.BrowserScope, realms: []const *const anyopaque) bool {
         const self: *DoomProbe = @ptrCast(@alignCast(context));
+        // Owners given without their Browser: the caller's.
+        std.debug.assert(scope == null);
         self.asked += 1;
         self.realms = realms.len;
         return self.answer;
@@ -411,8 +413,8 @@ test "locks1: a shared worker's lock contention dooms its owners' pages only whe
     defer link.release();
     const stranger = try WorkerLink.create(testing.allocator, sink);
     defer stranger.release();
-    try manager.add(key, classic, link, &host_data, &realm_a);
-    (try manager.connect(key, classic, &realm_b)).?.link.release();
+    try manager.add(key, classic, link, &host_data, .{ .realm = &realm_a });
+    (try manager.connect(key, classic, .{ .realm = &realm_b })).?.link.release();
     var probe: DoomProbe = .{ .answer = true };
     // No shared worker of the manager's.
     try testing.expect(manager.doomForLockContention(stranger, testing.allocator, &probe, DoomProbe.doom) == .not_shared);
@@ -435,15 +437,17 @@ test "locks1: a shared worker's lock contention dooms its owners' pages only whe
     // constructor no longer finds it.
     probe.answer = true;
     switch (manager.doomForLockContention(link, testing.allocator, &probe, DoomProbe.doom)) {
-        .doomed => |realms| {
-            defer testing.allocator.free(realms);
-            try testing.expectEqual(@as(usize, 2), realms.len);
+        .doomed => |groups| {
+            defer SharedWorkerManager.DoomedPages.freeAll(groups, testing.allocator);
+            // One Browser's two owners: one group.
+            try testing.expectEqual(@as(usize, 1), groups.len);
+            try testing.expectEqual(@as(usize, 2), groups[0].realms.len);
         },
         else => return error.TestUnexpectedResult,
     }
     try testing.expectEqual(@as(usize, 2), probe.realms);
     try testing.expect(!link.runsTasks());
-    try testing.expect((try manager.connect(key, classic, &realm_a)) == null);
+    try testing.expect((try manager.connect(key, classic, .{ .realm = &realm_a })) == null);
     _ = manager.removeOwner(&realm_a, null, null);
     _ = manager.removeOwner(&realm_b, null, null);
 }

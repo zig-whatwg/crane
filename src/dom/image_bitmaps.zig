@@ -11,7 +11,9 @@
 //! dimensions, in memory of the allocator of the realm that made it - a
 //! realm's allocator is the Browser's, safe to free from any of its threads
 //! (dom.port_channels: a message's holders are freed by the receiving
-//! thread).
+//! thread) - or, on its way to a channel of other memory (a Profile's: its
+//! receiver may outlive the sender's Browser), a copy in the channel's
+//! (port_channels.TransferDataHolder.rehome).
 //!
 //! lint-impls: hook for ImageBitmap, OffscreenCanvas
 
@@ -88,6 +90,20 @@ pub const CanvasHolder = struct {
     direction: Direction = .ltr,
 
     pub const Direction = enum { ltr, rtl };
+
+    /// A copy of `self` in `allocator`. OWNED.
+    pub fn clone(self: *const CanvasHolder, allocator: Allocator) error{OutOfMemory}!*CanvasHolder {
+        const copy = try allocator.create(CanvasHolder);
+        errdefer allocator.destroy(copy);
+        copy.* = .{
+            .allocator = allocator,
+            .width = self.width,
+            .height = self.height,
+            .language = if (self.language) |language| try allocator.dupe(u8, language) else null,
+            .direction = self.direction,
+        };
+        return copy;
+    }
 
     pub fn destroy(self: *CanvasHolder) void {
         const allocator = self.allocator;
