@@ -465,7 +465,7 @@ pub const BrowserScope = struct {
                 }
                 if (self.report_heap_leaks and engine.config.record_sites) {
                     if (swept != 0) std.log.scoped(.heap).warn("heap swept: {d} node(s) released at the Browser's end, after the final sweep (held past every realm's end: refcount_teardown.agentEnded's count)", .{swept});
-                    reportHeapLeaks(engine);
+                    reportHeapLeaks(engine, self.heap_leak_count_out != null);
                 } else if (@import("builtin").is_test and !self.report_heap_leaks and self.heap_leak_count_out == null) {
                     // A scope that is no Browser's (`standalone_end_leak_line`).
                     const blocks = engine.leakReport({}, struct {
@@ -532,7 +532,7 @@ pub const BrowserScope = struct {
     /// type (or site) with blocks still alive - the line the bug-finding
     /// gate counts (tests/wpt_runner/build_compare.zig) - and the Instance
     /// slots still issued.
-    fn reportHeapLeaks(engine: *heap_engine.Engine) void {
+    fn reportHeapLeaks(engine: *heap_engine.Engine, counted: bool) void {
         const log = std.log.scoped(.heap);
         const Report = struct {
             fn line(_: void, l: heap_engine.LeakLine) void {
@@ -554,8 +554,11 @@ pub const BrowserScope = struct {
             // it failed none, and a Browser of a failure path left its
             // Windows, Locations and frames' records alive for months
             // (lane rfail1, 2026-12-10: 8 tests). The bug-finding runner is
-            // no test build: its log keeps the warning it always had.
-            if (@import("builtin").is_test)
+            // no test build: its log keeps the warning it always had. Nor is
+            // it an error for a test that leaks on purpose and takes the
+            // count instead (`heap_leak_count_out`, `counted`), as the
+            // satellite and general lines are not.
+            if (@import("builtin").is_test and !counted)
                 log.err(browser_end_leak_line, .{ blocks, slots })
             else
                 log.warn(browser_end_leak_line, .{ blocks, slots });
