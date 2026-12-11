@@ -46,8 +46,10 @@ const LeakChecked = fixture.LeakChecked;
 /// behind the page's, as the spec and Gecko have it ([ruling busynav1-1]):
 /// one queue and two tasks, 3 s, measured 2.85 to 3.0 s (busynav1 at
 /// ef448ef40). Chrome commits an urgent message after one task and loads
-/// after one queue (2.25 s); before the fix Crane took 6.4 to 8 s. The bound
-/// leaves 1 s for a loaded host.
+/// after one queue (2.25 s); Crane does not ([ruling busynav1-5]: no urgent
+/// commit). The bound is one queue, two tasks and 1 s of margin for a loaded
+/// host; before the fix Crane took 6.4 to 8 s, so it still fails at main by
+/// 2.4 to 4 s.
 const bound_ms: i64 = 4_000;
 /// How long the test waits before it calls a navigation a hang.
 const guard_ms: u64 = 30_000;
