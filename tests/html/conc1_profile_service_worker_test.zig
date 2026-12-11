@@ -234,3 +234,23 @@ test "a shared Profile: a service worker one Browser's page registers controls a
     try waitOn(pair.b, "answer !== undefined");
     try expectText(pair.b, "answer", "from-sw");
 }
+
+test "a shared Profile: a registration job outlives the Browser whose page started it, and its worker then controls another Browser's page" {
+    var pair: Pair = .{};
+    try pair.init("<!doctype html><body></body>");
+    defer pair.deinit();
+    // Its install waits for the held /hold: the job is under way, its
+    // client A's page.
+    try pair.register("/sw-held.js");
+    var tries: usize = 0;
+    while (pair.server.count("/hold") == 0 and tries < 500) : (tries += 1) std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
+    try testing.expectEqual(@as(u32, 1), pair.server.count("/hold"));
+    // A ends with the job running; then the install finishes.
+    pair.endA();
+    pair.server.release();
+    try waitOn(pair.b, "navigator.serviceWorker.controller !== null");
+    try expectOn(pair.b, "navigator.serviceWorker.controller.scriptURL.endsWith('/sw-held.js')");
+    try expectOn(pair.b, "probe('/sw-probe')");
+    try waitOn(pair.b, "answer !== undefined");
+    try expectText(pair.b, "answer", "from-sw");
+}
