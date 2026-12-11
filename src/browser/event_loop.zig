@@ -225,7 +225,7 @@ pub const EventLoop = struct {
     /// What runs BETWEEN tasks, ahead of the page's queued ones, in the
     /// order it came (`runBetweenTasks`; GH #220, [ruling busynav1-1]):
     /// - the steps a specification runs in parallel, which Crane runs on
-    ///   this thread (TaskSource.in_parallel: the navigate algorithm's after
+    ///   this thread (Task.in_parallel: the navigate algorithm's after
     ///   its synchronous part, the session history traversal queue);
     /// - the browser's own commands other threads post urgent
     ///   (TaskSink.postUrgent: a navigation the browser's UI, a host or
@@ -2178,7 +2178,7 @@ pub const EventLoop = struct {
         }
         // A step that runs in parallel: between tasks (`between_tasks`). It
         // is no global task, so it names no document.
-        if (task.source == .in_parallel) {
+        if (task.in_parallel) {
             invariant.assert(task.document == null, @src());
             self.between_tasks.append(self.allocator, task) catch {
                 if (task.drop) |drop| drop(task.context);
@@ -2584,7 +2584,7 @@ const Ordered = struct {
     }
 
     fn task(self: *Ordered, document: ?*TestDocument) Task {
-        return .{ .callback = &run, .context = self, .drop = &drop, .document = document, .document_generation = 0, .source = if (self.in_parallel) .in_parallel else .internal };
+        return .{ .callback = &run, .context = self, .drop = &drop, .document = document, .document_generation = 0, .source = .internal, .in_parallel = self.in_parallel };
     }
 
     fn posted(self: *Ordered) runtime.CrossThreadTask {

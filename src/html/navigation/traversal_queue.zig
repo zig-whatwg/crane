@@ -41,7 +41,7 @@
 //!   queue never waits for the event loop to start an item; Crane's service
 //!   task waits for the task running now: it runs in parallel, at the loop's
 //!   next task boundary, ahead of the page's queued tasks
-//!   (runtime TaskSource.in_parallel; GH #220).
+//!   (runtime Task.in_parallel; GH #220).
 //! - The service task and every waiter carry the traversable's ID - and a
 //!   waiter its item's token - never a pointer to the queue or its context:
 //!   both are looked up again (`Navigables.byId`), so a traversable freed

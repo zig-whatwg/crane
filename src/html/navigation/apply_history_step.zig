@@ -1350,7 +1350,7 @@ fn scheduleService(navigables: *Navigables, traversable_id: u64) bool {
     // not a global task; no document's state may hold it back. And no
     // task of the page's either: a parallel queue waits for none of the
     // event loop's, so it runs at the loop's next task boundary
-    // (TaskSource.in_parallel; GH #220, [ruling busynav1-1]), never behind
+    // (runtime Task.in_parallel; GH #220, [ruling busynav1-1]), never behind
     // the tasks the page queued before it. The jobs an apply queues
     // (JobTask: "queue a global task on the navigation and traversal task
     // source", steps 12, 14 and 18) stay tasks, behind the page's.

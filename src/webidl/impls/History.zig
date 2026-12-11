@@ -815,7 +815,7 @@ fn queueApplyTask(navigables: *Navigables, navigable: *BrowsingContext, task: @i
     const loop = loopOfContext(navigable) orelse serviceLoopOf(navigables, navigable.getTop()) orelse return false;
     // The traversal queue's service runs in parallel, between tasks (GH
     // #220); an apply's jobs are global tasks, behind the page's.
-    loop.queueTask(.{ .callback = task.callback, .context = task.context, .drop = task.drop, .source = if (task.in_parallel) .in_parallel else .navigation_and_traversal });
+    loop.queueTask(.{ .callback = task.callback, .context = task.context, .drop = task.drop, .source = .navigation_and_traversal, .in_parallel = task.in_parallel });
     return true;
 }
 
