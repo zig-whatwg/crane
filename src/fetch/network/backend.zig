@@ -97,6 +97,14 @@ pub const CertVerifyOptions = struct {
 /// three browsers leave it to the operating system, under Chrome's cap.
 pub const connect_cap_ms: u32 = 4 * std.time.ms_per_min;
 
+/// How long a TLS handshake may take, from the moment the TCP connection is
+/// made, before the request fails: Chrome's own cap on that part of the
+/// connect alone (net/socket/ssl_connect_job.cc kSSLHandshakeTimeout,
+/// "Timeout for the SSL handshake portion of the connect", 30 s; SSLConnectJob
+/// ::DoSSLConnect resets its timer to it; chromium/chromium main at
+/// f1f088ebe4, the file last changed in 63ea5de2c8).
+pub const tls_handshake_cap_ms: u32 = 30 * std.time.ms_per_s;
+
 /// Network request configuration.
 /// RFC 9218's urgency (0 most urgent, 7 least) and incremental flag.
 pub const StreamPriority = struct {
@@ -118,6 +126,9 @@ pub const NetworkRequest = struct {
     /// How long making the connection may take, in milliseconds
     /// (`connect_cap_ms`, the browsers' limit, unless a caller needs less).
     connect_timeout_ms: u32 = connect_cap_ms,
+    /// How long a TLS handshake may take once the TCP connection is made, in
+    /// milliseconds (`tls_handshake_cap_ms`); 0: no cap of its own.
+    tls_handshake_timeout_ms: u32 = tls_handshake_cap_ms,
     /// Total request timeout in milliseconds (0 = no timeout)
     timeout_ms: u32 = 0,
     /// Follow redirects (for backends that support it)
