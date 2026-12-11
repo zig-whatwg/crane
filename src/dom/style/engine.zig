@@ -3250,6 +3250,27 @@ const ContainerEvaluation = struct {
     }
 };
 
+/// `data`'s class tokens - its class value's distinct tokens, from the
+/// values table's token list (attribute_values.Table.classNames, made on the
+/// value's first class read; a one-token value is its own token) - in
+/// `buffer`, for the rule buckets (sheet.ElementKeys.classes). Null when
+/// there is no token list to read (no values table, no memory to make one)
+/// or more tokens than `buffer` holds: the buckets split the value then.
+fn classTokensOf(data: element_data.View, buffer: [][]const u8) ?[]const []const u8 {
+    const id = data.classId();
+    if (id == .empty) return buffer[0..0];
+    const table = attribute_values.classTable(data.scope) orelse return null;
+    if (id.isOneToken()) {
+        buffer[0] = table.get(id).bytes();
+        return buffer[0..1];
+    }
+    const names = table.classNames(id) catch return null;
+    const tokens = names.tokens();
+    if (tokens.len > buffer.len) return null;
+    for (tokens, 0..) |token, i| buffer[i] = table.get(token).bytes();
+    return buffer[0..tokens.len];
+}
+
 /// The root of `element`'s tree (a document or a shadow root).
 fn rootOf(element: *runtime.Instance) ?*NodeBase {
     var root = instance_bridge.getNodeBase(element) orelse return null;
@@ -3299,9 +3320,16 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     const is_root = pseudo == null and node.parent_node != null and node.parent_node.?.node_type == NodeBase.DOCUMENT_NODE;
     const is_link = pseudo == null and has_href and ((is_html and (std.mem.eql(u8, local, "a") or std.mem.eql(u8, local, "area"))) or
         (!is_html and ns != null and std.mem.eql(u8, ns.?, mathml_namespace) and std.mem.eql(u8, local, "a")));
+    // The element's class tokens, split once for every sheet and every
+    // generated-content request of this resolution: its class value's token
+    // list (Blink's ElementRuleCollector reads element.ClassNames(); GitHub
+    // #119). A value of more tokens than the buffer is split by each sheet.
+    var class_token_buffer: [64][]const u8 = undefined;
+    const class_tokens = classTokensOf(data, &class_token_buffer);
     const keys: sheet_mod.ElementKeys = .{
         .id = data.idValue(),
         .class_name = data.classValue(),
+        .classes = class_tokens,
         .local_name_lower = local_lower,
         .attribute_names = names_storage[0..name_count],
         .is_focused = pseudo == null and res.isFocused(element, node),

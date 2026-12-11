@@ -615,11 +615,7 @@ pub const Contents = struct {
                     }
                 } else {
                     if (element.id.len != 0) if (self.id.get(element.id)) |list| try out.appendSlice(allocator, list.items);
-                    element.noteClassSplit();
-                    var classes = std.mem.tokenizeAny(u8, element.class_name, " \t\n\r\x0c");
-                    while (classes.next()) |class| {
-                        if (self.class.get(class)) |list| try out.appendSlice(allocator, list.items);
-                    }
+                    try element.collectClasses(&self.class, out, allocator);
                 }
                 if (self.tag.get(element.local_name_lower)) |list| try out.appendSlice(allocator, list.items);
                 for (element.attribute_names) |name| {
@@ -756,11 +752,7 @@ pub const Contents = struct {
             }
         } else {
             if (element.id.len != 0) if (self.buckets.id.get(element.id)) |list| try out.appendSlice(allocator, list.items);
-            element.noteClassSplit();
-            var classes = std.mem.tokenizeAny(u8, element.class_name, " \t\n\r\x0c");
-            while (classes.next()) |class| {
-                if (self.buckets.class.get(class)) |list| try out.appendSlice(allocator, list.items);
-            }
+            try element.collectClasses(&self.buckets.class, out, allocator);
         }
         if (self.buckets.tag.get(element.local_name_lower)) |list| try out.appendSlice(allocator, list.items);
         for (element.attribute_names) |name| {
@@ -783,6 +775,17 @@ pub const ElementKeys = struct {
     /// autofilled), read through the same predicate selector matching uses
     /// (dom.html_pseudo_classes `.autofill`).
     is_autofilled: bool = false,
+    /// The element's distinct class tokens, split once for its whole
+    /// resolution - every sheet and every generated-content request reads
+    /// them - from its class value's token list (attribute_values.Table
+    /// ClassNames, the split DOM queries and class selectors share). Blink's
+    /// ElementRuleCollector::CollectMatchingRules loops over
+    /// `element.ClassNames()`, the element's SpaceSplitString split once per
+    /// value, for each RuleSet's ClassRules (core/css/
+    /// element_rule_collector.cc; read for the design). Null: no token list
+    /// (no values table, more tokens than the engine's buffer), and
+    /// `class_name` is split here (GitHub #119, [rulings load119-6, -7]).
+    classes: ?[]const []const u8 = null,
     /// Debug builds: the values table's count of passes over class values'
     /// bytes (attribute_values.Table.class_scans), which every split of
     /// `class_name` here adds to - the tests that bound those passes see
@@ -793,6 +796,22 @@ pub const ElementKeys = struct {
     fn noteClassSplit(self: ElementKeys) void {
         if (self.class_name.len == 0) return;
         if (self.class_scans) |count| count.* += 1;
+    }
+
+    /// Append the rules `classes` files under each of the element's class
+    /// tokens - its token list, or `class_name` split here.
+    fn collectClasses(self: ElementKeys, classes: *const std.StringHashMapUnmanaged(std.ArrayList(u32)), out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
+        if (self.classes) |tokens| {
+            for (tokens) |class| {
+                if (classes.get(class)) |list| try out.appendSlice(allocator, list.items);
+            }
+            return;
+        }
+        self.noteClassSplit();
+        var words = std.mem.tokenizeAny(u8, self.class_name, " \t\n\r\x0c");
+        while (words.next()) |class| {
+            if (classes.get(class)) |list| try out.appendSlice(allocator, list.items);
+        }
     }
 };
 
