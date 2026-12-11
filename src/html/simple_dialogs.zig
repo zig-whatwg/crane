@@ -29,6 +29,7 @@ const dom = @import("dom");
 const html_core = @import("html_core");
 const platform_state = @import("platform_state.zig");
 const user_activation = @import("user_activation.zig");
+const platform_reply_link = @import("platform_reply_link.zig");
 
 const user_prompts = html_core.navigation.user_prompts;
 pub const Kind = user_prompts.Kind;
@@ -64,12 +65,18 @@ pub const PendingPrompt = struct {
     text: ?[]u8 = null,
     /// The Browser's pause, woken by an answer.
     pause: ?*runtime.BrowserPause = null,
+    /// The platform's dialogs not completed yet (`askPlatform`): a host may
+    /// answer the prompt while one still shows, and the platform completes it
+    /// later - after this Browser's end too (GH #396).
+    outstanding: platform_reply_link.Outstanding(DialogLink) = .{},
 
     pub fn init(allocator: Allocator) PendingPrompt {
         return .{ .allocator = allocator };
     }
 
+    /// The Browser's end: a platform dialog still out completes into nothing.
     pub fn deinit(self: *PendingPrompt) void {
+        self.outstanding.detachAll(self.allocator);
         self.clearLocked();
     }
 
@@ -302,6 +309,16 @@ pub fn show(allocator: Allocator, window: *runtime.Instance, kind: Kind, message
     };
     var waiting: Waiting = .{ .pending = pending, .serial = serial };
     pause.pauseUntil(.{ .context = &waiting, .met = Waiting.met }, .dialog);
+    // Answered by a host while the platform's dialog still shows: the
+    // platform is asked to take it down (protocol section 4's
+    // `cancelRequest`, a hint - it still completes the Reply, into nothing
+    // once this Browser has ended). Chromium's CancelDialogs, as
+    // WebContentsImpl::CancelActiveAndPendingDialogs does.
+    if (comptime platform.capabilities.simple_dialogs != .unsupported) {
+        if (pending.outstanding.findMap(serial, platform.RequestId, requestIdOf)) |request_id| {
+            if (platform_state.of(realm)) |browser| platform.cancelRequest(browser, request_id);
+        }
+    }
     // HTML "pause" step 5: record pause duration given the duration from
     // timeBeforePause to the current high resolution time (Long Animation
     // Frames) - for the running script of the window's realm.
@@ -345,11 +362,25 @@ fn askPlatform(realm: runtime.Context, window: *runtime.Instance, pending: *Pend
             return;
         };
         defer parts.deinit();
-        const token = pending.allocator.create(ReplyToken) catch {
+        // The record of a request the platform may complete after this
+        // Browser's end lives in the host's allocator (platform protocol
+        // section 4), its owner the Browser's prompt state.
+        const scope = realm.browserScope() orelse {
             _ = pending.answerSerial(serial, false, "");
             return;
         };
-        token.* = .{ .pending = pending, .serial = serial };
+        const link = DialogLink.create(scope.host_allocator, pending, .{ .serial = serial, .request_id = parts.request_id }, completeDialog, null) catch {
+            _ = pending.answerSerial(serial, false, "");
+            return;
+        };
+        pending.outstanding.add(pending.allocator, link) catch {
+            // Never handed out: both references go.
+            link.detach();
+            const unused = link.reply();
+            unused.drop(unused.context);
+            _ = pending.answerSerial(serial, false, "");
+            return;
+        };
         const requester = parts.requester();
         platform.runSimpleDialog(browser, &requester, &.{
             .kind = switch (kind) {
@@ -360,28 +391,37 @@ fn askPlatform(realm: runtime.Context, window: *runtime.Instance, pending: *Pend
             },
             .message = .from(message),
             .default_value = .from(default_prompt),
-        }, .{ .context = token, .deliver = ReplyToken.deliver, .drop = ReplyToken.drop });
+        }, link.reply());
     }
 }
 
-/// The platform's Reply for one prompt: freed by its one call.
-const ReplyToken = struct {
-    pending: *PendingPrompt,
+/// The platform's dialog for one prompt: the Reply's context, a link that
+/// outlives the Browser if the platform completes it after the Browser's end
+/// (platform_reply_link.zig). Its owner is the Browser's PendingPrompt.
+const DialogLink = platform_reply_link.Link(platform.DialogResult, DialogData);
+
+const DialogData = struct {
     serial: u64,
-
-    fn deliver(context: *anyopaque, value: *const platform.DialogResult) callconv(.c) void {
-        const self: *ReplyToken = @ptrCast(@alignCast(context));
-        defer self.pending.allocator.destroy(self);
-        _ = self.pending.answerSerial(self.serial, value.accepted, value.text.slice());
-    }
-
-    /// No answer from the platform: the dialog is dismissed.
-    fn drop(context: *anyopaque) callconv(.c) void {
-        const self: *ReplyToken = @ptrCast(@alignCast(context));
-        defer self.pending.allocator.destroy(self);
-        _ = self.pending.answerSerial(self.serial, false, "");
-    }
+    /// The platform request's id, for `cancelRequest`.
+    request_id: platform.RequestId,
 };
+
+/// A completion while the Browser lives: the prompt `serial` is answered (a
+/// drop dismisses it) unless a host answered it first.
+fn completeDialog(owner: *anyopaque, link: *DialogLink, value: ?*const platform.DialogResult) bool {
+    const pending: *PendingPrompt = @ptrCast(@alignCast(owner));
+    if (value) |v| {
+        _ = pending.answerSerial(link.data.serial, v.accepted, v.text.slice());
+    } else {
+        _ = pending.answerSerial(link.data.serial, false, "");
+    }
+    return pending.outstanding.remove(link);
+}
+
+/// The platform request of prompt `serial`'s dialog, while it is out.
+fn requestIdOf(serial: u64, link: *DialogLink) ?platform.RequestId {
+    return if (link.data.serial == serial) link.data.request_id else null;
+}
 
 // ============================================================================
 // The methods' steps
