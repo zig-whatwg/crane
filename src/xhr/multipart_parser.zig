@@ -236,27 +236,6 @@ fn parsePartHeaders(allocator: Allocator, headers: []const u8) !PartInfo {
     };
 }
 
-/// Parse multipart/form-data body
-///
-/// Algorithm:
-/// 1. Split body on boundary markers (--{boundary})
-/// 2. For each part:
-///    - Split into headers and body at first \r\n\r\n
-///    - Parse headers to get name, filename, content-type
-///    - Create FormDataEntry
-/// 3. Return array of entries
-///
-/// RFC 7578 Format:
-/// --{boundary}\r\n
-/// Content-Disposition: form-data; name="field1"\r\n
-/// \r\n
-/// value1\r\n
-/// --{boundary}\r\n
-/// Content-Disposition: form-data; name="field2"; filename="file.txt"\r\n
-/// Content-Type: text/plain\r\n
-/// \r\n
-/// file contents\r\n
-/// --{boundary}--
 /// Whether `rest` - what follows the "--" of a zero-part body's close
 /// delimiter - is RFC 2046's `transport-padding [CRLF epilogue]`: linear
 /// white space, then CRLF and anything (the epilogue), or the end of the body
@@ -278,6 +257,27 @@ fn closeDelimiterEndsBeforeEpilogue(rest: []const u8) bool {
     return padded.len == 0 or std.mem.startsWith(u8, padded, "\r\n") or std.mem.eql(u8, padded, "\r");
 }
 
+/// Parse multipart/form-data body
+///
+/// Algorithm:
+/// 1. Split body on boundary markers (--{boundary})
+/// 2. For each part:
+///    - Split into headers and body at first \r\n\r\n
+///    - Parse headers to get name, filename, content-type
+///    - Create FormDataEntry
+/// 3. Return array of entries
+///
+/// RFC 7578 Format:
+/// --{boundary}\r\n
+/// Content-Disposition: form-data; name="field1"\r\n
+/// \r\n
+/// value1\r\n
+/// --{boundary}\r\n
+/// Content-Disposition: form-data; name="field2"; filename="file.txt"\r\n
+/// Content-Type: text/plain\r\n
+/// \r\n
+/// file contents\r\n
+/// --{boundary}--
 pub fn parseMultipartFormData(
     allocator: Allocator,
     body: []const u8,
