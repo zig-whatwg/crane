@@ -464,6 +464,13 @@ pub const BrowserScope = struct {
                 if (self.report_heap_leaks and engine.config.record_sites) {
                     if (swept != 0) std.log.scoped(.heap).warn("heap swept: {d} node(s) released at the Browser's end, after the final sweep (held past every realm's end: refcount_teardown.agentEnded's count)", .{swept});
                     reportHeapLeaks(engine);
+                } else if (@import("builtin").is_test and !self.report_heap_leaks and self.heap_leak_count_out == null) {
+                    // A scope that is no Browser's (`standalone_end_leak_line`).
+                    const blocks = engine.leakReport({}, struct {
+                        fn line(_: void, _: heap_engine.LeakLine) void {}
+                    }.line);
+                    const slots = engine.instanceCounts().live;
+                    if (blocks != 0 or slots != 0) std.log.scoped(.heap).err(standalone_end_leak_line, .{ blocks, slots });
                 }
             }
             self.engine.store(null, .release);
@@ -515,9 +522,34 @@ pub const BrowserScope = struct {
         const slots = engine.instanceCounts().live;
         if (blocks != 0 or slots != 0) {
             reportLiveInstances(engine);
-            log.warn("heap leak: {d} State block(s) and {d} Instance slot(s) alive at the Browser's end", .{ blocks, slots });
+            // The line the bug-finding gate counts (tests/wpt_runner/
+            // build_compare.zig), its words unchanged. A test build's is an
+            // error, which fails the test that left them (GH #317): at warn
+            // it failed none, and a Browser of a failure path left its
+            // Windows, Locations and frames' records alive for months
+            // (lane rfail1, 2026-12-10: 8 tests). The bug-finding runner is
+            // no test build: its log keeps the warning it always had.
+            if (@import("builtin").is_test)
+                log.err(browser_end_leak_line, .{ blocks, slots })
+            else
+                log.warn(browser_end_leak_line, .{ blocks, slots });
         }
     }
+
+    /// The summary of what a Browser's heap still held at its end
+    /// (`reportHeapLeaks`): the line the bug-finding gate counts.
+    const browser_end_leak_line = "heap leak: {d} State block(s) and {d} Instance slot(s) alive at the Browser's end";
+
+    /// What a scope that is no Browser's still holds at its end, in a test
+    /// build (GH #317): the standalone runtime's scope, or one a test made
+    /// for itself. Its State blocks and Instance slots were never reported
+    /// at all - only satellite and general blocks were, as errors - so a
+    /// test that left platform objects there passed. The test runner reads
+    /// this line by its words (tests/test_runner/runner.zig): a test it
+    /// names fails unless tools/scope_leak_baseline.txt lists it - the
+    /// tests that leaked there when the line came, a list that only goes
+    /// down.
+    pub const standalone_end_leak_line = "heap leak: {d} block(s) and {d} Instance slot(s) alive at a standalone scope's end";
 
     /// The Instances alive at the scope's end, by interface and lifecycle
     /// flags (runtime.instance_lifecycle: wrapped, wrapper gone, cleanup
