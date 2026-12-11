@@ -22679,6 +22679,30 @@ bool CrossOriginAccessCheck(Local<Context> accessing_context, Local<Object> acce
 /// Reflect.*), and V8 gives the callback no way to tell the operations apart.
 /// So Crane throws a SecurityError there, as Chrome does on the same V8. That
 /// is a deviation from the spec, which Firefox and Safari follow.
+///
+/// Deviation, blocked on V8 ([ruling conf4-1], GH #245): no callback can give
+/// the spec's answers. V8 15.7's JSObject::SetPrototype and
+/// JSObject::PreventExtensions (src/objects/js-objects.cc) call
+/// Isolate::ReportFailedAccessCheck, which always throws - the callback's
+/// exception, else TypeError kNoAccess (src/execution/isolate.cc) - so
+/// Reflect.setPrototypeOf / Reflect.preventExtensions can never return
+/// false (or true, for a null prototype), and the callback is called alike
+/// (target, ACCESS_HAS, data) for every operation. A for-in over a
+/// cross-origin WindowProxy yields nothing, where the spec's
+/// EnumerateObjectProperties yields the child navigables' indices:
+/// KeyAccumulator::CollectOwnKeys (src/objects/keys.cc) stops at a failed
+/// access check in its prototype-walking mode, after the old [[Enumerate]]
+/// that ES2016 removed. Blink is the same by design
+/// (BindingSecurity::FailedAccessCheckFor always throws SecurityError).
+/// wpt.fyi, html/browsers/origin/cross-origin-objects/cross-origin-objects.html
+/// "[[SetPrototypeOf]] should return false", "[[PreventExtensions]] should
+/// return false cross-origin objects" and "Can only enumerate safelisted
+/// enumerable properties": Chrome fails, Firefox and Safari pass (aligned
+/// stable runs at WPT 9145fa2dc4). Crane's tests
+/// crane/bf1-cross-origin-internal-methods.html and
+/// crane/og3-cross-origin-internal-{methods,isolated}.html pin the spec's
+/// answers and stay failing until V8 offers a way; V8's sources are never
+/// patched (scripts/build-v8-15.7.sh).
 void CrossOriginFailedAccessCheck(Local<Object> target, AccessType type, Local<Value> data) {
     (void)type;
     (void)data;
