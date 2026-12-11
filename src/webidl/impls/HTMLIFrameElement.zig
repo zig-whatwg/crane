@@ -144,6 +144,15 @@ pub const InternalState = struct {
     /// `deinit` did not release it (`owns_integration`) - an orphaned
     /// iframe's content navigable was destroyed by its removing steps, and
     /// its integration still holds a block of the Browser's heap.
+    /// Releasing it runs its abandon hook (`abandonNavigationsOf` ->
+    /// `endNavigationsOf`), which ends every navigation of it still
+    /// recorded before the integration goes. That composes with a
+    /// javascript: URL task's drop (`Ticket.dropJavascriptTask`, GH #325) in
+    /// either order: both end a navigation through `endNavigation`, which
+    /// takes the record out of the Browser's navigations by its ID, so the
+    /// first path ends it and the second finds nothing. At a Browser's end
+    /// the loop's drops run first (Browser.deinit ends the loop before its
+    /// scope's final sweep reaches this).
     pub fn deinit(self: *InternalState) void {
         if (self.owns_integration) {
             self.owns_integration = false;
