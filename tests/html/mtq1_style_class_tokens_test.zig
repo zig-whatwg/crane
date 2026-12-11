@@ -131,3 +131,40 @@ fn tokensMatchAsBytesDid() !void {
 test "atomic class rules give the same values through the tokens: one-class, descendant, a prefix name, a class change" {
     try helpers.onFreshThread(tokensMatchAsBytesDid);
 }
+
+/// The values table's records, the parked included (attribute_values.Table.count).
+fn recordCount(page: helpers.Page) usize {
+    const scope = documentOf(page).ctx.browser_scope orelse return 0;
+    const table = dom.attribute_values.tableOf(scope) orelse return 0;
+    return table.count();
+}
+
+fn lookupsInternNothing() !void {
+    const page = try openAtomic(12);
+    defer page.close();
+    // Names no element carries, tried on every ancestor of an element with
+    // `a5` (the rule's subject is `.a5`, so it is a candidate there).
+    try page.run(
+        \\{
+        \\  let css = '';
+        \\  for (let i = 0; i < 50; i++) css += '.ghost' + i + ' .a5 { padding-top: ' + i + 'px; }\n';
+        \\  const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
+        \\}
+        \\document.getElementById('c1').getBoundingClientRect();
+    );
+    const before = recordCount(page);
+    // A new element with a value the table holds already (no new record for
+    // it, its token list made): matching it tries every ghost name on its
+    // ancestors - looked up, never interned.
+    try page.run(
+        \\{ const d = document.createElement('div'); d.className = document.getElementById('c2').className; document.getElementById('c4').appendChild(d); }
+        \\document.getElementById('c1').getBoundingClientRect();
+    );
+    const after = recordCount(page);
+    if (after != before) std.debug.print("matching changed the values table's records: {d} -> {d}\n", .{ before, after });
+    try std.testing.expectEqual(before, after);
+}
+
+test "the style engine's class look-ups intern nothing: matching names no element has leaves the table's record count as it was" {
+    try helpers.onFreshThread(lookupsInternNothing);
+}
