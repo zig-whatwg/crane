@@ -204,9 +204,13 @@ pub fn spawn(launch: *Launch, io: Io, options: std.process.SpawnOptions) std.pro
         return error.SystemResources;
     };
     // The launcher writes one byte when the spawn has returned; its fields
-    // are not written after that.
+    // are not written after that. The byte orders the two threads for the
+    // kernel; `done` says so to ThreadSanitizer, which does not see raw
+    // read(2) and write(2) as a synchronisation (lane linperf1: its verify
+    // run reported the job's result written and read as a race).
     waitByte(ready[0]);
     _ = linux.close(ready[0]);
+    while (!job.done.load(.acquire)) std.atomic.spinLoopHint();
     launch.thread = thread;
     launch.release_fd = release[1];
     const child = job.result catch |err| {
@@ -230,6 +234,9 @@ const Job = struct {
     result: std.process.SpawnError!std.process.Child = error.SystemResources,
     ready_w: linux.fd_t,
     release_r: linux.fd_t,
+    /// Set by the launcher, release, after its last write to the job and the
+    /// launch and before its ready byte; read by `spawn`, acquire, after it.
+    done: std.atomic.Value(bool) = .init(false),
 };
 
 /// The launcher thread: the counters on itself, inherited by the process
@@ -248,6 +255,7 @@ fn launcher(job: *Job) void {
         launch.open_error = err;
     }
     job.result = std.process.spawn(job.io, job.options.*);
+    job.done.store(true, .release);
     const one = [1]u8{1};
     while (true) {
         const rc = linux.write(ready_w, &one, 1);
