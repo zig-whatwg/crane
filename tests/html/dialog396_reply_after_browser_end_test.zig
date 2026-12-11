@@ -83,6 +83,9 @@ fn completedAfterBrowserEnd(completion: Completion) !void {
     host_thread.join();
     try testing.expect(host.answered);
     const reply = host.taken orelse return error.NoHeldDialog;
+    // The host answered while the platform's dialog showed: the platform was
+    // asked to take it down (protocol section 4's cancelRequest hint).
+    try testing.expectEqual(@as(usize, 1), platform.adapter.dialogCancelCount(bp));
     const returned = try page.evaluateScriptToString("String(globalThis.returned)", testing.allocator);
     defer testing.allocator.free(returned);
     try testing.expectEqualStrings("yes", returned);
@@ -116,8 +119,9 @@ test "a dialog's platform reply dropped after its Browser ended touches nothing 
     try onFreshThread(droppedAfterBrowserEnd);
 }
 
-/// The platform that still holds the dialog at the Browser's end drops it
-/// then (destroyBrowserPlatform), while the Browser's prompt state stands.
+/// The platform that still holds the dialog at the Browser's end - it took
+/// the cancelRequest as the hint it is - drops it then
+/// (destroyBrowserPlatform), while the Browser's prompt state stands.
 fn heldAtBrowserEnd() !void {
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
@@ -143,8 +147,28 @@ fn heldAtBrowserEnd() !void {
     };
     thread.join();
     try testing.expectEqual(@as(usize, 1), platform.adapter.heldDialogCount(bp));
+    try testing.expectEqual(@as(usize, 1), platform.adapter.dialogCancelCount(bp));
 }
 
-test "a dialog the platform still holds at its Browser's end is dropped then" {
+/// The platform answers its own dialog: nothing to cancel.
+fn platformAnswers() !void {
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try browser.navigate("about:blank", .window);
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = "http://example.test/one" });
+    const bp = try browserPlatformOf(browser);
+    // Dismissed at once, inside the call (headless's answer).
+    const answer = try page.evaluateScriptToString("String(confirm('dismissed?'))", testing.allocator);
+    defer testing.allocator.free(answer);
+    try testing.expectEqualStrings("false", answer);
+    try testing.expectEqual(@as(usize, 0), platform.adapter.dialogCancelCount(bp));
+}
+
+test "a dialog the platform answers itself is not cancelled" {
+    try onFreshThread(platformAnswers);
+}
+
+test "a host's answer while the platform's dialog shows hints cancelRequest, and the dialog still held at the Browser's end is dropped then" {
     try onFreshThread(heldAtBrowserEnd);
 }

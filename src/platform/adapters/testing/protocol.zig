@@ -176,6 +176,15 @@ const GeolocationSource = struct {
         return taken.items.len;
     }
 
+    /// The oldest pending request's Reply, taken out: the caller completes
+    /// it, as an embedder's position source may after the Browser's end.
+    fn takePending(self: *GeolocationSource) ?platform.Reply(platform.PositionResult) {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (self.pending_requests.items.len == 0) return null;
+        return self.pending_requests.orderedRemove(0).reply;
+    }
+
     fn pushWatch(self: *GeolocationSource, events: platform.EventSink, result: platform.PositionResult) usize {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         const ids = self.allocator.dupe(u64, self.watches.items) catch {
@@ -278,6 +287,11 @@ const DialogSource = struct {
     allocator: std.mem.Allocator,
     mode: DialogMode = .dismiss,
     held: std.ArrayListUnmanaged(platform.Reply(platform.DialogResult)) = .empty,
+    /// Every dialog request's id, for `cancelRequest`.
+    issued: std.ArrayListUnmanaged(platform.RequestId) = .empty,
+    /// `cancelRequest` calls for a dialog request: a hint, which this
+    /// platform only counts (a held dialog stays held).
+    cancelled: usize = 0,
 
     fn init(allocator: std.mem.Allocator) DialogSource {
         return .{ .allocator = allocator };
@@ -286,10 +300,24 @@ const DialogSource = struct {
     fn deinit(self: *DialogSource) void {
         for (self.held.items) |reply| reply.drop(reply.context);
         self.held.deinit(self.allocator);
+        self.issued.deinit(self.allocator);
     }
 
-    fn run(self: *DialogSource, reply: platform.Reply(platform.DialogResult)) void {
+    fn noteCancel(self: *DialogSource, id: platform.RequestId) bool {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        for (self.issued.items) |issued| {
+            if (issued == id) {
+                self.cancelled += 1;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn run(self: *DialogSource, id: platform.RequestId, reply: platform.Reply(platform.DialogResult)) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        self.issued.append(self.allocator, id) catch {};
         if (self.mode == .hold) {
             if (self.held.append(self.allocator, reply)) |_| {
                 std.Io.Threaded.mutexUnlock(&self.mutex);
@@ -769,13 +797,14 @@ pub const protocol = struct {
     pub const requestPermission = headless.requestPermission;
 
     pub fn cancelRequest(browser: *platform.BrowserPlatform, id: platform.RequestId) void {
-        if (!State.of(browser).extra.geolocation.cancelRequest(id)) {
-            headless.cancelRequest(browser, id);
-        }
+        const extra = &State.of(browser).extra;
+        if (extra.geolocation.cancelRequest(id)) return;
+        if (extra.dialogs.noteCancel(id)) return;
+        headless.cancelRequest(browser, id);
     }
     pub fn runSimpleDialog(browser: *platform.BrowserPlatform, requester: *const platform.Requester, request: *const platform.DialogRequest, reply: platform.Reply(platform.DialogResult)) void {
-        _ = .{ requester, request };
-        State.of(browser).extra.dialogs.run(reply);
+        _ = request;
+        State.of(browser).extra.dialogs.run(requester.request_id, reply);
     }
 
     /// Test control: what this Browser's simple dialogs do.
@@ -784,6 +813,15 @@ pub const protocol = struct {
         std.Io.Threaded.mutexLockUncancelable(&dialogs.mutex);
         defer std.Io.Threaded.mutexUnlock(&dialogs.mutex);
         dialogs.mode = mode;
+    }
+
+    /// Test control: the `cancelRequest` hints this Browser's platform got
+    /// for its dialogs. Any thread.
+    pub fn dialogCancelCount(browser: *platform.BrowserPlatform) usize {
+        const dialogs = &State.of(browser).extra.dialogs;
+        std.Io.Threaded.mutexLockUncancelable(&dialogs.mutex);
+        defer std.Io.Threaded.mutexUnlock(&dialogs.mutex);
+        return dialogs.cancelled;
     }
 
     /// Test control: the dialogs this Browser's platform holds. Any thread.
@@ -912,6 +950,13 @@ pub const protocol = struct {
     /// Test control: deliver a result to all currently pending geolocation requests.
     pub fn deliverPendingGeolocation(browser: *platform.BrowserPlatform, result: platform.PositionResult) usize {
         return State.of(browser).extra.geolocation.deliverPending(result);
+    }
+
+    /// Test control: the oldest pending single-shot request's Reply, now the
+    /// caller's to complete - exactly once, any time, after the Browser's end
+    /// included (platform protocol section 4). Null with none pending.
+    pub fn takePendingGeolocationReply(browser: *platform.BrowserPlatform) ?platform.Reply(platform.PositionResult) {
+        return State.of(browser).extra.geolocation.takePending();
     }
 
     /// Test control: push a position event to all active geolocation watches on this Browser.
