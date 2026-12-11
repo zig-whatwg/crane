@@ -101,6 +101,56 @@ pub const chrome_http2_settings: [:0]const u8 = blk: {
 };
 pub const chrome_http2_connection_window: c_long = 15728640;
 pub const chrome_http2_pseudo_header_order = "masp";
+/// CURLOPTTYPE_OBJECTPOINT + 103 and CURLINFO_STRING + 21: a handle's private
+/// pointer (tests/fetch/load119_connect_caps_test.zig checks both against
+/// curl.h).
+///
+/// CURLOPT_PRIVATE has ONE owner: `trackHandshakes` sets it to the
+/// `Handshakes` record of the handle's maker, and chrome_tls's
+/// per-connection SSL callback - which curl hands the easy handle, never the
+/// transfer - reads it back to count each handshake. Nothing else may set
+/// it: a handle whose private pointer were anything but a `Handshakes` (or
+/// null) would have that memory written as one.
+pub const CURLOPT_PRIVATE: c_uint = 10103;
+pub const CURLINFO_PRIVATE: c_uint = 0x100000 + 21;
+
+/// A handle's TLS handshakes as they begin: chrome_tls's per-connection SSL
+/// callback (Crane's curl fork's CURLOPT_SSL_FUNCTION) counts one each time
+/// curl has made the TCP connection - or an HTTPS proxy's tunnel - and set
+/// up the connection's SSL, right before the ClientHello goes out. curl
+/// itself says nothing about a handshake until the whole connect is done
+/// (lib/cfilters.c conn_report_connect_stats; an HTTPS-CONNECT filter's
+/// chain answers no SSL query while it connects), and the TLS cap is timed
+/// from the moment one begins (fetch.network.backend.tls_handshake_cap_ms:
+/// Chrome's SSLConnectJob resets its timer to kSSLHandshakeTimeout as its
+/// handshake starts). Read and written on the thread that drives the
+/// handle, from curl's callbacks.
+pub const Handshakes = struct {
+    begun: u32 = 0,
+};
+
+/// Whether this kit sees a handshake begin at all: only the bundled libcurl
+/// is the fork whose SSL callback counts them (`trust_store.enabled`). With
+/// a system libcurl nothing counts, and a request's TLS handshake has no cap
+/// of its own - only the connect cap covers it.
+pub const handshakes_observed = trust_store.enabled;
+
+/// Count `handle`'s TLS handshakes in `record`, which must outlive the
+/// handle (CURLOPT_PRIVATE's one use: see above).
+pub fn trackHandshakes(handle: *anyopaque, record: *Handshakes) void {
+    _ = curl_easy_setopt(handle, CURLOPT_PRIVATE, @as(*anyopaque, @ptrCast(record)));
+}
+
+extern fn curl_easy_getinfo(curl: ?*anyopaque, info: c_uint, ...) c_uint;
+
+/// chrome_tls's SSL callback: a TLS handshake of `easy`'s is about to begin.
+pub fn noteHandshakeBegins(easy: ?*anyopaque) void {
+    var private: ?*anyopaque = null;
+    if (curl_easy_getinfo(easy, CURLINFO_PRIVATE, &private) != 0) return;
+    const record: *Handshakes = @ptrCast(@alignCast(private orelse return));
+    record.begun +%= 1;
+}
+
 /// CURLOPTTYPE_OFF_T (30000) + 145 / 146: transfer speed caps in bytes/sec
 /// (CDP Network.emulateNetworkConditions*).
 pub const CURLOPT_MAX_SEND_SPEED_LARGE: c_uint = 30145;

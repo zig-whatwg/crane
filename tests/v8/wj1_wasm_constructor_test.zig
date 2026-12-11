@@ -668,8 +668,17 @@ test "wasm Exception keeps constructor shape prototype ordering and native throw
         \\  if(k === "prototype") { order.push("prototype"); return prototype; }
         \\  return Reflect.get(t,k,r);
         \\}});
-        \\const made = Reflect.construct(ctor,[tag,[],{get traceStack() {order.push("traceStack"); return true;}}],target);
-        \\if (Object.getPrototypeOf(made) !== prototype || order.join() !== "prototype,traceStack") return "prototype/order " + order;
+        \\// WebIDL's interface object steps convert the arguments (step 7, overload
+        \\// resolution: the payload and options.traceStack) before step 8 reads
+        \\// NewTarget.prototype. Firefox 161 reads payload, traceStack, prototype;
+        \\// Safari payload, prototype (it has no traceStack); Chrome 157 the prototype
+        \\// first: golden rule 2, the majority, which is the spec (GH #246).
+        \\const payload = new Proxy([], {get(t,k,r) {
+        \\  if (!order.includes("payload")) order.push("payload");
+        \\  return Reflect.get(t,k,r);
+        \\}});
+        \\const made = Reflect.construct(ctor,[tag,payload,{get traceStack() {order.push("traceStack"); return true;}}],target);
+        \\if (Object.getPrototypeOf(made) !== prototype || order.join() !== "payload,traceStack,prototype") return "prototype/order " + order;
         \\const foreign = new other.Function(); foreign.prototype = null;
         \\const intrinsic = other.WebAssembly.Exception.prototype;
         \\other.WebAssembly.Exception = function() {throw Error("mutable constructor");};

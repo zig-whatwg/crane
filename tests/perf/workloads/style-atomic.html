@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Style: geometry reads on a page of atomic CSS</title>
+<script src="../harness.js"></script>
+<body>
+<div id="host"></div>
+<script>
+// An app built on atomic CSS (Airbnb's shape, GitHub #315): every element carries many short
+// generated class names, the sheet holds a one-class rule per name and descendant rules
+// between them, and a transition, so every geometry read is a style update first (CSSOM View;
+// Blink's Element::GetBoundingClientRect starts with Document::UpdateStyleAndLayoutForNode).
+// Between reads one element is inserted, then removed - the update matches the rules again
+// where the insertion reaches. On Airbnb's load at main, each such read cost half a second:
+// the style matcher scanned an element's whole class attribute for every class selector it
+// tried, on the element and on every ancestor a descendant combinator walks.
+(function () {
+  const names = 1200;
+  let css = '.card { transition: opacity 0.2s; }\n';
+  for (let i = 0; i < names; i++) css += '.a' + i + ' { margin-left: ' + (i % 9) + 'px; }\n';
+  for (let i = 0; i < 400; i++) css += '.a' + i + ' .a' + ((i * 11 + 7) % names) + ' { color: rgb(' + (i % 250) + ', 0, 0); }\n';
+  const style = document.createElement('style');
+  style.textContent = css;
+  document.head.appendChild(style);
+  function classes(seed) {
+    let s = 'card';
+    for (let k = 0; k < 14; k++) s += ' a' + ((seed * 31 + k * 97) % names);
+    return s;
+  }
+  function card(i) {
+    return '<div class="' + classes(i) + '"><div class="' + classes(i + 1) + '"><div class="' + classes(i + 2) + '">' +
+      '<span class="' + classes(i + 3) + '">x</span></div></div></div>';
+  }
+  const host = document.getElementById('host');
+  function build(n) {
+    let html = '';
+    for (let i = 0; i < n; i++) html += card(i);
+    host.innerHTML = html;
+    return Array.from(host.children);
+  }
+  function clear() { host.textContent = ''; }
+  // 600 cards of 4 elements: 2,400 elements, 14 classes each.
+  perf.add('style.geometry-read-atomic-insert', {
+    ops: 10,
+    setup() { this.cards = build(600); this.cards[0].getBoundingClientRect(); },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const target = cards[(i * 37) % cards.length];
+        const extra = document.createElement('div');
+        extra.className = 'a5 a12';
+        target.appendChild(extra);
+        k += cards[(i * 7) % cards.length].getBoundingClientRect().height;
+        extra.remove();
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+})();
+</script>
