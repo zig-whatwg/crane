@@ -84,21 +84,90 @@ pub const Pair = struct {
     second: ?*const cost.Pass = null,
 };
 
+/// Whether a reading's row is two-level in itself: a side with launches on
+/// both levels (rule (a)'s rows - the engine's own nondeterminism).
+fn bimodal(r: cost.Reading) bool {
+    const l = r.levels orelse return false;
+    return (l.tip_low > 0 and l.tip_high > 0) or (l.base_low > 0 and l.base_high > 0);
+}
+
+/// How `pair` reads `row`'s `m`: over by the verdict rule and not cleared by
+/// its own second read.
+fn sideOf(arena: Allocator, pair: Pair, row: *const cost.Row, m: Measure, r: cost.Reading, bar: f64) !Side {
+    var over = cost.speedVerdictOf(r, bar) == .over;
+    if (over) if (try cost.secondOf(arena, .{ .bar = bar, .second = pair.second }, row, m, r)) |outcome| switch (outcome) {
+        .cleared => over = false,
+        .confirmed, .no_read => {},
+    };
+    return .{ .ratio = r.ratio, .over = over, .two_level = bimodal(r) };
+}
+
 pub fn compare(arena: Allocator, mac: Pair, linux: Pair, bar: f64) !Result {
-    _ = arena;
-    _ = mac;
-    _ = linux;
-    _ = bar;
-    return .{};
+    var findings: std.ArrayList(Finding) = .empty;
+    var compared: usize = 0;
+    for (mac.default.rows) |*mrow| {
+        const lrow = linux.default.row(mrow.workload) orelse continue;
+        var mac_instr: ?Side = null;
+        var linux_instr: ?Side = null;
+        if (try cost.reading(arena, mrow, .instructions)) |mr| if (try cost.reading(arena, lrow, .instructions)) |lr| {
+            compared += 1;
+            const ms = try sideOf(arena, mac, mrow, .instructions, mr, bar);
+            const ls = try sideOf(arena, linux, lrow, .instructions, lr, bar);
+            mac_instr = ms;
+            linux_instr = ls;
+            if (ms.over or ls.over) try findings.append(arena, .{
+                .workload = mrow.workload,
+                .measure = .instructions,
+                .kind = if (ms.over and ls.over) .agree_over else if (ms.two_level or ls.two_level) .explained_two_level else .disagree,
+                .mac = ms,
+                .linux = ls,
+            });
+        };
+        // Time: the Mac's alone (Linux judges none).
+        if (try cost.reading(arena, mrow, .time)) |mt| {
+            const ms = try sideOf(arena, mac, mrow, .time, mt, bar);
+            const instr_over = if (mac_instr) |x| x.over else false;
+            if (ms.over and !instr_over) try findings.append(arena, .{ .workload = mrow.workload, .measure = .time, .kind = .method_gap, .mac = ms, .linux = linux_instr });
+        }
+    }
+    return .{ .compared = compared, .findings = findings.items };
+}
+
+fn writeSide(w: *Io.Writer, label: []const u8, side: ?Side) !void {
+    const s = side orelse return w.print("{s} none", .{label});
+    try w.print("{s} {d:.3} {s}", .{ label, s.ratio, if (s.over) "OVER" else "within" });
+    if (s.two_level) try w.writeAll(" (two levels)");
 }
 
 /// The pair's report, its last line the one held-files.md gets
 /// ("SHADOW: ...").
 pub fn write(w: *Io.Writer, r: Result, tip: []const u8, base: []const u8) !void {
-    _ = w;
-    _ = r;
-    _ = tip;
-    _ = base;
+    try w.print("perf_bench shadow: tip {s} against base {s}, read on a Mac (time and instructions) and on Linux (instructions)\n", .{ tip, base });
+    for (r.findings) |f| {
+        switch (f.kind) {
+            .agree_over => try w.print("  AGREE {s} {t}: ", .{ f.workload, f.measure }),
+            .disagree => try w.print("  DISAGREE {s} {t}: ", .{ f.workload, f.measure }),
+            .explained_two_level => try w.print("  EXPLAINED {s} {t} (a two-level row): ", .{ f.workload, f.measure }),
+            .method_gap => {
+                try w.print("  METHOD GAP {s} time: Mac {d:.3} OVER (instructions ", .{ f.workload, f.mac.?.ratio });
+                const lin_over = if (f.linux) |l| l.over else false;
+                try w.writeAll(if (lin_over) "within on the Mac, OVER on Linux)\n" else "within on both sides)\n");
+                continue;
+            },
+        }
+        try writeSide(w, "Mac", f.mac);
+        try w.writeAll(", ");
+        try writeSide(w, "Linux", f.linux);
+        try w.writeByte('\n');
+    }
+    const d = r.count(.disagree);
+    const g = r.count(.method_gap);
+    try w.print("SHADOW: tip {s} base {s}: {s} - {d} instruction rows compared, {d} over on both sides, {d} disagreement{s}, {d} explained by two levels; {d} method-gap time row{s}\n", .{
+        tip,                     base,                          if (r.agrees()) "agree" else "DISAGREE",
+        r.compared,              r.count(.agree_over),          d,
+        if (d == 1) "" else "s", r.count(.explained_two_level), g,
+        if (g == 1) "" else "s",
+    });
 }
 
 // ---------------------------------------------------------------------------

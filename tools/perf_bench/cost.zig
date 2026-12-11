@@ -922,8 +922,11 @@ pub fn nearBarRows(gpa: Allocator, pass: *const Pass, bar: f64) Allocator.Error!
 /// `nearBarRows` of the figures a verdict judges: time and instructions, or
 /// (`judge_time` false: an instruction verdict) instructions alone.
 pub fn nearBarRowsFor(gpa: Allocator, pass: *const Pass, bar: f64, judge_time: bool) Allocator.Error![]const SecondRow {
-    _ = judge_time;
-    return nearBarRows(gpa, pass, bar);
+    const all = try nearBarRows(gpa, pass, bar);
+    if (judge_time) return all;
+    var out: std.ArrayList(SecondRow) = .empty;
+    for (all) |r| if (r.measure != .time) try out.append(gpa, r);
+    return out.items;
 }
 
 /// The mean and the median of |tip / base - 1| of `m` over the headline's
@@ -932,10 +935,17 @@ pub fn nearBarRowsFor(gpa: Allocator, pass: *const Pass, bar: f64, judge_time: b
 pub const Spread = struct { mean: ?f64 = null, median: ?f64 = null, n: usize = 0 };
 
 pub fn spreadOf(gpa: Allocator, pass: *const Pass, m: Measure) Allocator.Error!Spread {
-    _ = gpa;
-    _ = pass;
-    _ = m;
-    return .{};
+    var devs: std.ArrayList(f64) = .empty;
+    defer devs.deinit(gpa);
+    for (pass.rows) |*row| {
+        if (!report.inHeadline(row.workload)) continue;
+        const r = (try reading(gpa, row, m)) orelse continue;
+        try devs.append(gpa, @abs(r.ratio - 1));
+    }
+    if (devs.items.len == 0) return .{};
+    var sum: f64 = 0;
+    for (devs.items) |d| sum += d;
+    return .{ .mean = sum / @as(f64, @floatFromInt(devs.items.len)), .median = try stats.median(gpa, devs.items), .n = devs.items.len };
 }
 
 /// The pages of `nearBarRows`, once each, in the pass's order.
@@ -966,6 +976,8 @@ pub const SecondOutcome = union(enum) {
 /// qualify).
 pub fn secondOf(gpa: Allocator, options: Options, row: *const Row, m: Measure, r: Reading) Allocator.Error!?SecondOutcome {
     const pass = options.second orelse return null;
+    // An instruction verdict reads its time once: reported, never judged.
+    if (m == .time and !options.judge_time) return null;
     if (!nearBar(r, options.bar)) return null;
     const srow = pass.row(row.workload) orelse return .no_read;
     const sr = (try reading(gpa, srow, m)) orelse return .no_read;
@@ -1300,6 +1312,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         }
     } else try w.writeAll("  memory pass: none - MEMORY IS NOT JUDGED (the bar is read on a memory-only pass with the allocator's ring off; the default pass's memory figures are for information)\n");
     summary.memory_judged = memory != null;
+    if (!options.judge_time and !options.memory_only) try w.writeAll("  judged: instructions; time is reported, never judged (an instruction verdict)\n");
 
     try w.writeAll("GEOMETRIC MEANS (tip / base, over the headline's workloads)\n  default pass:");
     if (options.memory_only) {
@@ -1332,7 +1345,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     for (default.rows) |*row| {
         if (options.memory_only) break;
         inline for (.{ Measure.time, Measure.instructions }) |m| {
-            if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .over) {
+            if (m != .time or options.judge_time) if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .over) {
                 const second = try secondOf(gpa, options, row, m, r);
                 if (second != null and second.? == .cleared) {
                     // Over by the first read, not by the second: listed in
@@ -1355,13 +1368,28 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         any = false;
         for (default.rows) |*row| {
             inline for (.{ Measure.time, Measure.instructions }) |m| {
-                if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .cleared_by_levels) {
+                if (m != .time or options.judge_time) if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .cleared_by_levels) {
                     any = true;
                     if (m == .time) summary.time_cleared_levels += 1 else summary.instructions_cleared_levels += 1;
                     try writeSpeedFinding(w, gpa, row, m, r);
                     try w.writeAll("      VERDICT: CLEARED (a) - both sides reached a common level, and each level they share reads within the bar\n");
                 };
             }
+        }
+        if (!any) try w.writeAll("  none\n");
+    }
+    // An instruction verdict's time: every row above the bar, reported in a
+    // section of its own (merge_gate reads the section above as the rows
+    // over), never part of the verdict.
+    if (!options.judge_time and !options.memory_only) {
+        try w.writeAll("TIME ABOVE THE BAR, REPORTED - NOT JUDGED (an instruction verdict: a job's time on a shared host)\n");
+        any = false;
+        for (default.rows) |*row| {
+            if (try reading(gpa, row, .time)) |r| if (r.ratio > bar) {
+                any = true;
+                summary.time_reported += 1;
+                try writeSpeedFinding(w, gpa, row, .time, r);
+            };
         }
         if (!any) try w.writeAll("  none\n");
     }
@@ -1373,7 +1401,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         any = false;
         for (default.rows) |*row| {
             inline for (.{ Measure.time, Measure.instructions }) |m| {
-                if (try reading(gpa, row, m)) |r| if (try secondOf(gpa, options, row, m, r)) |outcome| {
+                if (m != .time or options.judge_time) if (try reading(gpa, row, m)) |r| if (try secondOf(gpa, options, row, m, r)) |outcome| {
                     any = true;
                     try w.print("  {s}  {s}: first read {d:.3}, second read ", .{ row.workload, @tagName(m), r.ratio });
                     switch (outcome) {
@@ -1479,6 +1507,9 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             const r = if (options.memory_only) null else try reading(gpa, row, m);
             if (comptime m.isMemory()) {
                 try writeCell(w, r, bar, .information);
+            } else if (m == .time and !options.judge_time) {
+                try writeCell(w, r, bar, .information);
+                if (r) |x| speed_levels[mi] = x.levels;
             } else {
                 const cleared_second = if (r) |x| (if (try secondOf(gpa, options, row, m, x)) |o| o == .cleared else false) else false;
                 if (cleared_second) {
@@ -1518,14 +1549,40 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             if (row_levels[mi]) |l| try writeLevelsRow(w, figure[0], figure[1], l);
         }
     }
+    // The spread: an A/A's reading (a host joins the cost hosts with an A/A
+    // whose mean is within the bar's: docs/performance.md).
+    try w.writeAll("SPREAD (mean / median |tip / base - 1| over the headline's rows):");
+    if (!options.memory_only) {
+        try w.writeAll(" default pass");
+        inline for (.{ Measure.time, Measure.instructions }, 0..) |m, i| {
+            const sp = try spreadOf(gpa, default, m);
+            try w.print("{s} {s} ", .{ if (i > 0) "," else "", @tagName(m) });
+            if (sp.mean) |x| try w.print("{d:.4} / {d:.4} (n={d})", .{ x, sp.median.?, sp.n }) else try w.writeAll("not measured");
+        }
+    }
+    if (memory) |p| {
+        try w.writeAll("; memory pass");
+        inline for (.{ Measure.steady, Measure.peak, Measure.collected }, 0..) |m, i| {
+            const sp = try spreadOf(gpa, p, m);
+            try w.print("{s} {s} ", .{ if (i > 0) "," else "", @tagName(m) });
+            if (sp.mean) |x| try w.print("{d:.4} / {d:.4} (n={d})", .{ x, sp.median.?, sp.n }) else try w.writeAll("not measured");
+        }
+    }
+    try w.writeByte('\n');
     try w.print("SUMMARY: time {d} and instructions {d} rows over the bar ({d} and {d} above it, cleared level against level); memory (the memory pass) {d} steady or peak figures above it - {d} cleared by (a) common levels within the bar, {d} cleared by (b) the collected figure, {d} NOT CLEARED; {d} memory figures whose sides share no level; {d} default-pass memory figures above the bar, for information\n", .{
         summary.time_over, summary.instructions_over, summary.time_cleared_levels, summary.instructions_cleared_levels, summary.memory_over, summary.memory_cleared_levels, summary.memory_cleared_collected, summary.memory_not_cleared, summary.memory_apart_levels, summary.default_pass_above,
     });
     if (options.second != null) try w.print("SECOND READ: {d} time and {d} instruction rows over the bar in the default pass were cleared by the second read; the rows over above are over in both reads, or are not near the bar\n", .{ summary.time_cleared_second, summary.instructions_cleared_second });
-    try w.print("VERDICT: {s}{s}\n", .{
-        if (summary.failed()) "OVER THE BAR" else "within the bar",
-        if (options.memory_only) " on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)" else if (summary.memory_judged) "" else " on time and instructions; MEMORY NOT JUDGED (no memory pass)",
-    });
+    if (!options.judge_time and !options.memory_only) try w.print("TIME REPORTED: {d} time rows above the bar, reported and not judged (an instruction verdict)\n", .{summary.time_reported});
+    const judged_text: []const u8 = if (options.memory_only)
+        " on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)"
+    else if (!options.judge_time)
+        (if (summary.memory_judged) " on instructions and memory; TIME REPORTED, NOT JUDGED" else " on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)")
+    else if (summary.memory_judged)
+        ""
+    else
+        " on time and instructions; MEMORY NOT JUDGED (no memory pass)";
+    try w.print("VERDICT: {s}{s}\n", .{ if (summary.failed()) "OVER THE BAR" else "within the bar", judged_text });
     return summary;
 }
 
