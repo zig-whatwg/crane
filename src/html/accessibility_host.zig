@@ -1,9 +1,10 @@
 //! What the accessibility tree asks the host language (dom.accessibility_tree
 //! Options): whether an element is a focusable area, inert, or actually
 //! disabled. One set for both of its readers - the Accessibility domain
-//! (src/devtools/domains/accessibility.zig) and WebDriver's computed role and
-//! label (tests/wpt_runner/test_driver.zig) - so that they answer from the
-//! same tree (lane a11y1).
+//! (src/devtools/domains/accessibility.zig) and WebDriver's Get Computed Role
+//! and Get Computed Label (src/webdriver/state_commands.zig
+//! computedAccessibility) - so that they answer from the same tree (lane
+//! a11y1).
 
 const std = @import("std");
 const runtime = @import("runtime");
