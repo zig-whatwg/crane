@@ -39,7 +39,6 @@ const Browser = browser_mod.Browser;
 const Context = browser_mod.Context;
 
 const test_harness = @import("test_harness.zig");
-const test_driver = @import("test_driver.zig");
 const testdriver_client = @import("testdriver_client.zig");
 const test_parser = @import("test_parser.zig");
 const host = @import("host");
@@ -89,13 +88,15 @@ pub const WptBrowser = struct {
     /// wptrunner's executors/test-wait.js with its class name filled in
     /// ("test-wait", as its crashtest executor fills it): `runCrashtest`.
     test_wait_js: ?[]const u8 = null,
+    /// wptrunner's executors/testharness_webdriver_resume.js: the script its
+    /// testharness executor runs (Execute Async Script) to read the page's
+    /// next testdriver message.
+    resume_js: ?[]const u8 = null,
     /// Number of tests run
     tests_run: usize,
     /// testdriver's local end: wptrunner's executor half, a WebDriver
     /// client of Crane's shipped remote end (testdriver_client.zig).
     client: *testdriver_client.Client,
-    /// testdriver's transport into each test realm, for now (test_driver.zig).
-    test_driver: *test_driver.TestDriver,
     /// Ends script still running past a run's ceiling (script_deadline.zig):
     /// its thread runs only where the engine can abort a running script.
     script_deadline: script_deadline.ScriptDeadline = .{ .abort = abortAgentScript },
@@ -143,8 +144,6 @@ pub const WptBrowser = struct {
 
         const client = try testdriver_client.Client.create(allocator, browser_instance);
         errdefer client.destroy();
-        const driver = try test_driver.TestDriver.create(allocator, client);
-        errdefer driver.destroy();
 
         self.* = WptBrowser{
             .allocator = allocator,
@@ -152,7 +151,6 @@ pub const WptBrowser = struct {
             .wpt_root = try allocator.dupe(u8, wpt_root),
             .tests_run = 0,
             .client = client,
-            .test_driver = driver,
         };
         if (comptime engine.capabilities.script_abort != .unsupported) try self.script_deadline.start();
 
@@ -160,20 +158,16 @@ pub const WptBrowser = struct {
         // "blob", whose resolver crane.Process installs at start - on every
         // thread, a nested worker's too.
 
-        // Every document gets the testdriver vendor file, with test_driver's
-        // natives defined first - the embedder's hook (html.embedder_scripts),
-        // registered once here, before any page loads. The last runner-only
-        // path: it goes when test_driver's commands move into src/webdriver
-        // and the runner drives Crane as a WebDriver client (lane wptcfg
-        // batch 2).
-        try test_driver.registerForFrames(self.test_driver, browser_instance.scope);
-        errdefer test_driver.unregisterForFrames(browser_instance.scope);
-
-        // The harness is the page's own: testharness.js and the runner's
-        // testharnessreport.js are fetched from `wpt serve` where the page
-        // includes them (wpt_server.zig serves the report), as in a browser
-        // under wptrunner.
+        // The harness is the page's own: testharness.js, the runner's
+        // testharnessreport.js, testdriver.js and the runner's
+        // testdriver-vendor.js are fetched from `wpt serve` where the page
+        // includes them (wpt_server.zig serves the runner's two), as in a
+        // browser under wptrunner. No realm gets anything of the runner's:
+        // testdriver's actions reach the runner through the page's own
+        // message queue, which the runner reads as wptrunner's executor
+        // does (testdriver_client.zig).
         self.test_wait_js = self.loadTestWait() catch null;
+        self.resume_js = self.loadWptScript("tools/wptrunner/wptrunner/executors/testharness_webdriver_resume.js") catch null;
 
         return self;
     }
@@ -309,11 +303,10 @@ pub const WptBrowser = struct {
 
         // Pending testdriver commands give their promises back while the
         // engine is still up.
-        test_driver.unregisterForFrames(self.browser.scope);
-        self.test_driver.destroy();
         self.client.destroy();
 
         if (self.test_wait_js) |js| self.allocator.free(js);
+        if (self.resume_js) |js| self.allocator.free(js);
         self.allocator.free(self.wpt_root);
         self.browser.deinit();
         self.allocator.destroy(self);
@@ -438,7 +431,7 @@ pub const WptBrowser = struct {
         // Each test file starts with an empty cookie jar, no permission
         // override and an empty clipboard, as runTest's do.
         self.browser.cookie_jar.clear();
-        test_driver.TestDriver.resetPermissions(self.browser.scope);
+        resetPermissions(self.browser.scope);
         emptyClipboard(self.browser.scope);
 
         // A fresh top-level traversable for the file, on its initial
@@ -448,9 +441,9 @@ pub const WptBrowser = struct {
         try self.browser.navigateWithOptions(test_url, context_type, .{
             .skip_load = true,
         });
-        // Whatever testdriver commands the test left pending end with it,
+        // Whatever testdriver actions the test left pending end with it,
         // before its page does.
-        defer self.test_driver.endTest();
+        defer self.client.endTest();
 
         // Get the context
         const ctx = self.browser.current_context orelse return error.NoContext;
@@ -503,7 +496,7 @@ pub const WptBrowser = struct {
         // testdriver's local end takes the test from here, as wptrunner's
         // executor does once WebDriver's navigate has returned: the test's
         // window is its current one, its actions released.
-        self.beginTestDriver(deadline);
+        self.beginTestDriver(deadline, test_url, self.resume_js orelse "");
 
         // Run event loop until test completes or timeout
         var result = try self.waitForCompletion(ctx, deadline, timeout_ms, test_path);
@@ -542,10 +535,10 @@ pub const WptBrowser = struct {
 
         self.closeOldWindows();
         self.browser.cookie_jar.clear();
-        test_driver.TestDriver.resetPermissions(self.browser.scope);
+        resetPermissions(self.browser.scope);
         emptyClipboard(self.browser.scope);
         try self.browser.navigateWithOptions(test_url, .window, .{ .skip_load = true });
-        defer self.test_driver.endTest();
+        defer self.client.endTest();
         const ctx = self.browser.current_context orelse return error.NoContext;
 
         const nav_ms = lapMs(&phase);
@@ -569,8 +562,6 @@ pub const WptBrowser = struct {
             _ = self.browser.spinEventLoopUntil(.{ .context = &loaded, .met = PageLoaded.met }, @intCast(@max(1, deadline - clock.monotonicMillis()))) catch null;
         }
         const load_ms = lapMs(&phase);
-        self.beginTestDriver(deadline);
-
         var result = try test_harness.TestResult.init(self.allocator, test_path);
         errdefer result.deinit(self.allocator);
         result.nav_ms = nav_ms;
@@ -578,7 +569,7 @@ pub const WptBrowser = struct {
         result.crashtest = true;
 
         // If the navigation or readyState wait already consumed the run's
-        // ceiling, return TIMEOUT directly without injecting test-wait.js.
+        // ceiling, return TIMEOUT directly without running test-wait.js.
         if (self.script_deadline.abortedThisRun() or clock.monotonicMillis() >= deadline) {
             result.status = .timeout;
             result.message = try std.fmt.allocPrint(self.allocator, "Crashtest did not finish (load, then test-wait) within {}ms", .{timeout_ms});
@@ -586,35 +577,18 @@ pub const WptBrowser = struct {
             return result;
         }
 
-        // WebDriver "execute async script": test-wait.js as a function body
-        // called with `this` the window and its arguments - the test URL, then
-        // the callback last.
+        // wptrunner's crashtest executor: testdriver.run(url, wait_script) -
+        // test-wait.js is the loop's resume script (Execute Async Script in
+        // the test window), which answers "complete" once the page is done,
+        // and the page's testdriver actions on the way.
         const wait_body = self.test_wait_js orelse return error.TestWaitScriptNotFound;
-        const script = try std.mem.concat(self.allocator, u8, &.{
-            "(function () {\n",
-            "  var callback = function () { window.__wptrunner_crashtest_complete = true; };\n",
-            "  (function () {\n",
-            wait_body,
-            "\n  }).call(window, location.href, callback);\n",
-            "})();\n",
-        });
-        defer self.allocator.free(script);
-        ctx.runScript(script) catch |err| {
-            result.status = .@"error";
-            result.message = try std.fmt.allocPrint(self.allocator, "test-wait.js did not run: {}", .{err});
-            return result;
-        };
-
+        self.beginTestDriver(deadline, test_url, wait_body);
         const start_time = clock.monotonicMillis();
         while (!self.script_deadline.abortedThisRun()) {
-            const answer = ctx.evaluateScriptToString("window.__wptrunner_crashtest_complete === true", self.allocator) catch null;
-            if (answer) |text| {
-                defer self.allocator.free(text);
-                if (std.mem.eql(u8, text, "true")) {
-                    result.duration_ms = @intCast(clock.monotonicMillis() - start_time);
-                    self.tests_run += 1;
-                    return result;
-                }
+            if (self.client.completed) {
+                result.duration_ms = @intCast(clock.monotonicMillis() - start_time);
+                self.tests_run += 1;
+                return result;
             }
             const now = clock.monotonicMillis();
             if (now >= deadline) break;
@@ -712,10 +686,40 @@ pub const WptBrowser = struct {
     }
 
     /// testdriver's local end starts the test in the host page's window, to
-    /// end by `deadline`.
-    fn beginTestDriver(self: *WptBrowser, deadline: i64) void {
+    /// end by `deadline`, reading the page's messages with `resume_source`.
+    /// The resume script's argument is the test's URL without its server, as
+    /// wptrunner's executor passes it (executors/base.py strip_server).
+    fn beginTestDriver(self: *WptBrowser, deadline: i64, test_url: []const u8, resume_source: []const u8) void {
         const window = self.browser.hostTraversableId() orelse return;
-        self.client.beginTest(window, deadline);
+        self.client.beginTest(window, stripServer(test_url), resume_source, deadline);
+    }
+
+    /// strip_server: the URL's path, query and fragment.
+    fn stripServer(url: []const u8) []const u8 {
+        const scheme = std.mem.indexOf(u8, url, "://") orelse return url;
+        const path = std.mem.indexOfScalarPos(u8, url, scheme + 3, '/') orelse return "/";
+        return url[path..];
+    }
+
+    /// The automation's permission reset before a test: every override a
+    /// set_permission made is dropped, and every status it changed told so.
+    /// wptrunner's Chrome executor sends CDP Browser.resetPermissions before
+    /// every test (ChromeDriverTestharnessProtocolPart.reset_browser_state,
+    /// tools/wptrunner/wptrunner/executors/executorchrome.py), which Chromium
+    /// implements as PermissionControllerImpl::ResetPermissionOverrides. One
+    /// Browser serves every file of a runner process, so without it an
+    /// override outlived the file that set it (permissions/event-model.
+    /// https.html leaves geolocation "granted": a later permissions-cg.https.
+    /// html in the process heard no change and timed out). As the CDP command
+    /// answers once the overrides are gone, this does not wait for the
+    /// notifications, which go to the documents of the test that ended.
+    pub fn resetPermissions(scope: *runtime.BrowserScope) void {
+        const store = scope.existing(@import("permissions").BrowserStore) orelse return;
+        const batch = store.resetOverrides() catch |err| {
+            log.warn("the permission overrides were not reset: {}", .{err});
+            return;
+        };
+        batch.release();
     }
 
     /// Turn the event loop for at most `wait_ms` - waking as soon as the page
