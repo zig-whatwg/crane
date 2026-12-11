@@ -880,10 +880,6 @@ pub const WorkerHost = struct {
     /// Null for a dedicated or shared worker.
     service: ?ServiceScope = null,
 
-    /// The built-in functions this host defines on the global object. The
-    /// engine reads them on every call, so they live as long as this does.
-    builtins: [1]runtime.BuiltinFunction = undefined,
-
     /// The global's map of setTimeout and setInterval IDs (HTML 8.6): its
     /// active timers, keyed by the id its script holds. Each global has its
     /// own, and clearTimeout(id) removes this global's entry and nothing in
@@ -1528,8 +1524,8 @@ pub const WorkerHost = struct {
 
     /// "Run a worker" steps 5-9: the realm - a new realm in the worker's agent
     /// whose global object is a new DedicatedWorkerGlobalScope, with its
-    /// settings (URL, type, name) recorded before the global scope is made -
-    /// and what this host puts on its global: the harness's hooks.
+    /// settings (URL, type, name) recorded before the global scope is made.
+    /// This host puts nothing of its own on the global.
     ///
     /// The global object's members come from the generated bindings: the
     /// DedicatedWorkerGlobalScope Instance behind it, and the interfaces on
@@ -1563,38 +1559,25 @@ pub const WorkerHost = struct {
         });
         self.global_scope = made.global_scope;
 
+        // Nothing more: every member of the global comes from the bindings.
         // HTML § 8.6: the timers are WindowOrWorkerGlobalScope's bound
         // operations on WorkerGlobalScope.prototype, which the global
         // inherits (WebIDL 3.7.3: a mixin's members are its includer's
         // prototype's); they reach this host's timer initialization steps
         // through dom.global_settings (`setTimerOf`, `clearTimerOf`).
-        self.builtins = .{
-            .{ .steps = doneSteps, .data = self },
-        };
-        const realm = made.realm;
-        // done() for the WPT harness: testharness.js defines its own, which
-        // replaces this one when it loads.
-        try engine.defineBuiltinFunction(realm, "done", 0, &self.builtins[0]);
         // `performance` is the global scope's own Performance (the
         // WindowOrWorkerGlobalScope member, through WorkerGlobalScope's
-        // settings), its time origin `time_origin_ns`.
-
-        // Set up GLOBAL object for WPT tests
-        // This is required by testharness.js to detect the execution context
-        try self.runSetupScript(
-            \\self.GLOBAL = {
-            \\  isWindow: function() { return false; },
-            \\  isWorker: function() { return true; },
-            \\  isShadowRealm: function() { return false; },
-            \\};
-        );
-
-        // The console is the realm's own console namespace ([Exposed=*],
-        // registered with every namespace when the realm was made), whose
-        // output goes where a window's does - the Browser's developer console
-        // when its host shows one, else stderr. (A script here replaced it
-        // with an object of no-op functions: a worker's console output went
-        // nowhere, and the namespace's own checks failed in workers.)
+        // settings), its time origin `time_origin_ns`. The console is the
+        // realm's own console namespace ([Exposed=*], registered with every
+        // namespace when the realm was made), whose output goes where a
+        // window's does - the Browser's developer console when its host
+        // shows one, else stderr. (A script here replaced it with an object
+        // of no-op functions: a worker's console output went nowhere, and
+        // the namespace's own checks failed in workers.) No browser defines
+        // `GLOBAL` or `done` on a worker's global, and neither does this
+        // host (GitHub #146): `wpt serve` defines `self.GLOBAL` in every
+        // wrapper it generates (tools/serve/serve.py), and testharness.js
+        // defines `done`.
     }
 
     /// `createWorkerRealm`'s `on_realm`: the realm exists, and its global
@@ -1615,14 +1598,6 @@ pub const WorkerHost = struct {
     fn forgetRealm(self: *Self) void {
         const realm = self.realm orelse return;
         if (realm.worker_host == @as(?*anyopaque, self)) realm.worker_host = null;
-    }
-
-    /// Run one of the host's own setup scripts in the realm. It is no
-    /// script of the worker's: an import() from it names no referrer.
-    fn runSetupScript(self: *Self, source: []const u8) !void {
-        const realm = self.realm orelse return error.NoRealm;
-        try engine.runClassicScript(realm, .{ .utf8 = source }, "", null, self.reporter());
-        try engine.performMicrotaskCheckpoint(self.agent);
     }
 
     // ------------------------------------------------------------------
@@ -2019,10 +1994,6 @@ pub const WorkerHost = struct {
     }
 
     /// done() for the WPT harness, which defines its own when it loads.
-    fn doneSteps(_: ?*anyopaque, _: []const runtime.JSValue) runtime.EngineError!runtime.JSValue {
-        return runtime.JSValue.jsUndefined;
-    }
-
     /// setTimeout() and setInterval() for this worker's global scope: the
     /// timer initialization steps (HTML § 8.6) with no previousId, given the
     /// arguments as the binding converted them - `TimerHandler handler,
