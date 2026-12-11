@@ -35,6 +35,8 @@ const Allocator = std.mem.Allocator;
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
 const ArenaAllocator = @import("arena_allocator.zig").ArenaAllocator;
 const Instance = @import("instance.zig").Instance;
+const instance_lifecycle = @import("instance_lifecycle.zig");
+const gc_integration = @import("gc_integration.zig");
 const browser_heap = @import("browser_heap.zig");
 const heap_engine = @import("heap/root.zig");
 
@@ -502,6 +504,30 @@ pub const BrowserScope = struct {
         return released;
     }
 
+    /// The storage of this scope's slots whose release a cleanup coordinator
+    /// could not record (out of memory): runtime.instance_lifecycle's
+    /// `storage_release_pending`, which cleanup_coordinator's
+    /// deferStorageRelease sets in place of its list's record, and whose
+    /// coordinator calls this at its teardown's end (releaseDeferredStorage).
+    /// Each slot is released by the record's own rule: a live slot (a
+    /// reissued one never carries the bit) whose cleanup completed. A walk
+    /// of every slot, as `releaseSweptNodes`'s, only on that out-of-memory
+    /// path (GH #317). The count of slots released.
+    pub fn releasePendingStorage(self: *BrowserScope) usize {
+        const engine = self.existingHeapEngine() orelse return 0;
+        var released: usize = 0;
+        var slots = engine.instanceSlots();
+        while (slots.next()) |bytes| {
+            const instance: *Instance = @ptrCast(@alignCast(bytes));
+            if (SlabAllocator.generationOf(instance) == SlabAllocator.dead_generation) continue;
+            if (!instance_lifecycle.isStorageReleasePending(instance)) continue;
+            if (!instance_lifecycle.isCleanedUp(instance)) continue;
+            gc_integration.releaseStorage(instance);
+            released += 1;
+        }
+        return released;
+    }
+
     /// The heap's leak report at the scope's end: one `heap leak:` line per
     /// type (or site) with blocks still alive - the line the bug-finding
     /// gate counts (tests/wpt_runner/build_compare.zig) - and the Instance
@@ -577,7 +603,7 @@ pub const BrowserScope = struct {
                 n += 1;
             }
         }
-        for (groups[0..n]) |g| log.warn("heap leak: {d} live {s} (lifecycle flags 0b{b:0>8}: cleanup_started, cleanup_complete, attached, weak_pending, wrapped, wrapper_gone from bit 0)", .{ g.count, g.name, g.bits });
+        for (groups[0..n]) |g| log.warn("heap leak: {d} live {s} (lifecycle flags 0b{b:0>8}: cleanup_started, cleanup_complete, attached, weak_pending, wrapped, wrapper_gone, storage_release_pending from bit 0)", .{ g.count, g.name, g.bits });
     }
 
     /// How many scopes are alive in the process: every Browser's, and the

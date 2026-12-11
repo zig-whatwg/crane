@@ -30,6 +30,9 @@
 //! - `gc_weak_callback_pending`: V8 weak callback may fire
 //! - `wrapped`: an engine object was bound to it in some realm (sticky)
 //! - `wrapper_gone`: the last one bound is gone (until the next bind)
+//! - `storage_release_pending`: its teardown handed its storage to a cleanup
+//!   coordinator that could not record it (out of memory); the coordinator's
+//!   end finds it by this bit
 //!
 //! ## Usage
 //!
@@ -88,8 +91,17 @@ pub const LifecycleFlags = packed struct(u8) {
     /// document - keeping its slot when the realm's end tore them down.
     wrapper_gone: bool = false,
 
+    /// The instance's teardown is done and its storage was handed to a
+    /// cleanup coordinator whose list could not take it (out of memory,
+    /// cleanup_coordinator.CleanupCoordinator.deferStorageRelease): the
+    /// coordinator's end gives it back by a walk of the scope's slots for
+    /// this bit (runtime.BrowserScope.releasePendingStorage), with no
+    /// allocation (GH #317). Cleared with every other flag when the slab
+    /// issues the slot again, so a reissued slot never carries it.
+    storage_release_pending: bool = false,
+
     /// Reserved for future use
-    _reserved: u2 = 0,
+    _reserved: u1 = 0,
 };
 
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
@@ -218,6 +230,20 @@ pub fn markWrapperGone(instance: *const Instance) void {
     write(instance, flags);
 }
 
+/// `instance`'s teardown handed its storage to a cleanup coordinator that
+/// could not record the release (see `LifecycleFlags.storage_release_pending`).
+pub fn markStorageReleasePending(instance: *const Instance) void {
+    var flags = read(instance);
+    flags.storage_release_pending = true;
+    write(instance, flags);
+}
+
+/// Whether `instance`'s storage release is pending by the slot's bit alone
+/// (`markStorageReleasePending`).
+pub fn isStorageReleasePending(instance: *const Instance) bool {
+    return read(instance).storage_release_pending;
+}
+
 /// Whether an engine object was ever bound to `instance` since its slot was
 /// issued. Meaningful only on an engine whose adapter tracks wraps: read it
 /// through `provablyUnwrapped`.
@@ -268,3 +294,28 @@ pub fn reset(instance: *const Instance) void {
 }
 
 // Tests: tests/runtime/ (instance_lifecycle_test.zig, browser_scope_allocators_test.zig).
+
+test "the lifecycle flags' layout is pinned: each flag's bit, and one byte in all" {
+    // The slab stores these eight bits above a slot's generation
+    // (SlabAllocator.lifecycleBitsOf / setLifecycleBits), every write a
+    // read-modify-write of the whole byte through `read` and `write` here;
+    // the slab's issue clears them and its free keeps them. Readers outside
+    // this file: runtime.BrowserScope.reportLiveInstances prints the byte
+    // (its legend names the bits from bit 0), and tests read them through
+    // `get`. A flag moved or added changes what those read: this test says
+    // so first (GH #317, [ruling rfail1-10]: `storage_release_pending` took
+    // a reserved bit).
+    comptime {
+        std.debug.assert(@bitSizeOf(LifecycleFlags) == 8);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "cleanup_started") == 0);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "cleanup_complete") == 1);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "attached_to_dom") == 2);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "gc_weak_callback_pending") == 3);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "wrapped") == 4);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "wrapper_gone") == 5);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "storage_release_pending") == 6);
+        std.debug.assert(@bitOffsetOf(LifecycleFlags, "_reserved") == 7);
+    }
+    const flags: LifecycleFlags = .{ .storage_release_pending = true };
+    try std.testing.expectEqual(@as(u8, 0b0100_0000), @as(u8, @bitCast(flags)));
+}
