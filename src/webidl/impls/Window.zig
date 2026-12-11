@@ -1130,6 +1130,12 @@ pub fn setOpener(instance: *runtime.Instance, opener_window: *runtime.Instance) 
     // Also update the browsing context's opener
     const opener_internal = getInternal(opener_window) orelse return error.InvalidStateError;
     internal.browsing_context.opener = opener_internal.browsing_context;
+    // HTML window open step 16.2 SETS the opener browsing context, so an
+    // earlier `opener = null` (which `disown` records) no longer hides it:
+    // reopening a named frame after disowning restores its opener. Firefox
+    // 161 and Safari 27 restore it; Chrome 157 keeps null
+    // (crane/or2-named-opener.html subtest 2).
+    internal.browsing_context.disowned = false;
 }
 
 /// Set the opener with noopener semantics.
@@ -3988,7 +3994,31 @@ pub fn call_open(this: *runtime.Instance, url: webidl.Opt(runtime.USVString), ta
             // frame's window.opener is the window that opened it by name.
             // Only for a frame another browsing context opened: a popup found
             // by name keeps the opener it has.
-            if (!noopener and frame_window != instance) setOpener(frame_window, instance) catch {};
+            //
+            // Deviation, stated (golden rule 2, all three browsers aligned;
+            // [ruling nav5-2b]): the opener is the RECEIVER's browsing
+            // context - the Window whose open() was called - not the entry
+            // global's (sourceDocument). Top's script calling
+            // caller.contentWindow.open('', name) makes the named frame's
+            // opener `caller` in Chrome 157, Firefox 161 and Safari 27
+            // (crane/or2-named-opener.html subtest 3; probe
+            // tmp/nav5/probe/pages/or2-diag.html). The engines' code, read for
+            // the algorithm (none copied):
+            // - Blink LocalDOMWindow::open: `if (!result.new_window)
+            //   result.frame->SetOpener(GetFrame())`, GetFrame() the
+            //   receiver's frame (third_party/blink/renderer/core/frame/
+            //   local_dom_window.cc, chromium d7d22281a2);
+            // - WebKit LocalDOMWindow::open passes `*frame` (this->frame())
+            //   to createWindow as openerFrame, whose named-frame branch
+            //   calls `frame->updateOpener(openerFrame)` unless noopener
+            //   (Source/WebCore/page/LocalDOMWindow.cpp, Source/WebCore/
+            //   loader/FrameLoader.cpp createWindow, WebKit 90fd9a71d9);
+            // - Gecko nsWindowWatcher::OpenWindowInternal: an existing target
+            //   gets `targetBC->SetOpener(parentBC)`, parentBC the receiver
+            //   outer window's browsing context (toolkit/components/
+            //   windowwatcher/nsWindowWatcher.cpp, firefox bf2ea7000c).
+            // A new popup's opener (below) is not this path.
+            if (!noopener and frame_window != this) setOpener(frame_window, this) catch {};
             return if (noopener) null else frame_window;
         }
         // Deviation from HTML window-open step 13, which starts selection
