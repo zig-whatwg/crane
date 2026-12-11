@@ -52,17 +52,39 @@ pub const Trend = struct {
 
 /// The days since 1970-01-01 of an ISO date ("2026-12-10"); null for anything else.
 pub fn dayOf(date: []const u8) ?i64 {
-    _ = date;
-    return null;
+    if (date.len < 10 or date[4] != '-' or date[7] != '-') return null;
+    const y = std.fmt.parseInt(i64, date[0..4], 10) catch return null;
+    const mo = std.fmt.parseInt(i64, date[5..7], 10) catch return null;
+    const d = std.fmt.parseInt(i64, date[8..10], 10) catch return null;
+    if (mo < 1 or mo > 12 or d < 1 or d > 31) return null;
+    // Howard Hinnant's days_from_civil: the proleptic Gregorian calendar.
+    const yy = if (mo <= 2) y - 1 else y;
+    const era = @divFloor(yy, 400);
+    const yoe = yy - era * 400;
+    const mp = @mod(mo + 9, 12);
+    const doy = @divFloor(153 * mp + 2, 5) + d - 1;
+    const doe = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
+    return era * 146097 + doe - 719468;
 }
 
 /// Each date's place between the first and the last (0 to 1), for `Trend.x_at`: a date scale, so
 /// that a week of daily points and five weekly rounds take the room their days took. All on one
 /// day (or one point): evenly spaced instead. Null when a date does not read.
 pub fn dateScale(arena: std.mem.Allocator, dates: []const []const u8) !?[]const f64 {
-    _ = arena;
-    _ = dates;
-    return null;
+    const out = try arena.alloc(f64, dates.len);
+    var first: i64 = std.math.maxInt(i64);
+    var last: i64 = std.math.minInt(i64);
+    for (dates) |d| {
+        const day = dayOf(d) orelse return null;
+        first = @min(first, day);
+        last = @max(last, day);
+    }
+    for (dates, out, 0..) |d, *x, i| {
+        if (last == first) {
+            x.* = if (dates.len <= 1) 0 else @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(dates.len - 1));
+        } else x.* = @as(f64, @floatFromInt(dayOf(d).? - first)) / @as(f64, @floatFromInt(last - first));
+    }
+    return out;
 }
 
 const pad = struct {
@@ -121,21 +143,34 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
     const x0 = pad.l + pad.inset;
     const x1 = t.width - pad.r - pad.inset;
     const n = points.len;
-    const spacing = if (n <= 1) x1 - x0 else (x1 - x0) / @as(f64, @floatFromInt(n - 1));
+    const even = if (n <= 1) x1 - x0 else (x1 - x0) / @as(f64, @floatFromInt(n - 1));
     const geo = struct {
         x0: f64,
+        x1: f64,
         spacing: f64,
         n: usize,
         ih: f64,
         top: f64,
+        at: ?[]const f64,
         fn x(g: @This(), i: usize) f64 {
+            if (g.at) |at| return g.x0 + (g.x1 - g.x0) * at[i];
             if (g.n <= 1) return g.x0 + g.spacing / 2;
             return g.x0 + g.spacing * @as(f64, @floatFromInt(i));
         }
         fn y(g: @This(), v: f64) f64 {
             return pad.t + g.ih * (1 - v / g.top);
         }
-    }{ .x0 = x0, .spacing = spacing, .n = n, .ih = ih, .top = s.top };
+    }{ .x0 = x0, .x1 = x1, .spacing = even, .n = n, .ih = ih, .top = s.top, .at = if (t.x_at) |at| (if (at.len == n) at else null) else null };
+    // On a date scale the labels' room is the closest two DISTINCT places' (two rounds of one
+    // day share a place, and one label).
+    const spacing = if (geo.at) |at| blk: {
+        var closest: f64 = x1 - x0;
+        for (1..n) |i| {
+            const gap = (at[i] - at[i - 1]) * (x1 - x0);
+            if (gap > 1e-9) closest = @min(closest, gap);
+        }
+        break :blk closest;
+    } else even;
 
     try w.print("<svg class=\"chart-svg trend-svg\" viewBox=\"0 0 {d} {d}\" width=\"{d}\" height=\"{d}\" role=\"img\" aria-label=\"", .{ t.width, t.height, t.width, t.height });
     try html.text(w, t.aria);
@@ -173,6 +208,8 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
     }
     for (points, 0..) |p, i| {
         if ((n - 1 - i) % x_stride != 0) continue;
+        // Two rounds in one place (14 and 14L, one day): the later one's label alone.
+        if (i + 1 < n and @abs(geo.x(i + 1) - geo.x(i)) < 1e-9) continue;
         const x = geo.x(i);
         try w.print("<text class=\"x-round\" x=\"{d:.1}\" y=\"{d:.1}\" text-anchor=\"middle\">", .{ x, base + 17 });
         try html.text(w, if (!whole and p.short.len > 0) p.short else p.label);
@@ -189,10 +226,22 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
             try w.writeAll("</text>");
         }
     }
-    // ONE line through every round with a figure; a round without one breaks it.
+    // A change of method: a marker between the two points, labelled at its top.
+    if (t.break_before) |b| if (b > 0 and b < n) {
+        const bx = (geo.x(b - 1) + geo.x(b)) / 2;
+        try w.print("<line class=\"break\" x1=\"{d:.1}\" x2=\"{d:.1}\" y1=\"{d:.1}\" y2=\"{d:.1}\"/>", .{ bx, bx, pad.t - 8, base });
+        try w.print("<text class=\"break-label\" x=\"{d:.1}\" y=\"{d:.1}\" text-anchor=\"{s}\">", .{ bx, pad.t - 12, if (bx > t.width / 2) "end" else "start" });
+        try html.text(w, t.break_label);
+        try w.writeAll("</text>");
+    };
+    // ONE line through every round with a figure; a round without one breaks it, and so does a
+    // change of method.
     try w.writeAll("<path class=\"trend-line\" d=\"");
     var pen = false;
     for (t.values, 0..) |v, i| {
+        if (t.break_before) |b| if (i == b) {
+            pen = false;
+        };
         const x = v orelse {
             pen = false;
             continue;
@@ -216,7 +265,8 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
         const on_stride = (n - 1 - i) % v_stride == 0;
         // The first round's value is always written, so a strided one too close to it is not.
         const clear_of_first = last or @as(f64, @floatFromInt(i)) * spacing >= value_width;
-        if (i == 0 or (on_stride and clear_of_first)) {
+        const shares_place = i + 1 < n and @abs(geo.x(i + 1) - cx) < 1e-9 and t.values[i + 1] != null;
+        if (!shares_place and (i == 0 or (on_stride and clear_of_first))) {
             try w.print("<text class=\"trend-value\" x=\"{d:.1}\" y=\"{d:.1}\" text-anchor=\"middle\">", .{ cx, cy - 10 });
             try writePercent(w, x);
             try w.writeAll("</text>");

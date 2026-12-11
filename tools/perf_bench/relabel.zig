@@ -47,8 +47,35 @@ fn has(records: []const journal.Record, name: EngineName, drop: []const EngineNa
 
 /// The records `opts` makes of `records`.
 pub fn apply(arena: Allocator, records: []const journal.Record, opts: Options) Error![]journal.Record {
-    _ = opts;
-    return arena.dupe(journal.Record, records);
+    for (opts.renames) |rn| {
+        if (!has(records, rn.from, opts.drop)) return error.NoSuchEngine;
+        const renamed_away = for (opts.renames) |o| {
+            if (o.from == rn.to) break true;
+        } else false;
+        if (has(records, rn.to, opts.drop) and !renamed_away) return error.RenameMerges;
+    }
+    var out: std.ArrayList(journal.Record) = .empty;
+    for (records) |r| {
+        if (std.mem.indexOfScalar(EngineName, opts.drop, r.engine.name) != null) continue;
+        var copy = r;
+        if (opts.round) |n| copy.round = n;
+        for (opts.renames) |rn| if (r.engine.name == rn.from) {
+            copy.engine.name = rn.to;
+            break;
+        };
+        try out.append(arena, copy);
+    }
+    for (opts.builds) |b| {
+        const found = for (out.items) |r| {
+            if (r.engine.name == b.engine) break true;
+        } else false;
+        if (!found) return error.NoSuchEngine;
+        for (out.items) |*r| if (r.engine.name == b.engine) {
+            r.engine.build = b.text;
+        };
+    }
+    for (out.items) |r| try journal.validate(r);
+    return out.items;
 }
 
 /// `<from>:<to>` (`--rename`).

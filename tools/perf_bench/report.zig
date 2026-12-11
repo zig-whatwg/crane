@@ -209,8 +209,11 @@ pub const Cell = struct {
     /// measure): per operation for a timed row, the whole count for a chain,
     /// a start-up or a gc_bench row; null where the host counted none.
     pub fn instructionFigure(c: Cell) ?f64 {
-        _ = c;
-        return null;
+        if (c.ok == 0) return null;
+        return switch (c.kind) {
+            .timed, .chain, .startup, .gc_bench => c.instr_per_op,
+            .idle, .instances, .retained => null,
+        };
     }
 };
 
@@ -250,9 +253,39 @@ pub const Range = struct {
 /// The range of `f` over `c`'s runs; null where the figure is not a run's
 /// own (a page chain's level, an instances row's slope) or there is none.
 pub fn rangeOf(c: *const Cell, f: Figure) ?Range {
-    _ = c;
-    _ = f;
-    return null;
+    const median = figureOf4(c, f) orelse return null;
+    var lo: f64 = std.math.inf(f64);
+    var hi: f64 = -std.math.inf(f64);
+    var any = false;
+    switch (f) {
+        .instructions => for (c.run_instr) |v| {
+            lo = @min(lo, v);
+            hi = @max(hi, v);
+            any = true;
+        },
+        .time => {
+            // The figure's own unit (`Cell.timeFigure`): a timed row's per
+            // operation, in us (`Cell.perOpUs`); the sample's, in ms, otherwise.
+            for (c.run_time_ms) |ms| {
+                const v = if (c.kind != .timed) ms else if (c.ops == 0) ms * 1000.0 else ms * 1000.0 / @as(f64, @floatFromInt(c.ops));
+                lo = @min(lo, v);
+                hi = @max(hi, v);
+                any = true;
+            }
+        },
+        .steady, .peak => {
+            // A page chain's level and an instances row's slope are no run's own figure.
+            if (std.mem.eql(u8, c.workload, "memory.page-growth") or c.kind == .instances) return null;
+            for (if (f == .steady) c.run_steady else c.run_peak) |b| {
+                const v: f64 = @floatFromInt(b);
+                lo = @min(lo, v);
+                hi = @max(hi, v);
+                any = true;
+            }
+        },
+    }
+    if (!any) return null;
+    return .{ .lo = lo, .hi = hi, .median = median };
 }
 
 /// A row whose launches read in two levels (lane mem1, 2026-11-15; the
@@ -436,6 +469,11 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
     var counter_names: std.ArrayList([]const u8) = .empty;
     var deltas: std.ArrayList(f64) = .empty;
     var js_deltas: std.ArrayList(f64) = .empty;
+    var run_time: std.ArrayList(f64) = .empty;
+    var run_instr: std.ArrayList(f64) = .empty;
+    var run_steady: std.ArrayList(u64) = .empty;
+    var run_peak: std.ArrayList(u64) = .empty;
+    var procs: std.ArrayList(u64) = .empty;
     for (runs) |r| {
         c.runs += 1;
         if (std.mem.order(u8, r.time, c.latest_time) == .gt) {
@@ -450,9 +488,20 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
         }
         c.ok += 1;
         c.ops = r.ops;
-        if (try stats.median(arena, r.wall_ms)) |m| try times.append(arena, m);
+        if (try stats.median(arena, r.wall_ms)) |m| {
+            try times.append(arena, m);
+            try run_time.append(arena, m);
+        }
         if (r.cpu_ms) |v| try cpus.append(arena, v);
-        if (r.instructions) |v| try ins.append(arena, v);
+        if (r.instructions) |v| {
+            try ins.append(arena, v);
+            // Per operation for a timed row: its marks hold every sample.
+            const per: f64 = if (r.kind == .timed and r.ops > 0 and r.wall_ms.len > 0)
+                @as(f64, @floatFromInt(v)) / (@as(f64, @floatFromInt(r.ops)) * @as(f64, @floatFromInt(r.wall_ms.len)))
+            else
+                @floatFromInt(v);
+            try run_instr.append(arena, per);
+        }
         // The clock: cycles over CPU time, where the host counts cycles.
         if (r.cycles) |cyc| if (r.cpu_ms) |cpu| if (cpu > 0) try clocks.append(arena, @as(f64, @floatFromInt(cyc)) / (cpu * 1e6));
         if (r.warmup) |wu| {
@@ -463,6 +512,9 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
             try foot.append(arena, m.footprint_end);
             if (m.footprint_settled) |v| try settled.append(arena, v);
             try peak.append(arena, m.footprint_peak);
+            try run_steady.append(arena, m.footprint_settled orelse m.footprint_end);
+            try run_peak.append(arena, m.footprint_peak);
+            try procs.append(arena, m.processes);
         }
         if (stats.slope(r.series)) |s| try growth.append(arena, s);
         if (r.kind == .chain and r.series.len >= 4) {
@@ -480,6 +532,12 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
     }
     c.run_deltas = deltas.items;
     c.run_js_deltas = js_deltas.items;
+    c.run_time_ms = run_time.items;
+    c.run_instr = run_instr.items;
+    c.run_steady = run_steady.items;
+    c.run_peak = run_peak.items;
+    c.instr_per_op = try stats.median(arena, run_instr.items);
+    if (try stats.medianU64(arena, procs.items)) |p| c.processes = @intCast(p);
     c.time_ms = try stats.median(arena, times.items);
     c.spread = try stats.relativeMad(arena, times.items);
     c.cpu_ms = try stats.median(arena, cpus.items);
@@ -593,6 +651,8 @@ pub fn compareOver(arena: Allocator, m: *const Model, round: u32, subject: Engin
     var v: Versus = .{ .browser = other, .round = m.standing(round, other) };
     var t: std.ArrayList(f64) = .empty;
     var mem: std.ArrayList(f64) = .empty;
+    var ins: std.ArrayList(f64) = .empty;
+    var pk: std.ArrayList(f64) = .empty;
     for (try m.workloads(arena, round)) |w| {
         if (!inHeadline(w)) continue;
         if (only) |set| if (!containsStr(set, w)) continue;
@@ -605,11 +665,17 @@ pub fn compareOver(arena: Allocator, m: *const Model, round: u32, subject: Engin
         // The published figures' ratio, also between two Crane builds
         // (ReleaseFast, the progress since the first round): never by level.
         if (ratioOf(c.memoryFigure(), b.memoryFigure())) |r| try mem.append(arena, r);
+        if (ratioOf(c.instructionFigure(), b.instructionFigure())) |r| try ins.append(arena, r);
+        if (ratioOf(c.peakFigure(), b.peakFigure())) |r| try pk.append(arena, r);
     }
     v.time_ratio = stats.geometricMean(t.items);
     v.time_n = t.items.len;
     v.memory_ratio = stats.geometricMean(mem.items);
     v.memory_n = mem.items.len;
+    v.instr_ratio = stats.geometricMean(ins.items);
+    v.instr_n = ins.items.len;
+    v.peak_ratio = stats.geometricMean(pk.items);
+    v.peak_n = pk.items.len;
     return v;
 }
 
@@ -633,6 +699,9 @@ pub const Options = struct {
     site_url: []const u8 = "https://zig-whatwg.github.io/crane/",
     /// How the page reaches the WPT site's stylesheet and fonts.
     assets: []const u8 = "../",
+    /// The page's own path below `site_url` (canonical, og:url, og:image):
+    /// the live page's, or the archived macOS series' (`performance/macos/`).
+    page_path: []const u8 = "performance/",
     /// A re-measurement (`perf_bench report --control=<dir>`), when the
     /// round's rows of some engines come from a second window.
     remeasured: ?Remeasured = null,
@@ -902,6 +971,8 @@ pub fn compareRounds(arena: Allocator, m: *const Model, round: u32, subject: Eng
     var v: Versus = .{ .browser = other, .round = earlier };
     var t: std.ArrayList(f64) = .empty;
     var mem: std.ArrayList(f64) = .empty;
+    var ins: std.ArrayList(f64) = .empty;
+    var pk: std.ArrayList(f64) = .empty;
     for (try m.workloads(arena, round)) |w| {
         if (!inHeadline(w)) continue;
         const c = m.current(round, subject, w) orelse continue;
@@ -912,11 +983,17 @@ pub fn compareRounds(arena: Allocator, m: *const Model, round: u32, subject: Eng
         // The published figures' ratio, also between two Crane builds
         // (ReleaseFast, the progress since the first round): never by level.
         if (ratioOf(c.memoryFigure(), b.memoryFigure())) |r| try mem.append(arena, r);
+        if (ratioOf(c.instructionFigure(), b.instructionFigure())) |r| try ins.append(arena, r);
+        if (ratioOf(c.peakFigure(), b.peakFigure())) |r| try pk.append(arena, r);
     }
     v.time_ratio = stats.geometricMean(t.items);
     v.time_n = t.items.len;
     v.memory_ratio = stats.geometricMean(mem.items);
     v.memory_n = mem.items.len;
+    v.instr_ratio = stats.geometricMean(ins.items);
+    v.instr_n = ins.items.len;
+    v.peak_ratio = stats.geometricMean(pk.items);
+    v.peak_n = pk.items.len;
     return v;
 }
 
@@ -941,7 +1018,7 @@ pub const round_notes = [_]RoundNote{
     .{ .round = 11, .note = "Lanes vm1 and gcp1, how a platform object is wrapped. Lane vm1: one call into the V8 adapter, with no Global made for the interface's template or prototype, and V8's Get and HasProperty borrow their operand (a stream reader makes 41 Globals where it made 52); the DOM memory figure V8 sets its limit from now counts text, attribute values, class names and attribute lists. Lane gcp1: an object made without NewTarget takes its realm's interface prototype from V8's own per-context copy of the template (Web IDL's \"internally create\", step 2.1), so wrapping runs no script and leaves no garbage of its own: young collections fall from 65 to 1 per 2 million divs, and a wrapper script let go of waits for a full collection, as in Chrome. Lane rc7b, refcount step 7b: a realm that ends frees only what the counts let go - a page navigated away from is freed when V8 collects its wrappers, not at the page's end. Lane ev2: the idle memory release waits 20 times as long as the last one took, at least 5 s, and the V8 adapter's own event loop waits to the next timer's exact deadline. Lanes mp1 and mp2: the operating system's memory pressure reaches Crane, and a critical level runs a full collection in the window and in every worker (no page of the suite reaches it). The others - impls8, impls9, build5, cfg1, nav4b2, locks1, bugs1 and the 0.1-blocker lanes blk1, blk2, blk3, gate1, net1, csp1, css1, dom1, net2 and css2 - are not about size or speed. Against round 10's build run again in this round's window (the drift control), over all 50 and 52 workloads, memory level against level: time 0.976x, instructions 0.983x, memory 1.047x, peak 1.044x. Time fell by more than 5% on 10 of 50 workloads and rose on none: createElement 0.67x with 0.76x the instructions and building a tree 0.77x with 0.83x (lane gcp1), streams.reader 0.89x and pipe-through-decoder 0.94x (lane vm1's Globals), MessageChannel 0.89x, a data: URL's text 0.93x, Response.text 0.94x, load.docs 0.88x, load.app 0.94x and fetch over loopback with a stream body 0.89x. Memory rose by more than 5% on 14 of 52 workloads and fell by that much on none, and each of the 14 is a cost the user accepted, read here as its lane read it: lane gcp1's GC pacing (the user's ruling of 2026-11-17) - a page that makes and drops wrappers holds what young collections used to free until a full collection comes: the getter, setter and method loops 1.31x (61.9 -> 81.3 MB), createElement 1.25x, the Event constructor 1.17x, the attribute and Event-dictionary rows 1.16x, the tree page's rows 1.16-1.17x and cloneNode 1.05x, each within 1% of lane gcp1's own reading; and lane vm1's DOMParser 1.07x and document.write 1.06x (peak 1.28x), which lane vm1 read the same with the allocator's deferred reclamation on and at 1.01x with it off. Stated as they are, not as noise: document.write retires 1.058x the instructions, work that moved there from DOMParser (0.92x) on the same page, accepted by the user's ruling of 2026-11-17; the getter loop retires 1.051x, where lane gcp1 measured 1.041x (accepted the same day); lane rc7b's load.app, accepted by the user's ruling of 2026-11-17 at 1.049x at the chain's last mark (1.006x after a forced collection), reads 0.97x here and peaks at 0.87x. The streams rows, fetch over loopback with a JSON body and the fetch page's own row land on one of two levels that depend on the build, not on its code - lane csp1 read two builds of the same main at 81 and 91 MB on the streams page after a collection - and the user accepted lanes csp1's and css2's readings of them as build-layout level shifts (2026-11-18 and 2026-11-19): read these rows level against level, never as a change; here both builds read one level (the streams rows 0.99-1.00x, the fetch page 1.00x, the JSON body 1.02x). Fetch over loopback with a stream body reads in two levels in both builds, about 98 and 141 MB, and its instructions go with them (about 700 and 640 million): its 1.09x the instructions is 4 launches of 7 on the low level against the control's 3, and its memory is 1.006x level against level - no change. A kept div 256 -> 251 B; a div with two attributes 306 -> 303 B; a text node 243 -> 236 B; a parsed span 386 -> 393 B. A div in the document, whose wrapper script let go, 192 -> 251 B, the same as a kept div: a consequence of lane gcp1's GC pacing, the trade the user accepted on 2026-11-17 - V8 may drop such a wrapper only in a young collection, and with young collections now rare the wrapper lives as long as its node, as in Chrome (850 B on this row). Measured in one window after this round's, five launches each, after a forced collection: main before lane gcp1 (d29206edf1d) 191 B, lane gcp1's merge (4f5a938c820) 252 B, this round's build 250 B. Over the suite Crane holds 0.94x Lightpanda's memory (round 10: 0.89x) and takes 3.00x Chrome's time (round 10: 3.11x)." },
     .{ .round = 12, .note = "Crane 0.1 (369e0c50b): Allocator Hardening Batches A, B1, B2 and C (lanes hard1-b, hard1-b2, hard1-c), selective style invalidation (lane stylevol1), and the first published round including official Ladybird Alpha 2026.47.8 (lane lad1, standing from its verified round 11 window, drift control 1.017 time / 1.000 memory). Crane now routes per-Browser allocations through four isolated partitions (.node, cage .satellite, .objects with lock-free per-agent caches and 512 KiB quarantine, and .bytes for string/codec buffers) with 200 ms idle bitmap decommit, moving V8 adapter records, satellites, ElementStyle, and Brotli/zlib buffers off system libc malloc. Lane stylevol1 tracks Blink-style AffectedByFocus/Hover/Active/Target singleton dependencies so cached styles invalidate only when their depended state flips. Against round 11's build run again in this window (drift control: time 1.018x, memory 1.000x, 0 outside band - within noise), Crane's steady memory fell from 30.8% to 19.7% of round 0's (a 36% drop): memory.idle-page fell from 25.2 to 14.0 MB (-44%), a parsed span fell from 393 to 148 B (-62%; 0.1x Chrome's 1,653 B, 0.2x Firefox's 633 B, 0.06x Ladybird's 2,316 B), while a kept div is 255 B, a div in the document 251 B, a div with two attributes 309 B, and a text node 239 B. On the suite's 20 pages / 61 workloads (gaining style.* and observers.* since round 11), style.focus-loop is 18.9x faster (0.053x), style.inner-text 12.3x faster (0.081x), style.computed-read-form 8.0x faster (0.125x), workers.start-stop 3.8x faster (0.260x), observers.intersection-construct 3.5x faster (0.288x), memory.page-growth 1.7x faster (0.575x), events.add-remove-listener 1.7x faster (0.579x), load.news 0.71x, startup.idle-page 0.79x, and load.app 0.80x. Over the headline workloads Crane uses 11% of Chrome's memory (round 11: 16%), 6% of Firefox's (10%), 22% of Safari's (34%), 60% of Lightpanda's (94%), and 19% of Ladybird's (29%), at 304% of Chrome's time, 262% Firefox's, 300% Safari's, 282% Lightpanda's, and 188% Ladybird's (ReleaseFast: 91% of ReleaseSafe's time at 102% memory)." },
     .{ .round = 13, .note = "A round of method as well as of Crane, measured in one window on 2026-12-03 with every engine in it: main 1020309005 (106 merges since round 12, among them the allocator hardening's cost fixes (hardfix3), paced finalizers (finpace1), a wrapper map that shrinks (retain1), a real memory-pressure response (mempress1), a Document freed after its detached trees (docfree1) and fetch's network on its own thread (netthread1)), round 12's build again as the drift control, and every browser measured again: Chrome 158.0.8127.107, Firefox 161.0.1, Lightpanda's 2026-12-03 nightly and Ladybird Alpha 2026.49.0 had updated, and Safari 27.2 ran again too, because the method changed. The method: each timed workload now warms up for at least 200 ms as well as its 3 runs (GitHub #76), each engine runs 5 times, not 7, and the suite has 25 pages and 70 workloads, not 20 and 61. Two cells have no result: Safari's blob.html and Lightpanda's observers.mutation-deliver each hang to the 600 s limit in every launch, so this round leaves them out for that browser alone. The method alone moved Crane's figures: round 12's build, run again here, reads 0.977x its own round-12 time and 0.950x its memory (22 of 60 workloads outside their band), so this round's Crane-over-time points (time 41.4% -> 35.4%, memory 19.7% -> 16.7% of round 0's) carry that step; against round 12's build in this same window, with one method on both sides, Crane's own change is time 0.862x and memory 0.928x (over 67 and 69 workloads). Time fell most on fetch over loopback (0.07-0.25x: the small, JSON, stream, gzip and Brotli bodies), adopted style sheets (0.37-0.77x), load.news 0.85x, memory.page-growth 0.82x and start-up 0.89x; memory fell most on cloneNode (0.27x), querySelectorAll (0.32x), innerHTML of a large document (0.40x), document.write (0.52x), the observer construction pages (0.60-0.71x) and DOMParser (0.69x). Stated as they are, not as noise: setTimeout's batch reads 1.20x the time (a figure that moves in 62.5 ns steps) and MessageChannel 1.11x; Blob's text read takes 1.35x the time, and Blob's slice and structured clone hold 1.70x and 1.44x after the workload; IntersectionObserver construction holds 1.14x and peaks at 1.82x, its steady figure in two levels (46.1 and 61.9 MB in the ReleaseFast build); and a stream's enqueue-read peaks at 1.55x. A kept div 255 -> 257 B, a div in the document 251 -> 254 B, a div with two attributes 309 B, a text node 239 -> 240 B and a parsed span 148 B: flat. Over the 63 workloads every browser ran, Crane takes 288% of Chrome's time, 257% of Firefox's, 216% of Safari's, 350% of Lightpanda's and 196% of Ladybird's, and holds 8% of Chrome's memory, 5% of Firefox's, 12% of Safari's, 28% of Lightpanda's and 15% of Ladybird's; the browsers' own new versions and the new method move these against round 12 as much as Crane does." },
-    .{ .round = 14, .note = "A short round: main 9e612343f1, 124 merges after round 13's build (among them selective style recalculation (stylerecalc1: most whole-document style walks removed), Canvas 2D, a Profile's shared Blob and network state (conc1), idbrealm1, restore1 and cookiecost1's cheaper document.cookie sort), measured in one window on 2026-12-10 beside round 13's build again as the drift control (time 0.997x, memory 1.005x of round 13's, over 67 and 69 workloads: within noise). Chrome 160.0.8195.19, Firefox 162.0, Lightpanda's 2026-12-10 nightly and Ladybird Alpha 2026.50.0 had updated and ran again; Safari 27.2 had not, so its rows are round 13's. Crane over time: time 35.4% -> 35.6% and memory 16.7% -> 16.9% of round 0's, flat within the control's noise; the change is in the style rows: round 13's build, run again here, times out in every launch of six style.geometry-read workloads (ancestor-toggle-100 and -3000, same-class-3000, svg-attr-3000, insert-button-3000, has-subject-3000) and in two launches of style.geometry-read-has-toggle-3000 and of style.computed-read-toggle, and this round's build finishes every one of them. A regression, under investigation: the two memory rows dom.query-selector-all and dom.matches hold 59.8 and 59.9 MB after the workload against round 13's 19.4 MB (round 12: 54.7 MB; the tip's runs read 48 and 63 MB, the control's 20.6 MB in all five), and page.streams-pipe and parser.dom-parser read in two levels as before. Over the 63 workloads every browser ran, Crane takes 299% of Chrome's time, 258% of Firefox's, 217% of Safari's, 363% of Lightpanda's and 224% of Ladybird's, and holds 8% of Chrome's memory, 4% of Firefox's, 12% of Safari's, 27% of Lightpanda's and 17% of Ladybird's; the browsers' new versions move these against round 13 as much as Crane does." },
+    .{ .round = 14, .note = "A short round: main 9e612343f1, 124 merges after round 13's build (among them selective style recalculation (stylerecalc1: most whole-document style walks removed), Canvas 2D, a Profile's shared Blob and network state (conc1), idbrealm1, restore1 and cookiecost1's cheaper document.cookie sort), measured in one window on 2026-12-10 beside round 13's build again as the drift control (time 0.997x, memory 1.005x of round 13's, over 67 and 69 workloads: within noise). Chrome 160.0.8195.19, Firefox 162.0, Lightpanda's 2026-12-10 nightly and Ladybird Alpha 2026.50.0 had updated and ran again; Safari 27.2 had not, so its rows are round 13's. Crane over time: time 35.4% -> 35.6% and memory 16.7% -> 16.9% of round 0's, flat within the control's noise; the change is in the style rows: round 13's build, run again here, times out in every launch of six style.geometry-read workloads (ancestor-toggle-100 and -3000, same-class-3000, svg-attr-3000, insert-button-3000, has-subject-3000) and in two launches of style.geometry-read-has-toggle-3000 and of style.computed-read-toggle, and this round's build finishes every one of them. The two memory rows dom.query-selector-all and dom.matches read 59.8 and 59.9 MB after the workload against round 13's 19.4 MB (round 12: 54.7 MB; this round's runs read 48 and 63 MB, the control's 20.6 MB in all five): not a regression but the collector's phase - per call both builds allocate about 16 B on V8's heap and 340 B on the C++ heap, and whether one scavenge lands in the 500 ms settle moves the figure between about 20 and 62 MB (GitHub #319); page.streams-pipe and parser.dom-parser read in two levels as before. Over the 63 workloads every browser ran, Crane takes 299% of Chrome's time, 258% of Firefox's, 217% of Safari's, 363% of Lightpanda's and 224% of Ladybird's, and holds 8% of Chrome's memory, 4% of Firefox's, 12% of Safari's, 27% of Lightpanda's and 17% of Ladybird's; the browsers' new versions move these against round 13 as much as Crane does." },
 };
 
 pub fn roundNote(round: u32) ?[]const u8 {
@@ -978,7 +1055,7 @@ pub fn targetOf(arena: Allocator, m: *const Model, round: u32) !?[]const u8 {
     return null;
 }
 
-fn dateOf(m: *const Model, round: u32, engine: EngineName) []const u8 {
+pub fn dateOf(m: *const Model, round: u32, engine: EngineName) []const u8 {
     var latest: []const u8 = "";
     for (m.cells) |c| if (c.round == round and c.engine == engine and std.mem.order(u8, c.latest_time, latest) == .gt) {
         latest = c.latest_time;
@@ -1550,7 +1627,7 @@ fn writePage(w: W, arena: Allocator, m: *const Model, vs: []const Versus, o: Opt
     try w.writeAll("<footer class=\"foot\"><p>Written as HTML by <code>tools/perf_bench</code> from the benchmark journals (docs/performance.md).</p></footer>\n</main>\n</body>\n</html>\n");
 }
 
-const style =
+pub const style =
     \\<style>
     \\.perf { margin: 0 auto; }
     \\.perf h2 { margin-top: 2.2rem; }
@@ -1678,14 +1755,16 @@ fn writeDescription(w: W, m: *const Model, vs: []const Versus, since: ?Versus) !
 fn writeSocial(w: W, m: *const Model, vs: []const Versus, since: ?Versus, o: Options, card_ref: []const u8) !void {
     try w.writeAll("<link rel=\"canonical\" href=\"");
     try html.text(w, o.site_url);
-    try w.writeAll("performance/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:site_name\" content=\"Crane\">\n");
+    try html.text(w, o.page_path);
+    try w.writeAll("\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:site_name\" content=\"Crane\">\n");
     try w.print("<meta property=\"og:title\" content=\"Crane performance: round {d}\">\n<meta property=\"og:description\" content=\"", .{m.latest_round});
     try writeDescription(w, m, vs, since);
     try w.writeAll("\">\n<meta property=\"og:url\" content=\"");
     try html.text(w, o.site_url);
-    try w.writeAll("performance/\">\n<meta property=\"og:image\" content=\"");
+    try html.text(w, o.page_path);
+    try w.writeAll("\">\n<meta property=\"og:image\" content=\"");
     try html.text(w, o.site_url);
-    try w.writeAll("performance/");
+    try html.text(w, o.page_path);
     try html.text(w, card_ref);
     try w.writeAll("\">\n<meta property=\"og:image:type\" content=\"image/png\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n");
     try w.writeAll("<meta property=\"og:image:alt\" content=\"Crane's time and memory as a percentage of Chrome's, Firefox's, Safari's, Lightpanda's and Ladybird's.\">\n");
@@ -1693,7 +1772,7 @@ fn writeSocial(w: W, m: *const Model, vs: []const Versus, since: ?Versus, o: Opt
     try writeDescription(w, m, vs, since);
     try w.writeAll("\">\n<meta name=\"twitter:image\" content=\"");
     try html.text(w, o.site_url);
-    try w.writeAll("performance/");
+    try html.text(w, o.page_path);
     try html.text(w, card_ref);
     try w.writeAll("\">\n");
 }
@@ -2166,7 +2245,7 @@ fn writeReleaseFast(w: W, arena: Allocator, m: *const Model) !void {
     try w.writeAll("</tbody></table></div></section>\n");
 }
 
-fn writeEngines(w: W, arena: Allocator, m: *const Model) !void {
+pub fn writeEngines(w: W, arena: Allocator, m: *const Model) !void {
     try w.writeAll("<section id=\"engines\"><h2>The engines</h2>\n<p>Every engine is pinned: its version and binary hash are in every journal row, and it is launched with exactly these flags (the page&rsquo;s URL and a fresh profile directory added).</p>\n");
     try w.writeAll("<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Engine</th><th scope=\"col\">Version</th><th scope=\"col\">Build</th><th scope=\"col\">Launch flags</th></tr></thead><tbody>\n");
     var seen: std.ArrayList([]const u8) = .empty;
@@ -2211,7 +2290,7 @@ fn writeEngines(w: W, arena: Allocator, m: *const Model) !void {
 }
 
 /// A time in the unit that reads best: ns, us, ms or s.
-fn writeTime(w: W, us: f64) !void {
+pub fn writeTime(w: W, us: f64) !void {
     if (us < 1.0) return w.print("{d:.0} ns", .{us * 1000.0});
     if (us < 10.0) return w.print("{d:.2} &micro;s", .{us});
     if (us < 1000.0) return w.print("{d:.1} &micro;s", .{us});
@@ -2219,7 +2298,7 @@ fn writeTime(w: W, us: f64) !void {
     return w.print("{d:.2} s", .{us / 1_000_000.0});
 }
 
-fn writeBytes(w: W, b: f64) !void {
+pub fn writeBytes(w: W, b: f64) !void {
     const mb = b / (1024.0 * 1024.0);
     if (@abs(mb) >= 100) return w.print("{d:.0} MB", .{mb});
     if (@abs(mb) >= 1) return w.print("{d:.1} MB", .{mb});

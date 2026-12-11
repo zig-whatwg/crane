@@ -49,6 +49,10 @@ const Cell = report.Cell;
 /// weekly section.
 pub const linux_browsers = [_]EngineName{ .chrome, .firefox, .lightpanda, .ladybird };
 
+/// The change of method the progress marks (the user's approval of
+/// 2026-12-10 8:26 PM ET).
+pub const break_label = "method change: macOS wall time -> Linux instructions";
+
 /// A Linux round's label: "14L".
 pub fn label(arena: Allocator, round: u32) ![]const u8 {
     return std.fmt.allocPrint(arena, "{d}L", .{round});
@@ -60,13 +64,25 @@ pub fn label(arena: Allocator, round: u32) ![]const u8 {
 pub const Note = struct { round: u32, note: []const u8 };
 
 pub const linux_round_notes = [_]Note{
-    .{ .round = 14, .note = "" },
+    .{ .round = 14, .note = "The first Linux round: main 9e612343f1, round 14's own commit, timed on Linux beside the same browser releases as round 14 (Chrome 160.0.8195.19, Firefox 162.0, Lightpanda's 2026-12-10 nightly and Ladybird Alpha 2026.50.0, each its Linux build); Safari runs on macOS only and has its own weekly section. From here on the series reads instructions first: one console's instruction counts agree between two identical servers to about 0.1% at the median and its ratio to another build carries between instruction sets, while its wall time moved 2% between the servers and tens of percent under load. Crane's ratios to the browsers do not carry from macOS to Linux row by row (8-12% at the median), so this round starts a series of its own, chained to round 14's value. A byte copy of Crane's console ran beside it: the run's own A/A." },
 };
+
+/// A daily round's note.txt (the daily job writes it beside the round's
+/// journal): `round=<n>` on its first line, the note after it.
+pub fn parseNote(text: []const u8) ?Note {
+    const nl = std.mem.indexOfScalar(u8, text, '\n') orelse text.len;
+    const first = std.mem.trim(u8, text[0..nl], " \t\r");
+    if (!std.mem.startsWith(u8, first, "round=")) return null;
+    const round = std.fmt.parseInt(u32, first["round=".len..], 10) catch return null;
+    const rest = std.mem.trim(u8, if (nl < text.len) text[nl + 1 ..] else "", " \t\r\n");
+    if (rest.len == 0) return null;
+    return .{ .round = round, .note = rest };
+}
 
 /// The note of `round`: a hand-written one first, else the daily job's.
 pub fn noteOf(round: u32, generated: []const Note) ?[]const u8 {
-    _ = round;
-    _ = generated;
+    for (linux_round_notes) |n| if (n.round == round and n.note.len > 0) return n.note;
+    for (generated) |n| if (n.round == round) return n.note;
     return null;
 }
 
@@ -86,10 +102,8 @@ pub const Inputs = struct {
 /// The headline for one browser: Crane's instructions, time, steady memory
 /// and peak as geometric means over the workloads every browser ran.
 pub fn headline(arena: Allocator, m: *const Model, round: u32, browser: EngineName) !report.Versus {
-    _ = arena;
-    _ = m;
-    _ = round;
-    return .{ .browser = browser };
+    const common = try report.commonWorkloads(arena, m, round);
+    return report.compareOver(arena, m, round, .crane, browser, common);
 }
 
 /// One point of the chained progress.
@@ -109,30 +123,77 @@ pub const ChainPoint = struct {
     memory: ?f64,
 };
 
+fn craneCommit(m: *const Model, round: u32) []const u8 {
+    for (m.cells) |c| if (c.round == round and c.engine == .crane and c.kind != .gc_bench) return c.version;
+    return "";
+}
+
 /// The archive's rounds, then the Linux rounds chained at the first of them.
-pub fn chained(arena: Allocator, archive: *const Model, linux: *const Model) ![]const ChainPoint {
-    _ = arena;
-    _ = archive;
-    _ = linux;
-    return &.{};
+pub fn chained(arena: Allocator, archive: ?*const Model, linux: *const Model) ![]const ChainPoint {
+    var out: std.ArrayList(ChainPoint) = .empty;
+    var anchor_work: ?f64 = 1.0;
+    var anchor_memory: ?f64 = 1.0;
+    if (archive) |mac| {
+        for (try report.progress(arena, mac)) |p| {
+            try out.append(arena, .{
+                .label = try std.fmt.allocPrint(arena, "Round {d}", .{p.round}),
+                .short = try std.fmt.allocPrint(arena, "{d}", .{p.round}),
+                .round = p.round,
+                .linux = false,
+                .date = p.date,
+                .commit = p.commit,
+                .work = p.since.time_ratio,
+                .memory = p.since.memory_ratio,
+            });
+        }
+        if (out.items.len > 0) {
+            anchor_work = out.items[out.items.len - 1].work;
+            anchor_memory = out.items[out.items.len - 1].memory;
+        }
+    }
+    var first: ?u32 = null;
+    for (linux.rounds) |r| {
+        if (!report.hasEngine(linux, r, .crane)) continue;
+        if (first == null) first = r;
+        const v = try report.compareRounds(arena, linux, r, .crane, first.?, .crane);
+        const short = try label(arena, r);
+        try out.append(arena, .{
+            .label = try std.fmt.allocPrint(arena, "Round {s}", .{short}),
+            .short = short,
+            .round = r,
+            .linux = true,
+            .date = report.dateOf(linux, r, .crane),
+            .commit = craneCommit(linux, r),
+            .work = if (anchor_work) |aw| (if (v.instr_ratio) |x| aw * x else null) else null,
+            .memory = if (anchor_memory) |am| (if (v.memory_ratio) |x| am * x else null) else null,
+        });
+    }
+    return out.items;
 }
 
 /// A Linux point on the tables: its round and its date.
 pub const Dated = struct { round: u32, date: []const u8 };
 
-/// Whether an ISO date is a Sunday.
+/// Whether an ISO date is a Sunday (1970-01-01, day 0, was a Thursday).
 pub fn isSunday(date: []const u8) bool {
-    _ = date;
-    return false;
+    const day = chart.dayOf(date) orelse return false;
+    return @mod(day + 4, 7) == 0;
 }
 
 /// The rounds the tables show (the integrator, 2026-12-10, [ruling
 /// linperf1-1]): the first (the series' start), every round of the last
 /// seven days up to the latest, and every Sunday's before them. In order.
 pub fn tableRounds(arena: Allocator, points: []const Dated) ![]const u32 {
-    _ = arena;
-    _ = points;
-    return &.{};
+    var out: std.ArrayList(u32) = .empty;
+    var latest: ?i64 = null;
+    for (points) |p| if (chart.dayOf(p.date)) |d| {
+        latest = if (latest) |l| @max(l, d) else d;
+    };
+    for (points, 0..) |p, i| {
+        const recent = if (chart.dayOf(p.date)) |d| (if (latest) |l| l - d < 7 else false) else false;
+        if (i == 0 or recent or isSunday(p.date)) try out.append(arena, p.round);
+    }
+    return out.items;
 }
 
 /// A round's own Crane against Crane: `crane_control` beside `crane` in one
@@ -144,16 +205,40 @@ pub const SelfCheck = struct {
     control_version: []const u8,
     /// The control over Crane, geometric means over the headline's workloads.
     versus: report.Versus,
-    /// The headline workloads whose instruction ratio is furthest from 1, and it.
+    /// The headline workload whose instruction ratio is furthest from 1, and it.
     worst_workload: []const u8 = "",
     worst_instr: ?f64 = null,
 };
 
 pub fn selfCheck(arena: Allocator, m: *const Model, round: u32) !?SelfCheck {
-    _ = arena;
-    _ = m;
-    _ = round;
-    return null;
+    var crane: ?*const Cell = null;
+    var control: ?*const Cell = null;
+    for (m.cells) |*c| {
+        if (c.round != round or c.kind == .gc_bench) continue;
+        if (c.engine == .crane and crane == null) crane = c;
+        if (c.engine == .crane_control and control == null) control = c;
+    }
+    const cr = crane orelse return null;
+    const ct = control orelse return null;
+    var out: SelfCheck = .{
+        .same_binary = std.mem.eql(u8, cr.engine_info.binary_sha256, ct.engine_info.binary_sha256),
+        .control_version = ct.version,
+        .versus = try report.compareRounds(arena, m, round, .crane_control, round, .crane),
+    };
+    for (try m.workloads(arena, round)) |w| {
+        if (!report.inHeadline(w)) continue;
+        const a = m.current(round, .crane_control, w) orelse continue;
+        const b = m.current(round, .crane, w) orelse continue;
+        const x = a.instructionFigure() orelse continue;
+        const y = b.instructionFigure() orelse continue;
+        if (y <= 0) continue;
+        const r = x / y;
+        if (out.worst_instr == null or @abs(r - 1) > @abs(out.worst_instr.? - 1)) {
+            out.worst_instr = r;
+            out.worst_workload = w;
+        }
+    }
+    return out;
 }
 
 /// Safari's weekly window: Crane's macOS console against Safari on a Mac.
@@ -169,26 +254,417 @@ pub const SafariWeek = struct {
 
 /// The latest Safari window of `m`; null when it has none.
 pub fn safariWeek(arena: Allocator, m: *const Model) !?SafariWeek {
-    _ = arena;
-    _ = m;
+    var round: ?u32 = null;
+    for (m.rounds) |r| if (report.hasEngine(m, r, .safari) and report.hasEngine(m, r, .crane)) {
+        round = r;
+    };
+    const r = round orelse return null;
+    const sc = for (m.cells) |c| {
+        if (c.round == r and c.engine == .safari) break c;
+    } else return null;
+    return .{
+        .date = report.dateOf(m, r, .safari),
+        .os = sc.host.os,
+        .cpu = sc.host.cpu,
+        .cores = sc.host.cores,
+        .safari = sc.version,
+        .crane = craneCommit(m, r),
+        .versus = try report.compareOver(arena, m, r, .crane, .safari, null),
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+
+const extra_style =
+    \\<style>
+    \\.perf .banner { max-width: var(--measure); padding: 0.7rem 0.9rem; border-left: 3px solid var(--trend); background: var(--paper-2, transparent); font: 400 0.95rem/1.45 var(--sans); }
+    \\.perf td.noisy { font-style: italic; }
+    \\.perf td.noisy::after { content: " noisy"; font-size: 0.72rem; color: var(--ink-2); }
+    \\.perf .range { display: block; font-size: 0.75rem; color: var(--ink-2); }
+    \\.perf .fairness, .perf .host-line { max-width: var(--measure); font: 400 0.9rem/1.45 var(--sans); color: var(--ink-2); }
+    \\.trend-svg .break { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }
+    \\.trend-svg .break-label { font-size: 10px; fill: var(--ink-2); }
+    \\</style>
+    \\
+;
+
+fn writeRatio(w: W, r: ?f64) !void {
+    if (r) |x| try w.print("{d:.2}&times;", .{x}) else try w.writeAll("&ndash;");
+}
+
+fn writePct(w: W, r: ?f64) !void {
+    if (r) |x| try w.print("{d}%", .{report.percent(x)}) else try w.writeAll("&ndash;");
+}
+
+/// A figure in its unit.
+fn writeFigure(w: W, f: report.Figure, v: ?f64) !void {
+    const x = v orelse return w.writeAll("&ndash;");
+    switch (f) {
+        .instructions => if (x >= 1e9) try w.print("{d:.2} G", .{x / 1e9}) else if (x >= 1e6) try w.print("{d:.2} M", .{x / 1e6}) else if (x >= 1e3) try w.print("{d:.1} k", .{x / 1e3}) else try w.print("{d:.0}", .{x}),
+        .time => try report.writeTime(w, x),
+        .steady, .peak => try report.writeBytes(w, x),
+    }
+}
+
+fn figureTitle(f: report.Figure) []const u8 {
+    return switch (f) {
+        .instructions => "Instructions",
+        .time => "Wall time",
+        .steady => "Steady memory",
+        .peak => "Peak memory",
+    };
+}
+
+fn browsersIn(m: *const Model, round: u32, out: *[linux_browsers.len]EngineName) usize {
+    var n: usize = 0;
+    for (linux_browsers) |b| if (m.standing(round, b) != null) {
+        out[n] = b;
+        n += 1;
+    };
+    return n;
+}
+
+fn hostLine(m: *const Model, round: u32) ?journal.Host {
+    for (m.cells) |c| if (c.round == round and c.engine == .crane) return c.host;
     return null;
+}
+
+fn writeHead(w: W, arena: Allocator, title: []const u8, description: []const u8, o: report.Options, card_ref: []const u8) !void {
+    _ = arena;
+    try w.writeAll("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
+    try html.text(w, title);
+    try w.writeAll("</title>\n<meta name=\"description\" content=\"");
+    try html.text(w, description);
+    try w.writeAll("\">\n<meta name=\"color-scheme\" content=\"light dark\">\n");
+    try w.print("<link rel=\"stylesheet\" href=\"{s}site.css\">\n<link rel=\"icon\" href=\"data:,\">\n", .{o.assets});
+    try w.writeAll("<link rel=\"canonical\" href=\"");
+    try html.text(w, o.site_url);
+    try html.text(w, o.page_path);
+    try w.writeAll("\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:site_name\" content=\"Crane\">\n<meta property=\"og:title\" content=\"");
+    try html.text(w, title);
+    try w.writeAll("\">\n<meta property=\"og:description\" content=\"");
+    try html.text(w, description);
+    try w.writeAll("\">\n<meta property=\"og:url\" content=\"");
+    try html.text(w, o.site_url);
+    try html.text(w, o.page_path);
+    try w.writeAll("\">\n<meta property=\"og:image\" content=\"");
+    try html.text(w, o.site_url);
+    try html.text(w, o.page_path);
+    try html.text(w, card_ref);
+    try w.writeAll("\">\n<meta property=\"og:image:type\" content=\"image/png\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"Crane's instructions and memory as a percentage of Chrome's, Firefox's, Lightpanda's and Ladybird's, on Linux.\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"");
+    try html.text(w, title);
+    try w.writeAll("\">\n<meta name=\"twitter:description\" content=\"");
+    try html.text(w, description);
+    try w.writeAll("\">\n<meta name=\"twitter:image\" content=\"");
+    try html.text(w, o.site_url);
+    try html.text(w, o.page_path);
+    try html.text(w, card_ref);
+    try w.writeAll("\">\n");
+    try w.writeAll(report.style);
+    try w.writeAll(extra_style);
+    try w.writeAll("</head>\n<body>\n<main class=\"doc perf\" id=\"main\">\n");
+}
+
+fn describe(arena: Allocator, round_label: []const u8, vs: []const report.Versus) ![]const u8 {
+    var out: Io.Writer.Allocating = .init(arena);
+    const w = &out.writer;
+    try w.print("Crane performance, round {s}, on Linux: ", .{round_label});
+    var any = false;
+    for (vs) |v| {
+        const r = v.instr_ratio orelse continue;
+        if (any) try w.writeAll("; ");
+        any = true;
+        try w.print("{d}% of {s}'s instructions", .{ report.percent(r), v.browser.label() });
+        if (v.memory_ratio) |mr| try w.print(" and {d}% of its memory", .{report.percent(mr)});
+    }
+    if (!any) try w.writeAll("no browser comparison yet");
+    try w.writeAll(" (geometric means over the workloads every browser ran; lower is better for Crane). Crane is a headless web platform engine in Zig.");
+    return out.written();
+}
+
+fn writeHeadline(w: W, arena: Allocator, m: *const Model, round: u32, vs: []const report.Versus) !void {
+    const common = try report.commonWorkloads(arena, m, round);
+    try w.print("<section id=\"headline\"><h2>Crane against each browser</h2>\n<p>Crane&rsquo;s figure as a percentage of the browser&rsquo;s: the geometric mean of Crane&rsquo;s figure over the browser&rsquo;s, over the {d} workloads every browser ran (the counts are those with the figure on both sides). Instructions come first: they carry between hosts and under load where time does not. Below 100% Crane uses less.</p>\n", .{common.len});
+    try w.writeAll("<div class=\"table-wrap versus-wrap\"><table class=\"listing versus\"><thead><tr><th scope=\"col\">Browser</th>");
+    inline for (.{ report.Figure.instructions, report.Figure.time, report.Figure.steady, report.Figure.peak }) |f| try w.print("<th scope=\"col\" class=\"n\">{s}</th>", .{figureTitle(f)});
+    try w.writeAll("<th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
+    for (vs) |v| {
+        if (v.instr_n == 0 and v.time_n == 0 and v.memory_n == 0) continue;
+        try w.print("<tr><th scope=\"row\">{s} ", .{v.browser.label()});
+        try html.text(w, v.version orelse "");
+        try w.writeAll("</th>");
+        const cells = [_]struct { []const u8, ?f64 }{ .{ "Instructions", v.instr_ratio }, .{ "Wall time", v.time_ratio }, .{ "Steady memory", v.memory_ratio }, .{ "Peak memory", v.peak_ratio } };
+        for (cells) |c| {
+            try w.print("<td class=\"n\" data-label=\"{s}\">", .{c[0]});
+            try writePct(w, c[1]);
+            try w.writeAll("</td>");
+        }
+        try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n", .{v.instr_n});
+    }
+    try w.writeAll("</tbody></table></div></section>\n");
+}
+
+fn writeFairness(w: W, arena: Allocator, m: *const Model, round: u32) !void {
+    try w.writeAll("<section id=\"fairness\"><h2>What each figure counts</h2>\n<p class=\"fairness\">Instructions: the user-space instructions retired by every process and thread of the engine between a workload&rsquo;s marks, each launch counted from before its fork, so a process started or ended between the marks is counted whole (the kernel&rsquo;s work for the engine is not counted). Wall time: the Linux clock, the median sample. Memory: the anonymous memory of each of the engine&rsquo;s processes (RssAnon + VmSwap), summed, once the page is idle (steady) and at most (peak). A multi-process browser is counted whole: its browser, GPU, renderer and utility processes are all in its figures. Each engine&rsquo;s processes at a workload&rsquo;s end, the median over its rows: ");
+    var first = true;
+    for ([_]EngineName{ .crane, .chrome, .firefox, .lightpanda, .ladybird }) |e| {
+        var counts: std.ArrayList(u64) = .empty;
+        for (m.cells) |c| if (c.round == round and c.engine == e and c.kind != .gc_bench) if (c.processes) |p| try counts.append(arena, p);
+        const med = (try stats.medianU64(arena, counts.items)) orelse continue;
+        if (!first) try w.writeAll("; ");
+        first = false;
+        try w.print("{s}: {d} process{s}", .{ e.label(), med, if (med == 1) "" else "es" });
+    }
+    try w.writeAll(".");
+    var no_sandbox = false;
+    for (m.cells) |c| if (c.round == round and c.engine == .chrome) for (c.engine_info.flags) |f| if (std.mem.eql(u8, f, "--no-sandbox")) {
+        no_sandbox = true;
+    };
+    if (no_sandbox) try w.writeAll(" Chrome runs with <code>--no-sandbox</code>: the host lets no unprofiled program make the namespaces its sandbox needs; its process model is the same.");
+    try w.writeAll("</p>\n");
+    if (hostLine(m, round)) |h| {
+        try w.writeAll("<p class=\"host-line\">Measured on ");
+        try html.text(w, h.cpu);
+        try w.print(", {d} cores, ", .{h.cores});
+        try html.text(w, h.os);
+        try w.print(", {d} GB, every engine on the same host in alternating order.</p>\n", .{h.memory_bytes / (1 << 30)});
+    }
+    try w.writeAll("</section>\n");
+}
+
+fn writeProgress(w: W, arena: Allocator, in: Inputs) !void {
+    const pts = try chained(arena, in.archive, in.linux);
+    if (pts.len == 0) return;
+    var break_at: ?usize = null;
+    for (pts, 0..) |p, i| if (p.linux and i > 0 and !pts[i - 1].linux) {
+        break_at = i;
+    };
+    var dates: std.ArrayList([]const u8) = .empty;
+    var cpoints: std.ArrayList(chart.Point) = .empty;
+    for (pts) |p| {
+        try dates.append(arena, p.date);
+        try cpoints.append(arena, .{ .label = p.label, .short = p.short, .date = p.date, .commit = p.commit });
+    }
+    const x_at = try chart.dateScale(arena, dates.items);
+    try w.writeAll("<section id=\"progress\"><h2>Progress</h2>\n<h3>Crane over time</h3>\n<p>Crane&rsquo;s own work and memory as a share of round 0&rsquo;s. Through round 14 the series is macOS wall time (archived); from round 14L, the same commit timed on Linux, it is read in instructions, and each Linux round carries round 14&rsquo;s value by its geometric mean over round 14L&rsquo;s. Lower is better.</p>\n<div class=\"trend-pair\">\n");
+    for ([_]bool{ true, false }) |work| {
+        var values: std.ArrayList(?f64) = .empty;
+        var titles: std.ArrayList([]const u8) = .empty;
+        for (pts) |p| {
+            const v = if (work) p.work else p.memory;
+            try values.append(arena, v);
+            try titles.append(arena, if (v) |x| try std.fmt.allocPrint(arena, "{s}, {s}, Crane {s}: {d:.1}% of round 0's {s}", .{ p.label, p.date, p.commit, x * 100, if (work) (if (p.linux) "work (instructions, chained)" else "time") else "memory" }) else "");
+        }
+        try w.print("<figure class=\"chart trend\"><figcaption class=\"trend-title\"><strong>{s}</strong> as a share of round 0&rsquo;s &middot; lower is better</figcaption>", .{if (work) "Work" else "Memory"});
+        const aria = try std.fmt.allocPrint(arena, "Crane's {s} as a share of round 0's, from {s} to {s}; macOS wall time through round 14, Linux instructions from round 14L; lower is better. The figures are in the list below.", .{ if (work) "work" else "memory", pts[0].label, pts[pts.len - 1].label });
+        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .x_at = x_at, .break_before = break_at, .break_label = break_label });
+        try w.writeAll("</figure>\n");
+    }
+    try w.writeAll("</div>\n");
+    // The Linux rounds' notes: the tables' rounds.
+    var dated: std.ArrayList(Dated) = .empty;
+    for (pts) |p| if (p.linux) try dated.append(arena, .{ .round = p.round, .date = p.date });
+    const shown = try tableRounds(arena, dated.items);
+    try w.print("<p class=\"chart-note\">Rounds 0-14 and their notes are on <a href=\"{s}\">the archived macOS series</a>. The Linux rounds of the last seven days, and each Sunday&rsquo;s before them:</p>\n<ul class=\"round-notes\">\n", .{in.archive_href});
+    for (pts) |p| {
+        if (!p.linux or std.mem.indexOfScalar(u32, shown, p.round) == null) continue;
+        try w.writeAll("<li><strong>");
+        try html.text(w, p.label);
+        try w.writeAll("</strong>, ");
+        try html.text(w, p.date);
+        try w.writeAll(", Crane <code>");
+        try html.text(w, p.commit);
+        try w.writeAll("</code>, work ");
+        if (p.work) |x| try w.print("{d:.1}%", .{x * 100}) else try w.writeAll("&ndash;");
+        try w.writeAll(" and memory ");
+        if (p.memory) |x| try w.print("{d:.1}%", .{x * 100}) else try w.writeAll("&ndash;");
+        try w.writeAll(" of round 0&rsquo;s");
+        if (noteOf(p.round, in.notes)) |note| {
+            try w.writeAll(": ");
+            try html.text(w, note);
+        } else try w.writeAll(".");
+        try w.writeAll("</li>\n");
+    }
+    try w.writeAll("</ul>\n");
+    // The gap to the browsers over the same rounds.
+    try w.writeAll("<h3>The gap to the browsers</h3>\n<p>Crane&rsquo;s instructions and memory as a multiple of each browser&rsquo;s, round by round (the headline&rsquo;s geometric means).</p>\n<div class=\"table-wrap gap-wrap\"><table class=\"listing gap\"><thead><tr><th scope=\"col\">Browser</th>");
+    for (shown) |r| try w.print("<th scope=\"col\" class=\"n\">{d}L</th>", .{r});
+    try w.writeAll("</tr></thead><tbody>\n");
+    for (linux_browsers) |b| {
+        var any = false;
+        for (shown) |r| if (in.linux.standing(r, b) != null) {
+            any = true;
+        };
+        if (!any) continue;
+        try w.print("<tr><th scope=\"row\">{s}</th>", .{b.label()});
+        for (shown) |r| {
+            const v = try headline(arena, in.linux, r, b);
+            try w.print("<td class=\"n\" data-label=\"{d}L\">", .{r});
+            try writeRatio(w, v.instr_ratio);
+            try w.writeAll(" / ");
+            try writeRatio(w, v.memory_ratio);
+            try w.writeAll("</td>");
+        }
+        try w.writeAll("</tr>\n");
+    }
+    try w.writeAll("</tbody></table></div>\n<p class=\"gap-legend\">Each cell: instructions / memory; 1.00&times; = the browser&rsquo;s own figure, lower is better.</p>\n</section>\n");
+}
+
+fn writeSelfCheck(w: W, arena: Allocator, m: *const Model, round: u32) !void {
+    const sc = (try selfCheck(arena, m, round)) orelse return;
+    try w.writeAll("<section id=\"self-check\"><h2>Crane against Crane</h2>\n<p>");
+    if (sc.same_binary) {
+        try w.writeAll("Beside Crane ran a byte copy of the measured console, alternating with it: the run&rsquo;s own A/A, so the figures below are this run&rsquo;s own noise. ");
+    } else {
+        try w.writeAll("Beside Crane ran the console of the round before, <code>");
+        try html.text(w, sc.control_version);
+        try w.writeAll("</code>, alternating with it: the change between the two, measured together. ");
+    }
+    try w.print("The {s} over Crane: instructions ", .{if (sc.same_binary) "copy" else "earlier console"});
+    try writeRatio(w, sc.versus.instr_ratio);
+    try w.writeAll(", wall time ");
+    try writeRatio(w, sc.versus.time_ratio);
+    try w.writeAll(", steady memory ");
+    try writeRatio(w, sc.versus.memory_ratio);
+    try w.writeAll(" and peak ");
+    try writeRatio(w, sc.versus.peak_ratio);
+    try w.print(" (geometric means over {d} workloads)", .{sc.versus.instr_n});
+    if (sc.worst_instr) |x| {
+        try w.writeAll("; the row furthest from 1.00 in instructions is <code>");
+        try html.text(w, sc.worst_workload);
+        try w.print("</code>, {d:.3}&times;", .{x});
+    }
+    try w.writeAll(".</p>\n</section>\n");
+}
+
+fn writeRound(w: W, arena: Allocator, m: *const Model, round: u32) !void {
+    var bs: [linux_browsers.len]EngineName = undefined;
+    const nb = browsersIn(m, round, &bs);
+    try w.writeAll("<section id=\"round\"><h2>This round, workload by workload</h2>\n<p>Each engine&rsquo;s median over its runs, and Crane&rsquo;s figure over each browser&rsquo;s with, under it, the range that ratio takes over the browser&rsquo;s runs. A ratio whose browser&rsquo;s runs spread more than 10% of their median is marked noisy: the browser&rsquo;s own variance, which the median of five runs does not settle.</p>\n");
+    inline for (.{ report.Figure.instructions, report.Figure.time, report.Figure.steady, report.Figure.peak }) |f| {
+        const open = f == .instructions;
+        try w.print("<details{s}><summary>{s}</summary>\n<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Workload</th><th scope=\"col\" class=\"n\">Crane</th>", .{ if (open) " open" else "", figureTitle(f) });
+        for (bs[0..nb]) |b| try w.print("<th scope=\"col\" class=\"n\">{s}</th><th scope=\"col\" class=\"n\">Crane / {s}</th>", .{ b.label(), b.label() });
+        try w.writeAll("</tr></thead><tbody>\n");
+        for (try m.workloads(arena, round)) |wl| {
+            const c = m.current(round, .crane, wl) orelse continue;
+            if (c.kind == .gc_bench) continue;
+            const cf = report.figureOf4(c, f);
+            try w.writeAll("<tr><th scope=\"row\"><code>");
+            try html.text(w, wl);
+            try w.writeAll("</code></th><td class=\"n\">");
+            try writeFigure(w, f, cf);
+            try w.writeAll("</td>");
+            for (bs[0..nb]) |b| {
+                const bc = m.rowsFor(round, b, wl);
+                const bf = if (bc) |x| report.figureOf4(x, f) else null;
+                try w.writeAll("<td class=\"n\">");
+                try writeFigure(w, f, bf);
+                try w.writeAll("</td>");
+                const range = if (bc) |x| report.rangeOf(x, f) else null;
+                const noisy = if (range) |r| r.noisy() else false;
+                if (noisy) try w.print("<td class=\"noisy\" title=\"{s}'s runs spread {d:.0}% of their median\">", .{ b.label(), range.?.spread() * 100 }) else try w.writeAll("<td class=\"n\">");
+                if (cf) |x| if (bf) |y| if (y > 0) {
+                    try writeRatio(w, x / y);
+                    if (range) |r| if (r.lo > 0 and r.hi > 0) try w.print("<span class=\"range\">{d:.2}-{d:.2}</span>", .{ x / r.hi, x / r.lo });
+                } else try w.writeAll("&ndash;") else try w.writeAll("&ndash;") else try w.writeAll("&ndash;");
+                try w.writeAll("</td>");
+            }
+            try w.writeAll("</tr>\n");
+        }
+        try w.writeAll("</tbody></table></div></details>\n");
+    }
+    try w.writeAll("</section>\n");
+}
+
+fn writeSafari(w: W, arena: Allocator, safari: ?*const Model) !void {
+    const m = safari orelse return;
+    const wk = (try safariWeek(arena, m)) orelse return;
+    try w.writeAll("<section id=\"safari\"><h2>Safari, weekly on a Mac</h2>\n<p class=\"banner\">Safari runs on macOS only, so it is measured once a week on a Mac, beside Crane&rsquo;s macOS console of that day&rsquo;s main: these are Crane&rsquo;s ratios to Safari on that Mac, not comparable to the Linux rows except as ratios.</p>\n<p>");
+    try html.text(w, wk.date);
+    try w.writeAll(": Safari ");
+    try html.text(w, wk.safari);
+    try w.writeAll(" and Crane <code>");
+    try html.text(w, wk.crane);
+    try w.writeAll("</code> on ");
+    try html.text(w, wk.cpu);
+    try w.print(", {d} cores, ", .{wk.cores});
+    try html.text(w, wk.os);
+    try w.writeAll(".</p>\n<div class=\"table-wrap versus-wrap\"><table class=\"listing versus\"><thead><tr><th scope=\"col\">Against</th><th scope=\"col\" class=\"n\">Wall time</th><th scope=\"col\" class=\"n\">Instructions</th><th scope=\"col\" class=\"n\">Steady memory</th><th scope=\"col\" class=\"n\">Peak memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n<tr><th scope=\"row\">Safari ");
+    try html.text(w, wk.safari);
+    try w.writeAll("</th>");
+    const cells = [_]struct { []const u8, ?f64 }{ .{ "Wall time", wk.versus.time_ratio }, .{ "Instructions", wk.versus.instr_ratio }, .{ "Steady memory", wk.versus.memory_ratio }, .{ "Peak memory", wk.versus.peak_ratio } };
+    for (cells) |c| {
+        try w.print("<td class=\"n\" data-label=\"{s}\">", .{c[0]});
+        try writePct(w, c[1]);
+        try w.writeAll("</td>");
+    }
+    try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n</tbody></table></div>\n<p>On macOS the instructions are each process&rsquo;s own count, the kernel&rsquo;s work for it included, and Safari&rsquo;s WebKit processes are its set.</p>\n</section>\n", .{wk.versus.time_n});
+}
+
+fn writeMethod(w: W) !void {
+    try w.writeAll("<section id=\"method\"><h2>How it is measured</h2>\n<p>Every engine runs the same pages from <code>tests/perf/</code>, headless, launched fresh with a fresh profile for each run, in alternating order, five runs a round, on one Linux server held for the window. Crane is its release console (ReleaseSafe) for the published Linux CPU, <code>-Dcpu=baseline</code>. A row&rsquo;s figure is the median over its runs; the headline&rsquo;s are geometric means. The method: <code>docs/performance.md</code>.</p>\n</section>\n");
 }
 
 /// The Linux page and its card.
 pub fn render(arena: Allocator, in: Inputs, o: report.Options) !report.Output {
-    _ = arena;
-    _ = in;
-    _ = o;
-    return .{ .index_html = "", .card_png = "" };
+    const m = in.linux;
+    const round = m.latest_round;
+    const round_label = try label(arena, round);
+    var vs: std.ArrayList(report.Versus) = .empty;
+    for (linux_browsers) |b| try vs.append(arena, try headline(arena, m, round, b));
+    // The card: the headline's instructions and memory, Linux's four browsers.
+    var figures: card.Figures = .{ .round = round, .common = (try report.commonWorkloads(arena, m, round)).len, .linux = true };
+    for (vs.items, 0..) |v, slot| {
+        figures.time[slot] = if (v.instr_ratio) |r| report.percent(r) else null;
+        figures.memory[slot] = if (v.memory_ratio) |r| report.percent(r) else null;
+    }
+    // The progress line: the chained work and memory since round 0, where the
+    // archive gives a round 0.
+    if (in.archive != null) {
+        const pts = try chained(arena, in.archive, m);
+        if (pts.len > 1) {
+            const last = pts[pts.len - 1];
+            figures.since_time = if (last.work) |x| report.percent(x) else null;
+            figures.since_memory = if (last.memory) |x| report.percent(x) else null;
+        }
+    }
+    const png = try card.render(arena, figures);
+    const card_ref = try std.fmt.allocPrint(arena, "card.png?v={x:0>8}", .{@as(u32, @truncate(std.hash.Wyhash.hash(0, png)))});
+
+    var out: Io.Writer.Allocating = .init(arena);
+    const w = &out.writer;
+    const title = try std.fmt.allocPrint(arena, "Crane performance: round {s}", .{round_label});
+    try writeHead(w, arena, title, try describe(arena, round_label, vs.items), o, card_ref);
+    try w.writeAll("<header class=\"head\">\n<h1>Crane <span class=\"h1-rest\">Performance</span></h1>\n");
+    try w.print("<p class=\"subtitle\">Round {s}, ", .{round_label});
+    try html.text(w, report.dateOf(m, round, .crane));
+    try w.print(": Crane beside Chrome, Firefox, Lightpanda and Ladybird on Linux, the same pages in every engine. Instructions are the first measure; wall time, steady memory and the peak are beside them. <a href=\"{s}\">WPT results</a>.</p>\n</header>\n", .{o.assets});
+    try w.print("<p class=\"banner\" id=\"method-change\">Since round 14L (2026-12-10) the series is measured on Linux and read in instructions ({s}). Rounds 0-14, the macOS wall-time series, are <a href=\"{s}\">archived</a>; Safari, which runs on macOS only, has a weekly section of its own below.</p>\n", .{ "method change: macOS wall time -&gt; Linux instructions", in.archive_href });
+    try writeHeadline(w, arena, m, round, vs.items);
+    try writeFairness(w, arena, m, round);
+    try writeProgress(w, arena, in);
+    try writeSelfCheck(w, arena, m, round);
+    try writeRound(w, arena, m, round);
+    try writeSafari(w, arena, in.safari);
+    try report.writeEngines(w, arena, m);
+    try writeMethod(w);
+    try w.writeAll("<footer class=\"foot\"><p>Written as HTML by <code>tools/perf_bench</code> from the benchmark journals (docs/performance.md).</p></footer>\n</main>\n</body>\n</html>\n");
+    return .{ .index_html = out.written(), .card_png = png };
 }
 
 /// The archived macOS series' page (macos/index.html): report.zig's page of
 /// rounds 0-14, under a banner that names it the archive and links back.
 pub fn renderArchive(arena: Allocator, archive: *const Model, o: report.Options) !report.Output {
-    _ = arena;
-    _ = archive;
-    _ = o;
-    return .{ .index_html = "", .card_png = "" };
+    var opts = o;
+    opts.assets = "../../";
+    opts.page_path = "performance/macos/";
+    const page = try report.render(arena, archive, opts);
+    const banner = "</header>\n<p class=\"banner\" id=\"archive\">Archived: the macOS wall-time series, rounds 0-14, measured on one Mac in wall time. The series goes on from round 14L on Linux, read in instructions: <a href=\"../\">the live page</a>.</p>\n";
+    const at = std.mem.indexOf(u8, page.index_html, "</header>\n") orelse return page;
+    const html_out = try std.mem.concat(arena, u8, &.{ page.index_html[0..at], banner, page.index_html[at + "</header>\n".len ..] });
+    return .{ .index_html = html_out, .card_png = page.card_png };
 }
 
 // ---------------------------------------------------------------------------
@@ -302,6 +778,15 @@ test "a Linux round's note: round 14L's is written by hand; a daily round's is t
     try testing.expect(std.mem.indexOf(u8, n14, "9e612343f") != null);
     try testing.expectEqualStrings("Merges: a, b.", noteOf(15, &generated).?);
     try testing.expectEqual(@as(?[]const u8, null), noteOf(16, &generated));
+}
+
+test "a daily round's note.txt: round=<n>, then the note" {
+    const n = parseNote("round=15\nMerges since 14L: a; b.\n").?;
+    try testing.expectEqual(@as(u32, 15), n.round);
+    try testing.expectEqualStrings("Merges since 14L: a; b.", n.note);
+    try testing.expectEqual(@as(?Note, null), parseNote("15\nx"));
+    try testing.expectEqual(@as(?Note, null), parseNote("round=x\ny"));
+    try testing.expectEqual(@as(?Note, null), parseNote("round=15\n"));
 }
 
 test "the tables' rounds: the series' first, the last seven days, and every Sunday before them" {

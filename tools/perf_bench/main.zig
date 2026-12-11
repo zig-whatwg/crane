@@ -91,6 +91,18 @@
 //!       browsers' rows an earlier round's) is written only with a drift
 //!       control within noise: crane_control, the binary that round
 //!       measured as crane (docs/performance.md, "Re-measuring Crane")
+//!   perf_bench report --journals=<Linux series dir> --archive=<macOS rounds dir>
+//!                  [--safari=<Safari weekly dir>] --out=<dir> [--site-url=<url>]
+//!       the Linux series' page (linux_report.zig, docs/performance.md "The
+//!       Linux series"): <out>/index.html and card.png from the Linux
+//!       journals, the progress chained from the archived macOS rounds, and
+//!       Safari's weekly section; the archive's own page in <out>/macos/. A
+//!       daily round's note is a note.txt below <journals> whose first line
+//!       is `round=<n>`
+//!   perf_bench relabel --out=<journal> [--round=<n>] [--drop=<engine>,...]
+//!                  [--rename=<from>:<to> ...] [--build=<engine>:<text> ...] <journal>...
+//!       a journal made into a published round's by a stated rule
+//!       (relabel.zig): the round, engines dropped, renamed, their build text
 //!   perf_bench serve --root=<tests/perf> [--port=<n>]
 //!       the pages alone, for a person to open in a browser
 //!   perf_bench load --engine=crane|chrome --bin=<path> --out=<dir> [--ctx]
@@ -144,7 +156,7 @@ const crash_handler = @import("crash_handler");
 const fatal_deadline_s = 15;
 
 const usage =
-    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|cost|window|serve|load [options]
+    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|relabel|cost|window|serve|load [options]
     \\       (docs/performance.md; tools/perf_bench/main.zig lists every option)
     \\
 ;
@@ -321,7 +333,9 @@ pub fn main(init: std.process.Init) !void {
         }
         if (bad) std.process.exit(1);
     } else if (std.mem.eql(u8, cmd, "report")) {
-        try writeReport(arena, io, &args);
+        if (args.get("archive") != null) try writeLinuxReport(arena, io, &args) else try writeReport(arena, io, &args);
+    } else if (std.mem.eql(u8, cmd, "relabel")) {
+        try runRelabel(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "cost")) {
         try writeCost(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "daily-report")) {
@@ -919,6 +933,94 @@ fn writeReport(arena: Allocator, io: Io, args: *const Args) !void {
         written += 1;
     }
     std.debug.print("perf_bench: /performance/ for round {d} in {s}: {d} files written\n", .{ model.latest_round, out_dir, written });
+}
+
+/// `perf_bench relabel` (relabel.zig).
+fn runRelabel(arena: Allocator, io: Io, args: *const Args) !void {
+    if (args.positional.items.len == 0) fail("relabel: name one or more journals", .{});
+    var opts: relabel.Options = .{};
+    if (args.get("round")) |_| opts.round = args.int(u32, "round", 0);
+    if (args.get("drop")) |text| opts.drop = (try relabel.parseEngines(arena, text)) orelse fail("--drop={s}: an engine is not one of the journal's names", .{text});
+    var renames: std.ArrayList(relabel.Rename) = .empty;
+    for (try args.all(arena, "rename")) |text| try renames.append(arena, relabel.parseRename(text) orelse fail("--rename={s}: <from>:<to>, two engine names", .{text}));
+    opts.renames = renames.items;
+    var builds: std.ArrayList(relabel.Build) = .empty;
+    for (try args.all(arena, "build")) |text| try builds.append(arena, relabel.parseBuild(text) orelse fail("--build={s}: <engine>:<text>", .{text}));
+    opts.builds = builds.items;
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (args.positional.items) |path| {
+        const bytes = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(1 << 30)) catch |err| fail("{s}: {t}", .{ path, err });
+        var failure: journal.Failure = .{};
+        try records.appendSlice(arena, journal.parseJournal(arena, bytes, &failure) catch |err| fail("{s}:{d}: {t}", .{ path, failure.line, err }));
+    }
+    const out_records = relabel.apply(arena, records.items, opts) catch |err| switch (err) {
+        error.RenameMerges => fail("relabel: a rename onto an engine the journal still has would make two engines' rows one", .{}),
+        error.NoSuchEngine => fail("relabel: a --rename or --build names an engine the journal does not have (after --drop)", .{}),
+        error.OutOfMemory => return err,
+        else => fail("relabel: a record does not validate after the change: {t}", .{err}),
+    };
+    var out: Io.Writer.Allocating = .init(arena);
+    for (out_records) |r| try journal.writeLine(&out.writer, r);
+    const out_path = args.need("out");
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = out.written() });
+    std.debug.print("perf_bench: relabel: {d} of {d} records written to {s}\n", .{ out_records.len, records.items.len, out_path });
+}
+
+/// The daily rounds' notes: every note.txt below `dir_path` (linux_report.parseNote).
+fn readNotes(arena: Allocator, io: Io, dir_path: []const u8) ![]const linux_report.Note {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch |err| fail("{s}: {t}", .{ dir_path, err });
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    var notes: std.ArrayList(linux_report.Note) = .empty;
+    while (try walker.next(io)) |e| {
+        if (e.kind != .file or !std.mem.eql(u8, e.basename, "note.txt")) continue;
+        const bytes = try dir.readFileAlloc(io, e.path, arena, .limited(1 << 20));
+        try notes.append(arena, linux_report.parseNote(bytes) orelse fail("{s}/{s}: the first line is not round=<n>", .{ dir_path, e.path }));
+    }
+    return notes.items;
+}
+
+/// Writes one page's files into `out_dir`, only those that changed.
+fn writePageFiles(io: Io, arena: Allocator, out_dir: []const u8, out: report.Output) !usize {
+    try Io.Dir.cwd().createDirPath(io, out_dir);
+    var dir = try Io.Dir.cwd().openDir(io, out_dir, .{});
+    defer dir.close(io);
+    var written: usize = 0;
+    for ([_]struct { []const u8, []const u8 }{ .{ "index.html", out.index_html }, .{ "card.png", out.card_png } }) |f| {
+        if (dir.readFileAlloc(io, f[0], arena, .limited(f[1].len + 1))) |old| {
+            if (std.mem.eql(u8, old, f[1])) continue;
+        } else |_| {}
+        try dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+        written += 1;
+    }
+    return written;
+}
+
+/// `perf_bench report --archive=...`: the Linux series' page and the
+/// archive's (linux_report.zig).
+fn writeLinuxReport(arena: Allocator, io: Io, args: *const Args) !void {
+    const linux = try report.build(arena, try readJournals(arena, io, args.need("journals")));
+    const archive = try report.build(arena, try readJournals(arena, io, args.need("archive")));
+    var safari_model: report.Model = undefined;
+    const safari: ?*const report.Model = if (args.get("safari")) |dir| blk: {
+        safari_model = try report.build(arena, try readJournals(arena, io, dir));
+        break :blk &safari_model;
+    } else null;
+    for (linux.cells) |c| if (!std.mem.startsWith(u8, c.host.os, "Ubuntu") and std.mem.indexOf(u8, c.host.os, "Linux") == null)
+        fail("--journals holds a row measured on {s}: the Linux series is Linux's rows alone", .{c.host.os});
+    if (try linux_report.selfCheck(arena, &linux, linux.latest_round)) |sc| {
+        std.debug.print("perf_bench: round {d}L: crane_control {s} ({s}) over crane: instructions {d:.4}, time {d:.4}, steady {d:.4}, peak {d:.4} over {d} workloads; furthest {s} {d:.4}\n", .{ linux.latest_round, sc.control_version, if (sc.same_binary) "a byte copy" else "another console", sc.versus.instr_ratio orelse 0, sc.versus.time_ratio orelse 0, sc.versus.memory_ratio orelse 0, sc.versus.peak_ratio orelse 0, sc.versus.instr_n, sc.worst_workload, sc.worst_instr orelse 0 });
+    }
+    const site_url = args.get("site-url") orelse "https://zig-whatwg.github.io/crane/";
+    const notes = try readNotes(arena, io, args.need("journals"));
+    const page = try linux_report.render(arena, .{ .linux = &linux, .archive = &archive, .safari = safari, .notes = notes }, .{ .site_url = site_url });
+    const archive_page = try linux_report.renderArchive(arena, &archive, .{ .site_url = site_url });
+    const out_dir = args.need("out");
+    const written = try writePageFiles(io, arena, out_dir, page);
+    const archive_dir = try std.fmt.allocPrint(arena, "{s}/macos", .{out_dir});
+    const written_archive = try writePageFiles(io, arena, archive_dir, archive_page);
+    std.debug.print("perf_bench: /performance/ for round {d}L in {s}: {d} files written; the archive (rounds to {d}) in {s}: {d}\n", .{ linux.latest_round, out_dir, written, archive.latest_round, archive_dir, written_archive });
 }
 
 test {
