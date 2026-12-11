@@ -326,8 +326,10 @@ const FreeCell = extern struct {
 
 /// Whether `entry`'s wrapper must be held strongly: a caller's reason
 /// (`hold_document`, pending activity), or the engine holding the wrapper
-/// itself (a window's Location or History). The default - no reason - is
-/// weak, and only then. A streams object is weak too: the pointers between
+/// itself (a document with a default view). The default - no reason - is
+/// weak, and only then. A window's Location and History are weak here too:
+/// their Window's global object keeps them by traced edges (Window.zig
+/// get_location, get_history; GitHub #146). A streams object is weak too: the pointers between
 /// streams objects are traced edges and pending work holds what it touches
 /// (pending activity), streams_js.zig "Lifetime of the objects the reactions
 /// point at". (A node's wrapper has no entry here since the wrapper
@@ -588,13 +590,18 @@ pub fn templateOwns(instance: *runtime.Instance) bool {
 }
 
 /// The part of `engineOwns` that holds the WRAPPER too, not only the
-/// instance: a window's Location or History, a document with a default view.
-/// (A node in a tree is the other part: its instance is its tree's, its
-/// wrapper the edges' - `shouldBeStrong`.) Streams objects were held here for
-/// their realm's life until lane streamslife1 (2026-11-03) made their
-/// pointers traced edges: tests/v8/streams_lifetime_test.zig.
+/// instance: a document with a default view. (A node in a tree is the other
+/// part: its instance is its tree's, its wrapper the edges' -
+/// `shouldBeStrong`.) Streams objects were held here for their realm's life
+/// until lane streamslife1 (2026-11-03) made their pointers traced edges
+/// (tests/v8/streams_lifetime_test.zig), and a window's Location and History
+/// - matched by their type's name - until GitHub #146 (lane vendor1c) made
+/// them edges from their Window's global object, as Blink's DOMWindow::Trace
+/// visits location_ and LocalDOMWindow::Trace visits history_
+/// (third_party/blink/renderer/core/frame/dom_window.cc,
+/// local_dom_window.cc): a hold through the engine protocol, the same on
+/// every engine, and no name compare on every wrap.
 fn engineHoldsWrapper(instance: *runtime.Instance) bool {
-    if (isWindowOwned(instance)) return true;
     // A Document is a node: any other type - every object a worker realm
     // wraps, on the worker's thread - asks the window thread's unlocked
     // Document table nothing (`treeOwns` says why).
@@ -632,27 +639,6 @@ pub fn treeOwns(instance: *runtime.Instance) bool {
     if (instance.vtable.counted == null) return false;
     const node_base = @import("dom").instance_bridge.getNodeBase(@ptrCast(instance)) orelse return false;
     return node_base.parent_node != null;
-}
-
-/// A window's Location and History: the Window holds each in its own state,
-/// hands out that one instance on every `window.location` / `window.history`
-/// ([SameObject]), and frees both in Window.deinit. Freeing one when its
-/// wrapper was collected left the Window pointing at a freed slab slot, so
-/// the next read returned whatever the slot held by then - an iframe's
-/// `contentWindow.location.href` read undefined after a collection, and a
-/// form submission navigating through it crashed. Blink keeps both alive
-/// from the window: DOMWindow::Trace visits location_ and
-/// LocalDOMWindow::Trace visits history_ (core/frame/dom_window.cc,
-/// local_dom_window.cc).
-///
-/// Each type says which Window it belongs to through the hook it installs
-/// (dom.window_globals), not through its impl.
-fn isWindowOwned(instance: *runtime.Instance) bool {
-    const window_globals = @import("dom").window_globals;
-    const name = instance.vtable.name;
-    if (std.mem.eql(u8, name, "Location")) return window_globals.locationWindow(instance) != null;
-    if (std.mem.eql(u8, name, "History")) return window_globals.historyWindow(instance) != null;
-    return false;
 }
 
 /// Which node wrappers V8 may collect, and when: the walk decides, in the
@@ -1422,8 +1408,9 @@ fn finalizeEntry(entry: *Cell) void {
     }
 
     // An instance the ENGINE still owns is not freed when JS drops its
-    // wrapper: a window's Location or History is its Window's. Only the
-    // wrapper goes; a later wrap makes a fresh one. A realm's Window is freed
+    // wrapper: a node in a tree is its tree's, a template's contents its
+    // template's, a document with a default view its browsing context's
+    // (`engineOwns`). Only the wrapper goes; a later wrap makes a fresh one. A realm's Window is freed
     // by its realm's end, never by its wrapper's death.
     if (isRealmWindow(instance) or engineOwns(instance)) {
         log.debug("[finalizeEntry] ENGINE-OWNED: instance={*} - wrapper released, instance kept", .{instance});
@@ -2308,8 +2295,8 @@ pub const WrapperCache = struct {
     /// replaced its document - and lives on only for as long as script
     /// reaches anything of it (protocol_realms, HTML "destroy a child
     /// navigable", "destroy a document"). A strong handle here would keep it
-    /// forever, so each wrapper held strongly - a window's Location, a
-    /// kept node, pending activity - is kept from the realm's retained store
+    /// forever, so each wrapper held strongly - a document with a default
+    /// view, a kept node, pending activity - is kept from the realm's retained store
     /// instead, until its reason ends (`syncEntry`), and so is each child
     /// waiting for its owner's wrapper (`edges_before_wrap`), for the realm's
     /// remaining life. `global` is that store - which
