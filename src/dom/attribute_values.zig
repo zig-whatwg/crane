@@ -378,6 +378,28 @@ pub const Table = struct {
     /// Debug: the look-ups of a value by its bytes (`find`), for the tests
     /// that bound how many a style update makes (GitHub #315).
     finds: if (debug_checks) usize else void = if (debug_checks) 0 else {},
+    /// The records made and freed since the table began: a cached look-up's
+    /// miss holds while none is made, its hit while none is freed
+    /// (`findForStyle`). 64 bits, never reset and never narrowed.
+    records_made: u64 = 0,
+    records_freed: u64 = 0,
+    /// The style engine's class-name look-ups of the update running now
+    /// (`findForStyle`, GitHub #315): each selector class name is looked up
+    /// once per update, not once per check. Keyed by the name's bytes'
+    /// address - a selector's, alive and in place for the whole update (no
+    /// script runs and no sheet changes inside one) - with the length kept
+    /// to check. Live only between `beginStyleLookups` and the matching
+    /// `endStyleLookups`; emptied at the outermost begin, its capacity kept.
+    style_lookups: std.AutoHashMapUnmanaged(usize, StyleLookup) = .empty,
+    style_lookup_depth: u32 = 0,
+
+    const StyleLookup = struct {
+        len: usize,
+        /// The record found, or null: no record had these bytes.
+        id: ?ValueId,
+        /// `records_freed` for a hit, `records_made` for a miss, when found.
+        stamp: u64,
+    };
 
     const Map = std.HashMapUnmanaged(u32, void, SlotContext, 80);
 
@@ -498,6 +520,7 @@ pub const Table = struct {
         for (self.class_names.items) |names| if (names) |n| destroyClassNames(self.allocator, n);
         self.class_names.deinit(self.allocator);
         self.operand_slots.deinit(self.allocator);
+        self.style_lookups.deinit(self.allocator);
         self.records.deinit(self.allocator);
         self.ids.deinit(self.allocator);
     }
@@ -546,6 +569,47 @@ pub const Table = struct {
         return ValueId.of(slot, self.ids.generation(slot), found.?.flags());
     }
 
+    /// The style engine's matching enters an update: its class-name
+    /// look-ups are kept until the matching `endStyleLookups`
+    /// (`findForStyle`). Updates nest by a count; the outermost begin
+    /// empties the map, keeping its capacity, so no update allocates once
+    /// the map has grown to the names a page's sheets check.
+    pub fn beginStyleLookups(self: *Table) void {
+        if (self.style_lookup_depth == 0) self.style_lookups.clearRetainingCapacity();
+        self.style_lookup_depth += 1;
+    }
+
+    /// The end of the update `beginStyleLookups` began; the look-ups stop
+    /// being kept when the outermost one ends.
+    pub fn endStyleLookups(self: *Table) void {
+        if (debug_checks and self.style_lookup_depth == 0) @panic("a style look-up update ended that never began");
+        self.style_lookup_depth -|= 1;
+    }
+
+    /// `find` for a style rule's class name, `name` a compiled selector's
+    /// bytes (GitHub #315): inside an update, looked up once and kept. A kept
+    /// hit holds while no record has been freed since (its slot could hold
+    /// another value now: an id carries no generation outside Debug); a
+    /// kept miss holds while no record has been made since (an element's
+    /// token list made in the update may make the name's record). Outside an
+    /// update, or with no memory to keep it, the plain look-up.
+    pub fn findForStyle(self: *Table, name: []const u8) ?ValueId {
+        if (self.style_lookup_depth == 0) return self.find(name);
+        const key = @intFromPtr(name.ptr);
+        if (self.style_lookups.get(key)) |kept| if (kept.len == name.len) {
+            if (kept.id) |id| {
+                if (kept.stamp == self.records_freed) return id;
+            } else if (kept.stamp == self.records_made) return null;
+        };
+        const found = self.find(name);
+        self.style_lookups.put(self.allocator, key, .{
+            .len = name.len,
+            .id = found,
+            .stamp = if (found != null) self.records_freed else self.records_made,
+        }) catch {};
+        return found;
+    }
+
     /// `id`'s bytes.
     pub inline fn bytesOf(self: *const Table, id: ValueId) []const u8 {
         if (id == .empty) return "";
@@ -580,6 +644,7 @@ pub const Table = struct {
         placed.key_ptr.* = slot;
         self.bytes_held += value.blockSize();
         self.noteMade(value.blockSize());
+        self.records_made +%= 1;
         return ValueId.of(slot, self.ids.generation(slot), value.flags());
     }
 
@@ -655,6 +720,7 @@ pub const Table = struct {
         const removed = self.records.removeContext(slot, self.context());
         if (debug_checks and !removed) @panic("a released attribute value record was not in its Browser's table");
         self.ids.give(slot);
+        self.records_freed +%= 1;
         self.bytes_held -= value.blockSize();
         self.noteFreed(value.blockSize());
         destroy(self.allocator, value);
@@ -1461,4 +1527,76 @@ test "a freed record's list lets its tokens go, and a cascade through the ring k
     }
     try expectClassNamesSound(table);
     try std.testing.expect(table.parkedRecords() <= Table.Parking.max_records);
+}
+
+// GitHub #315: the style engine's class-name look-ups kept for one update
+// (`Table.findForStyle`). A selector's class name is the key, by its bytes'
+// address: these tests keep each name in a buffer of their own, as a
+// compiled selector does.
+
+test "a style update keeps a miss until a record is made: an element's token list made mid-update makes the name found" {
+    var table = Table.init(std.testing.allocator);
+    defer table.deinit();
+    const selector_name: [1]u8 = "x".*;
+    table.beginStyleLookups();
+    defer table.endStyleLookups();
+    // No element has `x` yet: a miss, kept - the second look-up reads no
+    // table.
+    try std.testing.expect(table.findForStyle(&selector_name) == null);
+    const after_first = table.finds;
+    try std.testing.expect(table.findForStyle(&selector_name) == null);
+    try std.testing.expectEqual(after_first, table.finds);
+    // An element's value made and split in the same update: its token `x`
+    // is a record now, so the kept miss no longer holds.
+    const value = try table.intern("x y");
+    defer table.release(value);
+    _ = try table.classNames(value);
+    const found = table.findForStyle(&selector_name) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(try table.hasToken(value, found));
+}
+
+test "a style update's kept hit holds no longer than its record: freed and its slot reused, the old name finds nothing" {
+    var table = Table.init(std.testing.allocator);
+    defer table.deinit();
+    // Forced: a value past the ring's per-record cap is freed at its last
+    // release, not parked (`release`, `Table.Parking.max_record_bytes`), and the
+    // next record takes the slot it freed (IdSlots' free list), so a kept id
+    // would name another value - in a release build, with no generation in
+    // the id, the very same id.
+    var old_name: [Table.Parking.max_record_bytes + 40]u8 = undefined;
+    @memset(&old_name, 'o');
+    var new_name: [Table.Parking.max_record_bytes + 40]u8 = undefined;
+    @memset(&new_name, 'n');
+    table.beginStyleLookups();
+    defer table.endStyleLookups();
+    const old = try table.intern(&old_name);
+    const kept = table.findForStyle(&old_name) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(old, kept);
+    table.release(old);
+    try std.testing.expectEqual(@as(usize, 0), table.parkedRecords());
+    const reused = try table.intern(&new_name);
+    defer table.release(reused);
+    try std.testing.expectEqual(old.slot(), reused.slot());
+    // The old name has no record now: the kept hit is not used.
+    try std.testing.expect(table.findForStyle(&old_name) == null);
+    try std.testing.expect(!(try table.hasToken(reused, table.findForStyle(&old_name) orelse .empty)));
+}
+
+test "style look-ups nest by a count: an inner update's end keeps the outer's look-ups, the outermost begin empties them" {
+    var table = Table.init(std.testing.allocator);
+    defer table.deinit();
+    const selector_name: [1]u8 = "z".*;
+    table.beginStyleLookups();
+    _ = table.findForStyle(&selector_name);
+    table.beginStyleLookups();
+    table.endStyleLookups();
+    // Still the outer update: the kept miss is read, no table look-up.
+    const finds = table.finds;
+    _ = table.findForStyle(&selector_name);
+    try std.testing.expectEqual(finds, table.finds);
+    table.endStyleLookups();
+    // Outside an update: the plain look-up every time.
+    _ = table.findForStyle(&selector_name);
+    try std.testing.expectEqual(finds + 1, table.finds);
+    try std.testing.expectEqual(@as(u32, 0), table.style_lookup_depth);
 }

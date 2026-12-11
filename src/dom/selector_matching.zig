@@ -1446,12 +1446,16 @@ const Matcher = struct {
         // A class value means its Browser made its values table.
         const table = attribute_values.classTable(data.scope) orelse return self.hasClassBytes(data, name);
         if (!self.quirks) {
-            // The tokens first: a look-up then finds every one of them.
+            // The tokens first: a look-up then finds every one of them. In a
+            // style update the name is looked up once, not per check
+            // (`Table.findForStyle`, keyed by the selector's bytes).
             if (!id.isOneToken()) _ = table.classNames(id) catch return self.hasClassBytes(data, name);
-            const token = table.find(name) orelse return false;
+            const token = table.findForStyle(name) orelse return false;
             return table.hasToken(id, token) catch self.hasClassBytes(data, name);
         }
-        // Quirks mode: both sides ASCII-lowercased (`hasFoldedToken`).
+        // Quirks mode: both sides ASCII-lowercased (`hasFoldedToken`), the
+        // folded name in a buffer of this call's - looked up each time (the
+        // kept look-ups are keyed by a selector's own bytes).
         var buffer: [256]u8 = undefined;
         if (name.len > buffer.len) return self.hasClassBytes(data, name);
         const folded = table.foldedOf(id) catch return self.hasClassBytes(data, name);
