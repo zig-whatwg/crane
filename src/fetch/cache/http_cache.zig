@@ -364,6 +364,29 @@ pub const HttpCache = struct {
         freeNodes(self.allocator, gone);
     }
 
+    /// Memory pressure at `level`, answered as Chrome's in-memory HTTP cache
+    /// answers it (net/disk_cache/memory/mem_backend_impl.cc,
+    /// MemBackendImpl::OnReleaseMemory; read, not copied): the least recently
+    /// used responses leave until half the cap is left at the moderate level
+    /// - the platform's `warning` - and a tenth at critical. A disk level
+    /// (`persistence`) keeps what it has. Any thread (a Profile's thread,
+    /// lane conc1 B5c-1).
+    pub fn releaseMemory(self: *HttpCache, level: platform.MemoryPressureLevel) void {
+        const target = switch (level) {
+            .normal => return,
+            .warning => self.config.max_bytes / 2,
+            .critical => self.config.max_bytes / 10,
+        };
+        var gone: ?*Node = null;
+        {
+            lock(self);
+            defer unlock(self);
+            if (self.closed) return;
+            gone = self.evictTo(target);
+        }
+        freeNodes(self.allocator, gone);
+    }
+
     /// Under the lock: unlink from the cold end until `target` bytes remain;
     /// the nodes come back chained through `next`, freed after the unlock.
     fn evictTo(self: *HttpCache, target: usize) ?*Node {

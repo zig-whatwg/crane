@@ -2,8 +2,9 @@
 //! switch (content_switches.cc kRendererProcessLimit), how many renderers a
 //! browser context's tabs may run on, and the default context's Profile the
 //! CLI makes for it (browser_cli.defaultProfile) - only when the limit lets
-//! the default context run more than one renderer and no profile directory is
-//! in use (a shared Profile is in memory only).
+//! the default context run more than one renderer, with the profile
+//! directory when one is in use (lane conc1 B5c-1: the directory is the
+//! Profile's, which every renderer of the context reads and writes).
 
 const std = @import("std");
 const testing = std.testing;
@@ -21,12 +22,19 @@ test "--renderer-process-limit: a whole number from 1, either spelling; none giv
     try testing.expectError(error.InvalidRendererLimit, crane.parseOptions(&.{"--renderer-process-limit=many"}, &bad));
 }
 
-test "the default context's Profile: made for a limit above 1 with no profile directory, else none" {
+test "the default context's Profile: made for a limit above 1 - with the profile directory when one is in use - else none" {
     var bad: []const u8 = "";
+    // A real directory: the Profile opens its stores there (and locks it).
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(path);
+    const dir_arg = try std.fmt.allocPrint(testing.allocator, "--user-data-dir={s}", .{path});
+    defer testing.allocator.free(dir_arg);
     const cases = [_]struct { args: []const []const u8, made: bool }{
         .{ .args = &.{}, .made = false },
         .{ .args = &.{"--renderer-process-limit=1"}, .made = false },
-        .{ .args = &.{ "--renderer-process-limit=4", "--user-data-dir=/nonexistent/conc1" }, .made = false },
+        .{ .args = &.{ "--renderer-process-limit=4", dir_arg }, .made = true },
         .{ .args = &.{ "--renderer-process-limit=4", "--user-data-dir=/nonexistent/conc1", "--isolated" }, .made = true },
         .{ .args = &.{"--renderer-process-limit=4"}, .made = true },
     };

@@ -193,8 +193,9 @@ test "a shared Profile: a permission set in the Profile's store fires change at 
     try expectOn(b, watch);
     try waitOn(a, "states.length === 1");
     try waitOn(b, "states.length === 1");
-    // As test_driver.set_permission writes it (tests/wpt_runner/test_driver.zig
-    // startSetPermission): the Profile's store, which every Browser of it reads.
+    // As WebDriver's Set Permission writes it - test_driver.set_permission's
+    // remote end (src/webdriver/state_commands.zig setPermission): the
+    // Profile's store, which every Browser of it reads.
     const store = try profile.scope.of(permissions.BrowserStore);
     const batch = try store.set("http://127.0.0.1", permissions.PermissionDescriptor.simple(.geolocation), .granted);
     batch.release();

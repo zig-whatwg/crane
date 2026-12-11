@@ -1369,15 +1369,16 @@ pub fn browserConfigWith(options: Options, rules: ?*ProxyRules, profile: ?*brows
 
 /// The default context's Profile (lane conc1 B2, GH #208): made when
 /// --renderer-process-limit lets the default context run more than one
-/// renderer and no profile directory is in use (a shared Profile is in
-/// memory only: Browser.init refuses one with a directory); null otherwise,
-/// and the default Browser is made as before, alone in its context. OWNED by
-/// the caller, who lets it go (`release`) after the Browser and the server
-/// that use it have stopped.
+/// renderer - with the profile directory in use (--user-data-dir, not
+/// --isolated), which is then the Profile's, its lock, stores and timers
+/// shared by every renderer of the context (lane conc1 B5c-1); null
+/// otherwise, and the default Browser is made as before, alone in its
+/// context. OWNED by the caller, who lets it go (`release`) after the
+/// Browser and the server that use it have stopped.
 pub fn defaultProfile(allocator: std.mem.Allocator, options: Options) !?*browser_mod.Profile {
     if (browser_mod.RendererPool.limitOf(options.renderer_process_limit) <= 1) return null;
-    if (!options.isolated and options.user_data_dir != null) return null;
-    return try browser_mod.Profile.create(allocator, .{});
+    const profile_dir = if (options.isolated) null else options.user_data_dir;
+    return try browser_mod.Profile.create(allocator, .{ .profile_dir = profile_dir });
 }
 
 /// The origins --remote-allow-origins lists (comma-separated), at most 32.
