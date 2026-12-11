@@ -744,6 +744,30 @@ test "an upload writes its branch of a stream body to the relay as it arrives, t
     request_branch.release();
 }
 
+test "an upload whose relay refuses the bytes it took frees them before it lets its branch go" {
+    // GH #330: `pump` takes the branch's bytes, and when the relay refuses
+    // them - its reader cancelled after `isCancelled` was asked (the worker's
+    // thread, between the two), or the bytes could not be kept - lets the
+    // branch go (`finish`: BodyPipe.release destroys it) before freeing them
+    // through `self.pipe.allocator`, a field of the branch just freed. Here
+    // the relay cannot keep them: its allocator fails the append.
+    var producer: CountingProducer = .{};
+    const source = try PipeSource.create(testing.allocator);
+    source.producer = producer.producer();
+    const request_branch = try source.branch();
+    defer request_branch.release();
+    var failing: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 1 });
+    const relay = try BodyRelay.create(failing.allocator());
+    defer relay.release();
+    var upload: Upload = .{ .pipe = try request_branch.tee(), .relay = relay };
+
+    source.push("chunk");
+    try testing.expect(!upload.pump());
+    // The worker's body failed, and the request's own branch still reads.
+    try testing.expectEqual(BodyRelay.End.errored, relay.end);
+    try testing.expectEqual(@as(u32, 0), producer.cancels);
+}
+
 test "a worker that stops reading its request body ends the upload; the stream is cancelled once the request's branch goes too" {
     var producer: CountingProducer = .{};
     const source = try PipeSource.create(testing.allocator);
