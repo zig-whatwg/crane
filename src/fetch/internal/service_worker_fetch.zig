@@ -319,8 +319,15 @@ pub const Upload = struct {
                 self.finish();
                 return false;
             };
-            defer self.pipe.allocator.free(bytes);
-            if (!self.relay.write(bytes)) {
+            // The relay keeps a copy: the bytes go back now, through the
+            // allocator they came from, while the branch that holds it still
+            // stands - a refusal below lets it go (`finish` destroys it).
+            // GH #330: a deferred free read `self.pipe.allocator` after
+            // that, when the worker's thread cancelled the relay between
+            // `isCancelled` and `write`.
+            const written = self.relay.write(bytes);
+            self.pipe.allocator.free(bytes);
+            if (!written) {
                 self.finish();
                 return false;
             }
