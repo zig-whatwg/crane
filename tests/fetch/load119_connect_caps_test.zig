@@ -33,6 +33,8 @@ const NetworkRequest = network.NetworkRequest;
 const NetworkResponse = network.NetworkResponse;
 const NetworkError = network.NetworkError;
 const loopback_listener = @import("loopback_listener");
+const kit_curl = @import("kit_curl_share");
+const curl = network.curl_ffi;
 
 /// What the completion callback saw, and when.
 const Outcome = struct {
@@ -159,6 +161,8 @@ test "a connect the kernel never completes ends at the request's connect cap, as
 }
 
 test "a TLS handshake nobody answers ends at the request's TLS cap, long before its connect cap" {
+    // Only a kit that sees a handshake begin caps it (the next test).
+    if (!kit_curl.options.handshakes_observed) return error.SkipZigTest;
     try network.globalInit();
     defer network.globalCleanup();
     // The kernel completes the TCP handshake of a connection it queues; the
@@ -190,4 +194,18 @@ test "a TLS handshake nobody answers ends at the request's TLS cap, long before 
     const took = outcome.finished_at_ms - started_at;
     try testing.expect(took >= 900);
     try testing.expect(took < 5_000);
+}
+
+test "a kit that cannot see a TLS handshake begin gives it no cap of its own: only the bundled libcurl's SSL callback counts them" {
+    // kit/curl's per-connection SSL callback (Crane's curl fork's
+    // CURLOPT_SSL_FUNCTION) is the only place a handshake is seen to begin,
+    // and only the bundled libcurl is the fork: a build on a system libcurl
+    // (no trust store of the kit's) caps a handshake only with the connect
+    // cap (fetch.network.backend.tls_handshake_cap_ms).
+    try testing.expectEqual(kit_curl.trust.enabled, kit_curl.options.handshakes_observed);
+}
+
+test "the private pointer kit/curl counts handshakes through is curl.h's" {
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_PRIVATE), kit_curl.options.CURLOPT_PRIVATE);
+    try testing.expectEqual(@as(c_uint, curl.c.CURLINFO_PRIVATE), kit_curl.options.CURLINFO_PRIVATE);
 }

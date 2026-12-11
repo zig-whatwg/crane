@@ -2858,6 +2858,7 @@ test "a fetch's network request leaves the connect to the OS under Chrome's caps
     const network_request = started.network.request;
     defer freeNetworkRequest(allocator, network_request);
     try std.testing.expectEqual(@as(u32, 240_000), network_request.connect_timeout_ms);
+    try std.testing.expectEqual(@as(u32, 30_000), network_request.tls_handshake_timeout_ms);
 }
 
 test "includeCredentials: include always, same-origin only while tainting is basic, omit never" {
