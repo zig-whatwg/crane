@@ -711,6 +711,15 @@ test "a Profile's shared worker outlives the Browser whose page made it: its lat
         var job: Unserved = .{ .url = page_url, .load = true, .allocator = allocator };
         try creator.call(&job, Unserved.run);
         if (job.failure) |err| return err;
+        // The Browser's current realm is the new page's only from its
+        // loop's next turn: until then a script runs in the page it left.
+        var loaded: u32 = 0;
+        while (loaded < 250) : (loaded += 1) {
+            const href = try unservedEval(creator, allocator, page_url, "location.href");
+            defer allocator.free(href);
+            if (std.mem.eql(u8, href, page_url)) break;
+            platform.sleepThread(20 * std.time.ns_per_ms);
+        } else return error.PageNotShown;
     }
 
     // A's page makes the worker's script a blob URL - the Profile's, which
