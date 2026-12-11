@@ -1,6 +1,7 @@
 # Debugging: A cost test that times out every run is a scaling bug - measure it at three sizes
 
 **Date**: 2026-11-29
+**Status** (2026-12-10, lane crt1 batch B, GH #61): fixed. Selection.modify keeps each inline formatting context it lays out (visible_position.Cache, owned by the document's Selection) while the DOM tree version and every style fact the layout read are unchanged ([its lesson](architecture-a-cache-of-style-derived-layout-must-re-read-what-it-read.md)). The four sl2-cost files went from TIMEOUT to OK, about 10 s each: modify 22.5 us per call on 1,000 Text nodes, against 17.6 ms before.
 **Lesson**: A Crane cost test that hits its ceiling every run is not "a hang to find what it waits on" until a probe has timed one call at three input sizes; linear growth in the input names a per-call recomputation, and the per-call cost times the loop count predicts the timeout.
 
 **Why**: Cost tests loop an operation 100,000 times over a fixed fixture. A change that turns one call from constant to linear in the fixture multiplies the file's time by the fixture's size, past any ceiling, and since tests/wpt/crane/ is not in the worklist nothing gates it.
