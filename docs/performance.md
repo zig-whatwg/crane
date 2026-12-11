@@ -1610,7 +1610,9 @@ pair is, and a memory-relevant diff takes its memory pass from a Mac window of t
 crane-remote.sh --os linux <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
 # 2. the base: the cost base of the day's Linux store (built once on server2, copied to server1)
 tmp/remote/costbase.sh ensure server2        # and `ensure server1` when the job goes there
-# 3. the server a job starts on first (server2 unless it is down: a job waits only for a running window)
+# 3. the server a job starts on first: a job waits only for a running window, and when both servers are free it
+#    goes to server1 (no lane builds there; its A/A read .0029 against server2's .0047 beside the builds, near the
+#    .005 limit - the integrator, 2026-12-10)
 tmp/remote/crane-pool.sh cost-host --os linux --job
 # 4. on server1, the tip console copied byte for byte from server2 (scp between the servers, sha256sum -c there)
 # 5. the job: the whole suite or the row map's --only, D and C, seven launches a side
