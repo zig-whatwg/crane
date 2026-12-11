@@ -13,12 +13,16 @@
 //! The runner's report is now served by `wpt serve`, as wptrunner serves its
 //! own (tools/wptrunner/wptrunner/environment.py, get_routes). These
 //! predicates pin that the hook is gone, so it cannot quietly come back.
-//! (html.embedder_scripts stays, answering only the testdriver vendor file,
-//! until test_driver's commands move into src/webdriver: lane wptcfg batch 2.)
+//! The last such hook, html.embedder_scripts - which answered the testdriver
+//! vendor file in every document, with test_driver's natives defined on the
+//! realm first - is gone too (GH #283): `wpt serve` serves the runner's
+//! vendor file, wptrunner's own client half, and the runner drives Crane as a
+//! WebDriver client, as wptrunner drives a browser.
 const std = @import("std");
 const browser_mod = @import("browser");
 const dom = @import("dom");
 const html_core = @import("html_core");
+const html = @import("html");
 
 test "an embedder's load of a page carries no script loader" {
     try std.testing.expect(!@hasField(browser_mod.Context.LoadPageOptions, "script_loader"));
@@ -32,4 +36,12 @@ test "a browser UI navigation carries no script loader, and no frame navigation 
     try std.testing.expect(!@hasDecl(dom.top_level_traversables, "ScriptLoader"));
     try std.testing.expect(!@hasDecl(html_core.window.iframe_integration, "EmbedderScriptLoader"));
     try std.testing.expect(!@hasField(html_core.window.iframe_integration.IFrameIntegration, "next_script_loader"));
+}
+
+test "no embedder answers a document's scripts: the testdriver vendor file is fetched as every script is" {
+    // html.embedder_scripts registered a loader per Browser that answered
+    // /resources/testdriver-vendor.js in every frame and popup document, and
+    // defined the WPT runner's natives on the realm first: a page realm that
+    // looked like no shipped browser's (GH #283).
+    try std.testing.expect(!@hasDecl(html, "embedder_scripts"));
 }

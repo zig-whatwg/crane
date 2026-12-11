@@ -115,12 +115,12 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: the code, copied without change but for its `export` keywords, joined into one expression that returns `textQuerySelectorAll` - what Puppeteer's `text/` query runs in a frame's utility world (wait_for).
 - License: Apache-2.0 (the same text as above). Copyright line: Copyright 2022 Google Inc.
 
-### `tests/wpt_runner/resources/testdriver-vendor.js` (wptrunner's testdriver client; copied)
+### `tests/wpt_runner/resources/testdriver-vendor.js` and `testharnessreport.js` (wptrunner's testdriver client; copied)
 
 - Upstream project: web-platform-tests, https://github.com/web-platform-tests/wpt
 - Revision: `dbb019b7c929ad7a7f49ae83b06ac45f8bcc062b` (the revision of Crane's WPT checkout)
-- Upstream file: `tools/wptrunner/wptrunner/testdriver-extra.js` (`is_test_context`, `rand_int`, `to_hex`, `get_window_id`, `get_context`, `get_selector`, `get_selector_array`, `create_context_action`, and the `test_driver_internal` functions for click, send_keys, action_sequence, the window, cookie, computed accessibility, set_permission and WebAuthn actions, `bidi.permissions.set_permission` and `bidi.emulation.set_geolocation_override`)
-- What was derived: those functions, copied without change; `create_action` sends the message through the runner's native rather than wptrunner's message queue. They turn a test_driver call into the action message wptrunner's client sends its executor (an element as its selector array and context, a window as its testdriver window id), which Crane's runner runs through its WebDriver remote end as wptrunner's executor runs it (lanes loaf2, queue 53, and vendor1, GH #283).
+- Upstream files: `tools/wptrunner/wptrunner/executors/message-queue.js` and `tools/wptrunner/wptrunner/testdriver-extra.js`, whole
+- What was derived: both files, copied without change between BEGIN and END lines into the vendor file the runner serves at /resources/testdriver-vendor.js, and message-queue.js into the runner's testharnessreport.js - as wptrunner serves them with testdriver.js and its report (environment.py get_routes). They turn a test_driver call into the action message wptrunner's executor reads from the page; Crane's runner reads and runs it through its WebDriver remote end as wptrunner's executor does (lanes loaf2, queue 53, and vendor1, GH #283). A test in tests/wpt_runner/wpt_server.zig fails when the copies differ from the WPT checkout's files.
 - License: BSD-3-Clause, text D below. Copyright line: Copyright © web-platform-tests contributors.
 
 ### `src/devtools/mcp/json_error.zig` (translated)
