@@ -88,9 +88,22 @@ pub const AgentHost = struct {
     /// (dom.script_timing). Links only: nothing to free. Read and written on
     /// the agent's thread only.
     script_timing: dom.script_timing.AgentScripts = .{},
+    /// [window_agent_microtask_queues] The state HTML gives each similar-
+    /// origin window agent that the engine agent's realms are in (lane mtq1,
+    /// GH #162): by the window agent's key (runtime.ContextData.agent_cluster;
+    /// the engine makes each one's realms with that agent's own microtask
+    /// queue). The fields above with the same names - `mutation_observers`,
+    /// `custom_elements` - are the state of realms with key 0: a worker
+    /// agent's, a Window realm made with no window agent. Read and written on
+    /// the agent's thread only.
+    window_agents: std.AutoHashMapUnmanaged(u64, *WindowAgent) = .empty,
+    /// Its window agents come and go with the sites a long crawl visits.
+    window_agents_guard: @import("infra").tombstones.TombstoneGuard = .{},
+    allocator: std.mem.Allocator,
 
     pub fn init(allocator: std.mem.Allocator) AgentHost {
         return .{
+            .allocator = allocator,
             .fetches = @import("fetch").algorithms.AgentFetches.init(allocator),
             .indexeddb_cleanup = dom.indexeddb.CleanupList.init(allocator),
             .event_sources = @import("eventsource").Registry(*anyopaque, *anyopaque).init(allocator),
@@ -112,6 +125,10 @@ pub const AgentHost = struct {
         self.form_past_names.deinit();
         // After the agent and its DOM: what is still listed is not touched.
         self.mutation_observers.deinitAfterAgent();
+        // Each window agent's the same way.
+        var window_agents = self.window_agents.valueIterator();
+        while (window_agents.next()) |window_agent| window_agent.*.destroyAfterAgent(self.allocator);
+        self.window_agents.deinit(self.allocator);
         self.deferred_teardown.deinit();
         self.refcount_audit.deinit();
         self.indexeddb_cleanup.deinit();
@@ -122,6 +139,172 @@ pub const AgentHost = struct {
         // After the agent's end: the scheduler's multi handle closes, which
         // touches no engine.
         self.fetches.deinit();
+    }
+
+    /// The state of the window agent whose key is `key`, made on first use:
+    /// null for key 0 - the realms with no window agent, whose state is this
+    /// host's own fields - and when no memory is left (the caller then uses
+    /// this host's own, as every realm did before).
+    pub fn windowAgent(self: *AgentHost, key: u64) ?*WindowAgent {
+        if (key == 0) return null;
+        if (self.window_agents.get(key)) |existing| return existing;
+        self.window_agents_guard.beforeInsert(&self.window_agents);
+        const entry = self.window_agents.getOrPut(self.allocator, key) catch return null;
+        const made = self.allocator.create(WindowAgent) catch {
+            self.window_agents.removeByPtr(entry.key_ptr);
+            self.window_agents_guard.noteRemoval(&self.window_agents);
+            return null;
+        };
+        made.* = WindowAgent.init(self.allocator, key);
+        entry.value_ptr.* = made;
+        return made;
+    }
+
+    /// The state of the window agent whose key is `key` if it has one now,
+    /// made by nothing: what a teardown that only takes something out asks.
+    pub fn existingWindowAgent(self: *const AgentHost, key: u64) ?*WindowAgent {
+        if (key == 0) return null;
+        return self.window_agents.get(key);
+    }
+
+    /// The state of the window agent a realm is in: `held`, the one its
+    /// Window holds (runtime.ContextData.window_agent_state, one load), else
+    /// by the realm's key (`key`, its own or its principal realm's), made on
+    /// first use; null for key 0 or out of memory.
+    pub fn windowAgentOfRealm(self: *AgentHost, held: ?*anyopaque, key: u64) ?*WindowAgent {
+        if (held) |state| return @ptrCast(@alignCast(state));
+        return self.windowAgent(key);
+    }
+
+    /// The mutation observer state of the window agent whose key is `key`
+    /// (DOM 4.3: each similar-origin window agent's), made on first use.
+    pub fn mutationObserversOf(self: *AgentHost, key: u64) *dom.mutation_observer_algorithms.MutationObserverAgent {
+        const window_agent = self.windowAgent(key) orelse return &self.mutation_observers;
+        return &window_agent.mutation_observers;
+    }
+
+    /// `mutationObserversOf`, made by nothing; null when the window agent has
+    /// no state now.
+    pub fn existingMutationObserversOf(self: *AgentHost, key: u64) ?*dom.mutation_observer_algorithms.MutationObserverAgent {
+        if (key == 0) return &self.mutation_observers;
+        const window_agent = self.existingWindowAgent(key) orelse return null;
+        return &window_agent.mutation_observers;
+    }
+
+    /// The custom element reactions state of the window agent whose key is
+    /// `key` (HTML: each similar-origin window agent's custom element
+    /// reactions stack and backup element queue), made on first use.
+    pub fn customElementsOf(self: *AgentHost, key: u64) *dom.custom_elements.AgentState {
+        const window_agent = self.windowAgent(key) orelse return &self.custom_elements;
+        return &window_agent.custom_elements;
+    }
+
+    /// `customElementsOf`, made by nothing; null when the window agent has
+    /// no state now.
+    pub fn existingCustomElementsOf(self: *AgentHost, key: u64) ?*dom.custom_elements.AgentState {
+        if (key == 0) return &self.custom_elements;
+        const window_agent = self.existingWindowAgent(key) orelse return null;
+        return &window_agent.custom_elements;
+    }
+
+    /// Every mutation observer state of the agent: its own and each window
+    /// agent's - for a page's end, which takes its own tab's entries out of
+    /// each (dom.mutation_observer_algorithms.resetPage).
+    pub fn forEachMutationObservers(self: *AgentHost, context: anytype, comptime visit: fn (@TypeOf(context), *dom.mutation_observer_algorithms.MutationObserverAgent) void) void {
+        visit(context, &self.mutation_observers);
+        var window_agents = self.window_agents.valueIterator();
+        while (window_agents.next()) |window_agent| visit(context, &window_agent.*.mutation_observers);
+    }
+
+    /// A Window of the window agent whose key is `key` was made: it holds
+    /// the agent's state until its end (`releaseWindow`). The state, or null
+    /// when there is none to hold (key 0, out of memory).
+    pub fn retainWindow(self: *AgentHost, key: u64) ?*WindowAgent {
+        const window_agent = self.windowAgent(key) orelse return null;
+        window_agent.windows += 1;
+        return window_agent;
+    }
+
+    /// A Window of the window agent whose key is `key` ended. A window
+    /// agent no Window holds goes once its state is idle - nothing queued,
+    /// pending or counted in it, and no microtask borrowing it - now or at a
+    /// later Window's end (`releaseIdleWindowAgents`); the engine agent's
+    /// end takes what is left.
+    pub fn releaseWindow(self: *AgentHost, key: u64) void {
+        if (self.existingWindowAgent(key)) |window_agent| window_agent.windows -|= 1;
+        self.releaseIdleWindowAgents();
+    }
+
+    fn releaseIdleWindowAgents(self: *AgentHost) void {
+        var it = self.window_agents.iterator();
+        while (it.next()) |entry| {
+            const window_agent = entry.value_ptr.*;
+            if (window_agent.windows != 0 or !window_agent.isIdle()) continue;
+            self.window_agents.removeByPtr(entry.key_ptr);
+            self.window_agents_guard.noteRemoval(&self.window_agents);
+            window_agent.destroy(self.allocator);
+            // The iterator is not valid after a removal: start again.
+            it = self.window_agents.iterator();
+        }
+    }
+
+    /// Browser.deinit, before the engine agent is destroyed: every custom
+    /// element state's queued handles go, its own and each window agent's
+    /// (dom.custom_elements.AgentState.releasePending).
+    pub fn releasePendingCustomElements(self: *AgentHost) void {
+        self.custom_elements.releasePending();
+        var window_agents = self.window_agents.valueIterator();
+        while (window_agents.next()) |window_agent| window_agent.*.custom_elements.releasePending();
+    }
+};
+
+/// [window_agent_microtask_queues] The state HTML gives a similar-origin
+/// window agent, as the host keeps it for one of the engine agent's window
+/// agents (AgentHost.window_agents; lane mtq1, GH #162): DOM 4.3's mutation
+/// observer microtask queued flag, pending mutation observers and signal
+/// slots (Blink: MutationObserverAgentData, a Supplement<Agent>), and HTML's
+/// custom element reactions stack and backup element queue with its
+/// processing flag (Blink: CustomElementReactionStack, a Supplement<Agent>).
+/// With the queues split, one window agent's notify microtask queued and then
+/// discarded with its aborted checkpoint must not keep another window agent's
+/// observers from being notified (tests/html/mtq1_window_agent_state_test.zig).
+///
+/// Held by every Window of the window agent (`windows`, Window.zig's init and
+/// end), and freed once none does and it is idle (`isIdle`): a notify or
+/// backup microtask borrows it, and a definition keeps a pointer to its
+/// counts, until then.
+pub const WindowAgent = struct {
+    key: u64,
+    /// The Windows of the window agent alive.
+    windows: u32 = 0,
+    mutation_observers: dom.mutation_observer_algorithms.MutationObserverAgent,
+    custom_elements: dom.custom_elements.AgentState,
+
+    fn init(allocator: std.mem.Allocator, key: u64) WindowAgent {
+        return .{
+            .key = key,
+            .mutation_observers = dom.mutation_observer_algorithms.MutationObserverAgent.init(allocator),
+            .custom_elements = dom.custom_elements.AgentState.init(allocator),
+        };
+    }
+
+    fn isIdle(self: *const WindowAgent) bool {
+        return self.mutation_observers.isIdle() and self.custom_elements.isIdle();
+    }
+
+    /// Idle: nothing of it is held - its states end whole.
+    fn destroy(self: *WindowAgent, allocator: std.mem.Allocator) void {
+        self.mutation_observers.deinit();
+        self.custom_elements.deinit();
+        allocator.destroy(self);
+    }
+
+    /// At the host's end, after the engine agent's: as the host's own fields
+    /// end (`AgentHost.deinit`).
+    fn destroyAfterAgent(self: *WindowAgent, allocator: std.mem.Allocator) void {
+        self.mutation_observers.deinitAfterAgent();
+        self.custom_elements.deinit();
+        allocator.destroy(self);
     }
 };
 

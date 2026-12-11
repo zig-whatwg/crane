@@ -360,7 +360,8 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   for Safari the WebKit processes launchd starts, by name - through `proc_pid_rusage`: CPU (user
   + system), instructions retired, cycles, `phys_footprint` (Activity Monitor's Memory: each page
   counted once) and resident size. It answers only after reading, so the page is idle while it is read.
-  (On Linux the same set is read from `/proc`: "perf_bench on Linux".)
+  (On Linux the same set is read from `/proc`, and its instructions and cycles from the launch's own
+  inherited counters: "perf_bench on Linux".)
 - A timed row's CPU, instructions and cycles are the set's between its begin and end marks - its
   cycles over its CPU time are the clock it ran at, which the report gives in the time cell's
   title, so that a time that moved with the clock and not the code shows (GitHub #76); its memory,
@@ -547,10 +548,10 @@ its tests byte for byte; `perf_bench validate` reads journals the same way. The 
 | `status`, `message` | `ok`, `error`, `timeout`, `crash` or `unsupported`, and why |
 | `ops`, `wall_ms` | operations per sample and each sample's time (a chain: each step's load) |
 | `warmup` | a timed row's warm-up: the floor the run asked for (`min_runs`, `min_ms`) and what the page ran (`runs`, `ms`); absent from rows written before 2026-12-02 ("What each workload measures") |
-| `cpu_ms`, `instructions`, `cycles` | the process set's between the workload's marks; instructions and cycles where the host counts them (macOS; absent on Linux, and `cycles` from rows written before 2026-12-02) |
+| `cpu_ms`, `instructions`, `cycles` | the process set's between the workload's marks; instructions and cycles where the host counts them (macOS per process, kernel work included; Linux per launch, user space only, since 2026-12-10 and where `kernel.perf_event_paranoid` is 2 or less - "perf_bench on Linux"; absent elsewhere, and `cycles` from rows written before 2026-12-02) |
 | `memory` | footprint at start and end, peak, steady (`footprint_settled`), resident at end, processes |
 | `series` | a chain's footprint per step; instances' total with 1..k running |
-| `counters` | figures beyond the common ones: gc_bench rows' (Crane only), retained rows' collection, idle time and JS heap |
+| `counters` | figures beyond the common ones: gc_bench rows' (Crane only), retained rows' collection, idle time and JS heap; on Linux a timed row's `main_thread_instructions` (the launched process's main thread alone; the rest of `instructions` is its other threads' and processes') |
 | `launch_ms` | launch to the page's load mark |
 
 Journals are kept by round, outside git (`wpt-results/perf/rounds/<round>/...`, two levels below
@@ -1305,8 +1306,8 @@ by the window-to-window spread above: the daily full run of main is the net unde
 
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
-and a Linux pair counts no instructions (lane snap1's `parser.dom-parser` read instructions 1.096
-with its time within the bar). Both are left to **the daily full run of main** on a Mac: on chat3.local
+and a Linux pair counted no instructions until 2026-12-10 ("perf_bench on Linux"; lane snap1's
+`parser.dom-parser` read instructions 1.096 with its time within the bar). Both are left to **the daily full run of main** on a Mac: on chat3.local
 at 4:00 AM ET (`tmp/remote/daily-cost.sh`, LaunchAgent `com.crane.daily-cost`; chat3's clock is US
 Eastern, and the nightly holds server1 and chat.local, never chat3) ONE window is queued in chat3's
 window queue - it preempts nothing - which fetches main from GitHub into its own clone, builds main's
@@ -1447,9 +1448,22 @@ figure stays macOS's**:
   (the tables lanes mem2, idle1 and ev2 wrote before this read `VmRSS`: they are higher by those
   pages);
 - CPU: `utime + stime` of `/proc/<pid>/stat`, all threads, in clock ticks - 10 ms steps;
-- instructions and cycles: not measured (the journal's fields are absent, and the report gives a
-  Linux row no clock). A counter on a process set from outside misses what each thread did before
-  the counter was opened;
+- instructions and cycles (lane icount1, 2026-12-10, `tools/perf_bench/perf_event_linux.zig`):
+  the launch's, counted by the CPU's own counters through `perf_event_open(2)`. A counter opened on
+  a process set from outside misses what each thread did before it was opened, so the runner starts
+  each engine from a launcher thread that first opens two counters on itself with `inherit`: every
+  process and thread the engine makes gets its own copy from its first instruction, and a read of
+  the launcher's counter sums them, finished ones included - `perf stat -- <cmd>`'s own method
+  (tools/perf/util/evlist.c, `evlist__prepare_workload`). The launcher then waits blocked in
+  read(2), retiring nothing. A third counter, not inherited, counts the engine's main thread alone:
+  the timed record's `main_thread_instructions` counter. User space only (`exclude_kernel`), which
+  is what `kernel.perf_event_paranoid = 2` lets a user count of their own processes; macOS's figure
+  includes the kernel's work for the process, so a Linux count is compared only with a Linux
+  count. server1 and server2 are set to 2 (`/etc/sysctl.d/60-crane-perf.conf`); a host that refuses
+  the counters (3 or more, as Ubuntu ships) runs as before, its records carry no instructions, and
+  each launch's log says `perf_bench: instructions not counted`. The sampler reads memory only (a
+  read of an inherited counter reaches every thread of the engine). What the counts are worth,
+  measured: lesson testing-instruction-counts-carry-between-hosts-time-does-not.md;
 - the process set: the launched process and its descendants, from every thread's
   `/proc/<pid>/task/<tid>/children`;
 - `perf_bench gc-bench` runs each row under GNU time (`/usr/bin/time -v`): wall time and the
@@ -1482,9 +1496,11 @@ the arenas' free tops were most of the Linux spread). A Linux pair now reads:
   mem2 measured these values removing a 13% Linux-only excess (lane wrap1 batch 3: 99.1 against
   87.5 MB, then 87.8 against 87.1); their cost in time (`fetch.loopback-stream` x1.47) does not
   matter, because the memory pass reads no time. The arenas need nothing: Crane caps them itself;
-- **what it cannot read**: instructions (not counted on Linux), so an instruction-only regression is
-  left to the daily full run of main on a Mac ("Targeted and adaptive pairs"); CPU in 10 ms ticks (not
-  judged); no kernel high-water mark, so the peak is the 50 ms sampler's;
+- **what it cannot read**: until 2026-12-10, instructions, so an instruction-only regression was
+  left to the daily full run of main on a Mac ("Targeted and adaptive pairs"). Linux now counts them
+  (above), but no server is a timing host yet, and the instruction verdict on Linux comes with its own
+  A/A on each server; CPU in 10 ms ticks (not judged); no kernel high-water mark, so the peak is the
+  50 ms sampler's;
 - **the bar**: the same 3% and the same rules (a) and (b), a Linux row compared only with the same
   host's. A server joins `timing_hosts` only with an A/A of its own, as chat3 did: two copies of one
   console, the whole suite, 7 + 9 launches, the settings above. It passes when no row is over the bar
@@ -1630,6 +1646,66 @@ points (`report.zig` `progress`).
   published (a test holds every round to one, BY NUMBER through the latest: publishing round N
   extends the test's range to N first, then writes the line - rounds 3-6 went out with none while
   the test only walked the lines that existed); every figure beside it is the journals'.
+
+## The Linux series
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes", to lane icount1's proposal; lane linperf1): from round
+14L on, /performance/ is measured on Linux and read in instructions. Why: one console's instruction counts
+agree between server1 and server2 to about 0.1% at the median, under a light load as well, and its ratio to
+another build carries between x86-64 and arm64, while its wall time moved 2% between the two "identical"
+servers and tens of percent under load (lesson testing-instruction-counts-carry-between-hosts-time-does-not.md).
+Crane's ratios to the browsers do NOT carry from macOS to Linux row by row (8-12% at the median), so the
+Linux rounds are a series of their own, joined to the macOS one at round 14.
+
+**What the page reads** (`tools/perf_bench/linux_report.zig`; `perf_bench report --journals=<Linux rounds>
+--archive=<macOS rounds 0-14> [--safari=<Safari weeks>] --out=<gh-pages>/performance`):
+- **instructions first**, for every engine: the user-space instructions the engine's whole process set
+  retired between a workload's marks, each launch counted from before its fork ("perf_bench on Linux"); a
+  timed row's figure is per operation (its samples' operations), like its time;
+- **wall time**, the Linux clock, beside them; **memory**, the steady footprint and the peak, RssAnon + VmSwap
+  summed over each engine's processes, the same reading for every engine. Crane's collected figure is not
+  on the page: only a cost pair reads it (a collected pass runs at another pace);
+- **the headline**: each Linux browser's geometric means (Chrome, Firefox, Lightpanda, Ladybird) over the
+  workloads every browser ran - instructions, wall time, steady, peak;
+- **each row's ratio with the browser's run range** (Crane's median over the browser's highest and lowest
+  run), and a ratio whose browser's runs spread more than 10% of their median marked **noisy**
+  (`report.noisy_spread`): a multi-process browser's tail is its own engine's (its GPU, browser and utility
+  processes' background work), which five runs do not settle;
+- **a fairness line**: what each count includes, each engine's processes (the median over the round's rows),
+  and Chrome's `--no-sandbox` on Linux; **a host line**: the CPU, cores, OS and memory, never the host's name;
+- **Crane against Crane** (`selfCheck`): round 14L ran a byte copy of the measured console beside it (the
+  run's own A/A); a daily round runs the round before's console beside today's (its control);
+- **the progress**, chained (`chained`): rounds 0-14 as they were (macOS wall time and steady memory as a
+  share of round 0's); from round 14L - the same commit as round 14, timed on Linux - each Linux round carries
+  round 14's value by its geometric mean over round 14L's (instructions, steady memory). The charts are on a
+  date scale (`chart.dateScale`), with the change marked between 14 and 14L ("method change: macOS wall time
+  -> Linux instructions", `chart.Trend.break_before`) and the line broken there;
+- **the tables** (round notes, the gap to the browsers) show the series' first round, every round of the
+  last seven days and each Sunday's before them (`tableRounds`; the integrator, [ruling linperf1-1]);
+- **notes**: round 14L's is written by hand (`linux_round_notes`); a daily round's is the daily job's, a
+  `note.txt` beside its journal whose first line is `round=<n>`;
+- **Safari's week** (`safariWeek`): Safari runs on macOS only, so it is measured weekly on a Mac beside
+  Crane's macOS console of that day's main, in a section of its own under a banner: its ratios only, not
+  comparable to the Linux rows except as ratios;
+- **the card**: `card/base-linux.png` (`source.html?linux`): the four Linux browsers, instructions and
+  memory, the chained progress since round 0.
+
+**The archive**: rounds 0-14, the macOS wall-time series, keep their page at `performance/macos/`
+(`renderArchive`: report.zig's page under a banner that links back). Round 14's note says what its two
+query rows' memory was: the collector's phase, not a regression (GitHub #319).
+
+**Round 14L** is lane icount1's server1 window W1 (2026-12-10, `wpt-results/lanes/icount1/data/s1/`), which
+timed main 9e612343f as `crane_base`, a lane's tip as `crane` and a byte copy of the base as
+`crane_control`, all as round 0, beside Chrome 160.0.8195.19, Firefox 162.0, Lightpanda's 2026-12-10 nightly
+and Ladybird Alpha 2026.50.0 (round 14's releases, their Linux builds), 5 runs. It is published through a
+committed rule, never a hand edit (`perf_bench relabel`, relabel.zig):
+
+```bash
+perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
+  --build='crane:release: -Dwpt-runner-release -Dcpu=baseline (ReleaseSafe everywhere, C .trap, libc malloc)' \
+  --build='crane_control:a byte copy of the measured console (an A/A within the run)' \
+  --out=<linux rounds>/14/journal.jsonl W1-a.jsonl W1-b.jsonl
+```
 
 ## The browsers on chat.local
 

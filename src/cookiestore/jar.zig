@@ -82,7 +82,8 @@ pub const RetrieveOptions = struct {
     /// httpOnlyAllowed: an HTTP request, not a "non-HTTP" API such as
     /// document.cookie - only it sees HttpOnly cookies.
     is_http: bool = false,
-    /// isSecure: the request URL's scheme is secure (https, wss).
+    /// isSecure: the request URL is deemed secure - potentially trustworthy,
+    /// loopback http included (http_integration.RequestUrl.secure).
     is_secure: bool = false,
     /// The same-site mode of the retrieval.
     same_site: SameSiteMode = .strict_or_less,

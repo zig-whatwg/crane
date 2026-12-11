@@ -30,9 +30,18 @@ pub const Figures = struct {
     /// computed over (report.zig `commonWorkloads`): "Geometric means over the N
     /// workloads every browser ran"; null blanks the whole line.
     common: ?u64 = null,
+    /// The Linux series' card (linux_report.zig): base-linux.png - Chrome,
+    /// Firefox, Lightpanda and Ladybird in `time[0..4]` and `memory[0..4]`
+    /// at `column_right_linux`, the first row instructions, the progress line
+    /// work and memory; Safari is measured on macOS only, apart.
+    linux: bool = false,
 };
 
 const base_png = @embedFile("card/base.png");
+const base_linux_png = @embedFile("card/base-linux.png");
+
+/// The Linux card's four columns' right edges (source.html with ?linux).
+pub const column_right_linux = [4]f64{ 418, 628, 838, 1048 };
 
 /// The right edges the numbers end at, one per browser column (each
 /// column's "%" is in base.png just right of it), and the rows' baselines.
@@ -77,7 +86,7 @@ const ink = [3]u8{ 0x20, 0x21, 0x24 };
 const ink_2 = [3]u8{ 0x5a, 0x5e, 0x63 };
 
 pub fn render(gpa: Allocator, f: Figures) ![]u8 {
-    var img = try png.decode(gpa, base_png);
+    var img = try png.decode(gpa, if (f.linux) base_linux_png else base_png);
     defer img.deinit(gpa);
     var atlas = try png.decode(gpa, wpt_card.atlas_png);
     defer atlas.deinit(gpa);
@@ -86,7 +95,7 @@ pub fn render(gpa: Allocator, f: Figures) ![]u8 {
     const round_text = std.fmt.bufPrint(&buf, "{d}", .{f.round}) catch unreachable;
     _ = wpt_card.draw(&img, &atlas, wpt_card.small, round_text, round_x, round_baseline, ink_2);
 
-    for (column_right, 0..) |right, i| {
+    for (if (f.linux) column_right_linux[0..] else column_right[0..], 0..) |right, i| {
         inline for (.{ .{ f.time[i], time_baseline }, .{ f.memory[i], memory_baseline } }) |cell| {
             if (cell[0]) |n| {
                 const text = std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable;
@@ -198,6 +207,28 @@ test "the card names the progress since the first round, and a first round's car
     defer h.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 0), darkIn(h, since_memory_right - 50, since_baseline - 34, since_memory_right + percent_width, since_baseline + 2));
     try testing.expect(darkIn(h, since_time_right - 50, since_baseline - 34, since_time_right, since_baseline + 2) > 30);
+}
+
+test "the Linux card: its own base, four columns, a number where each figure is" {
+    const bytes = try render(testing.allocator, .{ .round = 14, .time = .{ 299, 258, 363, 224, null }, .memory = .{ 8, 4, 27, 17, null }, .common = 63, .linux = true });
+    defer testing.allocator.free(bytes);
+    var img = try png.decode(testing.allocator, bytes);
+    defer img.deinit(testing.allocator);
+    try testing.expectEqual(@as(u32, width), img.width);
+    const empty_bytes = try render(testing.allocator, .{ .linux = true });
+    defer testing.allocator.free(empty_bytes);
+    var empty = try png.decode(testing.allocator, empty_bytes);
+    defer empty.deinit(testing.allocator);
+    for (column_right_linux) |right| {
+        const x0: u32 = @intFromFloat(right - 100);
+        const x1: u32 = @intFromFloat(right);
+        try testing.expect(darkIn(img, x0, time_baseline - 50, x1, time_baseline + 5) > darkIn(empty, x0, time_baseline - 50, x1, time_baseline + 5) + 50);
+        try testing.expect(darkIn(img, x0, memory_baseline - 50, x1, memory_baseline + 5) > darkIn(empty, x0, memory_baseline - 50, x1, memory_baseline + 5) + 50);
+    }
+    // Not the macOS card's bytes.
+    const mac = try render(testing.allocator, .{ .round = 14, .time = .{ 299, 258, 363, 224, null }, .memory = .{ 8, 4, 27, 17, null }, .common = 63 });
+    defer testing.allocator.free(mac);
+    try testing.expect(!std.mem.eql(u8, mac, bytes));
 }
 
 test "the card names the size of the common workload set, and blanks its line without one" {

@@ -207,6 +207,12 @@ pub const Collector = struct {
             r.cpu_ms = delta.cpuMs();
             r.instructions = if (delta.instructions > 0) delta.instructions else null;
             r.cycles = if (delta.cycles > 0) delta.cycles else null;
+            // The engine's main thread alone, where the launch counts it
+            // (Linux, lane icount1): the rest of `instructions` is its other
+            // threads' and processes' (V8's compiler and collector threads).
+            if (delta.main_instructions > 0) r.counters = try self.arena.dupe(journal.Counter, &.{
+                .{ .name = "main_thread_instructions", .value = @floatFromInt(delta.main_instructions) },
+            });
             if (mark.warmup) |wu| r.warmup = .{
                 .min_runs = self.warmup_min_runs,
                 .min_ms = @floatFromInt(self.warmup_min_ms),
@@ -552,6 +558,31 @@ test "a host that counts neither instructions nor cycles (Linux): the record lea
     try testing.expectEqual(@as(?f64, 10), r.cpu_ms);
     try testing.expectEqual(@as(?u64, null), r.instructions);
     try testing.expectEqual(@as(?u64, null), r.cycles);
+}
+
+test "a host that counts through the launch's counters (Linux, lane icount1): the record carries their instructions and cycles, and the main thread's as a counter" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{"dom.a"} } };
+    var begin = fakeReading(9, 2_000_000, 150);
+    begin.usages[0].instructions = 0;
+    begin.usages[0].cycles = 0;
+    begin.counted = .{ .instructions = 1_000_000, .cycles = 2_000_000, .main_instructions = 700_000 };
+    var end = fakeReading(9, 12_000_000, 200);
+    end.usages[0].instructions = 0;
+    end.usages[0].cycles = 0;
+    end.counted = .{ .instructions = 41_000_000, .cycles = 62_000_000, .main_instructions = 30_700_000 };
+    try c.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &begin);
+    try c.onMark(.{ .type = "begin", .workload = "dom.a" }, 310, &begin);
+    try c.onMark(.{ .type = "end", .workload = "dom.a", .ops = 1000, .wall_ms = &.{5.0} }, 330, &end);
+    const r = c.records.items[0];
+    try journal.validate(r);
+    try testing.expectEqual(@as(?u64, 40_000_000), r.instructions);
+    try testing.expectEqual(@as(?u64, 60_000_000), r.cycles);
+    try testing.expectEqual(@as(usize, 1), r.counters.len);
+    try testing.expectEqualStrings("main_thread_instructions", r.counters[0].name);
+    try testing.expectEqual(@as(f64, 30_000_000), r.counters[0].value);
 }
 
 test "timed: the warm-up the page ran is recorded with the run's floor; a page that did not honour the floor fails the row, naming both" {
