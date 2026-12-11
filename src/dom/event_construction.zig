@@ -95,6 +95,9 @@ pub const MouseEventSteps = struct {
     /// Set `event`'s relatedTarget to `target` and keep it - an edge from the
     /// event's wrapper, which the MouseEvent's teardown ends.
     set_related_target: *const fn (event: *runtime.Instance, target: ?*runtime.Instance) error{OutOfMemory}!void,
+    /// Record `event`'s modifier state (dom.modifier_state) beyond the four
+    /// attributes, for getModifierState().
+    set_modifier_state: *const fn (event: *runtime.Instance, set: @import("modifier_state.zig").Set) error{OutOfMemory}!void,
 };
 
 /// Process-wide, written once at start-up (process_start.zig).
@@ -123,6 +126,15 @@ pub fn installMouseEvent(steps: MouseEventSteps) void {
 pub fn setMouseRelatedTarget(event: *runtime.Instance, target: ?*runtime.Instance) error{ NotSupported, OutOfMemory }!void {
     const steps = mouse_event_steps.get() orelse return error.NotSupported;
     try steps.set_related_target(event, target);
+}
+
+/// Set a MouseEvent's (or a subclass's) modifier state from its init
+/// dictionary (UI Events 3.5.3), for getModifierState(): what PointerEvent's
+/// and WheelEvent's constructors, which fill MouseEvent's attributes
+/// themselves, give MouseEvent for the rest of an EventModifierInit.
+pub fn setMouseModifierState(event: *runtime.Instance, set: @import("modifier_state.zig").Set) error{ NotSupported, OutOfMemory }!void {
+    const steps = mouse_event_steps.get() orelse return error.NotSupported;
+    try steps.set_modifier_state(event, set);
 }
 
 /// DOM "inner event creation steps" for `event` - made by its interface's
