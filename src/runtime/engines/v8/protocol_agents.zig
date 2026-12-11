@@ -305,17 +305,30 @@ pub const AgentRecord = struct {
     /// the agent's own thread only. It was a `threadlocal`: one agent's open
     /// prepare made another agent on the thread skip its checkpoint.
     prepared_scripts: u32 = 0,
-    /// Queued callback microtasks still owned by V8's microtask queue (or
-    /// discarded when a checkpoint aborted on script termination). Unlinked
-    /// when `runQueuedMicrotask` runs; any still left after `endAgent`'s final
-    /// microtask checkpoints are freed before the isolate is disposed.
-    pending_microtasks: ?*QueuedMicrotask = null,
-    /// `pending_microtasks` as it was when a checkpoint that execution
-    /// termination ended deleted V8's queue (`onMicrotasksCompleted`): this
-    /// record and every one after it were discarded with it, and an
-    /// interrupt's abort queues them again (`requeueDiscardedMicrotasks`).
-    /// Null otherwise. The agent's thread only.
-    discarded_microtasks: ?*QueuedMicrotask = null,
+    /// The isolate's default microtask queue and the host microtasks queued
+    /// in it: every realm's queue but a window agent's - a worker agent's
+    /// realms, a Window realm made with no window agent, the utility
+    /// contexts. The agent's thread only.
+    default_queue: MicrotaskQueueState = .{},
+    /// [window_agent_microtask_queues] The agent's similar-origin window
+    /// agents' queues (`WindowAgentQueue`), in the order they were made: one
+    /// per WindowRealmOptions.agent_cluster key its live Window realms were
+    /// made with, and the ones whose last realm ended until a checkpoint
+    /// finds them done (`releaseEndedWindowAgents`). Null for an agent with
+    /// none - a worker's, a test's - whose checkpoints are the default
+    /// queue's alone, as before. The agent's thread only.
+    window_agent_queues: ?*WindowAgentQueue = null,
+    /// The event loop's checkpoint of every queue runs (`checkpointEveryQueue`):
+    /// each queue's completion leaves HostHooks.afterMicrotaskCheckpoint
+    /// (HTML "perform a microtask checkpoint" steps 5-8: rejected promises,
+    /// IndexedDB transactions, Long Animation Frames' pending script) owed
+    /// (`checkpoint_hook_owed`), and it runs once, after the last queue - as
+    /// it ran once at the end of the one shared queue's checkpoint. Run after
+    /// the default queue, before a window agent's jobs, it finished a pending
+    /// script before the reaction that is its script ran
+    /// (tests/html/loaf1_script_timing_test.zig). The agent's thread only.
+    deferring_checkpoint_hook: bool = false,
+    checkpoint_hook_owed: bool = false,
     /// An interrupt's abort in force (engine.abortInterruptedScript), and
     /// what ends it: the outermost clean up after running script, or the
     /// end of the checkpoint it was made in. The agent's thread only.
@@ -847,6 +860,7 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
         .realms = .{ .allocator = options.allocator },
         .webassembly_compilations = .{ .allocator = options.allocator },
     };
+    record.default_queue.record = record;
     {
         std.Io.Threaded.mutexLockUncancelable(&agents_lock);
         defer std.Io.Threaded.mutexUnlock(&agents_lock);
@@ -878,7 +892,7 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
     }
     // Every agent's, hook or none: a checkpoint that termination ended
     // marks the host microtasks it discarded (`onMicrotasksCompleted`).
-    ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, record);
+    ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, &record.default_queue);
     // [code_generation_checks]: HostEnsureCanCompileStrings (with
     // HostGetCodeForEval) and HostEnsureCanCompileWasmBytes. The strings
     // check reaches the host only from realms made with code generation
@@ -1064,9 +1078,16 @@ pub fn endAgent(agent: *Agent) void {
         queue.close();
     }
     // Transfer any queued callback microtasks off `record` before `removeAgent`
-    // destroys it: clear `owner` so microtasks running in the final checkpoints
-    // below destroy themselves directly instead of touching freed `record`, and
-    // drain the small L1-hot `free_microtasks` freelist now.
+    // destroys it - every queue's, the window agents' too: clear `owner` so
+    // microtasks running in the final checkpoints below destroy themselves
+    // directly instead of touching freed `record`, and drain the small L1-hot
+    // `free_microtasks` freelist now. The window agents' queues come off the
+    // record too, for the final checkpoints and then their end.
+    const window_agent_queues: ?*WindowAgentQueue = if (record) |r| blk: {
+        const head = r.window_agent_queues;
+        r.window_agent_queues = null;
+        break :blk head;
+    } else null;
     var pending_microtasks: ?*QueuedMicrotask = if (record) |r| blk: {
         while (r.free_microtasks) |cached| {
             r.free_microtasks = cached.next;
@@ -1083,21 +1104,40 @@ pub fn endAgent(agent: *Agent) void {
             cached.allocator.destroy(cached);
         }
         r.free_promise_handles_count = 0;
-        const head = r.pending_microtasks;
-        r.pending_microtasks = null;
+        // One list of every queue's: each window agent's after the
+        // default's.
+        var head: ?*QueuedMicrotask = r.default_queue.takePending();
+        var window_agent = window_agent_queues;
+        while (window_agent) |queue| : (window_agent = queue.next) {
+            head = QueuedMicrotask.concat(head, queue.state.takePending());
+        }
         var cur = head;
         while (cur) |node| : (cur = node.next) node.owner = null;
         break :blk head;
     } else null;
     if (pending_microtasks) |first| first.prev_link = &pending_microtasks;
     removeAgent(isolate);
-    ffi.v8_Isolate_RequestGarbageCollection(isolate);
-    ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
-    ffi.v8_Isolate_RequestGarbageCollection(isolate);
-    ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    for (0..2) |_| {
+        ffi.v8_Isolate_RequestGarbageCollection(isolate);
+        ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+        // Each window agent's queue, unless a termination is in force (V8
+        // would delete it unrun - and does nothing else here).
+        var window_agent = window_agent_queues;
+        while (window_agent) |queue| : (window_agent = queue.next) {
+            if (ffi.v8_Isolate_IsExecutionTerminating(isolate)) break;
+            ffi.v8_MicrotaskQueue_PerformCheckpoint(isolate, queue.v8Queue());
+        }
+    }
     while (pending_microtasks) |queued| {
         queued.unlink();
         queued.allocator.destroy(queued);
+    }
+    // The window agents' queues go, before the isolate's C++ heap does (a
+    // Persistent outliving its heap is not allowed).
+    var window_agent = window_agent_queues;
+    while (window_agent) |queue| {
+        window_agent = queue.next;
+        queue.destroy();
     }
     // [repl_mode] Step 2 of the console session's end (above): the
     // inspector goes, with the isolate still entered and not yet disposed.
@@ -1153,12 +1193,14 @@ pub fn collectGarbageNow(agent: *Agent) void {
     ffi.v8_Isolate_RequestGarbageCollection(entered.isolate);
 }
 
-/// HTML "perform a microtask checkpoint" for the agent: V8's microtask queue
-/// is the isolate's, and each microtask runs in its own context.
+/// HTML "perform a microtask checkpoint" for the agent's event loop, at its
+/// own points (a task's end, the parser's): every microtask queue of the
+/// agent - the isolate's default, then each window agent's
+/// (`checkpointEveryQueue`) - each microtask in its own context.
 pub fn performMicrotaskCheckpoint(agent: *Agent) void {
     const entered = EnteredIsolate.of(agent);
     defer entered.leave();
-    ffi.v8_Isolate_PerformMicrotaskCheckpoint(entered.isolate);
+    checkpointEveryQueue(entered.isolate);
     // A safe point after every task (the host's checkpoint after it): V8 is
     // told how the agent's DOM memory moved - not inside a DOM algorithm,
     // whose own binding exit tells it (external_memory.zig).
@@ -1258,7 +1300,260 @@ const QueuedMicrotask = struct {
         self.prev_link = null;
         self.next = null;
     }
+
+    /// List `rest` after `list`'s last record; the head of the whole.
+    fn concat(list: ?*QueuedMicrotask, rest: ?*QueuedMicrotask) ?*QueuedMicrotask {
+        const head = list orelse return rest;
+        const tail_rest = rest orelse return head;
+        var last = head;
+        while (last.next) |next| last = next;
+        last.next = tail_rest;
+        tail_rest.prev_link = &last.next;
+        return head;
+    }
 };
+
+/// One of an agent's microtask queues - the isolate's default, or a window
+/// agent's - and the host microtasks (`QueuedMicrotask`) queued in it, so
+/// that a checkpoint a termination ended marks only its own queue's as
+/// discarded (`onMicrotasksCompleted`), and an interrupt's abort queues only
+/// those again, in it (`requeueDiscardedMicrotasks`). The agent's thread
+/// only.
+pub const MicrotaskQueueState = struct {
+    /// The window agent's V8 queue; null for the isolate's default, which is
+    /// reached through the Isolate's own API.
+    queue: ?*ffi.MicrotaskQueue = null,
+    /// The agent's record; set as the record is made.
+    record: ?*AgentRecord = null,
+    /// Queued callback microtasks still owned by V8's queue (or discarded
+    /// when a checkpoint aborted on script termination), newest first.
+    /// Unlinked when `runQueuedMicrotask` runs; any still left after
+    /// `endAgent`'s final microtask checkpoints are freed before the isolate
+    /// is disposed.
+    pending_microtasks: ?*QueuedMicrotask = null,
+    /// `pending_microtasks` as it was when a checkpoint of this queue that
+    /// execution termination ended deleted V8's ring
+    /// (`onMicrotasksCompleted`): this record and every one after it were
+    /// discarded with it, and an interrupt's abort queues them again
+    /// (`requeueDiscardedMicrotasks`). Null otherwise.
+    discarded_microtasks: ?*QueuedMicrotask = null,
+
+    /// Its pending records, off it (endAgent).
+    fn takePending(self: *MicrotaskQueueState) ?*QueuedMicrotask {
+        const head = self.pending_microtasks;
+        self.pending_microtasks = null;
+        self.discarded_microtasks = null;
+        return head;
+    }
+
+    /// `callback(data)` at the queue's next checkpoint.
+    fn enqueue(self: *const MicrotaskQueueState, isolate: *ffi.Isolate, queued: *QueuedMicrotask) void {
+        if (self.queue) |queue| {
+            ffi.v8_MicrotaskQueue_EnqueueMicrotask(isolate, queue, &runQueuedMicrotask, queued);
+        } else {
+            ffi.v8_Isolate_EnqueueMicrotask(isolate, @ptrCast(&runQueuedMicrotask), queued);
+        }
+    }
+
+    fn addCompletedCallback(self: *MicrotaskQueueState, isolate: *ffi.Isolate, callback: *const fn (*ffi.Isolate, ?*anyopaque) callconv(.c) void) void {
+        if (self.queue) |queue| {
+            ffi.v8_MicrotaskQueue_AddMicrotasksCompletedCallback(queue, callback, self);
+        } else {
+            ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, callback, self);
+        }
+    }
+
+    fn removeCompletedCallback(self: *MicrotaskQueueState, isolate: *ffi.Isolate, callback: *const fn (*ffi.Isolate, ?*anyopaque) callconv(.c) void) void {
+        if (self.queue) |queue| {
+            ffi.v8_MicrotaskQueue_RemoveMicrotasksCompletedCallback(queue, callback, self);
+        } else {
+            ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, callback, self);
+        }
+    }
+};
+
+/// [window_agent_microtask_queues] A similar-origin window agent's microtask
+/// queue (lane mtq1, GH #162). HTML gives each window agent an event loop,
+/// and each event loop one microtask queue; a Browser runs every window
+/// agent's realms in this one agent. Blink makes one v8::MicrotaskQueue per
+/// WindowAgent and every context of the agent's windows with it
+/// (window_agent.cc; local_window_proxy.cc LocalWindowProxy::CreateContext,
+/// Chromium 157.0.8103.51, BSD-3: the design). So a checkpoint a termination
+/// ends deletes only its own window agent's queue (V8 15.7
+/// MicrotaskQueue::RunMicrotasks deletes the RUNNING queue's ring), and the
+/// other window agents' jobs run after.
+///
+/// Made by the first Window realm with its key
+/// (WindowRealmOptions.agent_cluster; `acquireWindowAgentQueue`), counted by
+/// every Window realm made with it - a frame or popup made with 0 takes its
+/// parent's or creator's - and given back at each one's end
+/// (`releaseWindowAgentQueue`). With no realm left it stays listed until a
+/// checkpoint of the agent has run it empty (`releaseEndedWindowAgents`),
+/// as the one shared queue ran an ended realm's queued jobs before, and is
+/// let go then; V8 keeps the queue itself for as long as an attached context
+/// holds it (cppgc; v8_wrapper.cpp WindowAgentQueueHolder), so a context
+/// that outlives the record never reaches a freed one. The agent's end lets
+/// every one go, after its last checkpoints and before the isolate is
+/// disposed.
+pub const WindowAgentQueue = struct {
+    state: MicrotaskQueueState,
+    /// The adapter's hold of the V8 queue.
+    holder: *ffi.WindowAgentQueueHolder,
+    /// WindowRealmOptions.agent_cluster: the window agent's key.
+    key: u64,
+    /// The Window realms made with it that have not ended.
+    realms: u32 = 0,
+    allocator: std.mem.Allocator,
+    next: ?*WindowAgentQueue = null,
+
+    pub fn v8Queue(self: *const WindowAgentQueue) *ffi.MicrotaskQueue {
+        return self.state.queue.?;
+    }
+
+    /// The hold goes, and the record with it.
+    fn destroy(self: *WindowAgentQueue) void {
+        ffi.v8_WindowAgentQueue_Delete(self.holder);
+        self.allocator.destroy(self);
+    }
+};
+
+/// The window agent whose key is `key`, made on its first use: one more
+/// Window realm made with it. Null - the realm takes the default queue - for
+/// an isolate createAgent did not make, or when the queue could not be made.
+/// On the agent's thread, with its isolate entered.
+pub fn acquireWindowAgentQueue(isolate: *ffi.Isolate, key: u64) ?*WindowAgentQueue {
+    const record = callbackRecordOf(isolate) orelse return null;
+    var last: ?*WindowAgentQueue = null;
+    var it = record.window_agent_queues;
+    while (it) |queue| : (it = queue.next) {
+        if (queue.key == key) {
+            queue.realms += 1;
+            return queue;
+        }
+        last = queue;
+    }
+    const holder = ffi.v8_WindowAgentQueue_New(isolate) orelse return null;
+    const v8_queue = ffi.v8_WindowAgentQueue_Get(holder) orelse {
+        ffi.v8_WindowAgentQueue_Delete(holder);
+        return null;
+    };
+    const made = record.allocator.create(WindowAgentQueue) catch {
+        ffi.v8_WindowAgentQueue_Delete(holder);
+        return null;
+    };
+    made.* = .{ .state = .{ .queue = v8_queue, .record = record }, .holder = holder, .key = key, .realms = 1, .allocator = record.allocator };
+    // HTML "perform a microtask checkpoint" step 5 and the discard marks, as
+    // for the default queue (createAgent).
+    made.state.addCompletedCallback(isolate, onMicrotasksCompleted);
+    // In the order made: the event loop's checkpoint runs them so.
+    if (last) |tail| tail.next = made else record.window_agent_queues = made;
+    return made;
+}
+
+/// One more Window realm made with `queue` (a frame or popup made with key 0,
+/// in its parent's or creator's).
+pub fn retainWindowAgentQueue(queue: *WindowAgentQueue) void {
+    queue.realms += 1;
+}
+
+/// A Window realm made with `queue` ended. With none left, the queue is let
+/// go at the agent's next checkpoint that finds it done
+/// (`releaseEndedWindowAgents`).
+pub fn releaseWindowAgentQueue(queue: *WindowAgentQueue) void {
+    queue.realms -|= 1;
+}
+
+/// The window agents' queues whose last realm ended and that hold nothing
+/// more of the host's, not running: let go. Called by the agent's
+/// checkpoint, after it ran them.
+fn releaseEndedWindowAgents(isolate: *ffi.Isolate, record: *AgentRecord) void {
+    var link: *?*WindowAgentQueue = &record.window_agent_queues;
+    while (link.*) |queue| {
+        if (queue.realms != 0 or queue.state.pending_microtasks != null or ffi.v8_MicrotaskQueue_IsRunningMicrotasks(queue.v8Queue())) {
+            link = &queue.next;
+            continue;
+        }
+        link.* = queue.next;
+        queue.state.removeCompletedCallback(isolate, onMicrotasksCompleted);
+        queue.destroy();
+    }
+}
+
+/// The queue whose checkpoint runs now, if one does.
+fn runningQueue(isolate: *ffi.Isolate, record: *AgentRecord) ?*MicrotaskQueueState {
+    if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) return &record.default_queue;
+    var it = record.window_agent_queues;
+    while (it) |queue| : (it = queue.next) {
+        if (ffi.v8_MicrotaskQueue_IsRunningMicrotasks(queue.v8Queue())) return &queue.state;
+    }
+    return null;
+}
+
+/// Whether the host may perform a checkpoint now, with window agents' queues:
+/// none of the agent's queues runs one, and no adapter suppression scope is
+/// open - what V8's own check of the one default queue answered while every
+/// realm shared it (SuppressHostMicrotasks in v8_wrapper.cpp). One call into
+/// the adapter's C++, which lists the isolate's queues on its record: the
+/// gate runs at every checkpoint, twice per task.
+fn hostCheckpointAllowed(isolate: *ffi.Isolate) bool {
+    return ffi.v8_Isolate_HostCheckpointAllowed(isolate);
+}
+
+/// The event loop's "perform a microtask checkpoint": the default queue,
+/// then each window agent's in the order they were made - Blink's task end,
+/// MainThreadSchedulerImpl::PerformMicrotaskCheckpoint (the isolate's
+/// default, then every AgentGroupScheduler's agents). A queue is not run
+/// while a termination is in force - V8 would delete it unrun - and waits for
+/// the next checkpoint. Then the window agents done with are let go.
+fn checkpointEveryQueue(isolate: *ffi.Isolate) void {
+    const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    // No window agent: the default queue alone, as before.
+    if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    if (!hostCheckpointAllowed(isolate)) return;
+    // The host's after-checkpoint steps run once, after every queue ran
+    // (`AgentRecord.deferring_checkpoint_hook`).
+    record.deferring_checkpoint_hook = true;
+    record.checkpoint_hook_owed = false;
+    defer {
+        record.deferring_checkpoint_hook = false;
+        if (record.checkpoint_hook_owed) {
+            record.checkpoint_hook_owed = false;
+            if (record.hooks.afterMicrotaskCheckpoint) |after| after(record.host, @ptrCast(isolate));
+        }
+    }
+    ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    // A microtask may make a realm, whose new window agent is listed last
+    // and so run here too; none is let go during the walk.
+    var it = record.window_agent_queues;
+    while (it) |queue| : (it = queue.next) {
+        if (ffi.v8_Isolate_IsExecutionTerminating(isolate)) return;
+        ffi.v8_MicrotaskQueue_PerformCheckpoint(isolate, queue.v8Queue());
+    }
+    if (!ffi.v8_Isolate_IsExecutionTerminating(isolate)) releaseEndedWindowAgents(isolate, record);
+}
+
+/// HTML "clean up after running script" step 3's "perform a microtask
+/// checkpoint" for the script or callback that ran in `context`: its realm's
+/// event loop's - the queue of its window agent alone, as Blink's
+/// V8ScriptRunner performs it with a v8::MicrotasksScope on the context's own
+/// queue; another window agent's jobs wait for that agent's own checkpoint,
+/// the event loop's at the end of the task. The isolate's default queue for
+/// a realm made with none (`context` null too: the caller knows no context).
+pub fn cleanUpCheckpoint(isolate: *ffi.Isolate, context: ?*ffi.Context) void {
+    const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    if (!hostCheckpointAllowed(isolate)) return;
+    // A detached context's queue is cleared (Context::DetachGlobal): its
+    // window agent's jobs wait for the event loop's checkpoint.
+    const queue = if (context) |c| ffi.v8_Context_GetMicrotaskQueue(c) else null;
+    if (queue) |q| ffi.v8_MicrotaskQueue_PerformCheckpoint(isolate, q) else ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+}
+
+/// Whether a checkpoint of any of `agent`'s queues runs now: the default
+/// queue's, or one the isolate's record lists (v8_wrapper.cpp).
+pub fn inMicrotaskCheckpoint(isolate: *ffi.Isolate) bool {
+    return ffi.v8_Isolate_AnyMicrotaskQueueRunning(isolate);
+}
 
 /// V8 runs a callback microtask as `void (*)(void*)`.
 fn runQueuedMicrotask(raw: ?*anyopaque) callconv(.c) void {
@@ -1283,8 +1578,43 @@ fn runQueuedMicrotask(raw: ?*anyopaque) callconv(.c) void {
 /// Shared callback microtask enqueue on an entered `isolate`: tracks the record
 /// on its `AgentRecord` so a discarded microtask (aborted checkpoint or isolate
 /// disposal) is freed at `endAgent` instead of leaking.
+///
+/// The queue is the surrounding agent's (HTML "queue a microtask": "the
+/// surrounding agent's event loop's microtask queue"): the current
+/// context's - the realm whose script or native step queues it - as V8's own
+/// Isolate::EnqueueMicrotask(Function) picks the current context's
+/// (api.cc), so a microtask queued between two promise jobs of a realm runs
+/// between them; the default queue with no window agent current.
 pub fn enqueueMicrotask(isolate: *ffi.Isolate, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
     const record = callbackRecordOf(isolate);
+    const state: ?*MicrotaskQueueState = if (record) |r| queueOfCurrentContext(isolate, r) else null;
+    return enqueueMicrotaskIn(isolate, record, state, steps, data);
+}
+
+/// `enqueueMicrotask` in the queue of `realm`'s window agent
+/// (runtime.ContextData.agent_cluster; a ShadowRealm's is its principal
+/// realm's), else the agent's own: engine.queueAgentMicrotask. Found by the
+/// realm's key, with no V8 call; a realm whose window agent's queue was let
+/// go (its last realm ended) gets the agent's own.
+pub fn enqueueAgentMicrotaskOf(isolate: *ffi.Isolate, realm: Context, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
+    const record = callbackRecordOf(isolate);
+    const state: ?*MicrotaskQueueState = if (record) |r| queueOfRealm(r, realm) else null;
+    return enqueueMicrotaskIn(isolate, record, state, steps, data);
+}
+
+/// The queue of `realm`'s window agent, or the default one.
+fn queueOfRealm(record: *AgentRecord, realm: Context) *MicrotaskQueueState {
+    if (record.window_agent_queues == null) return &record.default_queue;
+    const key = if (realm.agent_cluster != 0) realm.agent_cluster else if (realm.principal_realm) |principal| principal.agent_cluster else 0;
+    if (key == 0) return &record.default_queue;
+    var it = record.window_agent_queues;
+    while (it) |queue| : (it = queue.next) {
+        if (queue.key == key) return &queue.state;
+    }
+    return &record.default_queue;
+}
+
+fn enqueueMicrotaskIn(isolate: *ffi.Isolate, record: ?*AgentRecord, state: ?*MicrotaskQueueState, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
     const queued: *QueuedMicrotask = if (record) |r| blk: {
         if (r.free_microtasks) |cached| {
             r.free_microtasks = cached.next;
@@ -1305,21 +1635,51 @@ pub fn enqueueMicrotask(isolate: *ffi.Isolate, steps: engine.RealmSteps, data: ?
         made.* = .{ .allocator = alloc, .steps = steps, .data = data, .owner = null };
         break :blk made;
     };
-    if (record) |r| {
-        queued.prev_link = &r.pending_microtasks;
-        queued.next = r.pending_microtasks;
-        if (r.pending_microtasks) |first| first.prev_link = &queued.next;
-        r.pending_microtasks = queued;
+    if (state) |queue| {
+        queued.prev_link = &queue.pending_microtasks;
+        queued.next = queue.pending_microtasks;
+        if (queue.pending_microtasks) |first| first.prev_link = &queued.next;
+        queue.pending_microtasks = queued;
+        queue.enqueue(isolate, queued);
+    } else {
+        ffi.v8_Isolate_EnqueueMicrotask(isolate, @ptrCast(&runQueuedMicrotask), queued);
     }
-    ffi.v8_Isolate_EnqueueMicrotask(isolate, @ptrCast(&runQueuedMicrotask), queued);
 }
 
-/// HTML "queue a microtask" on the agent: V8's microtask queue is the
-/// isolate's.
+/// The queue of the context current on `isolate`: its window agent's, or
+/// the default one.
+fn queueOfCurrentContext(isolate: *ffi.Isolate, record: *AgentRecord) *MicrotaskQueueState {
+    if (record.window_agent_queues == null) return &record.default_queue;
+    const current = ffi.v8_Isolate_CurrentContextMicrotaskQueue(isolate) orelse return &record.default_queue;
+    var it = record.window_agent_queues;
+    while (it) |queue| : (it = queue.next) {
+        if (queue.state.queue == current) return &queue.state;
+    }
+    return &record.default_queue;
+}
+
+/// HTML "queue a microtask" on the agent (engine.queueMicrotask): the queue of
+/// the context current on its isolate - the realm whose script or native step
+/// queues it (`enqueueMicrotask`).
 pub fn queueMicrotask(agent: *Agent, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
     const entered = EnteredIsolate.of(agent);
     defer entered.leave();
     return enqueueMicrotask(entered.isolate, steps, data);
+}
+
+/// HTML "queue a microtask" on the surrounding agent's event loop, the agent
+/// being `realm`'s (engine.queueAgentMicrotask): [window_agent_microtask_queues]
+/// its window agent's queue, whichever context is current - Blink queues a
+/// mutation observer's delivery and a custom element backup queue's
+/// processing on the relevant object's agent's EventLoop
+/// (MutationObserverAgentData, CustomElementReactionStack: each a
+/// Supplement<Agent>). The steps are the agent's: no dropped end, and the
+/// realm's end does not drop them.
+pub fn queueAgentMicrotask(realm: Context, steps: engine.RealmSteps, data: ?*anyopaque) Error!void {
+    const agent = realm.agent orelse return error.NotSupported;
+    const entered = EnteredIsolate.of(agent);
+    defer entered.leave();
+    return enqueueAgentMicrotaskOf(entered.isolate, realm, steps, data);
 }
 
 /// notifyMemoryPressure: Isolate::MemoryPressureNotification at both levels,
@@ -1356,7 +1716,7 @@ pub fn notifyMemoryPressure(agent: *Agent, level: engine.MemoryPressure) void {
             // that navigation owed is paid (navigation_collection.zig).
             _ = ffi.v8_Isolate_TakeNavigationCollectionOwed(entered.isolate);
             ffi.v8_Isolate_MemoryPressureNotification(entered.isolate, .critical);
-            ffi.v8_Isolate_PerformMicrotaskCheckpoint(entered.isolate);
+            checkpointEveryQueue(entered.isolate);
             if (!teardownsHeld(entered.isolate)) {
                 if (deferredTeardownOf(entered.isolate)) |queue| queue.drainAll();
             }
@@ -1447,7 +1807,13 @@ pub fn forgetAgent(agent: *Agent) void {
     }
     // This isolate's tracker alone: the dispatcher is every agent's.
     if (record.hooks.promiseRejectionTracker != null) ffi.v8_Isolate_ClearProtocolPromiseRejectCallback(isolate);
-    ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, record);
+    ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, &record.default_queue);
+    // And each window agent's queue's: nothing of a checkpoint reaches the
+    // host from here on (endAgent's last checkpoints run without them).
+    var window_agent = record.window_agent_queues;
+    while (window_agent) |queue| : (window_agent = queue.next) {
+        ffi.v8_MicrotaskQueue_RemoveMicrotasksCompletedCallback(queue.v8Queue(), onMicrotasksCompleted, &queue.state);
+    }
     // Its Window realms' map: every one has ended, so only its storage is
     // left - which a thread-local map kept after its thread had gone.
     if (record.window_realms.count() != 0) log.err("the agent ended with {d} Window realm(s) still alive; the host must destroy them first", .{record.window_realms.count()});
@@ -1644,10 +2010,21 @@ fn onWasmCodeGeneration(isolate: *ffi.Isolate, context: *ffi.Context) callconv(.
 /// (MicrotaskQueue::RunMicrotasks: the ring goes when execution terminates,
 /// and V8 still calls this after), so every host microtask still listed was
 /// discarded with it - marked for `requeueDiscardedMicrotasks`.
+///
+/// Every queue of the agent has it - the default's and each window agent's
+/// ([window_agent_microtask_queues]) - with that queue's state: a
+/// terminated checkpoint discards only its own queue's microtasks.
 fn onMicrotasksCompleted(isolate: *ffi.Isolate, data: ?*anyopaque) callconv(.c) void {
-    const record: *AgentRecord = @ptrCast(@alignCast(data orelse return));
-    if (record.pending_microtasks != null and ffi.v8_Isolate_IsExecutionTerminating(isolate)) {
-        record.discarded_microtasks = record.pending_microtasks;
+    const queue: *MicrotaskQueueState = @ptrCast(@alignCast(data orelse return));
+    if (queue.pending_microtasks != null and ffi.v8_Isolate_IsExecutionTerminating(isolate)) {
+        queue.discarded_microtasks = queue.pending_microtasks;
+    }
+    const record = queue.record orelse return;
+    // Inside the event loop's checkpoint of every queue: once, after the
+    // last (`checkpointEveryQueue`).
+    if (record.deferring_checkpoint_hook) {
+        record.checkpoint_hook_owed = true;
+        return;
     }
     const after = record.hooks.afterMicrotaskCheckpoint orelse return;
     after(record.host, @ptrCast(isolate));
@@ -1695,10 +2072,10 @@ pub const InterruptedAbort = enum {
     checkpoint,
 };
 
-/// engine.interruptedInMicrotask: the isolate's default queue - every
-/// realm's - is running a checkpoint.
+/// engine.interruptedInMicrotask: one of the agent's queues - the default,
+/// or a window agent's - is running a checkpoint.
 pub fn interruptedInMicrotask(agent: *Agent) bool {
-    return ffi.v8_Isolate_IsRunningMicrotasks(@ptrCast(@alignCast(agent)));
+    return inMicrotaskCheckpoint(@ptrCast(@alignCast(agent)));
 }
 
 /// engine.abortInterruptedScript: Isolate::TerminateExecution, ended by
@@ -1723,9 +2100,15 @@ pub fn interruptedInMicrotask(agent: *Agent) bool {
 pub fn abortInterruptedScript(agent: *Agent) void {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     const record = callbackRecordOf(isolate);
-    if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) {
-        if (record) |r| r.interrupted_abort = .checkpoint;
-        ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint, record);
+    // The queue whose checkpoint runs - the default, or a window agent's:
+    // the abort ends with that checkpoint, and only its microtasks are
+    // discarded (and queued again).
+    const running: ?*MicrotaskQueueState = if (record) |r| runningQueue(isolate, r) else null;
+    if (running) |queue| {
+        record.?.interrupted_abort = .checkpoint;
+        queue.addCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint);
+    } else if (record == null and ffi.v8_Isolate_IsRunningMicrotasks(isolate)) {
+        ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint, null);
     } else {
         if (record) |r| r.interrupted_abort = .call;
         ffi.v8_Isolate_AddCallCompletedCallback(isolate, endInterruptedAbort);
@@ -1791,9 +2174,12 @@ fn endInterruptedAbort(isolate: *ffi.Isolate) callconv(.c) void {
 /// withdrawn - unless the checkpoint ran inside script (a checkpoint the host
 /// performed from within a script's call), whose outermost call it ends with.
 fn endInterruptedAbortAfterCheckpoint(isolate: *ffi.Isolate, data: ?*anyopaque) callconv(.c) void {
-    ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint, data);
-    const record: ?*AgentRecord = if (data) |raw| @ptrCast(@alignCast(raw)) else null;
-    if (record) |r| requeueDiscardedMicrotasks(isolate, r);
+    // The queue whose checkpoint it was (null: an isolate createAgent did not
+    // make, whose default queue it was).
+    const queue: ?*MicrotaskQueueState = if (data) |raw| @ptrCast(@alignCast(raw)) else null;
+    if (queue) |q| q.removeCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint) else ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint, null);
+    const record: ?*AgentRecord = if (queue) |q| q.record else null;
+    if (queue) |q| requeueDiscardedMicrotasks(isolate, q);
     if (ffi.v8_Isolate_HasJavaScriptOnStack(isolate)) {
         if (record) |r| r.interrupted_abort = .call;
         ffi.v8_Isolate_AddCallCompletedCallback(isolate, endInterruptedAbort);
@@ -1803,21 +2189,21 @@ fn endInterruptedAbortAfterCheckpoint(isolate: *ffi.Isolate, data: ?*anyopaque) 
     ffi.v8_Isolate_CancelTerminateExecution(isolate);
 }
 
-/// The host microtasks a terminated checkpoint discarded (from
-/// `record.discarded_microtasks` to the oldest), queued again in the order
+/// The host microtasks a terminated checkpoint of `queue` discarded (from
+/// `queue.discarded_microtasks` to the oldest), queued again in it in the order
 /// they were first queued: the agent's own bookkeeping - a mutation
 /// observer's notify, a custom element reaction's backup queue, a timer's
 /// nesting reset - each of which leaves its owner waiting on a flag until it
 /// runs. Each record is still listed in `pending_microtasks`, newest first;
 /// a record's `prev_link` is the `next` of the one queued after it.
-fn requeueDiscardedMicrotasks(isolate: *ffi.Isolate, record: *AgentRecord) void {
-    const newest = record.discarded_microtasks orelse return;
-    record.discarded_microtasks = null;
+fn requeueDiscardedMicrotasks(isolate: *ffi.Isolate, queue: *MicrotaskQueueState) void {
+    const newest = queue.discarded_microtasks orelse return;
+    queue.discarded_microtasks = null;
     var oldest = newest;
     while (oldest.next) |next| oldest = next;
     var node = oldest;
     while (true) {
-        ffi.v8_Isolate_EnqueueMicrotask(isolate, @ptrCast(&runQueuedMicrotask), node);
+        queue.enqueue(isolate, node);
         if (node == newest) break;
         const link = node.prev_link orelse break;
         node = @fieldParentPtr("next", link);

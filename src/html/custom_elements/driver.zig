@@ -13,9 +13,24 @@ pub const Definition = ce.Definition;
 pub const Reaction = ce.Reaction;
 pub const CallbackType = ce.CallbackType;
 
+/// The custom element reactions state of the similar-origin window agent
+/// `realm` is in (HTML: "each similar-origin window agent has a custom element
+/// reactions stack" and its backup element queue), made on first use:
+/// [window_agent_microtask_queues] each window agent's own (html
+/// AgentHost.customElementsOf; lane mtq1, GH #162), since its backup queue's
+/// microtask goes into that window agent's own microtask queue. Blink:
+/// CustomElementReactionStack, a Supplement<Agent>.
 pub fn stateForRealm(realm: runtime.Context) ?*AgentState {
     const host: *core.agent_host.AgentHost = @import("dom").agent_hosts.ofOwnAgent(realm) orelse return null;
-    return &host.custom_elements;
+    const window_agent = host.windowAgentOfRealm(realm.window_agent_state, dom.mutation_observer_algorithms.windowAgentKeyOf(realm)) orelse return &host.custom_elements;
+    return &window_agent.custom_elements;
+}
+
+/// `stateForRealm`, made by nothing: for a teardown that only takes
+/// something out.
+fn existingStateForRealm(realm: runtime.Context) ?*AgentState {
+    const host: *core.agent_host.AgentHost = @import("dom").agent_hosts.ofOwnAgent(realm) orelse return null;
+    return host.existingCustomElementsOf(dom.mutation_observer_algorithms.windowAgentKeyOf(realm));
 }
 
 pub fn hasDefinitions(realm: runtime.Context) bool {
@@ -93,8 +108,10 @@ fn enqueue(state: *AgentState, element: *runtime.Instance, reaction: Reaction) !
     const schedule = try state.enqueue({}, element, element.ctx, reaction, acquireRoot);
     ce.markEnqueued(element);
     if (!schedule) return;
-    const agent = element.ctx.agent orelse invariant.fail(@src(), "an element that enqueues a reaction has an agent");
-    engine.queueMicrotask(agent, runBackup, state) catch {
+    if (element.ctx.agent == null) invariant.fail(@src(), "an element that enqueues a reaction has an agent");
+    // [window_agent_microtask_queues] In the element's window agent's queue
+    // (engine.queueAgentMicrotask): the backup element queue is that agent's.
+    engine.queueAgentMicrotask(element.ctx, runBackup, state) catch {
         // No microtask was accepted. Drop the queued work; it must not stay
         // held on a queue that no future checkpoint will visit.
         state.cancelBackup();
@@ -113,10 +130,10 @@ pub fn takeReturnedValue(realm: runtime.Context, value: engine.Owned) !void {
     var accepted = false;
     defer if (!accepted) value.release();
     const state = stateForRealm(realm) orelse return error.InvalidStateError;
-    const agent = realm.agent orelse return error.InvalidStateError;
+    if (realm.agent == null) return error.InvalidStateError;
     const schedule = try state.returns.append(realm, value);
     accepted = true;
-    if (schedule) engine.queueMicrotask(agent, releaseReturns, state) catch |err| {
+    if (schedule) engine.queueAgentMicrotask(realm, releaseReturns, state) catch |err| {
         // No callback can release this list. Drop every accepted root now and
         // reject the operation instead of exposing an unrooted Instance result.
         state.returns.releaseAll();
@@ -130,18 +147,18 @@ fn releaseReturns(data: ?*anyopaque) void {
 }
 
 pub fn clearRealm(realm: runtime.Context) void {
-    const state = stateForRealm(realm) orelse return;
+    const state = existingStateForRealm(realm) orelse return;
     state.clearRealm(realm);
 }
 
 pub fn clearElement(element: *runtime.Instance) void {
-    const state = stateForRealm(element.ctx) orelse return;
+    const state = existingStateForRealm(element.ctx) orelse return;
     state.clearElement(element);
 }
 
 pub fn cancelElement(element: *runtime.Instance) void {
     // endAgent may already have forgotten its host during final collection.
-    const state = stateForRealm(element.ctx) orelse return;
+    const state = existingStateForRealm(element.ctx) orelse return;
     state.cancelElement(element);
 }
 
