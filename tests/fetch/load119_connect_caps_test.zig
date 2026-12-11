@@ -15,15 +15,16 @@
 //! These tests inject short caps - the kernel's timeout is not something a
 //! test can shorten - and show that each cap ends the phase it caps, through
 //! the Browser's network thread (NetworkScheduler):
-//! - a listener whose accept queue is full drops every new SYN (Linux
-//!   tcp_conn_request: sk_acceptq_is_full -> drop; XNU sonewconn refuses past
-//!   the queue limit), so a connect to it never completes: the connect cap
-//!   ends it;
+//! - a listener whose accept queue is full drops every new SYN on Linux
+//!   (tcp_conn_request: sk_acceptq_is_full -> drop), so a connect to it never
+//!   completes: the connect cap ends it (Linux only: macOS resets such a
+//!   connect at once);
 //! - a listener that never accepts still completes the TCP handshake for a
 //!   queued connection (the kernel does it), and nobody ever reads the
 //!   ClientHello: the TLS cap ends it, long before the connect cap.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const clock = @import("clock");
 const fetch = @import("fetch");
@@ -136,6 +137,13 @@ const FullQueue = struct {
 };
 
 test "a connect the kernel never completes ends at the request's connect cap, as a timeout" {
+    // Only Linux drops the SYNs of a listener whose accept queue is full. On
+    // macOS a listen backlog of 0 is no limit and past a backlog of 1 the
+    // next connect is reset at once (measured on macOS 27: 300 connects
+    // with backlog 0; with 1, the second reset), so no loopback listener
+    // there leaves a connect hanging; the cap is curl's
+    // CURLOPT_CONNECTTIMEOUT_MS on both, and http_fetch.zig pins its value.
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
     try network.globalInit();
     defer network.globalCleanup();
     var queue: FullQueue = undefined;
