@@ -1578,6 +1578,25 @@ instruction window is noted (`cost (shadow): ...`) and never read as the pair; t
 before. Main sets `accepted` after the shadow week: then a Linux instruction window is the pair where no Mac
 pair is, and a memory-relevant diff takes its memory pass from a Mac window of the same tip and base.
 
+**How a lane runs its Linux job** (the shadow week; after it, in place of the Mac pair for time and instructions):
+
+```bash
+# 1. the tip's console, on server2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
+#    repl, repl.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) commit=<sha40> v8=<ver>
+crane-remote.sh --os linux <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
+# 2. the base: the cost base of the day's Linux store (built once on server2, copied to server1)
+tmp/remote/costbase.sh ensure server2        # and `ensure server1` when the job goes there
+# 3. the server a job starts on first (server2 unless it is down: a job waits only for a running window)
+tmp/remote/crane-pool.sh cost-host --os linux --job
+# 4. on server1, the tip console copied byte for byte from server2 (scp between the servers, sha256sum -c there)
+# 5. the job: the whole suite or the row map's --only, D and C, seven launches a side
+crane-pool.sh queue <server> <mirror> job --est 60 --note '...' \
+  '<bins>/tip-<sha>/perf_bench window --verdict=instructions --tip=<bins>/tip-<sha> --tip-commit=<sha> \
+     $(costbase.sh words <server>) --steps=D,C --out=<mirror>/tmp/linux-<sha> --tree-head=... --stop-file=...'
+# 6. both outs done (the Mac pair as before): the shadow line
+tmp/remote/shadow-pair.sh <lane> <mac host> <mac out> <server> <linux out>
+```
+
 **The shadow week** (`perf_bench shadow --mac=<pair out> --linux=<pair out>`, shadow.zig): every lane pair
 runs on chat3 as before and as a Linux job; the tool compares them row by row and its last line goes to
 held-files.md:
