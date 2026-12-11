@@ -81,3 +81,58 @@ fn lazyImagesLoadAtOnce() !void {
 test "loading=lazy images load at once without a renderer, a display:none one too" {
     try helpers.onFreshThread(lazyImagesLoadAtOnce);
 }
+
+fn unrenderedLazyFramesWait() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\globalThis.loads = { none: 0, hidden: 0 };
+        \\globalThis.frames_ = {};
+        \\for (const id of ['none', 'hidden']) {
+        \\  const frame = document.createElement('iframe');
+        \\  frame.loading = 'lazy';
+        \\  if (id === 'none') frame.style.display = 'none'; else frame.hidden = true;
+        \\  frame.srcdoc = '<p id=p>lazy</p>';
+        \\  frame.onload = () => loads[id]++;
+        \\  frames_[id] = frame;
+        \\  document.body.appendChild(frame);
+        \\}
+    );
+    var turn: usize = 0;
+    while (turn < 40) : (turn += 1) _ = try page.browser.runEventLoopBlocking(5);
+    try expectValue(page, "loads.none + ' ' + loads.hidden", "0 0");
+    try expectValue(page, "String(frames_.none.contentDocument.getElementById('p')) + ' ' + String(frames_.hidden.contentDocument.getElementById('p'))", "null null");
+}
+
+// [ruling survey1-22]: a display:none or hidden loading=lazy iframe is not
+// being rendered, so it waits (lane ifr1) - as Chrome 157, Firefox 161 and
+// Safari 27.0 all leave it unloaded (probe 2026-12-10,
+// wpt-results/lanes/survey1-d/repro/probe-lazy-browsers-crane-82b20a82a.jsonl).
+test "a display:none or hidden loading=lazy iframe waits, as all three browsers leave it" {
+    try helpers.onFreshThread(unrenderedLazyFramesWait);
+}
+
+fn hiddenEagerFrameRunsItsScript() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\globalThis.messages = [];
+        \\addEventListener('message', event => messages.push(event.data));
+        \\globalThis.loads = 0;
+        \\const frame = document.createElement('iframe');
+        \\frame.hidden = true;
+        \\frame.width = '0';
+        \\frame.height = '0';
+        \\frame.onload = () => loads++;
+        \\frame.src = 'data:text/html,<script>parent.postMessage("ran", "*")<\/script>';
+        \\document.body.appendChild(frame);
+    );
+    try pumpUntil(page, "loads === 1 && messages.includes('ran')", 400);
+}
+
+// The user's point ([ruling survey1-21]): Phoenix's live reloader is a hidden,
+// zero-size iframe with no loading attribute - it loads and runs its script
+// without a renderer.
+test "a hidden zero-size iframe with no loading attribute loads and runs its script (the live-reload shape)" {
+    try helpers.onFreshThread(hiddenEagerFrameRunsItsScript);
+}
