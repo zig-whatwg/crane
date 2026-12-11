@@ -1016,6 +1016,10 @@ pub const NetworkThread = struct {
     /// kHTTP2ThrottleMs (net/http/http_stream_factory_job.h), 300 ms
     /// (`endThrottles`).
     const session_wait_ns: u64 = 300 * std.time.ns_per_ms;
+    /// The shortest wait for a TLS handshake's cap (`waitMs`): its deadline
+    /// is checked in the perform that follows the wait, so one already past
+    /// waits this long rather than none.
+    const handshake_check_floor_ns: u64 = 10 * std.time.ns_per_ms;
 
     /// The thread's stack (2 MiB of address space; pages only as touched):
     /// curl's state machines and BoringSSL's handshakes (with kit/curl's
@@ -1512,13 +1516,27 @@ pub const NetworkThread = struct {
     }
 
     /// How long the next wait may last: until the next emulated latency
-    /// comes due, or as long as curl's own sockets and timers say.
+    /// comes due, a TLS handshake under way reaches its cap, or as long as
+    /// curl's own sockets and timers say.
     fn waitMs(self: *NetworkThread, now: u64) c_int {
         var wait: u64 = std.math.maxInt(u64);
         for (self.driving.items) |ex| {
             // A wait for a session ends at its throttle (`endThrottles`).
             if (ex.in_multi and ex.waits_for_session and !ex.throttle_over and ex.ended == null) {
                 wait = @min(wait, (ex.added_at_ns + session_wait_ns) -| now);
+                continue;
+            }
+            // A TLS handshake under way ends at its own cap (Chrome's
+            // kSSLHandshakeTimeout: backend.tls_handshake_cap_ms), which
+            // curl knows nothing of: its next timer is the connect cap,
+            // minutes away. The progress callback ends the handshake in the
+            // perform after this wait (Transfer.tlsHandshakeDeadlineNs) - a
+            // wait of at least `handshake_check_floor_ns`, so that a
+            // deadline already past is never a busy loop.
+            if (ex.in_multi and ex.ended == null) {
+                if (ex.transfer) |transfer| if (transfer.tlsHandshakeDeadlineNs()) |deadline| {
+                    wait = @min(wait, @max(deadline -| now, handshake_check_floor_ns));
+                };
                 continue;
             }
             if (ex.in_multi or ex.ended != null or ex.slot_waiting.load(.acquire)) continue;
