@@ -11,9 +11,13 @@
 //! - Linux (proc_linux.zig, lane tl2): /proc/<pid>/stat and
 //!   /proc/<pid>/status. The footprint is RssAnon + VmSwap, the process's
 //!   own anonymous memory, resident or swapped; CPU moves in clock ticks
-//!   (10 ms); instructions and cycles are not measured (0, which the
-//!   collector writes as "not measured"). Every published figure is macOS's: a Linux row is
-//!   compared only with a Linux row of the same host.
+//!   (10 ms); no process's own instructions or cycles (0). They are the
+//!   launch's instead (`LaunchCounts`, perf_event_linux.zig, lane icount1):
+//!   user-space counters opened before the engine starts and inherited by
+//!   every process and thread it starts, where the host lets the user count
+//!   (kernel.perf_event_paranoid 2 or less); where it does not, none (the
+//!   collector writes "not measured"). Every published figure is macOS's: a
+//!   Linux row is compared only with a Linux row.
 //!
 //! The set is the launched process and all its descendants, plus - for an
 //! engine whose processes launchd starts, Safari's WebKit processes - every
@@ -45,8 +49,9 @@ pub const supported = switch (builtin.os.tag) {
     else => false,
 };
 
-/// Whether the host counts the instructions a process retires
-/// (`Usage.instructions`); where it does not, they read 0.
+/// Whether the host counts the instructions each process retires
+/// (`Usage.instructions`); where it does not, they read 0. Linux counts a
+/// launch's instead, where the host allows it (`LaunchCounts`).
 pub const counts_instructions = builtin.os.tag == .macos;
 
 /// Now, in the clock a process's start time uses.
@@ -96,6 +101,39 @@ pub fn resetPeak(pid: i32) bool {
 /// so).
 pub const max_processes = 256;
 
+/// What a launch's own counters have read since the launch: the
+/// instructions and cycles every process and thread of its engine retired,
+/// each counted from its first instruction, and the first process's main
+/// thread's instructions alone. Linux's (perf_event_linux.zig, lane icount1):
+/// counters the runner opened before the engine started, inherited by every
+/// process and thread it starts; user space only. 0 where none was opened
+/// (macOS, whose per-process figures are `Usage.instructions`; a Linux host
+/// that refuses the counters).
+pub const LaunchCounts = struct {
+    instructions: u64 = 0,
+    cycles: u64 = 0,
+    main_instructions: u64 = 0,
+
+    pub fn add(a: LaunchCounts, b: LaunchCounts) LaunchCounts {
+        return .{
+            .instructions = a.instructions + b.instructions,
+            .cycles = a.cycles + b.cycles,
+            .main_instructions = a.main_instructions + b.main_instructions,
+        };
+    }
+};
+
+/// Where a selector's launch counts are read: a launch's counters, or a
+/// test's figures.
+pub const CounterSource = struct {
+    ctx: *const anyopaque,
+    readFn: *const fn (ctx: *const anyopaque) LaunchCounts,
+
+    pub fn read(s: CounterSource) LaunchCounts {
+        return s.readFn(s.ctx);
+    }
+};
+
 /// Which processes belong to an engine.
 pub const Selector = struct {
     /// The launched process: it and its descendants.
@@ -106,6 +144,10 @@ pub const Selector = struct {
     /// WebKit processes, there before the launch, are not the engine's.
     names: []const []const u8 = &.{},
     started_after: u64 = 0,
+    /// The launch's counters, read with the set (Linux); null where the
+    /// launch has none, and for a reading that wants memory alone (the
+    /// sampler's: a read of an inherited counter reaches every thread).
+    counters: ?CounterSource = null,
 };
 
 /// The pids of the set, into `out`; how many.
@@ -175,6 +217,8 @@ pub fn named(names: []const []const u8, started_after: u64, out: []i32) usize {
 pub const Reading = struct {
     count: usize = 0,
     usages: [max_processes]Usage = undefined,
+    /// The launch's counters at the reading (`Selector.counters`).
+    counted: LaunchCounts = .{},
 
     pub fn take(sel: Selector) Reading {
         var r: Reading = .{};
@@ -186,6 +230,7 @@ pub const Reading = struct {
                 r.count += 1;
             }
         }
+        if (sel.counters) |c| r.counted = c.read();
         return r;
     }
 
@@ -245,6 +290,12 @@ pub const Reading = struct {
             d.instructions += u.instructions -| ins0;
             d.cycles += u.cycles -| cyc0;
         }
+        // The launch's own counters (Linux): every process and thread of the
+        // engine from its first instruction, so nothing is lost to a process
+        // that started or ended between the readings.
+        d.instructions += r.counted.instructions -| before.counted.instructions;
+        d.cycles += r.counted.cycles -| before.counted.cycles;
+        d.main_instructions = r.counted.main_instructions -| before.counted.main_instructions;
         return d;
     }
 };
@@ -253,6 +304,9 @@ pub const Delta = struct {
     cpu_ns: u64 = 0,
     instructions: u64 = 0,
     cycles: u64 = 0,
+    /// The launch's first process's main thread alone, where the launch
+    /// counts it (`LaunchCounts.main_instructions`); 0 elsewhere.
+    main_instructions: u64 = 0,
 
     pub fn cpuMs(d: Delta) f64 {
         return @as(f64, @floatFromInt(d.cpu_ns)) / 1e6;
@@ -308,6 +362,52 @@ fn isVirtualizedMacOS() bool {
     var len: usize = @sizeOf(c_int);
     if (std.c.sysctlbyname("kern.hv_vmm_present", &val, &len, null, 0) != 0) return false;
     return val != 0;
+}
+
+test "a launch's counters: the delta between two readings is theirs beside the per-process figures, and the main thread's apart" {
+    var before: Reading = .{};
+    before.usages[0] = .{ .pid = 10, .cpu_ns = 1_000, .instructions = 0, .cycles = 0, .footprint = 1, .resident = 1 };
+    before.count = 1;
+    before.counted = .{ .instructions = 5_000_000, .cycles = 9_000_000, .main_instructions = 2_000_000 };
+    var after = before;
+    after.usages[0].cpu_ns = 4_000;
+    after.counted = .{ .instructions = 7_500_000, .cycles = 12_000_000, .main_instructions = 2_600_000 };
+    const d = after.since(&before);
+    try testing.expectEqual(@as(u64, 3_000), d.cpu_ns);
+    try testing.expectEqual(@as(u64, 2_500_000), d.instructions);
+    try testing.expectEqual(@as(u64, 3_000_000), d.cycles);
+    try testing.expectEqual(@as(u64, 600_000), d.main_instructions);
+    // macOS: the per-process figures alone, and no launch counter: as before.
+    var mac0: Reading = .{};
+    mac0.usages[0] = .{ .pid = 10, .cpu_ns = 0, .instructions = 100, .cycles = 200, .footprint = 1, .resident = 1 };
+    mac0.count = 1;
+    var mac1 = mac0;
+    mac1.usages[0].instructions = 350;
+    mac1.usages[0].cycles = 600;
+    const dm = mac1.since(&mac0);
+    try testing.expectEqual(@as(u64, 250), dm.instructions);
+    try testing.expectEqual(@as(u64, 400), dm.cycles);
+    try testing.expectEqual(@as(u64, 0), dm.main_instructions);
+}
+
+test "a selector's counters are read with its set, and a selector without them reads none" {
+    if (!supported) return error.SkipZigTest;
+    const Fake = struct {
+        counts: LaunchCounts,
+        fn read(ctx: *const anyopaque) LaunchCounts {
+            const self: *const @This() = @ptrCast(@alignCast(ctx));
+            return self.counts;
+        }
+    };
+    const fake: Fake = .{ .counts = .{ .instructions = 42, .cycles = 84, .main_instructions = 21 } };
+    const me: i32 = @intCast(std.c.getpid());
+    const with = Reading.take(.{ .root = me, .counters = .{ .ctx = &fake, .readFn = Fake.read } });
+    try testing.expect(with.count >= 1);
+    try testing.expectEqual(@as(u64, 42), with.counted.instructions);
+    try testing.expectEqual(@as(u64, 84), with.counted.cycles);
+    try testing.expectEqual(@as(u64, 21), with.counted.main_instructions);
+    const without = Reading.take(.{ .root = me });
+    try testing.expectEqual(@as(u64, 0), without.counted.instructions);
 }
 
 test "this process reads: CPU and a footprint, and instructions where the host counts them" {

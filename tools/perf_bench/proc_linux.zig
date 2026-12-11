@@ -17,13 +17,16 @@
 //!   than 4.5, which has no RssAnon, it is VmRSS + VmSwap;
 //! - resident: VmRSS (anonymous, file and shmem pages; for reference only,
 //!   as on macOS);
-//! - instructions: not measured. Counting them for a process set from
-//!   outside needs a perf_event_open counter on every thread, opened before
-//!   the thread runs or it misses what the thread already did; the journal
-//!   leaves the field out, and the report prints no instruction ratio for
-//!   such rows;
-//! - cycles: not measured, for the same reason; the journal leaves the
-//!   field out, and the report prints no clock for such rows;
+//! - instructions and cycles: none per process (Usage reads 0). Counting
+//!   them for a process set from outside needs a perf_event_open counter on
+//!   every thread, opened before the thread runs or it misses what the
+//!   thread already did. They are the launch's instead (lane icount1,
+//!   perf_event_linux.zig): counters the runner opens on a launcher thread
+//!   before the engine starts, inherited by every process and thread the
+//!   engine makes, read with the set (proc.Reading.counted). Where the host
+//!   refuses them (kernel.perf_event_paranoid 3 or more) the journal leaves
+//!   the fields out, and the report prints no instruction ratio or clock
+//!   for such rows;
 //! - start: starttime of /proc/<pid>/stat, in clock ticks since boot.
 //!
 //! The parsers take text, so they are tested on every OS; the readers use

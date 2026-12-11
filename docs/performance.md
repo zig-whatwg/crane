@@ -360,7 +360,8 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   for Safari the WebKit processes launchd starts, by name - through `proc_pid_rusage`: CPU (user
   + system), instructions retired, cycles, `phys_footprint` (Activity Monitor's Memory: each page
   counted once) and resident size. It answers only after reading, so the page is idle while it is read.
-  (On Linux the same set is read from `/proc`: "perf_bench on Linux".)
+  (On Linux the same set is read from `/proc`, and its instructions and cycles from the launch's own
+  inherited counters: "perf_bench on Linux".)
 - A timed row's CPU, instructions and cycles are the set's between its begin and end marks - its
   cycles over its CPU time are the clock it ran at, which the report gives in the time cell's
   title, so that a time that moved with the clock and not the code shows (GitHub #76); its memory,
@@ -547,10 +548,10 @@ its tests byte for byte; `perf_bench validate` reads journals the same way. The 
 | `status`, `message` | `ok`, `error`, `timeout`, `crash` or `unsupported`, and why |
 | `ops`, `wall_ms` | operations per sample and each sample's time (a chain: each step's load) |
 | `warmup` | a timed row's warm-up: the floor the run asked for (`min_runs`, `min_ms`) and what the page ran (`runs`, `ms`); absent from rows written before 2026-12-02 ("What each workload measures") |
-| `cpu_ms`, `instructions`, `cycles` | the process set's between the workload's marks; instructions and cycles where the host counts them (macOS; absent on Linux, and `cycles` from rows written before 2026-12-02) |
+| `cpu_ms`, `instructions`, `cycles` | the process set's between the workload's marks; instructions and cycles where the host counts them (macOS per process, kernel work included; Linux per launch, user space only, since 2026-12-10 and where `kernel.perf_event_paranoid` is 2 or less - "perf_bench on Linux"; absent elsewhere, and `cycles` from rows written before 2026-12-02) |
 | `memory` | footprint at start and end, peak, steady (`footprint_settled`), resident at end, processes |
 | `series` | a chain's footprint per step; instances' total with 1..k running |
-| `counters` | figures beyond the common ones: gc_bench rows' (Crane only), retained rows' collection, idle time and JS heap |
+| `counters` | figures beyond the common ones: gc_bench rows' (Crane only), retained rows' collection, idle time and JS heap; on Linux a timed row's `main_thread_instructions` (the launched process's main thread alone; the rest of `instructions` is its other threads' and processes') |
 | `launch_ms` | launch to the page's load mark |
 
 Journals are kept by round, outside git (`wpt-results/perf/rounds/<round>/...`, two levels below
@@ -1305,8 +1306,8 @@ by the window-to-window spread above: the daily full run of main is the net unde
 
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
-and a Linux pair counts no instructions (lane snap1's `parser.dom-parser` read instructions 1.096
-with its time within the bar). Both are left to **the daily full run of main** on a Mac: on chat3.local
+and a Linux pair counted no instructions until 2026-12-10 ("perf_bench on Linux"; lane snap1's
+`parser.dom-parser` read instructions 1.096 with its time within the bar). Both are left to **the daily full run of main** on a Mac: on chat3.local
 at 4:00 AM ET (`tmp/remote/daily-cost.sh`, LaunchAgent `com.crane.daily-cost`; chat3's clock is US
 Eastern, and the nightly holds server1 and chat.local, never chat3) ONE window is queued in chat3's
 window queue - it preempts nothing - which fetches main from GitHub into its own clone, builds main's
@@ -1447,9 +1448,22 @@ figure stays macOS's**:
   (the tables lanes mem2, idle1 and ev2 wrote before this read `VmRSS`: they are higher by those
   pages);
 - CPU: `utime + stime` of `/proc/<pid>/stat`, all threads, in clock ticks - 10 ms steps;
-- instructions and cycles: not measured (the journal's fields are absent, and the report gives a
-  Linux row no clock). A counter on a process set from outside misses what each thread did before
-  the counter was opened;
+- instructions and cycles (lane icount1, 2026-12-10, `tools/perf_bench/perf_event_linux.zig`):
+  the launch's, counted by the CPU's own counters through `perf_event_open(2)`. A counter opened on
+  a process set from outside misses what each thread did before it was opened, so the runner starts
+  each engine from a launcher thread that first opens two counters on itself with `inherit`: every
+  process and thread the engine makes gets its own copy from its first instruction, and a read of
+  the launcher's counter sums them, finished ones included - `perf stat -- <cmd>`'s own method
+  (tools/perf/util/evlist.c, `evlist__prepare_workload`). The launcher then waits blocked in
+  read(2), retiring nothing. A third counter, not inherited, counts the engine's main thread alone:
+  the timed record's `main_thread_instructions` counter. User space only (`exclude_kernel`), which
+  is what `kernel.perf_event_paranoid = 2` lets a user count of their own processes; macOS's figure
+  includes the kernel's work for the process, so a Linux count is compared only with a Linux
+  count. server1 and server2 are set to 2 (`/etc/sysctl.d/60-crane-perf.conf`); a host that refuses
+  the counters (3 or more, as Ubuntu ships) runs as before, its records carry no instructions, and
+  each launch's log says `perf_bench: instructions not counted`. The sampler reads memory only (a
+  read of an inherited counter reaches every thread of the engine). What the counts are worth,
+  measured: lesson testing-instruction-counts-carry-between-hosts-time-does-not.md;
 - the process set: the launched process and its descendants, from every thread's
   `/proc/<pid>/task/<tid>/children`;
 - `perf_bench gc-bench` runs each row under GNU time (`/usr/bin/time -v`): wall time and the
@@ -1482,9 +1496,11 @@ the arenas' free tops were most of the Linux spread). A Linux pair now reads:
   mem2 measured these values removing a 13% Linux-only excess (lane wrap1 batch 3: 99.1 against
   87.5 MB, then 87.8 against 87.1); their cost in time (`fetch.loopback-stream` x1.47) does not
   matter, because the memory pass reads no time. The arenas need nothing: Crane caps them itself;
-- **what it cannot read**: instructions (not counted on Linux), so an instruction-only regression is
-  left to the daily full run of main on a Mac ("Targeted and adaptive pairs"); CPU in 10 ms ticks (not
-  judged); no kernel high-water mark, so the peak is the 50 ms sampler's;
+- **what it cannot read**: until 2026-12-10, instructions, so an instruction-only regression was
+  left to the daily full run of main on a Mac ("Targeted and adaptive pairs"). Linux now counts them
+  (above), but no server is a timing host yet, and the instruction verdict on Linux comes with its own
+  A/A on each server; CPU in 10 ms ticks (not judged); no kernel high-water mark, so the peak is the
+  50 ms sampler's;
 - **the bar**: the same 3% and the same rules (a) and (b), a Linux row compared only with the same
   host's. A server joins `timing_hosts` only with an A/A of its own, as chat3 did: two copies of one
   console, the whole suite, 7 + 9 launches, the settings above. It passes when no row is over the bar
