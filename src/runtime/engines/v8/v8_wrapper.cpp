@@ -21773,6 +21773,28 @@ static MaybeLocal<Context> wasmConstructorRealm(Isolate* isolate, Local<Value> t
     }
 }
 
+// WebIDL "internally create a new object" steps 3.2-3.3: exactly one
+// Get(NewTarget, "prototype"); a primitive value selects the original
+// interface prototype in GetFunctionRealm(NewTarget). `index` is the
+// interface's slot in the realm's intrinsic prototypes.
+static MaybeLocal<Value> wasmConstructorPrototype(Isolate* isolate, Local<Context> context, Local<Object> new_target, uint32_t index) {
+    Local<Value> prototype;
+    if (!new_target->Get(context, String::NewFromUtf8Literal(isolate, "prototype")).ToLocal(&prototype)) return {};
+    if (prototype->IsObject()) return prototype;
+    Local<Context> target_realm;
+    if (!wasmConstructorRealm(isolate, new_target).ToLocal(&target_realm)) return {};
+    if (!ensureWasmAdapters(target_realm)) return {};
+    Local<Value> intrinsics;
+    if (!target_realm->Global()->GetPrivate(target_realm, wasmIntrinsicPrototypesKey(isolate)).ToLocal(&intrinsics)) return {};
+    if (!intrinsics->IsArray()) {
+        isolate->ThrowException(Exception::TypeError(
+            String::NewFromUtf8Literal(isolate, "WebAssembly constructor realm is not initialized")));
+        return {};
+    }
+    if (!intrinsics.As<Array>()->Get(target_realm, index).ToLocal(&prototype)) return {};
+    return prototype;
+}
+
 static void WasmConstructorConstruct(const FunctionCallbackInfo<Value>& info) {
     Isolate* isolate = info.GetIsolate();
     Local<Context> context = isolate->GetCurrentContext();
@@ -21784,25 +21806,6 @@ static void WasmConstructorConstruct(const FunctionCallbackInfo<Value>& info) {
     Local<Object> new_target = info[2].As<Object>();
     const uint32_t index = info.DataV2().As<Value>().As<Uint32>()->Value();
 
-    // WebIDL "internally create a new object" steps 3.2-3.3: exactly one
-    // Get, before any descriptor conversion; primitive values select the
-    // original interface prototype in GetFunctionRealm(NewTarget).
-    Local<Value> prototype;
-    if (!new_target->Get(context, String::NewFromUtf8Literal(isolate, "prototype")).ToLocal(&prototype)) return;
-    if (!prototype->IsObject()) {
-        Local<Context> target_realm;
-        if (!wasmConstructorRealm(isolate, new_target).ToLocal(&target_realm)) return;
-        if (!ensureWasmAdapters(target_realm)) return;
-        Local<Value> intrinsics;
-        if (!target_realm->Global()->GetPrivate(target_realm, wasmIntrinsicPrototypesKey(isolate)).ToLocal(&intrinsics)) return;
-        if (!intrinsics->IsArray()) {
-            isolate->ThrowException(Exception::TypeError(
-                String::NewFromUtf8Literal(isolate, "WebAssembly constructor realm is not initialized")));
-            return;
-        }
-        if (!intrinsics.As<Array>()->Get(target_realm, index).ToLocal(&prototype)) return;
-    }
-
     std::vector<Local<Value>> args;
     args.reserve(arguments->Length());
     for (uint32_t i = 0; i < arguments->Length(); ++i) {
@@ -21810,12 +21813,35 @@ static void WasmConstructorConstruct(const FunctionCallbackInfo<Value>& info) {
         if (!arguments->Get(context, i).ToLocal(&value)) return;
         args.push_back(value);
     }
+
+    // When NewTarget.prototype is read, against the argument conversion the
+    // native constructor does. WebIDL's interface object steps convert the
+    // arguments first (step 7, overload resolution), then internally create
+    // the object (step 8, the Get above). The browsers split by interface
+    // (probe tmp/probes/conf4 wasm-order-diag, 2026-12-11; GH #246):
+    // - Exception (index 7; 5/6 held 13.1's JSPI Promise intrinsics: empty):
+    //   Firefox 161 reads the payload, options.traceStack, then the prototype;
+    //   Safari (WebKit 22625) the payload, then the prototype (it has no
+    //   traceStack); Chrome 157 the prototype first. Golden rule 2: the
+    //   majority, which is the spec - arguments first ([ruling conf4-2]).
+    // - Memory, Table, Global: Chrome 157 and Safari read the prototype
+    //   before the descriptor, Firefox 161 after it. Golden rule 2: the
+    //   majority, prototype first (tests/v8/wj1_wasm_constructor_test "reads
+    //   NewTarget prototype once before argument getters").
+    // - Module and Instance convert nothing observable.
+    const bool arguments_first = index == 7;
+    Local<Object> made;
     // Memory's and Table's descriptors go to V8 as they are: it reads
     // `address` itself since 13.3 (see the section comment).
-    Local<Object> made;
-    if (!original->NewInstance(context, static_cast<int>(args.size()), args.data()).ToLocal(&made)) return;
-    // Index 7 is Exception (5/6 held 13.1's JSPI Promise intrinsics: empty).
-    if (index == 7 && !wasmCaptureExceptionStack(context, made)) return;
+    if (arguments_first) {
+        if (!original->NewInstance(context, static_cast<int>(args.size()), args.data()).ToLocal(&made)) return;
+        // At once, before the prototype Get can run script.
+        if (!wasmCaptureExceptionStack(context, made)) return;
+    }
+    Local<Value> prototype;
+    if (!wasmConstructorPrototype(isolate, context, new_target, index).ToLocal(&prototype)) return;
+    if (!arguments_first &&
+        !original->NewInstance(context, static_cast<int>(args.size()), args.data()).ToLocal(&made)) return;
     // WebIDL step 9. The native constructor makes the Wasm internal slots;
     // only its externally observable prototype needs adapting.
     if (!made->GetPrototype()->StrictEquals(prototype) && !made->SetPrototype(context, prototype).FromMaybe(false)) return;
@@ -22653,6 +22679,30 @@ bool CrossOriginAccessCheck(Local<Context> accessing_context, Local<Object> acce
 /// Reflect.*), and V8 gives the callback no way to tell the operations apart.
 /// So Crane throws a SecurityError there, as Chrome does on the same V8. That
 /// is a deviation from the spec, which Firefox and Safari follow.
+///
+/// Deviation, blocked on V8 ([ruling conf4-1], GH #245): no callback can give
+/// the spec's answers. V8 15.7's JSObject::SetPrototype and
+/// JSObject::PreventExtensions (src/objects/js-objects.cc) call
+/// Isolate::ReportFailedAccessCheck, which always throws - the callback's
+/// exception, else TypeError kNoAccess (src/execution/isolate.cc) - so
+/// Reflect.setPrototypeOf / Reflect.preventExtensions can never return
+/// false (or true, for a null prototype), and the callback is called alike
+/// (target, ACCESS_HAS, data) for every operation. A for-in over a
+/// cross-origin WindowProxy yields nothing, where the spec's
+/// EnumerateObjectProperties yields the child navigables' indices:
+/// KeyAccumulator::CollectOwnKeys (src/objects/keys.cc) stops at a failed
+/// access check in its prototype-walking mode, after the old [[Enumerate]]
+/// that ES2016 removed. Blink is the same by design
+/// (BindingSecurity::FailedAccessCheckFor always throws SecurityError).
+/// wpt.fyi, html/browsers/origin/cross-origin-objects/cross-origin-objects.html
+/// "[[SetPrototypeOf]] should return false", "[[PreventExtensions]] should
+/// return false cross-origin objects" and "Can only enumerate safelisted
+/// enumerable properties": Chrome fails, Firefox and Safari pass (aligned
+/// stable runs at WPT 9145fa2dc4). Crane's tests
+/// crane/bf1-cross-origin-internal-methods.html and
+/// crane/og3-cross-origin-internal-{methods,isolated}.html pin the spec's
+/// answers and stay failing until V8 offers a way; V8's sources are never
+/// patched (scripts/build-v8-15.7.sh).
 void CrossOriginFailedAccessCheck(Local<Object> target, AccessType type, Local<Value> data) {
     (void)type;
     (void)data;
