@@ -20,6 +20,9 @@
 //!   sentinel intersects at once, so the page fetches the next page of 25
 //!   posts (each with an image) back to back, its document growing.
 //! - `/mixed.html`: all of the above at once.
+//! - `/heavy.html`: 4 setTimeout(0) chains whose every task runs 500 ms - a
+//!   page whose tasks each return, but whose queue always holds about 2 s
+//!   of them.
 //! - `/data?..`: a short text; `/slow?..`: the same after 100 ms;
 //!   `/img?..`: a 1x1 GIF.
 //!
@@ -86,6 +89,10 @@ const feed_js =
     \\})();
 ;
 
+const heavy_js =
+    \\for (let i = 0; i < 4; i++) { (function f() { const end = performance.now() + 500; while (performance.now() < end) {} window.n = (window.n || 0) + 1; setTimeout(f, 0); })(); }
+;
+
 fn page(comptime title: []const u8, comptime body: []const u8, comptime script: []const u8) []const u8 {
     return "<!doctype html><title>" ++ title ++ "</title>" ++ body ++ "<script>window.n = 0;\n" ++ script ++ "</script>";
 }
@@ -96,6 +103,7 @@ pub const channel_html = page("channel", "<p>channel", channel_js);
 pub const fetches_html = page("fetches", "<p>fetches", fetches_js);
 pub const fanout_html = page("fanout", "<p>fanout", fanout_js);
 pub const feed_html = page("feed", "<div id=feed></div>", feed_js);
+pub const heavy_html = page("heavy", "<p>heavy", heavy_js);
 pub const mixed_html = page("mixed", "<div id=feed></div>", timers_js ++ messages_js ++ channel_js ++ fetches_js ++ fanout_js ++ feed_js);
 
 /// A 1x1 transparent GIF.
@@ -175,6 +183,8 @@ pub const Site = struct {
             .{ .body = fanout_html }
         else if (std.mem.eql(u8, path, "/feed.html"))
             .{ .body = feed_html }
+        else if (std.mem.eql(u8, path, "/heavy.html"))
+            .{ .body = heavy_html }
         else if (std.mem.eql(u8, path, "/mixed.html"))
             .{ .body = mixed_html }
         else if (std.mem.eql(u8, path, "/data"))
