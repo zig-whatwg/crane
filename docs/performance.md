@@ -1786,6 +1786,39 @@ perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
   --out=<linux rounds>/14/journal.jsonl W1-a.jsonl W1-b.jsonl
 ```
 
+## The daily Linux report, Safari's week, and the browsers on the servers
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes"; [ruling linperf1-1]: server1 only, after the nightly releases
+it; the gh-pages push from this Mac, never a key on the servers): /performance/ is published every day from Linux,
+and Safari's section every week from a Mac. The scripts are pool tooling (`tmp/remote/`, outside git):
+
+| When (US Eastern) | Where | What |
+|---|---|---|
+| 2:30 AM daily | server2, systemd user timer `crane-daily-linux-build` | `daily-linux.sh build`: ONE job on server2's keeper - main from GitHub into its own clone, the release console for `-Dcpu=baseline` with perf_bench, frozen (SHA256SUMS, BUILD_INFO `host=server2`), the pages (`tests/perf`) and the first-parent merges since the last round beside it, copied byte for byte to server1 and checked there. Main that has not moved builds nothing |
+| 4:00 AM daily | server1, systemd user timer `crane-daily-linux` | `daily-linux.sh enqueue`: ONE short window on server1 (est 170 min), drained like any window, after the nightly's hold |
+| in the window | server1 | `daily-linux.sh run`: today's console (`crane`) against the last round's (`crane_control`), Chrome, Firefox, Lightpanda and Ladybird from `~/crane-browsers` (each checked against its sha256 first), 5 runs, Lightpanda skipping `frames.html`, `storage.html` and `observers-mutation-deliver.html` (`perf_bench run --skip=lightpanda:<page>`: it hangs to the page's timeout there); the journal into `~/crane-perf/linux/<round>/` with its `note.txt` (the merges); the report rendered (`perf_bench report --journals=~/crane-perf/linux --archive=~/crane-perf/macos --safari=~/crane-perf/safari`); one events line |
+| 5:00 AM Sundays | chat.local, LaunchAgent `com.crane.safari-weekly` | `safari-weekly.sh enqueue`: ONE short window on chat.local (est 100): main's apple_m1 console, built in the window, and Safari, 5 runs, the suite but `blob.html` (Safari hangs there); the journal into `~/crane-work/safari-weekly-bins/week-<date>/` |
+| 7:00 and 8:00 AM daily | this Mac, LaunchAgent `com.crane.perf-publish` | `perf-publish.sh run`: Safari's newest week carried to server1's store, the report rendered again there, `performance/` fetched into the dedicated worktree `.claude/worktrees/gh-pages-perf` (detached at origin/gh-pages), committed ("performance: round <n>L (<date>)") and pushed (a rejected push: fetch, rebase, three tries), and the Pages build checked (`gh api .../pages/builds/latest`, a build asked for when it lags) |
+
+Each step's end is one events line through its host's keeper (the relay copies it into held-files.md): a note with
+the round's headline, or an ALERT naming what failed. The rounds are numbered on from 14L: a daily round is the last
+round + 1, labelled `<n>L`, its note generated from the merges.
+
+**The browsers on the servers** (the user, 2026-12-10 8:31 PM ET: permanent, version-pinned copies in
+`~/crane-browsers` on server1 and server2, the user's home only, nothing system-wide; upgraded only on purpose):
+`tmp/remote/crane-browsers-linux.sh`, run on each server:
+- `install`: Chrome for Testing (linux64), Firefox (the linux-x86_64 release), the Lightpanda nightly
+  (`lightpanda-x86_64-linux`, by its fixed download URL: the GitHub API answers 403 to the servers' unauthenticated
+  calls) and the Ladybird Alpha AppImage (its sha256 checked against `download.ladybird.org/releases.json`, then
+  extracted: the browser and `ladybird-driver`). The first install takes round 14L's releases (Chrome 160.0.8195.19,
+  Firefox 162.0, Ladybird 2026.50.0; Lightpanda's rolling nightly as of that day);
+- `~/crane-browsers/PINS`: one line per browser (version, binary, sha256, the pin's public build text, WebDriver,
+  source URL); `~/crane-browsers/HISTORY`: every install and upgrade with its time;
+- `verify` (every binary against its sha256: the daily window runs it first), `check` (the newest each source
+  offers: exit 10 when one is newer - a decision, never automatic), `upgrade <browser> [<version>]` (installs it,
+  moves its PINS line, records the change in HISTORY), `pins <dir>` (perf_bench's `.pin` files), `prune`.
+Every row of a round names its browser's version and binary sha256, so the page names exactly what ran.
+
 ## The browsers on chat.local
 
 Each browser is pinned under `~/crane-browsers/` with a setup script that checks for an update
