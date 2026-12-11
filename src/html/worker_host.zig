@@ -2192,6 +2192,16 @@ pub fn serializePortMessage(
     // What the message does not take: the platform object list, or all of
     // it on failure.
     defer result.deinit(allocator);
+    // A Blob carried by reference - its data in the sidecar, `realm`'s
+    // memory - is copied to the message's when that is other memory: a
+    // message to a service worker the Profile's manager runs outlives the
+    // sender's Browser (lane conc1 B6a-2, [ruling conc1-51]), as a port
+    // message on a Profile's channel does (MessagePort, B6a-1).
+    if (result.attachments) |attachments| if (!port_channels.sameMemory(allocator, realm.allocator)) {
+        const copied = try @import("dom").blob_bytes.attachmentsForProfile(attachments, allocator);
+        attachments.release();
+        result.attachments = copied;
+    };
 
     // Step 5.5: each transferred object's data holder. A holder made and
     // then not taken by a message is discarded (a port's peer hears
@@ -2820,14 +2830,11 @@ const SharedConnect = struct {
         const allocator = if (manager.home) |home| home.scope.allocator else self.allocator;
         // 7. The worker's environment, as its reserved client until its
         // realm adopts it (Service Workers 2.5.2). Released unless the
-        // worker's thread takes it. A worker the Profile hosts reserves none
-        // until the service worker manager is the Profile's too (lane conc1
-        // B6a-2): this Browser's manager would reserve it, and the worker's
-        // realm - the Profile's - would become a client of another; until
-        // then it is controlled by no page's registration
-        // ([ruling conc1-46]; tests/html/conc1_profile_shared_worker_test.zig
-        // pins it, and B6a-2 flips that test).
-        var reserved_client = if (manager.home != null) null else @import("dom").service_worker_clients.reserve(self.owner_realm, .shared_worker, self.url);
+        // worker's thread takes it. A worker the Profile hosts is reserved in
+        // the Profile's service worker manager - the one its realm becomes a
+        // client of (lane conc1 B6a-2, [ruling conc1-51]; the interim of
+        // [ruling conc1-46] reserved none).
+        var reserved_client = @import("dom").service_worker_clients.reserve(self.owner_realm, .shared_worker, self.url);
         defer @import("dom").service_worker_clients.release(reserved_client);
         // 12. Fetch a classic worker script, or - for a module worker - the
         // root of its module worker script graph (the rest is fetched in the
@@ -5047,7 +5054,8 @@ pub const ServiceScope = struct {
     worker_id: u64,
     registration_id: u64,
     /// The service worker manager. BORROWED: it outlives every service
-    /// worker thread (the Browser's end joins them before its scope ends).
+    /// worker thread (the end of its scope - its Browser's, or its
+    /// Profile's - joins them before the scope ends).
     manager: *anyopaque,
     hooks: *const ServiceHooks,
 };
