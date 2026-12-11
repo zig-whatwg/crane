@@ -614,14 +614,7 @@ fn flatParentOf(node: *runtime.Instance) ?*runtime.Instance {
 
 /// The target's layout box from the platform, if it lays out and gives one.
 fn layoutBoxOf(target: *runtime.Instance) ?@import("platform").BoxMetrics {
-    const platform = @import("platform");
-    if (platform.capabilities.layout == .unsupported) {
-        return null;
-    } else {
-        const browser = @import("html").platform_state.of(target.ctx) orelse return null;
-        const document = interfaces.Node.get_ownerDocument(target) catch null;
-        return platform.layoutBox(browser, dom.image_sources.layoutNode(document), dom.image_sources.layoutNode(target));
-    }
+    return @import("html").layout_reads.layoutBox(target);
 }
 
 const Padding = struct { top: f64 = 0, right: f64 = 0, bottom: f64 = 0, left: f64 = 0 };

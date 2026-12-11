@@ -848,12 +848,34 @@ fn computeIntersections(internal: *InternalState) !void {
         // with step 4's zero targetRect and intersectionRect.
         const skipped = skipsToStep11(internal, target);
 
-        // Step 7: targetRect, the target's bounding box - or step 4's zero
-        // rect for a skipped target.
-        const bounding_rect = if (skipped)
-            try interfaces.DOMRectReadOnly.call_constructor(internal.ctx, webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0))
-        else
-            try interfaces.Element.call_getBoundingClientRect(target);
+        // Step 7: targetRect, "the DOMRectReadOnly obtained by getting the
+        // bounding box for target" - CSSOM View's steps 2-4
+        // (dom.client_rects.boundingRect) over the renderer's client rects for
+        // it (html.layout_reads, the read Element.getBoundingClientRect
+        // takes) - or step 4's zero rect for a skipped target.
+        const rects_allocator = internal.ctx.allocator;
+        const rects: []const @import("platform").Rect = if (skipped) &.{} else try @import("html").layout_reads.clientRects(target, rects_allocator);
+        defer rects_allocator.free(rects);
+        // A target with NO BOX - display:none on it or an ancestor,
+        // display:contents, disconnected, and with no renderer every target
+        // (D3; docs/platform-protocol.md 6.9) - intersects nothing: its one
+        // entry has isIntersecting false, intersectionRatio 0, and a zero
+        // boundingClientRect, intersectionRect and rootBounds. Golden rule 2,
+        // no newer spec, all three browsers aligned: read literally, step 11
+        // makes step 7's zero rect at the origin edge-adjacent to rootBounds,
+        // so intersecting at ratio 1, but Chrome 157, Firefox 161 and Safari
+        // 27.0 all answer as above (probed 2026-12-10, Crane test
+        // crane/survey1-320-io-no-box.html; WPT intersection-observer/
+        // display-none.html and display-contents.html expect the same).
+        // Blink IntersectionGeometry treats a target with no LayoutObject as
+        // invalid geometry, Gecko DOMIntersectionObserver::Update returns
+        // with no frame before computing rootBounds, WebKit's
+        // computeIntersectionState never computes without a renderer.
+        // [ruling survey1-18], GitHub #320: the zero-area answer below made
+        // every lazy slot on a page intersect.
+        const no_box = !skipped and rects.len == 0;
+        const box = dom.client_rects.boundingRect(rects);
+        const bounding_rect = try interfaces.DOMRectReadOnly.call_constructor(internal.ctx, webidl.Opt(f64).passed(box.x), webidl.Opt(f64).passed(box.y), webidl.Opt(f64).passed(box.width), webidl.Opt(f64).passed(box.height));
         // The entry made below takes the rect; an observation that queues
         // none lets it go (nothing else ever names it).
         const bounding_generation = runtime.SlabAllocator.generationOf(bounding_rect);
@@ -903,7 +925,9 @@ fn computeIntersections(internal: *InternalState) !void {
         var intersect_height: f64 = 0;
         var is_intersecting = false;
 
-        if (skipped) {
+        if (no_box) {
+            // No box: not intersecting (`no_box`).
+        } else if (skipped) {
             // Step 11 after a skip: not intersecting. The step's text
             // compares step 4's zero targetRect with rootBounds, which can
             // touch at the origin; all three browsers report a skipped target
@@ -962,12 +986,13 @@ fn computeIntersections(internal: *InternalState) !void {
 
         if (should_queue) {
             // Create root bounds rect
+            // A target with no box reports a zero rootBounds (`no_box`).
             const root_bounds = try interfaces.DOMRectReadOnly.call_constructor(
                 internal.ctx,
-                webidl.Opt(f64).passed(root_x),
-                webidl.Opt(f64).passed(root_y),
-                webidl.Opt(f64).passed(root_width),
-                webidl.Opt(f64).passed(root_height),
+                webidl.Opt(f64).passed(if (no_box) 0 else root_x),
+                webidl.Opt(f64).passed(if (no_box) 0 else root_y),
+                webidl.Opt(f64).passed(if (no_box) 0 else root_width),
+                webidl.Opt(f64).passed(if (no_box) 0 else root_height),
             );
             const root_generation = runtime.SlabAllocator.generationOf(root_bounds);
             var rects_taken = false;
