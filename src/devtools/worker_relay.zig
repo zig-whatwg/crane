@@ -323,6 +323,25 @@ pub const WorkerDoor = struct {
         return .{ .ptr = self, .vtable = &door_vtable };
     }
 
+    /// The door of a context's first renderer, for the Profile the
+    /// context's renderers share (lane conc1 B6a-1, [ruling conc1-47]): the
+    /// shared workers the Profile hosts are no renderer's (html
+    /// SharedWorkerManager.Home), their realms the Profile's scope's, so
+    /// they open their relays through the door installed there - the first
+    /// renderer's, which lives as long as the context - and are the
+    /// context's targets once, whichever renderers' pages connect, as
+    /// Chrome's DevTools lists the worker its StoragePartition's
+    /// SharedWorkerServiceImpl runs. Any thread: the slot's lock.
+    pub fn installOnProfile(self: *WorkerDoor, profile_scope: *runtime.BrowserScope) Allocator.Error!void {
+        (try profile_scope.of(inspection.Slot)).install(self.htmlDoor());
+    }
+
+    /// The context retires: the Profile's workers that start from now on
+    /// open nothing.
+    pub fn uninstallFromProfile(profile_scope: *runtime.BrowserScope) void {
+        if (profile_scope.existing(inspection.Slot)) |slot| slot.uninstall();
+    }
+
     const door_vtable: inspection.Door.VTable = .{
         .retain = doorRetain,
         .release = doorRelease,
@@ -415,6 +434,12 @@ pub const WorkerRelay = struct {
     /// the link is its Browser's memory, which a target that outlives the
     /// worker must not hold past the Browser's end.
     link: ?*html.WorkerLink,
+    /// A shared worker's creator's loop (inspection.Opening.report_sink),
+    /// where its main script's page events go (worker_fetch_observer
+    /// PageExtraInfo): a reference, given back at the worker's end with the
+    /// link. A sink is host memory, counted: it outlives its loop, closed,
+    /// and a post to it then is dropped. The worker's thread only.
+    report_sink: ?*runtime.TaskSink = null,
     /// Target.closeTarget ended the worker: the devtools thread tells its
     /// sessions Inspector.targetCrashed when it hears of the end
     /// (Server.handleWorkerEvent's `destroyed`), as Chrome's browser side
@@ -487,6 +512,7 @@ pub const WorkerRelay = struct {
             .parent = opening.parent,
             .script_url = url,
             .link = opening.link.retain(),
+            .report_sink = if (opening.report_sink) |sink| sink.retain() else null,
             .channel = channel,
             .attached_changed = opening.attached_changed,
             .overrides = opening.overrides,
@@ -514,6 +540,7 @@ pub const WorkerRelay = struct {
             link.setTerminateListener(null);
             link.release();
         }
+        if (self.report_sink) |sink| sink.release();
         self.allocator.free(self.script_url);
         const door = self.door;
         self.allocator.destroy(self);
@@ -700,6 +727,8 @@ pub const WorkerRelay = struct {
             l.setTerminateListener(null);
             l.release();
         }
+        if (self.report_sink) |sink| sink.release();
+        self.report_sink = null;
     }
 
     /// The worker's thread: run what the channel holds now, in order.

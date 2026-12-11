@@ -101,8 +101,23 @@ pub const Profile = struct {
         // pressure hook reports there.
         const thread = try scope.of(profile_thread.ProfileThread);
         thread.on_pressure = .{ .context = scope, .call = releaseMemory };
-        try thread.start();
+        try thread.start(allocator);
         if (scope.existingHeapEngine()) |heap| heap.pressure_hook = .{ .context = thread, .call = profile_thread.ProfileThread.heapPressure };
+        // Its shared workers (lane conc1 B6a-1, [ruling conc1-43]): one
+        // manager for every Browser of it, as Chrome's
+        // SharedWorkerServiceImpl is its StoragePartition's - a page of each
+        // Browser, of one origin, connects to one worker of one URL and
+        // name. Each worker lives here: its realm is this scope's (its heap,
+        // its WorkerRegistry, which the last release terminates and joins),
+        // its end reaches this thread's loop, and its extended lifetime is
+        // timed there - so it outlives the Browser whose page made it while
+        // another Browser's page owns it.
+        const timers = thread.commitTimer();
+        (try scope.of(html.worker_host.SharedWorkerManager)).home = .{
+            .scope = scope,
+            .sink = thread.taskSink().?,
+            .timers = .{ .context = timers.context, .arm = timers.arm, .cancel = timers.cancel },
+        };
         // Its profile directory's stores, once, before any Browser: the
         // storage sequence starts, localStorage, the cookie jar, IndexedDB
         // and Cache Storage attach (profile_stores.attachWith), their
@@ -179,8 +194,18 @@ pub const Profile = struct {
         const before = self.refs.fetchSub(1, .acq_rel);
         invariant.assert(before > 0, @src());
         if (before != 1) return;
-        // Its thread first: no commit runs from here, and a timer still
-        // armed is dropped - the flush below writes what it would have.
+        // The workers it hosts end first - terminated, then joined - while
+        // its thread still hears their ends (SharedWorkerManager.Home): no
+        // Browser is left to own one, and the scope's memory must outlive
+        // every worker thread, as a Browser's end joins its own (workers
+        // design 2.4).
+        if (self.scope.existing(html.WorkerRegistry)) |registry| {
+            registry.terminateAll();
+            registry.joinAll();
+        }
+        // Its thread next: no commit runs from here, and a timer still
+        // armed is dropped - the flush below writes what it would have - and
+        // so is a worker's end it had not run yet.
         if (self.scope.existing(profile_thread.ProfileThread)) |thread| thread.stop();
         // What its profile directory's stores still have pending is written,
         // and the storage sequence runs it all and stops, before the scope

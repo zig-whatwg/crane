@@ -575,6 +575,9 @@ pub const TargetDomain = struct {
             context.profile_owned = true;
             profile_kept = true;
             context.limit = limit;
+            // The workers its Profile hosts are this context's targets
+            // (lane conc1 B6a-1): its door on the Profile's scope.
+            context.door.installOnProfile(p.scope) catch |err| log.warn("devtools: the context's Profile's workers are no targets: {t}", .{err});
             if (params.proxyServer) |proxy| context.proxy_server = try server.allocator.dupe(u8, proxy);
             if (params.proxyBypassList) |bypass| context.proxy_bypass = try server.allocator.dupe(u8, bypass);
         }
