@@ -80,6 +80,14 @@ pub const Opening = struct {
     /// shared or service worker through it (WorkerLink.terminate).
     /// BORROWED: the relay retains it.
     link: *WorkerLink,
+    /// A shared worker's creator's loop (its window loop): where its main
+    /// script's events for the creator's frame go, as Chrome reports the
+    /// browser's fetch of that script to the frame its WorkerScriptFetcher
+    /// fetched it for. Its link's owner sink is not that loop when the
+    /// Profile hosts the worker (html SharedWorkerManager.Home; lane conc1
+    /// B6a-1). BORROWED: the relay retains it; a post after that loop ended
+    /// is dropped. Null: the link's owner sink (a dedicated worker's owner).
+    report_sink: ?*runtime.TaskSink = null,
     /// A service worker's sessions-attached callback (above); null otherwise.
     attached_changed: ?AttachedChanged = null,
     /// The worker's DevTools override record (set by the worker host as it

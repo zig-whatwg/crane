@@ -2478,10 +2478,11 @@ pub fn sharedWorkerOwnerRestored(realm: runtime.Context) void {
 }
 
 /// Suspend and resume what the manager asked, with their nested workers, and
-/// arm the extended lifetime ones' timers on `realm`'s loop (a window
-/// realm's: its Browser's window loop, where the manager's steps run).
+/// arm the extended lifetime ones' timers on the manager's home's thread, or
+/// `realm`'s loop (a window realm's: its Browser's window loop, where the
+/// manager's steps run).
 fn applySharedTransitions(manager: *SharedWorkerManager, realm: runtime.Context, transitions: *SharedWorkerManager.Transitions) void {
-    transitions.apply(WorkerRegistry.existingOf(realm));
+    transitions.apply(sharedRegistryOf(manager, realm));
     if (transitions.delayed) |*delayed| {
         for (delayed.items) |item| ExtendedInactive.arm(manager, realm, item);
         // Each link's reference went to its timer.
@@ -2523,11 +2524,13 @@ pub fn evictForLockContention(registry: *WorkerRegistry, scope: *runtime.Browser
         switch (manager.doomForLockContention(root, allocator, scope, doomPages)) {
             .not_shared => {},
             .kept => return false,
-            .doomed => |realms| {
-                defer allocator.free(realms);
+            .doomed => |groups| {
+                defer SharedWorkerManager.DoomedPages.freeAll(groups, allocator);
                 // Closing: its loop, parked while suspended, wakes to end.
                 _ = root.terminate();
-                @import("dom").bfcache.queueRealmEvictions(scope, root.owner_sink, realms, .weblocks_contention);
+                // Each owner Browser's pages, from a task of its own window
+                // loop (a Profile's Browsers share the worker).
+                for (groups) |group| @import("dom").bfcache.queueRealmEvictions(group.scope orelse scope, group.sink orelse root.owner_sink, group.realms, .weblocks_contention);
                 return true;
             },
         }
@@ -2540,36 +2543,37 @@ pub fn evictForLockContention(registry: *WorkerRegistry, scope: *runtime.Browser
     return true;
 }
 
-fn doomPages(context: *anyopaque, realms: []const *const anyopaque) bool {
-    const scope: *runtime.BrowserScope = @ptrCast(@alignCast(context));
-    return @import("dom").bfcache.doomRealms(scope, realms);
+/// Doom one owner Browser's pages in its cache (`scope`; null: the
+/// caller's, `context`).
+fn doomPages(context: *anyopaque, scope: ?*runtime.BrowserScope, realms: []const *const anyopaque) bool {
+    const caller: *runtime.BrowserScope = @ptrCast(@alignCast(context));
+    return @import("dom").bfcache.doomRealms(scope orelse caller, realms);
 }
 
 /// A shared worker in extended lifetime whose owners are all cached: its
 /// suspension waits for the extended lifetime shared worker timeout, on its
-/// Browser's window loop. Holds a link reference.
+/// manager's home's thread (a Profile's) or its Browser's window loop.
+/// Holds a link reference.
 const ExtendedInactive = struct {
     manager: *SharedWorkerManager,
     registry: ?*WorkerRegistry,
     item: SharedWorkerManager.Inactive,
 
-    /// Arm the timeout for `item` (its link reference taken). With no loop
+    /// Arm the timeout for `item` (its link reference taken). With nothing
     /// to arm it on, the worker is suspended now.
     fn arm(manager: *SharedWorkerManager, realm: runtime.Context, item: SharedWorkerManager.Inactive) void {
-        const registry = WorkerRegistry.existingOf(realm);
-        const timer = realm.getOptionalTimer() orelse return suspendNow(manager, registry, item);
+        const registry = sharedRegistryOf(manager, realm);
         const self = manager.allocator.create(ExtendedInactive) catch return suspendNow(manager, registry, item);
         self.* = .{ .manager = manager, .registry = registry, .item = item };
-        const id = timer.setTimeoutOwned(SharedWorkerManager.extended_lifetime_timeout_ms, fire, self, drop);
-        if (id == 0) {
+        const armed = armExtendedTimer(manager, realm, fire, self, drop) orelse {
             manager.allocator.destroy(self);
             suspendNow(manager, registry, item);
             return;
-        }
+        };
         // Noted, so that closing the worker clears it
         // (SharedWorkerManager.closeOrphansNow, the WPT runner's bug-finding
         // settle only), as ExtendedOrphan's is.
-        manager.noteExtendedTimer(.{ .link = item.link, .timer = timer, .id = id, .record = self, .free = drop });
+        manager.noteExtendedTimer(.{ .link = item.link, .armed_on = armed.on, .id = armed.id, .record = self, .free = drop });
     }
 
     fn suspendNow(manager: *SharedWorkerManager, registry: ?*WorkerRegistry, item: SharedWorkerManager.Inactive) void {
@@ -2602,30 +2606,55 @@ const ExtendedInactive = struct {
     }
 };
 
-/// A shared worker in extended lifetime: its timer, on its Browser's window
-/// loop. Holds a link reference; the manager outlives the loop (the
-/// Browser's scope ends after its event loop), so a timer never fired is
+/// An extended lifetime's timer (`ExtendedOrphan`, `ExtendedInactive`): on
+/// the manager's home's thread - a Profile's, whose workers outlive each
+/// Browser - else on `realm`'s loop, its Browser's window loop, where the
+/// manager's steps run. Null: nothing armed (the caller keeps `data`).
+/// The timeout is 10 s: the caller notes the timer
+/// (`SharedWorkerManager.noteExtendedTimer`) long before a home's thread
+/// could fire it.
+fn armExtendedTimer(
+    manager: *SharedWorkerManager,
+    realm: runtime.Context,
+    run: *const fn (?*anyopaque) void,
+    data: *anyopaque,
+    drop: *const fn (?*anyopaque) void,
+) ?struct { on: SharedWorkerManager.ArmedOn, id: u64 } {
+    const ms = SharedWorkerManager.extended_lifetime_timeout_ms;
+    if (manager.home) |home| {
+        const id = home.timers.arm(home.timers.context, ms, run, data, drop);
+        if (id == 0) return null;
+        return .{ .on = .{ .home = home.timers }, .id = id };
+    }
+    const timer = realm.getOptionalTimer() orelse return null;
+    const id = timer.setTimeoutOwned(ms, run, data, drop);
+    if (id == 0) return null;
+    return .{ .on = .{ .loop = timer }, .id = id };
+}
+
+/// A shared worker in extended lifetime: its timer, on its manager's home's
+/// thread or its Browser's window loop. Holds a link reference; the manager
+/// outlives the loop (the Browser's scope ends after its event loop; the
+/// Profile's thread stops before its scope ends), so a timer never fired is
 /// dropped while the manager is there.
 const ExtendedOrphan = struct {
     manager: *SharedWorkerManager,
     orphan: SharedWorkerManager.Orphan,
 
-    /// Arm the timeout for `orphan` (taken). With no loop to arm it on, the
+    /// Arm the timeout for `orphan` (taken). With nothing to arm it on, the
     /// worker is closed now - the earliest the spec allows.
     fn arm(manager: *SharedWorkerManager, realm: runtime.Context, orphan: SharedWorkerManager.Orphan) void {
-        const timer = realm.getOptionalTimer() orelse return closeNow(manager, orphan);
         const self = manager.allocator.create(ExtendedOrphan) catch return closeNow(manager, orphan);
         self.* = .{ .manager = manager, .orphan = orphan };
-        const id = timer.setTimeoutOwned(SharedWorkerManager.extended_lifetime_timeout_ms, fire, self, drop);
-        if (id == 0) {
+        const armed = armExtendedTimer(manager, realm, fire, self, drop) orelse {
             manager.allocator.destroy(self);
             closeNow(manager, orphan);
             return;
-        }
+        };
         // Noted, so the manager can close the orphan before the timer fires
         // (SharedWorkerManager.closeOrphansNow, the WPT runner's bug-finding
         // settle only - Chromium's web-test harness TerminateAllWorkers).
-        manager.noteExtendedTimer(.{ .link = orphan.link, .timer = timer, .id = id, .record = self, .free = drop });
+        manager.noteExtendedTimer(.{ .link = orphan.link, .armed_on = armed.on, .id = armed.id, .record = self, .free = drop });
     }
 
     fn closeNow(manager: *SharedWorkerManager, orphan: SharedWorkerManager.Orphan) void {
@@ -2714,7 +2743,7 @@ const SharedConnect = struct {
     }
 
     fn ownerWorker(self: *const SharedConnect) OwnerWorker {
-        return .{ .instance = self.worker, .generation = self.generation, .steps = self.steps, .global = self.global };
+        return .{ .instance = self.worker, .generation = self.generation, .steps = self.steps, .global = self.global, .sink = self.owner_realm.task_sink };
     }
 
     fn connect(self: *SharedConnect) void {
@@ -2733,7 +2762,7 @@ const SharedConnect = struct {
             .credentials = self.credentials,
             .extended_lifetime = self.extended_lifetime,
         };
-        const found = manager.connect(key, options, self.owner_realm) catch
+        const found = manager.connect(key, options, ownerOf(self.owner_realm)) catch
             return self.fireError();
         if (found) |worker| {
             defer worker.link.release();
@@ -2747,7 +2776,7 @@ const SharedConnect = struct {
             // workers - before its `connect` (Chrome's SharedWorkerHost::
             // AddClient re-evaluates the freeze before Connect).
             if (worker.resumes) {
-                if (WorkerRegistry.existingOf(self.owner_realm)) |registry| {
+                if (sharedRegistryOf(manager, self.owner_realm)) |registry| {
                     _ = registry.markSubtree(worker.link, false);
                 } else _ = worker.link.resumeFromSuspension();
             }
@@ -2760,7 +2789,9 @@ const SharedConnect = struct {
             // its script runs it once its script has run; one whose start
             // fails fires `error` at this SharedWorker too. Its pending
             // activity passes to that task (`Connect.owner`).
-            if (postConnect(self.allocator, worker.link, worker.host, self.takeInsideEnd(), self.ownerWorker())) self.hold_passed = true;
+            // The task is the worker's memory (its link's allocator): the
+            // worker's thread frees it, maybe after this Browser ended.
+            if (postConnect(worker.link.allocator, worker.link, worker.host, self.takeInsideEnd(), self.ownerWorker())) self.hold_passed = true;
             return;
         }
         // 6. Otherwise, run a worker.
@@ -2783,11 +2814,20 @@ const SharedConnect = struct {
     /// fetch it, blocking its loop until the script arrived: a slow script
     /// stalled the page and its timers, queue 294 / GH #197.)
     fn runSharedWorker(self: *SharedConnect, manager: *SharedWorkerManager, key: SharedWorkerManager.Key) void {
-        const allocator = self.allocator;
+        // What the worker's thread takes is its home's memory - the
+        // Profile's heap for a worker the Profile hosts, which outlives this
+        // Browser (SharedWorkerManager.Home) - else this Browser's.
+        const allocator = if (manager.home) |home| home.scope.allocator else self.allocator;
         // 7. The worker's environment, as its reserved client until its
         // realm adopts it (Service Workers 2.5.2). Released unless the
-        // worker's thread takes it.
-        var reserved_client = @import("dom").service_worker_clients.reserve(self.owner_realm, .shared_worker, self.url);
+        // worker's thread takes it. A worker the Profile hosts reserves none
+        // until the service worker manager is the Profile's too (lane conc1
+        // B6a-2): this Browser's manager would reserve it, and the worker's
+        // realm - the Profile's - would become a client of another; until
+        // then it is controlled by no page's registration
+        // ([ruling conc1-46]; tests/html/conc1_profile_shared_worker_test.zig
+        // pins it, and B6a-2 flips that test).
+        var reserved_client = if (manager.home != null) null else @import("dom").service_worker_clients.reserve(self.owner_realm, .shared_worker, self.url);
         defer @import("dom").service_worker_clients.release(reserved_client);
         // 12. Fetch a classic worker script, or - for a module worker - the
         // root of its module worker script graph (the rest is fetched in the
@@ -2934,15 +2974,17 @@ fn sharedScopeOf(allocator: Allocator, connect: *const SharedConnect) !SharedSco
 }
 
 /// Start a shared worker on a thread of its own: a link whose owner's loop is
-/// the creator's (the Browser's window loop, which hears the worker's start
-/// and end), registered with the Browser's WorkerRegistry - its end joins
-/// every worker thread - and with its shared worker manager under `key`, its
-/// owner set the creator's Document; then its first `connect`, on
-/// `inside_end`, posted to its loop, where it waits until the script has run
-/// ("run a worker" onComplete 13). On success `start.policy_container`,
-/// `start.shared`, `start.request` with its `start.csp_relay`, and
-/// `inside_end` are taken; on failure the caller still holds them, and
-/// nothing runs.
+/// the manager's home's - the Profile thread's (SharedWorkerManager.Home) -
+/// or, for a Browser with no Profile, the creator's (the Browser's window
+/// loop), which hears the worker's end; registered with that home's - or
+/// the Browser's - WorkerRegistry, whose end joins every worker thread, and
+/// with its shared worker manager under `key`, its owner set the creator's
+/// Document; then its first `connect`, on `inside_end`, posted to its loop,
+/// where it waits until the script has run ("run a worker" onComplete 13).
+/// `allocator` is the home's memory (the Profile's heap), or the creator's.
+/// On success `start.policy_container`, `start.shared`, `start.request` with
+/// its `start.csp_relay`, and `inside_end` are taken; on failure the caller
+/// still holds them, and nothing runs.
 fn startSharedWorker(
     allocator: Allocator,
     start: *WorkerStart,
@@ -2950,8 +2992,11 @@ fn startSharedWorker(
     key: SharedWorkerManager.Key,
     inside_end: *anyopaque,
 ) !void {
-    const owner_sink = start.owner_realm.task_sink orelse return error.NoEventLoop;
-    const registry = WorkerRegistry.of(start.owner_realm);
+    const creator_sink = start.owner_realm.task_sink orelse return error.NoEventLoop;
+    const home = manager.home;
+    const owner_sink = if (home) |h| h.sink else creator_sink;
+    const registry = if (home) |h| h.scope.of(WorkerRegistry) catch null else WorkerRegistry.of(start.owner_realm);
+    start.browser_scope = if (home) |h| h.scope else null;
     const link = try WorkerLink.create(allocator, owner_sink);
     // The registry's, the manager's and the thread's references keep it; a
     // shared worker has no object holding an owner side of its own. Its
@@ -2968,9 +3013,12 @@ fn startSharedWorker(
     errdefer allocator.destroy(owner_end);
     owner_end.* = .{ .allocator = allocator, .owner = start.owner_worker, .registry = registry, .manager = manager };
 
-    try manager.add(key, shared.options(), link, thread_host, start.owner_realm);
+    try manager.add(key, shared.options(), link, thread_host, ownerOf(start.owner_realm));
     errdefer manager.remove(link);
 
+    // Its sink a reference from here on: the end's, which releases it.
+    _ = owner_end.owner.retainSink();
+    errdefer owner_end.owner.releaseSink();
     try WorkerThread.spawn(allocator, link, thread_host.asHost(), owner_end.asOwner(), registry);
     // The thread has them now.
     start.policy_container = null;
@@ -2981,6 +3029,20 @@ fn startSharedWorker(
     // The SharedWorker that started it hears its start's outcome from the
     // thread itself (`ThreadHost.reportStarted`, `.reportStartFailure`).
     _ = postConnect(allocator, link, thread_host, inside_end, null);
+}
+
+/// The owner a Document's realm is in an owner set: the realm, its Browser
+/// and its window loop (SharedWorkerManager.Owner) - one Profile's
+/// Browsers share the set.
+fn ownerOf(realm: runtime.Context) SharedWorkerManager.Owner {
+    return .{ .realm = realm, .scope = realm.browser_scope, .sink = realm.task_sink };
+}
+
+/// The WorkerRegistry the manager's workers - and the workers they own -
+/// are in: its home's (a Profile's), else `realm`'s Browser's.
+fn sharedRegistryOf(manager: *SharedWorkerManager, realm: runtime.Context) ?*WorkerRegistry {
+    if (manager.home) |home| return home.scope.existing(WorkerRegistry);
+    return WorkerRegistry.existingOf(realm);
 }
 
 /// Post the manager's steps 5.5-5.7 (or "run a worker" onComplete 3, 5 and
@@ -3000,7 +3062,7 @@ pub fn postConnect(allocator: Allocator, link: *WorkerLink, host: *anyopaque, en
         message_ports.discard(end);
         return false;
     };
-    task.* = .{ .allocator = allocator, .link = link.retain(), .thread_host = @ptrCast(@alignCast(host)), .end = end, .owner = owner };
+    task.* = .{ .allocator = allocator, .link = link.retain(), .thread_host = @ptrCast(@alignCast(host)), .end = end, .owner = if (owner) |joined| joined.retainSink() else null };
     // A closed sink drops it, on this thread.
     _ = link.worker_sink.post(.{ .run = Connect.run, .drop = Connect.drop, .data = task, .source = .dom_manipulation });
     return true;
@@ -3049,7 +3111,7 @@ const Connect = struct {
     thread_host: *ThreadHost,
     end: *anyopaque,
     /// The SharedWorker that joined the worker, whose pending activity this
-    /// task holds; null for the one that started it.
+    /// task holds - its sink a reference - null for the one that started it.
     owner: ?OwnerWorker,
 
     fn run(data: ?*anyopaque) void {
@@ -3064,7 +3126,10 @@ const Connect = struct {
         if (thread_host.host) |host| host.connectInsidePort(end) else message_ports.discard(end);
         // Connected: no `error` can come from the worker's start any more
         // (Blink's OnConnected).
-        if (owner) |joined| postStartOutcome(allocator, link, joined, .started);
+        if (owner) |joined| {
+            postStartOutcome(allocator, link, joined, .started);
+            joined.releaseSink();
+        }
     }
 
     /// Never run: the worker is ending - or its start failed. Any thread:
@@ -3080,7 +3145,10 @@ const Connect = struct {
         allocator.destroy(self);
         defer link.release();
         message_ports.discard(end);
-        if (owner) |joined| postStartOutcome(allocator, link, joined, if (link.startFailed()) .start_failed else .started);
+        if (owner) |joined| {
+            postStartOutcome(allocator, link, joined, if (link.startFailed()) .start_failed else .started);
+            joined.releaseSink();
+        }
     }
 };
 
@@ -3095,7 +3163,7 @@ fn postStartOutcome(allocator: Allocator, link: *WorkerLink, owner: OwnerWorker,
         .started => ErrorReport.started(allocator, owner),
         .start_failed => ErrorReport.startFailed(allocator, owner),
     } catch return;
-    _ = link.owner_sink.post(.{
+    _ = owner.sinkVia(link).post(.{
         .run = ErrorReport.run,
         .drop = ErrorReport.drop,
         .data = report,
@@ -3752,12 +3820,37 @@ pub const OwnerWorker = struct {
     /// relevant global, kept while its page is cached, dropped once it is
     /// gone. Copied by the worker's thread, never dereferenced there.
     global: runtime.global_tasks.CrossThreadGlobal = .none,
+    /// A SharedWorker's own loop (its realm's task sink): where the reports
+    /// for it go - its start's outcome, its worker's end - whichever loop
+    /// its worker's link posts to (the creator's, or the Profile thread's
+    /// for a worker the Profile hosts: SharedWorkerManager.Home). Null for a
+    /// Worker: its link's owner sink is its loop. BORROWED by the value; a
+    /// holder that keeps the value past the call that gave it holds a
+    /// reference (`retainSink`, `releaseSink`).
+    sink: ?*runtime.TaskSink = null,
 
     /// The Worker, if it is still the object this was made for. Owner's
     /// thread only.
     fn live(self: OwnerWorker) ?*runtime.Instance {
         if (runtime.SlabAllocator.generationOf(self.instance) != self.generation) return null;
         return self.instance;
+    }
+
+    /// The value, its sink retained for the caller's holder.
+    fn retainSink(self: OwnerWorker) OwnerWorker {
+        if (self.sink) |sink| _ = sink.retain();
+        return self;
+    }
+
+    /// The holder lets go of the value's sink.
+    fn releaseSink(self: OwnerWorker) void {
+        if (self.sink) |sink| sink.release();
+    }
+
+    /// The object's loop's inbox: its own, else its worker's link's owner
+    /// sink.
+    fn sinkVia(self: OwnerWorker, link: *const WorkerLink) *runtime.TaskSink {
+        return self.sink orelse link.owner_sink;
     }
 };
 
@@ -4185,6 +4278,10 @@ pub const WorkerStart = struct {
     /// The Worker object's realm - the worker's owner.
     owner_realm: runtime.Context,
     owner_worker: OwnerWorker,
+    /// The scope the worker's realm is made in: its Profile's for a shared
+    /// worker the Profile hosts (SharedWorkerManager.Home); null: its
+    /// owner's Browser's.
+    browser_scope: ?*runtime.BrowserScope = null,
     /// The implicit port: the end of the Worker's channel that its global
     /// scope receives on. Taken on success.
     inside_end: ?*port_channels.End,
@@ -4252,6 +4349,7 @@ pub fn startDedicatedWorker(allocator: Allocator, start: *WorkerStart) !*WorkerL
 /// its end also leaves the shared worker manager.
 const OwnerEnd = struct {
     allocator: Allocator,
+    /// Its sink, if any, a reference (`OwnerWorker.retainSink`).
     owner: OwnerWorker,
     registry: ?*WorkerRegistry,
     manager: ?*SharedWorkerManager = null,
@@ -4270,15 +4368,20 @@ const OwnerEnd = struct {
     fn ended(data: ?*anyopaque, link: *WorkerLink) void {
         const self: *OwnerEnd = @ptrCast(@alignCast(data.?));
         defer self.allocator.destroy(self);
+        defer self.owner.releaseSink();
         link.join();
         if (self.registry) |registry| registry.unregister(link);
         if (self.manager) |manager| manager.remove(link);
-        if (self.owner.live()) |worker| {
-            if (!link.startFailed()) {
-                if (self.owner.steps.release_keep) |release| release(worker);
-            }
-            self.owner.steps.ended(worker);
-        }
+        // A SharedWorker on another loop than this one - its worker the
+        // Profile's (SharedWorkerManager.Home), its Browser's thread its own
+        // - hears the end there, a task of its loop: this thread never
+        // reads another Browser's objects. A closed loop - that Browser
+        // ended - drops it.
+        if (self.owner.sink) |sink| if (sink != link.owner_sink) {
+            OwnerEnded.post(self.allocator, sink, self.owner, !link.startFailed());
+            return;
+        };
+        OwnerEnded.steps(self.owner, !link.startFailed());
     }
 
     /// The end never reaches the owner: its loop ended first (an outer
@@ -4288,10 +4391,51 @@ const OwnerEnd = struct {
     fn dropped(data: ?*anyopaque, link: *WorkerLink) void {
         const self: *OwnerEnd = @ptrCast(@alignCast(data.?));
         defer self.allocator.destroy(self);
+        defer self.owner.releaseSink();
         // Closing or ended: no constructor matches it any more.
         if (self.manager) |manager| manager.remove(link);
         if (link.hasThread()) return;
         if (self.registry) |registry| registry.unregister(link);
+    }
+};
+
+/// A worker's end, as its worker object's steps hear it, on that object's
+/// own loop: the SharedWorker that started a worker the Profile hosts, whose
+/// end the Profile's thread heard (`OwnerEnd.ended`).
+const OwnerEnded = struct {
+    allocator: Allocator,
+    owner: OwnerWorker,
+    started: bool,
+
+    fn post(allocator: Allocator, sink: *runtime.TaskSink, owner: OwnerWorker, started: bool) void {
+        const self = allocator.create(OwnerEnded) catch return;
+        self.* = .{ .allocator = allocator, .owner = owner, .started = started };
+        _ = sink.post(.{ .run = run, .drop = drop, .data = self, .source = .internal });
+    }
+
+    /// The worker object's steps for its worker's end, on its own thread:
+    /// its pending activity ends - unless its start failed, whose `error`
+    /// task ends it - and it hears the end.
+    fn steps(owner: OwnerWorker, started: bool) void {
+        const worker = owner.live() orelse return;
+        if (started) {
+            if (owner.steps.release_keep) |release| release(worker);
+        }
+        owner.steps.ended(worker);
+    }
+
+    fn run(data: ?*anyopaque) void {
+        const self: *OwnerEnded = @ptrCast(@alignCast(data.?));
+        const owner = self.owner;
+        const started = self.started;
+        self.allocator.destroy(self);
+        steps(owner, started);
+    }
+
+    /// Never run: the object's loop ended, and the object with it.
+    fn drop(data: ?*anyopaque) void {
+        const self: *OwnerEnded = @ptrCast(@alignCast(data.?));
+        self.allocator.destroy(self);
     }
 };
 
@@ -4439,8 +4583,11 @@ const ThreadHost = struct {
                 .name = name,
                 .policy_container = start.policy_container,
                 .cookie_jar = start.cookie_jar,
-                .browser_scope = start.owner_realm.browser_scope,
-                .owner_worker = start.owner_worker,
+                // A shared worker the Profile hosts is the Profile's
+                // (SharedWorkerManager.Home); any other, its owner's
+                // Browser's.
+                .browser_scope = start.browser_scope orelse start.owner_realm.browser_scope,
+                .owner_worker = start.owner_worker.retainSink(),
                 .inside_end = start.inside_end,
                 .time_origin_ns = start.time_origin_ns,
                 // On the owner's thread, in its realm: HTML 8.1.3.5 step
@@ -4508,6 +4655,8 @@ const ThreadHost = struct {
         self.start.top_level_origin = null;
         if (self.start.storage_top_level_site) |site| self.allocator.free(site);
         self.start.storage_top_level_site = null;
+        self.start.owner_worker.releaseSink();
+        self.start.owner_worker.sink = null;
         @import("dom").service_worker_clients.release(self.start.service_worker_client);
         self.start.service_worker_client = null;
         // A request its fetch never took (the thread ended before it).
@@ -4571,6 +4720,8 @@ const ThreadHost = struct {
             .frame = if (worker_host.shared != null) self.start.shared_creator_frame else self.start.devtools.frame,
             .parent = self.start.devtools.parent,
             .link = thread.link,
+            // A shared worker's creator's loop, wherever its link posts.
+            .report_sink = if (worker_host.shared != null) self.start.owner_worker.sink else null,
         });
 
         // 12. A script fetched over the network is fetched here, on the
@@ -4837,7 +4988,7 @@ const ThreadHost = struct {
             return;
         };
         // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = InheritanceViolation.run, .drop = InheritanceViolation.drop, .data = task, .source = .internal });
+        _ = self.start.owner_worker.sinkVia(link).post(.{ .run = InheritanceViolation.run, .drop = InheritanceViolation.drop, .data = task, .source = .internal });
     }
 
     /// Post "run a worker" onComplete 1.1 to the worker object's loop. The
