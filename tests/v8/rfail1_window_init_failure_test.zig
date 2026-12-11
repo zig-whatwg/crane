@@ -132,3 +132,60 @@ test "#313: a Window whose construction fails at any allocation leaves no block 
     try testing.expect(failures > 0);
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
+
+test "#323: a Window realm whose making fails at any allocation leaves no block in its Browser's heap" {
+    // HTML "create a new realm" with a Window global (engine.createWindowRealm):
+    // the host makes the Window (create_global_object), then the adapter
+    // binds it to the global and records the realm. When a step after the
+    // Window fails, the realm is undone - and with it the Window, whose
+    // storage a complete realm's end gives back (protocol_realms endRealm
+    // step 5). Every allocation of the realm's making fails in turn here, the
+    // Window's and the heap's growth included: the scope's heap must hold
+    // nothing at its end.
+    test_process.start();
+    var leaked_heap_blocks: usize = 0;
+    var failures: usize = 0;
+    var made = false;
+    var fail: FailWhenArmed = .{};
+    {
+        const scope = try std.heap.c_allocator.create(runtime.BrowserScope);
+        defer std.heap.c_allocator.destroy(scope);
+        scope.* = runtime.BrowserScope.init(fail.allocator());
+        scope.heap_leak_count_out = &leaked_heap_blocks;
+        defer scope.deinit();
+        const no_hooks: protocol.HostHooks = .{};
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
+        defer protocol.destroyAgent(agent);
+
+        var index: usize = 0;
+        while (index < max_steps) : (index += 1) {
+            fail.arm(index);
+            const result = protocol.createWindowRealm(&.{
+                .agent_cluster_cross_origin_isolated = true,
+                .agent = agent,
+                .allocator = scope.allocator,
+                .from_snapshot = false,
+                .timer = null,
+                .origin = "https://example.test",
+                .browser_scope = scope,
+                .create_global_object = WindowHost.createGlobalObject,
+            });
+            fail.disarm();
+            const realm = result catch {
+                failures += 1;
+                continue;
+            };
+            // The realm made - past a failure it swallowed, or with none -
+            // ends as a page's does.
+            protocol.destroyWindowRealm(realm, .global_detached);
+            // No allocation failed: every step was tried.
+            if (!fail.induced) {
+                made = true;
+                break;
+            }
+        }
+    }
+    try testing.expect(made);
+    try testing.expect(failures > 0);
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
