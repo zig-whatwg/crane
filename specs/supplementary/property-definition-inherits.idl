@@ -1,0 +1,34 @@
+// CSS Properties and Values API 1 §4.1 (https://drafts.css-houdini.org/css-properties-values-api-1/#the-registerproperty-function):
+// PropertyDefinition's inherits member as the browsers ship it - required.
+//
+// The current draft (and webref's specs/idl/css-properties-values-api.idl)
+// makes it optional, `boolean inherits = true`. No browser ships that yet: in
+// all three the dictionary conversion of a definition without inherits throws
+// a TypeError at "inherits", before it reads initialValue, name or syntax
+// (WebIDL 3.2.18 step 4.1.4.4 for a required member; members in lexicographic
+// order):
+//
+// - WebKit, Source/WebCore/css/DOMCSSCustomPropertyDescriptor.idl
+//   (WebKit/WebKit 1d753073ffe9): `required boolean inherits;`
+// - Gecko, dom/webidl/CSS.webidl (mozilla-firefox/firefox 0c560faeeecc):
+//   `required boolean inherits;`
+// - Blink, third_party/blink/renderer/core/css/property_definition.idl
+//   (chromium/chromium 983dc89a5141): `boolean inherits;`, with a default of
+//   true only behind the CSSPropertyDescriptorsOptional runtime feature
+//   (status "experimental", crbug.com/491802759); Chrome 157 still reads only
+//   "inherits" and throws.
+//
+// Measured in Chrome 157, Firefox 161 and Safari's WebKit 22625
+// (crane/pr1-registration-dictionary.html, "Missing required inherits stops
+// before reading later members"); upstream
+// css/css-properties-values-api/register-property.html "registerProperty
+// requires inherits" pins the TypeError. Golden rule 2: the newer spec ships
+// in no browser.
+//
+// DELETE THIS FILE when a browser ships the optional inherits member (Chrome:
+// CSSPropertyDescriptorsOptional reaching "stable"); webref's IDL then applies
+// as it is, and CSS.registerProperty takes inherits' default.
+
+partial dictionary PropertyDefinition {
+  required boolean inherits;
+};
