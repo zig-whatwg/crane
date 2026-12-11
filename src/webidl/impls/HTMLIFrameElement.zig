@@ -64,6 +64,14 @@ pub const ImplError = error{
 pub const InternalState = struct {
     /// The iframe integration managing the browsing context lifecycle
     integration: *IFrameIntegration,
+    /// Whether `integration` is still this state's to release: the
+    /// element's `deinit` releases it and clears this; an iframe no deinit
+    /// reaches - swept at its Browser's end, held past every realm's end
+    /// (dom.teardown_sweeps) - has it released by `deinit` below, which the
+    /// sweep runs. The arena that once freed its block wholesale is a
+    /// per-block heap now (GH #317: 15 integrations of 992 B stayed in
+    /// iframe_policy_container_oom_test's sweep of a new iframe).
+    owns_integration: bool = true,
 
     /// Allocator for this instance
     allocator: std.mem.Allocator,
@@ -132,10 +140,15 @@ pub const InternalState = struct {
     }
 
     /// What the state owns, without its element (dom.orphan_states): the
-    /// cached attribute strings. Its content navigable is the element's to
-    /// release (`deinit`, before this): an orphaned iframe's was destroyed by
-    /// its removing steps, and its integration is a block of the arena.
+    /// cached attribute strings, and the integration when the element's own
+    /// `deinit` did not release it (`owns_integration`) - an orphaned
+    /// iframe's content navigable was destroyed by its removing steps, and
+    /// its integration still holds a block of the Browser's heap.
     pub fn deinit(self: *InternalState) void {
+        if (self.owns_integration) {
+            self.owns_integration = false;
+            dom_module.navigables.releaseContentNavigable(self.integration);
+        }
         // Free cached strings
         inline for (@typeInfo(InternalState).@"struct".field_names, @typeInfo(InternalState).@"struct".field_types) |field_name, field_type| {
             if (field_type == ?[]const u8) {
@@ -223,9 +236,24 @@ pub fn installHooks() void {
 pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
     _ = StateType;
     _ = args;
-    // Initialize internal state
+    // Initialize internal state. Each step below that fails gives back what
+    // the steps before it made, as `deinit` does: the generated chain's
+    // errdefer unwinds the ancestors' parts and the slot only, so the
+    // integration - an arena block InternalState.init takes - and the
+    // registry's entry stayed in the Browser's heap (GH #317: 15 of them in
+    // iframe_policy_container_oom_test's sweep of a new iframe).
     const state = instance.getState(State);
-    state.own._internal = try States.create(instance, try InternalState.init(allocator, runtime.arenaOf(instance)));
+    state.own._internal = made: {
+        const internal = try InternalState.init(allocator, runtime.arenaOf(instance));
+        // Until the registry holds the state, which then owns the
+        // integration (`InternalState.deinit`).
+        errdefer dom_module.navigables.releaseContentNavigable(internal.integration);
+        break :made try States.create(instance, internal);
+    };
+    errdefer {
+        state.own._internal = null;
+        States.destroy(instance);
+    }
     log.debug("[HTMLIFrameElement.init] instance={*} -> internal={*} -> integration={*}", .{ instance, state.own._internal.?, state.own._internal.?.integration });
 
     // Set Node's local name for iframe identification during DOM operations
@@ -258,6 +286,7 @@ pub fn deinit(instance: *runtime.Instance) void {
         // step running script with it in hand puts that off until it is
         // done (see `IFrameIntegration.busy`).
         dom_module.navigables.releaseContentNavigable(internal.integration);
+        internal.owns_integration = false;
         // What the state owns, then its block, and no pointer left to it: a
         // second deinit must find nothing to free.
         state.own._internal = null;
