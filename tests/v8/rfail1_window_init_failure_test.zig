@@ -39,6 +39,14 @@ const FailWhenArmed = struct {
     fail_index: usize = 0,
     index: usize = 0,
     induced: bool = false,
+    /// Fail the `fail_index`-th allocation alone, the ones after it
+    /// succeeding: a step that swallows its failure is then followed by
+    /// steps that succeed, so a realm made past it shows.
+    only: bool = false,
+    /// The first induced failure's stack, for a test to print where a
+    /// failure was swallowed.
+    trace_buf: [32]usize = undefined,
+    trace_len: usize = 0,
 
     fn allocator(self: *FailWhenArmed) std.mem.Allocator {
         return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
@@ -48,15 +56,28 @@ const FailWhenArmed = struct {
         self.* = .{ .armed = true, .fail_index = fail_index };
     }
 
+    fn armOnly(self: *FailWhenArmed, fail_index: usize) void {
+        self.* = .{ .armed = true, .fail_index = fail_index, .only = true };
+    }
+
     fn disarm(self: *FailWhenArmed) void {
         self.armed = false;
+    }
+
+    /// A realm was made although allocation `fail_index` failed: where.
+    fn swallowed(self: *FailWhenArmed, what: []const u8) error{MadePastAFailure} {
+        std.debug.print("{s} was made although allocation {d} of its making failed, here:\n", .{ what, self.fail_index });
+        std.debug.dumpStackTrace(&.{ .return_addresses = self.trace_buf[0..self.trace_len], .skipped = .none });
+        return error.MadePastAFailure;
     }
 
     fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
         const self: *FailWhenArmed = @ptrCast(@alignCast(ctx));
         if (self.armed) {
             if (self.index == self.fail_index) {
+                if (!self.induced) self.trace_len = std.debug.captureCurrentStackTrace(.{ .first_address = ra }, &self.trace_buf).return_addresses.len;
                 self.induced = true;
+                if (self.only) self.index += 1;
                 return null;
             }
             self.index += 1;
@@ -133,15 +154,34 @@ test "#313: a Window whose construction fails at any allocation leaves no block 
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
 
-test "#323: a Window realm whose making fails at any allocation leaves no block in its Browser's heap" {
+/// How a sweep fails allocations: the n-th and every one after it, or the
+/// n-th alone.
+const Sweep = enum { from_n, only_n };
+
+fn arm(fail: *FailWhenArmed, sweep: Sweep, index: usize) void {
+    switch (sweep) {
+        .from_n => fail.arm(index),
+        .only_n => fail.armOnly(index),
+    }
+}
+
+test "#323: a Window realm whose making fails at any allocation fails whole and leaves no block in its Browser's heap" {
     // HTML "create a new realm" with a Window global (engine.createWindowRealm):
     // the host makes the Window (create_global_object), then the adapter
     // binds it to the global and records the realm. When a step after the
     // Window fails, the realm is undone - and with it the Window, whose
     // storage a complete realm's end gives back (protocol_realms endRealm
-    // step 5). Every allocation of the realm's making fails in turn here, the
-    // Window's and the heap's growth included: the scope's heap must hold
-    // nothing at its end.
+    // step 5). A step that cannot record the realm or the global's cache
+    // entry fails the realm: made without them, it would break object
+    // identity later [ruling rfail1-8]. Every allocation of the realm's
+    // making fails in turn here - the Window's and the heap's growth
+    // included - first with every allocation after it failing too, then
+    // alone: the scope's heap must hold nothing at its end, and no realm is
+    // made past a failure.
+    for ([_]Sweep{ .from_n, .only_n }) |sweep| try windowRealmSweep(sweep);
+}
+
+fn windowRealmSweep(sweep: Sweep) !void {
     test_process.start();
     var leaked_heap_blocks: usize = 0;
     var failures: usize = 0;
@@ -159,7 +199,7 @@ test "#323: a Window realm whose making fails at any allocation leaves no block 
 
         var index: usize = 0;
         while (index < max_steps) : (index += 1) {
-            fail.arm(index);
+            arm(&fail, sweep, index);
             const result = protocol.createWindowRealm(&.{
                 .agent_cluster_cross_origin_isolated = true,
                 .agent = agent,
@@ -175,17 +215,72 @@ test "#323: a Window realm whose making fails at any allocation leaves no block 
                 failures += 1;
                 continue;
             };
-            // The realm made - past a failure it swallowed, or with none -
-            // ends as a page's does.
             protocol.destroyWindowRealm(realm, .global_detached);
+            if (fail.induced) return fail.swallowed("a Window realm");
             // No allocation failed: every step was tried.
-            if (!fail.induced) {
-                made = true;
-                break;
-            }
+            made = true;
+            break;
         }
     }
     try testing.expect(made);
     try testing.expect(failures > 0);
+    if (leaked_heap_blocks != 0) std.debug.print("{t}: {d} block(s) left in the scope's heap\n", .{ sweep, leaked_heap_blocks });
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "#323: an isolated world's realm whose making fails at any allocation fails whole and leaves no block in its Browser's heap" {
+    // engine.createWorldRealm binds its main realm's Window to the world's
+    // own global (protocol_worlds makeWorldRealm -> bindWindowToGlobal), as
+    // a Window realm binds its own [ruling rfail1-9]: every allocation of
+    // the world realm's making fails in turn, a fresh main realm each time,
+    // both ways.
+    for ([_]Sweep{ .from_n, .only_n }) |sweep| try worldRealmSweep(sweep);
+}
+
+fn worldRealmSweep(sweep: Sweep) !void {
+    test_process.start();
+    var leaked_heap_blocks: usize = 0;
+    var failures: usize = 0;
+    var made = false;
+    var fail: FailWhenArmed = .{};
+    {
+        const scope = try std.heap.c_allocator.create(runtime.BrowserScope);
+        defer std.heap.c_allocator.destroy(scope);
+        scope.* = runtime.BrowserScope.init(fail.allocator());
+        scope.heap_leak_count_out = &leaked_heap_blocks;
+        defer scope.deinit();
+        const no_hooks: protocol.HostHooks = .{};
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
+        defer protocol.destroyAgent(agent);
+
+        var index: usize = 0;
+        while (index < max_steps) : (index += 1) {
+            const main = try protocol.createWindowRealm(&.{
+                .agent_cluster_cross_origin_isolated = true,
+                .agent = agent,
+                .allocator = scope.allocator,
+                .from_snapshot = false,
+                .timer = null,
+                .origin = "https://example.test",
+                .browser_scope = scope,
+                .create_global_object = WindowHost.createGlobalObject,
+            });
+            // The main realm's end ends its worlds' realms with it.
+            defer protocol.destroyWindowRealm(main, .global_detached);
+            arm(&fail, sweep, index);
+            const result = protocol.createWorldRealm(main, &.{ .world = 2, .name = "__rfail1_sweep__" });
+            fail.disarm();
+            _ = result catch {
+                failures += 1;
+                continue;
+            };
+            if (fail.induced) return fail.swallowed("an isolated world's realm");
+            made = true;
+            break;
+        }
+    }
+    try testing.expect(made);
+    try testing.expect(failures > 0);
+    if (leaked_heap_blocks != 0) std.debug.print("{t}: {d} block(s) left in the scope's heap\n", .{ sweep, leaked_heap_blocks });
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
