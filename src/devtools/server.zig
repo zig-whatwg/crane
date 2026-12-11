@@ -238,6 +238,10 @@ pub const Server = struct {
         if (options.default_profile) |profile| {
             default_context.profile = profile;
             default_context.limit = host_bridge.RendererPool.limitOf(options.renderer_limit);
+            // The workers its Profile hosts are this context's targets (lane
+            // conc1 B6a-1, [ruling conc1-47]): its door on the Profile's
+            // scope (WorkerDoor.installOnProfile).
+            default_context.door.installOnProfile(profile.scope) catch |err| log.warn("devtools: the default context's Profile's workers are no targets: {t}", .{err});
         }
 
         if (options.port) |port| {
@@ -768,6 +772,9 @@ pub const Server = struct {
         // Its workers post nothing more, and none is held from now on
         // (ruling cdpworker1-3); the targets below release the ones held.
         context.door.close();
+        // A context's first renderer: its Profile's workers open nothing
+        // from now on (WorkerDoor.installOnProfile).
+        if (context.primary == null) if (context.profile) |p| worker_relay.WorkerDoor.uninstallFromProfile(p.scope);
         // One target at a time, found afresh: a removal takes a tab's pair
         // (and their sessions) out of the lists at once, so no index into
         // them survives it (lane cdpr's G12: the backward walk read past the
@@ -791,6 +798,9 @@ pub const Server = struct {
             browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
             if (context.owned) context.host.stop();
         }
+        // Its Profile's slot lets go of the door first (a context's first
+        // renderer: WorkerDoor.installOnProfile), while the Profile stands.
+        if (context.primary == null) if (context.profile) |p| worker_relay.WorkerDoor.uninstallFromProfile(p.scope);
         // The server's reference: a task still posted to the Browser's thread
         // that names the side holds it until it has run (GH #199).
         context.side.release();

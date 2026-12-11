@@ -766,6 +766,10 @@ pub const Browser = struct {
         if (self.config.profile != null) {
             if (self.scope.existing(@import("clear_site_data.zig").ProfileBrowsers)) |browsers| browsers.detach(self.scope);
             if (self.scope.existing(@import("fetch").network.NetworkContext)) |network| network.clearObserver();
+            // Its pages left their Profile's shared workers' owner sets at
+            // their ends; none keeps this Browser's scope or loop past it
+            // (lane conc1 B6a-1).
+            if (self.scope.existing(@import("html").worker_host.SharedWorkerManager)) |manager| _ = manager.removeOwnersIn(self.scope);
         }
         if (self.event_loop) |event_loop| {
             event_loop.deinit();

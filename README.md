@@ -316,6 +316,58 @@ The C ABI ([`include/crane.h`](include/crane.h)) is thread-safe: every call bloc
 
 Targets: macOS (arm64, x86_64) and Linux (x86_64, arm64).
 
+### Set up with an AI agent
+
+Paste this prompt into a coding agent (Claude Code, Codex, Cursor, ...) running on the machine that will build Crane. It clones the repository, installs the pinned Zig and the prebuilt V8, builds the release CLI and checks it runs.
+
+```text
+Set up a local build of Crane (https://github.com/zig-whatwg/crane) on this machine. Follow these steps in order, run every command yourself, and stop at the first failure.
+
+1. Detect the platform. Map it to two names:
+   - macOS arm64: ZIG_TARGET=aarch64-macos, V8_TARGET=macos-arm64
+   - macOS x86_64: ZIG_TARGET=x86_64-macos, V8_TARGET=macos-x86_64
+   - Linux arm64: ZIG_TARGET=aarch64-linux, V8_TARGET=linux-arm64
+   - Linux x86_64: ZIG_TARGET=x86_64-linux, V8_TARGET=linux-x86_64
+   Any other platform is unsupported: stop and say so.
+
+2. Check the prerequisites: git, curl, tar, xz, python3, and about 20 GB of free disk. On macOS, also the Xcode Command Line Tools (`xcode-select -p`; if missing, run `xcode-select --install` and wait for it). Ask me before installing anything that is missing.
+
+3. Clone the repository and work inside it:
+   git clone https://github.com/zig-whatwg/crane.git && cd crane
+   Do not fetch the tests/wpt submodule; the build does not need it.
+
+4. Install the pinned Zig, 0.17.1-dev+77c319a0f0. No other Zig works: build.zig refuses it by name.
+   - From the GitHub release `toolchain-zig-0.17.1-dev.77c319a0f0` of zig-whatwg/crane, download `zig-$ZIG_TARGET-0.17.1-dev.77c319a0f0.tar.xz` and `SHA256SUMS`.
+   - Verify the checksum (`shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS, `sha256sum -c --ignore-missing SHA256SUMS` on Linux).
+   - Unpack it under ~/.local/share/crane/toolchains/. Call the binary by its absolute path, `<that dir>/zig-$ZIG_TARGET-0.17.1-dev.77c319a0f0/bin/zig`, for every command below; it is ZIG from here on.
+   - Check that `$ZIG version` prints exactly `0.17.1-dev+77c319a0f0`.
+
+5. Install V8 15.7.112.43, prebuilt. A system or Homebrew V8 will not link.
+   - From the GitHub release `v8-prebuilt-15.7.112.43`, download `v8-15.7.112.43-$V8_TARGET-static.tar.gz` and `SHA256SUMS`, and verify the checksum as in step 4.
+   - Unpack it into jsengines/v8/ in the clone, then rename the directory to Crane's default V8 location (jsengines/v8/ is gitignored):
+     mkdir -p jsengines/v8
+     tar -xzf v8-15.7.112.43-$V8_TARGET-static.tar.gz -C jsengines/v8
+     mv jsengines/v8/v8-15.7.112.43-$V8_TARGET-static jsengines/v8/15.7.112.43-icu
+   - Verify the files inside: run `shasum -a 256 -c SHA256SUMS` (macOS) or `sha256sum -c SHA256SUMS` (Linux) in jsengines/v8/15.7.112.43-icu.
+   - Delete the downloaded tarball.
+
+6. Build the release CLI:
+   set -o pipefail
+   $ZIG build crane-release -j2
+   - Never run a bare `zig build`, and always pass `-j2`. Every artifact compiles the whole tree at about 6 GB of memory, and a bare build compiles about nineteen of them at once.
+   - The first build takes about 15 to 45 minutes. Run it in the foreground or wait for it; do not start a second build while it runs.
+
+7. Check the result:
+   ./zig-out/bin/crane --version
+   $ZIG build repl-exe -j2
+   ./zig-out/bin/repl 'data:text/html,<script>console.log("ran", 6*7)</script>'
+   The last command must print `ran 42`.
+
+8. Report back: the Zig path, the V8 directory, the `crane --version` line and the `ran 42` line. On a failure, report the command and its first error line, and do not try fixes beyond these steps; the build rules are in AGENTS.md and docs/building-v8.md.
+```
+
+To build V8 yourself instead of using the prebuilt archive, see [Getting V8](#getting-v8).
+
 | Requirement | |
 | :--- | :--- |
 | **Zig `0.17.1-dev+77c319a0f0`** | The 0.17.x branch at `77c319a0f00a`; `build.zig` refuses any other Zig by name ([`tools/zig_toolchain.zig`](tools/zig_toolchain.zig)), 0.17.0 included (ziglang/zig#37061, #37142). Builds for all four targets are on the [`toolchain-zig-0.17.1-dev.77c319a0f0`](https://github.com/zig-whatwg/crane/releases/tag/toolchain-zig-0.17.1-dev.77c319a0f0) pre-release. |

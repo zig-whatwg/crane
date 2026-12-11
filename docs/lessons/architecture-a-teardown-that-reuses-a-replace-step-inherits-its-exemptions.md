@@ -1,0 +1,15 @@
+# Architecture: A teardown that reuses a replace step inherits its exemptions
+
+**Date**: 2026-12-11
+**Lesson**: When a teardown hook ends records by calling the normal "replace" step with "nothing", every exemption that step grants to a record it replaces also applies to the teardown. A record that the exemption keeps for a task then has no owner once that task is dropped.
+
+**Why**: HTMLIFrameElement's `setOngoingNavigation` ends the navigation it replaces, with two exemptions. A committing navigation is mature and commits anyway. The host page's queued javascript: URL is kept so that its task still runs (url/javascript-urls.window.js: two clicks in one task, and the first URL runs). The abandon hook, `abandonNavigationsOf`, ran `setOngoingNavigation(.none)` and then ended only the committing records. So the javascript: exemption applied to the navigable's own end as well. The kept record's task is a global task on the page's Window. "Destroy a document" discards that task, and `Ticket.dropTask` freed only the ticket. Its comment said the record "ends with ... the navigation that replaces it, or its integration's abandon", and both of those skipped it. The Browser's `Navigables.deinit` frees only the map.
+
+**What Happened**: GH #325. The bug-finding WPT run sometimes reported "8 State block(s) and 0 Instance slot(s) alive at the Browser's end". The blocks were the Navigation record, its url, referrer and request origin copies, its source policy container clone, and the source document's origin record it held. This was seen 4 times in about 60,000 file runs, after unrelated files. Per-file runs (891 of them) and a full probe sweep of 17,695 files found nothing, because the leak needs a test whose harness finishes while its own page's javascript: task is still queued. Reading the sites instead gave a deterministic native red in one step: queue a javascript: URL on the host page, then close the page with `Browser.navigate`. It failed with the exact signature, on main and on the branch first suspected of fixing it.
+
+**Fix**:
+1. The javascript: URL's task gets its own drop, `Ticket.dropJavascriptTask`, which ends the record. The task is the navigation's last step (HTML "destroy a document" step 5 removes it). Blink cancels pending javascript: URLs with their Document (`Document::CancelPendingJavaScriptUrls`), and Gecko's nsJSChannel is cancelled with its docshell's load group.
+2. The abandon ends every record of its integration (`endNavigationsOf`), not only the ones the replace step left. This keeps the drop safe: a task queued without a document is dropped only when its loop ends, which is after the navigable is gone.
+3. The keep stays as it was, and a test pins it (the first javascript: URL still runs, and both records end).
+
+**Takeaway**: **A teardown must end everything its object owns directly, not by calling the replace step with "nothing". Every keep-alive exemption in that step needs a named end, such as its task's drop. And a Browser-end leak whose allocation sites name a mechanism is found faster by a native red built from those sites than by hunting for the WPT file.**

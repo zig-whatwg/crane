@@ -99,8 +99,9 @@ fn transferReadable(realm: Realm, value: *runtime.Instance) !*End {
     // 1. If ! IsReadableStreamLocked(value) is true, throw a DataCloneError.
     if (srd.isLocked(srd.streamOf(value).?)) return error.DataCloneError;
     // 2-4. port1 and port2, new MessagePorts of the current realm, entangled:
-    // a new channel's two ends.
-    const channel = try port_channels.Channel.create(realm.ctx.allocator);
+    // a new channel's two ends, in the memory of the realm's channels
+    // (port_channels.allocatorFor: port2 may outlive this Browser).
+    const channel = try port_channels.Channel.create(port_channels.allocatorFor(realm.ctx));
     const port2 = channel.end(1);
     errdefer port2.discard();
     // 5-6. writable, a new WritableStream, and
@@ -124,8 +125,8 @@ fn transferReadable(realm: Realm, value: *runtime.Instance) !*End {
 fn transferWritable(realm: Realm, value: *runtime.Instance) !*End {
     // 1. If ! IsWritableStreamLocked(value) is true, throw a DataCloneError.
     if (sw.isLocked(sw.streamOf(value).?)) return error.DataCloneError;
-    // 2-4. port1 and port2, entangled.
-    const channel = try port_channels.Channel.create(realm.ctx.allocator);
+    // 2-4. port1 and port2, entangled (port_channels.allocatorFor).
+    const channel = try port_channels.Channel.create(port_channels.allocatorFor(realm.ctx));
     const port2 = channel.end(1);
     errdefer port2.discard();
     // 5-6. readable, a new ReadableStream, and

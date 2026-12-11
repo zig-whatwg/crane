@@ -1,6 +1,9 @@
 //! A Browser's live workers: a supplement of its scope (runtime.BrowserScope,
 //! docs/instances.md rule 2), reached through any realm of the Browser
-//! (`ContextData.browser_scope`).
+//! (`ContextData.browser_scope`). A Profile's scope has one too: the shared
+//! workers the Profile hosts and the workers they own (html
+//! SharedWorkerManager.Home; lane conc1 B6a-1), terminated and joined at the
+//! Profile's last release as a Browser's are at its end.
 //!
 //! Every worker the Browser runs - made by a window, or nested in another
 //! worker - has its WorkerLink here from the moment its owner spawns its

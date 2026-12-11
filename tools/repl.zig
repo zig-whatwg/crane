@@ -234,6 +234,26 @@ pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Opt
 /// The first window of a remote-debugging browser (tools/browser_cli.zig).
 pub const openFirstWindow = browser_cli.openFirstWindow;
 
+/// The Profile the console's Browser - and a served console's default
+/// context - shares, by the rule crane and MCP over stdio follow
+/// (browser_cli.defaultProfile): made when --renderer-process-limit lets the
+/// default context run more than one renderer, else none, and the Browser is
+/// made as before (lane conc1 B6a-1, [ruling conc1-48]: the console is the
+/// browser - one rule everywhere, no console-only difference). The console's
+/// own is in memory: it keeps no profile directory. OWNED by the caller, let
+/// go after the Browser and any server that use it.
+pub fn consoleProfile(allocator: std.mem.Allocator, options: Options) !?*browser_mod.Profile {
+    return browser_cli.defaultProfile(allocator, consoleOptions(options));
+}
+
+/// The console's options for its own Browser: in memory (--profile is
+/// refused, --user-data-dir names no store of the console's).
+fn consoleOptions(options: Options) Options {
+    var console_options = options;
+    console_options.user_data_dir = null;
+    return console_options;
+}
+
 comptime {
     // The console's default wait is the one --timeout overrides.
     std.debug.assert(browser_cli.default_timeout_ms == Console.default_deadline_ms);
@@ -252,7 +272,11 @@ comptime {
 fn serveDevtools(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.Writer) !u8 {
     var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    const config = browser_cli.browserConfig(options, if (proxy_rules) |*rules| rules else null);
+    // The default context's Profile (--renderer-process-limit), as crane's:
+    // let go after the server and the Browser below have stopped.
+    const default_profile = try browser_cli.defaultProfile(allocator, options);
+    defer if (default_profile) |p| p.release();
+    const config = browser_cli.browserConfigWith(options, if (proxy_rules) |*rules| rules else null, default_profile);
     const host = devtools.host_bridge.BrowserHost.start(allocator, config) catch |err| {
         try err_out.print("repl: the browser could not start: {t}\n", .{err});
         try err_out.flush();
@@ -276,6 +300,8 @@ fn serveDevtools(allocator: std.mem.Allocator, options: Options, err_out: *std.I
         .user_agent = options.user_agent orelse "",
         .default_host = host,
         .context_config = config,
+        .default_profile = default_profile,
+        .renderer_limit = options.renderer_process_limit,
     }) catch |err| {
         try err_out.print("repl: remote debugging could not start: {t}\n", .{err});
         try err_out.flush();
@@ -331,7 +357,10 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, mcp_token: brows
 
     var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    const config = browser_cli.browserConfig(options, if (proxy_rules) |*rules| rules else null);
+    // The default context's Profile (--renderer-process-limit), as crane's.
+    const default_profile = try browser_cli.defaultProfile(allocator, options);
+    defer if (default_profile) |p| p.release();
+    const config = browser_cli.browserConfigWith(options, if (proxy_rules) |*rules| rules else null, default_profile);
 
     const host = devtools.host_bridge.BrowserHost.start(allocator, config) catch |err| {
         try err_out.print("repl: the browser could not start: {t}\n", .{err});
@@ -367,6 +396,8 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, mcp_token: brows
         .user_agent = options.user_agent orelse "",
         .default_host = host,
         .context_config = config,
+        .default_profile = default_profile,
+        .renderer_limit = options.renderer_process_limit,
         .on_close = .{ .context = &close_ctx, .run = CloseCtx.onClose },
     }) catch |err| {
         try err_out.print("repl: the MCP server could not start: {t}\n", .{err});
@@ -2335,10 +2366,12 @@ pub fn main(init: std.process.Init) !u8 {
     // In memory (BrowserConfig's default): nothing is written to disk.
     var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    // The console's Browser keeps no profile: --profile is refused above.
-    var console_options = options;
-    console_options.user_data_dir = null;
-    const console_config = browser_cli.browserConfig(console_options, if (proxy_rules) |*rules| rules else null);
+    // The console's Browser keeps no profile directory: --profile is refused
+    // above. Its Profile, by the rule every entry follows
+    // (`consoleProfile`), is let go after the Browser.
+    const console_profile = try consoleProfile(allocator, options);
+    defer if (console_profile) |p| p.release();
+    const console_config = browser_cli.browserConfigWith(consoleOptions(options), if (proxy_rules) |*rules| rules else null, console_profile);
     const browser = try Browser.init(allocator, console_config);
     defer browser.deinit();
     browser_cli.countTabs(browser);

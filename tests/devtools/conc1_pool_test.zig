@@ -30,6 +30,7 @@ const devtools = @import("devtools");
 const cdp = @import("cdp_client.zig");
 const replay = @import("cdpr_replay.zig");
 const platform = @import("platform");
+const engine = @import("engine");
 
 const Parsed = std.json.Parsed(std.json.Value);
 
@@ -599,4 +600,174 @@ test "two tabs on two renderers: each renderer's DevTools hears its own tab's fe
     const heard_b = try nextTestRequestOn(pool, &b);
     defer allocator.free(heard_b);
     try testing.expect(std.mem.endsWith(u8, heard_b, "/frame.html?from=b"));
+}
+
+/// The shared workers Target.getTargets lists, of `type` shared_worker.
+fn sharedWorkerTargets(pool: *Pool) !usize {
+    const listed = try send(pool.client, "Target.getTargets", "{}", "");
+    defer listed.deinit();
+    var found: usize = 0;
+    for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+        if (std.mem.eql(u8, cdp.stringAt(info, "type") orelse "", "shared_worker")) found += 1;
+    }
+    return found;
+}
+
+test "two tabs on two renderers: one shared worker both connect to is ONE target of the context, listed by Target.getTargets (lane conc1 B6a-1)" {
+    // The context's shared workers are its Profile's (html
+    // SharedWorkerManager.Home): the context's worker door is installed on
+    // the Profile's scope too, as Chrome's DevTools lists a shared worker
+    // its StoragePartition's SharedWorkerServiceImpl runs once, whichever
+    // renderers connect to it.
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    // A's page makes the worker's script a blob URL - the Profile's, which
+    // b's page of the same storage key resolves too (lane conc1 B5a).
+    const url = try pool.evaluate(&a, "globalThis.url = URL.createObjectURL(new Blob(['let n = 0; onconnect = e => { n += 1; e.ports[0].postMessage(n); };'], { type: 'text/javascript' })); url");
+    defer allocator.free(url);
+    const connect_a = "globalThis.heard = []; globalThis.worker = new SharedWorker(url, 'conc1-pool'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'ok'";
+    allocator.free(try pool.evaluate(&a, connect_a));
+    try waitFor(pool, &a, "heard.join()", "1");
+    var connect_b_buffer: [512]u8 = undefined;
+    const connect_b = try std.fmt.bufPrint(&connect_b_buffer, "globalThis.heard = []; globalThis.worker = new SharedWorker('{s}', 'conc1-pool'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'ok'", .{url});
+    allocator.free(try pool.evaluate(&b, connect_b));
+    // B joined A's worker: its second connection.
+    try waitFor(pool, &b, "heard.join()", "2");
+    var tries: u32 = 0;
+    while (try sharedWorkerTargets(pool) == 0 and tries < 250) : (tries += 1) platform.sleepThread(20 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(usize, 1), try sharedWorkerTargets(pool));
+}
+
+/// A Browser of the pool's Profile that no DevTools serves: its page, on
+/// the site's `path`, runs `source` (a string's value), on its own thread.
+const Unserved = struct {
+    url: []const u8,
+    source: []const u8 = "''",
+    load: bool = false,
+    text: ?[]u8 = null,
+    failure: ?anyerror = null,
+    allocator: std.mem.Allocator,
+
+    fn run(ctx: ?*anyopaque, b: *browser.Browser) void {
+        const self: *Unserved = @ptrCast(@alignCast(ctx.?));
+        self.steps(b) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn steps(self: *Unserved, b: *browser.Browser) !void {
+        if (self.load) {
+            try b.navigateWithOptions(self.url, .window, .{ .skip_load = true });
+            const page = b.current_context orelse return error.NoPage;
+            try page.loadHTML("<!doctype html><body></body>", .{ .base_url = self.url });
+            return;
+        }
+        const held = try b.evaluateScript(self.source);
+        defer held.release();
+        const realm = b.getRealm() orelse return error.NoRealm;
+        self.text = try engine.convertToDOMString(realm, held.borrow(), self.allocator);
+    }
+};
+
+fn unservedEval(host: *browser.BrowserHost, allocator: std.mem.Allocator, url: []const u8, source: []const u8) ![]u8 {
+    var job: Unserved = .{ .url = url, .source = source, .allocator = allocator };
+    try host.call(&job, Unserved.run);
+    if (job.failure) |err| return err;
+    return job.text.?;
+}
+
+test "a Profile's shared worker outlives the Browser whose page made it: its later fetches report on its own target's session (lane conc1 B6a-1)" {
+    // [ruling conc1-47]. Chrome's model: a shared worker is a target of its
+    // own, and its requests report on its own sessions (worker_fetch_observer
+    // .zig, result-chrome-4.txt) - no page's - so they reach DevTools
+    // whichever Browser's page made it, after that Browser ended too. Only
+    // its main script's events are its creator frame's, posted to the
+    // creator's loop, and dropped once that loop is gone (WorkerRelay
+    // .report_sink: a counted sink, never a freed one).
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+
+    // The creator: a Browser of the Profile on the site's origin.
+    var url_buffer: [256]u8 = undefined;
+    const page_url = try pool.site.url(&url_buffer, "/frame.html");
+    const creator = try browser.BrowserHost.start(allocator, .{ .profile = pool.profile });
+    var creator_running = true;
+    defer if (creator_running) creator.stop();
+    {
+        var job: Unserved = .{ .url = page_url, .load = true, .allocator = allocator };
+        try creator.call(&job, Unserved.run);
+        if (job.failure) |err| return err;
+        // The Browser's current realm is the new page's only from its
+        // loop's next turn: until then a script runs in the page it left.
+        var loaded: u32 = 0;
+        while (loaded < 250) : (loaded += 1) {
+            const href = try unservedEval(creator, allocator, page_url, "location.href");
+            defer allocator.free(href);
+            if (std.mem.eql(u8, href, page_url)) break;
+            platform.sleepThread(20 * std.time.ns_per_ms);
+        } else return error.PageNotShown;
+    }
+
+    // A's page makes the worker's script a blob URL - the Profile's, which
+    // the creator's page of the same storage key resolves.
+    const script_url = try pool.evaluate(&a, "globalThis.url = URL.createObjectURL(new Blob(['onconnect = e => { const p = e.ports[0]; p.onmessage = m => { fetch(m.data); }; p.postMessage(1); };'], { type: 'text/javascript' })); url");
+    defer allocator.free(script_url);
+    var make_buffer: [512]u8 = undefined;
+    const make = try std.fmt.bufPrint(&make_buffer, "globalThis.heard = []; globalThis.worker = new SharedWorker('{s}', 'conc1-net'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'made'", .{script_url});
+    allocator.free(try unservedEval(creator, allocator, page_url, make));
+    var tries: u32 = 0;
+    while (tries < 500) : (tries += 1) {
+        const heard = try unservedEval(creator, allocator, page_url, "heard.join()");
+        defer allocator.free(heard);
+        if (std.mem.eql(u8, heard, "1")) break;
+        platform.sleepThread(20 * std.time.ns_per_ms);
+    }
+    // A joins the creator's worker.
+    allocator.free(try pool.evaluate(&a, "globalThis.heard = []; globalThis.worker = new SharedWorker(url, 'conc1-net'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'ok'"));
+    try waitFor(pool, &a, "heard.join()", "1");
+
+    // The worker's own target and a session on it, Network enabled.
+    var worker_target: ?[]u8 = null;
+    defer if (worker_target) |t| allocator.free(t);
+    tries = 0;
+    while (worker_target == null and tries < 250) : (tries += 1) {
+        const listed = try send(pool.client, "Target.getTargets", "{}", "");
+        defer listed.deinit();
+        for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+            if (!std.mem.eql(u8, cdp.stringAt(info, "type") orelse "", "shared_worker")) continue;
+            worker_target = try allocator.dupe(u8, cdp.stringAt(info, "targetId").?);
+            break;
+        }
+        if (worker_target == null) platform.sleepThread(20 * std.time.ns_per_ms);
+    }
+    const target = worker_target orelse return error.NoWorkerTarget;
+    const session = try sessionOn(pool.client, allocator, target);
+    defer allocator.free(session);
+    (try send(pool.client, "Network.enable", "{}", session)).deinit();
+
+    // The creator's Browser ends; A still owns the worker.
+    creator_running = false;
+    creator.stop();
+
+    var fetch_url_buffer: [256]u8 = undefined;
+    const fetch_url = try pool.site.url(&fetch_url_buffer, "/frame.html?after-creator");
+    var ask_buffer: [512]u8 = undefined;
+    allocator.free(try pool.evaluate(&a, try std.fmt.bufPrint(&ask_buffer, "worker.port.postMessage('{s}'); 'asked'", .{fetch_url})));
+    const sent = try pool.client.waitNetworkEventFor("Network.requestWillBeSent", .{ .url_suffix = "/frame.html?after-creator" });
+    defer sent.deinit();
+    try testing.expectEqualStrings(session, cdp.stringAt(sent.value, "sessionId") orelse "");
 }
