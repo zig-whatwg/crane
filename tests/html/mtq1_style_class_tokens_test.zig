@@ -168,3 +168,37 @@ fn lookupsInternNothing() !void {
 test "the style engine's class look-ups intern nothing: matching names no element has leaves the table's record count as it was" {
     try helpers.onFreshThread(lookupsInternNothing);
 }
+
+/// The values table's look-ups of a value by its bytes so far
+/// (attribute_values.Table.finds, debug builds).
+fn tableFinds(page: helpers.Page) usize {
+    const scope = documentOf(page).ctx.browser_scope orelse return 0;
+    const table = dom.attribute_values.tableOf(scope) orelse return 0;
+    return table.finds;
+}
+
+fn fullUpdateLooksUpEachNameOnce() !void {
+    const page = try openAtomic(60);
+    defer page.close();
+    try page.run("document.getElementById('c3').getBoundingClientRect();");
+    const before = tableFinds(page);
+    // A rule inserted: the next read is a full update, every element's
+    // rules matched again.
+    try page.run(
+        \\document.styleSheets[0].insertRule('.zz { color: blue; }', 0);
+        \\document.getElementById('c7').getBoundingClientRect();
+    );
+    const made = tableFinds(page) - before;
+    // The sheet's selectors hold 543 class names (`.card`, 300 one-class
+    // rules, 120 descendant rules of two, `.a1` again, `.zz`): each looked up
+    // at most once in the update, by the selector's own bytes, whatever the
+    // number of checks (GitHub #315, [ruling mtq1-12]). Before, every class
+    // check of every element, and of every ancestor a descendant combinator
+    // walks, was a look-up: thousands for these 240 elements.
+    if (made > 600) std.debug.print("a full update made {d} look-ups of class names\n", .{made});
+    try std.testing.expect(made <= 600);
+}
+
+test "a full style update looks up each selector class name once, not once per check" {
+    try helpers.onFreshThread(fullUpdateLooksUpEachNameOnce);
+}

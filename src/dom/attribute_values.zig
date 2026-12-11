@@ -375,6 +375,9 @@ pub const Table = struct {
     /// Debug: the lookups of a slot's ClassNames (`classNamesAt`), for the
     /// tests that pin which steps look.
     class_names_reads: if (debug_checks) usize else void = if (debug_checks) 0 else {},
+    /// Debug: the look-ups of a value by its bytes (`find`), for the tests
+    /// that bound how many a style update makes (GitHub #315).
+    finds: if (debug_checks) usize else void = if (debug_checks) 0 else {},
 
     const Map = std.HashMapUnmanaged(u32, void, SlotContext, 80);
 
@@ -535,6 +538,7 @@ pub const Table = struct {
     /// The id of `bytes`' record, parked or counted, without a reference;
     /// null when there is none (and .empty for "").
     pub fn find(self: *const Table, bytes: []const u8) ?ValueId {
+        if (debug_checks) @constCast(self).finds += 1;
         if (bytes.len == 0) return .empty;
         const key: BytesKey = .{ .bytes = bytes, .hash = hashOf(bytes) };
         var found: ?*Value = null;
