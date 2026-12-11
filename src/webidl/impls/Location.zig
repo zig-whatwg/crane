@@ -250,8 +250,8 @@ fn refreshFromDocument(internal: *InternalState) void {
 /// by crane.Process through the generated interface (docs/instances.md).
 pub fn installHooks() void {
     // A Location's Window, navigable and URL, which the code that makes a
-    // navigable's Window wires (HTMLIFrameElement) and the engine adapter's
-    // wrapper cache reads: steps no IDL member names.
+    // navigable's Window wires (HTMLIFrameElement): steps no IDL member
+    // names.
     dom.window_globals.installLocation(.{
         .window = &windowOf,
         .set_window = &setWindow,
@@ -343,8 +343,8 @@ fn setURLFromString(instance: *runtime.Instance, url_string: []const u8) anyerro
 }
 
 /// The Window this Location belongs to, or null: made for none, or not a
-/// Location (dom.window_globals.locationWindow). The wrapper cache keeps a
-/// window's Location's wrapper with the window.
+/// Location (dom.window_globals.locationWindow). The Window keeps its
+/// Location by an edge from its global object (Window.get_location).
 fn windowOf(instance: *runtime.Instance) ?*runtime.Instance {
     if (instance.stateAs(State) == null) return null;
     const internal = getInternal(instance) orelse return null;

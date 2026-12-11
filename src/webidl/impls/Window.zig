@@ -136,14 +136,23 @@ pub const InternalState = struct {
     /// kind 2).
     opener: ?runtime.window_holders.Link = null,
 
-    /// Sub-interface instances (lazily created)
+    /// The Window's Location and History ([SameObject] in effect: one each
+    /// for the Window's life), each kept by an edge from the Window's global
+    /// object (engine.traceChildChecked, slots "location" and "history"),
+    /// as DOMWindow::Trace visits location_ and LocalDOMWindow::Trace visits
+    /// history_ (third_party/blink/renderer/core/frame/dom_window.cc,
+    /// local_dom_window.cc). The Window still frees both whole at its own
+    /// end (deinitOwn). Until GitHub #146 the V8 wrapper cache held their
+    /// wrappers strongly by their type's name instead (isWindowOwned), and
+    /// the page's first Window also stored its Location on a script-visible
+    /// `__internal` object.
     location: ?*runtime.Instance = null,
     history: ?*runtime.Instance = null,
     /// A Navigator this Window made itself (`get_navigator`) is kept by an
     /// edge from the Window's global object (engine.traceChild), as
-    /// LocalDOMWindow::Trace visits navigator_ - so are the navigation API,
-    /// the CustomElementRegistry, the six BarProps and both Storage objects
-    /// below. Each pointer is a native one V8 cannot see; the edge is what
+    /// LocalDOMWindow::Trace visits navigator_ - so are the Location and
+    /// History above, the navigation API, the CustomElementRegistry, the six
+    /// BarProps and both Storage objects below. Each pointer is a native one V8 cannot see; the edge is what
     /// keeps the object it names alive, for exactly as long as the Window's
     /// global object - never a root, so a removed frame's whole heap can go
     /// once nothing else holds it (tmp/plans/frame-realm-tracing-design.md).
@@ -151,13 +160,9 @@ pub const InternalState = struct {
     /// The navigation API ([SameObject]), made on first use and kept alive
     /// for the Window's life the same way.
     navigation: ?*runtime.Instance = null,
-    /// The global's Performance: the one the host's page set up made
-    /// (`setPerformance`, kept by the realm's `__internal`), or else one
-    /// this Window made on first use (`own_performance`).
-    performance: ?*runtime.Instance = null,
-    /// A Performance this Window made itself (`settingsPerformance`: a
-    /// frame's, a navigated window's), traced from the global object for
-    /// its whole lifetime, as LocalDOMWindow::Trace visits performance_.
+    /// The global's Performance, made on first use (`settingsPerformance`)
+    /// and traced from the global object for its whole lifetime, as
+    /// LocalDOMWindow::Trace visits performance_.
     own_performance: ?struct {
         owner: *runtime.Instance,
         value: *runtime.Instance,
@@ -931,12 +936,10 @@ fn settingsCaches(instance: *runtime.Instance) anyerror!*runtime.Instance {
 }
 
 /// HR-Time: one Performance per global, reached through the settings hook -
-/// the page's (`setPerformance`), or one made on first use and traced from
-/// the global. Its time origin is this window's (`settingsTimeOrigin`), not
-/// the moment it is made.
+/// made on first use and traced from the global. Its time origin is this
+/// window's (`settingsTimeOrigin`), not the moment it is made.
 fn settingsPerformance(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    if (internal.performance) |performance| return performance;
     if (internal.own_performance) |own| return own.value;
     const performance = try interfaces.Performance.init(internal.allocator, instance.ctx);
     internal.own_performance = .{ .owner = instance, .value = performance };
@@ -1347,34 +1350,6 @@ pub fn setDocument(instance: *runtime.Instance, document: *runtime.Instance) voi
     }
 }
 
-/// Set the navigator associated with this Window.
-/// This is called by browser context initialization after creating the Navigator.
-pub fn setNavigator(instance: *runtime.Instance, navigator: *runtime.Instance) void {
-    const internal = getInternal(instance) orelse return;
-    internal.navigator = navigator;
-}
-
-/// Set the location associated with this Window.
-/// This is called by browser context initialization after creating the Location.
-pub fn setLocation(instance: *runtime.Instance, location: *runtime.Instance) void {
-    const internal = getInternal(instance) orelse return;
-    internal.location = location;
-}
-
-/// Set the history associated with this Window.
-/// This is called by browser context initialization after creating the History.
-pub fn setHistory(instance: *runtime.Instance, history: *runtime.Instance) void {
-    const internal = getInternal(instance) orelse return;
-    internal.history = history;
-}
-
-/// Set the performance associated with this Window.
-/// This is called by browser context initialization after creating the Performance.
-pub fn setPerformance(instance: *runtime.Instance, perf: *runtime.Instance) void {
-    const internal = getInternal(instance) orelse return;
-    internal.performance = perf;
-}
-
 /// Get the WindowProxy for this window
 /// Per spec, window.window, window.self, and window.frames all return the WindowProxy.
 fn getWindowProxy(instance: *runtime.Instance) typedefs.WindowProxy {
@@ -1485,9 +1460,22 @@ pub fn get_location(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // make with the Window is made now, in the Window's realm - its relevant
     // global is this Window (Location.init reads it from the realm record).
     const location = try interfaces.Location.init(internal.allocator, instance.ctx);
+    // Kept by an edge from this Window's global object, as DOMWindow::Trace
+    // visits location_ - and only once the edge is drawn (lane traceerr1):
+    // a Location the Window points at with no edge would be freed by the
+    // first collection after the binding wraps it.
+    engine.traceChildChecked(instance, location, location_slot) catch |err| {
+        runtime.gc.releaseOwned(location);
+        return err;
+    };
     internal.location = location;
     return location;
 }
+
+/// The Window's members its global object keeps by an edge
+/// (engine.TracedSlot: a key, never a property script can see).
+const location_slot: engine.TracedSlot = .{ .name = "location" };
+const history_slot: engine.TracedSlot = .{ .name = "history" };
 
 /// Getter for history
 /// Per spec: Returns the History object for this window.
@@ -1507,6 +1495,17 @@ pub fn get_history(instance: *runtime.Instance) anyerror!*runtime.Instance {
         .window = instance,
         .browsing_context = internal.browsing_context,
     });
+    // Kept by an edge from this Window's global object, as
+    // LocalDOMWindow::Trace visits history_ - and only once the edge is
+    // drawn (lane traceerr1). The edge hangs on THIS Window's global object
+    // even after a navigation handed its WindowProxy on to a new Window
+    // (protocol_realms.tracedEdgeHolderOfWindow: the realm's own retained
+    // store), so an old Window's History made late never replaces the new
+    // Window's edge.
+    engine.traceChildChecked(instance, history, history_slot) catch |err| {
+        runtime.gc.releaseOwned(history);
+        return err;
+    };
 
     // Cache for future access
     internal.history = history;

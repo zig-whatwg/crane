@@ -18,9 +18,11 @@
 //! and the "navigate" its href setter, assign() and replace() run. None of
 //! that is an IDL member either, so Location installs its steps here
 //! (`installLocation`) and History its own (`installHistory`); the navigable
-//! code (HTMLIFrameElement's) and the engine adapter's wrapper cache, which
-//! keeps a Window's Location and History alive with the Window, ask here
-//! instead of naming the impls (AGENTS.md, the impls boundary). A History's
+//! code (HTMLIFrameElement's) and the tests ask here instead of naming the
+//! impls (AGENTS.md, the impls boundary). (The engine adapter's wrapper cache
+//! asked too, to hold a Window's Location and History strongly by their
+//! type's name, until GitHub #146: the Window's global object keeps both by
+//! traced edges now - Window.zig get_location, get_history.) A History's
 //! Window and navigable are construction arguments
 //! (`interfaces.History.initWith`); only the question is here. One hook slot
 //! holds all three owners' steps (Window's, Location's, History's).
