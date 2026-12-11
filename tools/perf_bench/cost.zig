@@ -1561,7 +1561,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         }
     }
     if (memory) |p| {
-        try w.writeAll("; memory pass");
+        try w.writeAll(if (options.memory_only) " memory pass" else "; memory pass");
         inline for (.{ Measure.steady, Measure.peak, Measure.collected }, 0..) |m, i| {
             const sp = try spreadOf(gpa, p, m);
             try w.print("{s} {s} ", .{ if (i > 0) "," else "", @tagName(m) });
