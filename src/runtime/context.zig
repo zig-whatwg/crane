@@ -217,6 +217,26 @@ pub const ContextData = struct {
     /// through their main or principal realm (`TabScope.ofRealm`).
     tab_scope: ?*TabScope = null,
 
+    /// [window_agent_microtask_queues] The key of the similar-origin window
+    /// agent this realm is in (engine.WindowRealmOptions.agent_cluster, as
+    /// the engine resolved it: a frame or popup made with 0 takes its
+    /// parent's or creator's): realms with one key share their window
+    /// agent's event loop's microtask queue, and its per-agent state the
+    /// host keeps (html AgentHost.windowAgent: the mutation observers' and
+    /// custom elements'). 0: the engine agent's own - a worker's realm, a
+    /// realm made with no window agent, an engine that has one queue per
+    /// agent. Set by the adapter as it makes a Window realm or a world realm
+    /// of one; a ShadowRealm's is read through its principal realm.
+    agent_cluster: u64 = 0,
+
+    /// The host's state for that window agent (html AgentHost.WindowAgent),
+    /// cached while this realm's Window holds it - set as the Window is made,
+    /// cleared at its end (webidl Window.zig carryWindowAgent and
+    /// dropWindowAgent) - so a [CEReactions] call or a mutation finds it in
+    /// one load. Null otherwise: the host then finds it by `agent_cluster`.
+    /// Opaque here.
+    window_agent_state: ?*anyopaque = null,
+
     /// The cross-thread inbox of this realm's event loop (runtime.TaskSink):
     /// what another thread posts a task of this realm to - a message for a
     /// port of the realm, a worker's end for a Worker of it. Set with

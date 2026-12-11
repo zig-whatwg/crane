@@ -106,9 +106,17 @@ pub const InternalState = struct {
     /// the snapshot's nodes are only told apart from the live ones.
     modify_focus: ?struct { selection: Snapshot, form: @import("html").execcommand.visible_position.FocusForm } = null,
 
+    /// The inline formatting contexts modify() has laid out, kept for its
+    /// next call while nothing they read has changed
+    /// (visible_position.Cache; Blink keeps a block's InlineNodeData).
+    /// Its nodes are followed only while the document's DOM tree version
+    /// is the one they were laid out under. Owned here, freed in deinit.
+    visible_positions: @import("html").execcommand.visible_position.Cache,
+
     pub fn init(allocator: std.mem.Allocator) InternalState {
         return .{
             .allocator = allocator,
+            .visible_positions = .init(allocator),
         };
     }
 
@@ -121,6 +129,8 @@ pub const InternalState = struct {
         self.range_generation = 0;
         self.document = null;
         self.document_hold.release();
+        // Memory only: nothing kept is followed here.
+        self.visible_positions.deinit();
     }
 
     /// Make `range` the range of `selection` (whose state this is), or clear
@@ -599,7 +609,7 @@ pub fn call_modify(instance: *runtime.Instance, alter: webidl.Opt(runtime.DOMStr
             };
         }
         const vp_granularity: vp.Granularity = if (is_character) .character else if (is_word) .word else .lineboundary;
-        const modified = vp.modifyPosition(instance.ctx.allocator, selection, is_extend, is_forward, vp_granularity) orelse return;
+        const modified = vp.modifyPosition(instance.ctx.allocator, &internal.visible_positions, selection, is_extend, is_forward, vp_granularity) orelse return;
         const target = modified.point;
         if (is_extend) {
             try call_extend(instance, target.node, .passed(target.offset));
