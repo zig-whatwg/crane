@@ -4720,6 +4720,8 @@ const ThreadHost = struct {
             .frame = if (worker_host.shared != null) self.start.shared_creator_frame else self.start.devtools.frame,
             .parent = self.start.devtools.parent,
             .link = thread.link,
+            // A shared worker's creator's loop, wherever its link posts.
+            .report_sink = if (worker_host.shared != null) self.start.owner_worker.sink else null,
         });
 
         // 12. A script fetched over the network is fetched here, on the
