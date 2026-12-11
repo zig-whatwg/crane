@@ -1647,6 +1647,66 @@ points (`report.zig` `progress`).
   extends the test's range to N first, then writes the line - rounds 3-6 went out with none while
   the test only walked the lines that existed); every figure beside it is the journals'.
 
+## The Linux series
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes", to lane icount1's proposal; lane linperf1): from round
+14L on, /performance/ is measured on Linux and read in instructions. Why: one console's instruction counts
+agree between server1 and server2 to about 0.1% at the median, under a light load as well, and its ratio to
+another build carries between x86-64 and arm64, while its wall time moved 2% between the two "identical"
+servers and tens of percent under load (lesson testing-instruction-counts-carry-between-hosts-time-does-not.md).
+Crane's ratios to the browsers do NOT carry from macOS to Linux row by row (8-12% at the median), so the
+Linux rounds are a series of their own, joined to the macOS one at round 14.
+
+**What the page reads** (`tools/perf_bench/linux_report.zig`; `perf_bench report --journals=<Linux rounds>
+--archive=<macOS rounds 0-14> [--safari=<Safari weeks>] --out=<gh-pages>/performance`):
+- **instructions first**, for every engine: the user-space instructions the engine's whole process set
+  retired between a workload's marks, each launch counted from before its fork ("perf_bench on Linux"); a
+  timed row's figure is per operation (its samples' operations), like its time;
+- **wall time**, the Linux clock, beside them; **memory**, the steady footprint and the peak, RssAnon + VmSwap
+  summed over each engine's processes, the same reading for every engine. Crane's collected figure is not
+  on the page: only a cost pair reads it (a collected pass runs at another pace);
+- **the headline**: each Linux browser's geometric means (Chrome, Firefox, Lightpanda, Ladybird) over the
+  workloads every browser ran - instructions, wall time, steady, peak;
+- **each row's ratio with the browser's run range** (Crane's median over the browser's highest and lowest
+  run), and a ratio whose browser's runs spread more than 10% of their median marked **noisy**
+  (`report.noisy_spread`): a multi-process browser's tail is its own engine's (its GPU, browser and utility
+  processes' background work), which five runs do not settle;
+- **a fairness line**: what each count includes, each engine's processes (the median over the round's rows),
+  and Chrome's `--no-sandbox` on Linux; **a host line**: the CPU, cores, OS and memory, never the host's name;
+- **Crane against Crane** (`selfCheck`): round 14L ran a byte copy of the measured console beside it (the
+  run's own A/A); a daily round runs the round before's console beside today's (its control);
+- **the progress**, chained (`chained`): rounds 0-14 as they were (macOS wall time and steady memory as a
+  share of round 0's); from round 14L - the same commit as round 14, timed on Linux - each Linux round carries
+  round 14's value by its geometric mean over round 14L's (instructions, steady memory). The charts are on a
+  date scale (`chart.dateScale`), with the change marked between 14 and 14L ("method change: macOS wall time
+  -> Linux instructions", `chart.Trend.break_before`) and the line broken there;
+- **the tables** (round notes, the gap to the browsers) show the series' first round, every round of the
+  last seven days and each Sunday's before them (`tableRounds`; the integrator, [ruling linperf1-1]);
+- **notes**: round 14L's is written by hand (`linux_round_notes`); a daily round's is the daily job's, a
+  `note.txt` beside its journal whose first line is `round=<n>`;
+- **Safari's week** (`safariWeek`): Safari runs on macOS only, so it is measured weekly on a Mac beside
+  Crane's macOS console of that day's main, in a section of its own under a banner: its ratios only, not
+  comparable to the Linux rows except as ratios;
+- **the card**: `card/base-linux.png` (`source.html?linux`): the four Linux browsers, instructions and
+  memory, the chained progress since round 0.
+
+**The archive**: rounds 0-14, the macOS wall-time series, keep their page at `performance/macos/`
+(`renderArchive`: report.zig's page under a banner that links back). Round 14's note says what its two
+query rows' memory was: the collector's phase, not a regression (GitHub #319).
+
+**Round 14L** is lane icount1's server1 window W1 (2026-12-10, `wpt-results/lanes/icount1/data/s1/`), which
+timed main 9e612343f as `crane_base`, a lane's tip as `crane` and a byte copy of the base as
+`crane_control`, all as round 0, beside Chrome 160.0.8195.19, Firefox 162.0, Lightpanda's 2026-12-10 nightly
+and Ladybird Alpha 2026.50.0 (round 14's releases, their Linux builds), 5 runs. It is published through a
+committed rule, never a hand edit (`perf_bench relabel`, relabel.zig):
+
+```bash
+perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
+  --build='crane:release: -Dwpt-runner-release -Dcpu=baseline (ReleaseSafe everywhere, C .trap, libc malloc)' \
+  --build='crane_control:a byte copy of the measured console (an A/A within the run)' \
+  --out=<linux rounds>/14/journal.jsonl W1-a.jsonl W1-b.jsonl
+```
+
 ## The browsers on chat.local
 
 Each browser is pinned under `~/crane-browsers/` with a setup script that checks for an update
