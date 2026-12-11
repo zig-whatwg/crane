@@ -600,3 +600,48 @@ test "two tabs on two renderers: each renderer's DevTools hears its own tab's fe
     defer allocator.free(heard_b);
     try testing.expect(std.mem.endsWith(u8, heard_b, "/frame.html?from=b"));
 }
+
+/// The shared workers Target.getTargets lists, of `type` shared_worker.
+fn sharedWorkerTargets(pool: *Pool) !usize {
+    const listed = try send(pool.client, "Target.getTargets", "{}", "");
+    defer listed.deinit();
+    var found: usize = 0;
+    for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+        if (std.mem.eql(u8, cdp.stringAt(info, "type") orelse "", "shared_worker")) found += 1;
+    }
+    return found;
+}
+
+test "two tabs on two renderers: one shared worker both connect to is ONE target of the context, listed by Target.getTargets (lane conc1 B6a-1)" {
+    // The context's shared workers are its Profile's (html
+    // SharedWorkerManager.Home): the context's worker door is installed on
+    // the Profile's scope too, as Chrome's DevTools lists a shared worker
+    // its StoragePartition's SharedWorkerServiceImpl runs once, whichever
+    // renderers connect to it.
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    // A's page makes the worker's script a blob URL - the Profile's, which
+    // b's page of the same storage key resolves too (lane conc1 B5a).
+    const url = try pool.evaluate(&a, "globalThis.url = URL.createObjectURL(new Blob(['let n = 0; onconnect = e => { n += 1; e.ports[0].postMessage(n); };'], { type: 'text/javascript' })); url");
+    defer allocator.free(url);
+    const connect_a = "globalThis.heard = []; globalThis.worker = new SharedWorker(url, 'conc1-pool'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'ok'";
+    allocator.free(try pool.evaluate(&a, connect_a));
+    try waitFor(pool, &a, "heard.join()", "1");
+    var connect_b_buffer: [512]u8 = undefined;
+    const connect_b = try std.fmt.bufPrint(&connect_b_buffer, "globalThis.heard = []; globalThis.worker = new SharedWorker('{s}', 'conc1-pool'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'ok'", .{url});
+    allocator.free(try pool.evaluate(&b, connect_b));
+    // B joined A's worker: its second connection.
+    try waitFor(pool, &b, "heard.join()", "2");
+    var tries: u32 = 0;
+    while (try sharedWorkerTargets(pool) == 0 and tries < 250) : (tries += 1) platform.sleepThread(20 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(usize, 1), try sharedWorkerTargets(pool));
+}

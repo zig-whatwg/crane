@@ -121,7 +121,7 @@ fn waitOn(host: *BrowserHost, source: []const u8) !void {
     return error.TimedOut;
 }
 
-fn start(allocator: std.mem.Allocator, profile: *Profile, server: *http.Server) !*BrowserHost {
+fn start(allocator: std.mem.Allocator, profile: ?*Profile, server: *http.Server) !*BrowserHost {
     var proxy_buf: [64]u8 = undefined;
     const proxy = try server.proxyUrl(&proxy_buf);
     return BrowserHost.start(allocator, .{
@@ -200,4 +200,79 @@ test "a shared Profile: a shared worker outlives the Browser whose page made it,
     try expectOn(b, "worker.port.postMessage('count'); true");
     try waitOn(b, "heard.length === 2");
     try expectOn(b, "heard[1] === 2");
+}
+
+/// A service worker that answers /sw-probe itself, claiming its clients at
+/// once, and a shared worker that fetches /sw-probe and says who answered.
+const sw_routes = [_]http.Route{
+    .{ .path = "/sw.js", .content_type = "text/javascript", .cache_control = "no-store", .body =
+    \\self.addEventListener('install', () => self.skipWaiting());
+    \\self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+    \\self.addEventListener('fetch', e => {
+    \\  if (new URL(e.request.url).pathname === '/sw-probe') e.respondWith(new Response('from-sw'));
+    \\});
+    },
+    .{ .path = "/sw-probe", .cache_control = "no-store", .body = "from-network" },
+    .{ .path = "/probe-worker.js", .content_type = "text/javascript", .cache_control = "no-store", .body =
+    \\onconnect = async e => {
+    \\  const port = e.ports[0];
+    \\  let text;
+    \\  try { text = await (await fetch('/sw-probe')).text(); } catch (err) { text = 'failed: ' + err; }
+    \\  port.postMessage(text);
+    \\};
+    },
+};
+
+/// The page registers the service worker, waits until it is active, then
+/// starts the probing shared worker: who answered its fetch.
+fn probeSharedWorkerFetch(host: *BrowserHost) ![]u8 {
+    try openPage(host);
+    try expectOn(host,
+        \\globalThis.heard = [];
+        \\globalThis.active = false;
+        \\navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => { active = true; }, e => { heard.push('register failed: ' + e); });
+        \\true
+    );
+    try waitOn(host, "active === true || heard.length > 0");
+    try expectOn(host,
+        \\globalThis.probe = new SharedWorker('/probe-worker.js', 'conc1-probe');
+        \\probe.port.onmessage = e => heard.push(e.data);
+        \\probe.port.start();
+        \\true
+    );
+    try waitOn(host, "heard.length === 1");
+    return textOn(host, "heard[0]");
+}
+
+test "a shared Profile: until the service worker manager is the Profile's, a shared worker the Profile hosts is no page's service worker client" {
+    // [ruling conc1-46]: the interim of lane conc1 B6a-1. A Browser with no
+    // Profile hosts its shared workers itself, and the page's registration
+    // controls them (Service Workers 2.5.2, a worker client's reserved
+    // client). A shared worker a Profile hosts reserves no client until
+    // B6a-2 makes the service worker manager the Profile's: this test pins
+    // that gap, and B6a-2 flips its second answer to "from-sw".
+    const server = try http.Server.start(testing.allocator, &sw_routes);
+    defer server.stop();
+    {
+        var gpa: LeakChecked = .init;
+        defer testing.expect(gpa.deinit() == .ok) catch @panic("leak (alone)");
+        const alone = try start(gpa.allocator(), null, server);
+        defer alone.stop();
+        const answer = try probeSharedWorkerFetch(alone);
+        defer testing.allocator.free(answer);
+        try testing.expectEqualStrings("from-sw", answer);
+    }
+    {
+        var gpa_profile: LeakChecked = .init;
+        defer testing.expect(gpa_profile.deinit() == .ok) catch @panic("leak (profile)");
+        var gpa: LeakChecked = .init;
+        defer testing.expect(gpa.deinit() == .ok) catch @panic("leak (member)");
+        const profile = try Profile.create(gpa_profile.allocator(), .{});
+        defer profile.release();
+        const member = try start(gpa.allocator(), profile, server);
+        defer member.stop();
+        const answer = try probeSharedWorkerFetch(member);
+        defer testing.allocator.free(answer);
+        try testing.expectEqualStrings("from-network", answer);
+    }
 }
