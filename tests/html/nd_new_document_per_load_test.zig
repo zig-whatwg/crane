@@ -64,11 +64,16 @@ const second_page =
     \\</body>
 ;
 
-/// The first page's loader: its one external script asks for the second
-/// page to be loaded into the same Context, while the first page's parser is
-/// preparing that script - on the native stack, holding the script element
-/// and its ancestors. Then, still under that parser, it collects garbage and
-/// runs the event loop.
+/// The first page's one parser-inserted script opens an alert, and the host
+/// answers its opening (host_events' dialog_opening, told before the
+/// Browser's thread pauses - the hook a CDP or WebDriver host hears a prompt
+/// by) by loading the second page into the same Context: while the first
+/// page's parser runs that script - on the native stack, holding the script
+/// element and its ancestors. Then, still under that parser, it collects
+/// garbage and runs the event loop. (It used a parser script loader the
+/// embedder registered, html.embedder_scripts, which no browser has: gone
+/// with GH #283.) Nobody claims the prompt: the platform's own dialog
+/// answers it.
 const Reloader = struct {
     browser: *browser_mod.Browser,
     page: *browser_mod.Context,
@@ -81,24 +86,22 @@ const Reloader = struct {
     destroyed_under_parser: bool = false,
     failure: ?anyerror = null,
 
-    /// The reloader in use: the test's (it runs on the test's own thread),
-    /// set for the test's length. The loader is the Browser's registration
-    /// (html.embedder_scripts), which answers for every document the Browser
-    /// parses (lane wptcfg: the navigation's own loader is gone).
-    var current: ?*Reloader = null;
+    fn listener(self: *Reloader) browser_mod.host_events.Listener {
+        return .{ .context = self, .on_event = onEvent };
+    }
 
-    fn load(realm: runtime.Context, url: []const u8) ?[]const u8 {
-        const self = current orelse return null;
-        // The loader is given the src as written.
-        if (!std.mem.endsWith(u8, url, "reload.js")) return null;
-        // What a loader returns is allocated with the realm's allocator, which
-        // the parser frees it with (html.embedder_scripts.Loader).
-        if (self.reloaded) return realm.allocator.dupe(u8, "") catch null;
-        self.reloaded = true;
-        self.reenter() catch |err| {
-            self.failure = err;
-        };
-        return realm.allocator.dupe(u8, "globalThis.firstParserRanReload = true;") catch null;
+    fn onEvent(context: *anyopaque, event: *const browser_mod.host_events.Event) void {
+        const self: *Reloader = @ptrCast(@alignCast(context));
+        switch (event.*) {
+            .dialog_opening => {
+                if (self.reloaded) return;
+                self.reloaded = true;
+                self.reenter() catch |err| {
+                    self.failure = err;
+                };
+            },
+            else => {},
+        }
     }
 
     fn reenter(self: *Reloader) !void {
@@ -122,7 +125,7 @@ const first_page_held =
     \\<!doctype html><body><div id=first>one</div>
     \\<script>globalThis.firstDoc = document; globalThis.firstDiv = document.getElementById('first');
     \\for (const type of ['load', 'pagehide', 'unload']) addEventListener(type, () => { window.name += type + ';'; });</script>
-    \\<script src="reload.js"></script>
+    \\<script>alert('reload');</script>
     \\<div id=after>after</div>
     \\<script>globalThis.firstPageWentOn = true;</script>
     \\</body>
@@ -132,7 +135,7 @@ const first_page_held =
 /// it while that parser runs, with open elements around the script.
 const first_page_unheld =
     \\<!doctype html><body><div id=first><span>one</span>
-    \\<p><b><i><script src="reload.js"></script></i></b></p>
+    \\<p><b><i><script>alert('reload');</script></i></b></p>
     \\<div id=after>after</div>
     \\<script>globalThis.firstPageWentOn = true;</script>
     \\</div></body>
@@ -150,10 +153,8 @@ fn reentrantLoad(holds: ScriptHolds) !void {
         .first_page => first_page_held,
         .nothing => first_page_unheld,
     };
-    Reloader.current = &reloader;
-    defer Reloader.current = null;
-    try html.embedder_scripts.register(browser.scope, &Reloader.load);
-    defer html.embedder_scripts.unregister(browser.scope);
+    try browser.addListener(reloader.listener());
+    defer browser.removeListener(reloader.listener());
     try page.loadHTML(first_page, .{ .base_url = "http://example.test/first" });
     if (reloader.failure) |err| return err;
     try testing.expect(reloader.reloaded);

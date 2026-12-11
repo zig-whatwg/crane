@@ -1,26 +1,34 @@
 //! testdriver's local end: wptrunner's executor half, as an in-process
 //! WebDriver client of Crane's shipped remote end (src/webdriver).
 //!
-//! A test's test_driver call becomes an action message - {action, params},
-//! built by testdriver-extra.js - which the page hands to this client. The
-//! client does what wptrunner's executor does with it
-//! (web-platform-tests tools/wptrunner/wptrunner/executors/base.py
-//! CallbackHandler.process_action, ActionContext; actions.py;
-//! asyncactions.py; protocol.py TestDriverProtocolPart.switch_to_window,
-//! executormarionette.py elements_by_selector_array):
+//! The page talks to it as a browser's page talks to wptrunner
+//! (web-platform-tests tools/wptrunner/wptrunner): testdriver-extra.js, which
+//! `wpt serve` serves inside the runner's testdriver-vendor.js, turns each
+//! test_driver call into an action message and pushes it on
+//! message-queue.js's queue; the client runs the executor's loop
+//! (executors/executorwebdriver.py WebDriverTestDriverProtocolPart.run) -
+//! Execute Async Script of the resume script (testharness_webdriver_resume.js,
+//! or test-wait.js for a crashtest) in the test window, which answers the
+//! next message - and does what the executor does with it
+//! (executors/base.py CallbackHandler.process_action, ActionContext;
+//! actions.py; asyncactions.py; protocol.py TestDriverProtocolPart
+//! .switch_to_window; executormarionette.py elements_by_selector_array):
 //! - a classic action runs one at a time, in the order the page sent them,
 //!   inside ActionContext - the window its `context` names found by
 //!   wptrunner's own search through window handles and frames, then
 //!   switched back to the test window - as WebDriver commands of the remote
 //!   end, each awaited while the Browser's event loop runs;
-//! - a WebDriver BiDi action (bidi.*) runs beside them (AsyncCallbackHandler);
-//! - the answer goes back to the page: success with {"result": ...}, or
-//!   error with wptrunner's words ("Action <name> failed: ...", "Action
-//!   <name> not implemented").
+//! - a WebDriver BiDi action (bidi.*) runs beside them (AsyncCallbackHandler),
+//!   and the session's BiDi events go to the page too;
+//! - each answer goes back as the executor's send_message does: Execute
+//!   Script `window.postMessage({cmd_id, type: "testdriver-complete",
+//!   status, message}, '*')` in the test window - success with
+//!   {"result": ...}, or error with wptrunner's words ("Action <name>
+//!   failed: ...", "Action <name> not implemented").
 //!
-//! The client is called between turns of the Browser's event loop (`pump`),
-//! never from inside a task: a WebDriver command reaches the page from
-//! outside it.
+//! The client runs between turns of the Browser's event loop (`pump`), never
+//! from inside a task; every command reaches the page as a task of the loop,
+//! as a WebDriver command reaches a browser's page from outside it.
 
 const std = @import("std");
 const browser_mod = @import("browser");
@@ -38,19 +46,31 @@ const shadow_identifier = "shadow-6066-11e4-a52e-4f735466cecf";
 const window_identifier = "window-fcc6-11e5-b4f8-330a88ab9d7f";
 const frame_identifier = "frame-075b-4da1-b6ba-e579c2d3230a";
 
-/// How an action's answer reaches the page: `status` success or error, and
-/// the message - testdriver-extra.js's `data.message`: the JSON text
-/// {"result": ...} for a success, the error's words otherwise. BORROWED for
-/// the call.
-pub const Reply = struct {
-    context: *anyopaque,
-    done: *const fn (context: *anyopaque, success: bool, message: []const u8) void,
+/// Which message an answer is for: its cmd_id (message-queue.js's id).
+const Reply = struct {
+    cmd_id: i64,
 };
 
 const Message = struct {
     /// The action message's JSON text. OWNED.
     json: []u8,
     reply: Reply,
+};
+
+/// A message for the page: send_message's {cmd_id, type, status, message}.
+const Outgoing = struct {
+    cmd_id: i64,
+    /// "testdriver-complete" or "testdriver-event".
+    type: []const u8,
+    /// OWNED.
+    status: []u8,
+    /// OWNED; empty for none.
+    message: []u8,
+
+    fn deinit(self: Outgoing, allocator: std.mem.Allocator) void {
+        allocator.free(self.status);
+        allocator.free(self.message);
+    }
 };
 
 pub const Client = struct {
@@ -62,7 +82,21 @@ pub const Client = struct {
     test_window: ?u64 = null,
     /// When the test's run ends: every wait ends by then.
     deadline_ms: i64 = 0,
+    /// The test's URL, the resume script's argument. OWNED.
+    test_url: []u8 = &.{},
+    /// The resume script: testharness_webdriver_resume.js, or test-wait.js
+    /// for a crashtest. BORROWED for the test.
+    resume_source: []const u8 = "",
+    /// The resume script's Execute Async Script in flight, if any.
+    resume_call: ?*ResumeCall = null,
+    /// No resume script before this (a failed one waits 50 ms, as the
+    /// Chrome executor's _get_next_message_classic sleeps).
+    resume_after_ms: i64 = 0,
+    /// The page sent its "complete" message (a crashtest's test-wait.js).
+    completed: bool = false,
     queue: std.ArrayListUnmanaged(Message) = .empty,
+    /// What goes to the page next, in order.
+    outbox: std.ArrayListUnmanaged(Outgoing) = .empty,
     /// BiDi actions in flight.
     async_calls: std.ArrayListUnmanaged(*AsyncCall) = .empty,
     /// Commands queued as tasks and not run yet.
@@ -82,6 +116,7 @@ pub const Client = struct {
     pub fn destroy(self: *Client) void {
         self.endTest();
         self.queue.deinit(self.allocator);
+        self.outbox.deinit(self.allocator);
         self.async_calls.deinit(self.allocator);
         // A command still queued runs on no remote end.
         for (self.tasks.items) |task| task.client = null;
@@ -92,66 +127,216 @@ pub const Client = struct {
         self.allocator.destroy(self);
     }
 
-    /// A test starts in the top-level browsing context `window`, to end by
-    /// `deadline_ms`: wptrunner's run() - the window is the current one,
-    /// and its close_old_windows has released the actions (Release Actions).
-    pub fn beginTest(self: *Client, window: u64, deadline_ms: i64) void {
+    /// A test starts in the top-level browsing context `window`, at `url`,
+    /// to end by `deadline_ms`, its messages read by `resume_source`:
+    /// wptrunner's run() - the window is the current one, its
+    /// close_old_windows has released the actions (Release Actions), every
+    /// BiDi subscription is gone and its events go to this test.
+    pub fn beginTest(self: *Client, window: u64, url: []const u8, resume_source: []const u8, deadline_ms: i64) void {
+        self.endTest();
         self.test_window = window;
         self.deadline_ms = deadline_ms;
         self.requires_state_reset = false;
+        self.completed = false;
+        self.resume_after_ms = 0;
+        self.resume_source = resume_source;
+        self.test_url = self.allocator.dupe(u8, url) catch &.{};
         self.remote.setCurrentTopLevel(window);
+        self.remote.setEventSink(.{ .context = self, .emit = onEvent });
         var answer = self.call(.{ .command = .release_actions });
         answer.deinit(self.allocator);
     }
 
-    /// The test is over: the actions it left unanswered are dropped (their
-    /// replies' realms go with the test's page), and BiDi actions still in
-    /// flight answer no one.
+    /// The test is over: what it left unanswered is dropped (its page goes),
+    /// BiDi actions still in flight answer no one, its subscriptions end.
     pub fn endTest(self: *Client) void {
         for (self.queue.items) |message| self.allocator.free(message.json);
         self.queue.clearRetainingCapacity();
+        for (self.outbox.items) |outgoing| outgoing.deinit(self.allocator);
+        self.outbox.clearRetainingCapacity();
         for (self.async_calls.items) |pending| pending.abandoned = true;
         self.async_calls.clearRetainingCapacity();
+        if (self.resume_call) |pending| pending.abandoned = true;
+        self.resume_call = null;
+        self.remote.setEventSink(null);
+        self.remote.events.unsubscribeAll();
+        self.allocator.free(self.test_url);
+        self.test_url = &.{};
         self.test_window = null;
     }
 
-    /// The page sent an action message (its JSON text, copied): it is
-    /// answered through `reply` once `pump` has run it.
-    pub fn submit(self: *Client, json: []const u8, reply: Reply) error{OutOfMemory}!void {
-        const copy = try self.allocator.dupe(u8, json);
-        errdefer self.allocator.free(copy);
-        try self.queue.append(self.allocator, .{ .json = copy, .reply = reply });
-    }
-
-    /// Forget every queued action whose reply is `context`'s (its realm is
-    /// going).
-    pub fn forget(self: *Client, context: *anyopaque) void {
-        var i: usize = 0;
-        while (i < self.queue.items.len) {
-            if (self.queue.items[i].reply.context == context) {
-                self.allocator.free(self.queue.orderedRemove(i).json);
-            } else i += 1;
-        }
-        for (self.async_calls.items) |pending| {
-            if (pending.reply.context == context) pending.abandoned = true;
-        }
-    }
-
-    /// Whether an action waits: the runner's spin goal.
+    /// Whether the client has something to do: the runner's spin goal.
     pub fn hasWork(context: *anyopaque) bool {
         const self: *Client = @ptrCast(@alignCast(context));
-        return self.queue.items.len > 0;
+        if (self.test_window == null) return false;
+        if (self.queue.items.len > 0 or self.outbox.items.len > 0) return true;
+        return self.resume_call == null and !self.completed and clock.monotonicMillis() >= self.resume_after_ms;
     }
 
-    /// Run every waiting action, in order, from between turns of the
-    /// Browser's event loop.
+    /// Answer the page's message `reply`: send_message(cmd_id, "complete",
+    /// status, message), sent from `pump`.
+    fn complete(self: *Client, reply: Reply, success: bool, message: []const u8) void {
+        self.post(reply.cmd_id, "testdriver-complete", if (success) "success" else "error", message);
+    }
+
+    fn post(self: *Client, cmd_id: i64, comptime kind: []const u8, status: []const u8, message: []const u8) void {
+        if (self.test_window == null) return;
+        const status_copy = self.allocator.dupe(u8, status) catch return;
+        const message_copy = self.allocator.dupe(u8, message) catch {
+            self.allocator.free(status_copy);
+            return;
+        };
+        self.outbox.append(self.allocator, .{ .cmd_id = cmd_id, .type = kind, .status = status_copy, .message = message_copy }) catch {
+            self.allocator.free(status_copy);
+            self.allocator.free(message_copy);
+        };
+    }
+
+    /// A BiDi event of the session: _process_bidi_event's
+    /// send_message(-1, "event", method, json.dumps({"params": params,
+    /// "method": method})).
+    fn onEvent(context: *anyopaque, method: []const u8, params: []const u8) void {
+        const self: *Client = @ptrCast(@alignCast(context));
+        var text: std.Io.Writer.Allocating = .init(self.allocator);
+        defer text.deinit();
+        text.writer.writeAll("{\"params\":") catch return;
+        text.writer.writeAll(params) catch return;
+        text.writer.writeAll(",\"method\":") catch return;
+        std.json.Stringify.encodeJsonString(method, .{}, &text.writer) catch return;
+        text.writer.writeByte('}') catch return;
+        self.post(-1, "testdriver-event", method, text.written());
+    }
+
+    /// The executor's loop, from between turns of the Browser's event loop:
+    /// what goes to the page goes (in the test window, the current one), the
+    /// classic actions run in order, and the resume script waits for the
+    /// next message.
     pub fn pump(self: *Client) void {
-        while (self.queue.items.len > 0) {
-            if (self.test_window == null) return self.endTest();
-            const message = self.queue.orderedRemove(0);
-            defer self.allocator.free(message.json);
-            self.process(message);
+        while (self.test_window != null) {
+            if (self.outbox.items.len > 0) {
+                const outgoing = self.outbox.orderedRemove(0);
+                defer outgoing.deinit(self.allocator);
+                self.sendMessage(outgoing);
+                continue;
+            }
+            if (self.queue.items.len > 0) {
+                const message = self.queue.orderedRemove(0);
+                defer self.allocator.free(message.json);
+                self.process(message);
+                continue;
+            }
+            if (self.resume_call == null and !self.completed and clock.monotonicMillis() >= self.resume_after_ms) self.startResume();
+            return;
         }
+    }
+
+    /// send_message: `window.postMessage({...}, '*')` in the test window,
+    /// the object written as JSON (json.dumps of the executor's dict).
+    fn sendMessage(self: *Client, outgoing: Outgoing) void {
+        var source: std.Io.Writer.Allocating = .init(self.allocator);
+        defer source.deinit();
+        const w = &source.writer;
+        const written: anyerror!void = blk: {
+            w.print("window.postMessage({{\"cmd_id\": {d}, \"type\": \"{s}\", \"status\": ", .{ outgoing.cmd_id, outgoing.type }) catch |err| break :blk err;
+            std.json.Stringify.encodeJsonString(outgoing.status, .{}, w) catch |err| break :blk err;
+            if (outgoing.message.len > 0) {
+                w.writeAll(", \"message\": ") catch |err| break :blk err;
+                std.json.Stringify.encodeJsonString(outgoing.message, .{}, w) catch |err| break :blk err;
+            }
+            w.writeAll("}, '*');") catch |err| break :blk err;
+        };
+        written catch return;
+        var params: std.json.ObjectMap = .empty;
+        defer params.deinit(self.allocator);
+        params.put(self.allocator, "script", .{ .string = source.written() }) catch return;
+        params.put(self.allocator, "args", .{ .array = std.json.Array.init(self.allocator) }) catch return;
+        var sent = self.send(.execute_script, "", "", .{ .object = params });
+        sent.deinit(self.allocator);
+    }
+
+    /// get_next_message: Execute Async Script of the resume script with the
+    /// test's URL, in the test window - no script timeout: it waits for the
+    /// page's next message as long as the test runs.
+    fn startResume(self: *Client) void {
+        const pending = self.allocator.create(ResumeCall) catch return;
+        pending.* = .{ .client = self, .allocator = self.allocator };
+        var params: std.json.ObjectMap = .empty;
+        defer params.deinit(self.allocator);
+        var args = std.json.Array.init(self.allocator);
+        defer args.deinit();
+        args.append(.{ .string = self.test_url }) catch {
+            self.allocator.destroy(pending);
+            return;
+        };
+        params.put(self.allocator, "script", .{ .string = self.resume_source }) catch {
+            self.allocator.destroy(pending);
+            return;
+        };
+        params.put(self.allocator, "args", .{ .array = args }) catch {
+            self.allocator.destroy(pending);
+            return;
+        };
+        self.resume_call = pending;
+        self.postCommand(.{ .command = .execute_async_script, .parameters = .{ .object = params }, .timeouts = .{ .script = null } }, .{ .context = pending, .done = ResumeCall.done }) catch {
+            self.resume_call = null;
+            self.allocator.destroy(pending);
+        };
+    }
+
+    /// The resume script in flight: its answer is the page's next message,
+    /// [url, type, payload]. A test that ended first leaves it to free
+    /// itself.
+    const ResumeCall = struct {
+        client: *Client,
+        allocator: std.mem.Allocator,
+        abandoned: bool = false,
+
+        fn done(context: *anyopaque, result: remote_end.Answer) void {
+            const self: *ResumeCall = @ptrCast(@alignCast(context));
+            defer self.allocator.destroy(self);
+            if (self.abandoned) return;
+            const client = self.client;
+            client.resume_call = null;
+            switch (result) {
+                .failure => |f| {
+                    // The page unloaded, or has no message queue: look again
+                    // a little later.
+                    log.debug("resume script: {s}: {s}", .{ f.code.toString(), f.message });
+                    client.resume_after_ms = clock.monotonicMillis() + 50;
+                },
+                .success => |json| client.received(json),
+            }
+        }
+    };
+
+    /// The resume script's answer: an "action" message to run, or the
+    /// page's "complete".
+    fn received(self: *Client, json: []const u8) void {
+        const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, json, .{}) catch return;
+        defer parsed.deinit();
+        const triple = switch (parsed.value) {
+            .array => |a| a.items,
+            // A user prompt answered null: cycle the loop.
+            else => return,
+        };
+        if (triple.len != 3) return;
+        const kind = switch (triple[1]) {
+            .string => |s| s,
+            else => return,
+        };
+        if (std.mem.eql(u8, kind, "complete")) {
+            self.completed = true;
+            return;
+        }
+        if (!std.mem.eql(u8, kind, "action")) return;
+        const payload = triple[2];
+        const cmd_id: i64 = switch (Client.member(payload, "id") orelse .null) {
+            .integer => |i| i,
+            .float => |f| @intFromFloat(f),
+            else => return,
+        };
+        const text = std.json.Stringify.valueAlloc(self.allocator, payload, .{}) catch return;
+        self.queue.append(self.allocator, .{ .json = text, .reply = .{ .cmd_id = cmd_id } }) catch self.allocator.free(text);
     }
 
     // ------------------------------------------------------------------------
@@ -160,15 +345,15 @@ pub const Client = struct {
 
     fn process(self: *Client, message: Message) void {
         const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, message.json, .{}) catch
-            return message.reply.done(message.reply.context, false, "Action could not be read");
+            return self.complete(message.reply, false, "Action could not be read");
         defer parsed.deinit();
         const object = switch (parsed.value) {
             .object => |o| o,
-            else => return message.reply.done(message.reply.context, false, "Action could not be read"),
+            else => return self.complete(message.reply, false, "Action could not be read"),
         };
         const action = switch (object.get("action") orelse .null) {
             .string => |s| s,
-            else => return message.reply.done(message.reply.context, false, "Action could not be read"),
+            else => return self.complete(message.reply, false, "Action could not be read"),
         };
         const params: std.json.Value = object.get("params") orelse .{ .object = .empty };
 
@@ -176,10 +361,10 @@ pub const Client = struct {
         if (std.mem.startsWith(u8, action, "bidi.")) return self.startAsync(action, params, message.reply);
 
         const handler = classic_actions.get(action) orelse {
-            const text = std.fmt.allocPrint(self.allocator, "Action {s} not implemented", .{action}) catch return message.reply.done(message.reply.context, false, "Action not implemented");
+            const text = std.fmt.allocPrint(self.allocator, "Action {s} not implemented", .{action}) catch return self.complete(message.reply, false, "Action not implemented");
             defer self.allocator.free(text);
             log.warn("{s}", .{text});
-            return message.reply.done(message.reply.context, false, text);
+            return self.complete(message.reply, false, text);
         };
         // ActionContext: into the window `context` names, and back after.
         const context = contextOf(params);
@@ -193,14 +378,14 @@ pub const Client = struct {
         if (context != null) self.switchBack();
         switch (result) {
             .result => |json| {
-                const text = std.fmt.allocPrint(self.allocator, "{{\"result\":{s}}}", .{json}) catch return message.reply.done(message.reply.context, false, "out of memory");
+                const text = std.fmt.allocPrint(self.allocator, "{{\"result\":{s}}}", .{json}) catch return self.complete(message.reply, false, "out of memory");
                 defer self.allocator.free(text);
-                message.reply.done(message.reply.context, true, text);
+                self.complete(message.reply, true, text);
             },
             .failure => |words| {
-                const text = std.fmt.allocPrint(self.allocator, "Action {s} failed: {s}", .{ action, words }) catch return message.reply.done(message.reply.context, false, "out of memory");
+                const text = std.fmt.allocPrint(self.allocator, "Action {s} failed: {s}", .{ action, words }) catch return self.complete(message.reply, false, "out of memory");
                 defer self.allocator.free(text);
-                message.reply.done(message.reply.context, false, text);
+                self.complete(message.reply, false, text);
             },
         }
     }
@@ -304,7 +489,7 @@ pub const Client = struct {
     fn call(self: *Client, request: remote_end.Request) Answer {
         const waiter = self.allocator.create(Waiter) catch return .{ .failure = .{ .code = .unknown_error, .message = emptyText() } };
         waiter.* = .{ .allocator = self.allocator };
-        self.post(request, .{ .context = waiter, .done = Waiter.done }) catch {
+        self.postCommand(request, .{ .context = waiter, .done = Waiter.done }) catch {
             self.allocator.destroy(waiter);
             return .{ .failure = .{ .code = .unknown_error, .message = self.allocator.dupe(u8, "out of memory") catch emptyText() } };
         };
@@ -324,7 +509,7 @@ pub const Client = struct {
     /// Queue `request` - its URL variables and parameters copied - as a task
     /// that runs it on the remote end; `completion` hears its answer, or
     /// "the session ended" when the task never runs.
-    fn post(self: *Client, request: remote_end.Request, completion: remote_end.Completion) error{OutOfMemory}!void {
+    fn postCommand(self: *Client, request: remote_end.Request, completion: remote_end.Completion) error{OutOfMemory}!void {
         const loop = self.browser.event_loop orelse {
             self.remote.run(request, completion);
             return;
@@ -934,14 +1119,14 @@ pub const Client = struct {
             }
             switch (answer) {
                 .success => |json| {
-                    const text = std.fmt.allocPrint(self.allocator, "{{\"result\":{s}}}", .{json}) catch return self.reply.done(self.reply.context, false, "out of memory");
+                    const text = std.fmt.allocPrint(self.allocator, "{{\"result\":{s}}}", .{json}) catch return self.client.complete(self.reply, false, "out of memory");
                     defer self.allocator.free(text);
-                    self.reply.done(self.reply.context, true, text);
+                    self.client.complete(self.reply, true, text);
                 },
                 .failure => |f| {
-                    const text = std.fmt.allocPrint(self.allocator, "Action {s} failed: {s} ({d}): {s}", .{ self.action, f.code.toString(), @backingInt(f.code.httpStatus()), f.message }) catch return self.reply.done(self.reply.context, false, "out of memory");
+                    const text = std.fmt.allocPrint(self.allocator, "Action {s} failed: {s} ({d}): {s}", .{ self.action, f.code.toString(), @backingInt(f.code.httpStatus()), f.message }) catch return self.client.complete(self.reply, false, "out of memory");
                     defer self.allocator.free(text);
-                    self.reply.done(self.reply.context, false, text);
+                    self.client.complete(self.reply, false, text);
                 },
             }
         }
@@ -956,23 +1141,23 @@ pub const Client = struct {
     /// completes.
     fn startAsync(self: *Client, action: []const u8, params: std.json.Value, reply: Reply) void {
         const bidi_method = async_actions.get(action) orelse {
-            const text = std.fmt.allocPrint(self.allocator, "Action {s} not implemented", .{action}) catch return reply.done(reply.context, false, "Action not implemented");
+            const text = std.fmt.allocPrint(self.allocator, "Action {s} not implemented", .{action}) catch return self.complete(reply, false, "Action not implemented");
             defer self.allocator.free(text);
-            return reply.done(reply.context, false, text);
+            return self.complete(reply, false, text);
         };
         // The contexts a BiDi action names: browsing context ids (a
         // serialized window gives its handle).
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_state.deinit();
-        const command_params = bidiParams(arena_state.allocator(), action, params) catch return reply.done(reply.context, false, "out of memory");
-        const pending = self.allocator.create(AsyncCall) catch return reply.done(reply.context, false, "out of memory");
+        const command_params = bidiParams(arena_state.allocator(), action, params) catch return self.complete(reply, false, "out of memory");
+        const pending = self.allocator.create(AsyncCall) catch return self.complete(reply, false, "out of memory");
         pending.* = .{ .client = self, .allocator = self.allocator, .action = self.allocator.dupe(u8, action) catch {
             self.allocator.destroy(pending);
-            return reply.done(reply.context, false, "out of memory");
+            return self.complete(reply, false, "out of memory");
         }, .reply = reply };
         self.async_calls.append(self.allocator, pending) catch {
             pending.free();
-            return reply.done(reply.context, false, "out of memory");
+            return self.complete(reply, false, "out of memory");
         };
         self.postBidi(bidi_method, command_params, .{ .context = pending, .done = AsyncCall.done }) catch {
             for (self.async_calls.items, 0..) |item, i| {
@@ -981,7 +1166,7 @@ pub const Client = struct {
                 break;
             }
             pending.free();
-            return reply.done(reply.context, false, "out of memory");
+            return self.complete(reply, false, "out of memory");
         };
     }
 
@@ -1043,6 +1228,8 @@ pub const Client = struct {
     }
 
     const async_actions = std.StaticStringMap([]const u8).initComptime(.{
+        .{ "bidi.session.subscribe", "session.subscribe" },
+        .{ "bidi.session.unsubscribe", "session.unsubscribe" },
         .{ "bidi.permissions.set_permission", "permissions.setPermission" },
         .{ "bidi.emulation.set_geolocation_override", "emulation.setGeolocationOverride" },
     });

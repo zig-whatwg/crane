@@ -68,6 +68,7 @@ pub const RemoteEnd = remote_end.RemoteEnd;
 pub const keys = @import("keys.zig");
 /// WebDriver BiDi's commands (transport-free).
 pub const bidi = @import("bidi.zig");
+pub const bidi_log = @import("bidi_log.zig");
 
 test {
     _ = @import("server.zig");

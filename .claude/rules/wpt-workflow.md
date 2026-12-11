@@ -210,10 +210,16 @@ tree (`tests/wpt_runner/build_mode.zig` `RunnerBuild`, pinned by its tests):
   server that serves the stock file. WPT's certificate authority goes in
   through the console's own `--ca-bundle` option (BrowserConfig.ca_bundle_path),
   and host names resolve through the host's resolver (/etc/hosts, as Safari
-  does). The one runner-only path left is test_driver's natives: the vendor
-  file, which html.embedder_scripts answers, until its commands move into
-  src/webdriver and the runner becomes an in-process WebDriver client (lane
-  wptcfg batch 2).
+  does). testdriver goes the same way (GH #283): at
+  /resources/testdriver-vendor.js the server serves the runner's vendor file -
+  wptrunner's own message-queue.js and testdriver-extra.js, which wptrunner
+  serves with testdriver.js - and the runner is an in-process WebDriver client
+  of Crane's shipped remote end (src/webdriver), running wptrunner's executor
+  loop (tests/wpt_runner/testdriver_client.zig: the resume script through
+  Execute Async Script, each action as WebDriver commands, the answer by
+  `window.postMessage`). No realm gets a native of the runner's: a page's
+  realm is the shipped browser's. The pool hosts' persistent servers alias
+  both files from main's tests/wpt_runner/resources.
 
 **For a lane:** pass counts and timing come from the production runner, on
 both sides of an A/B. **A batch that touches memory, object lifetime,
