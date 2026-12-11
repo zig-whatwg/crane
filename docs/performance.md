@@ -1570,6 +1570,20 @@ drained Mac: it runs as a `job` beside the builds.
 - every cost report now ends with a `SPREAD` line: the mean and median |tip / base - 1| of each figure over
   the headline's rows, an A/A's reading.
 
+**The A/A on each server** (lane linperf1, 2026-12-10; `wpt-results/lanes/linperf1/c/aa-server2/`, `aa-server1/`): two
+byte copies of one console (C's tip 791036bbd, built on server2), `--verdict=instructions --same-commit --steps=D,C`, the
+whole suite at seven launches a side, as a job. The approved bar: no instruction row over 3% after rule (a), and mean
+|1 - ratio| of the instructions at most .005.
+
+| | server2 (beside the lanes' builds, load 22-37) | server1 (no build there, load 0.4-0.9) |
+|---|---|---|
+| instruction rows over the bar | 0 (1 above it, cleared by (a): `streams.body-pipe-to` 1.036, two levels) | 0 |
+| instructions, mean / median \|1 - r\| (n=103) | .0047 / .0008 | .0029 / .0005 |
+| time, mean / median \|1 - r\| (n=106), reported only | .066 / .038 (38 rows above the bar) | .013 / .010 (9 rows above the bar) |
+| VERDICT | within the bar on instructions | within the bar on instructions |
+
+Both pass. Time under the lanes' builds is what icount1 measured: unusable for a verdict. The instructions are not.
+
 **A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
 the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.
 
