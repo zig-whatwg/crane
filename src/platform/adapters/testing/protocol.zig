@@ -342,6 +342,45 @@ const DialogSource = struct {
     }
 };
 
+/// Clipboard requests a test holds (`setClipboardHold`), as an embedder's
+/// clipboard that answers later: a held Reply is the test's once taken, and
+/// one still held when the Browser's platform ends is dropped then.
+const ClipboardHold = struct {
+    mutex: std.Io.Mutex = .init,
+    allocator: std.mem.Allocator,
+    hold: bool = false,
+    reads: std.ArrayListUnmanaged(platform.Reply(platform.ClipboardItems)) = .empty,
+    writes: std.ArrayListUnmanaged(platform.Reply(platform.Unit)) = .empty,
+
+    fn init(allocator: std.mem.Allocator) ClipboardHold {
+        return .{ .allocator = allocator };
+    }
+
+    fn deinit(self: *ClipboardHold) void {
+        for (self.reads.items) |reply| reply.drop(reply.context);
+        for (self.writes.items) |reply| reply.drop(reply.context);
+        self.reads.deinit(self.allocator);
+        self.writes.deinit(self.allocator);
+    }
+
+    /// Held: true. Not holding (or no room): false - the clipboard answers.
+    fn holdRead(self: *ClipboardHold, reply: platform.Reply(platform.ClipboardItems)) bool {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (!self.hold) return false;
+        self.reads.append(self.allocator, reply) catch return false;
+        return true;
+    }
+
+    fn holdWrite(self: *ClipboardHold, reply: platform.Reply(platform.Unit)) bool {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (!self.hold) return false;
+        self.writes.append(self.allocator, reply) catch return false;
+        return true;
+    }
+};
+
 /// Per-Browser test state: fresh for every Browser, so nothing one test does
 /// reaches the next (WebKitTestRunner's process-global mocks need a reset).
 const Extra = struct {
@@ -363,6 +402,8 @@ const Extra = struct {
     geolocation: GeolocationSource,
     /// The Browser's simple dialogs: dismissed, or held for a test.
     dialogs: DialogSource,
+    /// Clipboard requests held for a test.
+    clipboard_hold: ClipboardHold,
     /// The Browser's fake platform trust store, when a test set one.
     trust_store: FakeTrustStore,
 
@@ -375,6 +416,7 @@ const Extra = struct {
             .random = .init(options.platform.random_seed),
             .geolocation = .init(allocator),
             .dialogs = .init(allocator),
+            .clipboard_hold = .init(allocator),
             .trust_store = .init(allocator),
         };
     }
@@ -382,6 +424,7 @@ const Extra = struct {
     pub fn deinit(self: *Extra) void {
         self.trust_store.clear();
         self.dialogs.deinit();
+        self.clipboard_hold.deinit();
         self.geolocation.deinit();
         self.clipboard.deinit();
         self.user_files.deinit();
@@ -417,12 +460,16 @@ fn openMedia(browser: *platform.BrowserPlatform, mime: platform.Str) platform.Er
 
 fn clipboardRead(browser: *platform.BrowserPlatform, requester: *const platform.Requester, types: []const platform.Str, reply: platform.Reply(platform.ClipboardItems)) void {
     _ = requester;
-    State.of(browser).extra.clipboard.read(types, reply);
+    const extra = &State.of(browser).extra;
+    if (extra.clipboard_hold.holdRead(reply)) return;
+    extra.clipboard.read(types, reply);
 }
 
 fn clipboardWrite(browser: *platform.BrowserPlatform, requester: *const platform.Requester, items: *const platform.ClipboardItems, reply: platform.Reply(platform.Unit)) void {
+    const extra = &State.of(browser).extra;
+    if (extra.clipboard_hold.holdWrite(reply)) return;
     // The writer's origin goes with the contents: a read reports it.
-    State.of(browser).extra.clipboard.write(requester.origin.slice(), items, reply);
+    extra.clipboard.write(requester.origin.slice(), items, reply);
 }
 
 /// systemTrustAnchors: the Browser's fake trust store when a test set one
@@ -813,6 +860,35 @@ pub const protocol = struct {
         std.Io.Threaded.mutexLockUncancelable(&dialogs.mutex);
         defer std.Io.Threaded.mutexUnlock(&dialogs.mutex);
         dialogs.mode = mode;
+    }
+
+    /// Test control: hold this Browser's clipboard reads and writes (true) or
+    /// answer them at once from its memory clipboard (false, the default).
+    pub fn setClipboardHold(browser: *platform.BrowserPlatform, hold: bool) void {
+        const held = &State.of(browser).extra.clipboard_hold;
+        std.Io.Threaded.mutexLockUncancelable(&held.mutex);
+        defer std.Io.Threaded.mutexUnlock(&held.mutex);
+        held.hold = hold;
+    }
+
+    /// Test control: the oldest held clipboard read's Reply, now the caller's
+    /// to complete - once, any time, after the Browser's end included.
+    pub fn takeHeldClipboardRead(browser: *platform.BrowserPlatform) ?platform.Reply(platform.ClipboardItems) {
+        const held = &State.of(browser).extra.clipboard_hold;
+        std.Io.Threaded.mutexLockUncancelable(&held.mutex);
+        defer std.Io.Threaded.mutexUnlock(&held.mutex);
+        if (held.reads.items.len == 0) return null;
+        return held.reads.orderedRemove(0);
+    }
+
+    /// Test control: the oldest held clipboard write's Reply, as
+    /// `takeHeldClipboardRead`.
+    pub fn takeHeldClipboardWrite(browser: *platform.BrowserPlatform) ?platform.Reply(platform.Unit) {
+        const held = &State.of(browser).extra.clipboard_hold;
+        std.Io.Threaded.mutexLockUncancelable(&held.mutex);
+        defer std.Io.Threaded.mutexUnlock(&held.mutex);
+        if (held.writes.items.len == 0) return null;
+        return held.writes.orderedRemove(0);
     }
 
     /// Test control: the `cancelRequest` hints this Browser's platform got
