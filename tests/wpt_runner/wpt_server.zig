@@ -48,11 +48,29 @@ pub const report_headers = @embedFile("resources/testharnessreport.js.headers");
 /// stock report - no results at all.
 pub const report_marker = "crane-wpt-runner-report";
 
+// ============================================================================
+// The runner's testdriver-vendor.js, served by `wpt serve` the same way
+// ============================================================================
+
+/// The runner's testdriver vendor file (resources/testdriver-vendor.js):
+/// wptrunner's own message-queue.js and testdriver-extra.js, which wptrunner
+/// serves with testdriver.js (environment.py get_routes), served at
+/// `vendor_url_path` - after testdriver.js on every page that includes it -
+/// through the same alias directory as the report. The page fetches it like
+/// any script; nothing answers it for the page (GH #283).
+pub const vendor_js = @embedFile("resources/testdriver-vendor.js");
+pub const vendor_url_path = "/resources/testdriver-vendor.js";
+/// Its headers: the stock vendor file's own (UTF-8, cached).
+pub const vendor_headers = @embedFile("resources/testdriver-vendor.js.headers");
+/// What the runner's vendor file carries and the stock (empty) one does not.
+pub const vendor_marker = "crane-wpt-runner-vendor";
+
 /// The config `wpt serve` is started with: the WPT root's own config.json
 /// (`base`, null when it has none), its other aliases kept, with the
-/// runner's report mounted at `report_url_path` from `report_dir` (an
-/// absolute path): the DIRECTORY that holds a file named
-/// testharnessreport.js. wptserve's file mount point (tools/serve/serve.py
+/// runner's report mounted at `report_url_path` and its testdriver vendor
+/// file at `vendor_url_path`, both from `report_dir` (an absolute path): the
+/// DIRECTORY that holds files named testharnessreport.js and
+/// testdriver-vendor.js. wptserve's file mount point (tools/serve/serve.py
 /// `add_file_mount_point`, wptserve handlers.py `filesystem_path`) joins its
 /// "local-dir" with the URL's last segment, so "local-dir" names the
 /// directory, never the file. The pool hosts' persistent servers take the
@@ -76,15 +94,17 @@ pub fn serveConfig(allocator: Allocator, base: ?[]const u8, report_dir: []const 
                 } else "",
                 else => "",
             };
-            if (std.mem.eql(u8, url, report_url_path)) continue;
+            if (std.mem.eql(u8, url, report_url_path) or std.mem.eql(u8, url, vendor_url_path)) continue;
             try aliases.append(alias);
         },
         else => {},
     };
-    var ours: std.json.ObjectMap = .empty;
-    try ours.put(arena, "url-path", .{ .string = report_url_path });
-    try ours.put(arena, "local-dir", .{ .string = report_dir });
-    try aliases.append(.{ .object = ours });
+    for ([_][]const u8{ report_url_path, vendor_url_path }) |url_path| {
+        var ours: std.json.ObjectMap = .empty;
+        try ours.put(arena, "url-path", .{ .string = url_path });
+        try ours.put(arena, "local-dir", .{ .string = report_dir });
+        try aliases.append(.{ .object = ours });
+    }
     try root.put(arena, "aliases", .{ .array = aliases });
     return std.json.Stringify.valueAlloc(allocator, std.json.Value{ .object = root }, .{});
 }
@@ -96,6 +116,8 @@ pub fn serveFileStem(base: []const u8) [16]u8 {
     var h = std.hash.Wyhash.init(0);
     h.update(report_js);
     h.update(report_headers);
+    h.update(vendor_js);
+    h.update(vendor_headers);
     h.update(base);
     var out: [16]u8 = undefined;
     _ = std.fmt.bufPrint(&out, "{x:0>16}", .{h.final()}) catch unreachable;
@@ -106,6 +128,16 @@ pub fn serveFileStem(base: []const u8) [16]u8 {
 /// report: a 200, served as UTF-8 (`report_headers`), whose body carries
 /// `report_marker`.
 pub fn servesRunnerReport(response: []const u8) bool {
+    return servesMarked(response, report_marker);
+}
+
+/// Whether an HTTP response is the runner's testdriver vendor file: a 200,
+/// served as UTF-8 (`vendor_headers`), whose body carries `vendor_marker`.
+pub fn servesRunnerVendor(response: []const u8) bool {
+    return servesMarked(response, vendor_marker);
+}
+
+fn servesMarked(response: []const u8, marker: []const u8) bool {
     const line_end = std.mem.indexOf(u8, response, "\r\n") orelse return false;
     const status_line = response[0..line_end];
     if (std.mem.indexOf(u8, status_line, " 200") == null) return false;
@@ -119,7 +151,7 @@ pub fn servesRunnerReport(response: []const u8) bool {
         if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, line[0..colon], " "), "content-type")) continue;
         if (std.ascii.findIgnoreCase(line[colon + 1 ..], "charset=utf-8") != null) utf8 = true;
     }
-    return utf8 and std.mem.indexOf(u8, response[body_start..], report_marker) != null;
+    return utf8 and std.mem.indexOf(u8, response[body_start..], marker) != null;
 }
 
 /// The host every test URL is built from.
@@ -459,6 +491,12 @@ pub const WptServer = struct {
         const headers_abs = try std.fs.path.join(self.allocator, &.{ report_dir, "testharnessreport.js.headers" });
         defer self.allocator.free(headers_abs);
         try writeFileAll(headers_abs, report_headers);
+        const vendor_abs = try std.fs.path.join(self.allocator, &.{ report_dir, "testdriver-vendor.js" });
+        defer self.allocator.free(vendor_abs);
+        try writeFileAll(vendor_abs, vendor_js);
+        const vendor_headers_abs = try std.fs.path.join(self.allocator, &.{ report_dir, "testdriver-vendor.js.headers" });
+        defer self.allocator.free(vendor_headers_abs);
+        try writeFileAll(vendor_headers_abs, vendor_headers);
         const config_text = try serveConfig(self.allocator, base, report_dir);
         defer self.allocator.free(config_text);
         const config_name = try std.fmt.allocPrint(self.allocator, ".crane-wpt-serve-{s}.json", .{&stem});
@@ -476,40 +514,46 @@ pub const WptServer = struct {
         try file.writeStreamingAll(io, bytes);
     }
 
-    /// Refuse a server that does not serve the runner's report (`report_marker`):
-    /// every page would get the stock testharnessreport.js and no runner hook,
-    /// so every file would time out with no result. Such a server was started
-    /// by an older runner - one that answered the report itself, through an
-    /// engine hook - or by hand; it serves those runners as before, and this
-    /// one after it is restarted (any runner that finds the port free starts
-    /// one with the alias).
+    /// Refuse a server that does not serve the runner's report (`report_marker`)
+    /// and its testdriver vendor file (`vendor_marker`): every page would get
+    /// the stock testharnessreport.js and no runner hook, so every file would
+    /// time out with no result - or the stock (empty) vendor file and no
+    /// testdriver client half, so every test_driver call would reject. Such a
+    /// server was started by an older runner, or by hand; it serves those
+    /// runners as before, and this one after it is restarted (any runner that
+    /// finds the port free starts one with the aliases).
     pub fn requireRunnerReport(self: *WptServer) !void {
+        try self.requireServed(report_url_path, report_marker, "testharnessreport.js.headers", servesRunnerReport);
+        try self.requireServed(vendor_url_path, vendor_marker, "testdriver-vendor.js.headers", servesRunnerVendor);
+    }
+
+    fn requireServed(self: *WptServer, path: []const u8, marker: []const u8, headers_file: []const u8, comptime serves: fn ([]const u8) bool) !void {
         var buf: [64 * 1024]u8 = undefined;
-        const response = self.fetchReport(&buf) catch |err| {
-            std.log.err("wpt serve on :{d}: could not fetch {s} ({}): is it a WPT server?", .{ self.port, report_url_path, err });
+        const response = self.fetchPath(path, &buf) catch |err| {
+            std.log.err("wpt serve on :{d}: could not fetch {s} ({}): is it a WPT server?", .{ self.port, path, err });
             return error.ServerWithoutRunnerReport;
         };
-        if (servesRunnerReport(response)) return;
+        if (serves(response)) return;
         std.log.err(
-            "wpt serve on :{d}{s} serves the STOCK {s}, or the runner's without its UTF-8 headers (no \"{s}\" as charset=utf-8): it was started by an older runner or by hand, or its alias directory lacks testharnessreport.js.headers. " ++
-                "Stop it once no run uses it (its lockfile is {s}/{s}); the next runner starts one that serves the runner's report.",
+            "wpt serve on :{d}{s} serves the STOCK {s}, or the runner's without its UTF-8 headers (no \"{s}\" as charset=utf-8): it was started by an older runner or by hand, or its alias directory lacks {s}. " ++
+                "Stop it once no run uses it (its lockfile is {s}/{s}); the next runner starts one that serves the runner's files.",
             .{ self.port, if (self.pid) |pid| blk: {
                 var pid_buf: [32]u8 = undefined;
                 break :blk std.fmt.bufPrint(&pid_buf, " (pid {d})", .{pid}) catch "";
-            } else "", report_url_path, report_marker, self.wpt_root, LOCKFILE_NAME },
+            } else "", path, marker, headers_file, self.wpt_root, LOCKFILE_NAME },
         );
         return error.ServerWithoutRunnerReport;
     }
 
-    /// GET `report_url_path` from the server, as a browser would ask
-    /// web-platform.test for it: the raw HTTP response, in `buf`.
-    fn fetchReport(self: *WptServer, buf: []u8) ![]const u8 {
+    /// GET `path` from the server, as a browser would ask web-platform.test
+    /// for it: the raw HTTP response, in `buf`.
+    fn fetchPath(self: *WptServer, path: []const u8, buf: []u8) ![]const u8 {
         const io = host.io();
         const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", self.port);
         const stream = try address.connect(io, .{ .mode = .stream });
         defer stream.close(io);
         var request_buf: [256]u8 = undefined;
-        const request = try std.fmt.bufPrint(&request_buf, "GET {s} HTTP/1.0\r\nHost: {s}:{d}\r\nConnection: close\r\n\r\n", .{ report_url_path, WPT_HOST, self.port });
+        const request = try std.fmt.bufPrint(&request_buf, "GET {s} HTTP/1.0\r\nHost: {s}:{d}\r\nConnection: close\r\n\r\n", .{ path, WPT_HOST, self.port });
         var write_buf: [256]u8 = undefined;
         var writer = stream.writer(io, &write_buf);
         try writer.interface.writeAll(request);
@@ -1588,25 +1632,65 @@ test "the server's config is the WPT root's own with the runner's report aliased
     // The root's settings stay.
     try std.testing.expectEqual(@as(i64, 8000), root.get("ports").?.object.get("http").?.array.items[0].integer);
     try std.testing.expectEqual(false, root.get("check_subdomains").?.bool);
-    // Another alias stays; one at the report's URL is replaced by ours.
+    // Another alias stays; one at the report's URL is replaced by ours, and
+    // the vendor file's joins it.
     const aliases = root.get("aliases").?.array.items;
-    try std.testing.expectEqual(@as(usize, 2), aliases.len);
+    try std.testing.expectEqual(@as(usize, 3), aliases.len);
     try std.testing.expectEqualStrings("/x/", aliases[0].object.get("url-path").?.string);
     try std.testing.expectEqualStrings(report_url_path, aliases[1].object.get("url-path").?.string);
+    try std.testing.expectEqualStrings(vendor_url_path, aliases[2].object.get("url-path").?.string);
     // wptserve's file mount point joins "local-dir" with the URL's last
-    // segment: the directory that holds testharnessreport.js.
+    // segment: the directory that holds testharnessreport.js and
+    // testdriver-vendor.js.
     try std.testing.expectEqualStrings("/wpt/.crane-wpt-serve-0", aliases[1].object.get("local-dir").?.string);
+    try std.testing.expectEqualStrings("/wpt/.crane-wpt-serve-0", aliases[2].object.get("local-dir").?.string);
 }
 
-test "a WPT root with no config.json gets a config of the alias alone" {
+test "a WPT root with no config.json gets a config of the runner's aliases alone" {
     const allocator = std.testing.allocator;
     const text = try serveConfig(allocator, null, "/r");
     defer allocator.free(text);
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
     defer parsed.deinit();
     const aliases = parsed.value.object.get("aliases").?.array.items;
-    try std.testing.expectEqual(@as(usize, 1), aliases.len);
+    try std.testing.expectEqual(@as(usize, 2), aliases.len);
     try std.testing.expectEqualStrings("/r", aliases[0].object.get("local-dir").?.string);
+    try std.testing.expectEqualStrings("/r", aliases[1].object.get("local-dir").?.string);
+}
+
+test "the served vendor file is wptrunner's message-queue.js and testdriver-extra.js, unchanged, with the stock vendor file's headers" {
+    // The runner's vendor file carries its marker and the stock headers
+    // (resources/testdriver-vendor.js.headers: UTF-8, cached); a server that
+    // serves the stock (empty) file is refused.
+    try std.testing.expect(std.mem.startsWith(u8, vendor_js, "// " ++ vendor_marker));
+    try std.testing.expect(std.mem.indexOf(u8, vendor_headers, "Content-Type: text/javascript; charset=utf-8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vendor_headers, "Cache-Control: max-age=3600") != null);
+    try std.testing.expect(servesRunnerVendor("HTTP/1.1 200 OK\r\nContent-Type: text/javascript; charset=utf-8\r\n\r\n// " ++ vendor_marker ++ "\n"));
+    try std.testing.expect(!servesRunnerVendor("HTTP/1.1 200 OK\r\nContent-Type: text/javascript; charset=utf-8\r\n\r\n// This file intentionally left blank\n"));
+    try std.testing.expect(!servesRunnerVendor("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\n\r\n// " ++ vendor_marker ++ "\n"));
+    // The copies are the WPT checkout's own files, byte for byte: a WPT
+    // update that changes them fails here until the vendor file follows.
+    // (A worktree has no WPT checkout: skipped there.)
+    const io = std.testing.io;
+    const dir = "tests/wpt/tools/wptrunner/wptrunner/";
+    for ([_][]const u8{ "executors/message-queue.js", "testdriver-extra.js" }) |name| {
+        const path = try std.fs.path.join(std.testing.allocator, &.{ dir, name });
+        defer std.testing.allocator.free(path);
+        const upstream = std.Io.Dir.cwd().readFileAlloc(io, path, std.testing.allocator, .limited(1 << 20)) catch return error.SkipZigTest;
+        defer std.testing.allocator.free(upstream);
+        const begin = try std.fmt.allocPrint(std.testing.allocator, "// ---- BEGIN {s}\n", .{name});
+        defer std.testing.allocator.free(begin);
+        const end = try std.fmt.allocPrint(std.testing.allocator, "// ---- END {s}\n", .{name});
+        defer std.testing.allocator.free(end);
+        const start = (std.mem.indexOf(u8, vendor_js, begin) orelse return error.TestNoCopy) + begin.len;
+        const stop = std.mem.indexOfPos(u8, vendor_js, start, end) orelse return error.TestNoCopy;
+        const trimmed = std.mem.trimEnd(u8, upstream, "\n");
+        try std.testing.expectEqualStrings(trimmed, std.mem.trimEnd(u8, vendor_js[start..stop], "\n"));
+    }
+    // The report carries message-queue.js too, as wptrunner's report route.
+    const mq = std.Io.Dir.cwd().readFileAlloc(io, dir ++ "executors/message-queue.js", std.testing.allocator, .limited(1 << 20)) catch return error.SkipZigTest;
+    defer std.testing.allocator.free(mq);
+    try std.testing.expect(std.mem.indexOf(u8, report_js, std.mem.trimEnd(u8, mq, "\n")) != null);
 }
 
 test "the served report has the stock report's headers: UTF-8, cached as the harness is" {

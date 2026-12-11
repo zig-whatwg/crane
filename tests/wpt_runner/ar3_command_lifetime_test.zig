@@ -1,44 +1,73 @@
-//! testdriver's actions, as the WPT runner runs them: the page's action
-//! message goes to the runner's local end (testdriver_client.zig), which
-//! runs it through Crane's shipped WebDriver remote end and settles the
-//! page's promise with the answer. Each test drives a real Browser and
-//! turns its event loop as the runner does (`Setup.settle`).
+//! testdriver's actions, as the WPT runner runs them: the page pushes an
+//! action message on message-queue.js's queue (here by hand, as
+//! testdriver-extra.js's create_action does), the runner's local end
+//! (testdriver_client.zig) reads it with wptrunner's resume script (Execute
+//! Async Script), runs it through Crane's shipped WebDriver remote end, and
+//! answers with window.postMessage({cmd_id, type: "testdriver-complete",
+//! status, message}). Each test drives a real Browser and turns its event
+//! loop as the runner does (`Setup.settle`).
 const std = @import("std");
 const browser_mod = @import("browser");
 const engine = @import("engine");
-const driver_mod = @import("test_driver.zig");
 const client_mod = @import("testdriver_client.zig");
+const wpt_browser = @import("wpt_browser.zig");
+const wpt_server = @import("wpt_server.zig");
 const html_full = @import("html_full");
 const clock = @import("clock");
 const testing = std.testing;
 
-/// A Browser on `url` showing `markup`, the runner's local end and its
-/// transport, the natives on the page's realm, and the test begun.
+const resume_rel = "tests/wpt/tools/wptrunner/wptrunner/executors/testharness_webdriver_resume.js";
+
+/// The page's side: the runner's testharnessreport.js (message-queue.js,
+/// and the test window's mark), then testdriver-extra.js's create_action in
+/// small - push the message, resolve with its answer's data.
+const page_side = "<script>" ++ wpt_server.report_js ++ "</script>" ++
+    \\<script>
+    \\globalThis.answers = new Map();
+    \\addEventListener('message', e => {
+    \\  const d = e.data;
+    \\  if (!d || d.type !== 'testdriver-complete') return;
+    \\  const resolve = answers.get(d.cmd_id);
+    \\  answers.delete(d.cmd_id);
+    \\  if (resolve) resolve(d);
+    \\});
+    \\globalThis.send = (action, params) => new Promise(resolve => {
+    \\  const id = __wptrunner_message_queue.push({type: 'action', action, params});
+    \\  answers.set(id, resolve);
+    \\});
+    \\globalThis.outcome = d => d.status === 'success' ? JSON.parse(d.message).result : 'error: ' + d.message;
+    \\</script>
+;
+
+/// A Browser on `url` showing `markup` after the page's side, the runner's
+/// local end, and the test begun (wptrunner's run(): its resume loop).
 const Setup = struct {
     browser: *browser_mod.Browser,
     client: *client_mod.Client,
-    driver: *driver_mod.TestDriver,
+    resume_js: []u8,
 
     fn start(markup: []const u8, url: []const u8) !Setup {
+        const resume_js = std.Io.Dir.cwd().readFileAlloc(std.testing.io, resume_rel, testing.allocator, .limited(1 << 20)) catch return error.SkipZigTest;
+        errdefer testing.allocator.free(resume_js);
         const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
         errdefer browser.deinit();
         try browser.navigate("about:blank", .window);
         const page = browser.current_context orelse return error.NoPage;
-        try page.loadHTML(markup, .{ .base_url = url });
+        const html = try std.mem.concat(testing.allocator, u8, &.{ "<!doctype html>", page_side, markup });
+        defer testing.allocator.free(html);
+        try page.loadHTML(html, .{ .base_url = url });
         const client = try client_mod.Client.create(testing.allocator, browser);
         errdefer client.destroy();
-        const driver = try driver_mod.TestDriver.create(testing.allocator, client);
-        driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
-        client.beginTest(browser.hostTraversableId() orelse return error.NoPage, clock.monotonicMillis() + 20_000);
-        return .{ .browser = browser, .client = client, .driver = driver };
+        client.beginTest(browser.hostTraversableId() orelse return error.NoPage, "/ar3", resume_js, clock.monotonicMillis() + 20_000);
+        return .{ .browser = browser, .client = client, .resume_js = resume_js };
     }
 
     fn deinit(self: *Setup) void {
-        self.driver.endTest();
-        driver_mod.TestDriver.resetPermissions(self.browser.scope);
-        self.driver.destroy();
+        self.client.endTest();
+        wpt_browser.WptBrowser.resetPermissions(self.browser.scope);
         self.client.destroy();
         self.browser.deinit();
+        testing.allocator.free(self.resume_js);
     }
 
     /// The event loop and the local end, until the page's `result` is no
@@ -46,8 +75,8 @@ const Setup = struct {
     fn settle(self: *Setup) !void {
         const page = self.browser.current_context orelse return error.NoPage;
         var turns: usize = 0;
-        while (turns < 100) : (turns += 1) {
-            _ = try self.browser.runEventLoopBlocking(20);
+        while (turns < 200) : (turns += 1) {
+            _ = try self.browser.runEventLoopBlocking(10);
             self.client.pump();
             const value = try page.evaluateScriptToString("String(globalThis.result)", testing.allocator);
             defer testing.allocator.free(value);
@@ -74,12 +103,15 @@ fn onFreshThread(comptime body: fn () anyerror!void) !void {
     var run: Run = .{};
     const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
     thread.join();
-    if (run.failure) |err| return err;
+    if (run.failure) |err| {
+        if (err == error.SkipZigTest) return err;
+        return err;
+    }
 }
 
-/// An action message, as testdriver-extra.js's create_action makes it.
+/// Send an action and put its outcome in `result`.
 fn action(comptime name: []const u8, comptime params: []const u8) []const u8 {
-    return "__crane_test_driver_action({type: 'action', action: '" ++ name ++ "', params: " ++ params ++ "})";
+    return "globalThis.result = 'pending'; send('" ++ name ++ "', " ++ params ++ ").then(d => { result = String(outcome(d)); });";
 }
 
 // ----------------------------------------------------------------------------
@@ -87,32 +119,31 @@ fn action(comptime name: []const u8, comptime params: []const u8) []const u8 {
 // ----------------------------------------------------------------------------
 
 fn answersAndErrors() !void {
-    var setup = try Setup.start("<!doctype html><body><button id=b aria-label='Labelled'>x</button></body>", "http://example.test/ar3");
+    var setup = try Setup.start("<button id=b aria-label='Labelled'>x</button>", "http://example.test/ar3");
     defer setup.deinit();
     // A computed label: the action's result.
-    try setup.run("globalThis.result = 'pending'; " ++ comptime action("get_computed_label", "{selectors: ['#b']}") ++ ".then(v => { result = 'resolved:' + v; }, e => { result = 'rejected:' + e; });");
+    try setup.run(comptime action("get_computed_label", "{selectors: ['#b']}"));
     try setup.settle();
-    try setup.run("if (result !== 'resolved:Labelled') throw new Error(result);");
+    try setup.run("if (result !== 'Labelled') throw new Error(result);");
     // No element: the selector array's ValueError, in wptrunner's words.
-    try setup.run("result = 'pending'; " ++ comptime action("click", "{selectors: ['#missing']}") ++ ".then(v => { result = 'resolved'; }, e => { result = String(e); });");
+    try setup.run(comptime action("click", "{selectors: ['#missing']}"));
     try setup.settle();
     try setup.run(
         \\if (result !== "error: Action click failed: Selector array '['#missing']' matches no elements") throw new Error(result);
     );
     // An action the runner does not have.
-    try setup.run("result = 'pending'; " ++ comptime action("set_spc_transaction_mode", "{mode: 'none'}") ++ ".then(v => { result = 'resolved'; }, e => { result = String(e); });");
+    try setup.run(comptime action("set_spc_transaction_mode", "{mode: 'none'}"));
     try setup.settle();
     try setup.run("if (result !== 'error: Action set_spc_transaction_mode not implemented') throw new Error(result);");
-    // The test ends with an action unanswered: its promise is given back
-    // unsettled, and the local end forgets it.
-    try setup.run("result = 'pending'; " ++ comptime action("get_window_rect", "{}") ++ ".then(v => { result = 'resolved'; }, e => { result = 'rejected'; });");
-    setup.driver.endTest();
+    // The test ends with an action unanswered: nothing answers it after.
+    try setup.run(comptime action("get_window_rect", "{}"));
+    setup.client.endTest();
     _ = try setup.browser.runEventLoopBlocking(20);
     setup.client.pump();
     try setup.run("if (result !== 'pending') throw new Error('an ended test heard ' + result);");
 }
 
-test "an action's promise settles with its result or wptrunner's error words, and not once its test ended" {
+test "an action is answered with its result or wptrunner's error words, and not once its test ended" {
     try onFreshThread(answersAndErrors);
 }
 
@@ -122,11 +153,12 @@ test "an action's promise settles with its result or wptrunner's error words, an
 /// descriptor's name from freed memory ("invalid permission descriptor":
 /// geolocation/tojson.https.window.js ERROR in the lane's first smoke run).
 fn bidiActionOutlivesItsMessage() !void {
-    var setup = try Setup.start("<!doctype html><body></body>", "https://web-platform.test:8443/geolocation/tojson.https.window.html");
+    var setup = try Setup.start("<body></body>", "https://web-platform.test:8443/geolocation/tojson.https.window.html");
     defer setup.deinit();
-    try setup.run("globalThis.result = 'pending'; " ++ comptime action("bidi.permissions.set_permission", "{descriptor: {name: 'geolocation'}, state: 'granted', origin: location.origin}") ++
-        \\
-        \\  .then(() => navigator.permissions.query({ name: 'geolocation' }))
+    try setup.run(
+        \\globalThis.result = 'pending';
+        \\send('bidi.permissions.set_permission', {descriptor: {name: 'geolocation'}, state: 'granted', origin: location.origin})
+        \\  .then(d => d.status === 'success' ? navigator.permissions.query({ name: 'geolocation' }) : Promise.reject(d.message))
         \\  .then(status => { result = status.state; }, error => { result = 'rejected:' + error; });
     );
     try setup.settle();
@@ -149,17 +181,18 @@ test "a BiDi action's params outlive the message they came in" {
 /// spawn 26). wptrunner's Chrome executor resets the overrides before every
 /// test (ChromeDriverTestharnessProtocolPart.reset_browser_state: CDP
 /// Browser.resetPermissions); the runner's per-file step calls
-/// TestDriver.resetPermissions, its counterpart, beside the cookie jar's
+/// WptBrowser.resetPermissions, its counterpart, beside the cookie jar's
 /// clear.
 fn permissionOverrideEndsWithItsTest() !void {
     // A real origin: its statuses and overrides have a permission key.
-    var setup = try Setup.start("<!doctype html><body></body>", "http://127.0.0.1:65533/permissions/event-model.https.html");
+    var setup = try Setup.start("<body></body>", "http://127.0.0.1:65533/permissions/event-model.https.html");
     defer setup.deinit();
     const browser = setup.browser;
     const page = browser.current_context orelse return error.NoPage;
     // What event-model.https.html's last test leaves behind.
-    try setup.run("globalThis.result = 'pending'; " ++ comptime action("set_permission", "{permission_params: { descriptor: { name: 'geolocation' }, state: 'granted' }}") ++
-        \\
+    try setup.run(
+        \\globalThis.result = 'pending';
+        \\send('set_permission', {permission_params: { descriptor: { name: 'geolocation' }, state: 'granted' }})
         \\  .then(() => navigator.permissions.query({ name: 'geolocation' }))
         \\  .then(status => { result = status.state; }, error => { result = 'rejected:' + error; });
     );
@@ -167,8 +200,8 @@ fn permissionOverrideEndsWithItsTest() !void {
     try page.runScript("if (result !== 'granted') throw new Error('set_permission did not grant: ' + result);");
 
     // The next file's start: the runner's per-file step.
-    setup.driver.endTest();
-    driver_mod.TestDriver.resetPermissions(browser.scope);
+    setup.client.endTest();
+    wpt_browser.WptBrowser.resetPermissions(browser.scope);
 
     try page.runScript(
         \\result = 'pending';
@@ -221,7 +254,7 @@ test "no permission override outlives its test: the per-file reset drops them" {
 /// "granted" already and heard no change (TIMEOUT; Chrome 157 passes).
 fn commandStartsAfterQueuedTasks() !void {
     // A secure origin: its statuses and overrides have a permission key.
-    var setup = try Setup.start("<!doctype html><body></body>", "http://127.0.0.1:65533/permissions/permissions-garbage-collect.https.html");
+    var setup = try Setup.start("<body></body>", "http://127.0.0.1:65533/permissions/permissions-garbage-collect.https.html");
     defer setup.deinit();
     // Both calls from inside a task (a timer's), as a test's code runs: the
     // query's resolution is queued for a later turn, and the command must
@@ -234,7 +267,7 @@ fn commandStartsAfterQueuedTasks() !void {
         \\    order.push('query:' + status.state);
         \\    status.onchange = () => { order.push('change:' + status.state); result = order.join(' '); };
         \\  });
-        \\  __crane_test_driver_action({ type: 'action', action: 'set_permission', params: { permission_params: { descriptor: { name: 'geolocation' }, state: 'granted' } } })
+        \\  send('set_permission', { permission_params: { descriptor: { name: 'geolocation' }, state: 'granted' } })
         \\    .then(() => order.push('set'), error => { result = 'rejected:' + error; });
         \\}, 0);
     );
@@ -310,9 +343,8 @@ fn clickRounds(setup: *Setup, comptime round: ClickRound, rounds: usize) !void {
                 // testdriver window id, which the local end searches for.
                 try page.runScript(
                     \\frame.contentWindow.__wptrunner_id = 'codegen1-frame';
-                    \\__crane_test_driver_action({ type: 'action', action: 'click', params: { selectors: ['#codegen1-b'], context: 'codegen1-frame' } }).then(
-                    \\  () => { result = clicked ? 'done' : 'resolved with no click'; },
-                    \\  error => { result = 'rejected:' + error; });
+                    \\send('click', { selectors: ['#codegen1-b'], context: 'codegen1-frame' }).then(
+                    \\  d => { result = d.status !== 'success' ? 'rejected:' + d.message : clicked ? 'done' : 'resolved with no click'; });
                 );
                 try setup.settle();
             },
@@ -341,7 +373,7 @@ fn nativeContexts(browser: *browser_mod.Browser) !usize {
 }
 
 fn clickedFrameRealmCollected(comptime round: ClickRound) !void {
-    var setup = try Setup.start("<!doctype html><body></body>", "http://example.test/codegen1-click");
+    var setup = try Setup.start("<body></body>", "http://example.test/codegen1-click");
     defer setup.deinit();
     const browser = setup.browser;
     // A first round, so what one frame and one command make once is made
@@ -397,15 +429,15 @@ test "Element Click on a frame's button leaves no native context once the frame 
 fn clipboardPermissionIsSettable() !void {
     // A secure origin: navigator.clipboard exists, and the override has a
     // permission key (the top-level origin).
-    var setup = try Setup.start("<!doctype html><body>Body needed for test_driver.click()</body>", "https://web-platform.test:8443/clipboard-apis/permissions/readText-granted.https.html");
+    var setup = try Setup.start("<body>Body needed for test_driver.click()</body>", "https://web-platform.test:8443/clipboard-apis/permissions/readText-granted.https.html");
     defer setup.deinit();
     const page = setup.browser.current_context orelse return error.NoPage;
 
     // tryGrantReadPermission().
     try page.runScript(
         \\globalThis.result = 'pending';
-        \\__crane_test_driver_action({ type: 'action', action: 'set_permission', params: { permission_params: { descriptor: { name: 'clipboard-read' }, state: 'granted' } } })
-        \\  .then(() => { result = 'set'; }, error => { result = 'rejected:' + String(error); });
+        \\send('set_permission', { permission_params: { descriptor: { name: 'clipboard-read' }, state: 'granted' } })
+        \\  .then(d => { result = d.status === 'success' ? 'set' : 'rejected:' + d.message; });
     );
     try setup.settle();
     try page.runScript("if (result !== 'set') throw new Error('set_permission refused clipboard-read: ' + result);");
@@ -424,8 +456,8 @@ fn clipboardPermissionIsSettable() !void {
     // tryGrantWritePermission(): accepted too.
     try page.runScript(
         \\result = 'pending';
-        \\__crane_test_driver_action({ type: 'action', action: 'set_permission', params: { permission_params: { descriptor: { name: 'clipboard-write' }, state: 'granted' } } })
-        \\  .then(() => { result = 'set'; }, error => { result = 'rejected:' + String(error); });
+        \\send('set_permission', { permission_params: { descriptor: { name: 'clipboard-write' }, state: 'granted' } })
+        \\  .then(d => { result = d.status === 'success' ? 'set' : 'rejected:' + d.message; });
     );
     try setup.settle();
     try page.runScript("if (result !== 'set') throw new Error('set_permission refused clipboard-write: ' + result);");
