@@ -333,3 +333,19 @@ test "a shared Profile: a fetch event in flight when its page's Browser ends fin
     try waitOn(pair.b, "answer !== undefined");
     try expectText(pair.b, "answer", "from-sw");
 }
+
+test "a shared Profile: the worker's window clients are every Browser's pages, and a Browser's end takes its own away" {
+    var pair: Pair = .{};
+    try pair.init("<!doctype html><body></body>");
+    defer pair.deinit();
+    try pair.register("/sw.js");
+    try waitOn(pair.a.?, "navigator.serviceWorker.controller !== null");
+    try waitOn(pair.b, "navigator.serviceWorker.controller !== null");
+    try expectOn(pair.b, "navigator.serviceWorker.controller.postMessage({ kind: 'clients' }); true");
+    try waitOn(pair.b, "heard.length === 1");
+    try expectText(pair.b, "heard[0]", "clients:2");
+    pair.endA();
+    try expectOn(pair.b, "navigator.serviceWorker.controller.postMessage({ kind: 'clients' }); true");
+    try waitOn(pair.b, "heard.length === 2");
+    try expectText(pair.b, "heard[1]", "clients:1");
+}
