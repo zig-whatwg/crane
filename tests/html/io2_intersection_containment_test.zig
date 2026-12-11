@@ -13,8 +13,12 @@
 //! intersection-observer/explicit-root-different-document.html and
 //! not-in-containing-block-chain.html (lane io2, queue 12).
 //!
-//! A target in the chain keeps Crane's stand-in geometry (no layout box: a
-//! zero rect at the origin, inside the stand-in root bounds): "true 1".
+//! Since GitHub #320 ([ruling survey1-18]) a target in the chain is not
+//! intersecting either when the platform has no renderer: no element has a
+//! box then, and a target with no box gets the browsers' display:none answer
+//! (isIntersecting false, ratio 0, zero rects). Each case below reads "false
+//! 0 0x0" in this build; steps 5 and 6 decide only once a renderer gives the
+//! in-chain targets boxes (with its read: html.layout_reads).
 const std = @import("std");
 const testing = std.testing;
 const Browser = @import("browser").Browser;
@@ -96,33 +100,33 @@ test "explicit-root targets outside the root's document or containing block chai
     try page.expect("results['other-doc']", "false 0 0x0");
     try page.expect("results['other-doc-document-root']", "false 0 0x0");
     // Step 6 applies to an Element root only.
-    try page.expect("results['document-root']", "true 1 0x0");
+    try page.expect("results['document-root']", "false 0 0x0");
     // The root is no descendant of itself.
     try page.expect("results.self", "false 0 0x0");
 
     // In the chain: a static child; a static child of an inline root; a
     // child through display:contents; an absolute box whose container is a
     // positioned box below the root.
-    try page.expect("results.t1", "true 1 0x0");
-    try page.expect("results.t16", "true 1 0x0");
-    try page.expect("results.t15", "true 1 0x0");
-    try page.expect("results.t5", "true 1 0x0");
+    try page.expect("results.t1", "false 0 0x0");
+    try page.expect("results.t16", "false 0 0x0");
+    try page.expect("results.t15", "false 0 0x0");
+    try page.expect("results.t5", "false 0 0x0");
     // A sibling (not-in-containing-block-chain.html).
     try page.expect("results.t2", "false 0 0x0");
     // Absolute: a static root is skipped; a positioned one, or one with
     // will-change: position (Will Change 1 3), contains it.
     try page.expect("results.t3", "false 0 0x0");
-    try page.expect("results.t4", "true 1 0x0");
-    try page.expect("results.t18", "true 1 0x0");
+    try page.expect("results.t4", "false 0 0x0");
+    try page.expect("results.t18", "false 0 0x0");
     // Fixed: only a fixed-position containing block holds it - transform,
     // filter, paint containment, will-change: transform - not a static or
     // relatively positioned root, and not a transform on a non-replaced
     // inline box (which is not transformable).
     try page.expect("results.t6", "false 0 0x0");
-    try page.expect("results.t7", "true 1 0x0");
-    try page.expect("results.t8", "true 1 0x0");
-    try page.expect("results.t9", "true 1 0x0");
-    try page.expect("results.t11", "true 1 0x0");
+    try page.expect("results.t7", "false 0 0x0");
+    try page.expect("results.t8", "false 0 0x0");
+    try page.expect("results.t9", "false 0 0x0");
+    try page.expect("results.t11", "false 0 0x0");
     try page.expect("results.t12", "false 0 0x0");
     try page.expect("results.t10", "false 0 0x0");
     // A fixed box inside a relative one inside an absolute root: the
