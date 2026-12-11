@@ -470,7 +470,7 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     };
     made_window = window;
     made_window_generation = runtime.SlabAllocator.generationOf(window);
-    bindWindowToGlobal(isolate, context, realm, global, window, allocator);
+    try bindWindowToGlobal(isolate, context, realm, global, window, allocator);
 
     // A popup's realm (`auxiliary`) names its creator as `parent` for the
     // window operations and the entry rule below, and is no child of it: no
@@ -716,7 +716,15 @@ pub fn windowProxyOf(window: *engine.Instance) ?*ffi.Object {
 /// Bind `window` as `global`'s platform object, and give the global what a
 /// Window's global has - a Window realm's, and a world realm's
 /// (protocol_worlds.zig: the main realm's Window, bound to the world's
-/// global).
+/// global). `global` is the caller's handle, released here on every path but
+/// the one where the global's cache entry adopts it.
+///
+/// A step that cannot be made fails the binding - and the realm, whose
+/// making undoes it: a realm with no realm record, or whose global is in no
+/// wrapper cache, would break object identity later (another wrapper for the
+/// Window, `globalThis !== window`) instead of failing now [ruling
+/// rfail1-8]. Blink has no such realm: LocalWindowProxy::CreateContext
+/// CHECKs the context it makes (chromium local_window_proxy.cc @876ff39ffe).
 pub fn bindWindowToGlobal(
     isolate: *ffi.Isolate,
     context: *ffi.Context,
@@ -724,7 +732,13 @@ pub fn bindWindowToGlobal(
     global: *ffi.Object,
     window: *engine.Instance,
     allocator: std.mem.Allocator,
-) void {
+) error{ OutOfMemory, OperationFailed }!void {
+    // The global IS the Window's wrapper - and its cache entry takes the
+    // handle over, releasing it when the realm ends (removeContext). Not
+    // taken (no cache, or a failure before it), it is released here.
+    var adopted = false;
+    defer if (!adopted) ffi.v8_Object_Dispose(global);
+
     // THE attach function (realm_global.attach): the Window in the global
     // proxy's field 0 and a GlobalAnchor on the proxy and its hidden global
     // object (Object::WrapGlobal) - Blink's SetupWindowPrototypeChain
@@ -732,41 +746,38 @@ pub fn bindWindowToGlobal(
     // restored one alike, as Blink's LocalWindowProxy::Initialize does.
     realm_global.attach(context, window);
 
-    // Cross-origin checks ask the context manager for an accessor's Window.
-    context_manager.setWindowForContext(context, window) catch |err| {
-        log.debug("the realm's Window was not recorded: {}", .{err});
-    };
+    // Cross-origin checks ask the context manager for an accessor's Window,
+    // and the realm's end tears it down through it.
+    context_manager.setWindowForContext(context, window) catch return error.OperationFailed;
 
     // The realm record - context, agent, global object: cross-realm errors,
     // the realm's intrinsics, and "the realm's global object" - made before
     // the global's cache entry, so that the realm answers for its Window
     // (`isRealmWindow`) from that entry's first moment.
     if (realm.realm == null) {
-        if (runtime.Realm.init(allocator, .{
+        const record = runtime.Realm.init(allocator, .{
             .engine_realm = @ptrCast(context),
             .agent = @ptrCast(isolate),
             .context_type = .window,
             .global_object = @ptrCast(window),
-        })) |record| {
-            // The realm's intrinsics (%TypeError%, %Object%, %Array%...), for
-            // making objects and errors in this realm from another.
-            _ = realm_v8.populateIntrinsics(record);
-            realm.setRealm(record);
-            context_manager.setRealmForContext(context, record) catch {};
-        } else |err| log.debug("the realm record was not made: {}", .{err});
+        }) catch return error.OutOfMemory;
+        // The context's entry owns the record from here: the realm's end
+        // frees it (context_manager.removeContextByKey).
+        context_manager.setRealmForContext(context, record) catch {
+            record.deinit();
+            return error.OperationFailed;
+        };
+        // The realm's intrinsics (%TypeError%, %Object%, %Array%...), for
+        // making objects and errors in this realm from another.
+        _ = realm_v8.populateIntrinsics(record);
+        realm.setRealm(record);
     }
 
-    // The global IS the Window's wrapper - and its cache entry takes the
-    // handle over, releasing it when the realm ends (removeContext). Not
-    // taken (no cache, out of memory), it is released once the global is
-    // set up.
-    const adopted = blk: {
-        const storage = realm.getV8WrapperCacheStorage() orelse break :blk false;
+    if (realm.getV8WrapperCacheStorage()) |storage| {
         const cache: *WrapperCache = @ptrCast(@alignCast(storage));
-        _ = cache.set(window, global, isolate) catch break :blk false;
-        break :blk true;
-    };
-    defer if (!adopted) ffi.v8_Object_Dispose(global);
+        _ = cache.set(window, global, isolate) catch return error.OutOfMemory;
+        adopted = true;
+    }
 
     // WebIDL 3.7.6/3.7.7, [Global]: Window's regular attributes and
     // operations - its mixins' included - are own properties of the global
