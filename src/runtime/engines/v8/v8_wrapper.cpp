@@ -100,7 +100,33 @@ __attribute__((weak)) void __cxa_guard_abort(uint64_t*) { __builtin_trap(); }
 // there is "clean up after running a callback". It must live on the C++
 // stack - it records its own address as the isolate's last API entry
 // (docs/lessons/architecture-suppressmicrotaskexecutionscope-must-live-on-the.md).
-using NativeStepScope = Isolate::SuppressMicrotaskExecutionScope;
+//
+// [window_agent_microtask_queues] V8's scope suppresses the isolate's default
+// queue only, and a Browser's window agents each have a queue of their own
+// (lane mtq1, GH #162). So every scope the adapter opens also counts itself
+// on the isolate's record (`host_microtask_suppressions`), and the host's
+// checkpoints of every queue are refused while it is not 0
+// (v8_Isolate_HostCheckpointAllowed) - as V8 refused the one shared
+// queue's while the scope suppressed it.
+static void countHostMicrotaskSuppression(Isolate* isolate, int delta);
+
+class SuppressHostMicrotasks {
+    CPPGC_STACK_ALLOCATED();
+
+   public:
+    explicit SuppressHostMicrotasks(Isolate* isolate) : isolate_(isolate), scope_(isolate) {
+        countHostMicrotaskSuppression(isolate_, 1);
+    }
+    ~SuppressHostMicrotasks() { countHostMicrotaskSuppression(isolate_, -1); }
+    SuppressHostMicrotasks(const SuppressHostMicrotasks&) = delete;
+    SuppressHostMicrotasks& operator=(const SuppressHostMicrotasks&) = delete;
+
+   private:
+    Isolate* const isolate_;
+    Isolate::SuppressMicrotaskExecutionScope scope_;
+};
+
+using NativeStepScope = SuppressHostMicrotasks;
 
 // V8 >= 14 checks the type of every pointer an External, an internal field or
 // a context's embedder data holds against the tag it was stored with
@@ -1839,7 +1865,7 @@ Global<Value>* v8_Object_GetCatching(
 /// the checkpoint in "clean up after running script" rather than running after
 /// each handler, as V8's kAuto policy would from a native-code caller.
 void v8_RunWithMicrotasksSuppressed(Isolate* isolate, void (*body)(void*), void* data) {
-    Isolate::SuppressMicrotaskExecutionScope scope(isolate);
+    SuppressHostMicrotasks scope(isolate);
     body(data);
 }
 
@@ -4265,6 +4291,16 @@ struct CraneFinalizerSliceStats {
 static_assert(sizeof(CraneFinalizerSliceStats) == 11 * sizeof(uint64_t), "ffi.zig's FinalizerSliceStats mirrors CraneFinalizerSliceStats");
 
 struct IsolateData {
+    /// The adapter's microtask suppression scopes open on the isolate's
+    /// stack (SuppressHostMicrotasks): while not 0, the host performs no
+    /// checkpoint of any of the isolate's queues - the default and each
+    /// window agent's. Read and written on the isolate's thread only.
+    int host_microtask_suppressions = 0;
+    /// The isolate's window agents' queues (v8_WindowAgentQueue_New adds one,
+    /// v8_WindowAgentQueue_Delete takes it out), each kept alive by its
+    /// holder's Persistent: the host's checkpoint gate asks them all in one
+    /// call (v8_Isolate_HostCheckpointAllowed). Isolate's thread only.
+    std::vector<MicrotaskQueue*> window_agent_queues;
     // Installed before Isolate::Initialize: V8 caches runners while setting up
     // its heap. Their shared state receives the host's sink after creation.
     std::shared_ptr<ForegroundTasks> foreground_tasks = std::make_shared<ForegroundTasks>();
@@ -4667,6 +4703,10 @@ static void adoptCppHeap(IsolateData* record) {
 /// snapshot creator's).
 static IsolateData* isolateData(Isolate* isolate) {
     return isolate ? static_cast<IsolateData*>(isolate->GetData(kIsolateDataSlot)) : nullptr;
+}
+
+static void countHostMicrotaskSuppression(Isolate* isolate, int delta) {
+    if (IsolateData* record = isolateData(isolate)) record->host_microtask_suppressions += delta;
 }
 
 /// `releaseRetainedTag` found a weakened tagged handle outside its isolate's
@@ -9170,10 +9210,13 @@ Global<Context>* v8_Context_New(Isolate* isolate) {
     return trackHandle(new Global<Context>(isolate, context));
 }
 
-Global<Context>* v8_Context_NewWithGlobalTemplate(Isolate* isolate, Global<ObjectTemplate>* global_template) {
+/// `microtask_queue`: the queue the context's microtasks go to - its window
+/// agent's [window_agent_microtask_queues] - or null for the isolate's
+/// default.
+Global<Context>* v8_Context_NewWithGlobalTemplate(Isolate* isolate, Global<ObjectTemplate>* global_template, MicrotaskQueue* microtask_queue) {
     HandleScope handle_scope(isolate);
     Local<ObjectTemplate> local_template = global_template->Get(isolate);
-    Local<Context> context = Context::New(isolate, nullptr, local_template);
+    Local<Context> context = Context::New(isolate, nullptr, local_template, MaybeLocal<Value>(), DeserializeInternalFieldsCallback(), microtask_queue);
     countContextGlobal();
     return trackHandle(new Global<Context>(isolate, context));
 }
@@ -14335,6 +14378,130 @@ void v8_Isolate_RemoveMicrotasksCompletedCallback(Isolate* isolate, void (*callb
 }
 
 // ============================================================================
+// [window_agent_microtask_queues] One microtask queue per similar-origin
+// window agent (lane mtq1, GH #162)
+// ============================================================================
+//
+// HTML gives each similar-origin window agent an event loop, and each event
+// loop one microtask queue; a Browser runs every window agent's realms in one
+// isolate. Blink makes one v8::MicrotaskQueue per WindowAgent
+// (third_party/blink/renderer/core/execution_context/window_agent.cc), passes
+// it to every context of the agent's windows (local_window_proxy.cc,
+// LocalWindowProxy::CreateContext) and holds it from its event loop as a
+// Persistent (platform/scheduler/public/event_loop.h, Chromium
+// 157.0.8103.51; BSD-3, the design, not the code). In V8 15.7 the queue is a
+// cppgc object (v8-microtask-queue.h: GarbageCollected), and a native context
+// holds it in a traced field (contexts-inl.h set_microtask_queue, with its
+// write barrier) that Context::DetachGlobal clears: the holder below keeps it
+// for the adapter's record, and every context made with it keeps it for as
+// long as that context is attached - a context that outlives the record
+// never reaches a freed queue.
+
+/// The adapter's hold of one window agent's queue: a Persistent, which must be
+/// made and deleted on the isolate's thread, before the isolate's C++ heap
+/// ends (endAgent deletes every one before Isolate::Dispose).
+struct WindowAgentQueueHolder {
+    cppgc::Persistent<MicrotaskQueue> queue;
+    Isolate* isolate;
+};
+
+/// A new queue on `isolate`'s C++ heap, with the default queue's policy
+/// (kAuto, which the adapter's suppression scopes hold off as they hold off
+/// the default's), listed on the isolate's record for the checkpoint gate.
+/// Null when V8 made none.
+WindowAgentQueueHolder* v8_WindowAgentQueue_New(Isolate* isolate) {
+    if (!isolate) return nullptr;
+    MicrotaskQueue* queue = MicrotaskQueue::New(isolate, MicrotasksPolicy::kAuto);
+    if (!queue) return nullptr;
+    if (IsolateData* record = isolateData(isolate)) record->window_agent_queues.push_back(queue);
+    return new WindowAgentQueueHolder{cppgc::Persistent<MicrotaskQueue>(queue), isolate};
+}
+
+/// The queue a holder keeps, BORROWED for as long as the holder lives.
+MicrotaskQueue* v8_WindowAgentQueue_Get(WindowAgentQueueHolder* holder) {
+    return holder ? holder->queue.Get() : nullptr;
+}
+
+/// The adapter lets the queue go: the collector takes it once no attached
+/// context holds it either. Its policy becomes kExplicit first, so a context
+/// of an ended realm that still holds it never runs it at a call's end.
+void v8_WindowAgentQueue_Delete(WindowAgentQueueHolder* holder) {
+    if (!holder) return;
+    if (MicrotaskQueue* queue = holder->queue.Get()) {
+        queue->SetMicrotasksPolicy(MicrotasksPolicy::kExplicit);
+        if (IsolateData* record = isolateData(holder->isolate)) {
+            auto& queues = record->window_agent_queues;
+            queues.erase(std::remove(queues.begin(), queues.end(), queue), queues.end());
+        }
+    }
+    delete holder;
+}
+
+/// HTML "perform a microtask checkpoint" on `queue` (any of the isolate's,
+/// the default included): V8 runs it unless it is running already, or a
+/// microtasks scope or suppression of its own holds it, or script may not
+/// run. The host checks its own gate first (v8_Isolate_HostCheckpointAllowed).
+void v8_MicrotaskQueue_PerformCheckpoint(Isolate* isolate, MicrotaskQueue* queue) {
+    if (!isolate || !queue) return;
+    queue->PerformCheckpoint(isolate);
+}
+
+bool v8_MicrotaskQueue_IsRunningMicrotasks(MicrotaskQueue* queue) {
+    return queue && queue->IsRunningMicrotasks();
+}
+
+/// HTML "queue a microtask" on `queue`: callback(data) at its next
+/// checkpoint, as v8_Isolate_EnqueueMicrotask does on the default queue.
+void v8_MicrotaskQueue_EnqueueMicrotask(Isolate* isolate, MicrotaskQueue* queue, void (*callback)(void*), void* data) {
+    if (!isolate || !queue) return;
+    queue->EnqueueMicrotask(isolate, callback, data);
+}
+
+/// v8_Isolate_AddMicrotasksCompletedCallback for `queue`.
+void v8_MicrotaskQueue_AddMicrotasksCompletedCallback(MicrotaskQueue* queue, void (*callback)(Isolate*, void*), void* data) {
+    if (queue) queue->AddMicrotasksCompletedCallback(callback, data);
+}
+
+void v8_MicrotaskQueue_RemoveMicrotasksCompletedCallback(MicrotaskQueue* queue, void (*callback)(Isolate*, void*), void* data) {
+    if (queue) queue->RemoveMicrotasksCompletedCallback(callback, data);
+}
+
+/// The queue of the context current on `isolate` - the realm whose script or
+/// native step runs - or null when none is current or its global was
+/// detached (V8 clears a detached context's queue).
+MicrotaskQueue* v8_Isolate_CurrentContextMicrotaskQueue(Isolate* isolate) {
+    if (!isolate || !isolate->InContext()) return nullptr;
+    HandleScope handle_scope(isolate);
+    return isolate->GetCurrentContext()->GetMicrotaskQueue();
+}
+
+/// Whether a checkpoint of any of `isolate`'s microtask queues runs now: the
+/// default queue's or a window agent's (engine.interruptedInMicrotask, a
+/// callback's "clean up after running a callback").
+bool v8_Isolate_AnyMicrotaskQueueRunning(Isolate* isolate) {
+    if (!isolate) return false;
+    if (v8::MicrotasksScope::IsRunningMicrotasks(isolate)) return true;
+    IsolateData* record = isolateData(isolate);
+    if (!record) return false;
+    for (MicrotaskQueue* queue : record->window_agent_queues) {
+        if (queue->IsRunningMicrotasks()) return true;
+    }
+    return false;
+}
+
+/// The host's checkpoint gate, in one call: whether it may perform a
+/// checkpoint of `isolate`'s queues now - no adapter suppression scope is
+/// open on the isolate's stack (SuppressHostMicrotasks) and no queue's
+/// checkpoint runs (v8_Isolate_AnyMicrotaskQueueRunning). What V8's own
+/// check of the one default queue answered while every realm shared it.
+bool v8_Isolate_HostCheckpointAllowed(Isolate* isolate) {
+    if (!isolate) return false;
+    IsolateData* record = isolateData(isolate);
+    if (record && record->host_microtask_suppressions != 0) return false;
+    return !v8_Isolate_AnyMicrotaskQueueRunning(isolate);
+}
+
+// ============================================================================
 // Function Call Support (Phase 1: Runtime Callback Infrastructure)
 // ============================================================================
 
@@ -16180,7 +16347,7 @@ Isolate* v8_Isolate_NewFromSnapshotWithOptions(
 ///
 /// @param isolate - Isolate created from v8_Isolate_NewFromSnapshot
 /// @return New context with snapshot state, or null
-Global<Context>* v8_Context_NewFromSnapshot(Isolate* isolate) {
+Global<Context>* v8_Context_NewFromSnapshot(Isolate* isolate, MicrotaskQueue* microtask_queue) {
     if (!isolate) return nullptr;
     // An isolate made afresh has no context 0 to restore.
     IsolateData* record = isolateData(isolate);
@@ -16196,9 +16363,12 @@ Global<Context>* v8_Context_NewFromSnapshot(Isolate* isolate) {
     // added via AddContext() during snapshot creation. This preserves the
     // global proxy (unlike the default context from SetDefaultContext).
     // The DeserializeInternalFieldsCallback handles any internal field restoration.
+    // `microtask_queue`: its window agent's [window_agent_microtask_queues],
+    // or null for the isolate's default.
     MaybeLocal<Context> maybe_context = Context::FromSnapshot(
         isolate, 0,
-        DeserializeInternalFieldsCallback(DeserializeInternalFields, nullptr));
+        DeserializeInternalFieldsCallback(DeserializeInternalFields, nullptr),
+        nullptr, MaybeLocal<Value>(), microtask_queue);
 
     Local<Context> context;
     if (!maybe_context.ToLocal(&context)) return nullptr;
@@ -16226,7 +16396,7 @@ Global<Context>* v8_Context_NewFromSnapshot(Isolate* isolate) {
 /// @param global_proxy - The detached global proxy to reuse (not consumed)
 /// @return A new context, owned by the caller (dispose with
 ///         v8_Context_Dispose), or null on failure
-Global<Context>* v8_Context_NewFromSnapshotWithGlobal(Isolate* isolate, Global<Object>* global_proxy) {
+Global<Context>* v8_Context_NewFromSnapshotWithGlobal(Isolate* isolate, Global<Object>* global_proxy, MicrotaskQueue* microtask_queue) {
     if (!isolate || !global_proxy) return nullptr;
 
     Isolate::Scope isolate_scope(isolate);
@@ -16238,7 +16408,8 @@ Global<Context>* v8_Context_NewFromSnapshotWithGlobal(Isolate* isolate, Global<O
         isolate, 0,
         DeserializeInternalFieldsCallback(DeserializeInternalFields, nullptr),
         nullptr,
-        MaybeLocal<Value>(proxy));
+        MaybeLocal<Value>(proxy),
+        microtask_queue);
 
     Local<Context> context;
     if (!maybe_context.ToLocal(&context)) return nullptr;
@@ -19717,10 +19888,10 @@ Global<Context>* v8_Value_GetFunctionRealm(Global<Value>* value, bool* revoked_p
 /// A context from `global_template`, around the detached global proxy
 /// `global_proxy` (a WindowProxy kept across a navigation), for a realm made
 /// afresh rather than from the snapshot. A Global the caller owns.
-Global<Context>* v8_Context_NewWithGlobalTemplateAndProxy(Isolate* isolate, Global<ObjectTemplate>* global_template, Global<Object>* global_proxy) {
+Global<Context>* v8_Context_NewWithGlobalTemplateAndProxy(Isolate* isolate, Global<ObjectTemplate>* global_template, Global<Object>* global_proxy, MicrotaskQueue* microtask_queue) {
     if (!isolate || !global_template || !global_proxy) return nullptr;
     HandleScope handle_scope(isolate);
-    Local<Context> context = Context::New(isolate, nullptr, global_template->Get(isolate), global_proxy->Get(isolate));
+    Local<Context> context = Context::New(isolate, nullptr, global_template->Get(isolate), global_proxy->Get(isolate), DeserializeInternalFieldsCallback(), microtask_queue);
     if (context.IsEmpty()) return nullptr;
     g_live_context_globals.fetch_add(1, std::memory_order_relaxed);
     return trackHandle(new Global<Context>(isolate, context));
@@ -20748,7 +20919,7 @@ Global<Value>* v8_Function_CallCatchingWithSite(
         // cannot skip and an interrupt's abort is withdrawn before. The
         // TryCatch outlives the scope, so it still ends a termination at call
         // depth zero (TryCatch::~TryCatch, Reset).
-        Isolate::SuppressMicrotaskExecutionScope hold_call_depth(isolate);
+        SuppressHostMicrotasks hold_call_depth(isolate);
         maybe_result = fn_value.As<Function>()->Call(
             ctx, this_val, argc, local_argv.empty() ? nullptr : local_argv.data());
     }
@@ -20848,7 +21019,7 @@ Global<Value>* v8_Function_ConstructCatchingWithSite(
         // cannot skip and an interrupt's abort is withdrawn before. The
         // TryCatch outlives the scope, so it still ends a termination at call
         // depth zero (TryCatch::~TryCatch, Reset).
-        Isolate::SuppressMicrotaskExecutionScope hold_call_depth(isolate);
+        SuppressHostMicrotasks hold_call_depth(isolate);
         maybe_result = fn_value.As<Function>()->NewInstance(
             ctx, argc, local_argv.empty() ? nullptr : local_argv.data());
     }
@@ -20900,7 +21071,7 @@ Global<Value>* v8_Object_GetCatchingWithSite(
         // cannot skip and an interrupt's abort is withdrawn before. The
         // TryCatch outlives the scope, so it still ends a termination at call
         // depth zero (TryCatch::~TryCatch, Reset).
-        Isolate::SuppressMicrotaskExecutionScope hold_call_depth(isolate);
+        SuppressHostMicrotasks hold_call_depth(isolate);
         maybe_value = obj_value.As<Object>()->Get(ctx, name);
     }
     if (try_catch.HasCaught()) {

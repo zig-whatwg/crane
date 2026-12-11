@@ -138,6 +138,37 @@ fn windowAgentCluster(global: *runtime.Instance) u64 {
     return keyOfInGroup("site", group, site);
 }
 
+/// HTML "obtain a similar-origin window agent" steps 1-6 for a Window realm
+/// about to be made (engine.WindowRealmOptions.agent_cluster): the key of
+/// the agent cluster its window agent is in - the same key
+/// `windowAgentCluster` reads back from the realm once it exists - from what
+/// the realm's maker knows before it: the realm's browsing context group
+/// (`group`, its top-level browsing context's `virtual_group_id`), whether
+/// that group is cross-origin isolated, and the origin of the document the
+/// realm is made for (serialized; null or "null" for an opaque one).
+///
+/// Window realms made with one key share their window agent's microtask
+/// queue; realms with different keys can never reach each other
+/// synchronously (cross-site, or cross-origin with the cluster origin-keyed
+/// so document.domain cannot join them, or in another browsing context
+/// group), so their queues are apart. 0 - the realm's parent's or creator's
+/// queue, else the engine agent's own - for an opaque origin, whose realm may
+/// share that origin with its creator (an about:blank frame of a sandboxed
+/// document), and when the site cannot be obtained: sharing a queue never
+/// misorders microtasks, splitting one between realms that can reach each
+/// other would.
+pub fn windowAgentKey(allocator: std.mem.Allocator, scope: ?*runtime.BrowserScope, group: u64, origin: ?[]const u8, cross_origin_isolated: bool) u64 {
+    const serialized = origin orelse return 0;
+    if (serialized.len == 0 or std.mem.eql(u8, serialized, "null")) return 0;
+    // Steps 2-4: keyed by the origin when the group's historical agent
+    // cluster key map says so, or the group is cross-origin isolated.
+    if (dom.agent_cluster_keys.isOriginKeyed(scope, group, serialized, cross_origin_isolated)) return keyOfInGroup("origin", group, serialized);
+    // Else by its site ("obtain a site").
+    const site = siteOf(allocator, serialized) catch return 0;
+    defer allocator.free(site);
+    return keyOfInGroup("site", group, site);
+}
+
 /// HTML "obtain a site" for a tuple origin, serialized as `origin`
 /// ("scheme://host[:port]"): "scheme://registrable-domain", or
 /// "scheme://host" when the host has no registrable domain (an IP address,
