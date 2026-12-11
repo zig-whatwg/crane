@@ -255,6 +255,17 @@ pub fn Reply(comptime T: type) type {
   completes the Reply; a completion for a dead request only frees. The same at the Browser's end: a
   pending request's record outlives its Browser until the platform completes it, so a platform must
   complete or drop every Reply it was given.
+- **A Reply's context may outlive its Browser** (GH #396). A caller that waits for its Reply (a
+  futex, a pause until the answer) holds its context for the whole request. Every other caller hands
+  the platform a `PlatformReplyLink` (src/html/platform_reply_link.zig) as the context: allocated from
+  the Browser's HOST allocator, holding the Browser-side state that takes the answer weakly (detached
+  at that state's end), run once, freed by the last of its two references. So **the embedder's host
+  allocator - the one it passed to Browser.init - must outlive every platform Reply still
+  outstanding**: a platform that completes a Reply after the Browser's end frees the link through it.
+  A completion after the Browser's end touches nothing else of the Browser. Pinned by
+  tests/html/dialog396_*_test.zig (dialogs, geolocation, the clipboard: delivered and dropped after
+  the end). When a host answers a simple dialog the platform still shows, Crane calls `cancelRequest`
+  for it (Chromium's JavaScriptDialogManager::CancelDialogs).
 - **Synchronous spec steps over asynchronous platforms.** HTML's simple dialogs "pause until the user
   responds" (HTML 8.9.1, confirm step 7). Crane pauses by waiting on the agent's EventLoopPort without
   running that agent's tasks until the Reply arrives; the platform answers from the OS main queue
