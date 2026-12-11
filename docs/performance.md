@@ -17,6 +17,11 @@ carries its memory beside its time.
 
 These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it can:
 
+- **Since 2026-12-10 the published series is measured on Linux** (the user's "yes" at 8:26 PM ET to lane icount1's
+  proposal; lane linperf1): every day on server1, in a closed timed window, read in instructions first ("The Linux
+  series", "The daily Linux report, Safari's week, and the browsers on the servers"); Safari, which runs on macOS
+  only, weekly on chat.local in a section of its own; rounds 0-14 stay the archived macOS wall-time series. The rule
+  below held for those rounds.
 - **Comparisons run only on chat.local**, in a closed timed window, with pinned engine versions
   recorded in every row, the engines in alternating order, the same pages for every engine.
   Never on the Mac. A run anywhere else is a dry run: its numbers are not results.
@@ -1800,6 +1805,50 @@ perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
   --build='crane_control:a byte copy of the measured console (an A/A within the run)' \
   --out=<linux rounds>/14/journal.jsonl W1-a.jsonl W1-b.jsonl
 ```
+
+## The daily Linux report, Safari's week, and the browsers on the servers
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes"; [ruling linperf1-1]: server1 only, after the nightly releases
+it; the gh-pages push from this Mac, never a key on the servers): /performance/ is published every day from Linux,
+and Safari's section every week from a Mac. The scripts are pool tooling (`tmp/remote/`, outside git):
+
+| When (US Eastern) | Where | What |
+|---|---|---|
+| 2:30 AM daily | server2, systemd user timer `crane-daily-linux-build` | `daily-linux.sh build`: ONE job on server2's keeper - main from GitHub into its own clone, the release console for `-Dcpu=baseline` with perf_bench, frozen (SHA256SUMS, BUILD_INFO `host=server2`), the pages (`tests/perf`) and the first-parent merges since the last round beside it, copied byte for byte to server1 and checked there - never into a window: while server1 is closed (`~/crane-pool-closed`) the copy waits, up to 90 min, then ALERTs and no round runs that day. Main that has not moved builds nothing |
+| 4:00 AM daily | server1, systemd user timer `crane-daily-linux` | `daily-linux.sh enqueue`: ONE short window on server1 (est 170 min), drained like any window, after the nightly's hold; another window there, or a job, goes first and the round starts after it |
+| in the window | server1 | `daily-linux.sh run`: today's console (`crane`; a newest console over 20 h old is the day before's: no round, never a stale one) against the console built before it (`crane_control`), Chrome, Firefox, Lightpanda and Ladybird from `~/crane-browsers` (each checked against its sha256 first), 5 runs, Lightpanda skipping `frames.html`, `storage.html` and `observers-mutation-deliver.html` (`perf_bench run --skip=lightpanda:<page>`: it hangs to the page's timeout there); the journal into `~/crane-perf/linux/<round>/` with its `note.txt` (the merges); the report rendered (`perf_bench report --journals=~/crane-perf/linux --archive=~/crane-perf/macos --safari=~/crane-perf/safari`); one events line |
+| 5:00 AM Sundays | chat.local, LaunchAgent `com.crane.safari-weekly` | `safari-weekly.sh enqueue`: ONE short window on chat.local (est 100): main's apple_m1 console, built in the window, and Safari, 5 runs, the suite but `blob.html` (Safari hangs there); the journal into `~/crane-work/safari-weekly-bins/week-<date>/` |
+| 7:00 to 10:00 AM daily, hourly | this Mac, LaunchAgent `com.crane.perf-publish` | `perf-publish.sh run`, which does nothing while server1 is closed for a window (the daily round's own included; the next hour publishes): Safari's newest week carried to server1's store, the report rendered again there, `performance/` fetched into the dedicated worktree `.claude/worktrees/gh-pages-perf` (detached at origin/gh-pages), committed ("performance: round <n>L (<date>)") and pushed (a rejected push: fetch, rebase, three tries), and the Pages build checked (`gh api .../pages/builds/latest`, a build asked for when it lags) |
+
+Each step's end is one events line through its host's keeper (the relay copies it into held-files.md): a note with
+the round's headline, or an ALERT naming what failed. The rounds are numbered on from 14L: a daily round is the last
+round + 1, labelled `<n>L`, its note generated from the merges.
+
+**Logs and stopping.** The build job's and the window's output are the keeper's job logs on their hosts
+(`~/crane-work/daily-linux-build/tmp/crane-pool-run-<jid>.log` on server2, `~/crane-work/daily-linux/tmp/...` on
+server1, the round's own `run.log` and `report.log` beside its journal under `~/crane-work/daily-linux/tmp/round-*`);
+Safari's under `~/crane-work/safari-weekly/tmp/` on chat.local (the LaunchAgent's own in
+`~/crane-safari-weekly/launchd.log`); the publisher's in `tmp/remote/pool/perf-publish/` on this Mac. To stop: a timer,
+`systemctl --user disable --now crane-daily-linux-build.timer` (server2) or `crane-daily-linux.timer` (server1); a
+LaunchAgent, `perf-publish.sh agent uninstall` (this Mac) or `launchctl bootout gui/$(id -u)/com.crane.safari-weekly`
+(chat.local); a queued job or window, `crane-wq.sh drop <owner>` on its host (owners `daily-linux-build`,
+`daily-linux`, `safari-weekly`); a round already timing, `touch ~/crane-work/<owner>/STOP` (perf_bench's
+`--stop-file`: it stops between launches).
+
+**The browsers on the servers** (the user, 2026-12-10 8:31 PM ET: permanent, version-pinned copies in
+`~/crane-browsers` on server1 and server2, the user's home only, nothing system-wide; upgraded only on purpose):
+`tmp/remote/crane-browsers-linux.sh`, run on each server:
+- `install`: Chrome for Testing (linux64), Firefox (the linux-x86_64 release), the Lightpanda nightly
+  (`lightpanda-x86_64-linux`, by its fixed download URL: the GitHub API answers 403 to the servers' unauthenticated
+  calls) and the Ladybird Alpha AppImage (its sha256 checked against `download.ladybird.org/releases.json`, then
+  extracted: the browser and `ladybird-driver`). The first install takes round 14L's releases (Chrome 160.0.8195.19,
+  Firefox 162.0, Ladybird 2026.50.0; Lightpanda's rolling nightly as of that day);
+- `~/crane-browsers/PINS`: one line per browser (version, binary, sha256, the pin's public build text, WebDriver,
+  source URL); `~/crane-browsers/HISTORY`: every install and upgrade with its time;
+- `verify` (every binary against its sha256: the daily window runs it first), `check` (the newest each source
+  offers: exit 10 when one is newer - a decision, never automatic), `upgrade <browser> [<version>]` (installs it,
+  moves its PINS line, records the change in HISTORY), `pins <dir>` (perf_bench's `.pin` files), `prune`.
+Every row of a round names its browser's version and binary sha256, so the page names exactly what ran.
 
 ## The browsers on chat.local
 
