@@ -313,3 +313,23 @@ test "a shared Profile: a Blob one Browser's page sends the service worker is re
     try waitOn(pair.b, "heard.length === 1");
     try expectText(pair.b, "heard[0]", "read:<chosen bytes>");
 }
+
+test "a shared Profile: a fetch event in flight when its page's Browser ends finishes without it, and the worker serves another Browser's page" {
+    var pair: Pair = .{};
+    try pair.init("<!doctype html><body></body>");
+    defer pair.deinit();
+    try pair.register("/sw.js");
+    try waitOn(pair.a.?, "navigator.serviceWorker.controller !== null");
+    // A's fetch is the worker's, waiting on the held /hold.
+    try expectOn(pair.a.?, "probe('/sw-slow')");
+    var tries: usize = 0;
+    while (pair.server.count("/hold") == 0 and tries < 500) : (tries += 1) std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
+    try testing.expectEqual(@as(u32, 1), pair.server.count("/hold"));
+    // A ends with its fetch event under way; then the worker answers it.
+    pair.endA();
+    pair.server.release();
+    try waitOn(pair.b, "navigator.serviceWorker.controller !== null");
+    try expectOn(pair.b, "probe('/sw-probe')");
+    try waitOn(pair.b, "answer !== undefined");
+    try expectText(pair.b, "answer", "from-sw");
+}
