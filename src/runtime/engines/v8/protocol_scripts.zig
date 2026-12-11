@@ -90,7 +90,9 @@ pub fn cleanUpAfterRunningScript(scope: ScriptScope) void {
         // The script an interrupt's abort was made in is over: the abort is
         // withdrawn before the checkpoint (engine.abortInterruptedScript).
         if (scope.prepared) |count| protocol_agents.endInterruptedAbortAtCleanUp(@alignCast(@fieldParentPtr("prepared_scripts", count)), isolate);
-        ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+        // [window_agent_microtask_queues] The realm's event loop's: its
+        // window agent's queue alone (protocol_agents.cleanUpCheckpoint).
+        protocol_agents.cleanUpCheckpoint(isolate, scope.scope.context);
     }
     ffi.v8_HandleScope_Dispose(scope.scope.handle_scope);
     if (scope.entered_isolate) ffi.v8_Isolate_Exit(isolate);

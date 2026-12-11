@@ -36,6 +36,7 @@ pub const capabilities: engine.Capabilities = .{
     .diagnostic_counters = .unsupported,
     .script_abort = .unsupported,
     .script_interrupt = .unsupported,
+    .window_agent_microtask_queues = .unsupported,
     .code_generation_checks = .unsupported,
     .html_constructor = .unsupported,
     .cross_origin_objects = .unsupported,
@@ -317,6 +318,9 @@ pub fn runTaskInRealm(_: Context, _: engine.RealmSteps, _: ?*anyopaque) Error!vo
 }
 pub fn performMicrotaskCheckpoint(_: *Agent) Error!void {}
 pub fn queueMicrotask(_: *Agent, _: engine.RealmSteps, _: ?*anyopaque) Error!void {
+    return error.NotSupported;
+}
+pub fn queueAgentMicrotask(_: Context, _: engine.RealmSteps, _: ?*anyopaque) Error!void {
     return error.NotSupported;
 }
 pub fn extractErrorInformation(_: Context, _: JSValue, _: Allocator) Error!engine.ErrorInfo {

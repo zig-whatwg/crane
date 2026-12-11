@@ -8641,7 +8641,10 @@ fn attachNavigableContext(
     // HTML 8.1.3.5 for the initial about:blank document: its creator's
     // answer - the parent's for a frame, the opener's for a popup (`parent`
     // is the opener's realm then) - as html.secure_context.ofDocument has it.
-    const realm = attachRealm(integration, parent, browsing_context, origin, .new_window_proxy, parent.secure_context, allocator) orelse return null;
+    // Its window agent: its initial about:blank document's origin's, which
+    // is its creator's.
+    const agent_cluster = html_module.agent_clusters.windowAgentKey(allocator, parent.browser_scope, browsing_context.getTop().virtual_group_id, origin, browsing_context.groupIsCrossOriginIsolated());
+    const realm = attachRealm(integration, parent, browsing_context, origin, .new_window_proxy, parent.secure_context, agent_cluster, allocator) orelse return null;
     // A document with no creator (a noopener popup's) has no creator's realm
     // either: its window client takes no active service worker from one.
     makeInitialAboutBlank(integration, realm, browsing_context, origin, creator, if (creator != null) parent else null, allocator);
@@ -8850,6 +8853,11 @@ fn failInheritanceClosed(document: *runtime.Instance) void {
 /// replaces - wired to the integration and made the browsing context's
 /// active window. `parent`: a frame's parent realm, or a popup's creator
 /// (engine.WindowRealmOptions.parent). No document: the caller makes that.
+///
+/// `agent_cluster` is the window agent of the document the realm is made for
+/// (engine.WindowRealmOptions.agent_cluster): `origin` is the integration's
+/// creation origin, kept for every realm its navigations make, so the
+/// caller names the new document's own (`windowAgentKeyOfOrigin`).
 fn attachRealm(
     integration: *IFrameIntegration,
     parent: runtime.Context,
@@ -8857,6 +8865,7 @@ fn attachRealm(
     origin: ?[]const u8,
     global_this: engine.GlobalThis,
     secure_context: bool,
+    agent_cluster: u64,
     allocator: std.mem.Allocator,
 ) ?runtime.Context {
     // HTML "create a new realm", made while the parent's script may be
@@ -8900,6 +8909,12 @@ fn attachRealm(
         // noopener, its own group's "none", and a navigation's after its
         // group switch (runCommit switches before the realm is made).
         .agent_cluster_cross_origin_isolated = browsing_context.groupIsCrossOriginIsolated(),
+        // [window_agent_microtask_queues] The window agent whose microtask
+        // queue the realm uses ("obtain a similar-origin window agent"): the
+        // caller's key for the document's origin - a same-site frame shares
+        // its parent's, a cross-site one has its own; an opaque origin is 0,
+        // the parent's (a popup's creator's) queue.
+        .agent_cluster = agent_cluster,
     }) catch |err| {
         log.debug("a frame's realm was not made: {}", .{err});
         return null;
@@ -9034,6 +9049,21 @@ fn keepsInitialWindow(integration: *IFrameIntegration, new_origin: html_core.Ori
 /// navigations of one iframe kept 200 realms (crane/td-frame-navigation-
 /// churn.html). Code still running in it sees a detached global (V8 gives
 /// API callbacks a holder with no Window).
+/// [window_agent_microtask_queues] The window agent key of a document of
+/// `origin` in `browsing_context`'s group (html.agent_clusters.windowAgentKey,
+/// "obtain a similar-origin window agent"), the origin serialized as HTML
+/// serializes a tuple origin: 0 for an opaque one, or when there is no memory
+/// to serialize it (the parent's or creator's queue).
+fn windowAgentKeyOfOrigin(parent: runtime.Context, browsing_context: *html_core.BrowsingContext, origin: html_core.Origin, allocator: std.mem.Allocator) u64 {
+    if (origin.is_opaque) return 0;
+    const serialized = (if (origin.port) |port|
+        std.fmt.allocPrint(allocator, "{s}://{s}:{d}", .{ origin.scheme, origin.host, port })
+    else
+        std.fmt.allocPrint(allocator, "{s}://{s}", .{ origin.scheme, origin.host })) catch return 0;
+    defer allocator.free(serialized);
+    return html_module.agent_clusters.windowAgentKey(allocator, parent.browser_scope, browsing_context.getTop().virtual_group_id, serialized, browsing_context.groupIsCrossOriginIsolated());
+}
+
 fn replaceRealm(integration: *IFrameIntegration, new_origin: html_core.Origin) bool {
     // A replacement still pending, if a caller did not settle it, is settled first.
     settleRealmReplacement(integration);
@@ -9067,7 +9097,10 @@ fn replaceRealm(integration: *IFrameIntegration, new_origin: html_core.Origin) b
     const switched = integration.next_new_window_proxy;
     const kept = integration.currentRealm();
     _ = integration.releaseCurrentRealm() orelse return false;
-    if (attachRealm(integration, parent, browsing_context, origin_copy, if (switched) .new_window_proxy else .{ .window_proxy_of = old }, secure_context, allocator) == null) {
+    // Its window agent: the new document's origin's, in its group (a switch
+    // made the new group first).
+    const agent_cluster = windowAgentKeyOfOrigin(parent, browsing_context, new_origin, allocator);
+    if (attachRealm(integration, parent, browsing_context, origin_copy, if (switched) .new_window_proxy else .{ .window_proxy_of = old }, secure_context, agent_cluster, allocator) == null) {
         // No new realm - out of memory, which HTML does not let "create and
         // initialize a Document object" step 7 ("create a new realm") do:
         // the navigation fails before its document exists, as one whose
@@ -9442,7 +9475,8 @@ fn keepAndReplaceRealm(integration: *IFrameIntegration, kept: KeptDocument, new_
         record.destroy();
         return false;
     };
-    if (attachRealm(integration, parent, browsing_context, origin_copy, .new_window_proxy, secure_context, allocator) == null) {
+    const agent_cluster = windowAgentKeyOfOrigin(parent, browsing_context, new_origin, allocator);
+    if (attachRealm(integration, parent, browsing_context, origin_copy, .new_window_proxy, secure_context, agent_cluster, allocator) == null) {
         // No new realm: the kept page goes, as an unkept one would have.
         record.destroy();
         destroyKeptDocumentAndRealm(kept, old);

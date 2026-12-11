@@ -247,7 +247,7 @@ fn generate(init: std.process.Init, log: *Log) !void {
     // Step 5c: the Window context (index 0, what Context::FromSnapshot(isolate,
     // 0) restores): its global an instance of Window's instance template.
     log.print("  5c: Creating the Window context (index 0)...\n", .{});
-    const indexed_context = v8.ffi.v8_Context_NewWithGlobalTemplate(isolate, global_template) orelse {
+    const indexed_context = v8.ffi.v8_Context_NewWithGlobalTemplate(isolate, global_template, null) orelse {
         log.print("  ERROR: Failed to create indexed context\n", .{});
         v8.ffi.v8_Isolate_Exit(isolate);
         v8.ffi.v8_SnapshotCreator_Dispose(creator);
