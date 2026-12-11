@@ -1849,6 +1849,9 @@ pub const CostRun = struct {
     host: []const u8 = "",
     /// WINDOW's `os=` (perf_bench window since lane costfast1): macos or linux.
     os: []const u8 = "",
+    /// WINDOW's `verdict=instructions` (lane linperf1): a Linux job's
+    /// instruction verdict (`LinuxVerdicts`).
+    instructions_verdict: bool = false,
     end: ?Found = null,
     exit: ?u8 = null,
     verdict: ?Found = null,
@@ -2529,7 +2532,20 @@ pub const Options = struct {
     /// Where a `flaky` ruling's issue state is read (GitHub #210); null: it
     /// cannot be, and every `flaky` ruling is refused.
     issues: ?Issues = null,
+    /// How a Linux instruction verdict is read (`linux_verdicts`).
+    linux_verdicts: LinuxVerdicts = linux_verdicts,
 };
+
+/// How merge_gate reads a Linux instruction verdict (`perf_bench window
+/// --verdict=instructions`, lane linperf1; the user's approval of 2026-12-10
+/// 8:26 PM ET): through the shadow week (every lane pair run on chat3 as
+/// before AND as a Linux job) `shadow` - each such window is noted and never
+/// read as the pair; `accepted` once main flips it after at least ten pairs
+/// that agree (`perf_bench shadow`) - the Linux window is the pair for time
+/// and instructions, and a memory-relevant diff takes its memory pass from a
+/// Mac window of the same tip and base (the split pair).
+pub const LinuxVerdicts = enum { shadow, accepted };
+pub const linux_verdicts: LinuxVerdicts = .shadow;
 
 /// What a run of the check found, in the order it prints.
 pub const Report = struct {
@@ -5232,6 +5248,93 @@ test "cost rows: a whole-suite line needs every workload; a Linux window is note
     const bad: CostPolicy = .{ .rows = "src/dom/**\n", .memory = costfast_memory, .suite = costfast_suite };
     const r4 = try check(ar, g.git(), opts, targeted, held_text, bad);
     try testing.expect(reportHas(&r4, "REFUSED cost: tools/merge_gate_cost_rows.txt:1", ""));
+}
+
+/// A Linux instruction verdict's window (perf_bench window --verdict=instructions).
+fn linuxWindow(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8, comptime verdict_line: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=D C\nonly=workloads/tree.html,memory/idle.html\nworkloads=dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news\nhost=server1\nlaunches=full\nos=linux\nsecond_read=near-bar, full launches\nverdict=instructions\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nTIME ABOVE THE BAR, REPORTED - NOT JUDGED (x)\n  dom.build-tree  time: 1.090 (tip 1 ms | base 1 ms)\n" ++ verdict_line ++ "\n" },
+    };
+}
+
+/// A Mac window with the memory pass alone (--steps=M,C).
+fn macMemoryWindow(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=M C\nonly=workloads/tree.html,memory/idle.html\nworkloads=dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news\nhost=chat3\nos=macos\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:30 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = "MEMORY ABOVE THE BAR ON STEADY OR PEAK (x)\n  none\nVERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)\n" },
+    };
+}
+
+const instr_within = "VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)";
+
+test "WINDOW: a Linux instruction verdict says so" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var run: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(arena.allocator(), &run, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D C\nhost=server1\nos=linux\nverdict=instructions\n");
+    try testing.expect(run.instructions_verdict);
+    var mac: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(arena.allocator(), &mac, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D C\nhost=chat3\nos=macos\n");
+    try testing.expect(!mac.instructions_verdict);
+    try testing.expectEqual(LinuxVerdicts.shadow, linux_verdicts);
+}
+
+test "a Linux instruction verdict in the shadow week: noted beside the pair, never read as it - the Mac pair is still the evidence" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const alone = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", instr_within));
+    const r1 = try check(ar, g.git(), opts, alone, held_text, policy);
+    try testing.expect(reportHas(&r1, "MISSING cost pair", ""));
+    try testing.expect(reportHas(&r1, "NOTE cost (shadow): cost-l", "a Linux instruction verdict on server1"));
+    const both = try evidenceWithCost(ar, sha_a, &comptime (linuxWindow("cost-l", sha_a, "1111111111", instr_within) ++ targetedWindow(sha_a, "D C", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news")));
+    const r2 = try check(ar, g.git(), opts, both, held_text, policy);
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost pair", "cost, tip"));
+    try testing.expect(reportHas(&r2, "NOTE cost (shadow): cost-l", instr_within));
+}
+
+test "Linux instruction verdicts accepted: the Linux window is the pair; a memory-relevant diff takes its memory pass from a Mac window of the same tip and base" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    // No memory pass needed: the Linux window alone.
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const alone = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", instr_within));
+    const r1 = try check(ar, g.git(), opts, alone, held_text, policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK cost pair", "cost-l, tip"));
+    try testing.expect(reportHas(&r1, "NOTE cost: a Linux instruction verdict on server1", "time reported, not judged"));
+    // Over on instructions: its row needs its ruling, as any pair's.
+    const over = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", "TIME AND INSTRUCTIONS OVER THE BAR (y)\n  dom.build-tree  instructions: 1.100 (tip 1 M | base 1 M)\nVERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)"));
+    const r1b = try check(ar, g.git(), opts, over, held_text, policy);
+    try testing.expect(reportHas(&r1b, "REFUSED cost row over the bar without a ruling", "dom.build-tree instructions"));
+    // The memory pass needed (by path): the Linux window alone is refused ...
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const r2 = try check(ar, g.git(), opts, alone, held_text, by_path);
+    try testing.expect(reportHas(&r2, "REFUSED cost: the memory pass is required", "src/dom/a.zig"));
+    // ... and with a Mac memory window of the same tip and base, it is the split pair.
+    const split = try evidenceWithCost(ar, sha_a, &comptime (linuxWindow("cost-l", sha_a, "1111111111", instr_within) ++ macMemoryWindow("cost-m", sha_a, "1111111111")));
+    const r3 = try check(ar, g.git(), opts, split, held_text, by_path);
+    for (r3.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK cost: the memory pass ran", "the split pair: instructions on server1, memory on chat3 (cost-m)"));
+    // A Mac memory window of another base is not that pair's.
+    const other = try evidenceWithCost(ar, sha_a, &comptime (linuxWindow("cost-l", sha_a, "1111111111", instr_within) ++ macMemoryWindow("cost-m", sha_a, "2222222222")));
+    const r4 = try check(ar, g.git(), opts, other, held_text, by_path);
+    try testing.expect(reportHas(&r4, "REFUSED cost: the memory pass is required", "src/dom/a.zig"));
 }
 
 test "cost plan: what a lane's window runs" {

@@ -648,6 +648,13 @@ pub const Options = struct {
     /// needed), and the report is the report it always was.
     second: ?*const Pass = null,
     second_name: []const u8 = "",
+    /// Whether time is judged (`perf_bench cost --judge=instructions`: an
+    /// instruction verdict, a Linux job timed beside the builds - lane
+    /// linperf1, the user's approval of 2026-12-10). False: a time row above
+    /// the bar is reported in a section of its own and never fails the
+    /// verdict; instructions are judged by the same rule, levels and second
+    /// read included.
+    judge_time: bool = true,
 };
 
 /// A memory-pass figure over the bar that rule (a) does not clear: what
@@ -912,6 +919,25 @@ pub fn nearBarRows(gpa: Allocator, pass: *const Pass, bar: f64) Allocator.Error!
     return out.items;
 }
 
+/// `nearBarRows` of the figures a verdict judges: time and instructions, or
+/// (`judge_time` false: an instruction verdict) instructions alone.
+pub fn nearBarRowsFor(gpa: Allocator, pass: *const Pass, bar: f64, judge_time: bool) Allocator.Error![]const SecondRow {
+    _ = judge_time;
+    return nearBarRows(gpa, pass, bar);
+}
+
+/// The mean and the median of |tip / base - 1| of `m` over the headline's
+/// rows: an A/A's reading (a host joins the cost hosts when its A/A's mean is
+/// within the bar's, docs/performance.md).
+pub const Spread = struct { mean: ?f64 = null, median: ?f64 = null, n: usize = 0 };
+
+pub fn spreadOf(gpa: Allocator, pass: *const Pass, m: Measure) Allocator.Error!Spread {
+    _ = gpa;
+    _ = pass;
+    _ = m;
+    return .{};
+}
+
 /// The pages of `nearBarRows`, once each, in the pass's order.
 pub fn nearBarPages(gpa: Allocator, rows: []const SecondRow) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
@@ -959,6 +985,9 @@ pub const Summary = struct {
     /// cleared by the second read (`secondOf`).
     time_cleared_second: usize = 0,
     instructions_cleared_second: usize = 0,
+    /// An instruction verdict's time rows above the bar: reported, never
+    /// judged (`Options.judge_time` false).
+    time_reported: usize = 0,
     /// Steady and peak figures of the MEMORY pass above the bar...
     memory_over: usize = 0,
     /// ... of which cleared by (a), by (b), and not cleared.
@@ -2961,4 +2990,103 @@ test "near bar: a row over by more than 1.065 is not given a second read, whatev
     try testing.expect(summary.failed());
     try testing.expectEqual(@as(usize, 2), summary.memory_not_cleared); // steady and peak
     try testing.expectEqual(@as(usize, 0), summary.time_cleared_second + summary.instructions_cleared_second);
+}
+
+// ---------------------------------------------------------------------------
+// The instruction verdict (lane linperf1).
+
+/// Two rows: dom.time-only (time 20% up with the sides apart, instructions
+/// even) and dom.instr-only (instructions 10% up with the sides apart, time
+/// even), seven launches a side.
+fn instructionVerdictPass(a: Allocator, with_time_row: bool, with_instr_row: bool) !Pass {
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..7) |i| {
+        const run: u32 = @intCast(i);
+        const jitter = @as(f64, @floatFromInt(i)) * 0.01;
+        if (with_time_row) {
+            try records.append(a, try testRecord(a, .crane, "tip1", "dom.time-only", run, 12.0, 1_000_000 + i, 100 * mib, 110 * mib, null));
+            try records.append(a, try testRecord(a, .crane_base, "base1", "dom.time-only", run, 10.0, 1_000_000 + i, 100 * mib, 110 * mib, null));
+        }
+        if (with_instr_row) {
+            try records.append(a, try testRecord(a, .crane, "tip1", "dom.instr-only", run, 10.0 + jitter, 1_100_000 + i, 100 * mib, 110 * mib, null));
+            try records.append(a, try testRecord(a, .crane_base, "base1", "dom.instr-only", run, 10.0 + jitter, 1_000_000 + i, 100 * mib, 110 * mib, null));
+        }
+    }
+    return passOf(a, records.items);
+}
+
+test "an instruction verdict: a time row over the bar is reported in a section of its own and never fails the verdict; an instruction row over the bar does" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const time_only = try instructionVerdictPass(a, true, false);
+    var out: Io.Writer.Allocating = .init(a);
+    const s1 = try write(&out.writer, a, &time_only, null, .{ .judge_time = false });
+    const text = out.written();
+    try testing.expect(!s1.failed());
+    try testing.expectEqual(@as(usize, 0), s1.time_over);
+    try testing.expectEqual(@as(usize, 1), s1.time_reported);
+    try testing.expect(std.mem.indexOf(u8, text, "  judged: instructions; time is reported, never judged (an instruction verdict)\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "TIME AND INSTRUCTIONS OVER THE BAR (default pass") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "TIME ABOVE THE BAR, REPORTED - NOT JUDGED (an instruction verdict: a job's time on a shared host)\n  dom.time-only  time: 1.200") != null);
+    // merge_gate reads the over section's rows: the time row is not one.
+    const over_section = text[std.mem.indexOf(u8, text, "TIME AND INSTRUCTIONS OVER THE BAR").?..];
+    try testing.expect(std.mem.startsWith(u8, over_section[std.mem.indexOfScalar(u8, over_section, '\n').? + 1 ..], "  none\n"));
+    try testing.expect(std.mem.indexOf(u8, tableLine(text, "dom.time-only"), " 1.200i") != null);
+    try testing.expect(std.mem.endsWith(u8, text, "VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)\n"));
+    // Judged in full, the same pass is over on time.
+    var full: Io.Writer.Allocating = .init(a);
+    const s2 = try write(&full.writer, a, &time_only, null, .{});
+    try testing.expect(s2.failed());
+    try testing.expectEqual(@as(usize, 1), s2.time_over);
+    // An instruction row over the bar fails an instruction verdict.
+    const instr_only = try instructionVerdictPass(a, false, true);
+    var out3: Io.Writer.Allocating = .init(a);
+    const s3 = try write(&out3.writer, a, &instr_only, null, .{ .judge_time = false });
+    try testing.expect(s3.failed());
+    try testing.expectEqual(@as(usize, 1), s3.instructions_over);
+    try testing.expect(std.mem.indexOf(u8, out3.written(), "  dom.instr-only  instructions: 1.100") != null);
+    try testing.expect(std.mem.endsWith(u8, out3.written(), "VERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)\n"));
+}
+
+test "an instruction verdict's near-bar rows are its instruction rows alone; a full verdict's are both" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..7) |i| {
+        const run: u32 = @intCast(i);
+        const jitter = @as(f64, @floatFromInt(i)) * 0.001;
+        // Time 1.04 and instructions 1.04, each with the sides apart.
+        try records.append(a, try testRecord(a, .crane, "tip1", "dom.a", run, 10.4 + jitter, 1_040_000 + i, 100 * mib, 110 * mib, null));
+        try records.append(a, try testRecord(a, .crane_base, "base1", "dom.a", run, 10.0 + jitter, 1_000_000 + i, 100 * mib, 110 * mib, null));
+    }
+    const pass = try passOf(a, records.items);
+    const both = try nearBarRowsFor(a, &pass, default_bar, true);
+    try testing.expectEqual(@as(usize, 2), both.len);
+    const instr = try nearBarRowsFor(a, &pass, default_bar, false);
+    try testing.expectEqual(@as(usize, 1), instr.len);
+    try testing.expectEqual(Measure.instructions, instr[0].measure);
+}
+
+test "the spread: the mean and median of |tip / base - 1| over the headline's rows, an A/A's reading, printed by cost" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var records: std.ArrayList(journal.Record) = .empty;
+    // Three rows: instructions 1.00, 1.01 and 0.97 tip / base.
+    const tips = [_]u64{ 1_000_000, 1_010_000, 970_000 };
+    const names = [_][]const u8{ "dom.a", "dom.b", "dom.c" };
+    for (names, tips) |name, t| for (0..3) |i| {
+        try records.append(a, try testRecord(a, .crane, "tip1", name, @intCast(i), 10, t, 100 * mib, 110 * mib, null));
+        try records.append(a, try testRecord(a, .crane_base, "base1", name, @intCast(i), 10, 1_000_000, 100 * mib, 110 * mib, null));
+    };
+    const pass = try passOf(a, records.items);
+    const sp = try spreadOf(a, &pass, .instructions);
+    try testing.expectEqual(@as(usize, 3), sp.n);
+    try testing.expectApproxEqAbs(@as(f64, 0.04 / 3.0), sp.mean.?, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 0.01), sp.median.?, 1e-9);
+    var out: Io.Writer.Allocating = .init(a);
+    _ = try write(&out.writer, a, &pass, null, .{});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "SPREAD (mean / median |tip / base - 1| over the headline's rows): default pass time 0.0000 / 0.0000 (n=3), instructions 0.0133 / 0.0100 (n=3)") != null);
 }

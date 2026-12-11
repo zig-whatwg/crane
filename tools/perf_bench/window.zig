@@ -129,7 +129,63 @@ pub const Options = struct {
     adaptive: bool = true,
     /// The hosts a cost pair is timed on (`timing_hosts`).
     timing_hosts: []const []const u8 = &timing_hosts,
+    /// What the verdict reads (`--verdict=instructions`: a Linux job).
+    verdict: Verdict = .full,
 };
+
+/// What a window's verdict reads (lane linperf1; the user's approval of
+/// 2026-12-10 8:26 PM ET of lane icount1's proposal, docs/performance.md
+/// "A Linux instruction verdict").
+pub const Verdict = enum {
+    /// Time, instructions and memory, on a Mac timing host (`timing_hosts`),
+    /// each pass after a quiet-host gate.
+    full,
+    /// Instructions alone, on a Linux server (`linux_instruction_hosts`), as
+    /// a job beside the builds: no quiet gate - instruction counts carry
+    /// under load where time does not - and time reported, never judged;
+    /// the default pass only (memory stays on the Macs until the Linux
+    /// memory pass is calibrated); both consoles built on one of the servers
+    /// and copied byte for byte (SHA256SUMS hold on the timing host).
+    instructions,
+};
+
+/// The hosts an instruction verdict is timed on: the two Linux servers, as
+/// `hostname -s` names them. Each joins with an A/A of its own, run as a job
+/// under real load (docs/performance.md).
+pub const linux_instruction_hosts = [_][]const u8{ "server1", "server2" };
+
+/// Why `host_name` (on `os`) may not time a window of `verdict`, or null.
+pub fn hostProblem(arena: Allocator, verdict: Verdict, hosts: []const []const u8, host_name: []const u8, os: TimingOs) Allocator.Error!?[]const u8 {
+    _ = arena;
+    _ = verdict;
+    _ = hosts;
+    _ = host_name;
+    _ = os;
+    return null;
+}
+
+/// `consoleHostProblem` for a window of `verdict`: an instruction verdict
+/// takes a console built on either Linux server - a byte-identical copy of
+/// one build, its SHA256SUMS checked on the timing host - since a count, not
+/// a layout's time, is judged.
+pub fn consoleHostProblemFor(arena: Allocator, c: Console, host: []const u8, verdict: Verdict) Allocator.Error!?[]const u8 {
+    _ = verdict;
+    return consoleHostProblem(arena, c, host);
+}
+
+/// Why `steps` do not fit `verdict`, or null: an instruction verdict has no
+/// memory or pressure pass.
+pub fn stepsProblem(verdict: Verdict, steps: []const Step) ?[]const u8 {
+    _ = verdict;
+    _ = steps;
+    return null;
+}
+
+/// Whether a window of `verdict` waits for a quiet host before each pass.
+pub fn quietGateFor(verdict: Verdict) bool {
+    _ = verdict;
+    return true;
+}
 
 /// "D,M,C" (or "D M C"): the steps, in order.
 pub fn parseSteps(arena: Allocator, text: []const u8) error{ OutOfMemory, UnknownStep, NoSteps }![]const Step {
@@ -1120,6 +1176,13 @@ pub fn costArgsWith(arena: Allocator, out: []const u8, have_default: bool, have_
     if (have_pressure) try args.append(arena, try std.fmt.allocPrint(arena, "--pressure={s}/pressure", .{out}));
     if (have_second and have_default) try args.append(arena, try std.fmt.allocPrint(arena, "--second={s}/second", .{out}));
     return args.items;
+}
+
+/// `costArgsWith` for a window of `verdict`: an instruction verdict's cost
+/// judges instructions alone (`--judge=instructions`).
+pub fn costArgsFor(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool, have_pressure: bool, have_second: bool, verdict: Verdict) Allocator.Error!?[]const []const u8 {
+    _ = verdict;
+    return costArgsWith(arena, out, have_default, have_memory, have_pressure, have_second);
 }
 
 /// The rows of the default pass that are read a second time, with their
@@ -2776,4 +2839,73 @@ test "the near-bar second read: the window's plan is the rows cost reads again, 
     const memory_only = (try costArgsWith(a, "/o", false, true, false, true)).?;
     try testing.expectEqual(@as(usize, 2), memory_only.len);
     try testing.expectEqualDeep(try costArgs(a, "/o", true, true, true), try costArgsWith(a, "/o", true, true, true, false));
+}
+
+// ---------------------------------------------------------------------------
+// The instruction verdict (lane linperf1).
+
+test "--verdict=instructions: an instruction verdict at the full seven launches unless --launches says otherwise; another word is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const words = [_][]const u8{ "--tip=/w/t", "--tip-commit=aa3c9ffd5", "--base=/w/b", "--base-commit=0d3ce3b39", "--out=/w/o" };
+    try testing.expectEqual(Verdict.full, (try parseOptions(a, &words, true)).ok.verdict);
+    const instr = (try parseOptions(a, &(words ++ [_][]const u8{"--verdict=instructions"}), true)).ok;
+    try testing.expectEqual(Verdict.instructions, instr.verdict);
+    try testing.expect(!instr.adaptive);
+    try testing.expect((try parseOptions(a, &(words ++ [_][]const u8{ "--verdict=instructions", "--launches=adaptive" }), true)).ok.adaptive);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &(words ++ [_][]const u8{"--verdict=time"}), true)).problem, "--verdict=time") != null);
+    // A shared window's members share the head's verdict.
+    var m = (try parseOptions(a, &words, true)).ok;
+    m.tip_commit = "b14b57373";
+    m.verdict = .instructions;
+    try testing.expect(std.mem.indexOf(u8, (try optionsProblem(a, (try parseOptions(a, &words, true)).ok, m)).?, "--verdict") != null);
+}
+
+test "where a verdict is timed: a full one on the Mac timing hosts; an instruction one on a Linux server, never a Mac" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .instructions, &timing_hosts, "server1", .linux));
+    try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .instructions, &timing_hosts, "server2", .linux));
+    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .instructions, &timing_hosts, "chat3", .macos)).?, "server1 or server2") != null);
+    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .instructions, &timing_hosts, "server3", .linux)).?, "server1 or server2") != null);
+    try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .full, &timing_hosts, "chat3", .macos));
+    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .full, &timing_hosts, "server1", .linux)).?, "chat.local or chat3.local") != null);
+}
+
+test "an instruction verdict takes a console built on either Linux server and timed on the other; a full verdict, only the timing host's own build" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const built_s2: Console = .{ .dir = "/w/tip", .commit = "aaaaaaaaaa", .repl_sha256 = "x", .optimize = "o", .target_cpu = "x86_64", .v8 = "15", .build_info = "host=server2 v8=15 commit=aaaaaaaaaa", .os = .linux };
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, built_s2, "server1", .instructions));
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, built_s2, "server2", .instructions));
+    try testing.expect((try consoleHostProblemFor(a, built_s2, "server1", .full)) != null);
+    var built_mac = built_s2;
+    built_mac.build_info = "host=chat3 v8=15 commit=aaaaaaaaaa";
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblemFor(a, built_mac, "server1", .instructions)).?, "server1 or server2") != null);
+    var nameless = built_s2;
+    nameless.build_info = "v8=15 commit=aaaaaaaaaa";
+    try testing.expect((try consoleHostProblemFor(a, nameless, "server1", .instructions)) != null);
+}
+
+test "an instruction verdict: the default pass and the verdict, no memory pass, no quiet gate, and cost judging instructions" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqual(@as(?[]const u8, null), stepsProblem(.instructions, &.{ .D, .C }));
+    try testing.expect(std.mem.indexOf(u8, stepsProblem(.instructions, &.{ .D, .M, .C }).?, "memory") != null);
+    try testing.expect(stepsProblem(.instructions, &.{ .D, .P, .C }) != null);
+    try testing.expectEqual(@as(?[]const u8, null), stepsProblem(.full, &.{ .D, .M, .C }));
+    try testing.expect(!quietGateFor(.instructions));
+    try testing.expect(quietGateFor(.full));
+    const args = (try costArgsFor(a, "/o", true, false, false, true, .instructions)).?;
+    try testing.expectEqualStrings("--judge=instructions", args[args.len - 1]);
+    const full = (try costArgsFor(a, "/o", true, false, false, true, .full)).?;
+    for (full) |arg| try testing.expect(!std.mem.startsWith(u8, arg, "--judge"));
+    var o: Options = .{ .tip = "/w/t", .tip_commit = "a", .out = "/w/o", .verdict = .instructions, .adaptive = false };
+    try testing.expectEqualStrings("launches=full\nworkloads=dom.a\nos=linux\nsecond_read=near-bar, full launches\nverdict=instructions\n", try windowTail(a, o, &.{"dom.a"}, .linux));
+    o.verdict = .full;
+    try testing.expect(std.mem.indexOf(u8, try windowTail(a, o, &.{"dom.a"}, .linux), "verdict=") == null);
 }

@@ -138,6 +138,7 @@ pub const load = @import("load.zig");
 pub const daily = @import("daily.zig");
 pub const linux_report = @import("linux_report.zig");
 pub const relabel = @import("relabel.zig");
+pub const shadow = @import("shadow.zig");
 const cost_rows = @import("cost_rows");
 
 /// The fatal path, bounded (lane infra1, queue 254, [ruling infra1-4]):
@@ -1044,4 +1045,5 @@ test {
     _ = daily;
     _ = linux_report;
     _ = relabel;
+    _ = shadow;
 }
