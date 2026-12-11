@@ -36,8 +36,9 @@
 //! its Browser a Profile (lane conc1 B6a-1, [ruling conc1-49]). Its rows
 //! measure that configuration against the base, not a change of the tip:
 //! the window says so on every line about it, and in its WINDOW
-//! (`tip_args=`). In a shared window it may join beside the same tip
-//! console run plainly.
+//! (`tip_args=`). In a shared window it joins beside the tip run plainly
+//! from a byte copy of the tip's console dir: a record names its pin by its
+//! binary's path (runner.pinOf), so one console dir is one tip.
 //!
 //! `--same-commit` makes the pair base-vs-base: the tip and the base are one
 //! commit (one console dir twice, or two builds of it), so the pair measures
@@ -511,10 +512,11 @@ pub fn argsNote(arena: Allocator, args: ?[]const u8) Allocator.Error![]const u8 
     return std.fmt.allocPrint(arena, " - RUN WITH {s}: another configuration of the tip, its rows that configuration's cost against the base, not a change of the tip", .{flags});
 }
 
-/// Whether two tip consoles of a shared window are one run: one console
-/// dir with the same `--tip-args` (none counts as the empty string).
-pub fn sameTipRun(dir_a: []const u8, args_a: ?[]const u8, dir_b: []const u8, args_b: ?[]const u8) bool {
-    return std.mem.eql(u8, dir_a, dir_b) and std.mem.eql(u8, args_a orelse "", args_b orelse "");
+/// Whether two tip consoles of a shared window are one: one console dir,
+/// whatever their `--tip-args` - a record names its pin by its binary's path
+/// (runner.pinOf), so another configuration runs a byte copy of the dir.
+pub fn sameTipConsole(dir_a: []const u8, dir_b: []const u8) bool {
+    return std.mem.eql(u8, dir_a, dir_b);
 }
 
 fn pinTextPlain(arena: Allocator, name: engines.Name, c: Console, installed: []const u8) ![]const u8 {
@@ -1544,8 +1546,9 @@ pub fn memberProblem(arena: Allocator, io: Io, head: Member, head_hash: [64]u8, 
     if (hostOf(base.build_info)) |bh| if (hostOf(tip.build_info) == null)
         return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>, and the base was built on {s}: a pair's consoles are built on one host", .{ tip.dir, bh });
     for (earlier) |e| {
-        // One console may join twice: plainly, and with other --tip-args.
-        if (sameTipRun(e.tip.dir, e.member.opts.tip_args, tip.dir, m.opts.tip_args)) return try std.fmt.allocPrint(arena, "its tip console {s} is {s}'s too, with the same --tip-args", .{ tip.dir, e.member.owner });
+        // One console dir is one tip: another configuration (--tip-args) runs
+        // a byte copy of it (runner.pinOf tells pins apart by binary).
+        if (sameTipConsole(e.tip.dir, tip.dir)) return try std.fmt.allocPrint(arena, "its tip console {s} is {s}'s too (another configuration runs a byte copy of the dir: a record names its pin by its binary)", .{ tip.dir, e.member.owner });
         if (std.mem.eql(u8, e.member.owner, m.owner)) return "its owner is in the group already";
         if (std.mem.eql(u8, e.member.opts.out, m.opts.out)) return try std.fmt.allocPrint(arena, "its --out {s} is {s}'s too", .{ m.opts.out, e.member.owner });
     }
@@ -2994,7 +2997,7 @@ test "an instruction verdict: the default pass and the verdict, no memory pass, 
     try testing.expect(std.mem.indexOf(u8, try windowTail(a, o, &.{"dom.a"}, .linux), "verdict=") == null);
 }
 
-test "--tip-args: the tip's console run with more flags - its pin's args, a WINDOW line and a note on every line about it; one console may join a shared window plainly and with args (lane conc1 B6a-1, [ruling conc1-49])" {
+test "--tip-args: the tip's console run with more flags - its pin's args, a WINDOW line and a note on every line about it; in a shared window from a copy of the console (lane conc1 B6a-1, [ruling conc1-49])" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -3007,11 +3010,9 @@ test "--tip-args: the tip's console run with more flags - its pin's args, a WIND
     // It is no option a shared window must agree on: the plain tip and the
     // Profile run join one window.
     try testing.expect((try optionsProblem(a, plain, profile)) == null);
-    // One console twice: another run only with other args.
-    try testing.expect(!sameTipRun("/w/t", null, "/w/t", "--renderer-process-limit=2"));
-    try testing.expect(sameTipRun("/w/t", null, "/w/t", null));
-    try testing.expect(sameTipRun("/w/t", "--x", "/w/t", "--x"));
-    try testing.expect(!sameTipRun("/w/t", null, "/w/u", null));
+    // One console dir is one tip, whatever its args; a copy is another.
+    try testing.expect(sameTipConsole("/w/t", "/w/t"));
+    try testing.expect(!sameTipConsole("/w/t", "/w/t-profile"));
     // Its rows are labelled another configuration's, never the tip's change.
     try testing.expectEqualStrings("", try argsNote(a, null));
     try testing.expect(std.mem.indexOf(u8, try argsNote(a, "--renderer-process-limit=2"), "RUN WITH --renderer-process-limit=2: another configuration of the tip") != null);

@@ -56,9 +56,10 @@ pub const Pin = struct {
     /// A Crane console's flags beyond the suite's, space-separated,
     /// appended after them (`launchWith`): a cost window's Profile row runs
     /// the tip's console again with `--renderer-process-limit=2`, which
-    /// gives its Browser a Profile (lane conc1 B6a-1, [ruling conc1-48]). A
-    /// pin of one binary with other args is another run of it
-    /// (`checkPinSet`).
+    /// gives its Browser a Profile (lane conc1 B6a-1, [ruling conc1-48]).
+    /// Such a pin runs a byte copy of the console from a dir of its own: a
+    /// record names its pin by its binary's path (runner.pinOf), so two
+    /// pins of one binary are one engine twice (`checkPinSet`).
     args: ?[]const u8 = null,
 };
 
@@ -103,9 +104,11 @@ pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
     for (pins, 0..) |p, i| {
         for (pins[i + 1 ..]) |q| {
             if (p.name == q.name) {
-                // A shared window's tips: one engine, each its own console -
-                // or one console run with other flags (`Pin.args`).
-                if (!opts.shared or p.name != .crane or (std.mem.eql(u8, p.binary, q.binary) and std.mem.eql(u8, p.args orelse "", q.args orelse ""))) return error.PinDuplicateEngine;
+                // A shared window's tips: one engine, each its own console.
+                // One binary twice is one engine twice whatever its args: a
+                // record names its pin by its binary (runner.pinOf), so
+                // another configuration runs a byte copy of the console.
+                if (!opts.shared or p.name != .crane or std.mem.eql(u8, p.binary, q.binary)) return error.PinDuplicateEngine;
             }
             if (p.name == .crane_control or q.name == .crane_control) continue;
             const base_pair = p.name == .crane_base or q.name == .crane_base;
@@ -565,7 +568,7 @@ test "a pin file: keys, comments, and Crane's build identity" {
     try testing.expectError(error.PinMissingWebDriver, parsePin(a, "name=safari\nversion=26.1\nbuild=x\nbinary=/Applications/Safari.app\nsha256=" ++ "abababababababababababababababababababababababababababababababab" ++ "\n"));
 }
 
-test "a Crane pin's args: its console's flags after the suite's; another engine's is refused; one binary with other args is another tip of a shared window (lane conc1 B6a-1)" {
+test "a Crane pin's args: its console's flags after the suite's; another engine's is refused; a shared window runs them from a copy of the console (lane conc1 B6a-1)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -580,7 +583,9 @@ test "a Crane pin's args: its console's flags after the suite's; another engine'
     const run = try launch(a, pin, url, "/p", 0);
     try expectStrings(&.{ "/x/repl", url, "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--foo" }, run.argv);
     try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--foo" }, run.flags);
-    // A shared window runs one tip's console twice: plain, and with args.
+    // A shared window runs the tip's console plainly and, from a byte copy
+    // of it, with args; one binary twice is one engine twice whatever its
+    // args - a record names its pin by its binary (runner.pinOf).
     var base = pin;
     base.name = .crane_base;
     base.binary = "/b/repl";
@@ -588,10 +593,10 @@ test "a Crane pin's args: its console's flags after the suite's; another engine'
     base.args = null;
     var plain = pin;
     plain.args = null;
-    try checkPinSet(&.{ base, plain, pin }, .{ .shared = true });
-    var again = pin;
-    again.args = "--renderer-process-limit=2  --foo";
-    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, pin, again }, .{ .shared = true }));
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, plain, pin }, .{ .shared = true }));
+    var copy = pin;
+    copy.binary = "/x-profile/repl";
+    try checkPinSet(&.{ base, plain, copy }, .{ .shared = true });
 }
 
 test "Crane ReleaseFast's pin: Crane's build identity, in its own mode" {
