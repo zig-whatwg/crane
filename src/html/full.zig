@@ -287,9 +287,6 @@ pub const worklet_host = @import("worklet_host.zig");
 /// LockManager makes Lock objects through.
 pub const web_locks = @import("web_locks/root.zig");
 
-/// The embedder's answer for the scripts of frame and popup documents
-/// (the WPT runner's testdriver vendor file).
-pub const embedder_scripts = @import("embedder_scripts.zig");
 /// HTML 6.4 user activation.
 pub const user_activation = @import("user_activation.zig");
 /// HTML 8.9.1 simple dialogs and 8.9.2's printing steps: the checks, the

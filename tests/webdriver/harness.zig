@@ -6,7 +6,7 @@
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
-const webdriver = @import("webdriver");
+pub const webdriver = @import("webdriver");
 
 pub const RemoteEnd = webdriver.RemoteEnd;
 pub const Request = webdriver.remote_end.Request;
@@ -45,6 +45,35 @@ pub const Answer = union(enum) {
                 return error.TestUnexpectedResult;
             },
         };
+    }
+};
+
+/// A command's completion, copied out as it answers.
+const Wait = struct {
+    answer: ?Answer = null,
+    failed: bool = false,
+
+    fn completion(self: *Wait) webdriver.remote_end.Completion {
+        return .{ .context = self, .done = done };
+    }
+
+    fn done(context: *anyopaque, answer: webdriver.remote_end.Answer) void {
+        const wait: *Wait = @ptrCast(@alignCast(context));
+        wait.answer = switch (answer) {
+            .success => |json| .{ .success = testing.allocator.dupe(u8, json) catch {
+                wait.failed = true;
+                return;
+            } },
+            .failure => |f| .{ .failure = .{ .code = f.code, .message = testing.allocator.dupe(u8, f.message) catch {
+                wait.failed = true;
+                return;
+            } } },
+        };
+    }
+
+    fn met(context: *anyopaque) bool {
+        const wait: *Wait = @ptrCast(@alignCast(context));
+        return wait.answer != null or wait.failed;
     }
 };
 
@@ -90,32 +119,24 @@ pub const Harness = struct {
 
     /// Run `request`, spinning the event loop until it answers.
     pub fn call(self: *Harness, request: Request) !Answer {
-        const Wait = struct {
-            answer: ?Answer = null,
-            failed: bool = false,
-
-            fn done(context: *anyopaque, answer: webdriver.remote_end.Answer) void {
-                const wait: *@This() = @ptrCast(@alignCast(context));
-                wait.answer = switch (answer) {
-                    .success => |json| .{ .success = testing.allocator.dupe(u8, json) catch {
-                        wait.failed = true;
-                        return;
-                    } },
-                    .failure => |f| .{ .failure = .{ .code = f.code, .message = testing.allocator.dupe(u8, f.message) catch {
-                        wait.failed = true;
-                        return;
-                    } } },
-                };
-            }
-
-            fn met(context: *anyopaque) bool {
-                const wait: *@This() = @ptrCast(@alignCast(context));
-                return wait.answer != null or wait.failed;
-            }
-        };
         var wait: Wait = .{};
-        self.remote.run(request, .{ .context = &wait, .done = Wait.done });
-        if (!Wait.met(&wait)) _ = try self.browser.spinEventLoopUntil(.{ .context = &wait, .met = Wait.met }, 10_000);
+        self.remote.run(request, wait.completion());
+        return self.awaitAnswer(&wait);
+    }
+
+    /// Run the WebDriver BiDi command `method` with the JSON `parameters`
+    /// (the in-process transport's runBidi), spinning the event loop until
+    /// it answers.
+    pub fn bidi(self: *Harness, method: []const u8, parameters: []const u8) !Answer {
+        const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, parameters, .{});
+        defer parsed.deinit();
+        var wait: Wait = .{};
+        self.remote.runBidi(method, parsed.value, wait.completion());
+        return self.awaitAnswer(&wait);
+    }
+
+    fn awaitAnswer(self: *Harness, wait: *Wait) !Answer {
+        if (!Wait.met(wait)) _ = try self.browser.spinEventLoopUntil(.{ .context = wait, .met = Wait.met }, 10_000);
         if (wait.failed) return error.OutOfMemory;
         return wait.answer orelse error.CommandNeverAnswered;
     }

@@ -30,6 +30,7 @@ const input = @import("input.zig");
 const interaction = @import("interaction.zig");
 const state_commands = @import("state_commands.zig");
 const bidi = @import("bidi.zig");
+const bidi_log = @import("bidi_log.zig");
 
 pub const ErrorCode = protocol.ErrorCode;
 const Instance = runtime.Instance;
@@ -166,11 +167,13 @@ pub const RemoteEnd = struct {
     /// Each top-level browsing context's mouse, which outlives its input
     /// states (`input.Mouse`).
     mice: std.ArrayListUnmanaged(*input.Mouse) = .empty,
+    /// The session's WebDriver BiDi subscriptions and where their events go.
+    events: bidi_log.Events,
 
     /// A remote end for `browser`, on its thread. `allocator` outlives it.
     pub fn create(allocator: std.mem.Allocator, browser: *Browser) !*RemoteEnd {
         const self = try allocator.create(RemoteEnd);
-        self.* = .{ .allocator = allocator, .browser = browser, .nodes = .init(allocator) };
+        self.* = .{ .allocator = allocator, .browser = browser, .nodes = .init(allocator), .events = .init(allocator, browser) };
         return self;
     }
 
@@ -178,6 +181,7 @@ pub const RemoteEnd = struct {
     /// ended" now and nothing after (each script reaction frees its own
     /// record when it runs or is dropped).
     pub fn destroy(self: *RemoteEnd) void {
+        self.events.deinit();
         for (self.scripts.items) |pending| pending.abandon();
         self.scripts.deinit(self.allocator);
         for (self.finds.items) |pending| pending.cancel();
@@ -549,6 +553,11 @@ pub const RemoteEnd = struct {
         defer clone.deinit();
         try clone.value(value);
         return out.toOwnedSlice();
+    }
+
+    /// Where the session's WebDriver BiDi events go (null: nowhere).
+    pub fn setEventSink(self: *RemoteEnd, sink: ?bidi_log.EventSink) void {
+        self.events.sink = sink;
     }
 
     /// Run the WebDriver BiDi command `method` (bidi.zig).
