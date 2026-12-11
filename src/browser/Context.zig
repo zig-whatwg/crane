@@ -1814,15 +1814,15 @@ pub fn spinEventLoopUntil(event_loop: *EventLoop, goal: SpinGoal, timeout_ms: u6
     }
 }
 
+/// What kind of global a page's realm has: a Window's, the only kind a
+/// Browser shows. A worker's global is never a page's: every worker - a
+/// dedicated, shared or service worker - runs in a realm of its own agent,
+/// made by html.worker_host ("run a worker"). The page kinds that made a
+/// Window realm and dressed it as a worker's global are gone (GitHub #146):
+/// nothing made one.
 pub const ContextType = enum {
     /// Window context (for HTML pages)
     window,
-    /// Dedicated worker context
-    worker,
-    /// Shared worker context
-    shared_worker,
-    /// Service worker context
-    service_worker,
 };
 
 /// One page navigation: its realm - a Window's - made in the Browser's agent,
@@ -1966,7 +1966,7 @@ pub const Context = struct {
         // The inbox other threads post the realm's tasks to.
         realm.task_sink = self.task_sink;
 
-        // __internal and GLOBAL, before the singletons stored in __internal.
+        // __internal, before the singletons stored in it.
         self.setupGlobalAliases() catch |err| {
             log.debug("setupGlobalAliases failed: {} - continuing", .{err});
         };
@@ -2061,8 +2061,6 @@ pub const Context = struct {
 
         switch (self.context_type) {
             .window => try self.registerWindowGlobals(realm, global),
-            .worker => try self.registerWorkerGlobals(realm, global),
-            else => {},
         }
 
         // Register common globals (setTimeout, fetch, console, etc.)
@@ -2161,22 +2159,6 @@ pub const Context = struct {
         } else |err| log.debug("__internal is not on the global: {}", .{err});
     }
 
-    fn registerWorkerGlobals(self: *Context, realm: runtime.Context, global: runtime.JSValue) !void {
-        engine.defineOwnProperty(realm, global, "self", global, .{
-            .writable = true,
-            .enumerable = true,
-            .configurable = true,
-        }) catch |err| log.debug("self was not defined: {}", .{err});
-
-        const nav_instance = interfaces.WorkerNavigator.init(self.allocator, realm) catch |err| {
-            log.debug("the worker navigator was not made: {}", .{err});
-            return;
-        };
-        engine.setProperty(realm, global, "navigator", .{ .instance = nav_instance }) catch |err| {
-            log.debug("navigator was not stored: {}", .{err});
-        };
-    }
-
     /// Register common globals (setTimeout, fetch, console, etc.)
     fn registerCommonGlobals(realm: runtime.Context) !void {
         // setTimeout, setInterval, their clears and the animation frame
@@ -2201,78 +2183,16 @@ pub const Context = struct {
         // dispatchEvent argument that is no Event, and swallowed InvalidStateError.
     }
 
-    /// Set up global aliases via JavaScript
-    /// Per WebIDL spec, window properties use accessor properties with proper this validation
+    /// `__internal`, where the page's Window singletons are stored
+    /// (registerWindowSingletons). No browser has it (GitHub #146: removed
+    /// once the Window keeps its Location by a traced edge). `self`,
+    /// `window`, `parent`, `top`, `opener`, `frames` and `length` are the
+    /// Window interface's accessor properties on the global: a data property
+    /// here would replace them.
     fn setupGlobalAliases(self: *Context) !void {
-        const setup_script = switch (self.context_type) {
-            .window =>
-            // Window context: Set up __internal for singleton storage and GLOBAL for WPT tests
-            // NOTE: Do NOT set self or window here! They are accessor properties registered by
-            // registerPropertiesAsOwnOnObject() via the Window interface. Setting them here
-            // would overwrite the accessor with a data property, breaking the getter mechanism.
-            // NOTE: Do NOT try to set parent, top, opener, frames, length here!
-            // These are read-only accessor properties defined by Window interface bindings.
-            // The Window impl handles returning the correct values for these properties.
+        const setup_script =
             \\globalThis.__internal = globalThis.__internal || { isSecureContext: false };
-            \\globalThis.GLOBAL = {
-            \\  isWindow: function() { return true; },
-            \\  isWorker: function() { return false; },
-            \\  isShadowRealm: function() { return false; }
-            \\};
-            \\
-            \\// NOTE: document, navigator, location, history, performance are exposed via
-            \\// the Window interface's attribute getters. We only set up __internal for
-            \\// storage, and the Window impl's getters retrieve from there.
-            ,
-            .worker =>
-            // Dedicated worker context: self, navigator, location
-            \\function __checkGlobalThis(thisArg, propName) {
-            \\  if (thisArg === null || thisArg === undefined) {
-            \\    return globalThis;
-            \\  }
-            \\  if (thisArg === globalThis) {
-            \\    return globalThis;
-            \\  }
-            \\  throw new TypeError("'" + propName + "' called on an object that does not implement interface DedicatedWorkerGlobalScope.");
-            \\}
-            \\
-            \\Object.defineProperty(globalThis, 'self', {
-            \\  get: function() { return __checkGlobalThis(this, 'self'); },
-            \\  enumerable: true, configurable: true
-            \\});
-            \\
-            \\// Set up GLOBAL object for WPT tests - WORKER context
-            \\globalThis.GLOBAL = {
-            \\  isWindow: function() { return false; },
-            \\  isWorker: function() { return true; },
-            \\  isShadowRealm: function() { return false; },
-            \\};
-            ,
-            .shared_worker, .service_worker =>
-            // Shared/Service worker context: only self, no window
-            \\function __checkGlobalThis(thisArg, propName) {
-            \\  if (thisArg === null || thisArg === undefined) {
-            \\    return globalThis;
-            \\  }
-            \\  if (thisArg === globalThis) {
-            \\    return globalThis;
-            \\  }
-            \\  throw new TypeError("'" + propName + "' called on an object that does not implement interface WorkerGlobalScope.");
-            \\}
-            \\
-            \\Object.defineProperty(globalThis, 'self', {
-            \\  get: function() { return __checkGlobalThis(this, 'self'); },
-            \\  enumerable: true, configurable: true
-            \\});
-            \\
-            \\// Set up GLOBAL object for WPT tests - WORKER context
-            \\globalThis.GLOBAL = {
-            \\  isWindow: function() { return false; },
-            \\  isWorker: function() { return true; },
-            \\  isShadowRealm: function() { return false; },
-            \\};
-            ,
-        };
+        ;
 
         self.runScript(setup_script) catch |err| {
             log.debug("ERROR: Failed to set up global aliases: {}\n", .{err});
@@ -2554,7 +2474,7 @@ pub const Context = struct {
         self.location_instance = null;
         self.history_instance = null;
         self.performance_instance = null;
-        // __internal and GLOBAL, then what a Window of the page has from its
+        // __internal, then what a Window of the page has from its
         // realm's creation, then the window operations.
         self.setupGlobalAliases() catch |err| {
             log.debug("setupGlobalAliases failed: {} - continuing", .{err});
