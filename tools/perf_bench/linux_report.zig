@@ -706,6 +706,7 @@ const Row = struct {
     processes: u32 = 1,
     time: []const u8 = "2026-12-10T18:00:00Z",
     host: journal.Host = linux_host,
+    status: journal.Status = .ok,
 };
 
 fn rec(a: Allocator, r: Row) !journal.Record {
@@ -719,7 +720,8 @@ fn rec(a: Allocator, r: Row) !journal.Record {
         .workload = r.workload,
         .kind = .timed,
         .run = r.run,
-        .status = .ok,
+        .status = r.status,
+        .message = if (r.status == .ok) null else "the page gave no result in 600 s",
         .ops = 1000,
         .wall_ms = try a.dupe(f64, &.{ r.ms, r.ms }),
         .cpu_ms = r.ms,
@@ -962,4 +964,31 @@ test "the archive's page: the macOS series under its banner, the site's assets t
     try testing.expect(has(page, "href=\"../\""));
     try testing.expect(has(page, "href=\"../../site.css\""));
     try testing.expect(out.card_png.len > 0);
+}
+
+test "the round's tables: a failed cell red with its status, a row not run grey, a missing row a grey dash" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recs: std.ArrayList(journal.Record) = .empty;
+    for (0..2) |i| {
+        const run: u32 = @intCast(i);
+        for ([_][]const u8{ "dom.a", "dom.b", "dom.c" }) |w| try recs.append(a, try rec(a, .{ .round = 14, .name = .crane, .version = "9e612343f15", .workload = w, .run = run }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = "dom.a", .run = run }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = "dom.b", .run = run, .status = .timeout }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = "dom.c", .run = run, .status = .unsupported }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .firefox, .version = "162", .workload = "dom.a", .run = run }));
+    }
+    const m = try report.build(a, recs.items);
+    const out = try render(a, .{ .linux = &m }, .{});
+    const page = out.index_html;
+    const round = page[std.mem.indexOf(u8, page, "id=\"round\"").?..std.mem.indexOf(u8, page, "id=\"engines\"").?];
+    // Chrome's timed-out row: red, its status, the message in its title - in each of the four tables.
+    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, round, "<td class=\"fail\" title=\"the page gave no result in 600 s\">timeout</td>"));
+    // Its unsupported row: grey, not run.
+    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, round, "<td class=\"na\">not run</td>"));
+    // Firefox has no dom.b or dom.c row: a grey dash for its figure and for the ratio beside each, and the ratios
+    // beside Chrome's failed and unsupported rows are grey dashes too.
+    try testing.expectEqual(@as(usize, 4 * (2 + 2 + 2)), std.mem.count(u8, round, "<td class=\"na\">&ndash;</td>"));
+    try testing.expect(std.mem.indexOf(u8, round, "<td class=\"n\">&ndash;</td>") == null);
 }
