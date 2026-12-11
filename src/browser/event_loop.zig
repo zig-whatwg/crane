@@ -221,6 +221,27 @@ pub const EventLoop = struct {
     input_tasks: std.ArrayListUnmanaged(Task) = .empty,
     /// While a drain walks `input_tasks`: the ones it took out.
     input_read: usize = 0,
+
+    /// What runs BETWEEN tasks, ahead of the page's queued ones, in the
+    /// order it came (`runBetweenTasks`; GH #220, [ruling busynav1-1]):
+    /// - the steps a specification runs in parallel, which Crane runs on
+    ///   this thread (Task.in_parallel: the navigate algorithm's after
+    ///   its synchronous part, the session history traversal queue);
+    /// - the browser's own commands other threads post urgent
+    ///   (TaskSink.postUrgent: a navigation the browser's UI, a host or
+    ///   CDP's Page.navigate starts).
+    /// "In parallel" waits for no task of the event loop, and the browsers
+    /// run these outside the page's thread altogether - Chromium's
+    /// NavigationRequest in the browser process, which sends the commit as
+    /// an urgent message the renderer runs ahead of the page's tasks
+    /// (TaskSink.postUrgent cites it); Gecko's DocumentLoadListener in the
+    /// parent process. Before, each waited behind every task the page had
+    /// queued, and a page whose tasks each ran long held a navigation away
+    /// from it for three and a half queues. A task such a step queues
+    /// (a global task on the navigation and traversal task source) is a
+    /// task: it waits behind the page's, as the spec and Gecko have it.
+    /// The page's tasks keep their order among themselves.
+    between_tasks: std.ArrayListUnmanaged(Task) = .empty,
     /// The input tasks that run ahead of a queued rendering task, and until
     /// when (Gecko's InputTaskManager::InputPriorityController: the input
     /// pending when the vsync task became pending, for at most
@@ -391,6 +412,10 @@ pub const EventLoop = struct {
             if (task.drop) |drop| drop(task.context);
         }
         self.input_tasks.deinit(self.allocator);
+        for (self.between_tasks.items) |task| {
+            if (task.drop) |drop| drop(task.context);
+        }
+        self.between_tasks.deinit(self.allocator);
         // So does one waiting for a document the cache still holds (the
         // cache empties itself before the loop ends; this is the net).
         for (self.suspended.items) |*group| {
@@ -1437,6 +1462,13 @@ pub const EventLoop = struct {
         }
         var progressed = false;
         while (self.drain_read < end or self.input_read < input_end) {
+            // What runs between tasks, first: at every boundary, the steps
+            // in parallel and the urgent posts that came meanwhile
+            // (`between_tasks`).
+            if (self.betweenTasksWaiting()) {
+                @branchHint(.unlikely);
+                if (self.runBetweenTasks(after)) progressed = true;
+            }
             // Gecko's input rule, first: an input event ahead of the page's
             // tasks while no frame is armed, or ahead of a queued rendering
             // task (`inputFirst`).
@@ -1516,6 +1548,10 @@ pub const EventLoop = struct {
                 },
             }
         }
+        // And at the boundary after the last task (or with none queued).
+        if (self.betweenTasksWaiting()) {
+            if (self.runBetweenTasks(after)) progressed = true;
+        }
         // The tasks queued during the drain follow the waiting ones.
         const kept = self.drain_kept;
         const read = self.drain_read;
@@ -1530,6 +1566,64 @@ pub const EventLoop = struct {
             self.render_mark_due_ns = mark_due;
         }
         return progressed;
+    }
+
+    /// Whether anything waits to run between tasks: a step in parallel, an
+    /// urgent post, or a navigation's news from the network. Cheap - a
+    /// length and two atomic loads - since a drain asks it at every task
+    /// boundary.
+    inline fn betweenTasksWaiting(self: *const Self) bool {
+        if (self.between_tasks.items.len != 0) return true;
+        if (self.sink.hasUrgent()) return true;
+        if (self.fetches) |fetches| if (fetches.hasNavigationNews()) return true;
+        return false;
+    }
+
+    /// The task boundary's own work (`between_tasks`), each followed by
+    /// `after` as a task is: the network's news for a navigation - its
+    /// response, which the browser handles the moment it arrives (Chromium's
+    /// NavigationURLLoader in the browser process), not once the drain has
+    /// run every queued task (step 2c) - then the urgent posts, in the order
+    /// they were made, after the steps queued before they were taken; then
+    /// every step in parallel, including those the ones before it queue:
+    /// steps in parallel wait for no task. They end: each is a step of a
+    /// navigation or of the traversal queue, whose next step waits for the
+    /// network or for a task it queued. Whether anything ran.
+    fn runBetweenTasks(self: *Self, after: AfterTask) bool {
+        var ran = false;
+        // A pump that delivered nothing (out of memory taking the news, which
+        // stays listed) is not asked again until a step has run.
+        var pump_idle = false;
+        while (true) {
+            if (!pump_idle) if (self.fetches) |fetches| if (fetches.hasNavigationNews()) {
+                if (fetches.pump()) {
+                    after(self);
+                    ran = true;
+                } else pump_idle = true;
+            };
+            if (self.sink.hasUrgent()) self.takeUrgent();
+            if (self.between_tasks.items.len == 0) return ran;
+            const task = self.between_tasks.orderedRemove(0);
+            self.runTask(task, after);
+            ran = true;
+            pump_idle = false;
+        }
+    }
+
+    /// Move the urgent posts to the end of `between_tasks`, in the order they
+    /// were posted. Out of memory, they stay in the sink for the next look.
+    fn takeUrgent(self: *Self) void {
+        var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
+        defer posted.deinit(self.allocator);
+        self.sink.takeUrgent(&posted, self.allocator) catch return;
+        for (posted.items) |item| {
+            // A command, no global task: it names no document.
+            const task = taskOfPosted(item);
+            invariant.assert(task.document == null, @src());
+            self.between_tasks.append(self.allocator, task) catch {
+                if (task.drop) |drop| drop(task.context);
+            };
+        }
     }
 
     /// Run one task of the drain - fully active, or no document - then
@@ -1709,7 +1803,7 @@ pub const EventLoop = struct {
     /// not leave waiting, or any while a drain runs - or a resumed document's
     /// group, which the next drain puts back. A suspended group is not.
     fn runnableQueued(self: *const Self) bool {
-        return self.tasks.items.len > self.waiting or self.input_tasks.items.len != 0 or (self.suspended.items.len != 0 and self.resumedPending());
+        return self.tasks.items.len > self.waiting or self.input_tasks.items.len != 0 or self.between_tasks.items.len != 0 or (self.suspended.items.len != 0 and self.resumedPending());
     }
 
     /// Whether there is pending work that should keep the loop from idling.
@@ -2078,6 +2172,15 @@ pub const EventLoop = struct {
         if (task.source == .user_input) {
             invariant.assert(task.document == null, @src());
             self.input_tasks.append(self.allocator, task) catch {
+                if (task.drop) |drop| drop(task.context);
+            };
+            return;
+        }
+        // A step that runs in parallel: between tasks (`between_tasks`). It
+        // is no global task, so it names no document.
+        if (task.in_parallel) {
+            invariant.assert(task.document == null, @src());
+            self.between_tasks.append(self.allocator, task) catch {
                 if (task.drop) |drop| drop(task.context);
             };
             return;
@@ -2461,11 +2564,18 @@ const Ordered = struct {
     /// A task this one queues when it runs.
     queues: ?*Ordered = null,
     loop: ?*EventLoop = null,
+    /// What `task` queues it as: an in-parallel step instead of a task.
+    in_parallel: bool = false,
+    /// Posted, urgent and plain, to the loop's sink when this one runs.
+    posts_urgent: ?*Ordered = null,
+    posts_plain: ?*Ordered = null,
 
     fn run(data: ?*anyopaque) void {
         const self: *Ordered = @ptrCast(@alignCast(data.?));
         self.log.append(testing.allocator, self.name) catch {};
         if (self.queues) |next| self.loop.?.eventLoop().queueTask(next.task(null));
+        if (self.posts_urgent) |next| _ = self.loop.?.taskSink().postUrgent(next.posted());
+        if (self.posts_plain) |next| _ = self.loop.?.taskSink().post(next.posted());
     }
 
     fn drop(data: ?*anyopaque) void {
@@ -2474,7 +2584,11 @@ const Ordered = struct {
     }
 
     fn task(self: *Ordered, document: ?*TestDocument) Task {
-        return .{ .callback = &run, .context = self, .drop = &drop, .document = document, .document_generation = 0, .source = .internal };
+        return .{ .callback = &run, .context = self, .drop = &drop, .document = document, .document_generation = 0, .source = .internal, .in_parallel = self.in_parallel };
+    }
+
+    fn posted(self: *Ordered) runtime.CrossThreadTask {
+        return .{ .run = &run, .drop = &drop, .data = self, .source = .internal };
     }
 };
 
@@ -2689,6 +2803,113 @@ test "the loop's end drops a waiting task" {
         try testing.expect(!a.dropped);
     }
     try testing.expect(a.dropped);
+    try testing.expectEqualStrings("", log.items);
+}
+
+// ----------------------------------------------------------------------------
+// Between tasks (GH #220): in-parallel steps and urgent posts run at the next
+// task boundary, ahead of the page's queued tasks, which keep their order.
+// ----------------------------------------------------------------------------
+
+test "an in-parallel step a task queues runs at the next task boundary, ahead of the page's tasks queued before it, which keep their order" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var step: Ordered = .{ .log = &log, .name = 'P', .in_parallel = true };
+    var a: Ordered = .{ .log = &log, .name = 'a', .queues = &step, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    var c: Ordered = .{ .log = &log, .name = 'c' };
+    queueAll(&loop, &.{ a.task(null), b.task(null), c.task(null) });
+    try testing.expect(loop.drainTasks(TestDocument.classify, noCheckpoint));
+    try testing.expectEqualStrings("aPbc", log.items);
+    try testing.expectEqual(@as(usize, 0), loop.tasks.items.len);
+    try testing.expectEqual(@as(usize, 0), loop.between_tasks.items.len);
+}
+
+test "an in-parallel step another one queues runs at the same boundary: steps in parallel wait for no task" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var second: Ordered = .{ .log = &log, .name = '2', .in_parallel = true };
+    var first: Ordered = .{ .log = &log, .name = '1', .in_parallel = true, .queues = &second, .loop = &loop };
+    var a: Ordered = .{ .log = &log, .name = 'a', .queues = &first, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    queueAll(&loop, &.{ a.task(null), b.task(null) });
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("a12b", log.items);
+}
+
+test "a task an in-parallel step queues waits behind the page's tasks queued before it" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var queued: Ordered = .{ .log = &log, .name = 'q' };
+    var step: Ordered = .{ .log = &log, .name = 'P', .in_parallel = true, .queues = &queued, .loop = &loop };
+    var a: Ordered = .{ .log = &log, .name = 'a', .queues = &step, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    queueAll(&loop, &.{ a.task(null), b.task(null) });
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    // The task the step queued is a task: the next turn's, after b.
+    try testing.expectEqualStrings("aPb", log.items);
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("aPbq", log.items);
+}
+
+test "an urgent post runs at the next task boundary, ahead of the page's queued tasks; a plain post waits for the turn's end" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    var plain: Ordered = .{ .log = &log, .name = 'X' };
+    var a: Ordered = .{ .log = &log, .name = 'a', .posts_urgent = &urgent, .posts_plain = &plain, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    var c: Ordered = .{ .log = &log, .name = 'c' };
+    queueAll(&loop, &.{ a.task(null), b.task(null), c.task(null) });
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("aUbc", log.items);
+    try testing.expect(!loop.taskSink().hasUrgent());
+    // The plain post is still the sink's: step 3b's.
+    try testing.expect(loop.taskSink().hasPosted());
+    try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
+    try testing.expectEqualStrings("aUbcX", log.items);
+}
+
+test "an in-parallel step or an urgent post with no task queued runs at the drain, and is work waiting until then" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var step: Ordered = .{ .log = &log, .name = 'P', .in_parallel = true };
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    loop.eventLoop().queueTask(step.task(null));
+    try testing.expect(loop.runnableQueued());
+    try testing.expect(loop.hasPendingWork());
+    try testing.expect(loop.taskSink().postUrgent(urgent.posted()));
+    try testing.expect(loop.drainTasks(TestDocument.classify, noCheckpoint));
+    // The urgent post joined the steps when it was taken: after the step
+    // queued before.
+    try testing.expectEqualStrings("PU", log.items);
+    try testing.expect(!loop.runnableQueued());
+    try testing.expect(!loop.hasPendingWork());
+}
+
+test "the loop's end drops the in-parallel steps it still holds" {
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var step: Ordered = .{ .log = &log, .name = 'P', .in_parallel = true };
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    {
+        var loop = try testLoop();
+        defer loop.deinit();
+        loop.eventLoop().queueTask(step.task(null));
+        try testing.expect(loop.taskSink().postUrgent(urgent.posted()));
+    }
+    try testing.expect(step.dropped);
+    try testing.expect(urgent.dropped);
     try testing.expectEqualStrings("", log.items);
 }
 
