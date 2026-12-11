@@ -76,7 +76,8 @@ fn completedAfterBrowserEnd(request: Request, completion: Completion) !void {
     // The embedder's clipboard answers after the Browser ended.
     if (read_reply) |reply| switch (completion) {
         .deliver => {
-            const items: platform.ClipboardItems = .{};
+            const none: [0]platform.ClipboardEntry = .{};
+            const items: platform.ClipboardItems = .{ .ptr = &none, .len = 0 };
             reply.deliver(reply.context, &items);
         },
         .drop => reply.drop(reply.context),
