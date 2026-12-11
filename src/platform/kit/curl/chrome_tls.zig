@@ -150,8 +150,10 @@ pub fn connectionHttp11(curl: ?*anyopaque, ssl: ?*anyopaque, data: ?*anyopaque) 
 }
 
 fn connectionOffering(curl: ?*anyopaque, ssl: ?*anyopaque, data: ?*anyopaque, offers_http2: bool) c_uint {
-    _ = curl;
     if (comptime !trust.enabled) return 0;
+    // The TCP connection is made and the handshake begins now: the TLS cap
+    // is timed from here (options.Handshakes).
+    @import("options.zig").noteHandshakeBegins(curl);
     const connection_ssl: *c.SSL = @ptrCast(ssl orelse return 0);
     const ids: []const u8 = blk: {
         const store: *trust.Store = @ptrCast(@alignCast(data orelse break :blk &.{}));
