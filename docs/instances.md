@@ -26,6 +26,17 @@ EventTargets) keep their state in their own generated State instead (`runtime.Ow
 batch 2): a field of the object, no table, no lock; their Browser-end sweep walks the Browser's slab
 (`SlabAllocator.forEachLive`), and dom.instance_bridge reads a node's NodeBase through Node's hook. Two whole Browsers run at once on two threads. `runtime.initializeRuntime` makes the
 standalone scope for tests and runtime-only hosts.
+Microtask queues (2026-12-10, lane mtq1, GH #162): every Window realm of a Browser runs in its one engine agent
+(one V8 isolate), but each similar-origin window agent has its own microtask queue, as HTML gives each its own
+event loop (Blink: one v8::MicrotaskQueue per WindowAgent). `WindowRealmOptions.agent_cluster` is the window
+agent's key (html.agent_clusters.windowAgentKey: its group and site, or origin when origin-keyed; 0 for an opaque
+origin or a frame that inherits, which takes its parent's or creator's queue); realms with one key share a queue,
+and realms of different sites never do. A script's or callback's clean up runs its own window agent's queue; the
+event loop's checkpoint runs the isolate's default queue, then each window agent's, then the host's
+after-checkpoint steps once. The mutation observer and custom element reaction state that microtasks in a queue
+clear live per window agent too (`AgentHost.WindowAgent`), and the host queues a realm's microtask in its window
+agent's queue (`engine.queueAgentMicrotask`). Workers and worklets keep their agent's default queue: a worker is an
+agent of its own on its own thread.
 Allocator hardening (2026-11-23..26, batches A, B1, B2, C; tmp/plans/allocator-hardening-design.md):
 each Browser reserves one contiguous 4-partition heap (`runtime.BrowserScope.Heap`,
 `src/runtime/browser_heap.zig`, `src/runtime/heap/`), labeled per partition in OS VM maps
