@@ -807,7 +807,7 @@ fn initFromSnapshotData(stamped_data: []const u8, log_performance: bool) !?Snaps
     // This gives us:
     // - Fast isolate startup (~2ms vs ~40ms) from snapshot's pre-compiled builtins
     // - Context from the snapshot (currently V8 builtins, will contain WebIDL interfaces later)
-    const context = ffi.v8_Context_NewFromSnapshot(isolate) orelse {
+    const context = ffi.v8_Context_NewFromSnapshot(isolate, null) orelse {
         if (log_performance) {
             std.log.warn("Failed to create context from snapshot (Context::FromSnapshot failed)", .{});
             std.log.warn("  This usually means no indexed context was added during snapshot creation", .{});

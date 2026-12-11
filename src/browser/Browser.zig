@@ -347,6 +347,27 @@ pub const Browser = struct {
     /// Note: The snapshot contains V8 builtins only. WebIDL interfaces are registered
     /// at runtime on each context creation.
     pub fn init(allocator: std.mem.Allocator, config: BrowserConfig) !*Browser {
+        const browser = try make(allocator, config);
+        // From here the Browser owns everything it made. A first page that
+        // cannot be made ends it as `deinit` ends every Browser, in the same
+        // order: what was made of the page (its realm, its traversable), the
+        // lists its record holds (the tab id the page's creation reported),
+        // its loop, its agent, its scope, its Profile. `make`'s errdefers
+        // undo only `make`'s steps: run for a failed navigate, they left the
+        // record's lists, and a page whose load failed with its realm, in the
+        // heap (GH #313; lesson debugging-end-cleanup-at-the-ownership-
+        // transfer).
+        errdefer browser.deinit();
+        // Always create initial about:blank context - a real browser always has a window/document
+        // Then navigate to initial URL if specified
+        const initial_url = config.initial_url orelse "about:blank";
+        try browser.navigate(initial_url, .window);
+        return browser;
+    }
+
+    /// A Browser with everything but its first page (`init` opens it): each
+    /// step's failure undoes what the steps before it made.
+    fn make(allocator: std.mem.Allocator, config: BrowserConfig) !*Browser {
         // What every Browser shares - the engine, the snapshot, every hook -
         // is the process's, started once before any Browser (process.zig). A
         // host that has not started it gets it started here, for the
@@ -661,11 +682,6 @@ pub const Browser = struct {
             engine.installInspectorClient(agent, &browser.inspector_client);
         }
 
-        // Always create initial about:blank context - a real browser always has a window/document
-        // Then navigate to initial URL if specified
-        const initial_url = config.initial_url orelse "about:blank";
-        try browser.navigate(initial_url, .window);
-
         return browser;
     }
 
@@ -755,7 +771,7 @@ pub const Browser = struct {
 
         if (self.agent) |agent| {
             // Release queued handles while the agent exists; AgentHost outlives it.
-            self.agent_host.custom_elements.releasePending();
+            self.agent_host.releasePendingCustomElements();
             // The agent runs no more script: its node wrappers end now, each
             // one's reference let go, so the drain below frees the trees
             // only wrappers held and the sweep after it finds no node a

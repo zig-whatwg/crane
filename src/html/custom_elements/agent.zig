@@ -89,6 +89,21 @@ pub fn AgentState(comptime Element: type, comptime Realm: type, comptime Payload
             self.returns.releaseAll();
         }
 
+        /// Whether the state holds nothing and nothing holds it: no
+        /// [CEReactions] scope or invocation open, no element queued (the
+        /// backup element queue's microtask, which borrows the state, not
+        /// pending), no record, no definition counted here (a definition
+        /// keeps a pointer to the counts), no active constructor, no return
+        /// waiting for its microtask, no form ID observer. Such a state can
+        /// be freed and made again with nothing lost - a window agent's
+        /// (html AgentHost.WindowAgent) whose last Window ended.
+        pub fn isIdle(self: *const Self) bool {
+            return self.invoking == 0 and self.queues.depth == 0 and !self.queues.processing_backup and
+                self.queues.backup.len == 0 and self.queues.frames.len == 0 and self.records == null and
+                self.definition_count == 0 and self.form_definition_count == 0 and
+                self.active_constructors.len == 0 and !self.returns.scheduled and self.form_id_observers.count() == 0;
+        }
+
         pub fn begin(self: *Self) void {
             self.queues.begin();
         }

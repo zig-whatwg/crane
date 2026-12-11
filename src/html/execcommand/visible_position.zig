@@ -463,15 +463,26 @@ fn insideReplaced(node: *Instance) bool {
 const StyleBits = struct { visible: bool, selectable: bool };
 
 /// The context of one Selection.modify: its scratch arena and the layout
-/// facts it has read, which no DOM change can invalidate while it runs.
+/// facts it has read, which no DOM change can invalidate while it runs. Its
+/// inline formatting contexts come from `cache` when one is given and still
+/// holds them (Cache).
 pub const Context = struct {
     arena_state: std.heap.ArenaAllocator,
     boxes: std.AutoHashMapUnmanaged(*Instance, Box) = .empty,
+    /// The Text nodes no inline formatting context lays out.
     texts: std.AutoHashMapUnmanaged(*Instance, *TextInfo) = .empty,
-    inlines: std.AutoHashMapUnmanaged(*Instance, *InlineRoot) = .empty,
+    inlines: std.AutoHashMapUnmanaged(*Instance, *const InlineRoot) = .empty,
+    cache: ?*Cache = null,
 
     pub fn init(allocator: std.mem.Allocator) Context {
         return .{ .arena_state = std.heap.ArenaAllocator.init(allocator) };
+    }
+
+    /// A context whose inline formatting contexts `cache` keeps across
+    /// calls (null: none kept).
+    pub fn initCached(allocator: std.mem.Allocator, cache: ?*Cache) Context {
+        if (cache) |c| c.call +%= 1;
+        return .{ .arena_state = std.heap.ArenaAllocator.init(allocator), .cache = cache };
     }
 
     pub fn deinit(self: *Context) void {
@@ -599,8 +610,9 @@ pub const Context = struct {
         if (self.texts.get(node)) |info| return info;
         // The inline formatting context decides collapsing: lay it out
         // whole, which records every Text in it.
-        if (self.ifcRootOf(node)) |root| _ = self.inlineRoot(root);
-        if (self.texts.get(node)) |info| return info;
+        if (self.ifcRootOf(node)) |root| {
+            if (self.inlineRoot(root).texts.get(node)) |info| return info;
+        }
         return self.unrenderedText(node);
     }
 
@@ -636,10 +648,154 @@ pub const Context = struct {
 
     fn inlineRoot(self: *Context, root: *Instance) *const InlineRoot {
         if (self.inlines.get(root)) |r| return r;
-        const result = self.arena().create(InlineRoot) catch return &InlineRoot.empty;
-        result.* = InlineBuilder.build(self, root) catch InlineRoot.empty;
+        const result: *const InlineRoot = blk: {
+            if (self.cache) |cache| {
+                if (cache.inlineRoot(self, root)) |kept| break :blk kept;
+            }
+            const built = self.arena().create(InlineRoot) catch return &InlineRoot.empty;
+            built.* = InlineBuilder.build(self, root, self.arena()) catch InlineRoot.empty;
+            break :blk built;
+        };
         self.inlines.put(self.arena(), root, result) catch {};
         return result;
+    }
+};
+
+/// The inline formatting contexts Selection.modify has laid out, kept from
+/// one call to the next (GH #61): Blink keeps a block's InlineNodeData on its
+/// LayoutBlockFlow and collects its inlines again only once a DOM or style
+/// change marks the block NeedsCollectInlines (core/layout/inline/
+/// inline_node.cc InlineNode::PrepareLayoutIfNeeded, chromium main
+/// 2026-12-10). Crane has no layout tree to mark, so a kept context is used
+/// only while nothing it read can have changed:
+/// - the document's DOM tree version (dom.refcount.treeVersion) is the one
+///   it was laid out under - every insertion, removal, move, attribute and
+///   character data change moves it - and the document is the same one;
+/// - every element whose box or style the layout read (InlineRoot.facts)
+///   still gives the same facts, read again at each use - which a sheet, a
+///   dynamic state (:checked, :defined, a custom state) or an animation can
+///   change with no DOM mutation.
+/// A kept context's nodes are followed only while the version matches: no
+/// node is freed before a removal moves it (refcount.DocumentCounts.version).
+/// At most `max_entries` contexts, each in an arena of its own, freed when
+/// replaced, when the version moves, and with the cache (its owner, the
+/// document's Selection, ends it).
+pub const Cache = struct {
+    allocator: std.mem.Allocator,
+    /// The document the entries were laid out in, its slab generation and
+    /// its DOM tree version then.
+    document: ?*Instance = null,
+    document_generation: u64 = 0,
+    tree_version: u64 = 0,
+    entries: [max_entries]?*Entry = @splat(null),
+    /// The slot a new context takes when every one is in use.
+    next: usize = 0,
+    /// The call (Context.initCached) using the cache now, and the last one
+    /// that checked the document and its version: once per call, so no
+    /// context a call is using is freed under it.
+    call: u64 = 0,
+    checked_call: u64 = 0,
+
+    pub const max_entries = 8;
+
+    const Entry = struct {
+        arena: std.heap.ArenaAllocator,
+        root: *Instance,
+        inline_root: InlineRoot,
+        /// The last call that used it.
+        used_in_call: u64,
+    };
+
+    pub fn init(allocator: std.mem.Allocator) Cache {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *Cache) void {
+        self.clear();
+        self.document = null;
+    }
+
+    fn clear(self: *Cache) void {
+        for (&self.entries) |*slot| {
+            if (slot.*) |entry| self.free(entry);
+            slot.* = null;
+        }
+        self.next = 0;
+    }
+
+    fn free(self: *Cache, entry: *Entry) void {
+        entry.arena.deinit();
+        self.allocator.destroy(entry);
+    }
+
+    /// `root`'s inline formatting context: the kept one while it still
+    /// holds, else laid out now and kept. Null when it cannot be kept: the
+    /// call then lays it out in its own arena.
+    fn inlineRoot(self: *Cache, ctx: *Context, root: *Instance) ?*const InlineRoot {
+        const document = documentOf(root) orelse return null;
+        if (self.checked_call != self.call) {
+            // The call's first use: what was kept holds only while the
+            // document and its DOM tree version are the ones it was laid out
+            // under. Nothing kept is followed again once either moved. Within
+            // a call nothing moves them (Context: no DOM change while it
+            // runs), so the contexts it is using stay.
+            self.checked_call = self.call;
+            const version = dom.refcount.treeVersion(document) orelse return null;
+            const generation = runtime.SlabAllocator.generationOf(document);
+            if (self.document != document or self.document_generation != generation or self.tree_version != version) {
+                self.clear();
+                self.document = document;
+                self.document_generation = generation;
+                self.tree_version = version;
+            }
+        } else if (self.document != document) return null;
+        for (&self.entries) |*slot| {
+            const entry = slot.* orelse continue;
+            if (entry.root != root) continue;
+            if (stillHolds(&entry.inline_root)) {
+                entry.used_in_call = self.call;
+                return &entry.inline_root;
+            }
+            // Not yet used by this call (the call asks once per root).
+            self.free(entry);
+            slot.* = null;
+            break;
+        }
+        const target = self.freeSlot() orelse return null;
+        const entry = self.allocator.create(Entry) catch return null;
+        entry.* = .{ .arena = std.heap.ArenaAllocator.init(self.allocator), .root = root, .inline_root = InlineRoot.empty, .used_in_call = self.call };
+        entry.inline_root = InlineBuilder.build(ctx, root, entry.arena.allocator()) catch {
+            self.free(entry);
+            return null;
+        };
+        target.* = entry;
+        return &entry.inline_root;
+    }
+
+    /// An empty slot, or one whose context this call has not used (freed
+    /// now), round robin; null when the call uses all of them.
+    fn freeSlot(self: *Cache) ?*?*Entry {
+        for (&self.entries) |*slot| {
+            if (slot.* == null) return slot;
+        }
+        for (0..max_entries) |_| {
+            const slot = &self.entries[self.next];
+            self.next = (self.next + 1) % max_entries;
+            const entry = slot.*.?;
+            if (entry.used_in_call == self.call) continue;
+            self.free(entry);
+            slot.* = null;
+            return slot;
+        }
+        return null;
+    }
+
+    /// Whether every element the layout read gives the facts it gave then.
+    fn stillHolds(inline_root: *const InlineRoot) bool {
+        for (inline_root.facts) |consulted| {
+            if (!ElementFacts.of(consulted.element).eql(consulted.facts)) return false;
+        }
+        return true;
     }
 };
 
@@ -776,8 +932,41 @@ const Segment = struct {
 
 const InlineRoot = struct {
     segments: []const Segment,
+    /// Every Text the context lays out, with its layout facts.
+    texts: std.AutoHashMapUnmanaged(*Instance, *TextInfo) = .empty,
+    /// Every element whose box or style the layout read, with what it read:
+    /// the facts a kept context is checked against (Cache).
+    facts: []const Consulted = &.{},
     const empty: InlineRoot = .{ .segments = &.{} };
 };
+
+/// What laying out an inline formatting context reads of an element: its
+/// box, whether it is display: contents or out of flow, whether it is
+/// rendered, and its white-space.
+const ElementFacts = struct {
+    box: Box,
+    display_contents: bool,
+    out_of_flow: bool,
+    rendered: bool,
+    white_space: editing.WhiteSpace,
+
+    fn of(element: *Instance) ElementFacts {
+        return .{
+            .box = Context.computeBox(element),
+            .display_contents = isDisplayContents(element),
+            .out_of_flow = isOutOfFlow(element),
+            .rendered = dom.style.engine.isBeingRenderedOrDelegating(element) catch false,
+            .white_space = editing.whiteSpaceOf(element),
+        };
+    }
+
+    fn eql(a: ElementFacts, b: ElementFacts) bool {
+        return a.box == b.box and a.display_contents == b.display_contents and a.out_of_flow == b.out_of_flow and
+            a.rendered == b.rendered and a.white_space == b.white_space;
+    }
+};
+
+const Consulted = struct { element: *Instance, facts: ElementFacts };
 
 /// CSS Text 3 section 4.1.1 over an inline formatting context, as Blink's
 /// InlineItemsBuilder collapses it: a collapsible space after another
@@ -787,42 +976,58 @@ const InlineRoot = struct {
 /// boxes take no part.
 const InlineBuilder = struct {
     ctx: *Context,
+    /// Where the context's layout lives: the call's arena, or a kept
+    /// context's own (Cache.Entry).
+    alloc: std.mem.Allocator,
     segments: std.ArrayList(Segment) = .empty,
     units: std.ArrayList(Unit) = .empty,
     text: std.ArrayList(u16) = .empty,
+    texts: std.AutoHashMapUnmanaged(*Instance, *TextInfo) = .empty,
+    /// The facts read of each element, once each (InlineRoot.facts).
+    facts: std.AutoArrayHashMapUnmanaged(*Instance, ElementFacts) = .empty,
     after_space: bool = true,
     /// The flag of the last rendered collapsible space, while nothing has
     /// followed it on its line.
     trailing: ?*bool = null,
 
-    fn build(ctx: *Context, root: *Instance) !InlineRoot {
-        var self = InlineBuilder{ .ctx = ctx };
-        const a = ctx.arena();
+    fn build(ctx: *Context, root: *Instance, alloc: std.mem.Allocator) !InlineRoot {
+        var self = InlineBuilder{ .ctx = ctx, .alloc = alloc };
+        const a = alloc;
         var current = firstChildOf(root);
         while (current) |node| {
             var descend = false;
             if (isTextNode(node)) {
                 try self.addText(node);
             } else if (isElement(node)) {
-                switch (ctx.boxOf(node)) {
-                    .none => descend = isDisplayContents(node),
+                const facts = try self.factsOf(node);
+                switch (facts.box) {
+                    .none => descend = facts.display_contents,
                     .inline_flow => {
                         if (isHtml(node, "br")) {
                             try self.forcedBreak(node);
                         } else descend = true;
                     },
                     .atomic_inline => {
-                        if (isOutOfFlow(node)) {} else if (isHtml(node, "br")) try self.forcedBreak(node) else try self.object(node);
+                        if (facts.out_of_flow) {} else if (isHtml(node, "br")) try self.forcedBreak(node) else try self.object(node);
                     },
                     .block, .other => {
-                        if (!isOutOfFlow(node)) try self.endSegment();
+                        if (!facts.out_of_flow) try self.endSegment();
                     },
                 }
             }
             current = if (descend) (firstChildOf(node) orelse nextInside(node, root)) else nextInside(node, root);
         }
         try self.endSegment();
-        return .{ .segments = try self.segments.toOwnedSlice(a) };
+        const consulted = try a.alloc(Consulted, self.facts.count());
+        for (self.facts.keys(), self.facts.values(), consulted) |element, facts, *slot| slot.* = .{ .element = element, .facts = facts };
+        return .{ .segments = try self.segments.toOwnedSlice(a), .texts = self.texts, .facts = consulted };
+    }
+
+    /// `element`'s facts, read once per layout and recorded.
+    fn factsOf(self: *InlineBuilder, element: *Instance) !ElementFacts {
+        const entry = try self.facts.getOrPut(self.alloc, element);
+        if (!entry.found_existing) entry.value_ptr.* = ElementFacts.of(element);
+        return entry.value_ptr.*;
     }
 
     fn removeTrailing(self: *InlineBuilder) void {
@@ -835,14 +1040,14 @@ const InlineBuilder = struct {
     }
 
     fn render(self: *InlineBuilder, unit: Unit, char: u16) !void {
-        const a = self.ctx.arena();
+        const a = self.alloc;
         try self.units.append(a, unit);
         try self.text.append(a, char);
     }
 
     fn endSegment(self: *InlineBuilder) !void {
         self.removeTrailing();
-        const a = self.ctx.arena();
+        const a = self.alloc;
         if (self.units.items.len > 0) {
             try self.segments.append(a, .{ .units = try self.units.toOwnedSlice(a), .text = try self.text.toOwnedSlice(a) });
         }
@@ -864,19 +1069,20 @@ const InlineBuilder = struct {
     }
 
     fn addText(self: *InlineBuilder, node: *Instance) !void {
-        const a = self.ctx.arena();
+        const a = self.alloc;
         const units = decodeUnits(a, node);
         const info = try a.create(TextInfo);
         const rendered = try a.alloc(bool, units.len);
         @memset(rendered, false);
         info.* = .{ .units = units, .rendered = rendered, .has_layout = false, .boundaries = graphemeBoundaries(a, node, units.len) };
-        try self.ctx.texts.put(a, node, info);
+        try self.texts.put(a, node, info);
         const parent = parentOf(node) orelse return;
         if (!isElement(parent)) return;
-        if (!(dom.style.engine.isBeingRenderedOrDelegating(parent) catch false) or insideReplaced(node)) return;
+        const parent_facts = try self.factsOf(parent);
+        if (!parent_facts.rendered or insideReplaced(node)) return;
         if (units.len == 0) return;
-        const white_space = editing.whiteSpaceOf(parent);
-        info.has_layout = self.textLayoutObjectIsNeeded(node, units, white_space);
+        const white_space = parent_facts.white_space;
+        info.has_layout = try self.textLayoutObjectIsNeeded(node, units, white_space);
         if (!info.has_layout) return;
         const collapses = !white_space.preservesSpaces();
         const keeps_breaks = white_space.preservesNewlines();
@@ -909,64 +1115,67 @@ const InlineBuilder = struct {
     /// Blink's Text::TextLayoutObjectIsNeeded: white-space-only text gets
     /// no layout object unless white-space keeps its breaks, or it follows
     /// inline content that does not end in white-space.
-    fn textLayoutObjectIsNeeded(self: *InlineBuilder, node: *Instance, units: []const u16, white_space: editing.WhiteSpace) bool {
+    fn textLayoutObjectIsNeeded(self: *InlineBuilder, node: *Instance, units: []const u16, white_space: editing.WhiteSpace) !bool {
         for (units) |unit| switch (unit) {
             ' ', '\t', '\n', '\r', 0x0c => {},
             else => return true,
         };
         if (white_space.preservesNewlines()) return true;
-        const previous = self.previousInFlow(node) orelse {
+        const previous = (try self.previousInFlow(node)) orelse {
             // No previous sibling box: only inside an inline box.
             var parent = parentOf(node);
             while (parent) |p| : (parent = parentOf(p)) {
-                if (!isElement(p) or !isDisplayContents(p)) break;
+                if (!isElement(p) or !(try self.factsOf(p)).display_contents) break;
             }
             const p = parent orelse return false;
-            return isElement(p) and self.ctx.boxOf(p) == .inline_flow;
+            return isElement(p) and (try self.factsOf(p)).box == .inline_flow;
         };
         if (isTextNode(previous)) {
-            const info = self.ctx.texts.get(previous) orelse return true;
+            const info = self.texts.get(previous) orelse return true;
             if (info.units.len == 0) return true;
             return switch (info.units[info.units.len - 1]) {
                 ' ', '\t', '\n', '\r', 0x0c => false,
                 else => true,
             };
         }
-        return self.ctx.isInlineLevel(previous) and !isHtml(previous, "br");
+        // LayoutObject::IsInline (Context.isInlineLevel), from the facts.
+        const box = (try self.factsOf(previous)).box;
+        return (box == .inline_flow or box == .atomic_inline) and !isHtml(previous, "br");
     }
 
     /// The previous in-flow sibling box of `node` (Blink's AttachContext
     /// previous_in_flow): Text with a layout object, or an element box;
     /// display: contents is looked through, out-of-flow boxes are not in
     /// flow.
-    fn previousInFlow(self: *InlineBuilder, node: *Instance) ?*Instance {
+    fn previousInFlow(self: *InlineBuilder, node: *Instance) !?*Instance {
         var current = node;
         while (true) {
             var sibling = previousSiblingOf(current);
             while (sibling) |s| : (sibling = previousSiblingOf(s)) {
-                if (self.lastInFlowOf(s)) |found| return found;
+                if (try self.lastInFlowOf(s)) |found| return found;
             }
             const p = parentOf(current) orelse return null;
-            if (!isElement(p) or !isDisplayContents(p)) return null;
+            if (!isElement(p) or !(try self.factsOf(p)).display_contents) return null;
             current = p;
         }
     }
 
-    fn lastInFlowOf(self: *InlineBuilder, node: *Instance) ?*Instance {
+    fn lastInFlowOf(self: *InlineBuilder, node: *Instance) !?*Instance {
         if (isTextNode(node)) {
-            const info = self.ctx.texts.get(node) orelse return null;
+            const info = self.texts.get(node) orelse return null;
             return if (info.has_layout) node else null;
         }
         if (!isElement(node)) return null;
-        if (self.ctx.boxOf(node) == .none) {
-            if (!isDisplayContents(node)) return null;
+        const facts = try self.factsOf(node);
+        if (facts.box == .none) {
+            if (!facts.display_contents) return null;
             var child = lastChildOf(node);
             while (child) |c| : (child = previousSiblingOf(c)) {
-                if (self.lastInFlowOf(c)) |found| return found;
+                if (try self.lastInFlowOf(c)) |found| return found;
             }
             return null;
         }
-        if (isOutOfFlow(node)) return null;
+        if (facts.out_of_flow) return null;
         return node;
     }
 };
@@ -1920,9 +2129,11 @@ fn formOf(p: Position, point: Position) FocusForm {
 /// granularities: the DOM boundary point the focus moves to (the caret,
 /// for "move"), or null where Blink's modify returns false and the
 /// selection stays. "forward" and "right" move forward, "backward" and
-/// "left" backward (an LTR block; see the file comment for bidi).
-pub fn modifyPosition(allocator: std.mem.Allocator, selection: Selection, extend: bool, forward: bool, granularity: Granularity) ?Modified {
-    var ctx = Context.init(allocator);
+/// "left" backward (an LTR block; see the file comment for bidi). `cache`
+/// keeps the inline formatting contexts it lays out for the next call (the
+/// document's Selection owns one; null keeps none).
+pub fn modifyPosition(allocator: std.mem.Allocator, cache: ?*Cache, selection: Selection, extend: bool, forward: bool, granularity: Granularity) ?Modified {
+    var ctx = Context.initCached(allocator, cache);
     defer ctx.deinit();
     const result = computeModifyPosition(&ctx, selection, extend, forward, granularity);
     if (result.isNull()) return null;
