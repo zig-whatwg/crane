@@ -2833,6 +2833,31 @@ test "HTTP-network-or-cache fetch sends the Origin header without adding it to t
     try std.testing.expect(!request.header_list.contains("Origin"));
 }
 
+test "a fetch's network request leaves the connect to the OS under Chrome's caps, not a 30 s one of its own (GH #119)" {
+    // Finish-line item 3 of GitHub #119 ([ruling load119-1]): a tracking
+    // pixel to an address that drops SYNs held a frame's load 30 s in Crane
+    // and 75 s - macOS's own TCP connect timeout - in Chrome 158, Firefox 161
+    // and Safari 27. Chrome caps DNS and TCP at 4 minutes and the TLS
+    // handshake at 30 s on its own (network.NetworkRequest's two caps).
+    const allocator = std.testing.allocator;
+    const FetchController = @import("../internal/fetch_controller.zig").FetchController;
+    const FetchTimingInfo = @import("../internal/fetch_timing.zig").FetchTimingInfo;
+
+    const request = try InternalRequest.init(allocator, "https://pixel.test/p.gif");
+    defer request.deinit();
+    const controller = try FetchController.init(allocator);
+    defer controller.deinit();
+    var timing = FetchTimingInfo.init(allocator);
+    defer timing.deinit();
+    const params = try FetchParams.init(allocator, request, controller, &timing);
+    defer params.deinit();
+
+    const started = try httpNetworkOrCacheFetchStart(allocator, params, .{});
+    const network_request = started.network.request;
+    defer freeNetworkRequest(allocator, network_request);
+    try std.testing.expectEqual(@as(u32, 240_000), network_request.connect_timeout_ms);
+}
+
 test "includeCredentials: include always, same-origin only while tainting is basic, omit never" {
     const allocator = std.testing.allocator;
     const request = try InternalRequest.init(allocator, "http://b.test/x");
