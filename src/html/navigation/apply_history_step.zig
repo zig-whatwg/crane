@@ -1343,20 +1343,54 @@ pub fn changesDocument(top: *BrowsingContext, history: *JointHistory, step: u32)
 fn scheduleService(navigables: *Navigables, traversable_id: u64) bool {
     const top = navigables.byId(traversable_id) orelse return false;
     const allocator = navigables.allocator;
+    const in_parallel = nextService(top) == .push_replace;
     const task = allocator.create(ServiceTask) catch return false;
-    task.* = .{ .navigables = navigables, .traversable_id = traversable_id, .allocator = allocator };
+    task.* = .{ .navigables = navigables, .traversable_id = traversable_id, .allocator = allocator, .in_parallel = in_parallel };
     // Document-less (lane queuetask1): the service task stands for the
     // session history traversal queue, a parallel queue (HTML 7.4.1.3),
-    // not a global task; no document's state may hold it back. And no
-    // task of the page's either: a parallel queue waits for none of the
-    // event loop's, so it runs at the loop's next task boundary
-    // (runtime Task.in_parallel; GH #220, [ruling busynav1-1]), never behind
-    // the tasks the page queued before it. The jobs an apply queues
+    // not a global task; no document's state may hold it back. And a
+    // parallel queue waits for none of the event loop's tasks: the service
+    // of a push/replace apply - "finalize a cross-document navigation" -
+    // runs at the loop's next task boundary (runtime Task.in_parallel; GH
+    // #220, [ruling busynav1-1]), never behind the tasks the page queued
+    // before it. Its steps run no script: the jobs it queues
     // (JobTask: "queue a global task on the navigation and traversal task
     // source", steps 12, 14 and 18) stay tasks, behind the page's.
-    if (history_traversal.queueTask(navigables, top, .{ .callback = &ServiceTask.run, .context = task, .drop = &ServiceTask.drop, .in_parallel = true })) return true;
+    //
+    // The service of every other item stays a task on the navigation and
+    // traversal task source, behind the page's, as before GH #220: a
+    // traversal's or a reload's `run` fires the traversable's beforeunload
+    // and traverse navigate event inline ("checking if unloading is
+    // canceled", which the spec runs in a global task it queues on that
+    // source), so its service runs where that task would - never ahead of
+    // a task the page queued first. Run between tasks, a traversal's
+    // navigate event came before the page's setTimeout(0) task that called
+    // navigation.traverseTo(), whose upcoming traverse API method tracker
+    // it no longer promoted (WPT navigation-api/navigation-methods/
+    // traverseTo-target-made-current-by-earlier-traversal.html).
+    if (history_traversal.queueTask(navigables, top, .{ .callback = &ServiceTask.run, .context = task, .drop = &ServiceTask.drop, .in_parallel = in_parallel })) return true;
     allocator.destroy(task);
     return false;
+}
+
+/// What the next service of `top`'s queue runs: nothing, a push/replace
+/// apply's steps (its `run`, or its `proceed` once its waits ended), or
+/// other steps - another apply's, or the synchronous navigation steps a
+/// waiting traversal lets through (TraversalQueue.service).
+const NextService = enum { nothing, push_replace, other };
+
+fn nextService(top: *BrowsingContext) NextService {
+    const queue = top.traversal_queue orelse return .nothing;
+    const item = if (queue.running) |running| blk: {
+        if (!running.proceed_pending) return .other;
+        break :blk running;
+    } else blk: {
+        if (queue.items.items.len == 0) return .nothing;
+        break :blk queue.items.items[0];
+    };
+    if (item.run != &ApplyItem.run) return .other;
+    const apply: *ApplyItem = @fieldParentPtr("item", item);
+    return if (apply.kind == .push_replace) .push_replace else .other;
 }
 
 /// The queue's service task: by the traversable's id, never a pointer to
@@ -1366,11 +1400,26 @@ const ServiceTask = struct {
     traversable_id: u64,
     /// Its own copy: a task dropped at teardown reads nothing else.
     allocator: Allocator,
+    /// Queued to run between tasks, for a push/replace apply
+    /// (`scheduleService`).
+    in_parallel: bool,
 
     fn run(context: ?*anyopaque) void {
         const self: *ServiceTask = @ptrCast(@alignCast(context orelse return));
         const navigables = self.navigables;
         const id = self.traversable_id;
+        // Queued between tasks for a push/replace apply that has since
+        // gone (a reload cancelled it, its traversable completed it): what
+        // the service would run now waits its turn as a task, as the
+        // service of those steps always does (`scheduleService`).
+        if (self.in_parallel) {
+            if (navigables.byId(id)) |top| {
+                if (nextService(top) == .other) {
+                    self.in_parallel = false;
+                    if (history_traversal.queueTask(navigables, top, .{ .callback = &run, .context = self, .drop = &drop })) return;
+                }
+            }
+        }
         self.allocator.destroy(self);
         TraversalQueue.service(navigables, id);
     }
