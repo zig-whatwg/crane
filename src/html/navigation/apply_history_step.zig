@@ -1347,8 +1347,14 @@ fn scheduleService(navigables: *Navigables, traversable_id: u64) bool {
     task.* = .{ .navigables = navigables, .traversable_id = traversable_id, .allocator = allocator };
     // Document-less (lane queuetask1): the service task stands for the
     // session history traversal queue, a parallel queue (HTML 7.4.1.3),
-    // not a global task; no document's state may hold it back.
-    if (history_traversal.queueTask(navigables, top, .{ .callback = &ServiceTask.run, .context = task, .drop = &ServiceTask.drop })) return true;
+    // not a global task; no document's state may hold it back. And no
+    // task of the page's either: a parallel queue waits for none of the
+    // event loop's, so it runs at the loop's next task boundary
+    // (TaskSource.in_parallel; GH #220, [ruling busynav1-1]), never behind
+    // the tasks the page queued before it. The jobs an apply queues
+    // (JobTask: "queue a global task on the navigation and traversal task
+    // source", steps 12, 14 and 18) stay tasks, behind the page's.
+    if (history_traversal.queueTask(navigables, top, .{ .callback = &ServiceTask.run, .context = task, .drop = &ServiceTask.drop, .in_parallel = true })) return true;
     allocator.destroy(task);
     return false;
 }

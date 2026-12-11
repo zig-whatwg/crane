@@ -186,6 +186,21 @@ pub const TaskSource = enum(u8) {
     /// protocol's messages, the engine's own work, a teardown (Blink's
     /// kInternal* task types, WebKit's TaskSource::InternalAsyncTask).
     internal,
+    /// No task source and no task: steps a specification runs IN PARALLEL -
+    /// the navigate algorithm's after its synchronous part, the session
+    /// history traversal queue (a parallel queue, HTML 8.1.6 "starting a
+    /// new parallel queue") - which Crane runs on the agent's thread. A
+    /// window event loop runs them at its next task boundary, ahead of the
+    /// page's queued tasks, in the order they came (src/browser/
+    /// event_loop.zig `between_tasks`): "in parallel" waits for no task of
+    /// the event loop, and every browser runs these steps outside the
+    /// page's thread - Chromium's NavigationRequest and Gecko's
+    /// DocumentLoadListener in the browser (parent) process. A step that
+    /// QUEUES a task (a global task on the navigation and traversal task
+    /// source) still queues it with that source, behind the page's tasks.
+    /// GH #220, [ruling busynav1-1]. A loop with no such lane (a worker's)
+    /// runs them as tasks.
+    in_parallel,
 
     /// Number of distinct task sources.
     pub const count: usize = std.meta.tags(TaskSource).len;

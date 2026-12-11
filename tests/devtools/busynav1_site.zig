@@ -23,6 +23,11 @@
 //! - `/heavy.html`: 4 setTimeout(0) chains whose every task runs 500 ms - a
 //!   page whose tasks each return, but whose queue always holds about 2 s
 //!   of them.
+//! - `/heavy-log.html`: /heavy.html whose every task, and its pagehide,
+//!   notes in sessionStorage's `log` what it sees - its time (Date.now()),
+//!   location.pathname, document.title, whether `document` is still the
+//!   Document it loaded with, its readiness - for the next page of the tab
+//!   to read.
 //! - `/hang.html`: a page whose script, 50 ms after its load, never returns.
 //! - `/hang-once.html`: the same the first time the tab loads it (its
 //!   sessionStorage remembers), a plain page after.
@@ -107,6 +112,18 @@ pub const fetches_html = page("fetches", "<p>fetches", fetches_js);
 pub const fanout_html = page("fanout", "<p>fanout", fanout_js);
 pub const feed_html = page("feed", "<div id=feed></div>", feed_js);
 pub const heavy_html = page("heavy", "<p>heavy", heavy_js);
+
+const heavy_log_js =
+    \\const loaded = document;
+    \\function note(kind) {
+    \\  const log = JSON.parse(sessionStorage.log || '[]');
+    \\  log.push({ kind, t: Date.now(), path: location.pathname, title: document.title, same: document === loaded, ready: document.readyState });
+    \\  sessionStorage.log = JSON.stringify(log);
+    \\}
+    \\addEventListener('pagehide', () => note('pagehide'));
+    \\for (let i = 0; i < 4; i++) { (function f() { const end = performance.now() + 500; while (performance.now() < end) {} note('task'); setTimeout(f, 0); })(); }
+;
+pub const heavy_log_html = page("heavy-log", "<p>heavy-log", heavy_log_js);
 pub const hang_html = page("hang", "<p>hang", "onload = () => setTimeout(() => { for (;;) {} }, 50);");
 pub const hang_once_html = page("hang-once", "<p>hang-once", "if (!sessionStorage.looped) { sessionStorage.looped = '1'; onload = () => setTimeout(() => { for (;;) {} }, 50); }");
 pub const mixed_html = page("mixed", "<div id=feed></div>", timers_js ++ messages_js ++ channel_js ++ fetches_js ++ fanout_js ++ feed_js);
@@ -190,6 +207,8 @@ pub const Site = struct {
             .{ .body = feed_html }
         else if (std.mem.eql(u8, path, "/heavy.html"))
             .{ .body = heavy_html }
+        else if (std.mem.eql(u8, path, "/heavy-log.html"))
+            .{ .body = heavy_log_html }
         else if (std.mem.eql(u8, path, "/hang.html"))
             .{ .body = hang_html }
         else if (std.mem.eql(u8, path, "/hang-once.html"))

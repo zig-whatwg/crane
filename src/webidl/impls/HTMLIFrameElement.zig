@@ -2505,15 +2505,64 @@ fn aboutBlankReferrer(record: *Navigation) ?[]u8 {
     return record.allocator.dupe(u8, determined) catch null;
 }
 
-/// Queue `callback` for navigation `id` on the navigable's event loop - a
-/// global task on the navigation and traversal task source - its context a
-/// `Ticket`, which the callback redeems (`Ticket.redeem`) and the loop frees
-/// if it drops the task. Never run in the caller: a navigable no event loop
-/// runs (no realm, or a realm no Browser drives) cannot go on, and its
-/// navigation ends here, as a planned form navigation with no loop does
-/// (lane life1: it used to run inline for a context built for tests, a path
-/// no browser has - every navigable's active window has an event loop).
+/// Queue `callback` for navigation `id` on the navigable's event loop, its
+/// context a `Ticket`, which the callback redeems (`Ticket.redeem`) and the
+/// loop frees if it drops the step. The steps queued here stand for the
+/// navigate algorithm's in-parallel and fetch steps (navigate step 24 and
+/// on: the fetch, "finalize a cross-document navigation"), which wait for
+/// no task of the event loop: TaskSource.in_parallel, run at the loop's
+/// next task boundary, ahead of the page's queued tasks, as every browser
+/// runs them outside the page's thread - Chromium's NavigationRequest in
+/// the browser process, Gecko's DocumentLoadListener in the parent (GH
+/// #220, [ruling busynav1-1]). Behind the page's tasks, a page whose tasks
+/// each ran long held a navigation away from it for three and a half
+/// queues. The commit's global task stays a task (`queueCommitBesideQueue`,
+/// apply_history_step's JobTask).
+///
+/// Stated deviation, golden rule 2 ([ruling busynav1-3]; no newer spec):
+/// `runCommit` is "attempt to populate the history entry's document" step
+/// 5, which HTML makes a global task on the navigation and traversal task
+/// source - so the spec's commit waits behind the page's tasks twice: the
+/// new document made there, the old one unloaded and the new one activated
+/// in "apply the history step" step 12's task. The three engines do both in
+/// ONE task of the page's thread, the old document unloaded and the new one
+/// made together:
+/// - Chromium: FrameLoader::CommitNavigation runs DetachDocument (the old
+///   document's unload events) and then CommitDocumentLoader (the new
+///   DocumentLoader) in one call (third_party/blink/renderer/core/loader/
+///   frame_loader.cc, Chromium 29629dfc99);
+/// - Gecko: nsDocShell::CreateDocumentViewer makes the new viewer, then
+///   fires pageswap and FirePageHideNotification (the old document's
+///   pagehide and unload), then Embed (docshell/base/nsDocShell.cpp,
+///   firefox c2d0c09e15);
+/// - WebKit: DocumentLoader::commitLoad runs commitIfReady ->
+///   FrameLoader::commitProvisionalLoad (pageswap, closeOldDataSources,
+///   transitionToCommitted), then commitData's DocumentWriter::begin makes
+///   the new Document - "Both unloading the old page and parsing the new
+///   page may execute JavaScript" (Source/WebCore/loader/DocumentLoader.cpp,
+///   FrameLoader.cpp, WebKit 1d1e812fbb).
+/// So the populate step runs here, between tasks, and the one wait behind
+/// the page's tasks is the commit's unload and activation. Nothing of it is
+/// visible to the old page before that: its tasks run against the old
+/// document until its pagehide (tests/devtools/
+/// busynav1_busy_page_navigation_test.zig, busy page 7). (The engines'
+/// citations: their code read for the algorithm, none copied.)
+///
+/// Never run in the caller: a navigable no
+/// event loop runs (no realm, or a realm no Browser drives) cannot go on,
+/// and its navigation ends here, as a planned form navigation with no loop
+/// does (lane life1: it used to run inline for a context built for tests,
+/// a path no browser has - every navigable's active window has an event
+/// loop).
 fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
+    queueNavigationStep(integration, id, callback, .in_parallel);
+}
+
+/// `queueNavigationTask`, its step queued from `source`: in parallel, or -
+/// for a global task whose navigable has no active window yet
+/// (`queueNavigationGlobalTask`) - a task on the navigation and traversal
+/// task source.
+fn queueNavigationStep(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void, source: runtime.EventLoopTask.Source) void {
     const list = integration.navigables orelse return;
     const loop = loop: {
         const runtime_ctx: runtime.Context = @ptrCast(@alignCast(integration.runtime_context orelse break :loop null));
@@ -2524,7 +2573,7 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
         return endLoadDelay(integration);
     };
     const ticket = Ticket.create(list, id) orelse return;
-    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal });
+    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = source });
 }
 
 /// Navigate steps 21.2 (a javascript: URL; "step 20" at its caller, an
@@ -2532,14 +2581,13 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
 /// initiated navigation's): "queue a global task on the navigation and
 /// traversal task source given navigable's active window" - named by that
 /// Window (runtime.global_tasks), so a removed frame's is dropped and a
-/// cached page's waits (lane queuetask1). The navigate algorithm's other tasks
-/// stand for parallel-queue and fetch steps, and stay document-less
-/// (`queueNavigationTask`). A navigable with no active window yet queues
-/// them as before.
+/// cached page's waits (lane queuetask1). The navigate algorithm's other
+/// steps run in parallel, document-less (`queueNavigationTask`). A navigable
+/// with no active window yet queues them as a document-less task, as before.
 fn queueNavigationGlobalTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
-    const browsing_context = integration.browsing_context orelse return queueNavigationTask(integration, id, callback);
-    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationTask(integration, id, callback)));
-    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationTask(integration, id, callback);
+    const browsing_context = integration.browsing_context orelse return queueNavigationStep(integration, id, callback, .navigation_and_traversal);
+    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationStep(integration, id, callback, .navigation_and_traversal)));
+    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationStep(integration, id, callback, .navigation_and_traversal);
     const list = integration.navigables orelse return;
     const ticket = Ticket.create(list, id) orelse return;
     runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, callback, ticket, &Ticket.dropTask) catch Ticket.dropTask(ticket);
@@ -3806,10 +3854,13 @@ fn followManualRedirect(record: *Navigation, f: *fetch_mod.algorithms.AsyncFetch
     f.processNextManualRedirect(record.reserved_client, dom_module.service_worker_clients.routeOfReserved(record.reserved_client));
 }
 
-/// The task that ends a navigation with a response: HTML "finalize a
+/// The step that ends a navigation with a response: HTML "attempt to
+/// populate the history entry's document" step 5, then "finalize a
 /// cross-document navigation" and the history step it applies. Unload the
 /// active document and its descendants, then create the new document, make
-/// it active, and load it.
+/// it active, and load it. Run between tasks (`queueNavigationTask` states
+/// the deviation: [ruling busynav1-3]); the unload and activation wait for
+/// their own task.
 fn runCommit(context: ?*anyopaque) void {
     const task = Ticket.redeem(context) orelse return;
     commitPopulatedResponse(task.navigables, task.id, .queued);

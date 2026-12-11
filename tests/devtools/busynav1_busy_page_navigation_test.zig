@@ -190,3 +190,57 @@ test "busy page 6: MCP navigate_page away from a page whose every task runs 500 
     if (!std.mem.startsWith(u8, r.text, want)) std.debug.print("navigate_page answered: {s}\n", .{r.text});
     try testing.expect(std.mem.startsWith(u8, r.text, want));
 }
+
+test "busy page 7: the old page's tasks that run while the navigation commits see only the old document, and none runs after its pagehide - the new one is created early, never shown early ([ruling busynav1-3])" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const site = try Site.start(allocator);
+    defer site.stop();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const tab = try host.createTab(.{});
+
+    var url_buffer: [128]u8 = undefined;
+    const busy = try host.navigate(allocator, tab, try site.url(&url_buffer, "/heavy-log.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
+    allocator.free(busy);
+    sleepMs(busy_ms);
+    const navigation_start = platform.wallMillis();
+    const loaded = try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
+    allocator.free(loaded);
+
+    // The new page reads what the old one noted (same origin, same tab:
+    // the same sessionStorage).
+    const logged = try host.evaluate(allocator, tab, "sessionStorage.log", .{}, 10_000);
+    defer logged.deinit(allocator);
+    const remote = try std.json.parseFromSlice(std.json.Value, allocator, logged.json, .{});
+    defer remote.deinit();
+    const text = cdp.stringAt(remote.value, "value") orelse return error.NoLog;
+    const log = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+    defer log.deinit();
+    const entries = log.value.array.items;
+    try testing.expect(entries.len >= 2);
+    var during: usize = 0;
+    for (entries, 0..) |entry, i| {
+        const kind = cdp.stringAt(entry, "kind").?;
+        const last = i == entries.len - 1;
+        // The pagehide comes last: no task of the old page runs after it.
+        if (!std.mem.eql(u8, kind, if (last) "pagehide" else "task")) {
+            std.debug.print("entry {d} of {d} is {s}: {s}\n", .{ i, entries.len, kind, text });
+            return error.TestUnexpectedEntry;
+        }
+        // Every one saw the old document, whole.
+        const path = cdp.stringAt(entry, "path").?;
+        const title = cdp.stringAt(entry, "title").?;
+        const same = cdp.at(entry, "same").?.bool;
+        if (!std.mem.eql(u8, path, "/heavy-log.html") or !std.mem.eql(u8, title, "heavy-log") or !same) {
+            std.debug.print("entry {d} saw another document: {s}\n", .{ i, text });
+            return error.TestSawNewDocument;
+        }
+        if (!last and cdp.at(entry, "t").?.integer >= navigation_start) during += 1;
+    }
+    // Tasks of the old page did run while the navigation went on: the
+    // commit waits for its place behind them.
+    if (during == 0) std.debug.print("no task of the old page ran during the navigation: {s}\n", .{text});
+    try testing.expect(during > 0);
+}
