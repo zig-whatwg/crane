@@ -385,7 +385,16 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     // exits it. A frame's is entered only while it is made (below).
     ffi.v8_Context_Enter(context);
     var registered = false;
+    // The host's Window, once it made one (below), and its slab generation
+    // then: a realm undone after it was made ends it as a complete realm's
+    // end does (`endRealm`).
+    var made_window: ?*engine.Instance = null;
+    var made_window_generation: u64 = 0;
     errdefer {
+        // Every engine object that names the Window loses it before the
+        // context manager tears it down - the global proxy's field 0 and the
+        // realm's GlobalAnchor - as `endRealm` severs them first.
+        if (made_window) |window| realm_global.clearInstance(context, window);
         if (registered) context_manager.removeContext(context);
         // A context made around the handed-on WindowProxy holds it: detach its global, so the proxy is
         // left with no global, as after the hand-on alone (the ORDER comment above), and script holding it
@@ -398,6 +407,12 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
         if (reused_proxy != null) ffi.v8_Context_DetachGlobal(context);
         ffi.v8_Context_Exit(context);
         ffi.v8_Context_Dispose(context);
+        // `endRealm` step 5: the Window's storage goes back to its Browser's
+        // heap - its teardown ran in removeContext, which marks it, and no
+        // engine object names it any more. Without it, every Window a failed
+        // realm's host had made stayed in the heap until its Browser ended
+        // (GH #323: page_realm_operations_test's sweep left 4).
+        if (made_window) |window| if (runtime.window_holders.reusable) runtime.gc.releaseSevered(window, made_window_generation);
     }
 
     // The runtime's realm for the context, recording the host's timers and
@@ -453,6 +468,8 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
         ffi.v8_Object_Dispose(global);
         return error.OperationFailed;
     };
+    made_window = window;
+    made_window_generation = runtime.SlabAllocator.generationOf(window);
     bindWindowToGlobal(isolate, context, realm, global, window, allocator);
 
     // A popup's realm (`auxiliary`) names its creator as `parent` for the
