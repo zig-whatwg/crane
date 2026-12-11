@@ -20,6 +20,7 @@ const std = @import("std");
 const test_process = @import("test_process.zig");
 const testing = std.testing;
 const runtime = @import("runtime");
+const v8 = @import("v8");
 const protocol = @import("engine");
 const interfaces = @import("interfaces");
 
@@ -281,6 +282,95 @@ fn worldRealmSweep(sweep: Sweep) !void {
     }
     try testing.expect(made);
     try testing.expect(failures > 0);
+    if (leaked_heap_blocks != 0) std.debug.print("{t}: {d} block(s) left in the scope's heap\n", .{ sweep, leaked_heap_blocks });
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+/// A Window realm's host that keeps the Window it made, for a test to reach
+/// what the Window has.
+const KeepingHost = struct {
+    window: ?*runtime.Instance = null,
+
+    fn createGlobalObject(r: runtime.Context, global_this: runtime.JSValue, host: ?*anyopaque) ?*runtime.Instance {
+        _ = global_this;
+        const self: *KeepingHost = @ptrCast(@alignCast(host.?));
+        self.window = interfaces.Window.init(r.allocator, r) catch return null;
+        return self.window;
+    }
+};
+
+test "#317: a Window realm's end that cannot record a deferred storage release still gives every slot back" {
+    // A realm's end tears down what its Window has - its Location,
+    // Navigator and Performance, which no script reached - and hands each
+    // one's storage to its cleanup coordinator, which gives it back at the
+    // teardown's end (cleanup_coordinator.deferStorageRelease). The
+    // coordinator's list is the agent's realms' allocation: out of memory,
+    // the release was dropped, and the slot and State block stayed issued
+    // until the Browser ended (5 tests of tests-html, 2026-12-10: 97, 12,
+    // 56, 139 and 22 Locations). Here every allocation of the agent's
+    // realms during the realm's end fails in turn - the n-th and every one
+    // after it, then the n-th alone - and the scope must hold no slot once
+    // the realm has ended, and no block at its own end.
+    for ([_]Sweep{ .from_n, .only_n }) |sweep| try realmEndSweep(sweep);
+}
+
+fn realmEndSweep(sweep: Sweep) !void {
+    test_process.start();
+    var leaked_heap_blocks: usize = 0;
+    var induced: usize = 0;
+    var done = false;
+    var fail: FailWhenArmed = .{};
+    {
+        const scope = try std.heap.c_allocator.create(runtime.BrowserScope);
+        defer std.heap.c_allocator.destroy(scope);
+        scope.* = runtime.BrowserScope.init(std.heap.c_allocator);
+        scope.heap_leak_count_out = &leaked_heap_blocks;
+        defer scope.deinit();
+        const no_hooks: protocol.HostHooks = .{};
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
+        defer protocol.destroyAgent(agent);
+        // The agent's realms' own allocator: what a realm's end allocates
+        // its cleanup coordinator's records with.
+        try v8.context_manager.useAllocator(@ptrCast(@alignCast(agent)), fail.allocator());
+
+        var index: usize = 0;
+        while (index < max_steps) : (index += 1) {
+            const before = scope.slab.stats().currently_allocated;
+            var host: KeepingHost = .{};
+            const realm = try protocol.createWindowRealm(&.{
+                .agent_cluster_cross_origin_isolated = true,
+                .agent = agent,
+                .allocator = scope.allocator,
+                .from_snapshot = false,
+                .timer = null,
+                .origin = "https://example.test",
+                .browser_scope = scope,
+                .create_global_object = KeepingHost.createGlobalObject,
+                .host = &host,
+            });
+            const window = host.window.?;
+            _ = try interfaces.Window.get_location(window);
+            _ = try interfaces.Window.get_navigator(window);
+            _ = try interfaces.Window.get_performance(window);
+
+            arm(&fail, sweep, index);
+            protocol.destroyWindowRealm(realm, .global_detached);
+            fail.disarm();
+
+            const after = scope.slab.stats().currently_allocated;
+            if (after != before) {
+                std.debug.print("{t}: allocation {d} of the realm's end failed ({}), and {d} slot(s) stayed issued\n", .{ sweep, index, fail.induced, after - before });
+                return error.SlotsStayedIssued;
+            }
+            if (fail.induced) induced += 1 else {
+                // No allocation of the end failed: every step was tried.
+                done = true;
+                break;
+            }
+        }
+    }
+    try testing.expect(done);
+    try testing.expect(induced > 0);
     if (leaked_heap_blocks != 0) std.debug.print("{t}: {d} block(s) left in the scope's heap\n", .{ sweep, leaked_heap_blocks });
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
