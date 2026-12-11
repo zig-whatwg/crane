@@ -824,6 +824,19 @@ pub const UserAgentStorage = struct {
     pub fn attachProfile(self: *UserAgentStorage, browser: *platform.BrowserPlatform, timer: ?profile_mod.CommitTimer, sequence: *@import("sequence.zig").StorageSequence) std.mem.Allocator.Error!void {
         invariant.assert(self.profile == null and self.shed.count() == 0, @src());
         self.profile = try profile_mod.Profile.create(self.allocator, browser, timer, sequence);
+        // A Profile's shared storage (lane conc1 B5c-1): its commit timers
+        // fire on the Profile's thread, under the maps' lock.
+        if (self.shared) self.profile.?.guard = .{ .context = self, .lock = lockGuard, .unlock = unlockGuard };
+    }
+
+    fn lockGuard(context: *anyopaque) void {
+        const self: *UserAgentStorage = @ptrCast(@alignCast(context));
+        self.lock();
+    }
+
+    fn unlockGuard(context: *anyopaque) void {
+        const self: *UserAgentStorage = @ptrCast(@alignCast(context));
+        self.unlock();
     }
 
     /// Hand every pending localStorage change to the storage sequence now

@@ -150,11 +150,18 @@ pub const PlatformEvents = struct {
     fn post(context: ?*anyopaque, event: *const platform.PlatformEvent) callconv(.c) void {
         const self: *PlatformEvents = @ptrCast(@alignCast(context orelse return));
         switch (event.kind) {
-            .memory_pressure => switch (event.memory_pressure) {
-                .critical => self.postCritical(),
-                // No browser collects script memory for these on a desktop
-                // but Chromium at its moderate level (the header).
-                .warning, .normal => {},
+            .memory_pressure => {
+                // A Browser of a Profile: the Profile's thread answers it too,
+                // for what the Profile keeps - its HTTP cache gives memory
+                // back at the warning and critical levels (lane conc1 B5c-1;
+                // HttpCache.releaseMemory).
+                if (self.scope) |scope| if (scope.profile != null) if (scope.existing(@import("profile_thread.zig").ProfileThread)) |thread| thread.relieve(event.memory_pressure);
+                switch (event.memory_pressure) {
+                    .critical => self.postCritical(),
+                    // No browser collects script memory for these on a
+                    // desktop but Chromium at its moderate level (the header).
+                    .warning, .normal => {},
+                }
             },
             .visibility_changed => self.postSystemVisibility(event.tab, event.visibility),
             .window_rect_changed => self.postWindowRect(event.tab, event.rect),

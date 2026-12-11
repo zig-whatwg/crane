@@ -75,6 +75,13 @@ const StubHost = struct {
         _ = .{ self, tab };
         return false;
     }
+    pub fn postSessionMessageUrgent(self: *StubHost, ctx: ?*anyopaque, run: RunFn, drop: DropFn) bool {
+        return self.post(ctx, run, drop);
+    }
+    // No host, no watch: nothing waits on these.
+    pub const navigate_hang_ms: i64 = 0;
+    pub const abort_renew_ms: i64 = 0;
+    pub const abort_renew_for_ms: i64 = 0;
 };
 
 /// Post a page session's message to `host`'s Browser: inside the nested
@@ -87,6 +94,23 @@ pub fn postSessionMessage(host: *BrowserHost, ctx: ?*anyopaque, run: RunFn, drop
     if (comptime @hasDecl(BrowserHost, "postSessionMessage")) return host.postSessionMessage(ctx, run, drop);
     return host.post(ctx, run, drop);
 }
+
+/// `postSessionMessage` for a message that starts a navigation, which
+/// Chrome's browser process answers without the renderer (Page.navigate,
+/// Page.reload, Page.navigateToHistoryEntry; and the hang watch's marker
+/// ahead of Page.navigate): its turn runs at the Browser loop's next task
+/// boundary, after the session's earlier messages, not behind the page's
+/// queued tasks (BrowserHost.postSessionMessageUrgent; GH #220).
+pub fn postSessionMessageUrgent(host: *BrowserHost, ctx: ?*anyopaque, run: RunFn, drop: DropFn) bool {
+    return host.postSessionMessageUrgent(ctx, run, drop);
+}
+
+/// How long a navigation waits for its tab's running script before
+/// stopping it, and how its undecided abort is renewed: BrowserHost's
+/// (GH #130, #220).
+pub const navigate_hang_ms: i64 = BrowserHost.navigate_hang_ms;
+pub const abort_renew_ms: i64 = BrowserHost.abort_renew_ms;
+pub const abort_renew_for_ms: i64 = BrowserHost.abort_renew_for_ms;
 
 pub const CreateTabOptions = struct {
     url: ?[]const u8 = null,

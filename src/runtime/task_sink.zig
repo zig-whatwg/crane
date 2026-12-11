@@ -92,6 +92,15 @@ pub const TaskSink = struct {
     /// Protects `inbox` and `closed`. Never held across a task's steps.
     mutex: std.Io.Mutex = .init,
     inbox: std.ArrayListUnmanaged(CrossThreadTask) = .empty,
+    /// The urgent posts (`postUrgent`): the browser's own work - a
+    /// navigation the browser's UI or a host starts, CDP's Page.navigate -
+    /// that a window loop runs at its next task boundary, ahead of the
+    /// page's queued tasks (browser/event_loop.zig `between_tasks`). Under
+    /// `mutex`.
+    urgent: std.ArrayListUnmanaged(CrossThreadTask) = .empty,
+    /// How many urgent posts wait: what the loop reads, without the lock,
+    /// between every two tasks.
+    urgent_count: std.atomic.Value(u32) = .init(0),
     /// Set by the loop's end: posts fail from then on.
     closed: bool = false,
     /// The loop's reference and every holder's.
@@ -123,6 +132,7 @@ pub const TaskSink = struct {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
         self.close();
         self.inbox.deinit(self.allocator);
+        self.urgent.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -146,6 +156,55 @@ pub const TaskSink = struct {
         return true;
     }
 
+    /// Post `task` as urgent: the loop runs it at its next task boundary -
+    /// after the task running now and its microtask checkpoint, ahead of
+    /// every task queued - in the order urgent posts were made. Chrome's
+    /// urgent messages: the browser process sends a visible main frame's
+    /// CommitNavigation in a mojo::UrgentMessageScope
+    /// (content/browser/renderer_host/render_frame_host_impl.cc,
+    /// RenderFrameHostImpl::MakeUrgentMessageScopeIfNeeded; the
+    /// [SupportsUrgent] NavigationClient.CommitNavigation of
+    /// content/common/navigation_client.mojom), and the renderer raises its
+    /// IPC queue above the page's tasks while one is pending
+    /// (third_party/blink/renderer/platform/scheduler/main_thread/
+    /// main_thread_scheduler_impl.cc, should_prioritize_ipc_tasks; Chromium
+    /// 29629dfc99, BSD-3: the design, not the code). Crane's browser and
+    /// renderer share the Browser's thread, so the browser's own commands
+    /// for a navigation take that place (GH #220, [ruling busynav1-1]). As
+    /// `post` otherwise: the sink takes the task whatever happens.
+    pub fn postUrgent(self: *TaskSink, task: CrossThreadTask) bool {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        const accepted = if (self.closed) false else if (self.urgent.append(self.allocator, task)) true else |_| blk: {
+            log.debug("out of memory posting an urgent task; dropped", .{});
+            break :blk false;
+        };
+        if (accepted) _ = self.urgent_count.fetchAdd(1, .release);
+        std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (!accepted) {
+            task.drop(task.data);
+            return false;
+        }
+        self.notify();
+        return true;
+    }
+
+    /// Whether an urgent post waits: one atomic load, for the loop's check
+    /// between every two tasks.
+    pub fn hasUrgent(self: *const TaskSink) bool {
+        return self.urgent_count.load(.acquire) != 0;
+    }
+
+    /// The loop's thread: move the urgent posts made so far to the end of
+    /// `out`, in the order they were posted. On OutOfMemory nothing moved.
+    pub fn takeUrgent(self: *TaskSink, out: *std.ArrayListUnmanaged(CrossThreadTask), out_allocator: Allocator) Allocator.Error!void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (self.urgent.items.len == 0) return;
+        try out.appendSlice(out_allocator, self.urgent.items);
+        self.urgent.clearRetainingCapacity();
+        self.urgent_count.store(0, .release);
+    }
+
     /// Wake the loop's wait (`waitForWork`), with no task: something the loop
     /// asks for each turn has come (the Browser's network thread's news for
     /// this agent, fetch.network.NetworkThread). Any thread.
@@ -165,11 +224,11 @@ pub const TaskSink = struct {
         self.inbox.clearRetainingCapacity();
     }
 
-    /// Whether a task waits to be taken.
+    /// Whether a task waits to be taken, urgent or not.
     pub fn hasPosted(self: *TaskSink) bool {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        return self.inbox.items.len > 0;
+        return self.inbox.items.len > 0 or self.urgent.items.len > 0;
     }
 
     /// The loop's end: posts fail from now on, and every task still queued
@@ -181,7 +240,12 @@ pub const TaskSink = struct {
         self.closed = true;
         var queued = self.inbox;
         self.inbox = .empty;
+        var urgent = self.urgent;
+        self.urgent = .empty;
+        self.urgent_count.store(0, .release);
         std.Io.Threaded.mutexUnlock(&self.mutex);
+        for (urgent.items) |task| task.drop(task.data);
+        urgent.deinit(self.allocator);
         for (queued.items) |task| task.drop(task.data);
         queued.deinit(self.allocator);
         self.notify();

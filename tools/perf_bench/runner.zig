@@ -36,6 +36,9 @@ const Io = std.Io;
 const journal = @import("journal.zig");
 const suite_mod = @import("suite.zig");
 const proc = @import("proc.zig");
+/// Linux: a launch's instructions and cycles, counted from the engine's first
+/// instruction (lane icount1).
+const counting = @import("perf_event_linux.zig");
 const engines = @import("engines.zig");
 const server_mod = @import("server.zig");
 const collector_mod = @import("collector.zig");
@@ -66,6 +69,8 @@ pub const Config = struct {
     stop_files: []const []const u8 = &.{},
     /// Only the pages or workloads whose name contains this.
     only: ?[]const u8 = null,
+    /// Pages an engine is not launched on (`--skip=<engine>:<page>`).
+    skips: []const Skip = &.{},
     iterations: u32 = 10,
     warmup: u32 = 3,
     /// The least time a timed workload's warm-up runs, beside its `warmup`
@@ -314,28 +319,36 @@ const Live = struct {
     notices: Notices = .{},
 
     fn reading(self: *Live) proc.Reading {
-        return self.readingOf(true);
+        return self.readingOf(true, true);
     }
 
     /// The launched trees alone (no process matched by name): what the
     /// runner may kill at a launch's end - a WebKit process matched by name
     /// could still be another app's.
     fn treeReading(self: *Live) proc.Reading {
-        return self.readingOf(false);
+        return self.readingOf(false, false);
     }
 
-    fn readingOf(self: *Live, with_names: bool) proc.Reading {
+    /// The set's memory, its counters left unread: the sampler's (a read of
+    /// a launch's inherited counter reaches every thread of the engine).
+    fn memoryReading(self: *Live) proc.Reading {
+        return self.readingOf(true, false);
+    }
+
+    fn readingOf(self: *Live, with_names: bool, with_counters: bool) proc.Reading {
         // One set, or the sum of an instances row's sets (their pids differ).
         var total: proc.Reading = .{};
         for (self.selectors[0..self.selector_count]) |sel| {
             var s = sel;
             if (!with_names) s.names = &.{};
+            if (!with_counters) s.counters = null;
             const r = proc.Reading.take(s);
             for (r.all()) |u| {
                 if (total.count >= proc.max_processes) break;
                 total.usages[total.count] = u;
                 total.count += 1;
             }
+            total.counted = total.counted.add(r.counted);
         }
         return total;
     }
@@ -399,7 +412,7 @@ const Live = struct {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
             const c = self.collector orelse continue;
-            const r = self.reading();
+            const r = self.memoryReading();
             c.notePeak(r.footprint());
         }
     }
@@ -490,6 +503,8 @@ pub const PressureLink = struct {
 const Process = struct {
     child: std.process.Child,
     pid: i32,
+    /// The launch's counters (Linux; `counting.spawn`), closed at its end.
+    counted: counting.Launch = .{},
     stdin: ?Io.File = null,
     exited: std.atomic.Value(bool) = .init(false),
     term_text: [64]u8 = undefined,
@@ -533,6 +548,7 @@ const Process = struct {
         }
         if (self.waiter) |t| t.join();
         self.waiter = null;
+        self.counted.finish();
     }
 
     fn waitFor(self: *Process, ms: u32) void {
@@ -636,6 +652,10 @@ pub const Runner = struct {
                     if (self.stopped()) {
                         outcome = .stopped;
                         break :outer;
+                    }
+                    if (isSkipped(self.config.skips, pin.name, page.page)) {
+                        try self.writeSkipped(pin, page, r);
+                        continue;
                     }
                     const end = try self.launchOne(pin, labels[k], k, page, @intCast(pi), r);
                     if (end == .stopped) {
@@ -878,7 +898,7 @@ pub const Runner = struct {
             processes[started] = .{ .child = undefined, .pid = 0, .io = self.io };
             const launched_abs = proc.absoluteNow();
             const p = &processes[started];
-            p.child = std.process.spawn(self.io, .{
+            const spawn_options: std.process.SpawnOptions = .{
                 .argv = l.argv,
                 .environ_map = &env,
                 .stdin = if (l.stdin_pipe) .pipe else .ignore,
@@ -886,10 +906,18 @@ pub const Runner = struct {
                 .stdout = .{ .file = log_file },
                 .stderr = .{ .file = log_file },
                 .pgid = 0,
-            }) catch |err| {
+            };
+            // Linux: through a launcher thread whose counters every process
+            // and thread of the engine inherits (lane icount1).
+            const spawned = if (comptime counting.supported)
+                counting.spawn(&p.counted, self.io, spawn_options)
+            else
+                std.process.spawn(self.io, spawn_options);
+            p.child = spawned catch |err| {
                 ending = .{ .driver = try std.fmt.allocPrint(arena, "spawn {s}: {t}", .{ l.argv[0], err }) };
                 break;
             };
+            if (p.counted.open_error) |err| log_file.writeStreamingAll(self.io, std.fmt.allocPrint(arena, "perf_bench: instructions not counted: perf_event_open: {t} (kernel.perf_event_paranoid must be 2 or less)\n", .{err}) catch "") catch {};
             p.pid = p.child.id.?;
             p.stdin = p.child.stdin;
             p.child.stdin = null;
@@ -898,7 +926,12 @@ pub const Runner = struct {
             {
                 self.live.mutex.lockUncancelable(self.io);
                 defer self.live.mutex.unlock(self.io);
-                self.live.selectors[self.live.selector_count] = .{ .root = p.pid, .names = l.names, .started_after = launched_abs };
+                self.live.selectors[self.live.selector_count] = .{
+                    .root = p.pid,
+                    .names = l.names,
+                    .started_after = launched_abs,
+                    .counters = if (p.counted.instructions != null) p.counted.source() else null,
+                };
                 self.live.selector_count += 1;
             }
             switch (l.drive) {
@@ -998,6 +1031,33 @@ pub const Runner = struct {
         return passOf(self.config.collected, self.config.pressure);
     }
 
+    /// A skipped launch (`Config.skips`): its records, no launch.
+    fn writeSkipped(self: *Runner, pin: engines.Pin, page: suite_mod.Page, run_index: u32) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const base: collector_mod.Base = .{
+            .round = self.config.round,
+            .time = try self.nowRfc3339(arena),
+            .host = self.config.host,
+            .engine = .{
+                .name = pin.name,
+                .version = pin.version,
+                .build = pin.build,
+                .commit = pin.commit,
+                .optimize = pin.optimize,
+                .target_cpu = pin.target_cpu,
+                .v8 = pin.v8,
+                .binary = pin.binary,
+                .binary_sha256 = pin.sha256,
+                .flags = &.{},
+            },
+            .page = page.page,
+            .run = run_index,
+        };
+        try self.writeRecords(try skippedRecords(arena, base, page));
+    }
+
     fn writeRecords(self: *Runner, records: []const journal.Record) !void {
         for (records) |r| {
             journal.validate(r) catch |err| {
@@ -1014,6 +1074,40 @@ pub const Runner = struct {
 /// contains the text - or one of the texts, comma-separated (the on-demand
 /// pressure pass's pages, window.zig `onlyOf`). A selected page runs all
 /// its workloads.
+/// A page an engine is not launched on (`perf_bench run --skip=<engine>:<page>`,
+/// lane linperf1): the Linux report's Lightpanda, which hangs to the page's
+/// timeout on frames.html, storage.html and observers-mutation-deliver.html
+/// (rounds 13 and 14 left those launches out by hand). The other engines
+/// run the page in the same pass, in their order; each of the engine's
+/// workloads on it gets an `unsupported` record that says so, so the page's
+/// rows read "not run" and never count in a comparison.
+pub const Skip = struct {
+    engine: journal.EngineName,
+    page: []const u8,
+};
+
+/// `<engine>:<page>`; null where either part is not one.
+pub fn parseSkip(text: []const u8) ?Skip {
+    const colon = std.mem.indexOfScalar(u8, text, ':') orelse return null;
+    if (colon + 1 >= text.len) return null;
+    return .{ .engine = std.meta.stringToEnum(journal.EngineName, text[0..colon]) orelse return null, .page = text[colon + 1 ..] };
+}
+
+/// Whether `engine` skips `page`.
+pub fn isSkipped(list: []const Skip, engine: journal.EngineName, page: []const u8) bool {
+    for (list) |sk| if (sk.engine == engine and std.mem.eql(u8, sk.page, page)) return true;
+    return false;
+}
+
+/// A skipped launch's records: every workload of the page `unsupported`,
+/// with why.
+pub fn skippedRecords(arena: Allocator, base: collector_mod.Base, page: suite_mod.Page) ![]const journal.Record {
+    var c: Collector = .{ .arena = arena, .base = base, .page = page };
+    const message = try std.fmt.allocPrint(arena, "not run: {s} is left out of {s} (perf_bench run --skip)", .{ base.engine.name.label(), page.page });
+    for (page.workloads) |w| try c.failed.put(arena, w, .{ .message = message, .unsupported = true });
+    return c.finish(.done);
+}
+
 pub fn pageSelected(page: suite_mod.Page, only: ?[]const u8) bool {
     const text = only orelse return true;
     if (text.len == 0) return true;
@@ -1383,6 +1477,10 @@ const Driver = struct {
 };
 
 const testing = std.testing;
+
+test {
+    _ = counting;
+}
 
 test "ending processes by exact pid: TERM first, KILL after the grace time" {
     if (!proc.supported) return error.SkipZigTest;
@@ -1905,4 +2003,39 @@ test "a Crane console is started through a link of one length to its own directo
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "out/profiles/bin", .{}));
     try testing.expectEqualStrings("tip", try tmp.dir.readFile(io, "bins/tip-7396e9891/repl", &buf));
     try testing.expectEqualStrings("base", try tmp.dir.readFile(io, "bins/main-1020309005/repl", &buf));
+}
+
+test "--skip: an engine left out of a page by name; its workloads there recorded as not run, every other engine's untouched" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sk = parseSkip("lightpanda:workloads/frames.html").?;
+    try testing.expectEqual(journal.EngineName.lightpanda, sk.engine);
+    try testing.expectEqualStrings("workloads/frames.html", sk.page);
+    try testing.expect(parseSkip("lightpanda") == null);
+    try testing.expect(parseSkip("nobody:workloads/frames.html") == null);
+    try testing.expect(parseSkip("lightpanda:") == null);
+    const list = [_]Skip{ sk, .{ .engine = .lightpanda, .page = "workloads/storage.html" } };
+    try testing.expect(isSkipped(&list, .lightpanda, "workloads/frames.html"));
+    try testing.expect(isSkipped(&list, .lightpanda, "workloads/storage.html"));
+    try testing.expect(!isSkipped(&list, .lightpanda, "workloads/dom.html"));
+    try testing.expect(!isSkipped(&list, .chrome, "workloads/frames.html"));
+    const page: suite_mod.Page = .{ .page = "workloads/frames.html", .kind = .timed, .workloads = &.{ "frames.srcdoc-load", "frames.blank-load" } };
+    const base: collector_mod.Base = .{
+        .round = 15,
+        .time = "2026-12-11T09:00:00Z",
+        .host = .{ .name = "h", .os = "Linux", .arch = "x86_64", .cpu = "c", .cores = 32, .memory_bytes = 1 },
+        .engine = .{ .name = .lightpanda, .version = "1.1.0", .build = "nightly", .binary = "/b/lightpanda", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
+        .page = page.page,
+        .run = 2,
+    };
+    const records = try skippedRecords(a, base, page);
+    try testing.expectEqual(@as(usize, 2), records.len);
+    for (records, page.workloads) |r, w| {
+        try testing.expectEqualStrings(w, r.workload);
+        try testing.expectEqual(journal.Status.unsupported, r.status);
+        try testing.expect(std.mem.indexOf(u8, r.message.?, "--skip") != null);
+        try testing.expectEqual(@as(u32, 2), r.run);
+        try journal.validate(r);
+    }
 }

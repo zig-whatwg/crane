@@ -1816,15 +1816,15 @@ pub fn spinEventLoopUntil(event_loop: *EventLoop, goal: SpinGoal, timeout_ms: u6
     }
 }
 
+/// What kind of global a page's realm has: a Window's, the only kind a
+/// Browser shows. A worker's global is never a page's: every worker - a
+/// dedicated, shared or service worker - runs in a realm of its own agent,
+/// made by html.worker_host ("run a worker"). The page kinds that made a
+/// Window realm and dressed it as a worker's global are gone (GitHub #146):
+/// nothing made one.
 pub const ContextType = enum {
     /// Window context (for HTML pages)
     window,
-    /// Dedicated worker context
-    worker,
-    /// Shared worker context
-    shared_worker,
-    /// Service worker context
-    service_worker,
 };
 
 /// One page navigation: its realm - a Window's - made in the Browser's agent,
@@ -1968,11 +1968,6 @@ pub const Context = struct {
         // The inbox other threads post the realm's tasks to.
         realm.task_sink = self.task_sink;
 
-        // __internal and GLOBAL, before the singletons stored in __internal.
-        self.setupGlobalAliases() catch |err| {
-            log.debug("setupGlobalAliases failed: {} - continuing", .{err});
-        };
-
         try self.registerBrowserGlobals(realm);
 
         self.initialized = true;
@@ -2071,8 +2066,6 @@ pub const Context = struct {
 
         switch (self.context_type) {
             .window => try self.registerWindowGlobals(realm, global),
-            .worker => try self.registerWorkerGlobals(realm, global),
-            else => {},
         }
 
         // Register common globals (setTimeout, fetch, console, etc.)
@@ -2080,10 +2073,10 @@ pub const Context = struct {
     }
 
     /// The Window's singletons - Document, Navigator, Location, Performance -
-    /// linked to it, and each stored in `__internal` as well (see
-    /// setupGlobalAliases). History is made by Window.get_history on first
-    /// use, linked to the window's browsing context, whose traversable keeps
-    /// the session history (HTML 7.2.5).
+    /// linked to it, each kept by the Window itself (registerWindowSingletons).
+    /// History is made by Window.get_history on first use, linked to the
+    /// window's browsing context, whose traversable keeps the session history
+    /// (HTML 7.2.5).
     fn registerWindowGlobals(self: *Context, realm: runtime.Context, global: runtime.JSValue) !void {
         // HTML "create a new top-level traversable": the record that keeps
         // the page's browsing context, session history and WindowProxy
@@ -2104,22 +2097,19 @@ pub const Context = struct {
             .committed = &traversableCommitted,
         }) orelse return error.ContextCreateFailed;
         const document: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveDocument() orelse return error.ContextCreateFailed));
-        self.showInitialDocument(realm, document);
+        self.showInitialDocument(document);
         try self.registerWindowSingletons(realm, global);
     }
 
     /// What a Window of the page has from its realm's creation: its
     /// Navigator, Location (HTML 7.2.1: made with the Window, in its realm)
     /// and Performance - each made by the Window's own getter, so in its
-    /// realm and kept by it - also stored in `__internal`, and the
-    /// HTMLDocument alias of Document.
+    /// realm, and kept by an edge from the Window's global object, as
+    /// LocalDOMWindow::Trace visits them (Window.zig) - and the HTMLDocument
+    /// alias of Document. Nothing of the page holds them besides: the
+    /// `__internal` object they were also stored on, which no browser has,
+    /// is gone (GitHub #146).
     fn registerWindowSingletons(self: *Context, realm: runtime.Context, global: runtime.JSValue) !void {
-        const internal = engine.getProperty(realm, global, "__internal") catch |err| {
-            log.debug("__internal is not on the global: {}", .{err});
-            return error.ObjectNotFound;
-        };
-        defer internal.release();
-
         const win = self.window_instance orelse return error.NotInitialized;
 
         const nav_instance = interfaces.Window.get_navigator(win) catch |err| {
@@ -2127,21 +2117,18 @@ pub const Context = struct {
             return;
         };
         self.navigator_instance = nav_instance;
-        storeInternal(realm, internal.value, "navigator", nav_instance);
 
         const loc_instance = interfaces.Window.get_location(win) catch |err| {
             log.debug("the location was not made: {}", .{err});
             return;
         };
         self.location_instance = loc_instance;
-        storeInternal(realm, internal.value, "location", loc_instance);
 
         const perf_instance = interfaces.Window.get_performance(win) catch |err| {
             log.debug("the performance object was not made: {}", .{err});
             return;
         };
         self.performance_instance = perf_instance;
-        storeInternal(realm, internal.value, "performance", perf_instance);
 
         const document_interface = engine.getProperty(realm, global, "Document") catch return;
         defer document_interface.release();
@@ -2152,39 +2139,11 @@ pub const Context = struct {
         }) catch |err| log.debug("HTMLDocument was not defined: {}", .{err});
     }
 
-    fn storeInternal(realm: runtime.Context, internal: runtime.JSValue, name: []const u8, instance: *runtime.Instance) void {
-        engine.setProperty(realm, internal, name, .{ .instance = instance }) catch |err| {
-            log.debug("__internal.{s} was not stored: {}", .{ name, err });
-        };
-    }
-
     /// The page's initial about:blank `document` (HTML "create a new
-    /// browsing context and document"): `document_instance` and
-    /// `__internal.document`. Every later document is a navigation's
-    /// (`showDocument`).
-    fn showInitialDocument(self: *Context, realm: runtime.Context, document: *runtime.Instance) void {
-        const window = self.window_instance orelse return;
+    /// browsing context and document"): `document_instance`. Every later
+    /// document is a navigation's (`showDocument`).
+    fn showInitialDocument(self: *Context, document: *runtime.Instance) void {
         self.document_instance = document;
-        if (engine.getProperty(realm, .{ .instance = window }, "__internal")) |internal| {
-            defer internal.release();
-            storeInternal(realm, internal.value, "document", document);
-        } else |err| log.debug("__internal is not on the global: {}", .{err});
-    }
-
-    fn registerWorkerGlobals(self: *Context, realm: runtime.Context, global: runtime.JSValue) !void {
-        engine.defineOwnProperty(realm, global, "self", global, .{
-            .writable = true,
-            .enumerable = true,
-            .configurable = true,
-        }) catch |err| log.debug("self was not defined: {}", .{err});
-
-        const nav_instance = interfaces.WorkerNavigator.init(self.allocator, realm) catch |err| {
-            log.debug("the worker navigator was not made: {}", .{err});
-            return;
-        };
-        engine.setProperty(realm, global, "navigator", .{ .instance = nav_instance }) catch |err| {
-            log.debug("navigator was not stored: {}", .{err});
-        };
     }
 
     /// Register common globals (setTimeout, fetch, console, etc.)
@@ -2209,85 +2168,6 @@ pub const Context = struct {
         // from before those operations were on the global - and they resolved the
         // Window from the realm rather than `this`, returned true for a
         // dispatchEvent argument that is no Event, and swallowed InvalidStateError.
-    }
-
-    /// Set up global aliases via JavaScript
-    /// Per WebIDL spec, window properties use accessor properties with proper this validation
-    fn setupGlobalAliases(self: *Context) !void {
-        const setup_script = switch (self.context_type) {
-            .window =>
-            // Window context: Set up __internal for singleton storage and GLOBAL for WPT tests
-            // NOTE: Do NOT set self or window here! They are accessor properties registered by
-            // registerPropertiesAsOwnOnObject() via the Window interface. Setting them here
-            // would overwrite the accessor with a data property, breaking the getter mechanism.
-            // NOTE: Do NOT try to set parent, top, opener, frames, length here!
-            // These are read-only accessor properties defined by Window interface bindings.
-            // The Window impl handles returning the correct values for these properties.
-            \\globalThis.__internal = globalThis.__internal || { isSecureContext: false };
-            \\globalThis.GLOBAL = {
-            \\  isWindow: function() { return true; },
-            \\  isWorker: function() { return false; },
-            \\  isShadowRealm: function() { return false; }
-            \\};
-            \\
-            \\// NOTE: document, navigator, location, history, performance are exposed via
-            \\// the Window interface's attribute getters. We only set up __internal for
-            \\// storage, and the Window impl's getters retrieve from there.
-            ,
-            .worker =>
-            // Dedicated worker context: self, navigator, location
-            \\function __checkGlobalThis(thisArg, propName) {
-            \\  if (thisArg === null || thisArg === undefined) {
-            \\    return globalThis;
-            \\  }
-            \\  if (thisArg === globalThis) {
-            \\    return globalThis;
-            \\  }
-            \\  throw new TypeError("'" + propName + "' called on an object that does not implement interface DedicatedWorkerGlobalScope.");
-            \\}
-            \\
-            \\Object.defineProperty(globalThis, 'self', {
-            \\  get: function() { return __checkGlobalThis(this, 'self'); },
-            \\  enumerable: true, configurable: true
-            \\});
-            \\
-            \\// Set up GLOBAL object for WPT tests - WORKER context
-            \\globalThis.GLOBAL = {
-            \\  isWindow: function() { return false; },
-            \\  isWorker: function() { return true; },
-            \\  isShadowRealm: function() { return false; },
-            \\};
-            ,
-            .shared_worker, .service_worker =>
-            // Shared/Service worker context: only self, no window
-            \\function __checkGlobalThis(thisArg, propName) {
-            \\  if (thisArg === null || thisArg === undefined) {
-            \\    return globalThis;
-            \\  }
-            \\  if (thisArg === globalThis) {
-            \\    return globalThis;
-            \\  }
-            \\  throw new TypeError("'" + propName + "' called on an object that does not implement interface WorkerGlobalScope.");
-            \\}
-            \\
-            \\Object.defineProperty(globalThis, 'self', {
-            \\  get: function() { return __checkGlobalThis(this, 'self'); },
-            \\  enumerable: true, configurable: true
-            \\});
-            \\
-            \\// Set up GLOBAL object for WPT tests - WORKER context
-            \\globalThis.GLOBAL = {
-            \\  isWindow: function() { return false; },
-            \\  isWorker: function() { return true; },
-            \\  isShadowRealm: function() { return false; },
-            \\};
-            ,
-        };
-
-        self.runScript(setup_script) catch |err| {
-            log.debug("ERROR: Failed to set up global aliases: {}\n", .{err});
-            return err;
-        };
     }
 
     /// HTML "navigate" the page's top-level traversable to `url` - the
@@ -2376,16 +2256,9 @@ pub const Context = struct {
         self.showDocument(@ptrCast(@alignCast(document_ptr)));
     }
 
-    /// `document` is the page's: `document_instance`, `__internal.document`
-    /// and the page's URL.
+    /// `document` is the page's: `document_instance` and the page's URL.
     fn showDocument(self: *Context, document: *runtime.Instance) void {
         self.document_instance = document;
-        if (self.realm) |realm| if (self.window_instance) |window| {
-            if (engine.getProperty(realm, .{ .instance = window }, "__internal")) |internal| {
-                defer internal.release();
-                storeInternal(realm, internal.value, "document", document);
-            } else |_| {}
-        };
         const url = interfaces.Document.get_URL(document) catch return;
         defer document.ctx.allocator.free(url);
         self.setUrl(url) catch {};
@@ -2564,11 +2437,8 @@ pub const Context = struct {
         self.location_instance = null;
         self.history_instance = null;
         self.performance_instance = null;
-        // __internal and GLOBAL, then what a Window of the page has from its
-        // realm's creation, then the window operations.
-        self.setupGlobalAliases() catch |err| {
-            log.debug("setupGlobalAliases failed: {} - continuing", .{err});
-        };
+        // What a Window of the page has from its realm's creation, then the
+        // window operations.
         if (self.window_instance) |window| try self.registerWindowSingletons(realm, .{ .instance = window });
         try registerCommonGlobals(realm);
         if (self.traversable) |record| dom_mod.top_level_traversables.attachRealm(record, realm);

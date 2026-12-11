@@ -110,27 +110,6 @@ pub const BrowserAdapter = struct {
         // No-op: each test gets a fresh context
     }
 
-    /// Map GlobalType (from test_parser) to ContextType (from browser)
-    fn mapContextType(context_type: test_parser.GlobalType) browser.ContextType {
-        return switch (context_type) {
-            .window => .window,
-            .worker, .worker_module => .worker,
-            .sharedworker, .sharedworker_module => .shared_worker,
-            .serviceworker, .serviceworker_module => .service_worker,
-            // ShadowRealm variants map to window for now (not implemented)
-            .shadowrealm,
-            .shadowrealm_in_window,
-            .shadowrealm_in_dedicatedworker,
-            .shadowrealm_in_sharedworker,
-            .shadowrealm_in_shadowrealm,
-            .shadowrealm_in_audioworklet,
-            .shadowrealm_in_serviceworker,
-            => .window,
-            // Never run (GlobalType.isImplemented).
-            .window_module, .jsshell => .window,
-        };
-    }
-
     /// Run an HTML WPT test via HTTP navigation
     ///
     /// For .html tests, this method:

@@ -1849,6 +1849,12 @@ pub const CostRun = struct {
     host: []const u8 = "",
     /// WINDOW's `os=` (perf_bench window since lane costfast1): macos or linux.
     os: []const u8 = "",
+    /// WINDOW's `verdict=instructions` (lane linperf1): a Linux job's
+    /// instruction verdict (`LinuxVerdicts`).
+    instructions_verdict: bool = false,
+    /// WINDOW's `steps=` named the default pass (D); true where it names no
+    /// steps (a window from before the line).
+    default_pass: bool = true,
     end: ?Found = null,
     exit: ?u8 = null,
     verdict: ?Found = null,
@@ -1897,16 +1903,39 @@ pub fn parseWindowFile(arena: Allocator, run: *CostRun, text: []const u8) Alloca
             while (it.next()) |w| try list.append(arena, mem.trim(u8, w, " "));
             run.workloads = list.items;
         } else if (mem.eql(u8, key, "steps")) {
+            run.default_pass = false;
             var it = mem.tokenizeAny(u8, value, " ,");
-            while (it.next()) |st| if (mem.eql(u8, st, "M") or mem.eql(u8, st, "P")) {
-                run.memory_pass = true;
-            };
+            while (it.next()) |st| {
+                if (mem.eql(u8, st, "M") or mem.eql(u8, st, "P")) run.memory_pass = true;
+                if (mem.eql(u8, st, "D")) run.default_pass = true;
+            }
         } else if (mem.eql(u8, key, "second_read")) {
             run.second_read_rule = true;
         } else if (mem.eql(u8, key, "host")) {
             run.host = value;
-        } else if (mem.eql(u8, key, "os")) run.os = value;
+        } else if (mem.eql(u8, key, "os")) {
+            run.os = value;
+        } else if (mem.eql(u8, key, "verdict")) run.instructions_verdict = mem.eql(u8, value, "instructions");
     }
+}
+
+/// Whether a cost report's VERDICT line is within the bar for the pair it
+/// stands for: every pass judged ("VERDICT: within the bar"), or a Linux
+/// instruction verdict ("... on instructions; TIME REPORTED, NOT JUDGED
+/// ...", lane linperf1), whose memory checkCostRows reads from the split
+/// pair's Mac half where the diff needs it. A Mac pass alone ("... MEMORY NOT
+/// JUDGED", "... TIME AND INSTRUCTIONS NOT JUDGED") is not within: as
+/// before, it takes a `cost *` ruling; a memory pass alone is within only as
+/// a split pair's memory half (`memoryWithin`).
+pub fn verdictWithin(line: []const u8) bool {
+    if (mem.eql(u8, line, "VERDICT: within the bar")) return true;
+    for ([_][]const u8{ "VERDICT: within the bar on instructions;", "VERDICT: within the bar on instructions and memory;" }) |prefix| if (mem.startsWith(u8, line, prefix)) return true;
+    return false;
+}
+
+/// A split pair's memory window: within on memory.
+pub fn memoryWithin(line: []const u8) bool {
+    return mem.eql(u8, line, "VERDICT: within the bar") or mem.startsWith(u8, line, "VERDICT: within the bar on memory;");
 }
 
 pub fn parseWindowLog(run: *CostRun, text: []const u8) void {
@@ -1978,7 +2007,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
         }
         if (mem.startsWith(u8, l, "VERDICT: ")) {
             run.verdict = .{ .line_no = n, .line = l };
-            run.within = mem.eql(u8, l, "VERDICT: within the bar");
+            run.within = verdictWithin(l);
             sec = .none;
             continue;
         }
@@ -2529,7 +2558,20 @@ pub const Options = struct {
     /// Where a `flaky` ruling's issue state is read (GitHub #210); null: it
     /// cannot be, and every `flaky` ruling is refused.
     issues: ?Issues = null,
+    /// How a Linux instruction verdict is read (`linux_verdicts`).
+    linux_verdicts: LinuxVerdicts = linux_verdicts,
 };
+
+/// How merge_gate reads a Linux instruction verdict (`perf_bench window
+/// --verdict=instructions`, lane linperf1; the user's approval of 2026-12-10
+/// 8:26 PM ET): through the shadow week (every lane pair run on chat3 as
+/// before AND as a Linux job) `shadow` - each such window is noted and never
+/// read as the pair; `accepted` once main flips it after at least ten pairs
+/// that agree (`perf_bench shadow`) - the Linux window is the pair for time
+/// and instructions, and a memory-relevant diff takes its memory pass from a
+/// Mac window of the same tip and base (the split pair).
+pub const LinuxVerdicts = enum { shadow, accepted };
+pub const linux_verdicts: LinuxVerdicts = .shadow;
 
 /// What a run of the check found, in the order it prints.
 pub const Report = struct {
@@ -3589,9 +3631,31 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
 /// base of main's, or why the nearest is not.
 const FoundCost = struct { run: ?CostRun, nearest: ?[]const u8 };
 
+/// Which windows a search reads (lane linperf1): a Mac pair (a full
+/// verdict), a Linux instruction verdict, or a split pair's memory half - a
+/// Mac window with the memory pass of the same tip and base.
+const CostWant = union(enum) {
+    full,
+    instructions,
+    memory_of: struct { tip: []const u8, base: []const u8 },
+
+    fn takes(want: CostWant, run: CostRun) bool {
+        return switch (want) {
+            .full => !run.instructions_verdict,
+            .instructions => run.instructions_verdict,
+            .memory_of => |p| !run.instructions_verdict and run.memory_pass and sameCommitPrefix(run.tip, p.tip) and sameCommitPrefix(run.base, p.base),
+        };
+    }
+};
+
 fn findCostRun(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence) !FoundCost {
+    return findCostRunWhere(arena, ctx, git, opts, ev, .full);
+}
+
+fn findCostRunWhere(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence, want: CostWant) !FoundCost {
     var nearest: ?[]const u8 = null;
     for (ev.costs) |run| {
+        if (!want.takes(run)) continue;
         const why: ?[]const u8 = blk: {
             if (run.verdict == null) break :blk "no VERDICT line";
             if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
@@ -3865,7 +3929,20 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
     const first = need.hits[0];
     const why = try std.fmt.allocPrint(arena, "{s}, row map line {d} {s}", .{ first.path, first.line.line_no, first.line.pattern });
     const found = try findCostRun(arena, ctx, git, opts, ev);
-    const run = found.run orelse {
+    // A Linux instruction verdict (lane linperf1): through the shadow week
+    // noted beside the pair, never read as it; once main accepts Linux
+    // verdicts, the pair where no Mac pair is.
+    var linux_run: ?CostRun = null;
+    switch (opts.linux_verdicts) {
+        .shadow => for (ev.costs) |r| if (r.instructions_verdict) try report.note("cost (shadow): {s}: a Linux instruction verdict on {s}, read beside the pair through the shadow week and never as it ([ruling linperf1-1]): {s}", .{ r.dir, r.host, if (r.verdict) |v| v.line else "no VERDICT line" }),
+        // A Mac window with no default pass (a split pair's memory half) is
+        // no pair of its own where a Linux instruction verdict is there.
+        .accepted => if (found.run == null or !found.run.?.default_pass) {
+            const lin = try findCostRunWhere(arena, ctx, git, opts, ev, .instructions);
+            linux_run = lin.run;
+        },
+    }
+    const run = linux_run orelse found.run orelse {
         if (!try ruled(ev.rulings, held, .@"cost-waived", "*", report))
             try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse "and the evidence holds no perf_bench window output" });
         return;
@@ -3882,17 +3959,31 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
             try report.refused("cost: the window's rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
     } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
         try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
-    // The memory pass.
+    // The memory pass: the window's own, or - for a Linux instruction
+    // verdict - a Mac window of the same tip and base (the split pair).
+    var memory_run: ?CostRun = null;
     if (need.memory) |m| {
         if (run.memory_pass) {
             try report.ok("cost: the memory pass ran, as {s} needs", .{m});
+        } else if (linux_run != null and blk: {
+            memory_run = (try findCostRunWhere(arena, ctx, git, opts, ev, .{ .memory_of = .{ .tip = run.tip, .base = run.base } })).run;
+            break :blk memory_run != null;
+        }) {
+            try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s})", .{ m, run.host, memory_run.?.host, memory_run.?.dir });
+            try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ memory_run.?.dir, memory_run.?.verdict.?.line_no, memory_run.?.verdict.?.line });
         } else if (!try ruled(ev.rulings, held, .@"cost-waived", "memory", report))
             try report.refused("cost: the memory pass is required ({s}): the window ran none (--steps with M), or a `cost-waived memory` ruling", .{m});
     }
-    // A Linux window: no instructions.
-    if (mem.eql(u8, run.os, "linux"))
+    if (run.instructions_verdict) {
+        try report.note("cost: a Linux instruction verdict on {s}: instructions judged, time reported, not judged; memory judged on a Mac", .{run.host});
+    } else if (mem.eql(u8, run.os, "linux"))
         try report.note("cost: timed on {s} (Linux): Linux counts no instructions, so an instruction-only regression is left to the daily full run of main on a Mac", .{run.host});
     try costVerdict(run, ev, held, report);
+    if (memory_run) |mr| {
+        var half = mr;
+        half.within = if (mr.verdict) |v| memoryWithin(v.line) else false;
+        try costVerdict(half, ev, held, report);
+    }
 }
 
 /// An unstable WPT verify passes only when every unstable entry's test file
@@ -5232,6 +5323,104 @@ test "cost rows: a whole-suite line needs every workload; a Linux window is note
     const bad: CostPolicy = .{ .rows = "src/dom/**\n", .memory = costfast_memory, .suite = costfast_suite };
     const r4 = try check(ar, g.git(), opts, targeted, held_text, bad);
     try testing.expect(reportHas(&r4, "REFUSED cost: tools/merge_gate_cost_rows.txt:1", ""));
+}
+
+/// A Linux instruction verdict's window (perf_bench window --verdict=instructions).
+fn linuxWindow(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8, comptime verdict_line: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=D C\nonly=workloads/tree.html,memory/idle.html\nworkloads=dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news\nhost=server1\nlaunches=full\nos=linux\nsecond_read=near-bar, full launches\nverdict=instructions\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nTIME ABOVE THE BAR, REPORTED - NOT JUDGED (x)\n  dom.build-tree  time: 1.090 (tip 1 ms | base 1 ms)\n" ++ verdict_line ++ "\n" },
+    };
+}
+
+/// A Mac window with the memory pass alone (--steps=M,C).
+fn macMemoryWindow(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=M C\nonly=workloads/tree.html,memory/idle.html\nworkloads=dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news\nhost=chat3\nos=macos\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:30 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = "MEMORY ABOVE THE BAR ON STEADY OR PEAK (x)\n  none\nVERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)\n" },
+    };
+}
+
+const instr_within = "VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)";
+
+test "WINDOW: a Linux instruction verdict says so" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var run: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(arena.allocator(), &run, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D C\nhost=server1\nos=linux\nverdict=instructions\n");
+    try testing.expect(run.instructions_verdict);
+    var mac: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(arena.allocator(), &mac, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D C\nhost=chat3\nos=macos\n");
+    try testing.expect(!mac.instructions_verdict);
+    try testing.expectEqual(LinuxVerdicts.shadow, linux_verdicts);
+}
+
+test "a Linux instruction verdict in the shadow week: noted beside the pair, never read as it - the Mac pair is still the evidence" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const alone = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", instr_within));
+    const r1 = try check(ar, g.git(), opts, alone, held_text, policy);
+    try testing.expect(reportHas(&r1, "MISSING cost pair", ""));
+    try testing.expect(reportHas(&r1, "NOTE cost (shadow): cost-l", "a Linux instruction verdict on server1"));
+    const both = try evidenceWithCost(ar, sha_a, &comptime (linuxWindow("cost-l", sha_a, "1111111111", instr_within) ++ targetedWindow(sha_a, "D C", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news")));
+    const r2 = try check(ar, g.git(), opts, both, held_text, policy);
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost pair", "cost, tip"));
+    try testing.expect(reportHas(&r2, "NOTE cost (shadow): cost-l", instr_within));
+}
+
+test "Linux instruction verdicts accepted: the Linux window is the pair; a memory-relevant diff takes its memory pass from a Mac window of the same tip and base" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    // No memory pass needed: the Linux window alone.
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const alone = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", instr_within));
+    const r1 = try check(ar, g.git(), opts, alone, held_text, policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK cost pair", "cost-l, tip"));
+    try testing.expect(reportHas(&r1, "NOTE cost: a Linux instruction verdict on server1", "time reported, not judged"));
+    // Over on instructions: its row needs its ruling, as any pair's.
+    const over = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", "TIME AND INSTRUCTIONS OVER THE BAR (y)\n  dom.build-tree  instructions: 1.100 (tip 1 M | base 1 M)\nVERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)"));
+    const r1b = try check(ar, g.git(), opts, over, held_text, policy);
+    try testing.expect(reportHas(&r1b, "REFUSED cost row over the bar without a ruling", "dom.build-tree instructions"));
+    // The memory pass needed (by path): the Linux window alone is refused ...
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const r2 = try check(ar, g.git(), opts, alone, held_text, by_path);
+    try testing.expect(reportHas(&r2, "REFUSED cost: the memory pass is required", "src/dom/a.zig"));
+    // ... and with a Mac memory window of the same tip and base, it is the split pair.
+    const split = try evidenceWithCost(ar, sha_a, &comptime (linuxWindow("cost-l", sha_a, "1111111111", instr_within) ++ macMemoryWindow("cost-m", sha_a, "1111111111")));
+    const r3 = try check(ar, g.git(), opts, split, held_text, by_path);
+    for (r3.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK cost: the memory pass ran", "the split pair: instructions on server1, memory on chat3 (cost-m)"));
+    // A Mac memory window of another base is not that pair's.
+    const other = try evidenceWithCost(ar, sha_a, &comptime (linuxWindow("cost-l", sha_a, "1111111111", instr_within) ++ macMemoryWindow("cost-m", sha_a, "2222222222")));
+    const r4 = try check(ar, g.git(), opts, other, held_text, by_path);
+    try testing.expect(reportHas(&r4, "REFUSED cost: the memory pass is required", "src/dom/a.zig"));
+}
+
+test "a cost report's VERDICT line: within for the pair it stands for" {
+    try testing.expect(verdictWithin("VERDICT: within the bar"));
+    try testing.expect(!verdictWithin("VERDICT: within the bar on time and instructions; MEMORY NOT JUDGED (no memory pass)"));
+    try testing.expect(verdictWithin("VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)"));
+    try testing.expect(!verdictWithin("VERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)"));
+    try testing.expect(!verdictWithin("VERDICT: OVER THE BAR"));
+    try testing.expect(!verdictWithin("VERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)"));
+    try testing.expect(memoryWithin("VERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)"));
+    try testing.expect(!memoryWithin("VERDICT: OVER THE BAR on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)"));
 }
 
 test "cost plan: what a lane's window runs" {

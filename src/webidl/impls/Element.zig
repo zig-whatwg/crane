@@ -942,18 +942,10 @@ pub fn get_clientHeight(instance: *runtime.Instance) anyerror!i32 {
     return roundedLength(box.client.height);
 }
 
-/// The element's layout box, if the platform lays out and gives it one.
+/// The element's layout box, if the platform lays out and gives it one: the
+/// renderer's read (html.layout_reads), shared with ResizeObserver.
 fn clientBox(instance: *runtime.Instance) ?@import("platform").BoxMetrics {
-    const platform = @import("platform");
-    if (platform.capabilities.layout == .unsupported) {
-        return null;
-    } else {
-        const browser = @import("html").platform_state.of(instance.ctx) orelse return null;
-        const document = interfaces.Node.get_ownerDocument(instance) catch null;
-        const document_node = dom.image_sources.layoutNode(document);
-        const node = dom.image_sources.layoutNode(instance);
-        return platform.layoutBox(browser, document_node, node);
-    }
+    return @import("html").layout_reads.layoutBox(instance);
 }
 
 fn roundedLength(value: f64) i32 {
@@ -1970,23 +1962,11 @@ pub fn call_getClientRects(instance: *runtime.Instance) anyerror!*runtime.Instan
 }
 
 /// The element's client rects in content order, owned by the caller: a READ
-/// on the renderer the compiled-in platform plugs in, never a box Crane
-/// computes (D3; docs/platform-protocol.md 6.9, `clientRects`:
-/// "getClientRects / getBoundingClientRect (union); empty with no box"). With
-/// no `layout` capability no element has a box and the list is empty. An
-/// element that is not connected has no box either - no document lays it
-/// out - so the renderer is not asked; nor is it for a realm with no
-/// platform state.
+/// on the renderer, never a box Crane computes (html.layout_reads, the one
+/// read IntersectionObserver's targetRect takes too). Empty with no box -
+/// every element, with no renderer.
 fn clientRectsOf(instance: *runtime.Instance, allocator: std.mem.Allocator) ![]const @import("platform").Rect {
-    const platform = @import("platform");
-    if (platform.capabilities.layout == .unsupported) {
-        return &.{};
-    } else {
-        if (!(interfaces.Node.get_isConnected(instance) catch false)) return &.{};
-        const browser = @import("html").platform_state.of(instance.ctx) orelse return &.{};
-        const document = interfaces.Node.get_ownerDocument(instance) catch null;
-        return platform.clientRects(browser, dom.image_sources.layoutNode(document), dom.image_sources.layoutNode(instance), allocator);
-    }
+    return @import("html").layout_reads.clientRects(instance, allocator);
 }
 
 /// Operation: scrollBy(options) - CSSOM View 6, "The scrollBy() method":

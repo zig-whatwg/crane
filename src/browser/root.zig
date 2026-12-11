@@ -100,4 +100,5 @@ test {
     _ = @import("memory_release.zig");
     _ = @import("memory_map.zig");
     _ = @import("isolated_worlds.zig");
+    _ = @import("profile_thread.zig");
 }

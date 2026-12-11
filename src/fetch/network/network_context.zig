@@ -162,6 +162,10 @@ pub const NetworkContext = struct {
     shared_configured: bool = false,
     shared_insecure_certs: bool = false,
     shared_http_cache: HttpCacheConfig = .{},
+    /// A Profile with a profile directory's (`shareIn`): told once the
+    /// first Browser's configuration made the HTTP cache, to give it its
+    /// disk level (lane conc1 B5c-1).
+    http_cache_attach: ?HttpCacheAttach = null,
     /// The Browser's network thread (scheduler.zig, NetworkThread): every transfer of
     /// the Browser runs on it, its multi handle the one curl drives the
     /// Browser's connections from. Made by the first transfer
@@ -462,11 +466,18 @@ pub const NetworkContext = struct {
     /// Clear-Site-Data clears through `site_data`, the Profile's (for every
     /// Browser of it). Profile.create's, before any Browser; each Browser
     /// then configures it with `configureShared`.
-    pub fn shareIn(self: *NetworkContext, store: *platform.BrowserPlatform, site_data: SiteDataClearer) void {
+    pub fn shareIn(self: *NetworkContext, store: *platform.BrowserPlatform, site_data: SiteDataClearer, http_cache_attach: ?HttpCacheAttach) void {
         self.trust.source = platformTrustSource(store);
         self.site_data = site_data;
+        self.http_cache_attach = http_cache_attach;
         self.shared = true;
     }
+
+    /// What `configureShared` tells when it made the HTTP cache.
+    pub const HttpCacheAttach = struct {
+        context: *anyopaque,
+        attach: *const fn (context: *anyopaque, cache: *HttpCache) void,
+    };
 
     /// A Browser of the Profile sharing this context (`shareIn`) configures
     /// it: the first with its options (`configure`), the others only if they
@@ -488,6 +499,7 @@ pub const NetworkContext = struct {
         var own = options;
         own.platform = null;
         try self.configure(own);
+        if (self.http_cache) |cache| if (self.http_cache_attach) |hook| hook.attach(hook.context, cache);
         self.shared_configured = true;
         self.shared_insecure_certs = options.accept_insecure_certs;
         self.shared_http_cache = options.http_cache;

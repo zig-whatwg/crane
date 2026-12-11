@@ -80,6 +80,44 @@ pub const CertVerifyOptions = struct {
     client_key_path: ?[]const u8 = null,
 };
 
+/// How long a connection may take to be made - name resolution and the TCP
+/// connect - before the request fails: the browsers' limit, not one of Crane's
+/// own (GitHub #119 finish-line item 3, [ruling load119-1]). Chrome gives a
+/// connect job 4 minutes: "the per-connect timeout threshold varies greatly
+/// between systems (anywhere from 20 seconds to 190 seconds)", so the operating
+/// system's own TCP timeout ends each address's attempt first
+/// (net/socket/transport_connect_job.cc TransportConnectJob::
+/// ConnectionTimeout, chromium/chromium main at f1f088ebe4, the file last
+/// changed in afcdef3714). Firefox allows 90 s (modules/libpref/init/all.js
+/// network.http.connection-timeout, mozilla-firefox/firefox 3d5a8104be).
+/// Measured on one Mac (macOS 27; wpt-results/lanes/load119/repro/reduce, a
+/// frame's pixel to an address that drops SYNs): Chrome 158 75.6 s, Firefox 161
+/// 75.4 s, Safari 27 75.5 s - the kernel's own TCP connect timeout (curl to the
+/// same address: 75.0 s) - where Crane's 30 s cap ended it at 30.3 s. Golden
+/// rule 2: all three browsers leave it to the operating system, under Chrome's
+/// cap.
+pub const connect_cap_ms: u32 = 4 * std.time.ms_per_min;
+
+/// How long a TLS handshake may take, from the moment the TCP connection is
+/// made, before the request fails: Chrome's own cap on that part of the connect
+/// alone (net/socket/ssl_connect_job.cc kSSLHandshakeTimeout, "Timeout for the
+/// SSL handshake portion of the connect", 30 s; SSLConnectJob::DoSSLConnect
+/// resets its timer to it; chromium/chromium main at f1f088ebe4, the file last
+/// changed in 63ea5de2c8). Firefox's is the same: "Close a connection if tls
+/// handshake does not finish in given number of seconds",
+/// network.http.tls-handshake-timeout 30 (modules/libpref/init/all.js,
+/// mozilla-firefox 3d5a8104be). Measured on one Mac
+/// (wpt-results/lanes/load119/repro/reduce, a frame's pixel to a listener that
+/// completes TCP and never reads the ClientHello): Chrome 158 30.6 s, Firefox
+/// 161 30.6 s, Safari 27 no end within 126 s; Crane before 30.3 s, its 30 s cap
+/// covering DNS, TCP and TLS together. Golden rule 2: Chrome and Firefox, the
+/// majority, cap the handshake alone at 30 s. The curl backend times it from
+/// the moment kit/curl sees the handshake begin (kit_curl.options.Handshakes);
+/// a build whose kit cannot see that - a system libcurl, with no trust store of
+/// the kit's (kit_curl.options.handshakes_observed false) - has no TLS cap,
+/// only the connect cap (tests/fetch/load119_connect_caps_test.zig pins it).
+pub const tls_handshake_cap_ms: u32 = 30 * std.time.ms_per_s;
+
 /// Network request configuration.
 /// RFC 9218's urgency (0 most urgent, 7 least) and incremental flag.
 pub const StreamPriority = struct {
@@ -98,8 +136,12 @@ pub const NetworkRequest = struct {
     body: ?[]const u8,
     /// HTTP version preference
     http_version: HttpVersion = .http_1_1,
-    /// Connection timeout in milliseconds
-    connect_timeout_ms: u32 = 30_000,
+    /// How long making the connection may take, in milliseconds
+    /// (`connect_cap_ms`, the browsers' limit, unless a caller needs less).
+    connect_timeout_ms: u32 = connect_cap_ms,
+    /// How long a TLS handshake may take once the TCP connection is made, in
+    /// milliseconds (`tls_handshake_cap_ms`); 0: no cap of its own.
+    tls_handshake_timeout_ms: u32 = tls_handshake_cap_ms,
     /// Total request timeout in milliseconds (0 = no timeout)
     timeout_ms: u32 = 0,
     /// Follow redirects (for backends that support it)
@@ -125,6 +167,12 @@ pub const NetworkRequest = struct {
     /// HEADERS frame's dependency and weight, as Chrome sends them; nothing
     /// on HTTP/1.1. Null: none (a request made outside Fetch).
     priority: ?StreamPriority = null,
+    /// A navigation's request (Fetch request mode "navigate": the navigate
+    /// algorithm's fetch): its news is handled at the agent's next task
+    /// boundary rather than once a turn (Port.navigation_news; GH #220), as
+    /// a browser handles a navigation's response the moment it arrives, in
+    /// its browser process (Chromium's NavigationURLLoader).
+    navigation: bool = false,
     /// HTTP-network fetch step 5's forceNewConnection: "obtain a connection"
     /// with new = "yes" - a new connection, never one from the pool - for
     /// HTTP-network-or-cache fetch step 17's retry of a 421 (Misdirected

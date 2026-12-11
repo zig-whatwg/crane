@@ -1541,6 +1541,14 @@ pub const AgentFetches = struct {
         return progressed;
     }
 
+    /// Whether a navigation's transfer has news (NetworkScheduler.
+    /// hasNavigationNews): the window loop pumps at its next task boundary
+    /// then (browser/event_loop.zig `runBetweenTasks`; GH #220). One atomic
+    /// load.
+    pub fn hasNavigationNews(self: *const AgentFetches) bool {
+        return self.scheduler.hasNavigationNews();
+    }
+
     /// The event loop's network step: one turn's progress for every fetch of
     /// the agent. Fetches whose client is gone are terminated first
     /// (`sweep`); then every transfer moves as far as it can without

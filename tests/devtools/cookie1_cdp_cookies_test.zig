@@ -370,24 +370,22 @@ test "the Cookie object: its fields in Chrome's order, from Set-Cookie and docum
                 .{ .crane = "keys jss: name,value,domain,path,expires,size,httpOnly,secure,session,sameSite,priority,sourceScheme,sourcePort" },
                 // Sorted longer path first, then creation (CookieMonster::
                 // GetAllCookies' CookieSorter). Set-Cookie's Priority=High is
-                // ignored ([ruling cookie1-2]); Crane refuses a Secure
-                // cookie from http://127.0.0.1, which Chrome takes as a
-                // trustworthy origin's (GH #233). SameSite=None without
-                // Secure is refused by both.
+                // ignored ([ruling cookie1-2]). A Secure cookie from
+                // http://127.0.0.1 is stored, a trustworthy origin's, by
+                // both (GH #233, [ruling cookie2-1]): from https as a
+                // Set-Cookie's source. SameSite=None without Secure is
+                // refused by both.
                 .{
-                    .crane = "getAllCookies: hp=3 d=127.0.0.1 p=/sub e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hs=1 d=127.0.0.1 p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hm=4 d=127.0.0.1 p=/ e=+60m sz=3 pr=Medium sch=NonSecure port=P | hh=6 d=127.0.0.1 p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=P | hst=7 d=127.0.0.1 p=/ e=-1 sz=4 session ss=Strict pr=Medium sch=NonSecure port=P | hl=8 d=127.0.0.1 p=/ e=-1 sz=3 session ss=Lax pr=Medium sch=NonSecure port=P | hpr=10 d=127.0.0.1 p=/ e=-1 sz=5 session pr=Medium sch=NonSecure port=P | js=13 d=127.0.0.1 p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=P | jss=14 d=127.0.0.1 p=/ e=-1 sz=5 session ss=Strict pr=Medium sch=NonSecure port=P",
+                    .crane = "getAllCookies: hp=3 d=127.0.0.1 p=/sub e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hs=1 d=127.0.0.1 p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hm=4 d=127.0.0.1 p=/ e=+60m sz=3 pr=Medium sch=NonSecure port=P | hh=6 d=127.0.0.1 p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=P | hst=7 d=127.0.0.1 p=/ e=-1 sz=4 session ss=Strict pr=Medium sch=NonSecure port=P | hl=8 d=127.0.0.1 p=/ e=-1 sz=3 session ss=Lax pr=Medium sch=NonSecure port=P | hpr=10 d=127.0.0.1 p=/ e=-1 sz=5 session pr=Medium sch=NonSecure port=P | hsec=11 d=127.0.0.1 p=/ e=-1 sz=6 secure session pr=Medium sch=Secure port=P | js=13 d=127.0.0.1 p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=P | jss=14 d=127.0.0.1 p=/ e=-1 sz=5 session ss=Strict pr=Medium sch=NonSecure port=P",
                     .chrome = "getAllCookies: hp=3 d=127.0.0.1 p=/sub e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hs=1 d=127.0.0.1 p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hm=4 d=127.0.0.1 p=/ e=+60m sz=3 pr=Medium sch=NonSecure port=P | hh=6 d=127.0.0.1 p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=P | hst=7 d=127.0.0.1 p=/ e=-1 sz=4 session ss=Strict pr=Medium sch=NonSecure port=P | hl=8 d=127.0.0.1 p=/ e=-1 sz=3 session ss=Lax pr=Medium sch=NonSecure port=P | hpr=10 d=127.0.0.1 p=/ e=-1 sz=5 session pr=High sch=NonSecure port=P | hsec=11 d=127.0.0.1 p=/ e=-1 sz=6 secure session pr=Medium sch=Secure port=P | js=13 d=127.0.0.1 p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=P | jss=14 d=127.0.0.1 p=/ e=-1 sz=5 session ss=Strict pr=Medium sch=NonSecure port=P",
                 },
                 // Every one the page's URL sends - HttpOnly and Strict too -
                 // but /sub's.
                 .{
-                    .crane = "getCookies: hh=6 d=127.0.0.1 p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=P | hl=8 d=127.0.0.1 p=/ e=-1 sz=3 session ss=Lax pr=Medium sch=NonSecure port=P | hm=4 d=127.0.0.1 p=/ e=+60m sz=3 pr=Medium sch=NonSecure port=P | hpr=10 d=127.0.0.1 p=/ e=-1 sz=5 session pr=Medium sch=NonSecure port=P | hs=1 d=127.0.0.1 p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hst=7 d=127.0.0.1 p=/ e=-1 sz=4 session ss=Strict pr=Medium sch=NonSecure port=P | js=13 d=127.0.0.1 p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=P | jss=14 d=127.0.0.1 p=/ e=-1 sz=5 session ss=Strict pr=Medium sch=NonSecure port=P",
+                    .crane = "getCookies: hh=6 d=127.0.0.1 p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=P | hl=8 d=127.0.0.1 p=/ e=-1 sz=3 session ss=Lax pr=Medium sch=NonSecure port=P | hm=4 d=127.0.0.1 p=/ e=+60m sz=3 pr=Medium sch=NonSecure port=P | hpr=10 d=127.0.0.1 p=/ e=-1 sz=5 session pr=Medium sch=NonSecure port=P | hs=1 d=127.0.0.1 p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hsec=11 d=127.0.0.1 p=/ e=-1 sz=6 secure session pr=Medium sch=Secure port=P | hst=7 d=127.0.0.1 p=/ e=-1 sz=4 session ss=Strict pr=Medium sch=NonSecure port=P | js=13 d=127.0.0.1 p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=P | jss=14 d=127.0.0.1 p=/ e=-1 sz=5 session ss=Strict pr=Medium sch=NonSecure port=P",
                     .chrome = "getCookies: hh=6 d=127.0.0.1 p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=P | hl=8 d=127.0.0.1 p=/ e=-1 sz=3 session ss=Lax pr=Medium sch=NonSecure port=P | hm=4 d=127.0.0.1 p=/ e=+60m sz=3 pr=Medium sch=NonSecure port=P | hpr=10 d=127.0.0.1 p=/ e=-1 sz=5 session pr=High sch=NonSecure port=P | hs=1 d=127.0.0.1 p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=P | hsec=11 d=127.0.0.1 p=/ e=-1 sz=6 secure session pr=Medium sch=Secure port=P | hst=7 d=127.0.0.1 p=/ e=-1 sz=4 session ss=Strict pr=Medium sch=NonSecure port=P | js=13 d=127.0.0.1 p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=P | jss=14 d=127.0.0.1 p=/ e=-1 sz=5 session ss=Strict pr=Medium sch=NonSecure port=P",
                 },
-                .{
-                    .crane = "document.cookie: hs=1; hm=4; hst=7; hl=8; hpr=10; js=13; jss=14",
-                    .chrome = "document.cookie: hs=1; hm=4; hst=7; hl=8; hpr=10; hsec=11; js=13; jss=14",
-                },
+                .{ .crane = "document.cookie: hs=1; hm=4; hst=7; hl=8; hpr=10; hsec=11; js=13; jss=14" },
             });
         }
     }.body);

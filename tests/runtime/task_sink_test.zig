@@ -237,3 +237,50 @@ test "a post wakes a loop waiting with no timeout" {
     sink.close();
     try testing.expectEqual(@as(u32, 1), item.dropped);
 }
+
+test "an urgent post is taken apart from the inbox, in order, and counted until taken (GH #220)" {
+    const sink = try TaskSink.create(testing.allocator);
+    defer sink.release();
+    var plain: Counter = .{};
+    var first: Counter = .{};
+    var second: Counter = .{};
+    try testing.expect(!sink.hasUrgent());
+    try testing.expect(sink.post(plain.task()));
+    try testing.expect(!sink.hasUrgent());
+    try testing.expect(sink.postUrgent(first.task()));
+    try testing.expect(sink.postUrgent(second.task()));
+    try testing.expect(sink.hasUrgent());
+
+    var urgent: std.ArrayListUnmanaged(CrossThreadTask) = .empty;
+    defer urgent.deinit(testing.allocator);
+    try sink.takeUrgent(&urgent, testing.allocator);
+    try testing.expect(!sink.hasUrgent());
+    try testing.expectEqual(@as(usize, 2), urgent.items.len);
+    try testing.expectEqual(@as(?*anyopaque, &first), urgent.items[0].data);
+    try testing.expectEqual(@as(?*anyopaque, &second), urgent.items[1].data);
+    // The plain post is still the inbox's.
+    try testing.expect(sink.hasPosted());
+    var rest: std.ArrayListUnmanaged(CrossThreadTask) = .empty;
+    defer rest.deinit(testing.allocator);
+    try sink.takeAll(&rest, testing.allocator);
+    try testing.expectEqual(@as(usize, 1), rest.items.len);
+    try testing.expectEqual(@as(?*anyopaque, &plain), rest.items[0].data);
+    try testing.expect(!sink.hasPosted());
+}
+
+test "an urgent post counts as posted - a waiting loop returns at once - and close drops it once; one after close drops its own task (GH #220)" {
+    const sink = try TaskSink.create(testing.allocator);
+    defer sink.release();
+    var queued: Counter = .{};
+    var late: Counter = .{};
+    try testing.expect(sink.postUrgent(queued.task()));
+    try testing.expect(sink.hasPosted());
+    // Returns at once: an urgent post waits.
+    sink.waitForWork(null);
+    sink.close();
+    try testing.expect(!sink.hasUrgent());
+    try testing.expectEqual(@as(u32, 1), queued.dropped);
+    try testing.expect(!sink.postUrgent(late.task()));
+    try testing.expectEqual(@as(u32, 1), late.dropped);
+    try testing.expectEqual(@as(u32, 0), queued.ran + late.ran);
+}

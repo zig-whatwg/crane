@@ -122,6 +122,14 @@ pub const CommitTimer = struct {
     post: *const fn (context: *anyopaque, ms: u64, run: *const fn (?*anyopaque) void, data: ?*anyopaque, drop: *const fn (?*anyopaque) void) void,
 };
 
+/// A lock a commit takes on a thread that is not the writers' own
+/// (`Profile.guard`).
+pub const Guard = struct {
+    context: *anyopaque,
+    lock: *const fn (context: *anyopaque) void,
+    unlock: *const fn (context: *anyopaque) void,
+};
+
 /// StorageAreaImpl::RateLimiter: the time `samples` need at `rate` per
 /// `quantum`, against the time elapsed. Chrome keeps the rate and the
 /// samples as floats; so does this.
@@ -254,6 +262,10 @@ pub const Area = struct {
 
     fn commitTimerFired(data: ?*anyopaque) void {
         const self: *Area = @ptrCast(@alignCast(data orelse return));
+        // On a Profile's thread: under the shared maps' lock (`guard`).
+        const guard = self.profile.guard;
+        if (guard) |g| g.lock(g.context);
+        defer if (guard) |g| g.unlock(g.context);
         self.timer_id = 0;
         self.commitChanges();
     }
@@ -262,6 +274,9 @@ pub const Area = struct {
     /// so nothing is left to write.
     fn commitTimerDropped(data: ?*anyopaque) void {
         const self: *Area = @ptrCast(@alignCast(data orelse return));
+        const guard = self.profile.guard;
+        if (guard) |g| g.lock(g.context);
+        defer if (guard) |g| g.unlock(g.context);
         self.timer_id = 0;
     }
 
@@ -459,6 +474,12 @@ pub const Profile = struct {
     /// BORROWED: the Browser's storage sequence, which writes every commit
     /// and stops before this ends (profile_stores.flush).
     sequence: *StorageSequence,
+    /// The lock every localStorage map of a shared storage is read and
+    /// written under (storage.UserAgentStorage `shared`, lane conc1 B3): a
+    /// commit timer that fires on a Profile's thread (lane conc1 B5c-1)
+    /// takes it, as the window thread's writers do. Null: the window
+    /// thread's own storage, its timers on that thread.
+    guard: ?Guard = null,
     /// The window thread's.
     areas: std.ArrayListUnmanaged(*Area) = .empty,
     /// LocalStorageImpl::commit_error_count_: the storage sequence's alone
@@ -618,6 +639,9 @@ pub const Profile = struct {
 
     fn recoverPosted(data: ?*anyopaque) void {
         const self: *Profile = @ptrCast(@alignCast(data orelse return));
+        const guard = self.guard;
+        if (guard) |g| g.lock(g.context);
+        defer if (guard) |g| g.unlock(g.context);
         self.deleteAndRecreate();
     }
 
