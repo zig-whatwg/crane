@@ -3311,6 +3311,9 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         // the predicate selector matching answers :autofill with, which
         // matches HTML elements only.
         .is_autofilled = pseudo == null and is_html and html_pseudo_classes.matches(element, .autofill),
+        // Debug builds count the candidate collection's passes over the
+        // class value with the values table's own (sheet.ElementKeys).
+        .class_scans = if (comptime builtin.mode == .debug) (if (attribute_values.classTable(data.scope)) |table| &table.class_scans else null) else null,
     };
 
     var matcher = selector_matching.StyleMatcher.init(element, reads) orelse return;

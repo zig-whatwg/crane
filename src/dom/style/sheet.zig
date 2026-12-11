@@ -615,6 +615,7 @@ pub const Contents = struct {
                     }
                 } else {
                     if (element.id.len != 0) if (self.id.get(element.id)) |list| try out.appendSlice(allocator, list.items);
+                    element.noteClassSplit();
                     var classes = std.mem.tokenizeAny(u8, element.class_name, " \t\n\r\x0c");
                     while (classes.next()) |class| {
                         if (self.class.get(class)) |list| try out.appendSlice(allocator, list.items);
@@ -755,6 +756,7 @@ pub const Contents = struct {
             }
         } else {
             if (element.id.len != 0) if (self.buckets.id.get(element.id)) |list| try out.appendSlice(allocator, list.items);
+            element.noteClassSplit();
             var classes = std.mem.tokenizeAny(u8, element.class_name, " \t\n\r\x0c");
             while (classes.next()) |class| {
                 if (self.buckets.class.get(class)) |list| try out.appendSlice(allocator, list.items);
@@ -781,6 +783,17 @@ pub const ElementKeys = struct {
     /// autofilled), read through the same predicate selector matching uses
     /// (dom.html_pseudo_classes `.autofill`).
     is_autofilled: bool = false,
+    /// Debug builds: the values table's count of passes over class values'
+    /// bytes (attribute_values.Table.class_scans), which every split of
+    /// `class_name` here adds to - the tests that bound those passes see
+    /// the candidate collection's too (GitHub #119, [ruling load119-7]).
+    /// Null in every other build.
+    class_scans: ?*usize = null,
+
+    fn noteClassSplit(self: ElementKeys) void {
+        if (self.class_name.len == 0) return;
+        if (self.class_scans) |count| count.* += 1;
+    }
 };
 
 const Compiler = struct {
