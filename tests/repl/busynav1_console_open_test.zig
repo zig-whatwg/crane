@@ -76,10 +76,29 @@ const Watchdog = struct {
     }
 };
 
+/// Types the line `send_after_ms` after it starts, from its own thread - as
+/// a user types while the page runs - and says when.
+const Typist = struct {
+    pipe: *Pipe,
+    line: []const u8,
+    send_after_ms: u64,
+    sent_at: std.atomic.Value(i64) = .init(0),
+    failed: bool = false,
+
+    fn run(self: *Typist) void {
+        std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(self.send_after_ms)), .awake) catch {};
+        self.sent_at.store(clock.monotonicMillis(), .release);
+        self.pipe.send(self.line) catch {
+            self.failed = true;
+        };
+    }
+};
+
 /// The console on `from`, its page left running for `run_ms`; then `.open
-/// /other.html` through the terminal: how long until "Navigated to" printed,
-/// and whether the watchdog had to stop a script.
-fn openAwayFrom(from: []const u8, run_ms: u64) !struct { took: i64, watchdog_fired: bool } {
+/// /other.html` typed `send_after_ms` later through the terminal: how long
+/// from the line until "Navigated to" printed, and whether the watchdog had
+/// to stop a script.
+fn openAwayFrom(from: []const u8, run_ms: u64, send_after_ms: u64) !struct { took: i64, watchdog_fired: bool } {
     const site = try Site.start(testing.allocator);
     defer site.stop();
     const start_url = try site.url(testing.allocator, from);
@@ -127,8 +146,8 @@ fn openAwayFrom(from: []const u8, run_ms: u64) !struct { took: i64, watchdog_fir
     defer testing.allocator.free(navigated);
     const line = try std.fmt.allocPrint(testing.allocator, ".open {s}\n", .{other});
     defer testing.allocator.free(line);
-    const start = clock.monotonicMillis();
-    try pipe.send(line);
+    var typist: Typist = .{ .pipe = &pipe, .line = line, .send_after_ms = send_after_ms };
+    const typist_thread = try std.Thread.spawn(.{}, Typist.run, .{&typist});
     const Printed = struct {
         console: *Console,
         output: *std.Io.Writer.Allocating,
@@ -143,7 +162,10 @@ fn openAwayFrom(from: []const u8, run_ms: u64) !struct { took: i64, watchdog_fir
     };
     var printed: Printed = .{ .console = &console, .output = &output, .text = navigated };
     const outcome = try browser.spinEventLoopUntil(.{ .context = &printed, .met = Printed.met }, 40_000);
-    const took = clock.monotonicMillis() - start;
+    const printed_at = clock.monotonicMillis();
+    typist_thread.join();
+    if (typist.failed) return error.TestLineNotSent;
+    const took = printed_at - typist.sent_at.load(.acquire);
     const fired = watchdog.fired.load(.acquire);
     watchdog.done.store(true, .release);
     if (outcome != .met) {
@@ -156,14 +178,16 @@ fn openAwayFrom(from: []const u8, run_ms: u64) !struct { took: i64, watchdog_fir
 }
 
 test "busy page: .open, read by the terminal, navigates away from a page whose every task runs 500 ms, and the new page loads within one queue" {
-    const r = try openAwayFrom("/heavy.html", 1_500);
+    const r = try openAwayFrom("/heavy.html", 1_500, 0);
     if (r.took > 3_000) std.debug.print(".open took {d} ms\n", .{r.took});
     try testing.expect(!r.watchdog_fired);
     try testing.expect(r.took <= 3_000);
 }
 
 test "hung page: .open, read by the terminal, stops the script of a page that never yields, and the new page loads" {
-    const r = try openAwayFrom("/hang.html", 0);
+    // The line comes once the page's script is looping (from 50 ms after
+    // its load, while the console waits for input).
+    const r = try openAwayFrom("/hang.html", 0, 500);
     if (r.watchdog_fired or r.took > 6_000) std.debug.print(".open took {d} ms; the test's watchdog stopped the script: {}\n", .{ r.took, r.watchdog_fired });
     try testing.expect(!r.watchdog_fired);
     try testing.expect(r.took <= 6_000);
