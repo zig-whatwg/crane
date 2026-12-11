@@ -720,7 +720,7 @@ is the tip console's own `perf_bench`, queued as a timed window from the lane's 
 crane-pool.sh queue chat.local <mirror> cost --est <min> \
   '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
      --base=<bins>/main-<sha> --base-commit=<sha> --out=<bins>/costpair-<sha> \
-     --tree-head=.<lane>/tree.head --stop-file=<bins>/STOP-chat.local'
+     --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-chat.local'
 ```
 
 Each console dir is a frozen release console (repl, repl.modes - and, for a console from before
@@ -734,7 +734,10 @@ whose BUILD_INFO does not name the commit given or the host that times it (`host
 on one host - lane chat3cal1, 2026-12-02), two sides that are one binary or one commit
 (`--same-commit` allows that pair: a base-vs-base pair, one commit against itself, whose rows are
 the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are refused), a mirror whose
-`tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason), a
+`tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason; keep the
+file in the mirror's `tmp/`: crane-remote's sync runs `rsync --delete` and excludes only `tmp/` and a
+few build directories, so a `.<lane>/tree.head` beside the source is deleted by the next job on that
+mirror - lane survey1, 2026-12-10), a
 host outside the timing hosts, chat.local and chat3.local, named by the Mac's LocalHostName
 (`--any-host`: a mechanism run, never a figure), and a `perf_bench
 check` that fails (an engine with no result for its page, or a Crane console that says it started
@@ -762,7 +765,7 @@ perf_bench joins, at most four tips, and ONE window measures the base console on
 crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
   '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
      --base=<bins>/main-<sha> --base-commit=<sha> --out=<bins>/costpair-<sha> \
-     --tree-head=.<lane>/tree.head --stop-file=<bins>/STOP-chat.local'
+     --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-chat.local'
 ```
 
 - **Who joins.** When the head's drain is quiet, the keeper (tmp/remote/crane-wq.sh) asks the head's
