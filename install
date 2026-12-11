@@ -476,7 +476,8 @@ terminal_size() {
 # CI is set (a CI job's log is no terminal, whatever it says), TERM is
 # unset or dumb, /dev/tty does not open (under `curl ... | bash` stdin is
 # the script, so the menu reads and draws on /dev/tty), stty cannot read
-# it, or the window is under 60x20 (stty size, then tput).
+# it, or the window is under 40x12 (stty size, then tput): the compact menu
+# draws from 40x12, the full one from 60x20.
 why_no_menu() {
 	if [ -n "${CI:-}" ]; then
 		say "CI is set"
@@ -501,8 +502,8 @@ why_no_menu() {
 		return 0
 	fi
 	terminal_size
-	if [ "$cols" -lt 60 ] || [ "$rows" -lt 20 ]; then
-		say "this terminal is ${cols}x${rows}, and the menu needs 60x20"
+	if [ "$cols" -lt 40 ] || [ "$rows" -lt 12 ]; then
+		say "this terminal is ${cols}x${rows} and the menu needs 40x12"
 		return 0
 	fi
 	return 1
@@ -541,8 +542,19 @@ menu=0
 if [ $options = 0 ]; then
 	if why=$(why_no_menu); then flags_instead "$why"; fi
 	menu=1
-elif [ $chosen = 0 ] && ! why_no_menu >/dev/null; then
-	menu=1
+elif [ $chosen = 0 ]; then
+	# Options that choose no parts (--version, --bin-dir, --modify-path):
+	# the menu where it can be drawn; where it cannot, one plain line on
+	# stderr says why and how to get it, and the program is installed.
+	if why=$(why_no_menu); then
+		case $why in
+		this\ terminal*) how="Enlarge the window to choose parts" ;;
+		*) how="Run it in an interactive terminal to choose parts" ;;
+		esac
+		err "no menu: $why. $how, or use flags (--cli, --lib, --symbols, --components=cli,lib,symbols); installing the program."
+	else
+		menu=1
+	fi
 fi
 if [ $menu = 0 ] && [ $want_cli$want_lib$want_symbols = 000 ]; then want_cli=1; fi
 
@@ -744,7 +756,8 @@ fi
 #
 # At 80x24 or more: crane-www's mark on the left, settling once as the
 # site's hero does, and the menu on the right under the wordmark
-# ([ruling inst1-3]); from 60x20, the menu alone.
+# ([ruling inst1-3]); from 60x20, the menu alone; from 40x12, the compact
+# menu (draw_compact).
 #
 # Colour, as crane-www's DESIGN.md has it: ink only, the mark in the site's
 # ink ramp, bold and dim, and the selected row in its link blue, #8fb8f0.
@@ -1410,6 +1423,10 @@ crash_text() {
 # reports hold, a notice, the keys. Beside the mark, from row 2: 22 rows;
 # alone, from row 1: 20, the wordmark and the tagline on one line.
 draw_choices() {
+	if [ $compact = 1 ]; then
+		draw_compact
+		return
+	fi
 	{
 		r=$menu_top
 		menu_at "$r"
@@ -1453,6 +1470,69 @@ draw_choices() {
 		menu_at "$r"
 		printf '%senter installs, q quits%s' "$dim" "$plain"
 	} >/dev/tty
+}
+
+# The compact menu, 12 rows by 40 columns: the wordmark, the nightly, the
+# four rows (a size, or why a part cannot be checked, in place of the dim
+# line under it), what the crash reports hold in two lines, a notice, the
+# keys.
+draw_compact() {
+	{
+		r=1
+		menu_at "$r"
+		printf '%sC R A N E%s' "$sgr_wordmark" "$plain"
+		r=2
+		menu_at "$r"
+		printf '%s%s%s for %s' "$bold" "$tag" "$plain" "$target"
+		r=4
+		compact_item 1 "$want_cli" "$cli_sum" Program "$cli_size"
+		compact_item 2 "$want_lib" "$lib_sum" Library "$lib_size"
+		compact_item 3 "$want_symbols" "$symbols_sum" "Debug symbols" "$symbols_size"
+		if [ "$crash_choice" = on ]; then crash_box='[x]'; else crash_box='[ ]'; fi
+		compact_line 4 "$crash_box" "Crash reports" "$(crash_text)" yes
+		menu_at "$r"
+		printf '%sSent to Sentry: build, OS, crash kind,%s' "$sgr_tagline" "$plain"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%sstack offsets. No URLs, pages or IDs.%s' "$sgr_tagline" "$plain"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%s' "$notice1"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%s' "$notice2"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%sj/k move  space check  enter go  q quit%s' "$dim" "$plain"
+	} >/dev/tty
+}
+
+# One compact row: its number, its box, its name, the text at its right and
+# whether it can be checked.
+compact_line() {
+	if [ "$1" = "$cursor" ]; then mark='>'; else mark=' '; fi
+	text=$(printf '%s %s %-13s %13s' "$mark" "$2" "$3" "$4")
+	menu_at "$r"
+	if [ "$1" = "$cursor" ]; then
+		printf '%s%s%s' "$sgr_select" "$text" "$plain"
+	elif [ -z "$5" ]; then
+		printf '%s%s%s' "$dim" "$text" "$plain"
+	else
+		printf '%s' "$text"
+	fi
+	r=$((r + 1))
+}
+
+# A part's compact row: number, whether it is checked, its checksum (none:
+# not published), its name, its size in bytes.
+compact_item() {
+	if [ -z "$3" ]; then
+		compact_line "$1" '[ ]' "$4" "not published" ""
+	elif [ -n "$5" ]; then
+		compact_line "$1" "$(box "$2")" "$4" "$(human_size "$5")" yes
+	else
+		compact_line "$1" "$(box "$2")" "$4" "" yes
+	fi
 }
 
 # One byte from the terminal, as two hex digits; nothing after half a
@@ -1572,15 +1652,23 @@ choose_in_menu() {
 		sgr_tagline="$esc[38;5;240m"
 	fi
 
-	# The layout: the mark beside the menu from 80x24, the menu alone below.
+	# The layout: the mark beside the menu from 80x24, the menu alone from
+	# 60x20, the compact menu (no mark, no tagline, the rows without their
+	# dim lines) from 40x12.
 	terminal_size
+	compact=0
 	if [ "$cols" -ge 80 ] && [ "$rows" -ge 24 ]; then
 		with_mark=1
 		menu_col=43
 		menu_top=2
-	else
+	elif [ "$cols" -ge 60 ] && [ "$rows" -ge 20 ]; then
 		with_mark=0
 		menu_col=3
+		menu_top=1
+	else
+		with_mark=0
+		compact=1
+		menu_col=1
 		menu_top=1
 	fi
 

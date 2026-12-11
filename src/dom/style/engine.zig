@@ -61,6 +61,7 @@ const top_layer_mod = @import("../top_layer.zig");
 const svg_use_shadow = @import("../svg_use_shadow.zig");
 const view_transition_tree = @import("../view_transitions.zig");
 const selector_matching = @import("../selector_matching.zig");
+const attribute_values = @import("../attribute_values.zig");
 const html_pseudo_classes = @import("../html_pseudo_classes.zig");
 const hooks = @import("hooks.zig");
 const sheet_mod = @import("sheet.zig");
@@ -4083,6 +4084,8 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     if (rare.animations.updated) |updated| if (updated.eql(inputs) and !rare.animations.updated_volatile) {
         if (!rare.invalidation.pending) return;
         rare.invalidation.pending = false;
+        const lookups = beginClassLookups(document);
+        defer endClassLookups(lookups);
         const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
         defer script_timing.endStyleOrLayoutWork(style_work);
         // Marks it could not finish walking may be gone: the next update
@@ -4100,6 +4103,8 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     // a script forced (updateStyleForRead: the pending script's forced style
     // duration). Nothing else of step 16 is inside it: its pending
     // animations can settle a promise, an entry point of its own.
+    const lookups = beginClassLookups(document);
+    defer endClassLookups(lookups);
     const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
     defer script_timing.endStyleOrLayoutWork(style_work);
     // Every mark is passed (updateSubtree clears them).
@@ -4107,6 +4112,26 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     rare.animations.updated_volatile = updateSubtree(engine.allocator, root) catch return;
     // The update itself may move nothing it is keyed on; record what it saw.
     rare.animations.updated = inputs;
+}
+
+/// A style update of `document` keeps its class-name look-ups (GitHub
+/// #315, attribute_values.Table.findForStyle): each selector class name is
+/// looked up in its Browser's values table once per update, not once per
+/// check - Blink's selectors hold their class names as atoms, compared by
+/// identity (SelectorChecker::CheckOne). Returns the table to end with
+/// `endClassLookups` (in a defer: an error exit or an update inside an
+/// update never leaves the look-ups kept, nor empties them under an outer
+/// one - they nest by a count). Null when the Browser has no values table
+/// yet (no class value made one).
+fn beginClassLookups(document: *runtime.Instance) ?*attribute_values.Table {
+    const scope = document.ctx.browser_scope orelse return null;
+    const table = attribute_values.classTable(scope) orelse return null;
+    table.beginStyleLookups();
+    return table;
+}
+
+fn endClassLookups(table: ?*attribute_values.Table) void {
+    if (table) |t| t.endStyleLookups();
 }
 
 /// The step-16 update when no style input of the whole document moved: the

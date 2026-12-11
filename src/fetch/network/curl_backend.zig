@@ -259,6 +259,24 @@ pub const LibcurlBackend = struct {
         /// (lib/transfer.c Curl_retry_request) - which is the one automatic
         /// retry RFC 9110 9.2.2 allows (FetchJob.retryEmptyResponse).
         requests_sent: u32 = 0,
+        /// The TLS handshake's own cap (NetworkRequest.
+        /// tls_handshake_timeout_ms, Chrome's 30 s), timed from the moment a
+        /// handshake begins - kit/curl counts each in `handshakes`, through
+        /// the handle's CURLOPT_PRIVATE - to the moment the request can go
+        /// out (`beforeEachRequest`): `progressCallback` ends a handshake
+        /// past it (`tls_timed_out`), and the network thread wakes for it
+        /// (Transfer.tlsHandshakeDeadlineNs). 0: no cap. A kit that cannot
+        /// see handshakes begin (kit_curl.options.handshakes_observed false:
+        /// a system libcurl) leaves every handshake uncapped but for the
+        /// connect cap.
+        tls_cap_ns: u64 = 0,
+        handshakes: kit_curl.options.Handshakes = .{},
+        /// How many of `handshakes.begun` the transfer has timed, and when
+        /// the one under way began (the platform's monotonic clock; 0: none
+        /// under way).
+        tls_seen: u32 = 0,
+        tls_started_ns: u64 = 0,
+        tls_timed_out: bool = false,
 
         // Strings that must persist until request completes (curl doesn't copy them)
         url_z: ?[:0]u8 = null,
@@ -574,6 +592,11 @@ pub const LibcurlBackend = struct {
             // CURL_HTTP_VERSION_2TLS above: ALPN offers h2 (and so ALPS).
             .offers_http2 = request.http_version == .http_2,
         });
+        // The TLS handshake's own cap (backend.tls_handshake_cap_ms): kit/
+        // curl counts the handle's handshakes as each begins, and the
+        // progress callback times the one under way.
+        ctx.tls_cap_ns = @as(u64, request.tls_handshake_timeout_ms) * std.time.ns_per_ms;
+        if (ctx.tls_cap_ns > 0) kit_curl.options.trackHandshakes(handle, &ctx.handshakes);
 
         // The request's priority (Fetch "fetch" step 15's internal priority):
         // on HTTP/2, RFC 9218's `priority` field and the HEADERS frame's
@@ -844,6 +867,22 @@ pub const Transfer = struct {
         allocator.destroy(self);
     }
 
+    /// When the TLS handshake under way reaches its cap (the platform's
+    /// monotonic clock, ns), or null with none under way: the network thread
+    /// wakes then, for the progress callback to end it
+    /// (`tlsHandshakeOverCap`). Read on the thread that drives the transfer.
+    pub fn tlsHandshakeDeadlineNs(self: *const Transfer) ?u64 {
+        if (self.ctx.tls_cap_ns == 0 or self.ctx.tls_started_ns == 0) return null;
+        return self.ctx.tls_started_ns + self.ctx.tls_cap_ns;
+    }
+
+    /// The transfer was ended at its TLS handshake's cap: a timeout, as
+    /// Chrome's ERR_TIMED_OUT from SSLConnectJob's timer.
+    fn tlsHandshakeTimedOut(self: *const Transfer) NetworkError {
+        log.warn("{s} {s} failed: its TLS handshake took more than {d} ms (RequestTimeout)", .{ self.method, self.url, self.ctx.tls_cap_ns / std.time.ns_per_ms });
+        return NetworkError.RequestTimeout;
+    }
+
     /// Whether the response's headers are all in - the status line and
     /// header fields of the final (non-1xx) block.
     pub fn headersComplete(self: *const Transfer) bool {
@@ -999,6 +1038,7 @@ pub const Transfer = struct {
     /// a response.
     pub fn outcome(self: *Transfer, result: curl.CURLcode) NetworkError!void {
         if (self.ctx.aborted.load(.seq_cst)) return NetworkError.Aborted;
+        if (self.ctx.tls_timed_out) return self.tlsHandshakeTimedOut();
         if (self.ctx.decode_failed) return self.decodingFailed();
         if (result == curl.CURLE_OK) return;
         const end = self.ctx.head_end orelse self.ctx.raw_headers.items.len;
@@ -1036,6 +1076,7 @@ pub const Transfer = struct {
 
         // Check for abort
         if (ctx.aborted.load(.seq_cst)) return NetworkError.Aborted;
+        if (ctx.tls_timed_out) return self.tlsHandshakeTimedOut();
 
         // Parse headers from raw header data. This has to happen before the
         // error check below, which needs the response's framing headers to tell
@@ -1507,6 +1548,9 @@ test "the reason-phrase is the status line after its code, whatever it holds" {
 /// `Transfer.create` before the request is configured).
 fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) callconv(.c) c_int {
     const ctx: *LibcurlBackend.CallbackContext = @ptrCast(@alignCast(clientp.?));
+    // The connection is made, its TLS handshake done: the TLS cap stops.
+    ctx.tls_seen = ctx.handshakes.begun;
+    ctx.tls_started_ns = 0;
     ctx.connection_http2 = negotiatedHttp2(@ptrCast(ctx.easy.?));
     // Two handshakes of a burst to one destination can finish in the same
     // turn of the network thread, before it hears of either (scheduler.zig
@@ -1574,7 +1618,32 @@ fn progressCallback(
     if (ctx.aborted.load(.seq_cst)) {
         return 1;
     }
+    if (tlsHandshakeOverCap(ctx)) {
+        ctx.tls_timed_out = true;
+        return 1;
+    }
     return 0;
+}
+
+/// Whether the TLS handshake under way has taken longer than its cap. curl
+/// runs the progress callback for every handle of a multi handle each time
+/// it is performed - while connecting too (lib/multi.c multi_runsingle calls
+/// Curl_pgrsUpdate whenever the handle has a connection) - so a handshake
+/// kit/curl counted since the last call is timed from this call: the same
+/// curl_multi_perform as its SSL callback, before the network thread waits
+/// again (Transfer.tlsHandshakeDeadlineNs bounds that wait). Chrome's
+/// SSLConnectJob::DoSSLConnect does the same with its timer: reset to
+/// kSSLHandshakeTimeout as the handshake starts.
+fn tlsHandshakeOverCap(ctx: *LibcurlBackend.CallbackContext) bool {
+    if (ctx.tls_cap_ns == 0) return false;
+    const now = platform.monotonicNow().ns;
+    if (ctx.handshakes.begun != ctx.tls_seen) {
+        ctx.tls_seen = ctx.handshakes.begun;
+        ctx.tls_started_ns = now;
+        return false;
+    }
+    if (ctx.tls_started_ns == 0) return false;
+    return now -| ctx.tls_started_ns >= ctx.tls_cap_ns;
 }
 
 /// Whether a curl receive error is really the clean end of a body whose only

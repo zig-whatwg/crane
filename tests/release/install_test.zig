@@ -398,7 +398,15 @@ const Fixture = struct {
             \\stty rows "$CRANE_TEST_ROWS" cols "$CRANE_TEST_COLS"
             \\stty -g >"$CRANE_TEST_DIR/stty.before"
             \\rm -f "$CRANE_TEST_DIR/status" "$CRANE_TEST_DIR/stty.after"
-            \\/bin/sh "$CRANE_TEST_SCRIPT" "$@"
+            \\# CRANE_TEST_STTY_FAIL: an stty that fails, first on the installer's PATH only.
+            \\stub=""
+            \\if [ -n "${CRANE_TEST_STTY_FAIL:-}" ]; then
+            \\    mkdir -p "$CRANE_TEST_DIR/stub"
+            \\    printf '#!/bin/sh\nexit 1\n' >"$CRANE_TEST_DIR/stub/stty"
+            \\    chmod +x "$CRANE_TEST_DIR/stub/stty"
+            \\    stub="$CRANE_TEST_DIR/stub:"
+            \\fi
+            \\PATH="$stub$PATH" /bin/sh "$CRANE_TEST_SCRIPT" "$@"
             \\echo $? >"$CRANE_TEST_DIR/status"
             \\stty -g >"$CRANE_TEST_DIR/stty.after"
             \\
@@ -1036,7 +1044,7 @@ test "install: with no option and no terminal it installs nothing and prints the
     }
 }
 
-test "install: a terminal that cannot draw the menu (TERM=dumb, CI set, a window under 60x20, no /dev/tty) gets the flags instead, and nothing is installed" {
+test "install: a terminal that cannot draw the menu (TERM=dumb, CI set, a window under 40x12, no /dev/tty) gets the flags instead, and nothing is installed" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var f: Fixture = try .init(arena.allocator());
@@ -1045,8 +1053,8 @@ test "install: a terminal that cannot draw the menu (TERM=dumb, CI set, a window
     const cases = [_]struct { t: Terminal, env: []const [2][]const u8, why: []const u8 }{
         .{ .t = .{ .term = "dumb" }, .env = &.{}, .why = "TERM is dumb" },
         .{ .t = .{}, .env = &.{.{ "CI", "true" }}, .why = "CI is set" },
-        .{ .t = .{ .rows = 10, .cols = 40 }, .env = &.{}, .why = "40x10" },
-        .{ .t = .{ .rows = 30, .cols = 59 }, .env = &.{}, .why = "59x30" },
+        .{ .t = .{ .rows = 11, .cols = 40 }, .env = &.{}, .why = "40x11" },
+        .{ .t = .{ .rows = 30, .cols = 39 }, .env = &.{}, .why = "39x30" },
     };
     for (cases) |case| {
         const r = try f.runTerminal(linux_x86, &.{}, case.env, case.t);
@@ -1409,6 +1417,138 @@ test "install: in the menu a component the nightly lacks says so and cannot be c
     try testing.expectEqual(@as(u8, 0), r.code);
     try testing.expect(!f.exists(nightly_dir ++ "/lib"));
     try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+}
+
+/// The compact menu's last line; the full menu's "q quits" holds it too.
+const compact_ready = "q quit";
+const compact_note = [_][]const u8{
+    "Sent to Sentry: build, OS, crash kind,",
+    "stack offsets. No URLs, pages or IDs.",
+};
+
+/// Installing on a terminal without the menu asks about crash reports once.
+const answer_crash_question: []const Step = &.{.{ .wait = "[y/N]", .keys = "n\r" }};
+
+/// The one line the installer prints when the menu is skipped and no option
+/// chose the parts: from "install: no menu:" to the end of the line.
+fn noMenuLine(screen: []const u8) ![]const u8 {
+    const key = "install: no menu: ";
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, screen, key));
+    const at = std.mem.indexOf(u8, screen, key).?;
+    const end = std.mem.indexOfAnyPos(u8, screen, at, "\r\n") orelse screen.len;
+    const line = screen[at..end];
+    // Plain text: no escape codes, as the terminal may not draw them.
+    try testing.expect(std.mem.indexOfScalar(u8, line, 0x1b) == null);
+    try expectContains(line, "--components=cli,lib,symbols");
+    try expectContains(line, "installing the program");
+    return line;
+}
+
+test "install: a skipped menu with options that choose no parts says why in one plain line, then installs the program" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const cases = [_]struct { t: Terminal, env: []const [2][]const u8, why: []const []const u8, how: []const u8 }{
+        .{ .t = .{ .term = "dumb" }, .env = &.{}, .why = &.{"TERM is dumb"}, .how = "interactive terminal" },
+        .{ .t = .{ .term = null }, .env = &.{}, .why = &.{ "TERM is not set", "TERM is dumb" }, .how = "interactive terminal" },
+        .{ .t = .{}, .env = &.{.{ "CI", "true" }}, .why = &.{"CI is set"}, .how = "interactive terminal" },
+        .{ .t = .{}, .env = &.{.{ "CRANE_TEST_STTY_FAIL", "1" }}, .why = &.{"stty cannot read the terminal"}, .how = "interactive terminal" },
+        .{ .t = .{ .rows = 10, .cols = 30 }, .env = &.{}, .why = &.{"this terminal is 30x10 and the menu needs 40x12"}, .how = "Enlarge the window" },
+        .{ .t = .{ .rows = 11, .cols = 40 }, .env = &.{}, .why = &.{"this terminal is 40x11 and the menu needs 40x12"}, .how = "Enlarge the window" },
+        .{ .t = .{ .rows = 30, .cols = 39 }, .env = &.{}, .why = &.{"this terminal is 39x30 and the menu needs 40x12"}, .how = "Enlarge the window" },
+    };
+    for (cases) |case| {
+        for ([_][]const []const u8{ &.{ "--version", "nightly-2026-12-03" }, &.{"--modify-path"} }) |args| {
+            var t = case.t;
+            t.steps = answer_crash_question;
+            const r = try f.runTerminal(linux_x86, args, case.env, t);
+            try testing.expectEqual(@as(u8, 0), r.code);
+            const line = try noMenuLine(r.screen);
+            var found = false;
+            for (case.why) |why| {
+                if (std.mem.indexOf(u8, line, why) != null) found = true;
+            }
+            if (!found) {
+                std.debug.print("no reason in: {s}\n", .{line});
+                return error.TestUnexpectedResult;
+            }
+            try expectContains(line, case.how);
+            try testing.expect(std.mem.indexOf(u8, r.screen, menu_ready) == null);
+            try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+            try expectSameTerminal(r);
+            try f.tmp.dir.deleteTree(testing.io, "home");
+        }
+    }
+    // Options that choose parts say nothing: the flags are the answer.
+    const flags = try f.runTerminal(linux_x86, &.{"--cli"}, &.{}, .{ .rows = 10, .cols = 30, .steps = answer_crash_question });
+    try testing.expectEqual(@as(u8, 0), flags.code);
+    try testing.expect(std.mem.indexOf(u8, flags.screen, "no menu") == null);
+    // No /dev/tty: a session of its own has none (util-linux's setsid(1)).
+    if (builtin.os.tag != .linux) return;
+    const env = try f.environ(linux_x86, &.{.{ "TERM", "xterm-256color" }});
+    const result = std.process.run(f.a, testing.io, .{ .argv = &.{ "setsid", "-w", "/bin/sh", fixtures.install_script, "--version", "nightly-2026-12-03" }, .environ_map = &env }) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    try testing.expectEqual(@as(u8, 0), switch (result.term) {
+        .exited => |c| c,
+        else => 255,
+    });
+    const line = try noMenuLine(result.stderr);
+    try expectContains(line, "/dev/tty does not open");
+}
+
+test "install: from 40x12 to under 60x20 the compact menu: the same rows and keys, no mark, no tagline, two lines for the crash reports" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const quit: []const Step = &.{.{ .wait = compact_ready, .keys = "q" }};
+    for ([_]Terminal{
+        .{ .rows = 12, .cols = 40, .steps = quit },
+        .{ .rows = 19, .cols = 59, .steps = quit },
+        .{ .rows = 20, .cols = 59, .steps = quit },
+        .{ .rows = 19, .cols = 60, .steps = quit },
+        .{ .rows = 12, .cols = 120, .steps = quit },
+    }) |t| {
+        const r = try f.runTerminal(linux_x86, &.{}, &.{}, t);
+        try testing.expectEqual(@as(u8, 1), r.code);
+        for ([_][]const u8{ "C R A N E", "nightly-2026-12-03", " for linux-x86_64", "> [x] Program", "  [ ] Library", "  [ ] Debug symbols", "  [ ] Crash reports", "not set (off)", "j/k move  space check  enter go  q quit" }) |word| try expectContains(r.screen, word);
+        for (compact_note) |line| try expectContains(r.screen, line);
+        try testing.expect(std.mem.indexOf(u8, r.screen, "-==-") == null);
+        try testing.expect(std.mem.indexOf(u8, r.screen, "The browser, minus the pixels.") == null);
+        try testing.expect(std.mem.indexOf(u8, r.screen, "no menu") == null);
+        try expectNothingInstalled(f);
+        try expectSameTerminal(r);
+    }
+}
+
+test "install: in the compact menu the keys are the full menu's: j and k move, Space checks, Enter installs, a notice stands in two lines" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const t: Terminal = .{ .rows = 12, .cols = 40, .steps = &.{.{ .wait = compact_ready, .keys = "j \r" }} };
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, t);
+    try testing.expectEqual(@as(u8, 0), r.code);
+    try testing.expect(f.exists(nightly_dir ++ "/lib"));
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    try expectSameTerminal(r);
+    // Nothing checked: Enter says what to check first, in the notice's two lines.
+    try f.tmp.dir.deleteTree(testing.io, "home");
+    const none = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .rows = 12, .cols = 40, .steps = &.{
+        .{ .wait = compact_ready, .keys = " \r" },
+        .{ .wait = "symbols first.", .keys = "q" },
+    } });
+    try testing.expectEqual(@as(u8, 1), none.code);
+    try expectContains(none.screen, "Check the program, the library");
+    try expectNothingInstalled(f);
+    // Under the compact minimum a part-choosing flag still replaces it.
+    try expectSameTerminal(none);
 }
 
 test "install: from 80x24 the mark settles beside the menu, once (CRANE_NO_ANIMATION: at rest); below 80x24 the menu has no mark" {
