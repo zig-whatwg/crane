@@ -137,6 +137,22 @@ pub const Cell = struct {
     latest_time: []const u8 = "",
     engine_info: journal.Engine,
     host: journal.Host,
+    /// Each ok run's own figure, in its order: the median sample (ms), the
+    /// instructions per operation (`instructionFigure`'s unit), the steady
+    /// footprint (the end's where no steady one was read) and the peak - what
+    /// a ratio's range and a noisy row are read from (`rangeOf`; the Linux
+    /// series, docs/performance.md).
+    run_time_ms: []const f64 = &.{},
+    run_instr: []const f64 = &.{},
+    run_steady: []const u64 = &.{},
+    run_peak: []const u64 = &.{},
+    /// The median over runs of the instructions per operation: a timed row's
+    /// instructions between its marks over its samples' operations; a
+    /// chain's, a start-up's or a gc_bench row's whole count.
+    instr_per_op: ?f64 = null,
+    /// The median over runs of the processes the engine's set held at the
+    /// workload's last mark.
+    processes: ?u32 = null,
 
     /// Time per operation, microseconds (timed rows).
     pub fn perOpUs(c: Cell) ?f64 {
@@ -188,7 +204,56 @@ pub const Cell = struct {
         const p = c.peak orelse return null;
         return @floatFromInt(p);
     }
+
+    /// The figure compared for instructions (the Linux series' first
+    /// measure): per operation for a timed row, the whole count for a chain,
+    /// a start-up or a gc_bench row; null where the host counted none.
+    pub fn instructionFigure(c: Cell) ?f64 {
+        _ = c;
+        return null;
+    }
 };
+
+/// A Cell's four figures the Linux series reads per row.
+pub const Figure = enum { instructions, time, steady, peak };
+
+/// A figure of `c` (`Cell.instructionFigure`, `timeFigure`, `memoryFigure`, `peakFigure`).
+pub fn figureOf4(c: *const Cell, f: Figure) ?f64 {
+    return switch (f) {
+        .instructions => c.instructionFigure(),
+        .time => c.timeFigure(),
+        .steady => c.memoryFigure(),
+        .peak => c.peakFigure(),
+    };
+}
+
+/// A row is noisy when its runs' range is more than this share of its
+/// median (the Linux series: a browser's tail is its own engine's - lesson
+/// testing-instruction-counts-carry-between-hosts-time-does-not.md).
+pub const noisy_spread = 0.10;
+
+/// The range of a figure over a cell's runs, in the figure's own unit.
+pub const Range = struct {
+    lo: f64,
+    hi: f64,
+    median: f64,
+
+    pub fn spread(r: Range) f64 {
+        return if (r.median > 0) (r.hi - r.lo) / r.median else 0;
+    }
+
+    pub fn noisy(r: Range) bool {
+        return r.spread() > noisy_spread;
+    }
+};
+
+/// The range of `f` over `c`'s runs; null where the figure is not a run's
+/// own (a page chain's level, an instances row's slope) or there is none.
+pub fn rangeOf(c: *const Cell, f: Figure) ?Range {
+    _ = c;
+    _ = f;
+    return null;
+}
 
 /// A row whose launches read in two levels (lane mem1, 2026-11-15; the
 /// user: print both levels with their counts, and compare two sides level
@@ -473,6 +538,12 @@ pub const Versus = struct {
     time_n: usize = 0,
     memory_ratio: ?f64 = null,
     memory_n: usize = 0,
+    /// Instructions and the peak (the Linux series reads both; a macOS
+    /// round's page prints neither in its headline).
+    instr_ratio: ?f64 = null,
+    instr_n: usize = 0,
+    peak_ratio: ?f64 = null,
+    peak_n: usize = 0,
 };
 
 /// Whether a workload counts in the headline: start-up and the harness's own
@@ -3773,4 +3844,65 @@ test "headline: every browser's figures run over the one workload set every brow
     const common_card = try card.render(a, .{ .round = 0, .common = set.len });
     const other_card = try card.render(a, .{ .round = 0, .common = set.len + 40 });
     try testing.expect(!std.mem.eql(u8, common_card, other_card));
+}
+
+/// `timed`, with the instructions its marks counted and its process count.
+fn timedCounted(arena: Allocator, round: u32, name: EngineName, version: []const u8, workload: []const u8, run: u32, sample: f64, footprint: u64, instructions: ?u64, processes: u32) !journal.Record {
+    var r = try timed(arena, round, name, version, workload, run, sample, footprint);
+    r.instructions = instructions;
+    r.memory.?.processes = processes;
+    return r;
+}
+
+test "instructions per operation, and each figure's range over its runs: a row whose runs spread over 10% is noisy" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `timed` makes two samples of 1,000 operations: 2,000 operations a run.
+    var records = [_]journal.Record{
+        try timedCounted(a, 0, .chrome, "160", "dom.a", 0, 10, 400, 1_000_000, 9),
+        try timedCounted(a, 0, .chrome, "160", "dom.a", 1, 12, 420, 1_100_000, 9),
+        try timedCounted(a, 0, .chrome, "160", "dom.a", 2, 11, 410, 1_300_000, 11),
+        try timedCounted(a, 0, .crane, "abc", "dom.a", 0, 20, 100, 2_000_000, 1),
+        try timedCounted(a, 0, .crane, "abc", "dom.a", 1, 20, 100, 2_000_000, 1),
+        try timedCounted(a, 0, .crane, "abc", "dom.a", 2, 20, 101, 2_010_000, 1),
+        try timedCounted(a, 0, .crane, "abc", "dom.b", 0, 20, 100, null, 1),
+    };
+    records[1].memory.?.footprint_peak = 500;
+    const m = try build(a, &records);
+    const ch = m.current(0, .chrome, "dom.a").?;
+    try testing.expectApproxEqAbs(@as(f64, 550), ch.instructionFigure().?, 1e-9);
+    try testing.expectEqual(@as(?u32, 9), ch.processes);
+    const ri = rangeOf(ch, .instructions).?;
+    try testing.expectApproxEqAbs(@as(f64, 500), ri.lo, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 650), ri.hi, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 550), ri.median, 1e-9);
+    try testing.expect(ri.noisy());
+    // Time per operation (us): 10, 12 and 11 ms over 1,000 operations a sample.
+    const rt = rangeOf(ch, .time).?;
+    try testing.expectApproxEqAbs(@as(f64, 10), rt.lo, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 12), rt.hi, 1e-9);
+    try testing.expect(rt.noisy()); // 2 / 11 = .18
+    const rs = rangeOf(ch, .steady).?;
+    try testing.expectApproxEqAbs(@as(f64, 400), rs.lo, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 420), rs.hi, 1e-9);
+    try testing.expect(!rs.noisy()); // 20 / 410 = .049
+    try testing.expectApproxEqAbs(@as(f64, 500), rangeOf(ch, .peak).?.hi, 1e-9);
+    const cr = m.current(0, .crane, "dom.a").?;
+    try testing.expectApproxEqAbs(@as(f64, 1000), cr.instructionFigure().?, 1e-9);
+    try testing.expect(!rangeOf(cr, .instructions).?.noisy());
+    try testing.expectEqual(@as(?u32, 1), cr.processes);
+    // No instructions counted: no figure and no range.
+    const nb = m.current(0, .crane, "dom.b").?;
+    try testing.expectEqual(@as(?f64, null), nb.instructionFigure());
+    try testing.expectEqual(@as(?Range, null), rangeOf(nb, .instructions));
+}
+
+test "round 14's note says what the two query rows' memory was: the collector's phase, not a regression" {
+    const note = roundNote(14).?;
+    try testing.expect(std.mem.indexOf(u8, note, "under investigation") == null);
+    try testing.expect(std.mem.indexOf(u8, note, "A regression") == null);
+    try testing.expect(std.mem.indexOf(u8, note, "dom.query-selector-all") != null);
+    try testing.expect(std.mem.indexOf(u8, note, "not a regression") != null);
+    try testing.expect(std.mem.indexOf(u8, note, "scavenge") != null);
 }

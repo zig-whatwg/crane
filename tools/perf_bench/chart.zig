@@ -39,7 +39,31 @@ pub const Trend = struct {
     x_title: []const u8 = "",
     width: f64 = 360,
     height: f64 = 232,
+    /// Each point's place on the x axis, 0 (the first) to 1 (the last): a date scale
+    /// (`dateScale`). Null: the points evenly spaced, one round per step.
+    x_at: ?[]const f64 = null,
+    /// A change of method just before this point (docs/performance.md, "The Linux series":
+    /// round 14L follows round 14 on another host and another measure): a marker between it and
+    /// the point before, labelled `break_label`, and the line broken there - the two sides are
+    /// joined only through their common point, never by a segment that reads as a change.
+    break_before: ?usize = null,
+    break_label: []const u8 = "",
 };
+
+/// The days since 1970-01-01 of an ISO date ("2026-12-10"); null for anything else.
+pub fn dayOf(date: []const u8) ?i64 {
+    _ = date;
+    return null;
+}
+
+/// Each date's place between the first and the last (0 to 1), for `Trend.x_at`: a date scale, so
+/// that a week of daily points and five weekly rounds take the room their days took. All on one
+/// day (or one point): evenly spaced instead. Null when a date does not read.
+pub fn dateScale(arena: std.mem.Allocator, dates: []const []const u8) !?[]const f64 {
+    _ = arena;
+    _ = dates;
+    return null;
+}
 
 const pad = struct {
     const l = 42.0;
@@ -451,6 +475,73 @@ test "forty rounds: labels are thinned, the latest round and value always labell
     // Thinning removes text only: a round is still a dot with its tooltip.
     try testing.expectEqual(@as(usize, 40), std.mem.count(u8, svg, "class=\"trend-dot\""));
     try testing.expectEqual(@as(usize, 40), std.mem.count(u8, svg, "<title>"));
+}
+
+test "a date scale: each point's place between the first date and the last; one day or one point evenly spaced; a date that does not read, none" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqual(@as(?i64, 20_432), dayOf("2025-12-10"));
+    try testing.expectEqual(@as(?i64, 0), dayOf("1970-01-01"));
+    try testing.expectEqual(@as(?i64, 59), dayOf("1970-03-01"));
+    try testing.expectEqual(@as(?i64, null), dayOf("2026-13-01"));
+    try testing.expectEqual(@as(?i64, null), dayOf("12/10/2026"));
+    const x = (try dateScale(a, &.{ "2026-11-05", "2026-11-06", "2026-11-15" })).?;
+    try testing.expectEqual(@as(usize, 3), x.len);
+    try testing.expectApproxEqAbs(@as(f64, 0), x[0], 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 0.1), x[1], 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 1), x[2], 1e-9);
+    // Two rounds on the same day are one place: 14 and 14L.
+    const same = (try dateScale(a, &.{ "2026-12-03", "2026-12-10", "2026-12-10", "2026-12-17" })).?;
+    try testing.expectApproxEqAbs(same[1], same[2], 1e-9);
+    const one_day = (try dateScale(a, &.{ "2026-12-10", "2026-12-10" })).?;
+    try testing.expectApproxEqAbs(@as(f64, 0), one_day[0], 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 1), one_day[1], 1e-9);
+    try testing.expectEqual(@as(?[]const f64, null), try dateScale(a, &.{ "2026-12-10", "soon" }));
+}
+
+test "a date-scaled trend: the points sit at their dates, the first and the last at the plot's insets" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: Io.Writer.Allocating = .init(a);
+    const points = [_]Point{ .{ .label = "Round 0" }, .{ .label = "Round 1" }, .{ .label = "Round 2" } };
+    try trendChart(&out.writer, &points, .{ .aria = "t", .values = &.{ 1.0, 0.9, 0.8 }, .titles = &.{ "a", "b", "c" }, .x_at = &.{ 0, 0.1, 1 } });
+    const svg = out.written();
+    // The plot runs from pad.l + inset (82) to width - pad.r - inset (310): 0.1 of 228 is 22.8.
+    try testing.expect(std.mem.indexOf(u8, svg, "class=\"trend-dot\" cx=\"82.0\"") != null);
+    try testing.expect(std.mem.indexOf(u8, svg, "class=\"trend-dot\" cx=\"104.8\"") != null);
+    try testing.expect(std.mem.indexOf(u8, svg, "class=\"trend-dot\" cx=\"310.0\"") != null);
+}
+
+test "a change of method: a marker before the point, its label, and the line broken there" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: Io.Writer.Allocating = .init(a);
+    const points = [_]Point{ .{ .label = "13" }, .{ .label = "14" }, .{ .label = "14L" }, .{ .label = "15L" } };
+    try trendChart(&out.writer, &points, .{
+        .aria = "t",
+        .values = &.{ 0.36, 0.35, 0.35, 0.34 },
+        .titles = &.{ "a", "b", "c", "d" },
+        .x_at = &.{ 0, 0.5, 0.5, 1 },
+        .break_before = 2,
+        .break_label = "method change: macOS wall time -> Linux instructions",
+    });
+    const svg = out.written();
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, svg, "class=\"break\""));
+    try testing.expect(std.mem.indexOf(u8, svg, "method change: macOS wall time -&gt; Linux instructions</text>") != null);
+    // The marker stands where the two points are (x = 196.0, halfway).
+    try testing.expect(std.mem.indexOf(u8, svg, "<line class=\"break\" x1=\"196.0\" x2=\"196.0\"") != null);
+    // The line: two pieces, the second starting again at the first point after the change.
+    const d_start = std.mem.indexOf(u8, svg, "class=\"trend-line\" d=\"").? + "class=\"trend-line\" d=\"".len;
+    const d = svg[d_start..std.mem.indexOfScalarPos(u8, svg, d_start, '"').?];
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, d, " M"));
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, d, " L"));
+    // Without a change there is no marker.
+    var plain: Io.Writer.Allocating = .init(a);
+    try trendChart(&plain.writer, &points, .{ .aria = "t", .values = &.{ 0.36, 0.35, 0.35, 0.34 }, .titles = &.{ "a", "b", "c", "d" } });
+    try testing.expect(std.mem.indexOf(u8, plain.written(), "class=\"break\"") == null);
 }
 
 test "a sparkline: two rounds or more, the latest dotted, no dashed step" {
