@@ -1,5 +1,5 @@
 //! The site busynav1_console_open_test.zig navigates from and to (GH #220):
-//! a busy page and the plain page `.open` goes to - the two of
+//! a busy page, a hung one and the plain page `.open` goes to - the ones of
 //! tests/devtools/busynav1_site.zig the console needs (a test root cannot
 //! import a file outside its directory). One request per connection
 //! (`Connection: close`), each answered on a thread of its own, over
@@ -9,6 +9,7 @@
 //! - `/heavy.html`: 4 setTimeout(0) chains whose every task runs 500 ms - a
 //!   page whose tasks each return, but whose queue always holds about 2 s
 //!   of them.
+//! - `/hang.html`: a page whose script, 50 ms after its load, never returns.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -20,6 +21,8 @@ pub const heavy_html =
     \\for (let i = 0; i < 4; i++) { (function f() { const end = performance.now() + 500; while (performance.now() < end) {} setTimeout(f, 0); })(); }
     \\</script>
 ;
+
+pub const hang_html = "<!doctype html><title>hang</title><p>hang<script>onload = () => setTimeout(() => { for (;;) {} }, 50);</script>";
 
 pub const Site = struct {
     allocator: Allocator,
@@ -80,6 +83,8 @@ pub const Site = struct {
             other_html
         else if (std.mem.eql(u8, target, "/heavy.html"))
             heavy_html
+        else if (std.mem.eql(u8, target, "/hang.html"))
+            hang_html
         else
             null;
         var output: [4096]u8 = undefined;

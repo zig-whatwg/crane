@@ -23,6 +23,9 @@
 //! - `/heavy.html`: 4 setTimeout(0) chains whose every task runs 500 ms - a
 //!   page whose tasks each return, but whose queue always holds about 2 s
 //!   of them.
+//! - `/hang.html`: a page whose script, 50 ms after its load, never returns.
+//! - `/hang-once.html`: the same the first time the tab loads it (its
+//!   sessionStorage remembers), a plain page after.
 //! - `/data?..`: a short text; `/slow?..`: the same after 100 ms;
 //!   `/img?..`: a 1x1 GIF.
 //!
@@ -104,6 +107,8 @@ pub const fetches_html = page("fetches", "<p>fetches", fetches_js);
 pub const fanout_html = page("fanout", "<p>fanout", fanout_js);
 pub const feed_html = page("feed", "<div id=feed></div>", feed_js);
 pub const heavy_html = page("heavy", "<p>heavy", heavy_js);
+pub const hang_html = page("hang", "<p>hang", "onload = () => setTimeout(() => { for (;;) {} }, 50);");
+pub const hang_once_html = page("hang-once", "<p>hang-once", "if (!sessionStorage.looped) { sessionStorage.looped = '1'; onload = () => setTimeout(() => { for (;;) {} }, 50); }");
 pub const mixed_html = page("mixed", "<div id=feed></div>", timers_js ++ messages_js ++ channel_js ++ fetches_js ++ fanout_js ++ feed_js);
 
 /// A 1x1 transparent GIF.
@@ -185,6 +190,10 @@ pub const Site = struct {
             .{ .body = feed_html }
         else if (std.mem.eql(u8, path, "/heavy.html"))
             .{ .body = heavy_html }
+        else if (std.mem.eql(u8, path, "/hang.html"))
+            .{ .body = hang_html }
+        else if (std.mem.eql(u8, path, "/hang-once.html"))
+            .{ .body = hang_once_html }
         else if (std.mem.eql(u8, path, "/mixed.html"))
             .{ .body = mixed_html }
         else if (std.mem.eql(u8, path, "/data"))
