@@ -93,6 +93,11 @@ const WindowRealmState = struct {
     /// (protocol_worlds.zig) are made the same way.
     cross_origin_isolated: bool = false,
     from_snapshot: bool = false,
+    /// [window_agent_microtask_queues] The window agent whose microtask queue
+    /// the realm's context was made with (WindowRealmOptions.agent_cluster,
+    /// or its parent's or creator's), counted by the realm until its end;
+    /// null: the isolate's default queue.
+    window_agent: ?*protocol_agents.WindowAgentQueue = null,
 };
 
 /// What protocol_worlds.zig needs of a Window realm to make a world realm
@@ -106,6 +111,12 @@ pub const WindowRealmFacts = struct {
     from_snapshot: bool,
     /// Detached (`detach`): its world realms ended, and no new one is made.
     detached: bool,
+    /// [window_agent_microtask_queues] The realm's window agent's queue -
+    /// every world's context of the Window is made with it, as Blink's
+    /// LocalWindowProxy::CreateContext passes the window's queue for every
+    /// world - and its key; null and 0 for the default queue.
+    microtask_queue: ?*ffi.MicrotaskQueue,
+    agent_cluster: u64,
 };
 
 /// `realm`'s facts while it is a Window realm made here with its Window
@@ -120,6 +131,8 @@ pub fn windowRealmFacts(realm: Context) ?WindowRealmFacts {
         .cross_origin_isolated = state.cross_origin_isolated,
         .from_snapshot = state.from_snapshot,
         .detached = state.detached != null,
+        .microtask_queue = if (state.window_agent) |queue| queue.v8Queue() else null,
+        .agent_cluster = if (state.window_agent) |queue| queue.key else 0,
     };
 }
 
@@ -339,15 +352,32 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
         },
     }
 
+    // [window_agent_microtask_queues] The window agent whose microtask queue
+    // the context is made with: the one WindowRealmOptions.agent_cluster
+    // names, or - made with 0 - its parent's (a frame's) or creator's (a
+    // popup's); none, the isolate's default, when neither has one. A
+    // context's queue is fixed when it is made (V8 Context::New's
+    // microtask_queue; Blink: LocalWindowProxy::CreateContext).
+    const window_agent: ?*protocol_agents.WindowAgentQueue = blk: {
+        if (options.agent_cluster != 0) break :blk protocol_agents.acquireWindowAgentQueue(isolate, options.agent_cluster);
+        const parent = options.parent orelse break :blk null;
+        const parent_state = realms.get(parent) orelse break :blk null;
+        const queue = parent_state.window_agent orelse break :blk null;
+        protocol_agents.retainWindowAgentQueue(queue);
+        break :blk queue;
+    };
+    errdefer if (window_agent) |queue| protocol_agents.releaseWindowAgentQueue(queue);
+    const microtask_queue: ?*ffi.MicrotaskQueue = if (window_agent) |queue| queue.v8Queue() else null;
+
     // The context: restored from the snapshot, whose global already has the
     // WebIDL interfaces (~2 ms), or made afresh with them defined below
     // (~40 ms) - always on an engine without snapshots.
     const context: *ffi.Context = blk: {
         if (options.from_snapshot and @import("protocol.zig").capabilities.restores_snapshots != .unsupported) {
             const made = if (reused_proxy) |proxy|
-                ffi.v8_Context_NewFromSnapshotWithGlobal(isolate, proxy)
+                ffi.v8_Context_NewFromSnapshotWithGlobal(isolate, proxy, microtask_queue)
             else
-                ffi.v8_Context_NewFromSnapshot(isolate);
+                ffi.v8_Context_NewFromSnapshot(isolate, microtask_queue);
             if (made) |c| break :blk c;
             log.debug("the snapshot's context could not be made; building the realm afresh", .{});
         }
@@ -362,9 +392,9 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
         // The context keeps what it needs of the template; the handle is ours.
         defer ffi.v8_ObjectTemplate_Dispose(global_template);
         const made = if (reused_proxy) |proxy|
-            ffi.v8_Context_NewWithGlobalTemplateAndProxy(isolate, global_template, proxy)
+            ffi.v8_Context_NewWithGlobalTemplateAndProxy(isolate, global_template, proxy, microtask_queue)
         else
-            ffi.v8_Context_NewWithGlobalTemplate(isolate, global_template);
+            ffi.v8_Context_NewWithGlobalTemplate(isolate, global_template, microtask_queue);
         break :blk made orelse return error.OperationFailed;
     };
     // Every realm keeps its own security token - V8's default, its global
@@ -423,6 +453,9 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     // The realm's Browser, before any platform object of it exists - its
     // Window comes from that Browser's slab and arena.
     realm.browser_scope = options.browser_scope;
+    // [window_agent_microtask_queues] Its window agent's key, before its
+    // Window is made: what the host finds its per-window-agent state by.
+    realm.agent_cluster = if (window_agent) |queue| queue.key else 0;
     // HTML 8.1.3.5, as the host determined it: recorded before any interface
     // object is made, since a realm that is not a secure context exposes no
     // [SecureContext] construct (WebIDL 3.3.13).
@@ -492,6 +525,7 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
         .allocator = allocator,
         .cross_origin_isolated = options.agent_cluster_cross_origin_isolated,
         .from_snapshot = options.from_snapshot,
+        .window_agent = window_agent,
     };
     errdefer state.children.deinit(state.allocator);
     // Room for a parentless predecessor (E1 below), taken before the realm is
@@ -1176,6 +1210,9 @@ fn endRealm(realm: Context, how: engine.WindowRealmEnd) void {
     const state = if (realms) |r| (if (r.fetchRemove(realm)) |kv| kv.value else null) else null;
     const detached: ?*Detached = if (state) |s| s.detached else null;
     defer if (state) |s| s.allocator.destroy(s);
+    // [window_agent_microtask_queues] Its window agent loses a realm; the
+    // queue goes once a checkpoint finds it done.
+    if (state) |s| if (s.window_agent) |queue| protocol_agents.releaseWindowAgentQueue(queue);
     if (state) |s| if (s.parent) |parent| {
         if (realms.?.get(parent)) |ps| removeChild(ps, realm);
     };

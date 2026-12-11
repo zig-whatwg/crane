@@ -227,10 +227,16 @@ switches the whole context's checks (an atomic override); and its DevTools fetch
 per installing thread, so each Browser's DevTools still hears only its own fetches, and a Browser's end
 clears its thread's. The rest of the profile column above moves batch by batch
 (tmp/plans/conc1-design.md sections 9-12).
-A shared Profile is in memory only (`error.SharedProfileWithDirectory`): the profile directory - its
-lock, its SQLite stores, the storage sequence and commit timers, and the HTTP cache's persistence -
-moves to the Profile with the network in batch B5 ([ruling conc1-19]); until then a context made with
-`--user-data-dir` keeps one renderer.
+Since B5c-1 a Profile may have a profile directory (`Profile.Options.profile_dir`): the directory's
+lock, its stores, their writer (the storage sequence) and the commit timers are the Profile's, made by
+`Profile.create` before any Browser - the timers on the Profile's own thread (`browser/profile_thread.zig`),
+as Chrome's browser process keeps a BrowserContext's stores apart from its renderers. A Browser of the
+Profile names that directory or none (`error.ProfileDirectoryDiffers`) and writes nothing of it at its end;
+the Profile's last release writes everything still pending, stops its thread and the sequence, then lets
+the directory go. The Profile's thread also answers memory pressure (a Browser's platform event, the
+Profile heap's hook): the Profile's HTTP cache gives memory back, to half its cap at the warning level and
+a tenth at critical (`HttpCache.releaseMemory`, Chrome's MemBackendImpl::OnReleaseMemory). The CLI makes
+the default context's Profile with `--user-data-dir` too.
 
 A **renderer** is a Browser on a thread of its own, made with a Profile. A DevTools browser context
 (lane conc1 B2) is one or more renderers sharing its id and its Profile (`src/devtools/targets.zig`
@@ -243,8 +249,8 @@ Chrome's `--renderer-process-limit` (the CLI's switch; `devtools.Server.Options.
 would stop sharing what has not moved yet (localStorage, IndexedDB, the HTTP cache, blob URLs,
 BroadcastChannel, Web Locks, permissions, shared and service workers), so the default keeps every tab
 on its context's first renderer, as before. The default context pools only when the embedder made
-its Browser with a Profile (`browser_cli.defaultProfile`: the limit above 1 and no profile
-directory); a `Target.createBrowserContext` context that may pool gets a Profile of its own. Later
+its Browser with a Profile (`browser_cli.defaultProfile`: the limit above 1, with the profile
+directory when one is in use); a `Target.createBrowserContext` context that may pool gets a Profile of its own. Later
 renderers start with the context's configuration and proxy and end when the context is disposed or
 the server stops (a renderer that ends with its last tab is batch B7, with #196).
 

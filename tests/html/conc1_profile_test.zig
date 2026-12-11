@@ -235,14 +235,17 @@ test "a Browser made with no Profile keeps a jar of its own" {
     try expectOn(alone, "document.cookie === ''");
 }
 
-test "a Profile with a profile directory is not shared: a Browser made on it with a directory is refused" {
+test "a Profile made in memory: a Browser made on it with a profile directory is refused - the directory is the Profile's (B5c-1)" {
+    // Flipped on purpose in lane conc1 B5c-1: a shared Profile may now have
+    // a directory (Profile.Options.profile_dir), and a Browser of it names
+    // its Profile's own directory or none (tests/html/conc1_profile_dir_test).
     const profile = try Profile.create(testing.allocator, .{});
     defer profile.release();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
     defer testing.allocator.free(dir);
-    try testing.expectError(error.SharedProfileWithDirectory, BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .profile_dir = dir }));
+    try testing.expectError(error.ProfileDirectoryDiffers, BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .profile_dir = dir }));
 }
 
 /// The jar a Browser's pages use, read on its own thread.

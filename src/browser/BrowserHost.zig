@@ -76,6 +76,29 @@ pub const BrowserHost = struct {
     /// #130). Any thread, under its lock.
     script_abort: ScriptAbort = .{},
 
+    /// The tab-scoped abort (`ScriptAbort`), for a host that drives a
+    /// Browser without a BrowserHost: the browser console (tools/repl.zig).
+    pub const TabScriptAbort = ScriptAbort;
+
+    /// How long a navigation the browser starts - the address bar
+    /// (`navigate`), the reload and back/forward buttons (`reload`,
+    /// `traverseHistory`), DevTools' Page.navigate, the console's `.open` -
+    /// waits for its tab's running script before stopping it (GH #130,
+    /// #220). The command goes between tasks (TaskSink.postUrgent), so it
+    /// waits only for the task running now; a script that holds the thread
+    /// this long is stopped - its tab's, never another's - and the
+    /// navigation goes on. Firefox cancels the content script of a tab the
+    /// user navigates away from (dom.ipc.cancel_content_js_when_navigating),
+    /// and Chrome's cross-site navigation leaves the busy renderer behind
+    /// (tmp/probes/hungtab/result-chrome-2.txt); every tab of a Browser
+    /// shares its thread ([ruling busynav1-1]).
+    pub const navigate_hang_ms: i64 = 1000;
+    /// How often an abort the Browser's thread keeps undecided - it found a
+    /// microtask checkpoint running (ScriptAbort.Decision.wait) - is asked
+    /// again, and for how long at most (`renewTabAbort`).
+    pub const abort_renew_ms: i64 = 50;
+    pub const abort_renew_for_ms: i64 = 3000;
+
     /// Start a Browser on a thread of its own, made with `config` (BORROWED
     /// until this returns: Browser.init runs while the caller waits). The
     /// allocator must be thread-safe. Returns once the Browser is up, or with
@@ -178,6 +201,87 @@ pub const BrowserHost = struct {
         message.run(message.data);
     }
 
+    /// `postSessionMessage` for a message the browser answers itself and
+    /// that starts a navigation - CDP's Page.navigate, Page.reload,
+    /// Page.navigateToHistoryEntry, and the hang watch's marker ahead of
+    /// them: its turn is urgent (TaskSink.postUrgent), so it runs at the
+    /// loop's next task boundary, not behind the page's queued tasks (GH
+    /// #220). Chrome's browser process answers these (PageHandler::Navigate,
+    /// Reload, NavigateToHistoryEntry) without the renderer. Session
+    /// messages keep their order: the urgent turn runs the session's
+    /// messages queued before this one first, as Chrome's urgent message
+    /// raises its IPC queue "while maintaining ordering guarantees"
+    /// (navigation_client.mojom). Exactly one of `run` and `drop` runs;
+    /// false when the Browser has ended (`drop` already ran).
+    pub fn postSessionMessageUrgent(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
+        const pause = self.pause orelse return self.postUrgentCommand(ctx, run, drop);
+        const sink = self.sink orelse {
+            drop(ctx);
+            return false;
+        };
+        const command = self.allocator.create(PostedCommand) catch {
+            drop(ctx);
+            return false;
+        };
+        command.* = .{ .host = self, .ctx = ctx, .run = run, .drop = drop };
+        const turn = self.allocator.create(UrgentTurn) catch {
+            // No memory for an urgent turn: an ordinary one.
+            if (!pause.postMessage(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command, .source = .internal })) return false;
+            _ = sink.post(.{ .run = runNextSessionMessage, .drop = ignoreDrop, .data = self, .source = .internal });
+            return true;
+        };
+        turn.* = .{ .host = self, .command = command };
+        if (!pause.postMessage(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command, .source = .internal })) {
+            self.allocator.destroy(turn);
+            return false;
+        }
+        _ = sink.postUrgent(.{ .run = UrgentTurn.run, .drop = UrgentTurn.drop, .data = turn, .source = .internal });
+        return true;
+    }
+
+    /// `post`, urgent: a command with no pause to order it among session
+    /// messages.
+    fn postUrgentCommand(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
+        const sink = self.sink orelse {
+            drop(ctx);
+            return false;
+        };
+        const command = self.allocator.create(PostedCommand) catch {
+            drop(ctx);
+            return false;
+        };
+        command.* = .{ .host = self, .ctx = ctx, .run = run, .drop = drop };
+        return sink.postUrgent(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command, .source = .internal });
+    }
+
+    /// An urgent session message's turn: the session messages queued up to
+    /// and including `command`, in order. One the nested loop of a pause
+    /// already ran is not found: the turn then runs what is queued - later
+    /// messages early, still in order - which their own turns find gone.
+    const UrgentTurn = struct {
+        host: *BrowserHost,
+        /// Compared, never read: it may have run and been freed.
+        command: *PostedCommand,
+
+        fn run(data: ?*anyopaque) void {
+            const self: *UrgentTurn = @ptrCast(@alignCast(data.?));
+            const host = self.host;
+            const mine: ?*anyopaque = self.command;
+            host.allocator.destroy(self);
+            const pause = host.pause orelse return;
+            while (pause.takeMessage()) |message| {
+                const last = message.data == mine;
+                message.run(message.data);
+                if (last) return;
+            }
+        }
+
+        fn drop(data: ?*anyopaque) void {
+            const self: *UrgentTurn = @ptrCast(@alignCast(data.?));
+            self.host.allocator.destroy(self);
+        }
+    };
+
     /// Answer the simple dialog open on tab `tab` (html.simple_dialogs:
     /// accept or dismiss, a prompt's text), from any thread - while the
     /// Browser's thread is paused on it, which is the only time one is open.
@@ -211,6 +315,38 @@ pub const BrowserHost = struct {
         _ = sink.post(.{ .run = CalledCommand.runTask, .drop = CalledCommand.dropTask, .data = &command, .source = .internal });
         command.done.wait();
         if (command.gone) return error.BrowserGone;
+    }
+
+    /// `call` for a navigation the browser starts on tab `tab`: posted
+    /// urgent (TaskSink.postUrgent), so it runs at the loop's next task
+    /// boundary, as a browser's own navigation command never waits behind
+    /// the page's queued tasks (GH #220); and watched - a script that holds
+    /// the thread past `navigate_hang_ms` is stopped, if it is `tab`'s
+    /// (`abortTabScript`), and asked again while the Browser's thread keeps
+    /// the abort undecided, as DevTools' Page.navigate does (Server.
+    /// watchNavigate).
+    fn callNavigation(self: *BrowserHost, tab: Browser.TabId, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void) error{ BrowserGone, WrongThread }!void {
+        if (self.isBrowserThread()) return error.WrongThread;
+        const sink = self.sink orelse return error.BrowserGone;
+        var command: CalledCommand = .{ .host = self, .ctx = ctx, .run = run };
+        _ = sink.postUrgent(.{ .run = CalledCommand.runTask, .drop = CalledCommand.dropTask, .data = &command, .source = .internal });
+        self.watchHang(&command.done, tab);
+        command.done.wait();
+        if (command.gone) return error.BrowserGone;
+    }
+
+    /// Wait for `done` up to `navigate_hang_ms`; past it, stop tab `tab`'s
+    /// running script, and ask again every `abort_renew_ms` while the
+    /// abort stays undecided, for at most `abort_renew_for_ms`. Returns once
+    /// `done` is set or the renewals are over.
+    fn watchHang(self: *BrowserHost, done: *Signal, tab: Browser.TabId) void {
+        if (waitSignal(done, navigate_hang_ms)) return;
+        self.abortTabScript(tab);
+        var renewed_ms: i64 = 0;
+        while (renewed_ms < abort_renew_for_ms) : (renewed_ms += abort_renew_ms) {
+            if (waitSignal(done, abort_renew_ms)) return;
+            if (!self.renewTabAbort(tab)) return;
+        }
     }
 
     // ========================================================================
@@ -344,7 +480,7 @@ pub const BrowserHost = struct {
             }
         };
         var start_call: Start = .{ .tab = tab, .url = url };
-        try self.call(&start_call, Start.run);
+        try self.callNavigation(tab, &start_call, Start.run);
         const before = try start_call.result;
         try self.waitForReadiness(tab, before, options.wait, options.timeout_ms);
         return self.tabUrl(allocator, tab);
@@ -363,7 +499,7 @@ pub const BrowserHost = struct {
             }
         };
         var start_call: Start = .{ .tab = tab };
-        try self.call(&start_call, Start.run);
+        try self.callNavigation(tab, &start_call, Start.run);
         const before = try start_call.result;
         try self.waitForReadiness(tab, before, options.wait, options.timeout_ms);
         return self.tabUrl(allocator, tab);
@@ -383,7 +519,7 @@ pub const BrowserHost = struct {
             }
         };
         var c: Call = .{ .tab = tab, .delta = delta };
-        try self.call(&c, Call.run);
+        try self.callNavigation(tab, &c, Call.run);
         return c.result;
     }
 
@@ -404,7 +540,7 @@ pub const BrowserHost = struct {
             }
         };
         var start_call: Start = .{ .tab = tab, .delta = delta };
-        try self.call(&start_call, Start.run);
+        try self.callNavigation(tab, &start_call, Start.run);
         if (!try start_call.result) return false;
         try self.waitForReadiness(tab, start_call.before, options.wait, options.timeout_ms);
         return true;
@@ -667,40 +803,12 @@ pub const BrowserHost = struct {
     /// Any thread; the requester renews it until then (DevTools'
     /// Server.watchAbort).
     pub fn renewTabAbort(self: *BrowserHost, tab: Browser.TabId) bool {
-        return self.script_abort.renew(tab, interrupted, self);
+        return self.script_abort.renewTab(tab);
     }
 
     fn requestAbort(self: *BrowserHost, tab: Browser.TabId) void {
-        if (!self.script_abort.request(tab, interrupted, self)) return;
-        // Behind whatever runs now: decides the request once the thread is
-        // between tasks, with no script running.
-        if (self.sink) |sink| _ = sink.post(.{ .run = settleTask, .drop = ignoreDrop, .data = self, .source = .internal });
-    }
-
-    /// The Browser's thread, inside the script running there (engine
-    /// requestInterrupt): abort it if its tab was asked for.
-    fn interrupted(agent: *engine.Agent, data: ?*anyopaque) callconv(.c) void {
-        const self: *BrowserHost = @ptrCast(@alignCast(data.?));
-        // Whose script this is - read before the lock (ScriptAbort's order).
-        const entry = engine.entryRealm();
-        const tab: ?Browser.TabId = if (entry) |realm| Browser.tabOfRealm(realm) else null;
-        const in_microtask = engine.interruptedInMicrotask(agent);
-        switch (self.script_abort.decide(agent, tab, in_microtask, ScriptAbort.nowNs())) {
-            .abort => engine.abortInterruptedScript(agent),
-            // Kept for the requester's renewal (`renewTabAbort`), never asked
-            // for again from here: V8 runs the interrupts queued while it
-            // runs them (Isolate::InvokeApiInterruptCallbacks pops until its
-            // queue is empty), so one asked for inside the callback would
-            // run again at once, and the script never move on.
-            .wait, .none => {},
-        }
-    }
-
-    /// The Browser's thread, between tasks: nothing runs, so no request still
-    /// pending is for a running script.
-    fn settleTask(data: ?*anyopaque) void {
-        const self: *BrowserHost = @ptrCast(@alignCast(data.?));
-        self.script_abort.clear();
+        const sink = self.sink orelse return;
+        self.script_abort.requestTab(tab, sink);
     }
 
     fn stopTask(data: ?*anyopaque) void {
@@ -865,8 +973,8 @@ pub const BrowserHost = struct {
 /// Blink's InspectorTaskRunner reaches a busy main thread with
 /// v8::Isolate::RequestInterrupt: third_party/blink/renderer/core/
 /// inspector/inspector_task_runner.cc; Chromium, BSD-3: the design, not the
-/// code). On the Browser's thread, inside that script, BrowserHost.
-/// interrupted reads its entry realm's tab and aborts it only when that tab
+/// code). On the Browser's thread, inside that script, the abort's own
+/// interrupt (`interrupted`) reads its entry realm's tab and aborts it only when that tab
 /// was asked for (engine.abortInterruptedScript: the abort lasts only as
 /// long as the call it interrupted, so one that lands at the script's last
 /// interrupt check never ends the next script - another tab's). A request
@@ -1025,5 +1133,53 @@ pub const ScriptAbort = struct {
         self.acquire();
         defer self.release();
         self.count = 0;
+    }
+
+    /// Any thread: stop the script tab `tab` (`any_tab`: whichever) is
+    /// running, if it runs one now (`request` with this abort's own
+    /// interrupt), and post the settle task behind it to `sink`, the
+    /// Browser loop's: it decides the request once the thread is between
+    /// tasks, with no script running. Nothing once the agent is retired.
+    pub fn requestTab(self: *ScriptAbort, tab: u64, sink: *runtime.TaskSink) void {
+        if (!self.request(tab, interrupted, self)) return;
+        _ = sink.post(.{ .run = settleTask, .drop = ignoreSettle, .data = self, .source = .internal });
+    }
+
+    /// Any thread: interrupt the running script again for `tab`'s request
+    /// while it is still undecided (`renew` with this abort's own
+    /// interrupt). False, asking nothing, once it was decided or settled.
+    pub fn renewTab(self: *ScriptAbort, tab: u64) bool {
+        return self.renew(tab, interrupted, self);
+    }
+
+    /// The Browser's thread, inside the script running there (engine
+    /// requestInterrupt): abort it if its tab was asked for. `data` is the
+    /// ScriptAbort.
+    fn interrupted(agent: *engine.Agent, data: ?*anyopaque) callconv(.c) void {
+        const self: *ScriptAbort = @ptrCast(@alignCast(data.?));
+        // Whose script this is - read before the lock (the order above).
+        const entry = engine.entryRealm();
+        const tab: ?Browser.TabId = if (entry) |realm| Browser.tabOfRealm(realm) else null;
+        const in_microtask = engine.interruptedInMicrotask(agent);
+        switch (self.decide(agent, tab, in_microtask, nowNs())) {
+            .abort => engine.abortInterruptedScript(agent),
+            // Kept for the requester's renewal (`renewTab`), never asked for
+            // again from here: V8 runs the interrupts queued while it runs
+            // them (Isolate::InvokeApiInterruptCallbacks pops until its queue
+            // is empty), so one asked for inside the callback would run
+            // again at once, and the script never move on.
+            .wait, .none => {},
+        }
+    }
+
+    /// The Browser's thread, between tasks: nothing runs, so no request still
+    /// pending is for a running script.
+    fn settleTask(data: ?*anyopaque) void {
+        const self: *ScriptAbort = @ptrCast(@alignCast(data.?));
+        self.clear();
+    }
+
+    fn ignoreSettle(data: ?*anyopaque) void {
+        _ = data;
     }
 };

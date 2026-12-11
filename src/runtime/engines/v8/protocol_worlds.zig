@@ -409,18 +409,20 @@ fn makeWorldRealm(worlds: *AgentWorlds, main: Context, facts: protocol_realms.Wi
     // The context, as createWindowRealm makes one.
     const context: *ffi.Context = blk: {
         if (facts.from_snapshot and @import("protocol.zig").capabilities.restores_snapshots != .unsupported) {
+            // [window_agent_microtask_queues] The main realm's window
+            // agent's queue: a world's jobs are its Window's agent's.
             const made = if (reused_proxy) |proxy|
-                ffi.v8_Context_NewFromSnapshotWithGlobal(isolate, proxy)
+                ffi.v8_Context_NewFromSnapshotWithGlobal(isolate, proxy, facts.microtask_queue)
             else
-                ffi.v8_Context_NewFromSnapshot(isolate);
+                ffi.v8_Context_NewFromSnapshot(isolate, facts.microtask_queue);
             if (made) |c| break :blk c;
         }
         const global_template = ffi.v8_FunctionTemplate_InstanceTemplate(protocol_realms.windowTemplate(isolate));
         defer ffi.v8_ObjectTemplate_Dispose(global_template);
         const made = if (reused_proxy) |proxy|
-            ffi.v8_Context_NewWithGlobalTemplateAndProxy(isolate, global_template, proxy)
+            ffi.v8_Context_NewWithGlobalTemplateAndProxy(isolate, global_template, proxy, facts.microtask_queue)
         else
-            ffi.v8_Context_NewWithGlobalTemplate(isolate, global_template);
+            ffi.v8_Context_NewWithGlobalTemplate(isolate, global_template, facts.microtask_queue);
         break :blk made orelse return error.OperationFailed;
     };
     // Its own security token (V8's default, its global object): V8 asks the
@@ -461,6 +463,7 @@ fn makeWorldRealm(worlds: *AgentWorlds, main: Context, facts: protocol_realms.Wi
     realm.secure_context = main.secure_context;
     realm.task_sink = main.task_sink;
     realm.principal_realm = main;
+    realm.agent_cluster = facts.agent_cluster;
     // Kept after the realm ends (runtime.ContextData.world).
     realm.world = world;
 

@@ -104,7 +104,9 @@ pub const BrowserConfig = struct {
     /// are (runtime.BrowserScope.ScopeOwner) - one copy for all of them,
     /// reached from each Browser's threads. Held from `init` to the end of
     /// `deinit`. Null (the default): every supplement is this Browser's own.
-    /// Not with `profile_dir` yet (error.SharedProfileWithDirectory).
+    /// A Profile with a profile directory keeps it (Profile.Options
+    /// .profile_dir): `profile_dir` names that one or none
+    /// (error.ProfileDirectoryDiffers; lane conc1 B5c-1).
     profile: ?*@import("Profile.zig").Profile = null,
     /// The Browser's profile directory (docs/instances.md): its stores
     /// persist under it, and it is the Browser's alone while it lives - a
@@ -377,10 +379,10 @@ pub const Browser = struct {
             .pac, .autodetect => return error.NotSupported,
             else => {},
         }
-        // A shared Profile is in memory only: a profile directory's lock,
-        // stores and their writer ride one Browser's platform state and loop
-        // (tmp/plans/conc1-design.md, appendix B1 edge 3).
-        if (config.profile != null and config.profile_dir != null) return error.SharedProfileWithDirectory;
+        // A Profile's profile directory is the Profile's - its lock, stores,
+        // writer and timers (lane conc1 B5c-1): a Browser of it names that
+        // directory or none.
+        if (config.profile) |profile| if (config.profile_dir) |dir| if (!profile.hasDirectory(dir)) return error.ProfileDirectoryDiffers;
         Process.ensureStarted(.{ .snapshot_path = config.snapshot_path }) catch return error.V8InitFailed;
         // A Profile's network is configured once, by its first Browser, and a
         // Browser that asks for other options is refused here, before
@@ -441,7 +443,8 @@ pub const Browser = struct {
         const platform_events = try @import("platform_events.zig").make(scope);
         const browser_platform = @import("html").platform_state.createWith(scope, &.{
             .platform = config.platform,
-            .profile_dir = if (config.profile_dir) |dir| platform.Str.from(dir) else null,
+            // A Profile's Browser opens no directory: its stores are the Profile's.
+            .profile_dir = if (config.profile == null) if (config.profile_dir) |dir| platform.Str.from(dir) else null else null,
             .preferences = config.preferences,
         }, platform_events.eventSink()) catch |err| return switch (err) {
             // Another live Browser holds the profile directory.
@@ -621,7 +624,7 @@ pub const Browser = struct {
                 // store platform, which Profile.create attached (lane conc1
                 // B3).
                 if (config.profile == null) try @import("profile_stores.zig").attachPlatform(scope, browser_platform);
-                if (config.profile_dir) |profile_dir| try @import("profile_stores.zig").attach(scope, browser_platform, event_loop, profile_dir);
+                if (config.profile == null) if (config.profile_dir) |profile_dir| try @import("profile_stores.zig").attach(scope, browser_platform, event_loop, profile_dir);
             }
         }
 
@@ -771,7 +774,7 @@ pub const Browser = struct {
 
         if (self.agent) |agent| {
             // Release queued handles while the agent exists; AgentHost outlives it.
-            self.agent_host.custom_elements.releasePending();
+            self.agent_host.releasePendingCustomElements();
             // The agent runs no more script: its node wrappers end now, each
             // one's reference let go, so the drain below frees the trees
             // only wrappers held and the sweep after it finds no node a

@@ -2135,6 +2135,8 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         .http_version = .http_2,
         // Its internal priority (Fetch "fetch" step 15), on the wire.
         .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = p.incremental } else null,
+        // A navigation's: its news is handled between tasks (GH #220).
+        .navigation = request.mode == .navigate,
         .connect_timeout_ms = 30_000,
         .timeout_ms = 0, // No timeout by default
         .follow_redirects = false, // WHATWG Fetch handles redirects

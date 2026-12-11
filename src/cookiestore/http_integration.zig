@@ -18,6 +18,7 @@ const RetrieveOptions = jar_mod.RetrieveOptions;
 const domain_matching = @import("domain_matching.zig");
 const clock = @import("clock");
 const SourceScheme = @import("cookie.zig").SourceScheme;
+const isPotentiallyTrustworthyOrigin = @import("referrer_policy").determine_referrer.isPotentiallyTrustworthyOrigin;
 
 /// The user agent's cookie age limit: 400 days.
 pub const cookie_age_limit_ms: i64 = 400 * 24 * 60 * 60 * 1000;
@@ -222,7 +223,8 @@ fn trimWsp(bytes: []const u8) []const u8 {
 /// How "Store a Cookie" is called: the request it arrived with, and what
 /// that API may do.
 pub const StoreOptions = struct {
-    /// The request URL's scheme is secure (https, wss).
+    /// isSecure: the request URL is deemed secure - potentially trustworthy
+    /// (`RequestUrl.secure`).
     is_secure: bool,
     /// The request URL's host, serialized and lowercase.
     host: []const u8,
@@ -244,7 +246,8 @@ pub const StoreOptions = struct {
 /// cookie1-1]). Each production caller of "Store a Cookie" names its own:
 /// `RequestUrl.source`.
 pub const CookieSource = struct {
-    /// The URL's scheme is https or wss.
+    /// The URL's scheme is https or wss (`RequestUrl.cryptographic`; a
+    /// loopback http URL is deemed secure, but its scheme is not).
     secure_scheme: bool,
     /// The URL's port, or its scheme's default when it names none (GURL
     /// EffectiveIntPort; url::Origin's port).
@@ -472,7 +475,7 @@ pub fn generateCookieHeader(
 /// WebDriver "all associated cookies" of a document whose URL is `url` (a
 /// serialized URL): the cookies RFC 6265's cookie-string step 1 selects for
 /// an HTTP API - its host's, whose path the URL's path-matches, a Secure one
-/// only for a secure scheme, HttpOnly ones included, no same-site filter -
+/// only for a URL deemed secure, HttpOnly ones included, no same-site filter -
 /// only those named `name` when it is given. Copies, sorted; the list and
 /// its cookies are the caller's. Empty for a URL cookies are not kept for.
 pub fn webdriverAssociatedCookies(jar: *CookieJar, url: []const u8, name: ?[]const u8) !std.ArrayListUnmanaged(Cookie) {
@@ -519,22 +522,61 @@ pub fn processSetCookieHeaders(
 }
 
 /// The parts of a request URL the cookie store is keyed on: its host, its
-/// path, and whether its scheme is secure. The URL is a SERIALIZED one - a
+/// path, and whether it is deemed secure. The URL is a SERIALIZED one - a
 /// request's current URL, a document's URL - so it is already canonical:
 /// "scheme://[userinfo@]host[:port]/path...", with a lowercase host and
 /// userinfo's own `@` and `/` percent-encoded.
 pub const RequestUrl = struct {
     host: []const u8,
     path: []const u8,
-    /// https or wss.
+    /// isSecure, the boolean every cookie algorithm takes: the URL is deemed
+    /// secure - its origin is potentially trustworthy (Secure Contexts 3.1):
+    /// https or wss, or an http or ws URL whose host is a loopback address
+    /// (127.0.0.0/8, [::1]), "localhost" or a ".localhost" name.
+    ///
+    /// Golden rule 2, the browsers over the spec text (lane cookie2, GH
+    /// #233, [ruling cookie2-1]). Fetch 3.1.1 and 3.1.2 step 3 deem only an
+    /// "https" scheme secure; layered cookies 5.5.1 and 5.5.2 step 1 leave it
+    /// "implementation-defined", and RFC 6265bis-22 5.7 step 13 to "a secure
+    /// connection (as defined by the user agent)", a change made so a user
+    /// agent may take potentially trustworthy origins
+    /// (httpwg/http-extensions#2759, merged 2024-03-13). whatwg/fetch#1827
+    /// (open) proposes "is url potentially trustworthy" on the request's
+    /// current URL. All three browsers already deem these URLs secure:
+    /// - Chromium (9f722abca753, net/cookies/cookie_base.cc
+    ///   CookieBase::IncludeForRequestURL and IsSetPermittedInContext):
+    ///   cookie_util::ProvisionalAccessScheme answers kTrustworthy for
+    ///   net::IsLocalhost (a loopback IP, "localhost", ".localhost"), and
+    ///   services/network/cookie_access_delegate_impl.cc
+    ///   ShouldTreatUrlAsTrustworthy for IsUrlPotentiallyTrustworthy;
+    /// - Gecko (da311f31184c, netwerk/cookie/CookieValidation.cpp, the
+    ///   eRejectedSecureButNonHttps step; CookieService.cpp's retrieval):
+    ///   nsMixedContentBlocker::IsPotentiallyTrustworthyOrigin;
+    /// - WebKit (3a65493d1ca0, Source/WebCore/loader/CookieJar.cpp
+    ///   CookieJar::shouldIncludeSecureCookies):
+    ///   shouldTreatAsPotentiallyTrustworthy under
+    ///   HAVE(LOCALHOST_TIED_TO_LOOPBACK).
+    /// A probe of Chrome 157, Firefox 161 and Safari 27 (2026-12-10, lane
+    /// cookie2): each stores a Secure cookie from http://localhost,
+    /// 127.0.0.1, [::1] and sub.localhost by Set-Cookie and by
+    /// document.cookie, sends it back, and lets such a page write a
+    /// non-Secure cookie over a Secure one; each refuses one from a LAN
+    /// address. A `__Secure-` or `__Host-` cookie from loopback http follows
+    /// from this - Chrome (cookie_util.cc HasValidSecurePrefixAttributes, on
+    /// the same ProvisionalAccessScheme) and Firefox (CookiePrefixes::Check
+    /// given the same answer) store one; Safari 27 refuses it, in CFNetwork,
+    /// and Crane follows the majority.
     secure: bool,
+    /// The scheme is https or wss: what the URL's default port and a
+    /// stored cookie's source scheme (`source`) read.
+    cryptographic: bool,
     /// The URL's port, or its scheme's default (80 for http and ws, 443 for
     /// https and wss) when it names none.
     port: u16,
 
     /// The cookie source this URL is, for `api` (StoreOptions.source).
     pub fn source(self: RequestUrl, api: @FieldType(CookieSource, "api")) CookieSource {
-        return .{ .secure_scheme = self.secure, .port = self.port, .api = api };
+        return .{ .secure_scheme = self.cryptographic, .port = self.port, .api = api };
     }
 
     /// Null for a URL cookies are not kept for: anything but http(s) and
@@ -542,8 +584,8 @@ pub const RequestUrl = struct {
     pub fn of(url: []const u8) ?RequestUrl {
         const scheme_end = std.mem.indexOf(u8, url, "://") orelse return null;
         const scheme = url[0..scheme_end];
-        const secure = std.ascii.eqlIgnoreCase(scheme, "https") or std.ascii.eqlIgnoreCase(scheme, "wss");
-        if (!secure and !std.ascii.eqlIgnoreCase(scheme, "http") and !std.ascii.eqlIgnoreCase(scheme, "ws")) return null;
+        const cryptographic = std.ascii.eqlIgnoreCase(scheme, "https") or std.ascii.eqlIgnoreCase(scheme, "wss");
+        if (!cryptographic and !std.ascii.eqlIgnoreCase(scheme, "http") and !std.ascii.eqlIgnoreCase(scheme, "ws")) return null;
         const after_scheme = url[scheme_end + 3 ..];
         const authority_end = std.mem.indexOfAny(u8, after_scheme, "/?#") orelse after_scheme.len;
         var authority = after_scheme[0..authority_end];
@@ -560,11 +602,16 @@ pub const RequestUrl = struct {
         const port_text = authority[host_end..];
         const port: u16 = if (port_text.len > 1 and port_text[0] == ':')
             std.fmt.parseInt(u16, port_text[1..], 10) catch return null
-        else if (secure) 443 else 80;
+        else if (cryptographic) 443 else 80;
+        const host = authority[0..host_end];
         return .{
-            .host = authority[0..host_end],
+            .host = host,
             .path = if (path_end == 0) "/" else rest[0..path_end],
-            .secure = secure,
+            // Secure Contexts 3.1 on the URL's origin: a serialized URL's
+            // scheme and host are lowercase, an IPv6 host bracketed, as
+            // isPotentiallyTrustworthyOrigin reads them.
+            .secure = cryptographic or isPotentiallyTrustworthyOrigin(scheme, host),
+            .cryptographic = cryptographic,
             .port = port,
         };
     }
@@ -931,13 +978,15 @@ test "Serialize Cookies: longest path first, a nameless cookie as its value" {
     try std.testing.expectEqualStrings("long=2; short=1; bare", header);
 }
 
-test "a request URL's cookie parts: host without port or userinfo, path without query" {
+test "a request URL's cookie parts: host without port or userinfo, path without query, deemed secure when trustworthy" {
     const Case = struct { url: []const u8, host: []const u8, path: []const u8, secure: bool };
     const cases = [_]Case{
         .{ .url = "http://example.com/a/b?q#f", .host = "example.com", .path = "/a/b", .secure = false },
         .{ .url = "https://u:p@example.com:8443/", .host = "example.com", .path = "/", .secure = true },
-        .{ .url = "http://[::1]:8000/x", .host = "[::1]", .path = "/x", .secure = false },
-        .{ .url = "http://127.0.0.1?q", .host = "127.0.0.1", .path = "/", .secure = false },
+        // A potentially trustworthy http origin is deemed secure (GH #233).
+        .{ .url = "http://[::1]:8000/x", .host = "[::1]", .path = "/x", .secure = true },
+        .{ .url = "http://127.0.0.1?q", .host = "127.0.0.1", .path = "/", .secure = true },
+        .{ .url = "http://localhost:8080/", .host = "localhost", .path = "/", .secure = true },
         .{ .url = "wss://example.com/socket", .host = "example.com", .path = "/socket", .secure = true },
         .{ .url = "ws://example.com", .host = "example.com", .path = "/", .secure = false },
     };
