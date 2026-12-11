@@ -376,48 +376,45 @@ fn createDocumentForIframe(runtime_ctx_ptr: ?*anyopaque, browsing_ctx_ptr: *html
     // Per HTML spec, about:blank documents must have a basic HTML structure:
     // <html><head></head><body></body></html>
     // This is required because browsers always create these elements for any HTML document.
+    // A step that fails (out of memory) commits nothing: every element made
+    // so far and the document go (`abandonInitialDocument`), and no document
+    // is returned. It returned the bare document, which no browsing context
+    // took and every caller drops: it stayed in its Browser's heap (GH #313).
 
     // Create html element (HTMLHtmlElement)
     const html_element = interfaces.Document.call_createElement(
         document_instance,
         runtime.DOMString.initInterned("html"),
         .notPassed(),
-    ) catch {
-        return document_instance; // Continue with empty document if element creation fails
-    };
+    ) catch return abandonInitialDocument(document_instance, .{ null, null, null });
 
     // Create head element (HTMLHeadElement)
     const head_element = interfaces.Document.call_createElement(
         document_instance,
         runtime.DOMString.initInterned("head"),
         .notPassed(),
-    ) catch {
-        return document_instance;
-    };
+    ) catch return abandonInitialDocument(document_instance, .{ html_element, null, null });
 
     // Create body element (HTMLBodyElement)
     const body_element = interfaces.Document.call_createElement(
         document_instance,
         runtime.DOMString.initInterned("body"),
         .notPassed(),
-    ) catch {
-        return document_instance;
-    };
+    ) catch return abandonInitialDocument(document_instance, .{ html_element, head_element, null });
+
+    const made: [3]?*runtime.Instance = .{ html_element, head_element, body_element };
 
     // Append head to html
-    _ = interfaces.Node.call_appendChild(html_element, head_element) catch {
-        return document_instance;
-    };
+    _ = interfaces.Node.call_appendChild(html_element, head_element) catch
+        return abandonInitialDocument(document_instance, made);
 
     // Append body to html
-    _ = interfaces.Node.call_appendChild(html_element, body_element) catch {
-        return document_instance;
-    };
+    _ = interfaces.Node.call_appendChild(html_element, body_element) catch
+        return abandonInitialDocument(document_instance, made);
 
     // Append html to document
-    _ = interfaces.Node.call_appendChild(document_instance, html_element) catch {
-        return document_instance;
-    };
+    _ = interfaces.Node.call_appendChild(document_instance, html_element) catch
+        return abandonInitialDocument(document_instance, made);
 
     // Set the document element (html) on the Document
     document_internals.setDocumentElement(document_instance, html_element);
@@ -444,6 +441,33 @@ fn createDocumentForIframe(runtime_ctx_ptr: ?*anyopaque, browsing_ctx_ptr: *html
     }
 
     return document_instance;
+}
+
+/// `createDocumentForIframe`'s failure after its document was made: the
+/// elements `made` (null where not made yet) that no tree took, then the
+/// document with what its tree holds, are freed, and no document is given.
+/// HTML "create a new browsing context and document" cannot fail: its step
+/// 19 populates the document with html/head/body and step 20 makes it the
+/// active document. Crane's steps can fail (out of memory), and a document
+/// short of them is not the initial about:blank the spec makes, so nothing
+/// of it is committed: the step that makes the spec's invariant hold is the
+/// commit, and everything before it is undone (lesson
+/// architecture-a-new-realm-commits-with-its-document-not-when-it-is-made).
+/// Blink has no such failure to undo: its LocalWindowProxy::CreateContext
+/// CHECKs the context it makes (local_window_proxy.cc @876ff39ffe).
+fn abandonInitialDocument(document: *runtime.Instance, made: [3]?*runtime.Instance) ?*anyopaque {
+    // The roots, read before anything is freed: an element inside another
+    // (head in html) goes with it, and one the document took goes with the
+    // document. Each before the document, whose free waits for the nodes it
+    // is the node document of (dom.refcount DocumentCounts.referencing_nodes).
+    var roots: [3]?*runtime.Instance = .{ null, null, null };
+    for (made, &roots) |element, *root| {
+        const node = element orelse continue;
+        if ((interfaces.Node.get_parentNode(node) catch null) == null) root.* = node;
+    }
+    for (roots) |root| if (root) |node| dom_module.node_creation.destroyUninserted(node);
+    dom_module.node_creation.destroyUninserted(document);
+    return null;
 }
 
 /// Parse HTML content into a Document for iframe navigation.
