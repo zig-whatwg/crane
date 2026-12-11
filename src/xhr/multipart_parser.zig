@@ -236,6 +236,27 @@ fn parsePartHeaders(allocator: Allocator, headers: []const u8) !PartInfo {
     };
 }
 
+/// Whether `rest` - what follows the "--" of a zero-part body's close
+/// delimiter - is RFC 2046's `transport-padding [CRLF epilogue]`: linear
+/// white space, then CRLF and anything (the epilogue), or the end of the body
+/// with the CRLF missing or cut short.
+///
+/// Blink's MultipartParser (third_party/blink/renderer/core/fetch/
+/// multipart_parser.cc at d0d534d826, kParsingCloseDelimiterSuffix and
+/// Finish) takes exactly this; WebKit's FetchBodyConsumer packageFormData
+/// (Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp at 3d20da2afd86)
+/// takes only "--" CRLF; Gecko takes anything. Case by case (lane conf1
+/// probe, 2026-12-11: Chrome 157, Firefox 161, Safari's WebKit 22625):
+/// "--b--b--" CRLF and "--b--x" are refused by Chrome and Safari, so they are
+/// refused; "--b--" with no CRLF, a lone CR, or padding before the CRLF are
+/// taken by Chrome and Firefox, so they are taken - Blink's rule each time.
+/// After one or more parts the close delimiter's tail is not checked: Safari
+/// and Firefox take "--b--garbage" there and only Chrome refuses it.
+fn closeDelimiterEndsBeforeEpilogue(rest: []const u8) bool {
+    const padded = std.mem.trimStart(u8, rest, " \t");
+    return padded.len == 0 or std.mem.startsWith(u8, padded, "\r\n") or std.mem.eql(u8, padded, "\r");
+}
+
 /// Parse multipart/form-data body
 ///
 /// Algorithm:
@@ -294,7 +315,10 @@ pub fn parseMultipartFormData(
     // wpt.fyi cc74d2669f, including empty FormData round trips.
     // https://wpt.fyi/results/fetch/api/body/formdata.any.html?sha=cc74d2669f
     var remaining = body[first_boundary.len..];
-    if (std.mem.startsWith(u8, remaining, "--")) return entries.toOwnedSlice(allocator);
+    if (std.mem.startsWith(u8, remaining, "--")) {
+        if (!closeDelimiterEndsBeforeEpilogue(remaining[2..])) return error.InvalidMultipartBody;
+        return entries.toOwnedSlice(allocator);
+    }
 
     // An opening delimiter must be followed by a part, not just EOF/CRLF.
     if (std.mem.startsWith(u8, remaining, "\r\n")) {
