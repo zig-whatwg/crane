@@ -27,7 +27,10 @@ pub fn requestCookieHeader(allocator: Allocator, request: *const InternalRequest
     // 2. Let sameSite be the result of determining the same-site mode for
     //    request.
     const same_site = try sameSiteMode(allocator, request);
-    // 3. Let isSecure be true if request's current URL's scheme is "https".
+    // 3. Let isSecure be true if request's current URL's scheme is "https" -
+    //    deviation: true when the URL is potentially trustworthy, loopback
+    //    http included, as all three browsers deem it (golden rule 2;
+    //    whatwg/fetch#1827; RequestUrl.secure says why).
     // 4. Let httpOnlyAllowed be true.
     // 5. Let cookies be the result of running retrieve cookies given
     //    isSecure, request's current URL's host and path, httpOnlyAllowed,
@@ -58,7 +61,8 @@ pub fn storeResponseCookies(allocator: Allocator, request: *const InternalReques
     // No cookie to store: avoid a site/PSL comparison on ordinary responses.
     if (!headers.contains("Set-Cookie")) return;
     // 2. allowNonHostOnlyCookieForPublicSuffix is false.
-    // 3. isSecure: request's current URL's scheme is "https".
+    // 3. isSecure: request's current URL's scheme is "https" - deviation:
+    //    a potentially trustworthy URL, as in requestCookieHeader step 3.
     // 4. httpOnlyAllowed is true.
     // RFC 6265bis 5.7 step 18.3: a top-level navigation's response may
     // create every SameSite kind even when its request could not send it.

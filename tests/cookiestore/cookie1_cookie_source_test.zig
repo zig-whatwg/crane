@@ -59,9 +59,8 @@ test "a Set-Cookie records its URL's scheme and port, a Secure one from http as 
     _ = try storeFrom(&jar, "http://a.test:8080/", "plain=1", .network);
     _ = try storeFrom(&jar, "https://a.test/", "tls=1", .network);
     _ = try storeFrom(&jar, "https://a.test:8443/", "tlsport=1", .network);
-    // A Secure one from https: Secure. (One from http - Chromium's case of a
-    // trustworthy http origin - is the next test's: Crane's store refuses a
-    // Secure cookie from http, GH #233.)
+    // A Secure one from https: Secure. (One from a trustworthy http origin
+    // is the next test's, and cookie2_trustworthy_secure_test's.)
     _ = try storeFrom(&jar, "https://a.test/", "sec=1; Secure", .network);
     try testing.expectEqual(cookiestore.cookie.SourceScheme.non_secure, only(&jar, "plain").source_scheme);
     try testing.expectEqual(@as(i32, 8080), only(&jar, "plain").source_port);
@@ -75,8 +74,8 @@ test "the source rule: a network cookie with Secure from http is from https, por
     const http_80: cookiestore.CookieSource = .{ .secure_scheme = false, .port = 80, .api = .network };
     const http_81: cookiestore.CookieSource = .{ .secure_scheme = false, .port = 81, .api = .network };
     const script_80: cookiestore.CookieSource = .{ .secure_scheme = false, .port = 80, .api = .script };
-    // Through the trustworthy-origin path the store would take (GH #233):
-    // what Store a Cookie records for a Secure cookie of each source.
+    // What Store a Cookie records for a Secure cookie of each source from a
+    // trustworthy http origin (GH #233).
     var jar = CookieJar.init(testing.allocator);
     defer jar.deinit();
     for ([_]struct { name: []const u8, source: cookiestore.CookieSource, scheme: cookiestore.cookie.SourceScheme, port: i32 }{
