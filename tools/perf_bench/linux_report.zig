@@ -279,6 +279,8 @@ pub fn safariWeek(arena: Allocator, m: *const Model) !?SafariWeek {
 const extra_style =
     \\<style>
     \\.perf .banner { max-width: var(--measure); padding: 0.7rem 0.9rem; border-left: 3px solid var(--trend); background: var(--paper-2, transparent); font: 400 0.95rem/1.45 var(--sans); }
+    \\.perf td.na { color: var(--ink-2); }
+    \\.perf .left-out { max-width: var(--measure); font: 400 0.88rem/1.45 var(--sans); color: var(--ink-2); }
     \\.perf td.noisy { font-style: italic; }
     \\.perf td.noisy::after { content: " noisy"; font-size: 0.72rem; color: var(--ink-2); }
     \\.perf .range { display: block; font-size: 0.75rem; color: var(--ink-2); }
@@ -402,7 +404,9 @@ fn writeHeadline(w: W, arena: Allocator, m: *const Model, round: u32, vs: []cons
         }
         try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n", .{v.instr_n});
     }
-    try w.writeAll("</tbody></table></div></section>\n");
+    try w.writeAll("</tbody></table></div>\n");
+    try writeLeftOut(w, arena, m, round);
+    try w.writeAll("</section>\n");
 }
 
 fn writeFairness(w: W, arena: Allocator, m: *const Model, round: u32) !void {
@@ -553,22 +557,30 @@ fn writeRound(w: W, arena: Allocator, m: *const Model, round: u32) !void {
             const cf = report.figureOf4(c, f);
             try w.writeAll("<tr><th scope=\"row\"><code>");
             try html.text(w, wl);
-            try w.writeAll("</code></th><td class=\"n\">");
-            try writeFigure(w, f, cf);
-            try w.writeAll("</td>");
+            try w.writeAll("</code></th>");
+            try writeFigureCell(w, f, c);
             for (bs[0..nb]) |b| {
                 const bc = m.rowsFor(round, b, wl);
                 const bf = if (bc) |x| report.figureOf4(x, f) else null;
-                try w.writeAll("<td class=\"n\">");
-                try writeFigure(w, f, bf);
-                try w.writeAll("</td>");
-                const range = if (bc) |x| report.rangeOf(x, f) else null;
+                try writeFigureCell(w, f, bc);
+                // The ratio: a grey dash where either side has no figure.
+                const x = cf orelse {
+                    try w.writeAll("<td class=\"na\">&ndash;</td>");
+                    continue;
+                };
+                const y = bf orelse {
+                    try w.writeAll("<td class=\"na\">&ndash;</td>");
+                    continue;
+                };
+                if (y <= 0) {
+                    try w.writeAll("<td class=\"na\">&ndash;</td>");
+                    continue;
+                }
+                const range = if (bc) |bcell| report.rangeOf(bcell, f) else null;
                 const noisy = if (range) |r| r.noisy() else false;
                 if (noisy) try w.print("<td class=\"noisy\" title=\"{s}'s runs spread {d:.0}% of their median\">", .{ b.label(), range.?.spread() * 100 }) else try w.writeAll("<td class=\"n\">");
-                if (cf) |x| if (bf) |y| if (y > 0) {
-                    try writeRatio(w, x / y);
-                    if (range) |r| if (r.lo > 0 and r.hi > 0) try w.print("<span class=\"range\">{d:.2}-{d:.2}</span>", .{ x / r.hi, x / r.lo });
-                } else try w.writeAll("&ndash;") else try w.writeAll("&ndash;") else try w.writeAll("&ndash;");
+                try writeRatio(w, x / y);
+                if (range) |r| if (r.lo > 0 and r.hi > 0) try w.print("<span class=\"range\">{d:.2}-{d:.2}</span>", .{ x / r.hi, x / r.lo });
                 try w.writeAll("</td>");
             }
             try w.writeAll("</tr>\n");
@@ -576,6 +588,56 @@ fn writeRound(w: W, arena: Allocator, m: *const Model, round: u32) !void {
         try w.writeAll("</tbody></table></div></details>\n");
     }
     try w.writeAll("</section>\n");
+}
+
+/// A figure's cell (the results-site rules): the figure; a failure red, with its
+/// status and the message in its title; a row not run (unsupported, or left out by
+/// `perf_bench run --skip`) grey; a grey dash where there is no row or no figure.
+fn writeFigureCell(w: W, f: report.Figure, cell: ?*const Cell) !void {
+    const c = cell orelse return w.writeAll("<td class=\"na\">&ndash;</td>");
+    if (c.ok == 0) {
+        const st = c.failure orelse return w.writeAll("<td class=\"na\">&ndash;</td>");
+        switch (st) {
+            .ok => return w.writeAll("<td class=\"na\">&ndash;</td>"),
+            .unsupported => return w.writeAll("<td class=\"na\">not run</td>"),
+            else => {
+                try w.writeAll("<td class=\"fail\" title=\"");
+                try html.text(w, c.message orelse "");
+                try w.print("\">{t}</td>", .{st});
+                return;
+            },
+        }
+    }
+    const v = report.figureOf4(c, f) orelse return w.writeAll("<td class=\"na\">&ndash;</td>");
+    try w.writeAll("<td class=\"n\">");
+    try writeFigure(w, f, v);
+    try w.writeAll("</td>");
+}
+
+/// The headline's set, workload by workload: each browser's rows that failed or were
+/// not run, which its means leave out rather than count.
+fn writeLeftOut(w: W, arena: Allocator, m: *const Model, round: u32) !void {
+    const common = try report.commonWorkloads(arena, m, round);
+    try w.writeAll("<p class=\"left-out\">A browser&rsquo;s rows that failed or were not run are left out of its means, not counted");
+    var any = false;
+    for (linux_browsers) |b| {
+        var items: std.ArrayList([]const u8) = .empty;
+        for (common) |wl| {
+            const c = m.rowsFor(round, b, wl) orelse continue;
+            if (c.ok > 0) continue;
+            const what = if (c.failure) |st| (if (st == .unsupported) "not run" else @tagName(st)) else "no result";
+            try items.append(arena, try std.fmt.allocPrint(arena, "{s} {s}", .{ wl, what }));
+        }
+        if (items.items.len == 0) continue;
+        try w.print("{s} {s} {d} (", .{ if (any) ";" else ":", b.label(), items.items.len });
+        any = true;
+        for (items.items, 0..) |it, i| {
+            if (i > 0) try w.writeAll(", ");
+            try html.text(w, it);
+        }
+        try w.writeAll(")");
+    }
+    try w.writeAll(if (any) ".</p>\n" else ": none in this round.</p>\n");
 }
 
 fn writeSafari(w: W, arena: Allocator, safari: ?*const Model) !void {
@@ -706,6 +768,7 @@ const Row = struct {
     processes: u32 = 1,
     time: []const u8 = "2026-12-10T18:00:00Z",
     host: journal.Host = linux_host,
+    status: journal.Status = .ok,
 };
 
 fn rec(a: Allocator, r: Row) !journal.Record {
@@ -719,7 +782,8 @@ fn rec(a: Allocator, r: Row) !journal.Record {
         .workload = r.workload,
         .kind = .timed,
         .run = r.run,
-        .status = .ok,
+        .status = r.status,
+        .message = if (r.status == .ok) null else "the page gave no result in 600 s",
         .ops = 1000,
         .wall_ms = try a.dupe(f64, &.{ r.ms, r.ms }),
         .cpu_ms = r.ms,
@@ -962,4 +1026,58 @@ test "the archive's page: the macOS series under its banner, the site's assets t
     try testing.expect(has(page, "href=\"../\""));
     try testing.expect(has(page, "href=\"../../site.css\""));
     try testing.expect(out.card_png.len > 0);
+}
+
+test "the round's tables: a failed cell red with its status, a row not run grey, a missing row a grey dash" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recs: std.ArrayList(journal.Record) = .empty;
+    for (0..2) |i| {
+        const run: u32 = @intCast(i);
+        for ([_][]const u8{ "dom.a", "dom.b", "dom.c" }) |w| try recs.append(a, try rec(a, .{ .round = 14, .name = .crane, .version = "9e612343f15", .workload = w, .run = run }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = "dom.a", .run = run }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = "dom.b", .run = run, .status = .timeout }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = "dom.c", .run = run, .status = .unsupported }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .firefox, .version = "162", .workload = "dom.a", .run = run }));
+    }
+    const m = try report.build(a, recs.items);
+    const out = try render(a, .{ .linux = &m }, .{});
+    const page = out.index_html;
+    const round = page[std.mem.indexOf(u8, page, "id=\"round\"").?..std.mem.indexOf(u8, page, "id=\"engines\"").?];
+    // Chrome's timed-out row: red, its status, the message in its title - in each of the four tables.
+    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, round, "<td class=\"fail\" title=\"the page gave no result in 600 s\">timeout</td>"));
+    // Its unsupported row: grey, not run.
+    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, round, "<td class=\"na\">not run</td>"));
+    // Firefox has no dom.b or dom.c row: a grey dash for its figure and for the ratio beside each, and the ratios
+    // beside Chrome's failed and unsupported rows are grey dashes too.
+    try testing.expectEqual(@as(usize, 4 * (2 + 2 + 2)), std.mem.count(u8, round, "<td class=\"na\">&ndash;</td>"));
+    try testing.expect(std.mem.indexOf(u8, round, "<td class=\"n\">&ndash;</td>") == null);
+}
+
+test "the headline leaves a browser's failed and not-run rows out of its means, and says so under the table" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recs: std.ArrayList(journal.Record) = .empty;
+    for (0..2) |i| {
+        const run: u32 = @intCast(i);
+        for ([_][]const u8{ "dom.a", "dom.b", "dom.c" }) |w| {
+            try recs.append(a, try rec(a, .{ .round = 14, .name = .crane, .version = "9e612343f15", .workload = w, .run = run, .instr = 2_000_000 }));
+            try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = w, .run = run, .instr = 1_000_000 }));
+        }
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .lightpanda, .version = "1.1.0", .workload = "dom.a", .run = run, .instr = 4_000_000 }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .lightpanda, .version = "1.1.0", .workload = "dom.b", .run = run, .status = .timeout }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .lightpanda, .version = "1.1.0", .workload = "dom.c", .run = run, .status = .unsupported }));
+    }
+    const m = try report.build(a, recs.items);
+    // Lightpanda's mean is over dom.a alone: its failed and unsupported rows are not counted as anything.
+    const lp = try headline(a, &m, 14, .lightpanda);
+    try testing.expectEqual(@as(usize, 1), lp.instr_n);
+    try testing.expectApproxEqAbs(@as(f64, 0.5), lp.instr_ratio.?, 1e-9);
+    const ch = try headline(a, &m, 14, .chrome);
+    try testing.expectEqual(@as(usize, 3), ch.instr_n);
+    const page = (try render(a, .{ .linux = &m }, .{})).index_html;
+    const head = page[std.mem.indexOf(u8, page, "id=\"headline\"").?..std.mem.indexOf(u8, page, "id=\"fairness\"").?];
+    try testing.expect(std.mem.indexOf(u8, head, "<p class=\"left-out\">A browser&rsquo;s rows that failed or were not run are left out of its means, not counted: Lightpanda 2 (dom.b timeout, dom.c not run).</p>") != null);
 }
