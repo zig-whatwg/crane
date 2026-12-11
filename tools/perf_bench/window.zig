@@ -1209,13 +1209,16 @@ pub fn costArgsFor(arena: Allocator, out: []const u8, have_default: bool, have_m
 /// The rows of the default pass that are read a second time, with their
 /// pages (cost.nearBarRows): none when the pass has no pair to judge (the
 /// window says why elsewhere).
-pub fn nearBarPlan(arena: Allocator, default_records: []const journal.Record) !struct { rows: []const cost.SecondRow, pages: []const []const u8 } {
+pub fn nearBarPlan(arena: Allocator, default_records: []const journal.Record) !NearBarPlan {
     return nearBarPlanFor(arena, default_records, .full);
 }
 
+/// The rows a second read takes, and their pages.
+pub const NearBarPlan = struct { rows: []const cost.SecondRow, pages: []const []const u8 };
+
 /// `nearBarPlan` for a window of `verdict`: an instruction verdict reads its
 /// instruction rows a second time, never its time rows.
-pub fn nearBarPlanFor(arena: Allocator, default_records: []const journal.Record, verdict: Verdict) !struct { rows: []const cost.SecondRow, pages: []const []const u8 } {
+pub fn nearBarPlanFor(arena: Allocator, default_records: []const journal.Record, verdict: Verdict) !NearBarPlan {
     const pass = cost.passOf(arena, default_records) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => return .{ .rows = &.{}, .pages = &.{} },

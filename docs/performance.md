@@ -1545,6 +1545,52 @@ counts as quiet now, and a tie goes to chat3.local. In 12-03..10 a lane's cost w
 median and 65 at the 90th percentile, waiting on jobs that were already running when it queued.
 The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
+### A Linux instruction verdict
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes", to lane icount1's proposal; lane linperf1, [rulings
+linperf1-1, -4]): a lane's cost check moves to Linux instruction counts, after an A/A on each server under
+real load and one shadow week. Instruction counts carry between the two servers and under load where time
+does not (lesson testing-instruction-counts-carry-between-hosts-time-does-not.md), so the check needs no
+drained Mac: it runs as a `job` beside the builds.
+
+**The window** (`perf_bench window --verdict=instructions`, window.zig `Verdict`):
+- timed on server1 or server2 (`linux_instruction_hosts`, `hostname -s`), never a Mac; queued as a job:
+  `crane-pool.sh queue <server> <mirror> job --est <min> '<perf_bench window ... --verdict=instructions>'`;
+- **no quiet gate**: the log says the load at each pass's start instead;
+- **consoles built on either server** and timed as byte copies on the other: BUILD_INFO's `host=` names
+  server1 or server2, the window checks every file against SHA256SUMS on the timing host, and the pair's two
+  consoles name one build host (`pairProblem`). Two builds are two layouts, which moves time; a byte copy is
+  the same layout, and a count is what is judged;
+- **D and C only** (`--steps=D,C`): memory verdicts stay on the Macs until the Linux memory pass is
+  calibrated; **seven launches a side** by default (`--launches=full`, as approved);
+- `perf_bench cost --judge=instructions`: instructions are judged by the same rule as a Mac pair's - levels
+  against levels (rule (a)) and the near-bar second read, which reads instruction rows alone; time rows above
+  the bar are printed in `TIME ABOVE THE BAR, REPORTED - NOT JUDGED` and never fail the verdict; the
+  VERDICT line says `on instructions; TIME REPORTED, NOT JUDGED`. WINDOW records `verdict=instructions`;
+- every cost report now ends with a `SPREAD` line: the mean and median |tip / base - 1| of each figure over
+  the headline's rows, an A/A's reading.
+
+**A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
+the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.
+
+**What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): through the shadow week `shadow` - a Linux
+instruction window is noted (`cost (shadow): ...`) and never read as the pair; the Mac pair is the evidence as
+before. Main sets `accepted` after the shadow week: then a Linux instruction window is the pair where no Mac
+pair is, and a memory-relevant diff takes its memory pass from a Mac window of the same tip and base.
+
+**The shadow week** (`perf_bench shadow --mac=<pair out> --linux=<pair out>`, shadow.zig): every lane pair
+runs on chat3 as before and as a Linux job; the tool compares them row by row and its last line goes to
+held-files.md:
+- an instruction row over the bar on both sides agrees; over on one side only is a DISAGREEMENT, unless
+  either side reads the row on two levels with launches on both (EXPLAINED: the engine's own
+  nondeterminism, which a median of seven reads by chance on either host);
+- a Mac time row over the bar with the Mac's instructions within is a METHOD GAP: listed, every one, for main
+  and the user, never a disagreement ([ruling linperf1-1] point 5). The daily full run on chat3 is the net
+  under it;
+- memory is not compared.
+Main switches lane cost checks to Linux when ten pairs or more show no disagreement that a macOS-only cause
+or a two-level row does not explain.
+
 ## Concurrent page loads: `perf_bench load`
 
 `perf_bench load` (tools/perf_bench/load.zig; lane conc1, GH #208) is the external stress harness
