@@ -526,6 +526,18 @@ pub const MessageTask = struct {
         if (!host_bridge.postSessionMessage(side.host, task, run, drop)) return error.BrowserGone;
     }
 
+    /// `post` for a message that starts a navigation (Page.navigate,
+    /// Page.reload, Page.navigateToHistoryEntry): its turn runs at the
+    /// Browser loop's next task boundary, after the session's earlier
+    /// messages, not behind the page's queued tasks
+    /// (host_bridge.postSessionMessageUrgent; GH #220).
+    pub fn postUrgent(side: *BrowserSide, session: *PageSession, raw: []const u8) !void {
+        const task = try side.allocator.create(MessageTask);
+        errdefer side.allocator.destroy(task);
+        task.* = .{ .session = session, .raw = try side.allocator.dupe(u8, raw), .allocator = side.allocator };
+        if (!host_bridge.postSessionMessageUrgent(side.host, task, run, drop)) return error.BrowserGone;
+    }
+
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         _ = browser;
         const task: *MessageTask = @ptrCast(@alignCast(context.?));

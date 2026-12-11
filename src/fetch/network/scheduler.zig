@@ -326,6 +326,7 @@ pub const NetworkScheduler = struct {
             .thread = thread,
             .port = port.retain(),
             .streamed = client == .stream,
+            .navigation = request.navigation,
             .transfer = transfer,
         };
         // From here the exchange's end frees the transfer.
@@ -419,6 +420,13 @@ pub const NetworkScheduler = struct {
     /// Transfers not yet finalized.
     pub fn inFlight(self: *const NetworkScheduler) usize {
         return self.jobs.items.len;
+    }
+
+    /// Whether a navigation's transfer has news for `pump` (Port.
+    /// navigation_news).
+    pub fn hasNavigationNews(self: *const NetworkScheduler) bool {
+        const port = self.port orelse return false;
+        return port.hasNavigationNews();
     }
 
     /// Transfers waiting for a connection slot (counted in `inFlight`).
@@ -626,6 +634,12 @@ pub const Port = struct {
     /// The event loop waits in its TaskSink, not here, so most news needs
     /// no futex call at all.
     waiters: std.atomic.Value(u32) = .init(0),
+    /// A navigation's exchange has news not taken yet: what the window
+    /// loop reads, without the lock, at every task boundary, to hand a
+    /// navigation its response then and not once the turn's tasks have all
+    /// run (browser/event_loop.zig `runBetweenTasks`; GH #220). Cleared by
+    /// `take`, which takes every news with it.
+    navigation_news: std.atomic.Value(u32) = .init(0),
 
     pub fn create(allocator: Allocator) Allocator.Error!*Port {
         const self = try allocator.create(Port);
@@ -687,6 +701,7 @@ pub const Port = struct {
             return;
         };
         ex.listed = true;
+        if (ex.navigation) self.navigation_news.store(1, .release);
         const first = self.ready.items.len == 1;
         const target = self.target;
         if (first) if (target) |t| t.wake(t.context);
@@ -712,6 +727,13 @@ pub const Port = struct {
         try out.appendSlice(out_allocator, self.ready.items);
         for (self.ready.items) |ex| ex.listed = false;
         self.ready.clearRetainingCapacity();
+        self.navigation_news.store(0, .release);
+    }
+
+    /// Whether a navigation's exchange has news not taken yet: one atomic
+    /// load, any thread.
+    pub fn hasNavigationNews(self: *const Port) bool {
+        return self.navigation_news.load(.acquire) != 0;
     }
 
     /// Whether news waits.
@@ -782,6 +804,9 @@ pub const Exchange = struct {
     /// Streamed: head, body, end as they come; else only the end, with the
     /// whole response.
     streamed: bool,
+    /// A navigation's (NetworkRequest.navigation): its news raises its
+    /// port's `navigation_news`.
+    navigation: bool = false,
 
     // -- Shared, under `mutex` --------------------------------------------
     mutex: std.Io.Mutex = .init,

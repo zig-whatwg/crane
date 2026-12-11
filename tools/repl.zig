@@ -485,7 +485,17 @@ pub const Console = struct {
     input: std.ArrayListUnmanaged(u8) = .empty,
     /// The top-level traversable the console evaluates in (Browser
     /// traversable id); the Browser's own tab until `.tab` selects another.
+    /// Written through `setSelected`.
     selected: ?u64 = null,
+    /// `selected`, for the terminal's thread (0: none): the tab whose script
+    /// a navigation line that waits behind it stops (`Terminal.checkWatch`).
+    selected_tab: std.atomic.Value(u64) = .init(0),
+    /// The tab-scoped abort of GH #130 (BrowserHost.TabScriptAbort), the
+    /// console's own: the terminal's thread stops the selected tab's script
+    /// when a navigation line - `.open`, `.reload`, `.back`, `.forward`, the
+    /// browser's UI - has waited behind it for BrowserHost.navigate_hang_ms
+    /// (GH #220). Published while the console lives.
+    script_abort: browser_mod.BrowserHost.TabScriptAbort = .{},
     /// What the console waits for before it takes the next line.
     waiting: Waiting = .none,
     /// The prompt the next line answers, once nothing is waited for.
@@ -581,6 +591,8 @@ pub const Console = struct {
     /// tabs show now are not navigations.
     pub fn init(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.Writer) Console {
         var self: Console = .{ .allocator = allocator, .browser = browser, .out = out, .selected = browser.hostTraversableId() };
+        self.selected_tab.store(self.selected orelse 0, .release);
+        if (browser.getAgent()) |agent| self.script_abort.publish(agent);
         self.noteDocuments(false);
         return self;
     }
@@ -595,6 +607,14 @@ pub const Console = struct {
         self.waiting = .none;
         self.input.deinit(self.allocator);
         self.seen.deinit(self.allocator);
+        // No abort reaches the agent from now on.
+        self.script_abort.retire();
+    }
+
+    /// Select tab `id` (null: none), for this thread and the terminal's.
+    fn setSelected(self: *Console, id: ?u64) void {
+        self.selected = id;
+        self.selected_tab.store(id orelse 0, .release);
     }
 
     /// The console shows the Browser's developer console from now on: the
@@ -893,7 +913,7 @@ pub const Console = struct {
             if (std.mem.indexOfScalar(u64, ids, self.seen.items[i].tab) == null) {
                 const closed = self.seen.swapRemove(i).tab;
                 if (self.selected != null and self.selected.? == closed) {
-                    self.selected = self.browser.hostTraversableId();
+                    self.setSelected(self.browser.hostTraversableId());
                     if (print_changes) self.emit("(the selected tab closed: the console evaluates in tab 1)\n");
                 }
                 continue;
@@ -1125,7 +1145,7 @@ pub const Console = struct {
 
     fn selectTab(self: *Console, argument: []const u8) void {
         const id = self.tabNumbered(argument) orelse return self.print("(no tab {s}: .tabs lists them)\n", .{argument});
-        self.selected = id;
+        self.setSelected(id);
         const url = self.browser.traversableUrl(self.allocator, id) catch return;
         defer self.allocator.free(url);
         self.print("(the console evaluates in tab {s}: {s})\n", .{ argument, url });
@@ -1140,7 +1160,7 @@ pub const Console = struct {
             self.print("(could not open a tab: {s})\n", .{describe(err)});
             return self.becomeReady(.ready);
         };
-        self.selected = id;
+        self.setSelected(id);
         if (std.mem.eql(u8, url, "about:blank")) {
             self.print("(the console evaluates in the new tab: about:blank)\n", .{});
             return self.becomeReady(.ready);
@@ -1156,7 +1176,7 @@ pub const Console = struct {
             else => return self.print("(could not close the tab: {s})\n", .{describe(err)}),
         };
         // The selected tab closed: the console evaluates in the active one.
-        if (self.selected != null and self.selected.? == id) self.selected = self.browser.activeTab();
+        if (self.selected != null and self.selected.? == id) self.setSelected(self.browser.activeTab());
         self.noteDocuments(true);
     }
 
@@ -1755,6 +1775,23 @@ pub const Terminal = struct {
     /// The pipe the console writes a byte to after setting `word`.
     wake: [2]std.posix.fd_t = .{ -1, -1 },
     thread: ?std.Thread = null,
+    /// A navigation line posted (`post`) whose task has not started: the
+    /// browser's UI waits for no script of the page's for good
+    /// (`checkWatch`; GH #220). Its task sets `line_started`.
+    watch: ?Watch = null,
+    line_started: std.atomic.Value(bool) = .init(true),
+
+    /// The hang watch of a navigation line - BrowserHost.watchHang's steps,
+    /// on the terminal's thread between its waits for input.
+    const Watch = struct {
+        /// When the line was posted (monotonic ms).
+        posted_ms: i64,
+        /// The tab asked for once the line has waited
+        /// BrowserHost.navigate_hang_ms (0: not asked yet).
+        tab: u64 = 0,
+        /// When the abort is next renewed, while it stays undecided.
+        next_ms: i64 = 0,
+    };
 
     /// A terminal reading `input` (stdin, or a test's pipe) for `console`,
     /// echoing through `out` - the writer the console prints to.
@@ -1891,7 +1928,8 @@ pub const Terminal = struct {
                 .{ .fd = self.stdin.handle, .events = std.posix.POLL.IN, .revents = 0 },
             };
             const watched: usize = if (input_ended) 1 else 2;
-            _ = try std.posix.poll(fds[0..watched], -1);
+            _ = try std.posix.poll(fds[0..watched], self.watchTimeoutMs());
+            self.checkWatch();
             if (fds[0].revents != 0) {
                 var drain: [16]u8 = undefined;
                 _ = std.posix.read(self.wake[0], &drain) catch 0;
@@ -2020,14 +2058,92 @@ pub const Terminal = struct {
     const Post = enum { line, end, interrupt_prompt, interrupt_busy };
 
     /// Hand the window thread a line, the end of input or an interrupt, as
-    /// a task of its loop. `line` is OWNED and taken.
+    /// a task of its loop. `line` is OWNED and taken. A navigation line -
+    /// the browser's UI: `.open`, `.reload`, `.back`, `.forward` - goes
+    /// urgent, between the page's tasks, as BrowserHost's navigations do,
+    /// and is watched (`checkWatch`; GH #220).
     fn post(self: *Terminal, kind: Post, line: ?[]u8) void {
+        const navigation = kind == .line and isNavigationLine(line.?);
         const task = InputTask.create(self.allocator, self.console, kind, line) catch {
             if (line) |l| self.allocator.free(l);
             return;
         };
         const event_loop = self.browser.event_loop orelse return InputTask.drop(task);
-        _ = event_loop.taskSink().post(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task, .source = .internal });
+        const sink = event_loop.taskSink();
+        if (!navigation) {
+            _ = sink.post(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task, .source = .internal });
+            return;
+        }
+        self.line_started.store(false, .release);
+        task.started = &self.line_started;
+        if (sink.postUrgent(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task, .source = .internal }))
+            self.watch = .{ .posted_ms = nowMs() };
+    }
+
+    /// Whether `line` is a console command that is the browser's own UI
+    /// starting a navigation of the selected tab.
+    fn isNavigationLine(line: []const u8) bool {
+        const trimmed = std.mem.trim(u8, line, &std.ascii.whitespace);
+        const name_end = std.mem.indexOfAny(u8, trimmed, &std.ascii.whitespace) orelse trimmed.len;
+        const name = trimmed[0..name_end];
+        for ([_][]const u8{ ".open", ".reload", ".back", ".forward" }) |command| {
+            if (std.mem.eql(u8, name, command)) return true;
+        }
+        return false;
+    }
+
+    /// How long the terminal's wait for input may last: until the watch's
+    /// next step, or for ever (-1) with nothing watched.
+    fn watchTimeoutMs(self: *Terminal) i32 {
+        const watch = self.watch orelse return -1;
+        if (self.line_started.load(.acquire)) return 0;
+        const due = if (watch.tab == 0) watch.posted_ms + browser_mod.BrowserHost.navigate_hang_ms else watch.next_ms;
+        return @intCast(std.math.clamp(due - nowMs(), 0, std.math.maxInt(i32)));
+    }
+
+    /// The watch's step, between waits for input - BrowserHost.watchHang's:
+    /// a navigation line still waiting after BrowserHost.navigate_hang_ms
+    /// stops the selected tab's running script (the console's
+    /// TabScriptAbort: that tab's, never another's), and asks again every
+    /// abort_renew_ms while the abort stays undecided, for at most
+    /// abort_renew_for_ms. Firefox cancels the content script of a tab the
+    /// user navigates away from (dom.ipc.cancel_content_js_when_navigating);
+    /// Chrome's cross-site navigation leaves the busy renderer behind
+    /// ([ruling busynav1-1]).
+    fn checkWatch(self: *Terminal) void {
+        const watch: *Watch = if (self.watch) |*w| w else return;
+        if (self.line_started.load(.acquire)) {
+            self.watch = null;
+            return;
+        }
+        const BrowserHost = browser_mod.BrowserHost;
+        const now = nowMs();
+        if (watch.tab == 0) {
+            if (now - watch.posted_ms < BrowserHost.navigate_hang_ms) return;
+            const tab = self.console.selected_tab.load(.acquire);
+            const event_loop = self.browser.event_loop orelse {
+                self.watch = null;
+                return;
+            };
+            if (tab == 0) {
+                self.watch = null;
+                return;
+            }
+            self.console.script_abort.requestTab(tab, event_loop.taskSink());
+            watch.tab = tab;
+            watch.next_ms = now + BrowserHost.abort_renew_ms;
+            return;
+        }
+        if (now < watch.next_ms) return;
+        if (now - watch.posted_ms >= BrowserHost.navigate_hang_ms + BrowserHost.abort_renew_for_ms or !self.console.script_abort.renewTab(watch.tab)) {
+            self.watch = null;
+            return;
+        }
+        watch.next_ms = now + BrowserHost.abort_renew_ms;
+    }
+
+    fn nowMs() i64 {
+        return @import("platform").monotonicMillis();
     }
 };
 
@@ -2038,6 +2154,10 @@ const InputTask = struct {
     console: *Console,
     kind: Terminal.Post,
     line: ?[]u8,
+    /// A navigation line's: set as it starts, for the terminal's watch
+    /// (Terminal.checkWatch). BORROWED: the terminal outlives the loop's
+    /// turns.
+    started: ?*std.atomic.Value(bool) = null,
 
     fn create(allocator: std.mem.Allocator, console: *Console, kind: Terminal.Post, line: ?[]u8) !*InputTask {
         const self = try allocator.create(InputTask);
@@ -2048,6 +2168,7 @@ const InputTask = struct {
     fn run(data: ?*anyopaque) void {
         const self: *InputTask = @ptrCast(@alignCast(data.?));
         defer destroy(self);
+        if (self.started) |started| started.store(true, .release);
         switch (self.kind) {
             .line => self.console.submitLine(self.line.?),
             .end => self.console.requestExit(),

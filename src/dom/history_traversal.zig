@@ -26,6 +26,11 @@ pub const Task = struct {
     callback: *const fn (context: ?*anyopaque) void,
     context: ?*anyopaque,
     drop: *const fn (context: ?*anyopaque) void,
+    /// Steps that run in parallel - the session history traversal queue's
+    /// service - rather than a task: queued as Task.in_parallel, run
+    /// at the loop's next task boundary (GH #220). False: a task on the
+    /// navigation and traversal task source.
+    in_parallel: bool = false,
 };
 
 /// HTML "perform a navigation API traversal" step 12's own steps, which run
