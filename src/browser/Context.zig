@@ -1364,7 +1364,9 @@ fn runTimerSteps(opaque_data: ?*anyopaque) void {
     };
 
     // Runs ahead of any microtask the callback enqueues; see resetNestingMicrotask.
-    if (level) |l| if (data.realm.agent) |agent| engine.queueMicrotask(agent, resetNestingMicrotask, l) catch {};
+    // [window_agent_microtask_queues] In the timer's realm's window agent's
+    // queue (engine.queueAgentMicrotask), ahead of the callback's own.
+    if (level) |l| if (data.realm.agent != null) engine.queueAgentMicrotask(data.realm, resetNestingMicrotask, l) catch {};
 
     // This handler owns the wrapper for the duration of the callback, so a
     // clearTimeout/clearInterval from inside it defers the free to us.
@@ -2020,6 +2022,14 @@ pub const Context = struct {
             // Every realm of a tab the host opened beside its first page is
             // entered per call, its later documents' too.
             .entered_for_life = self.entered_for_life,
+            // [window_agent_microtask_queues] The window agent ("obtain a
+            // similar-origin window agent") whose microtask queue the realm
+            // uses: its group's cluster for the document's origin. The page's
+            // first realm (an opaque about:blank) is 0: the agent's own.
+            .agent_cluster = if (self.browsing_context) |bc|
+                html_mod.agent_clusters.windowAgentKey(self.allocator, self.browser_scope, bc.getTop().virtual_group_id, origin, bc.groupIsCrossOriginIsolated())
+            else
+                0,
         };
     }
 

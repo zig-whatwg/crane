@@ -74,6 +74,10 @@ pub const MutationObserverAgent = struct {
     /// before its first microtask checkpoint).
     signal_slot_set: infra.address_map.AddressHashMapUnmanaged(*runtime.Instance, u64) = .empty,
 
+    /// "Notify mutation observers" runs for this state (`notifyMutationObservers`):
+    /// its callbacks hold it. Not idle meanwhile (`isIdle`).
+    notifying: u32 = 0,
+
     allocator: Allocator,
 
     pub fn init(allocator: Allocator) MutationObserverAgent {
@@ -99,6 +103,16 @@ pub const MutationObserverAgent = struct {
         self.pending_observers.deinit();
         self.signal_slots.deinit(self.allocator);
         self.signal_slot_set.deinit(self.allocator);
+    }
+
+    /// Whether the state holds nothing and nothing holds it: no notify
+    /// microtask queued (it borrows the state), none running, no pending
+    /// observer, no signal slot. Such a state can be freed and made again
+    /// with nothing lost - a window agent's (html AgentHost.WindowAgent)
+    /// whose last Window ended. The creation index counter is not in it: it
+    /// is the engine agent's (`takeCreationIndex`).
+    pub fn isIdle(self: *const MutationObserverAgent) bool {
+        return !self.microtask_queued and self.notifying == 0 and self.pending_observers.len == 0 and self.signal_slots.items.len == 0;
     }
 
     /// Whether `slot` is in the signal slots.
@@ -127,9 +141,45 @@ pub const SignalSlot = struct {
 /// with no host (an engine-less DOM test's, a bare test agent's): records
 /// still reach their observers' record queues there (takeRecords), and no
 /// notify is queued.
+///
+/// [window_agent_microtask_queues] The SIMILAR-ORIGIN WINDOW agent's (lane
+/// mtq1, GH #162): the engine runs every Window realm of a Browser in one
+/// agent and gives each window agent a microtask queue of its own, so each
+/// window agent has its own state too (html AgentHost.mutationObserversOf,
+/// by `windowAgentKeyOf`) - one window agent's notify microtask, queued in
+/// its queue and discarded with an aborted checkpoint, never keeps another's
+/// observers waiting (Blink: MutationObserverAgentData, a Supplement<Agent>).
 pub fn agentOf(realm: runtime.Context) ?*MutationObserverAgent {
     const host: *AgentHost = @import("agent_hosts.zig").ofOwnAgent(realm) orelse return null;
+    const window_agent = host.windowAgentOfRealm(realm.window_agent_state, windowAgentKeyOf(realm)) orelse return &host.mutation_observers;
+    return &window_agent.mutation_observers;
+}
+
+/// The key of the similar-origin window agent `realm` is in
+/// (runtime.ContextData.agent_cluster): a Window realm's and a world
+/// realm's own, a ShadowRealm's its principal realm's; 0 for a realm of no
+/// window agent (a worker's).
+pub fn windowAgentKeyOf(realm: runtime.Context) u64 {
+    if (realm.agent_cluster != 0) return realm.agent_cluster;
+    const principal = realm.principal_realm orelse return 0;
+    return principal.agent_cluster;
+}
+
+/// The engine agent's own state (`AgentHost.mutation_observers`), whatever
+/// window agent `realm` is in: where the mutation observer counter is kept -
+/// one counter per engine agent orders each window agent's observers as one
+/// per window agent would, since creation indexes are only compared inside
+/// one agent's pending set.
+fn counterOf(realm: runtime.Context) ?*MutationObserverAgent {
+    const host: *AgentHost = @import("agent_hosts.zig").ofOwnAgent(realm) orelse return null;
     return &host.mutation_observers;
+}
+
+/// Every mutation observer state of `realm`'s engine agent - its own and each
+/// window agent's - visited with `visit(context, state)`.
+fn forEachState(realm: runtime.Context, context: anytype, comptime visit: fn (@TypeOf(context), *MutationObserverAgent) void) void {
+    const host: *AgentHost = @import("agent_hosts.zig").ofOwnAgent(realm) orelse return;
+    host.forEachMutationObservers(context, visit);
 }
 
 /// `new MutationObserver(callback)` steps 2-3: "Set this's creation index to
@@ -138,7 +188,7 @@ pub fn agentOf(realm: runtime.Context) ?*MutationObserverAgent {
 /// observer's relevant realm. An agent with no host keeps no state and no
 /// notify runs there, so its observers' index is 0.
 pub fn takeCreationIndex(realm: runtime.Context) u64 {
-    const agent = agentOf(realm) orelse return 0;
+    const agent = counterOf(realm) orelse return 0;
     const index = agent.observer_counter;
     agent.observer_counter += 1;
     return index;
@@ -146,8 +196,15 @@ pub fn takeCreationIndex(realm: runtime.Context) u64 {
 
 /// A MutationObserver is going away: take it off the surrounding agent's
 /// pending mutation observers, so the notify microtask cannot reach it.
+///
+/// Every state of the engine agent is looked in, the window agents' too: one
+/// that would only take something out makes none, and an observer is listed
+/// in the window agent of the node it observes, which is its own's.
 pub fn forgetObserver(observer: *runtime.Instance) void {
-    const agent = agentOf(observer.ctx) orelse return;
+    forEachState(observer.ctx, observer, forgetObserverIn);
+}
+
+fn forgetObserverIn(observer: *runtime.Instance, agent: *MutationObserverAgent) void {
     var i: usize = 0;
     while (i < agent.pending_observers.len) {
         if (agent.pending_observers.get(i) == observer) {
@@ -193,7 +250,10 @@ pub fn signalSlotChange(slot: *runtime.Instance) void {
 /// `slot` is being torn down: take it out of the signal slots, so that
 /// notify cannot reach it, and end the pending activity signaling began.
 pub fn forgetSlot(slot: *runtime.Instance) void {
-    const agent = agentOf(slot.ctx) orelse return;
+    forEachState(slot.ctx, slot, forgetSlotIn);
+}
+
+fn forgetSlotIn(slot: *runtime.Instance, agent: *MutationObserverAgent) void {
     if (!agent.isSignaled(slot)) return;
     _ = agent.signal_slot_set.remove(slot);
     for (agent.signal_slots.items, 0..) |entry, i| {
@@ -239,9 +299,15 @@ fn fireSlotChange(slot: *runtime.Instance) void {
 /// An object is the ending page's when its relevant realm is of the page's
 /// tab (runtime.TabScope.ofRealm: the page's Windows and frames), or is the
 /// page's realm itself when that has no tab.
+///
+/// Every state of the engine agent, the window agents' too: a page's frames
+/// may be in other window agents than its own (a cross-site frame).
 pub fn resetPage(realm: runtime.Context) void {
-    const agent = agentOf(realm) orelse return;
     const page = PageOf{ .realm = realm, .tab = runtime.TabScope.ofRealm(realm) };
+    forEachState(realm, page, resetPageIn);
+}
+
+fn resetPageIn(page: PageOf, agent: *MutationObserverAgent) void {
     var i: usize = 0;
     while (i < agent.pending_observers.len) {
         const observer = agent.pending_observers.get(i) orelse break;
@@ -449,7 +515,7 @@ pub const walk_before_asking = 32;
 /// means no node of the agent has a registered observer, transient or not.
 pub fn anyObserverMade(node: *NodeBase) bool {
     const instance = node.registeredInstance() orelse return true;
-    const agent = agentOf(instance.ctx) orelse return true;
+    const agent = counterOf(instance.ctx) orelse return true;
     return agent.observer_counter != 0;
 }
 
@@ -736,7 +802,10 @@ fn mutationMicrotask(data: ?*anyopaque) void {
 ///
 /// Spec: https://dom.spec.whatwg.org/#queue-a-mutation-observer-compound-microtask
 fn queueNotifyMicrotask(state: *MutationObserverAgent, realm: runtime.Context) !void {
-    const queued: engine.Error!void = if (realm.agent) |agent| engine.queueMicrotask(agent, mutationMicrotask, state) else error.NotSupported;
+    // [window_agent_microtask_queues] In `realm`'s window agent's queue,
+    // whichever realm is current (engine.queueAgentMicrotask): the state is
+    // that window agent's, and so is the notify that empties it.
+    const queued: engine.Error!void = if (realm.agent != null) engine.queueAgentMicrotask(realm, mutationMicrotask, state) else error.NotSupported;
     queued catch |err| {
         switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -761,6 +830,10 @@ fn createdBefore(a: *runtime.Instance, b: *runtime.Instance) bool {
 pub fn notifyMutationObservers(agent: *MutationObserverAgent) !void {
     std.log.debug("[MutationObserver] notifyMutationObservers called", .{});
     const allocator = agent.allocator;
+    // Held while its callbacks run: a window agent's state is not freed
+    // under its notify (MutationObserverAgent.isIdle).
+    agent.notifying += 1;
+    defer agent.notifying -= 1;
 
     // Step 1: Set the surrounding agent's mutation observer microtask queued to false
     agent.microtask_queued = false;

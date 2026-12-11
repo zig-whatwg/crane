@@ -683,7 +683,8 @@ pub const HostHooks = struct {
     /// null on "handle".
     promiseRejectionTracker: ?*const fn (host: ?*anyopaque, realm: Context, promise: Owned, operation: RejectionOperation, reason: ?Owned) void = null,
     /// HTML "perform a microtask checkpoint" step 5: notify about rejected
-    /// promises.
+    /// promises. After each checkpoint of each of the agent's queues - its
+    /// own and, [window_agent_microtask_queues], each window agent's.
     afterMicrotaskCheckpoint: ?*const fn (host: ?*anyopaque, agent: *Agent) void = null,
     /// HostEnsureCanCompileStrings(realm, parameterStrings, bodyString,
     /// codeString, compilationType, parameterArgs, bodyArg)
@@ -1080,6 +1081,24 @@ pub const WindowRealmOptions = struct {
     /// auxiliary one (always per call), and by an engine that enters no realm
     /// for its life.
     entered_for_life: bool = true,
+    /// [window_agent_microtask_queues] The key of the similar-origin window
+    /// agent the realm is made in - HTML "obtain a similar-origin window
+    /// agent": its agent cluster in its browsing context group, keyed by site
+    /// (or by origin when origin-keyed) - as html.agent_clusters computes it
+    /// before the realm exists. HTML gives each window agent its own event
+    /// loop and so its own microtask queue: Window realms of one engine agent
+    /// made with the same nonzero key share one queue, and realms with
+    /// different keys never do, so a checkpoint that a termination ends
+    /// discards only its own window agent's jobs (Blink: one
+    /// v8::MicrotaskQueue per WindowAgent, passed to every context of its
+    /// windows - LocalWindowProxy::CreateContext). 0: the queue of `parent`
+    /// (a frame's parent, a popup's creator) when given, else the engine
+    /// agent's own - what the host passes when it cannot tell (an opaque
+    /// origin, which may share its creator's), never splitting realms that
+    /// may reach each other synchronously, and what unit tests get. The
+    /// realm records the key it ends up with (ContextData.agent_cluster).
+    /// Ignored where the capability is unsupported.
+    agent_cluster: u64 = 0,
 };
 
 /// An agent's heap, for the diagnostics tier.
@@ -1152,6 +1171,14 @@ pub const Capabilities = struct {
     /// two of its steps (`requestInterrupt`). Unsupported: what the host
     /// asks waits for the script to return.
     script_interrupt: Support,
+    /// One microtask queue per similar-origin window agent
+    /// (`WindowRealmOptions.agent_cluster`): HTML gives each window agent an
+    /// event loop of its own, and so a microtask queue of its own, while the
+    /// engine runs every Window realm of a Browser in one agent. Unsupported:
+    /// every realm of an engine agent shares one queue - a checkpoint that a
+    /// termination ends discards every window agent's queued jobs, and a
+    /// realm's "clean up after running script" runs them all.
+    window_agent_microtask_queues: Support,
     /// HostEnsureCanCompileStrings, HostGetCodeForEval and
     /// HostEnsureCanCompileWasmBytes reach the host (HostHooks).
     /// Unsupported: eval, the Function constructors and WebAssembly
@@ -1534,9 +1561,10 @@ pub inline fn requestInterrupt(agent: *Agent, callback: InterruptCallback, data:
 
 /// From inside an interrupt callback (`requestInterrupt`) only: whether
 /// the script the interrupt is running in is a microtask - the agent is
-/// inside a microtask checkpoint, whose abort discards the rest of the
-/// agent's queue, every realm's jobs with it (V8 MicrotaskQueue::
-/// RunMicrotasks deletes its ring when execution terminates).
+/// inside a microtask checkpoint of one of its queues, whose abort discards
+/// the rest of that queue (V8 MicrotaskQueue::RunMicrotasks deletes its ring
+/// when execution terminates): the window agent's jobs
+/// [window_agent_microtask_queues], every realm's of the agent without it.
 pub inline fn interruptedInMicrotask(agent: *Agent) bool {
     comptime gate(.script_interrupt, "interruptedInMicrotask");
     return impl.interruptedInMicrotask(agent);
@@ -1554,8 +1582,10 @@ pub inline fn interruptedInMicrotask(agent: *Agent) bool {
 /// reportTermination: CancelTerminateExecution at the first call-completed
 /// or microtasks-completed callback after it; BSD-3, the design, not the
 /// code). The host's own microtasks (`queueMicrotask`) a checkpoint it ends
-/// discarded are queued again, in their order, for the next checkpoint:
-/// they are the agent's bookkeeping, not the aborted script's.
+/// discarded are queued again, in their order, in the queue they were in,
+/// for its next checkpoint: they are the agent's bookkeeping, not the
+/// aborted script's. Another window agent's queue
+/// [window_agent_microtask_queues] is neither run nor discarded by it.
 /// `abortRunningScript` stays the abort that lasts until `resumeScripts`.
 pub inline fn abortInterruptedScript(agent: *Agent) void {
     comptime gate(.script_interrupt, "abortInterruptedScript");
@@ -2302,7 +2332,10 @@ pub inline fn prepareToRunScript(realm: Context) Error!ScriptScope {
 }
 
 /// HTML "clean up after running script": a microtask checkpoint when the
-/// JavaScript execution context stack is then empty.
+/// JavaScript execution context stack is then empty - the checkpoint of the
+/// realm's own event loop: with [window_agent_microtask_queues], its window
+/// agent's queue alone (Blink: V8ScriptRunner's MicrotasksScope on the
+/// context's queue); another window agent's jobs wait for its own.
 pub inline fn cleanUpAfterRunningScript(scope: ScriptScope) void {
     impl.cleanUpAfterRunningScript(scope);
 }
@@ -2319,9 +2352,13 @@ pub inline fn runTaskInRealm(realm: Context, steps: RealmSteps, data: ?*anyopaqu
     return impl.runTaskInRealm(realm, steps, data);
 }
 
-/// HTML "perform a microtask checkpoint" for `agent` - an event loop's, and
-/// an event loop is an agent's: its microtask queue is the agent's, whichever
-/// realm queued each microtask. Where the engine lacks
+/// HTML "perform a microtask checkpoint" for `agent`'s event loop at its own
+/// points (a task's end, the parser's): every microtask queue of the agent -
+/// its own, then [window_agent_microtask_queues] each window agent's, in the
+/// order they were made, as Blink's task end runs the isolate's default
+/// queue and then every agent's (MainThreadSchedulerImpl::
+/// PerformMicrotaskCheckpoint). A queue is not run while a termination is
+/// in force (its jobs wait for the next checkpoint). Where the engine lacks
 /// `microtask_checkpoint_control` it drains on its own, and this does nothing.
 pub inline fn performMicrotaskCheckpoint(agent: *Agent) Error!void {
     runtime.native_holds.assertNone(agent, "performMicrotaskCheckpoint");
@@ -2329,14 +2366,38 @@ pub inline fn performMicrotaskCheckpoint(agent: *Agent) Error!void {
 }
 
 /// HTML "queue a microtask": `steps(data)` at `agent`'s next checkpoint -
-/// the surrounding agent's event loop's microtask queue, whichever realm the
-/// caller is in. `data` BORROWED until then; a microtask still queued when
+/// the surrounding agent's event loop's microtask queue: with
+/// [window_agent_microtask_queues], the window agent's of the realm current
+/// when it is queued (the realm whose script or native step queues it), so it
+/// runs in order with that realm's promise jobs, else the agent's own. Not
+/// the agent's own queue always: the runtime.EventLoop interface's
+/// microtasks (the streams' async promise steps, an image element's update)
+/// come here from their realm's script, and in the agent's own queue they
+/// would run out of order with that realm's promise jobs. Steps that are a
+/// window agent's whatever realm is current go through `queueAgentMicrotask`.
+/// `data` BORROWED until then; a microtask still queued when
 /// the agent is torn down is dropped. The steps run with no realm entered:
 /// what needs one enters it (runInRealm). There is no dropped end: a
 /// microtask that never runs never tells the host, so `data` that must be
 /// freed goes through `queueRealmMicrotask` instead.
 pub inline fn queueMicrotask(agent: *Agent, steps: RealmSteps, data: ?*anyopaque) Error!void {
     return impl.queueMicrotask(agent, steps, data);
+}
+
+/// HTML "queue a microtask" on the surrounding agent's event loop, the agent
+/// being `realm`'s: `steps(data)` at that event loop's next checkpoint - with
+/// [window_agent_microtask_queues], `realm`'s window agent's queue, whichever
+/// realm is current when it is queued; else the agent's own, as
+/// `queueMicrotask`. For steps that are the AGENT's, not the realm's - a
+/// mutation observer's notify, a custom element backup queue's processing, a
+/// timer's nesting reset: like `queueMicrotask` there is no dropped end, and
+/// `realm`'s end does not drop them. The steps run with no realm entered.
+/// Blink queues these on the relevant object's agent's event loop
+/// (MutationObserverAgentData and CustomElementReactionStack are each a
+/// Supplement<Agent>; scheduler::EventLoop::EnqueueMicrotask). JSC, QuickJS
+/// and the test adapter answer NotSupported, as for `queueMicrotask`.
+pub inline fn queueAgentMicrotask(realm: Context, steps: RealmSteps, data: ?*anyopaque) Error!void {
+    return impl.queueAgentMicrotask(realm, steps, data);
 }
 
 /// HTML "report an exception" step 2, "extract error information" from a
@@ -3596,7 +3657,8 @@ pub inline fn reactToPromise(realm: Context, promise: JSValue, steps: *const Pro
 /// its data leaks when its microtask never runs.
 /// - Run: `fulfilled` at the next microtask checkpoint of `realm`'s agent, in
 ///   FIFO order with every other microtask of that agent (`queueMicrotask`'s
-///   included), on the agent's thread. No checkpoint runs inside this call -
+///   included) - of its window agent, with [window_agent_microtask_queues] -
+///   on the agent's thread. No checkpoint runs inside this call -
 ///   none between queuing and returning, whatever the engine's automatic
 ///   checkpoint policy - so the caller finishes its own steps first.
 /// - Realm end: queued when `realm` ends, `dropped` runs during the realm's

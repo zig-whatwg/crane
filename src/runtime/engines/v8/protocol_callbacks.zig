@@ -520,7 +520,7 @@ fn callRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Value, r
     var threw = false;
     var site: ?*ffi.V8ErrorInfo = null;
     const result = ffi.v8_Function_CallCatchingWithSite(context, function, receiver, @intCast(args.len), if (args.len == 0) null else args.ptr, &threw, &site);
-    cleanUpAfterCallbackCall(isolate);
+    cleanUpAfterCallbackCall(isolate, context);
     // A terminating isolate has no value to hand back.
     const value = result orelse {
         ffi.v8_FreeErrorInfo(site);
@@ -574,17 +574,22 @@ fn callRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Value, r
 /// rendering update has no task end before step 21 and Long Animation
 /// Frames' script entry ends at a checkpoint (the Editor's Draft, ruling
 /// R3 in dom.script_timing).
-fn cleanUpAfterCallbackCall(isolate: *ffi.Isolate) void {
+///
+/// [window_agent_microtask_queues] The checkpoint is the callback's realm's
+/// event loop's: its window agent's queue alone (`context`'s;
+/// protocol_agents.cleanUpCheckpoint).
+fn cleanUpAfterCallbackCall(isolate: *ffi.Isolate, context: *ffi.Context) void {
     if (!outermostCallbackCall(isolate)) return;
     if (protocol_agents.callbackRecordOf(isolate)) |record| protocol_agents.endInterruptedAbortAtCleanUp(record, isolate);
-    ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    protocol_agents.cleanUpCheckpoint(isolate, context);
 }
 
 /// Whether the call a callback invocation made was the outermost script on
 /// its agent's stack (`cleanUpAfterCallbackCall`). An isolate with no
 /// deferred teardown queue (one createAgent did not make) asks V8's stack.
 fn outermostCallbackCall(isolate: *ffi.Isolate) bool {
-    if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) return false;
+    // Any of the agent's queues: a window agent's checkpoint is one too.
+    if (protocol_agents.inMicrotaskCheckpoint(isolate)) return false;
     if (protocol_scripts.hasPreparedScript(isolate)) return false;
     const storage = isolate_templates.getTemplateStorage(isolate) orelse return !ffi.v8_Isolate_HasJavaScriptOnStack(isolate);
     const queue = storage.deferred_teardown orelse return !ffi.v8_Isolate_HasJavaScriptOnStack(isolate);
@@ -766,7 +771,7 @@ fn constructRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Val
     var threw = false;
     var site: ?*ffi.V8ErrorInfo = null;
     const result = ffi.v8_Function_ConstructCatchingWithSite(context, function, @intCast(args.len), if (args.len == 0) null else args.ptr, &threw, &site);
-    cleanUpAfterCallbackCall(isolate);
+    cleanUpAfterCallbackCall(isolate, context);
     // A terminating isolate has no value to hand back.
     const value = result orelse {
         ffi.v8_FreeErrorInfo(site);
@@ -831,7 +836,7 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
                 var threw = false;
                 var site: ?*ffi.V8ErrorInfo = null;
                 const get_result = ffi.v8_Object_GetCatchingWithSite(self.context, self.object, self.operation.ptr, @intCast(self.operation.len), &threw, &site);
-                cleanUpAfterCallbackCall(self.isolate);
+                cleanUpAfterCallbackCall(self.isolate, self.context);
                 // 2. If getResult is an abrupt completion, set completion to
                 //    getResult and jump to the step labeled return.
                 if (threw) {
@@ -1438,7 +1443,7 @@ pub fn callUserObjectOperationAs(
                 var threw = false;
                 var site: ?*ffi.V8ErrorInfo = null;
                 const get_result = ffi.v8_Object_GetCatchingWithSite(self.context, self.object, self.operation.ptr, @intCast(self.operation.len), &threw, &site);
-                cleanUpAfterCallbackCall(self.isolate);
+                cleanUpAfterCallbackCall(self.isolate, self.context);
                 if (threw) {
                     const value = get_result orelse {
                         ffi.v8_FreeErrorInfo(site);

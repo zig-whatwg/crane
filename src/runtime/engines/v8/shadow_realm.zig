@@ -135,8 +135,14 @@ fn shadowRealmContextCallback(initiator_context_ptr: ?*anyopaque) callconv(.c) ?
     // host objects (document, window, etc.) from the global scope per TC39 spec.
     // ShadowRealm only exposes JavaScript built-ins, not Web APIs.
     // The ShadowRealm semantics (isolation, wrapped functions) are handled by V8 itself.
-    _ = microtask_queue; // V8 manages the microtask queue for ShadowRealm
-    const context = ffi.v8_Context_NewFromSnapshotAt(isolate, 0) orelse {
+    //
+    // [window_agent_microtask_queues] So it is made with the initiator's
+    // queue - its window agent's, or the isolate's default (lane mtq1, GH
+    // #162): a ShadowRealm's jobs are its principal realm's event loop's
+    // (HTML: a ShadowRealm global's relevant agent is its principal's), and a
+    // context made with the default one would run them at another window
+    // agent's checkpoint, out of order with the initiator's.
+    const context = ffi.v8_Context_NewFromSnapshotAtWithMicrotaskQueue(isolate, 0, microtask_queue) orelse {
         std.log.err("[ShadowRealm] Failed to create context from snapshot", .{});
         return null;
     };
