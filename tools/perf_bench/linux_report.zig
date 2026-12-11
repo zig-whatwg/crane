@@ -279,6 +279,8 @@ pub fn safariWeek(arena: Allocator, m: *const Model) !?SafariWeek {
 const extra_style =
     \\<style>
     \\.perf .banner { max-width: var(--measure); padding: 0.7rem 0.9rem; border-left: 3px solid var(--trend); background: var(--paper-2, transparent); font: 400 0.95rem/1.45 var(--sans); }
+    \\.perf td.na { color: var(--ink-2); }
+    \\.perf .left-out { max-width: var(--measure); font: 400 0.88rem/1.45 var(--sans); color: var(--ink-2); }
     \\.perf td.noisy { font-style: italic; }
     \\.perf td.noisy::after { content: " noisy"; font-size: 0.72rem; color: var(--ink-2); }
     \\.perf .range { display: block; font-size: 0.75rem; color: var(--ink-2); }
@@ -402,7 +404,9 @@ fn writeHeadline(w: W, arena: Allocator, m: *const Model, round: u32, vs: []cons
         }
         try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n", .{v.instr_n});
     }
-    try w.writeAll("</tbody></table></div></section>\n");
+    try w.writeAll("</tbody></table></div>\n");
+    try writeLeftOut(w, arena, m, round);
+    try w.writeAll("</section>\n");
 }
 
 fn writeFairness(w: W, arena: Allocator, m: *const Model, round: u32) !void {
@@ -553,22 +557,30 @@ fn writeRound(w: W, arena: Allocator, m: *const Model, round: u32) !void {
             const cf = report.figureOf4(c, f);
             try w.writeAll("<tr><th scope=\"row\"><code>");
             try html.text(w, wl);
-            try w.writeAll("</code></th><td class=\"n\">");
-            try writeFigure(w, f, cf);
-            try w.writeAll("</td>");
+            try w.writeAll("</code></th>");
+            try writeFigureCell(w, f, c);
             for (bs[0..nb]) |b| {
                 const bc = m.rowsFor(round, b, wl);
                 const bf = if (bc) |x| report.figureOf4(x, f) else null;
-                try w.writeAll("<td class=\"n\">");
-                try writeFigure(w, f, bf);
-                try w.writeAll("</td>");
-                const range = if (bc) |x| report.rangeOf(x, f) else null;
+                try writeFigureCell(w, f, bc);
+                // The ratio: a grey dash where either side has no figure.
+                const x = cf orelse {
+                    try w.writeAll("<td class=\"na\">&ndash;</td>");
+                    continue;
+                };
+                const y = bf orelse {
+                    try w.writeAll("<td class=\"na\">&ndash;</td>");
+                    continue;
+                };
+                if (y <= 0) {
+                    try w.writeAll("<td class=\"na\">&ndash;</td>");
+                    continue;
+                }
+                const range = if (bc) |bcell| report.rangeOf(bcell, f) else null;
                 const noisy = if (range) |r| r.noisy() else false;
                 if (noisy) try w.print("<td class=\"noisy\" title=\"{s}'s runs spread {d:.0}% of their median\">", .{ b.label(), range.?.spread() * 100 }) else try w.writeAll("<td class=\"n\">");
-                if (cf) |x| if (bf) |y| if (y > 0) {
-                    try writeRatio(w, x / y);
-                    if (range) |r| if (r.lo > 0 and r.hi > 0) try w.print("<span class=\"range\">{d:.2}-{d:.2}</span>", .{ x / r.hi, x / r.lo });
-                } else try w.writeAll("&ndash;") else try w.writeAll("&ndash;") else try w.writeAll("&ndash;");
+                try writeRatio(w, x / y);
+                if (range) |r| if (r.lo > 0 and r.hi > 0) try w.print("<span class=\"range\">{d:.2}-{d:.2}</span>", .{ x / r.hi, x / r.lo });
                 try w.writeAll("</td>");
             }
             try w.writeAll("</tr>\n");
@@ -576,6 +588,56 @@ fn writeRound(w: W, arena: Allocator, m: *const Model, round: u32) !void {
         try w.writeAll("</tbody></table></div></details>\n");
     }
     try w.writeAll("</section>\n");
+}
+
+/// A figure's cell (the results-site rules): the figure; a failure red, with its
+/// status and the message in its title; a row not run (unsupported, or left out by
+/// `perf_bench run --skip`) grey; a grey dash where there is no row or no figure.
+fn writeFigureCell(w: W, f: report.Figure, cell: ?*const Cell) !void {
+    const c = cell orelse return w.writeAll("<td class=\"na\">&ndash;</td>");
+    if (c.ok == 0) {
+        const st = c.failure orelse return w.writeAll("<td class=\"na\">&ndash;</td>");
+        switch (st) {
+            .ok => return w.writeAll("<td class=\"na\">&ndash;</td>"),
+            .unsupported => return w.writeAll("<td class=\"na\">not run</td>"),
+            else => {
+                try w.writeAll("<td class=\"fail\" title=\"");
+                try html.text(w, c.message orelse "");
+                try w.print("\">{t}</td>", .{st});
+                return;
+            },
+        }
+    }
+    const v = report.figureOf4(c, f) orelse return w.writeAll("<td class=\"na\">&ndash;</td>");
+    try w.writeAll("<td class=\"n\">");
+    try writeFigure(w, f, v);
+    try w.writeAll("</td>");
+}
+
+/// The headline's set, workload by workload: each browser's rows that failed or were
+/// not run, which its means leave out rather than count.
+fn writeLeftOut(w: W, arena: Allocator, m: *const Model, round: u32) !void {
+    const common = try report.commonWorkloads(arena, m, round);
+    try w.writeAll("<p class=\"left-out\">A browser&rsquo;s rows that failed or were not run are left out of its means, not counted");
+    var any = false;
+    for (linux_browsers) |b| {
+        var items: std.ArrayList([]const u8) = .empty;
+        for (common) |wl| {
+            const c = m.rowsFor(round, b, wl) orelse continue;
+            if (c.ok > 0) continue;
+            const what = if (c.failure) |st| (if (st == .unsupported) "not run" else @tagName(st)) else "no result";
+            try items.append(arena, try std.fmt.allocPrint(arena, "{s} {s}", .{ wl, what }));
+        }
+        if (items.items.len == 0) continue;
+        try w.print("{s} {s} {d} (", .{ if (any) ";" else ":", b.label(), items.items.len });
+        any = true;
+        for (items.items, 0..) |it, i| {
+            if (i > 0) try w.writeAll(", ");
+            try html.text(w, it);
+        }
+        try w.writeAll(")");
+    }
+    try w.writeAll(if (any) ".</p>\n" else ": none in this round.</p>\n");
 }
 
 fn writeSafari(w: W, arena: Allocator, safari: ?*const Model) !void {
