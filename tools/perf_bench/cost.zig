@@ -1561,7 +1561,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         }
     }
     if (memory) |p| {
-        try w.writeAll("; memory pass");
+        try w.writeAll(if (options.memory_only) " memory pass" else "; memory pass");
         inline for (.{ Measure.steady, Measure.peak, Measure.collected }, 0..) |m, i| {
             const sp = try spreadOf(gpa, p, m);
             try w.print("{s} {s} ", .{ if (i > 0) "," else "", @tagName(m) });
@@ -3146,4 +3146,8 @@ test "the spread: the mean and median of |tip / base - 1| over the headline's ro
     var out: Io.Writer.Allocating = .init(a);
     _ = try write(&out.writer, a, &pass, null, .{});
     try testing.expect(std.mem.indexOf(u8, out.written(), "SPREAD (mean / median |tip / base - 1| over the headline's rows): default pass time 0.0000 / 0.0000 (n=3), instructions 0.0133 / 0.0100 (n=3)") != null);
+    // A memory pass alone: its figures, with no default pass's before them.
+    var memory_only: Io.Writer.Allocating = .init(a);
+    _ = try write(&memory_only.writer, a, &pass, &pass, .{ .memory_only = true });
+    try testing.expect(std.mem.indexOf(u8, memory_only.written(), "SPREAD (mean / median |tip / base - 1| over the headline's rows): memory pass steady 0.0000 / 0.0000 (n=3), peak 0.0000 / 0.0000 (n=3), collected not measured\n") != null);
 }
