@@ -254,3 +254,62 @@ test "a shared Profile: a registration job outlives the Browser whose page start
     try waitOn(pair.b, "answer !== undefined");
     try expectText(pair.b, "answer", "from-sw");
 }
+
+/// The host's file at `path` chosen for the page's first <input type=file>
+/// (html.file_selection, as DOM.setFileInputFiles chooses it).
+const Choose = struct {
+    path: []const u8,
+    browser: ?*Browser = null,
+    failure: ?anyerror = null,
+
+    fn run(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *Choose = @ptrCast(@alignCast(ctx.?));
+        self.browser = b;
+        const realm = b.getRealm() orelse {
+            self.failure = error.NoRealm;
+            return;
+        };
+        engine.runTaskInRealm(realm, steps, self) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn steps(data: ?*anyopaque) void {
+        const self: *Choose = @ptrCast(@alignCast(data.?));
+        self.choose() catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn choose(self: *Choose) !void {
+        const page = self.browser.?.current_context orelse return error.NoPage;
+        const document = page.document_instance orelse return error.NoDocument;
+        const input = (try dom.selector_matching.querySelector(document, "input")) orelse return error.NoElement;
+        try html.file_selection.setFilesFromPaths(input, &.{self.path});
+    }
+};
+
+test "a shared Profile: a Blob one Browser's page sends the service worker is read there after that Browser ended" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "chosen.txt", .data = "chosen bytes" });
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = path_buffer[0..try tmp.dir.realPathFile(testing.io, "chosen.txt", &path_buffer)];
+
+    var pair: Pair = .{};
+    try pair.init("<!doctype html><body><input type=file></body>");
+    defer pair.deinit();
+    var job: Choose = .{ .path = path };
+    try pair.a.?.call(&job, Choose.run);
+    if (job.failure) |err| return err;
+    try expectOn(pair.a.?, "document.querySelector('input').files.length === 1");
+    try pair.register("/sw.js");
+    // A composite of the file: carried by reference, its data in the
+    // message's attachments - A's memory, unless copied.
+    try expectOn(pair.a.?, "navigator.serviceWorker.ready.then(r => r.active.postMessage({ kind: 'keep', blob: new Blob(['<', document.querySelector('input').files[0], '>']) })); true");
+    try waitOn(pair.a.?, "heard.includes('kept')");
+    pair.endA();
+    try expectOn(pair.b, "navigator.serviceWorker.ready.then(r => r.active.postMessage({ kind: 'read' })); true");
+    try waitOn(pair.b, "heard.length === 1");
+    try expectText(pair.b, "heard[0]", "read:<chosen bytes>");
+}
