@@ -8,17 +8,26 @@
 //! reference: ECMAScript GetValue on an unresolvable Reference throws a
 //! ReferenceError (ECMA-262 6.2.5.5 step 3), as in Chrome, Firefox and
 //! Safari, none of which defines `done` or `GLOBAL` on a global object.
+//! Nor `__internal`, the object the page's Window singletons were stored on:
+//! a Window keeps its own members (Blink's LocalDOMWindow::Trace), and no
+//! browser exposes a holder of them to script.
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 
-/// What script sees of the two shims on the page's global: `typeof GLOBAL`
-/// and whether the name is a property of the global at all.
+/// What script sees of the shims on the page's global: `typeof GLOBAL` and
+/// whether the name is a property of the global at all.
 const probe = "typeof GLOBAL + ',' + ('GLOBAL' in globalThis)";
+/// The same for `__internal`.
+const internal_probe = "typeof globalThis.__internal + ',' + ('__internal' in globalThis)";
 
 fn expectPageProbe(browser: *browser_mod.Browser, want: []const u8) !void {
+    try expectPage(browser, probe, want);
+}
+
+fn expectPage(browser: *browser_mod.Browser, source: []const u8, want: []const u8) !void {
     const page = browser.current_context orelse return error.NoPage;
-    const seen = try page.evaluateScriptToString(probe, testing.allocator);
+    const seen = try page.evaluateScriptToString(source, testing.allocator);
     defer testing.allocator.free(seen);
     try testing.expectEqualStrings(want, seen);
 }
@@ -36,6 +45,17 @@ test "a fresh Window global has no GLOBAL: the page's initial about:blank Window
     // new realm (HTML "create and initialize a Document object" step 7).
     try browser.navigate("data:text/html,<title>t</title>", .window);
     try expectPageProbe(browser, "undefined,false");
+}
+
+test "a fresh Window global has no __internal: the page's initial about:blank Window and the Window its first navigation makes" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try browser.navigateWithOptions("about:blank", .window, .{ .skip_load = true });
+    try expectPage(browser, internal_probe, "undefined,false");
+    try browser.navigate("data:text/html,<title>t</title>", .window);
+    try expectPage(browser, internal_probe, "undefined,false");
+    // The Window still hands out its members.
+    try expectPage(browser, "[typeof location, typeof navigator, typeof performance, typeof document, typeof history].join()", "object,object,object,object,object");
 }
 
 /// A page at an http URL that runs `worker_source` (a JavaScript string
