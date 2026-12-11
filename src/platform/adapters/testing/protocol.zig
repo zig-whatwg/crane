@@ -261,6 +261,59 @@ pub const FakeTrustEntry = struct {
     settings: []const system_trust.TrustSetting = &.{},
 };
 
+/// What this Browser's simple dialogs do (HTML 8.9.1, `runSimpleDialog`).
+pub const DialogMode = enum {
+    /// Dismissed at once, as headless's: the Reply is dropped inside the call.
+    dismiss,
+    /// Held, as a platform's native dialog the user has not answered yet: the
+    /// Reply waits until a test takes it (`takeHeldDialogReply`) - which then
+    /// owns it, as an embedder's dialog may outlive its Browser (the protocol
+    /// lets a Reply complete after the Browser's end, section 4) - or until
+    /// the Browser's platform ends, which drops it.
+    hold,
+};
+
+const DialogSource = struct {
+    mutex: std.Io.Mutex = .init,
+    allocator: std.mem.Allocator,
+    mode: DialogMode = .dismiss,
+    held: std.ArrayListUnmanaged(platform.Reply(platform.DialogResult)) = .empty,
+
+    fn init(allocator: std.mem.Allocator) DialogSource {
+        return .{ .allocator = allocator };
+    }
+
+    fn deinit(self: *DialogSource) void {
+        for (self.held.items) |reply| reply.drop(reply.context);
+        self.held.deinit(self.allocator);
+    }
+
+    fn run(self: *DialogSource, reply: platform.Reply(platform.DialogResult)) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        if (self.mode == .hold) {
+            if (self.held.append(self.allocator, reply)) |_| {
+                std.Io.Threaded.mutexUnlock(&self.mutex);
+                return;
+            } else |_| {}
+        }
+        std.Io.Threaded.mutexUnlock(&self.mutex);
+        reply.drop(reply.context);
+    }
+
+    fn take(self: *DialogSource) ?platform.Reply(platform.DialogResult) {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (self.held.items.len == 0) return null;
+        return self.held.orderedRemove(0);
+    }
+
+    fn count(self: *DialogSource) usize {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        return self.held.items.len;
+    }
+};
+
 /// Per-Browser test state: fresh for every Browser, so nothing one test does
 /// reaches the next (WebKitTestRunner's process-global mocks need a reset).
 const Extra = struct {
@@ -280,6 +333,8 @@ const Extra = struct {
     random: SeededRandom,
     /// Scripted per-Browser geolocation source and permission state.
     geolocation: GeolocationSource,
+    /// The Browser's simple dialogs: dismissed, or held for a test.
+    dialogs: DialogSource,
     /// The Browser's fake platform trust store, when a test set one.
     trust_store: FakeTrustStore,
 
@@ -291,12 +346,14 @@ const Extra = struct {
             .clock = .init(&options.platform),
             .random = .init(options.platform.random_seed),
             .geolocation = .init(allocator),
+            .dialogs = .init(allocator),
             .trust_store = .init(allocator),
         };
     }
 
     pub fn deinit(self: *Extra) void {
         self.trust_store.clear();
+        self.dialogs.deinit();
         self.geolocation.deinit();
         self.clipboard.deinit();
         self.user_files.deinit();
@@ -407,6 +464,10 @@ pub const protocol = struct {
         // kit/memory_clipboard per Browser. Deviation: nothing leaves the
         // Browser and nothing another application copies arrives.
         c.clipboard = .emulated;
+        // Simple dialogs per Browser (DialogSource): dismissed at once, as
+        // headless's answer is, unless a test holds them (`setDialogMode`).
+        // Deviation: no dialog is shown.
+        c.simple_dialogs = .emulated;
         // kit/posix/user_files per Browser: the files a host names by path
         // (userFile, userDirectory - a remote end's DOM.setFileInputFiles),
         // read through their tokens. Deviation: no picker - showFilePicker
@@ -712,7 +773,30 @@ pub const protocol = struct {
             headless.cancelRequest(browser, id);
         }
     }
-    pub const runSimpleDialog = headless.runSimpleDialog;
+    pub fn runSimpleDialog(browser: *platform.BrowserPlatform, requester: *const platform.Requester, request: *const platform.DialogRequest, reply: platform.Reply(platform.DialogResult)) void {
+        _ = .{ requester, request };
+        State.of(browser).extra.dialogs.run(reply);
+    }
+
+    /// Test control: what this Browser's simple dialogs do.
+    pub fn setDialogMode(browser: *platform.BrowserPlatform, mode: DialogMode) void {
+        const dialogs = &State.of(browser).extra.dialogs;
+        std.Io.Threaded.mutexLockUncancelable(&dialogs.mutex);
+        defer std.Io.Threaded.mutexUnlock(&dialogs.mutex);
+        dialogs.mode = mode;
+    }
+
+    /// Test control: the dialogs this Browser's platform holds. Any thread.
+    pub fn heldDialogCount(browser: *platform.BrowserPlatform) usize {
+        return State.of(browser).extra.dialogs.count();
+    }
+
+    /// Test control: the oldest held dialog's Reply, now the caller's to
+    /// complete - exactly once, any time, after the Browser's end included -
+    /// as an embedder's native dialog. Null with none held. Any thread.
+    pub fn takeHeldDialogReply(browser: *platform.BrowserPlatform) ?platform.Reply(platform.DialogResult) {
+        return State.of(browser).extra.dialogs.take();
+    }
     pub const printDocument = headless.printDocument;
     pub const createTopLevelTraversable = headless.createTopLevelTraversable;
     pub const traversableChanged = headless.traversableChanged;
