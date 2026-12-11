@@ -208,9 +208,21 @@ pub fn hasHistoryActionActivation(window: *Instance) bool {
 ///   has passed or was consumed): allowed by WebKit (hasHadUserInteraction is
 ///   "has the user ever interacted") and by Chrome; Gecko refuses - 2 of 3
 ///   allow.
-/// - The source's navigable is same origin with the top-level traversable:
-///   allowed by all three (Gecko: SameOriginWithTop; WebKit:
-///   canAccessAncestor of the target's origin).
+/// - The source's navigable is same origin-domain with the top-level
+///   traversable: allowed by WebKit (canAccessAncestor, which asks
+///   SecurityOrigin::isSameOriginDomain of the requester and each inclusive
+///   ancestor of the target, so a document.domain both set counts) and by
+///   Chrome (which has no such check); Gecko's SameOriginWithTop compares
+///   the principals with Equals, which ignores document.domain, and refuses
+///   one only same origin-domain - 2 of 3 allow it. Same origin allows it in
+///   all three. crane/xo-javascript-domain.sub.html: Chrome 157 and Safari
+///   (WebKit 22625) run a javascript: URL a same-domain subdomain sends to
+///   top, Firefox 161 does not (lane conf1 probe, 2026-12-11). WebKit
+///   Source/WebCore/dom/Document.cpp at 3d20da2afd86
+///   (isNavigationBlockedByThirdPartyIFrameRedirectBlocking,
+///   canAccessAncestor); Gecko docshell/base/BrowsingContext.cpp at
+///   98c13f22ed4f (SameOriginWithTop, ComputeIsFramebustingAllowed).
+///   Ruling conf1-1 (2026-12-11).
 /// - The source's navigable is sandboxed with allow-top-navigation and its
 ///   parent is allowed by these rules: allowed by Gecko
 ///   (ComputeIsFramebustingAllowed recurses to the parent), WebKit (an
@@ -256,7 +268,8 @@ pub fn sandboxBlocksNavigation(source_document: ?*Instance, target: *const Brows
 }
 
 /// Gecko's ComputeIsFramebustingAllowed for `context` under `top`: it is
-/// top, it is same origin with top, or it is sandboxed with
+/// top, it is same origin-domain with top (WebKit's canAccessAncestor; Gecko
+/// asks same origin - see topNavigationBlocked), or it is sandboxed with
 /// allow-top-navigation and its parent is allowed.
 fn framebustingAllowed(context: *BrowsingContext, top: *BrowsingContext) bool {
     var current = context;
@@ -264,7 +277,7 @@ fn framebustingAllowed(context: *BrowsingContext, top: *BrowsingContext) bool {
     while (depth < max_windows) : (depth += 1) {
         const parent = current.parent orelse return true;
         if (current == top) return true;
-        if (sameOriginWith(current, top)) return true;
+        if (sameOriginDomainWith(current, top)) return true;
         // Sandboxed with allow-top-navigation: its active document's active
         // sandboxing flag set is not empty, and lacks the sandboxed top-level
         // navigation without user activation browsing context flag.
@@ -276,16 +289,13 @@ fn framebustingAllowed(context: *BrowsingContext, top: *BrowsingContext) bool {
     return false;
 }
 
-/// Whether the active windows of `a` and `b` have the same origin (an opaque
-/// origin is the same as none other).
-fn sameOriginWith(a: *BrowsingContext, b: *BrowsingContext) bool {
-    const allocator = a.allocator;
-    const origin_a = windowOriginOf(a, allocator) orelse return false;
-    defer allocator.free(origin_a);
-    const origin_b = windowOriginOf(b, allocator) orelse return false;
-    defer allocator.free(origin_b);
-    if (std.mem.eql(u8, origin_a, "null")) return false;
-    return std.mem.eql(u8, origin_a, origin_b);
+/// Whether the active windows of `a` and `b` are same origin-domain (HTML
+/// 7.1.1.2: their settings objects' origins, whose domains document.domain
+/// sets; an opaque origin is the same as none other).
+fn sameOriginDomainWith(a: *BrowsingContext, b: *BrowsingContext) bool {
+    const window_a = activeWindowOf(a) orelse return false;
+    const window_b = activeWindowOf(b) orelse return false;
+    return dom.global_settings.sameOriginDomain(window_a, window_b);
 }
 
 /// The serialized origin of `context`'s active window, owned by `allocator`.

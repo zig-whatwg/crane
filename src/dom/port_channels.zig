@@ -42,6 +42,26 @@
 //! a stream's cross-realm transform's). Its memory is the channel's
 //! allocator's, which must be thread-safe: the receiving thread frees what
 //! the sending thread made.
+//!
+//! Which memory that is (`allocatorFor`; lane conc1 B6a-1, [ruling
+//! conc1-45]): the channel must outlive the Browsers of both its ends, and
+//! every message the Browser of neither. A Browser with no Profile keeps
+//! both ends of each of its channels - nothing it makes reaches another
+//! Browser - so its channels are its own heap's, as they always were. The
+//! Browsers of a Profile share its shared workers (html
+//! SharedWorkerManager), which outlive the Browser whose page made them: an
+//! end - a SharedWorker's port, a MessageChannel's or a stream's port
+//! transferred to the worker - may live on in the worker, or reach another
+//! Browser through it, after its maker's Browser ended. So a Profile
+//! Browser's channels are the Profile's heap's, every message on one is
+//! serialized there (the MessagePort post message steps), and what a
+//! message holds of its sender's memory is copied there: a Blob's data
+//! (dom.blob_bytes.attachmentsForProfile, as BroadcastChannel's deliveries
+//! since lane conc1 B4/B5a) and a transferred ImageBitmap's or
+//! OffscreenCanvas's (`TransferDataHolder.rehome`). Chrome has no such edge:
+//! a MessagePort is a mojo pipe, its messages copied into the receiving
+//! process (mojo/public/cpp/bindings/message.h; Chromium, BSD-3: the
+//! design, not the code).
 
 const std = @import("std");
 const invariant = @import("invariant");
@@ -49,6 +69,23 @@ const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const TaskSink = runtime.TaskSink;
 const image_bitmaps = @import("image_bitmaps.zig");
+const browser_state = @import("browser_state.zig");
+
+/// The memory a channel `realm` makes lives in (the file's header): its
+/// Browser's Profile's heap when the Browser shares one, else the realm's
+/// own - a Browser with no Profile is byte for byte as before.
+pub fn allocatorFor(realm: runtime.Context) Allocator {
+    return browser_state.profileAllocatorOf(realm) orelse realm.allocator;
+}
+
+/// Whether memory of `a` and of `b` is one heap's - any general allocator
+/// over one heap frees what another made (runtime.heap.general.engineOf) -
+/// or the same allocator: what a message carries in `a` needs no copy to
+/// live as long as memory of `b`.
+pub fn sameMemory(a: Allocator, b: Allocator) bool {
+    if (runtime.heap.general.engineOf(a)) |engine| return runtime.heap.general.engineOf(b) == engine;
+    return a.ptr == b.ptr and a.vtable == b.vtable;
+}
 
 const log = std.log.scoped(.port_channels);
 
@@ -66,7 +103,8 @@ const log = std.log.scoped(.port_channels);
 /// - a TransformStream's [[readable]] and [[writable]] (Streams 6.2.5 steps
 ///   5-6), each a stream's holder;
 /// - an ImageBitmap's bitmap data and an OffscreenCanvas's dimensions
-///   (dom.image_bitmaps), in memory of the sending realm's allocator.
+///   (dom.image_bitmaps), in memory of the sending realm's allocator, or of
+///   the message's (`rehome`).
 /// HELD by whoever has it: received (`dom.transferables.receive`), or
 /// discarded - its ends' entangled ports then hear `close`.
 pub const TransferDataHolder = union(enum) {
@@ -79,6 +117,31 @@ pub const TransferDataHolder = union(enum) {
     /// An OffscreenCanvas's [[Width]], [[Height]], [[Language]] and
     /// [[Direction]] (HTML 4.12.5.3).
     offscreen_canvas: *image_bitmaps.CanvasHolder,
+
+    /// The holder, in memory that lives as long as `allocator`'s - a
+    /// message's, its channel's: an ImageBitmap's pixels and an
+    /// OffscreenCanvas's dimensions made in the sending realm's memory are
+    /// copied there, the originals freed (port_channels' header; [ruling
+    /// conc1-45]). A channel end needs no copy: its channel is of the
+    /// message's memory already (`allocatorFor`). On failure the holder is
+    /// as it was.
+    pub fn rehome(self: *TransferDataHolder, allocator: Allocator) error{OutOfMemory}!void {
+        switch (self.*) {
+            .image_bitmap => |bitmap| {
+                if (sameMemory(bitmap.allocator, allocator)) return;
+                const copy = try bitmap.clone(allocator);
+                bitmap.destroy();
+                self.* = .{ .image_bitmap = copy };
+            },
+            .offscreen_canvas => |canvas| {
+                if (sameMemory(canvas.allocator, allocator)) return;
+                const copy = try canvas.clone(allocator);
+                canvas.destroy();
+                self.* = .{ .offscreen_canvas = copy };
+            },
+            .message_port, .readable_stream, .writable_stream, .transform_stream => {},
+        }
+    }
 
     /// Let the holder go: no realm will receive it.
     pub fn discard(self: TransferDataHolder) void {

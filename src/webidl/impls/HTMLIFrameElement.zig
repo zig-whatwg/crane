@@ -1531,6 +1531,27 @@ const Ticket = struct {
     fn dropTask(context: ?*anyopaque) void {
         _ = redeem(context);
     }
+
+    /// The `drop` of a javascript: URL's task (navigate step 21.2: that task
+    /// runs "navigate to a javascript: URL", the navigation's last step):
+    /// a task that will never run ends the navigation it names. HTML
+    /// "destroy a document" step 5 removes the document's tasks without
+    /// running them (the Browser loop's discardDocumentTasks, as the page's
+    /// Window ends - before its navigable does), so the navigation is over:
+    /// the host page kept its record past a later navigation
+    /// (setOngoingNavigation's `queued_javascript`), and nothing else ended
+    /// it (GH #325; see `endNavigationsOf`). Blink's pending javascript:
+    /// URLs go the same way with their Document
+    /// (Document::CancelPendingJavaScriptUrls). Frees memory only, as a drop
+    /// must: a javascript: URL's record never reported its start to the
+    /// observer, and has no fetch and no traversal waiting on it. A record
+    /// still recorded here has its integration - a navigable that went ended
+    /// it first (`endNavigationsOf`) - and the Browser's navigations outlive
+    /// its loop (Browser.deinit ends the loop before its scope).
+    fn dropJavascriptTask(context: ?*anyopaque) void {
+        const named = redeem(context) orelse return;
+        endNavigation(named.navigables, named.id);
+    }
 };
 
 /// Terminate the navigation fetch `f`: it calls its client nothing more, so
@@ -1583,6 +1604,9 @@ fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.O
             // The navigation that replaced it goes on and commits after it,
             // as Chrome's does (commitAfterFinalize's step 5.2 deviation).
             const committing = if (navigationById(integration.navigables, old)) |record| record.committing else false;
+            // (The kept javascript: URL ends with its task - run, or dropped
+            // unrun (Ticket.dropJavascriptTask) - or with its navigable
+            // (endNavigationsOf).)
             if (!queued_javascript and !committing) endNavigation(integration.navigables, old);
         },
         // A traversal's population (its navigable going, or "stop" - which
@@ -1595,17 +1619,43 @@ fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.O
     integration.ongoing_navigation = value;
 }
 
-/// IFrameIntegration's abandon hook: the navigable is going, and so is its
-/// navigation in flight.
+/// IFrameIntegration's abandon hook: the navigable is going (or, for a
+/// traversal restored from the back/forward cache, its active document is),
+/// and so is every navigation of it (`endNavigationsOf`).
 fn abandonNavigationsOf(integration: *IFrameIntegration) void {
     setOngoingNavigation(integration, .none);
-    endCommittingNavigationsOf(integration);
+    endNavigationsOf(integration);
 }
 
-/// The navigations of `integration` whose finalize is queued (lane nav2 F1)
-/// end with their navigable: their apply's job then finds nothing, and ends
-/// its wait. (A record never outlives its integration.)
-fn endCommittingNavigationsOf(integration: *IFrameIntegration) void {
+/// Every navigation of `integration` still recorded ends with its navigable:
+/// a record never outlives its integration - each holds it, and its tasks
+/// find their record by ID. Besides the navigation in flight, which "set the
+/// ongoing navigation" to null ended, two kinds stay recorded past it:
+/// - one whose finalize is queued (lane nav2 F1): its apply's job then finds
+///   nothing, and ends its wait;
+/// - a javascript: URL the host page kept for its task when a later
+///   navigation replaced it (setOngoingNavigation's `queued_javascript`),
+///   or kept as its ongoing navigation as this abandon set that to null.
+///   Its task's drop ends it when the page's document goes
+///   (Ticket.dropJavascriptTask); a task queued document-less, for a
+///   navigable with no active window yet, is dropped only when its loop
+///   ends, after the navigable - so ending it here is what keeps that drop
+///   from reading a freed integration.
+/// GH #325: before both, the WPT runner's close of its page after each file
+/// left a file's unrun javascript: URL recorded - the record, its URL,
+/// referrer, request origin and policy container copies, and the source
+/// document's origin record it held - alive at its Browser's end. HTML
+/// "destroy a document" step 5 removes the document's tasks, the
+/// javascript: URL's with them; Blink's pending javascript: URLs are its
+/// Document's and go with it (Document::Shutdown, and Document::Abort as a
+/// new navigation starts -> CancelParsing -> CancelPendingJavaScriptUrls,
+/// third_party/blink/renderer/core/dom/document.cc and core/loader/
+/// frame_loader.cc CancelProvisionalLoaderForNewNavigation, chromium/src
+/// 6bd70e7b2f); Gecko's nsJSChannel waits in its docshell's load group
+/// (nsJSChannel::AsyncOpen -> loadGroup->AddRequest,
+/// dom/jsurl/nsJSProtocolHandler.cpp), cancelled with the docshell's loads.
+/// (Read, not copied: LGPL and MPL.)
+fn endNavigationsOf(integration: *IFrameIntegration) void {
     const list = integration.navigables orelse return;
     var ids: [8]u64 = undefined;
     while (true) {
@@ -1613,7 +1663,7 @@ fn endCommittingNavigationsOf(integration: *IFrameIntegration) void {
         var it = list.navigationIterator();
         while (it.next()) |kv| {
             const record: *const Navigation = @ptrCast(@alignCast(kv.value_ptr.*));
-            if (!record.committing or record.integration != integration) continue;
+            if (record.integration != integration) continue;
             ids[count] = kv.key_ptr.*;
             count += 1;
             if (count == ids.len) break;
@@ -2306,7 +2356,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
 
     // Step 20: a javascript: URL runs in a task, not the caller.
     if (navigate_steps.isJavascript(url)) {
-        queueNavigationGlobalTask(integration, id, &runJavascriptNavigation);
+        queueNavigationGlobalTask(integration, id, &runJavascriptNavigation, &Ticket.dropJavascriptTask);
         return;
     }
     // Not a spec step (golden rule 2, all three browsers): a cross-document
@@ -2603,7 +2653,7 @@ fn aboutBlankReferrer(record: *Navigation) ?[]u8 {
 /// a path no browser has - every navigable's active window has an event
 /// loop).
 fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
-    queueNavigationStep(integration, id, callback, true);
+    queueNavigationStep(integration, id, callback, true, &Ticket.dropTask);
 }
 
 /// Queue `record`'s `runCommit`: between tasks (`queueNavigationTask`) where
@@ -2620,7 +2670,7 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
 /// rendering update posted before it included
 /// (tests/html/timeline1_frame_at_its_moment_test.zig).
 fn queueCommit(record: *Navigation) void {
-    queueNavigationStep(record.integration, record.id, &runCommit, commitHasItsOwnTask(record));
+    queueNavigationStep(record.integration, record.id, &runCommit, commitHasItsOwnTask(record), &Ticket.dropTask);
 }
 
 fn commitHasItsOwnTask(record: *const Navigation) bool {
@@ -2632,8 +2682,8 @@ fn commitHasItsOwnTask(record: *const Navigation) bool {
 /// `queueNavigationTask`, its step in parallel or - `runCommit` that commits
 /// itself (`queueCommit`), a global task whose navigable has no active
 /// window yet (`queueNavigationGlobalTask`) - a task on the navigation and
-/// traversal task source.
-fn queueNavigationStep(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void, in_parallel: bool) void {
+/// traversal task source. `drop` runs if the task never does.
+fn queueNavigationStep(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void, in_parallel: bool, drop: runtime.global_tasks.Drop) void {
     const list = integration.navigables orelse return;
     const loop = loop: {
         const runtime_ctx: runtime.Context = @ptrCast(@alignCast(integration.runtime_context orelse break :loop null));
@@ -2644,7 +2694,7 @@ fn queueNavigationStep(integration: *IFrameIntegration, id: u64, callback: *cons
         return endLoadDelay(integration);
     };
     const ticket = Ticket.create(list, id) orelse return;
-    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal, .in_parallel = in_parallel });
+    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = drop, .source = .navigation_and_traversal, .in_parallel = in_parallel });
 }
 
 /// Navigate steps 21.2 (a javascript: URL; "step 20" at its caller, an
@@ -2655,13 +2705,15 @@ fn queueNavigationStep(integration: *IFrameIntegration, id: u64, callback: *cons
 /// cached page's waits (lane queuetask1). The navigate algorithm's other
 /// steps run in parallel, document-less (`queueNavigationTask`). A navigable
 /// with no active window yet queues them as a document-less task, as before.
-fn queueNavigationGlobalTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
-    const browsing_context = integration.browsing_context orelse return queueNavigationStep(integration, id, callback, false);
-    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationStep(integration, id, callback, false)));
-    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationStep(integration, id, callback, false);
+/// `drop` runs if the task never does (Ticket.dropJavascriptTask for a
+/// javascript: URL's).
+fn queueNavigationGlobalTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void, drop: runtime.global_tasks.Drop) void {
+    const browsing_context = integration.browsing_context orelse return queueNavigationStep(integration, id, callback, false, drop);
+    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationStep(integration, id, callback, false, drop)));
+    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationStep(integration, id, callback, false, drop);
     const list = integration.navigables orelse return;
     const ticket = Ticket.create(list, id) orelse return;
-    runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, callback, ticket, &Ticket.dropTask) catch Ticket.dropTask(ticket);
+    runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, callback, ticket, drop) catch drop(ticket);
 }
 
 /// Whether navigation `id` is still `integration`'s ongoing navigation.
@@ -2769,7 +2821,7 @@ fn runBeforeUnload(list: *Navigables, id: u64) void {
         // browser-initiated NavigationRequest leaves the old document
         // loading until the new one commits.
         if (again.browser_initiated) {
-            queueNavigationGlobalTask(again.integration, id, &abortActiveDocumentTask);
+            queueNavigationGlobalTask(again.integration, id, &abortActiveDocumentTask, &Ticket.dropTask);
         } else for (documents.items) |entry| {
             if (runtime.SlabAllocator.generationOf(entry.document) != entry.generation) continue;
             // The explicit provisional path preserves live XHR loaders;
@@ -4203,7 +4255,7 @@ fn commitPopulatedResponse(navigables: *Navigables, id: u64, mode: CommitMode) v
 /// it runs, navigation `id` stays in `navigations`, committing: mature, as a
 /// queued finalize's is - a newer navigation of the frame does not end it
 /// (setOngoingNavigation), its navigable's end does
-/// (endCommittingNavigationsOf). False when no task was queued: the caller
+/// (endNavigationsOf). False when no task was queued: the caller
 /// commits now.
 fn queueCommitBesideQueue(integration: *IFrameIntegration, id: u64) bool {
     const list = integration.navigables orelse return false;
@@ -4296,7 +4348,7 @@ fn reportReadyToCommit(record: *const Navigation, response: *const navigation_fe
 /// The .push_replace apply's step-12 job for `browsing_context_ptr`'s
 /// navigation `navigation_id` (dom.navigables.commitNavigation, lane nav2
 /// F1): the commit runCommit handed to the queue. False when the navigation
-/// is gone - its navigable went (`endCommittingNavigationsOf`): the job ends
+/// is gone - its navigable went (`endNavigationsOf`): the job ends
 /// its wait. Otherwise the record reports the wait's end - at its new
 /// document's activation (recordInHistory), or when it is destroyed.
 fn commitQueuedNavigation(browsing_context_ptr: *anyopaque, navigation_id: u64, waiter: ?dom_module.navigables.TraversalWaiter) bool {

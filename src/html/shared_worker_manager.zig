@@ -1,8 +1,16 @@
 //! HTML's shared worker manager (§ 10.2.6.4): every shared worker a Browser
 //! runs, as a supplement of its scope (runtime.BrowserScope, docs/instances.md
-//! rule 2) - "a user agent has an associated shared worker manager", and a
-//! Browser is one user agent (one profile). Two Browsers share no shared
-//! worker.
+//! rule 2) - "a user agent has an associated shared worker manager". A
+//! Browser with no Profile is one user agent: two such Browsers share no
+//! shared worker. The Browsers of one Profile share ONE manager - its
+//! Profile's (`scope_owner`; lane conc1 B6a-1, [ruling conc1-43]) - so a page
+//! of each, of one origin, connects to one worker of one URL and name, as
+//! Chrome's SharedWorkerServiceImpl is its StoragePartition's, not a
+//! renderer's (content/browser/worker_host/shared_worker_service_impl.h,
+//! one per StoragePartitionImpl; Chromium, BSD-3: the design, not the code).
+//! Such a worker lives in the Profile (`home`): its memory, its realm's
+//! scope and its end are the Profile's, and it outlives the Browser whose
+//! page made it while another Browser's page owns it.
 //!
 //! An entry is one SharedWorkerGlobalScope as the SharedWorker constructor's
 //! steps look for it: its constructor storage key, constructor URL and name
@@ -60,8 +68,9 @@
 //! on wpt.fyi.
 //!
 //! The manager's steps run on its Browser's window thread (SharedWorker is
-//! [Exposed=Window]); a realm's end on ANY thread asks it to drop that realm
-//! from every owner set (a worker realm owns no shared worker, and finds
+//! [Exposed=Window]) - a Profile's on the window thread of each of its
+//! Browsers; a realm's end on ANY thread asks it to drop that realm from
+//! every owner set (a worker realm owns no shared worker, and finds
 //! nothing), so a mutex guards the entries. It is never held across a post to
 //! a sink or a link's terminate.
 
@@ -74,7 +83,18 @@ const WorkerLink = @import("worker_link.zig").WorkerLink;
 const WorkerRegistry = @import("worker_registry.zig").WorkerRegistry;
 
 pub const SharedWorkerManager = struct {
+    /// A Profile's when its Browser shares one (runtime.BrowserScope
+    /// .ScopeOwner): every Browser of the Profile connects to the same
+    /// workers.
+    pub const scope_owner = .profile;
+
     allocator: Allocator,
+    /// Where the workers live when they are no one Browser's: the
+    /// Profile's (`Home`, set by Profile.create before any Browser). Null:
+    /// a Browser's own manager - each worker lives in its creator's
+    /// Browser, its end reaching its creator's loop, its extended lifetime
+    /// timed there.
+    home: ?Home = null,
     /// Protects `entries` and every entry's `owners`. Never held across a
     /// link's terminate or a post.
     mutex: std.Io.Mutex = .init,
@@ -83,6 +103,33 @@ pub const SharedWorkerManager = struct {
     /// orphan's close and a cached owner set's suspension - under `mutex`:
     /// what `closeOrphansNow` clears.
     extended_timers: std.ArrayListUnmanaged(ExtendedTimer) = .empty,
+
+    /// A Profile's part in its workers (lane conc1 B6a-1): the worker's
+    /// realm is the Profile's scope's - its heap, its WorkerRegistry (which
+    /// the Profile's end terminates and joins), its stores - and its link's
+    /// owner sink is the Profile's thread's loop, which joins it at its end;
+    /// an extended lifetime's timeout runs there too. Chrome's
+    /// SharedWorkerHost is the browser process's, its lifetime its
+    /// StoragePartition's, each client connected from any renderer.
+    pub const Home = struct {
+        /// The Profile's scope. BORROWED: the Profile outlives its manager.
+        scope: *runtime.BrowserScope,
+        /// The Profile thread's loop. BORROWED; each link retains it.
+        sink: *runtime.TaskSink,
+        timers: Timers,
+    };
+
+    /// Timers of the home's thread (the Profile thread's: browser
+    /// .ProfileThread), from any thread.
+    pub const Timers = struct {
+        context: *anyopaque,
+        /// Run `run(data)` after `ms`, on the home's thread, or `drop(data)`
+        /// if it never will. 0: nothing armed (the caller keeps `data`).
+        arm: *const fn (context: *anyopaque, ms: u64, run: *const fn (?*anyopaque) void, data: ?*anyopaque, drop: *const fn (?*anyopaque) void) u64,
+        /// True only when the timer `id` will never run: its data is the
+        /// caller's again.
+        cancel: *const fn (context: *anyopaque, id: u64) bool,
+    };
 
     /// What a SharedWorker constructor's steps match a worker against.
     /// Every slice BORROWED.
@@ -113,7 +160,8 @@ pub const SharedWorkerManager = struct {
         epoch: u64,
     };
 
-    /// A timer an extended lifetime armed on its owner's loop, noted here
+    /// A timer an extended lifetime armed on its owner's loop (or the home's
+    /// thread), noted here
     /// (`noteExtendedTimer`) so that closing the worker before it fires
     /// clears it (`closeOrphansNow`): the worker host's ExtendedOrphan - its
     /// owner set emptied, it closes when the timeout passes - and its
@@ -125,14 +173,32 @@ pub const SharedWorkerManager = struct {
         /// The worker's link, BORROWED: the timer's record holds a
         /// reference until it is freed.
         link: *WorkerLink,
-        /// The loop the timer is armed on (the ending owner realm's: its
-        /// Browser's window loop), and its id there.
-        timer: runtime.TimerInterface,
-        id: runtime.TimerId,
+        /// Where the timer is armed - the ending owner realm's loop (its
+        /// Browser's window loop), or the home's thread - and its id there.
+        armed_on: ArmedOn,
+        id: u64,
         /// The timer's record, which clearing the timer hands back: `free`
         /// frees it and releases its link reference.
         record: *anyopaque,
         free: *const fn (record: ?*anyopaque) void,
+    };
+
+    /// Where an extended lifetime's timer is armed (`ExtendedTimer`).
+    pub const ArmedOn = union(enum) {
+        /// The ending owner realm's loop: a Browser with no Profile. Its
+        /// thread only.
+        loop: runtime.TimerInterface,
+        /// The home's thread: any thread.
+        home: Timers,
+
+        /// Clear the timer `id`: true only when it will never fire (its
+        /// record is the caller's again).
+        pub fn clear(self: ArmedOn, id: u64) bool {
+            return switch (self) {
+                .loop => |timer| timer.clearTimeout(id),
+                .home => |timers| timers.cancel(timers.context, id),
+            };
+        }
     };
 
     /// One SharedWorkerGlobalScope the manager knows.
@@ -196,6 +262,27 @@ pub const SharedWorkerManager = struct {
     pub const Owner = struct {
         realm: *const anyopaque,
         active: bool = true,
+        /// The owner's Browser - its scope and its window loop's sink -
+        /// where a lock contention dooms and evicts the owner's page
+        /// (`doomForLockContention`): the Browsers of a Profile share a
+        /// manager, each its own back/forward cache. The sink is a
+        /// reference while the owner is in the set; the scope is the
+        /// Browser's, whose end removes its owners first
+        /// (`removeOwnersIn`). Null for an owner given without them (a unit
+        /// test's): the caller's.
+        scope: ?*runtime.BrowserScope = null,
+        sink: ?*runtime.TaskSink = null,
+
+        /// The set's copy: its sink retained.
+        fn held(self: Owner) Owner {
+            if (self.sink) |sink| _ = sink.retain();
+            return self;
+        }
+
+        /// It leaves the set.
+        fn leave(self: Owner) void {
+            if (self.sink) |sink| sink.release();
+        }
     };
 
     /// A shared worker in extended lifetime whose owners are all cached: it
@@ -249,7 +336,7 @@ pub const SharedWorkerManager = struct {
     /// caller releases it), its thread host and whether its type,
     /// credentials and extended lifetime matched; null when no worker
     /// matches.
-    pub fn connect(self: *SharedWorkerManager, key: Key, options: Options, owner: *const anyopaque) Allocator.Error!?Found {
+    pub fn connect(self: *SharedWorkerManager, key: Key, options: Options, owner: Owner) Allocator.Error!?Found {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         const entry = self.findRunning(key) orelse return null;
@@ -261,9 +348,12 @@ pub const SharedWorkerManager = struct {
             // The constructor runs in a fully active Document: the worker is
             // actively needed again if its owners were all cached.
             resumes = !entry.hasActiveOwner();
-            if (entry.indexOfOwner(owner)) |index| {
+            if (entry.indexOfOwner(owner.realm)) |index| {
                 entry.owners.items[index].active = true;
-            } else try entry.owners.append(self.allocator, .{ .realm = owner });
+            } else {
+                try entry.owners.ensureUnusedCapacity(self.allocator, 1);
+                entry.owners.appendAssumeCapacity(owner.held());
+            }
             if (resumes) entry.inactive_epoch +%= 1;
         }
         return .{ .link = entry.link.retain(), .host = entry.host, .matched = matched, .resumes = resumes };
@@ -289,7 +379,7 @@ pub const SharedWorkerManager = struct {
         options: Options,
         link: *WorkerLink,
         host: *anyopaque,
-        owner: *const anyopaque,
+        owner: Owner,
     ) Allocator.Error!void {
         const entry = try self.allocator.create(Entry);
         errdefer self.allocator.destroy(entry);
@@ -310,11 +400,12 @@ pub const SharedWorkerManager = struct {
             .host = host,
         };
         errdefer entry.owners.deinit(self.allocator);
-        try entry.owners.append(self.allocator, .{ .realm = owner });
+        try entry.owners.ensureUnusedCapacity(self.allocator, 1);
 
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         try self.entries.append(self.allocator, entry);
+        entry.owners.appendAssumeCapacity(owner.held());
         _ = link.retain();
     }
 
@@ -353,7 +444,7 @@ pub const SharedWorkerManager = struct {
             for (self.entries.items) |entry| {
                 const index = entry.indexOfOwner(owner) orelse continue;
                 const was_active = entry.hasActiveOwner();
-                _ = entry.owners.swapRemove(index);
+                entry.owners.swapRemove(index).leave();
                 if (entry.owners.items.len != 0) {
                     if (was_active and !entry.hasActiveOwner()) self.becameInactive(entry, transitions);
                     continue;
@@ -539,11 +630,34 @@ pub const SharedWorkerManager = struct {
         /// `link` is no shared worker's here.
         not_shared,
         /// An owner's Document is fully active, or an owner's page is not one
-        /// the cache can doom (being restored): nothing changed.
+        /// the cache can doom (being restored): the worker is kept.
         kept,
         /// Every owner's page is doomed and the worker is closing: the owner
-        /// realms (compared only), OWNED by the `allocator` passed.
-        doomed: []*const anyopaque,
+        /// realms, one group per owner Browser (`DoomedPages.freeAll`),
+        /// OWNED by the `allocator` passed.
+        doomed: []DoomedPages,
+    };
+
+    /// The doomed pages of one Browser's owners (`Doom.doomed`): that
+    /// Browser's cache evicts them, from a task of its window loop.
+    pub const DoomedPages = struct {
+        /// The owners' Browser and its window loop's sink - a reference -
+        /// or null for owners given without them (a unit test's): the
+        /// caller's.
+        scope: ?*runtime.BrowserScope,
+        sink: ?*runtime.TaskSink,
+        /// Compared only. OWNED.
+        realms: []*const anyopaque,
+
+        pub fn freeAll(groups: []DoomedPages, allocator: Allocator) void {
+            for (groups) |group| group.free(allocator);
+            allocator.free(groups);
+        }
+
+        fn free(self: DoomedPages, allocator: Allocator) void {
+            if (self.sink) |sink| sink.release();
+            allocator.free(self.realms);
+        }
     };
 
     /// Lock contention for a lock the shared worker whose link is `link`
@@ -551,17 +665,23 @@ pub const SharedWorkerManager = struct {
     /// client is active; otherwise every client - each one cached - is
     /// evicted, and with them goes the worker). Under the lock: when no
     /// Document of its owner set is fully active, `doom` dooms every owner's
-    /// kept page (dom.bfcache.doomRealms, all or none), and the worker's
-    /// closing flag is set, so no SharedWorker constructor matches it any
-    /// more - a page connecting meanwhile starts a new worker instead of
-    /// resuming one whose lock was broken. The caller wakes it (its
-    /// termination) and evicts the pages. Any thread.
+    /// kept page - each Browser's in its own cache (dom.bfcache.doomRealms,
+    /// all or none of that Browser's), the Browsers of a Profile one after
+    /// the other - and the worker's closing flag is set, so no SharedWorker
+    /// constructor matches it any more - a page connecting meanwhile starts
+    /// a new worker instead of resuming one whose lock was broken. The
+    /// caller wakes it (its termination) and evicts the pages. Any thread.
+    ///
+    /// A Browser whose cache refuses (a page of it is being restored) keeps
+    /// the worker; the pages another Browser doomed before it stay doomed,
+    /// never shown again - Chrome evicts every cached client before it
+    /// answers, whatever the others do.
     pub fn doomForLockContention(
         self: *SharedWorkerManager,
         link: *WorkerLink,
         allocator: Allocator,
         context: *anyopaque,
-        doom: *const fn (context: *anyopaque, realms: []const *const anyopaque) bool,
+        doom: *const fn (context: *anyopaque, scope: ?*runtime.BrowserScope, realms: []const *const anyopaque) bool,
     ) Doom {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
@@ -569,14 +689,92 @@ pub const SharedWorkerManager = struct {
             if (entry.link == link) break entry;
         } else return .not_shared;
         if (entry.owners.items.len == 0 or entry.hasActiveOwner()) return .kept;
-        const realms = allocator.alloc(*const anyopaque, entry.owners.items.len) catch return .kept;
-        for (entry.owners.items, realms) |owner, *realm| realm.* = owner.realm;
-        if (!doom(context, realms)) {
-            allocator.free(realms);
+        const groups = groupByBrowser(entry, allocator) catch return .kept;
+        for (groups) |group| {
+            if (doom(context, group.scope, group.realms)) continue;
+            DoomedPages.freeAll(groups, allocator);
             return .kept;
         }
         _ = entry.link.requestClose();
-        return .{ .doomed = realms };
+        return .{ .doomed = groups };
+    }
+
+    /// `entry`'s owners, one group per Browser, in the order each Browser
+    /// first appears. Under the lock.
+    fn groupByBrowser(entry: *const Entry, allocator: Allocator) Allocator.Error![]DoomedPages {
+        var groups: std.ArrayListUnmanaged(DoomedPages) = .empty;
+        errdefer {
+            for (groups.items) |group| group.free(allocator);
+            groups.deinit(allocator);
+        }
+        const owners = entry.owners.items;
+        for (owners, 0..) |owner, index| {
+            const grouped = for (owners[0..index]) |earlier| {
+                if (earlier.scope == owner.scope) break true;
+            } else false;
+            if (grouped) continue;
+            var in_group: usize = 0;
+            for (owners[index..]) |other| {
+                if (other.scope == owner.scope) in_group += 1;
+            }
+            const realms = try allocator.alloc(*const anyopaque, in_group);
+            var filled: usize = 0;
+            for (owners[index..]) |other| {
+                if (other.scope != owner.scope) continue;
+                realms[filled] = other.realm;
+                filled += 1;
+            }
+            groups.append(allocator, .{ .scope = owner.scope, .sink = if (owner.sink) |sink| sink.retain() else null, .realms = realms }) catch |err| {
+                if (owner.sink) |sink| sink.release();
+                allocator.free(realms);
+                return err;
+            };
+        }
+        return groups.toOwnedSlice(allocator);
+    }
+
+    /// A Browser of the Profile is ending (Browser.deinit, after its pages
+    /// and before its loop): every owner of its - `scope` - leaves every
+    /// owner set, and a worker whose owner set this empties is closed now.
+    /// Each of its Documents left already at its realm's end ("destroy a
+    /// document" step 8, `removeOwner`); this makes sure no set keeps the
+    /// scope and the sink of a Browser that is gone. How many owners left.
+    pub fn removeOwnersIn(self: *SharedWorkerManager, scope: *runtime.BrowserScope) usize {
+        var orphans: std.ArrayListUnmanaged(*WorkerLink) = .empty;
+        defer orphans.deinit(self.allocator);
+        var removed: usize = 0;
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.mutex);
+            for (self.entries.items) |entry| {
+                const was_active = entry.hasActiveOwner();
+                var index: usize = entry.owners.items.len;
+                var left: usize = 0;
+                while (index > 0) {
+                    index -= 1;
+                    if (entry.owners.items[index].scope != scope) continue;
+                    entry.owners.swapRemove(index).leave();
+                    left += 1;
+                }
+                if (left == 0) continue;
+                removed += left;
+                if (entry.owners.items.len != 0) {
+                    if (was_active and !entry.hasActiveOwner()) self.becameInactive(entry, null);
+                    continue;
+                }
+                entry.owners.clearAndFree(self.allocator);
+                entry.orphan_epoch +%= 1;
+                orphans.append(self.allocator, entry.link.retain()) catch {
+                    _ = entry.link.terminate();
+                    entry.link.release();
+                };
+            }
+        }
+        for (orphans.items) |link| {
+            _ = link.terminate();
+            link.release();
+        }
+        return removed;
     }
 
     /// Note a timer an extended lifetime armed (the worker host's
@@ -648,7 +846,7 @@ pub const SharedWorkerManager = struct {
         // Outside the lock: clearing hands each record back, and its free
         // releases a link reference.
         for (timers.items) |timer| {
-            if (timer.timer.clearTimeout(timer.id)) timer.free(timer.record);
+            if (timer.armed_on.clear(timer.id)) timer.free(timer.record);
         }
         for (closing.items) |link| {
             _ = link.terminate();
@@ -715,6 +913,7 @@ pub const SharedWorkerManager = struct {
 
     fn destroyEntry(self: *SharedWorkerManager, entry: *Entry) void {
         entry.link.release();
+        for (entry.owners.items) |owner| owner.leave();
         entry.owners.deinit(self.allocator);
         self.allocator.free(entry.storage_key);
         self.allocator.free(entry.url);

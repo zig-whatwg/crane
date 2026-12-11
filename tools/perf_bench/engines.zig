@@ -36,6 +36,7 @@ pub const Name = journal.EngineName;
 
 /// A pin file: `key=value` lines. Required: name, version, build, binary,
 /// sha256. Crane's also: commit, optimize, v8, target_cpu. Safari's: webdriver.
+/// Crane's may add `args`.
 pub const Pin = struct {
     name: Name,
     version: []const u8,
@@ -52,9 +53,17 @@ pub const Pin = struct {
     webdriver: ?[]const u8 = null,
     /// When the setup script installed or checked it.
     installed: ?[]const u8 = null,
+    /// A Crane console's flags beyond the suite's, space-separated,
+    /// appended after them (`launchWith`): a cost window's Profile row runs
+    /// the tip's console again with `--renderer-process-limit=2`, which
+    /// gives its Browser a Profile (lane conc1 B6a-1, [ruling conc1-48]).
+    /// Such a pin runs a byte copy of the console from a dir of its own: a
+    /// record names its pin by its binary's path (runner.pinOf), so two
+    /// pins of one binary are one engine twice (`checkPinSet`).
+    args: ?[]const u8 = null,
 };
 
-pub const PinError = error{ PinMissingKey, PinUnknownEngine, PinBadSha256, PinMissingBuildIdentity, PinWrongBuild, PinMissingWebDriver };
+pub const PinError = error{ PinMissingKey, PinUnknownEngine, PinBadSha256, PinMissingBuildIdentity, PinWrongBuild, PinMissingWebDriver, PinArgsNotCrane };
 
 pub const PinSetError = error{ PinDuplicateEngine, PinsSameCommit, PinsTwoCommits, PinBaseWithoutTip, PinWrongTarget };
 
@@ -96,6 +105,9 @@ pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
         for (pins[i + 1 ..]) |q| {
             if (p.name == q.name) {
                 // A shared window's tips: one engine, each its own console.
+                // One binary twice is one engine twice whatever its args: a
+                // record names its pin by its binary (runner.pinOf), so
+                // another configuration runs a byte copy of the console.
                 if (!opts.shared or p.name != .crane or std.mem.eql(u8, p.binary, q.binary)) return error.PinDuplicateEngine;
             }
             if (p.name == .crane_control or q.name == .crane_control) continue;
@@ -148,7 +160,7 @@ pub fn writePinLabel(w: *Io.Writer, pins: []const Pin, i: usize) Io.Writer.Error
 
 pub fn parsePin(arena: Allocator, text: []const u8) (PinError || Allocator.Error)!Pin {
     var name: ?Name = null;
-    var fields: struct { version: ?[]const u8 = null, build: ?[]const u8 = null, binary: ?[]const u8 = null, sha256: ?[]const u8 = null, commit: ?[]const u8 = null, optimize: ?[]const u8 = null, target_cpu: ?[]const u8 = null, v8: ?[]const u8 = null, webdriver: ?[]const u8 = null, installed: ?[]const u8 = null } = .{};
+    var fields: struct { version: ?[]const u8 = null, build: ?[]const u8 = null, binary: ?[]const u8 = null, sha256: ?[]const u8 = null, commit: ?[]const u8 = null, optimize: ?[]const u8 = null, target_cpu: ?[]const u8 = null, v8: ?[]const u8 = null, webdriver: ?[]const u8 = null, installed: ?[]const u8 = null, args: ?[]const u8 = null } = .{};
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
@@ -174,8 +186,10 @@ pub fn parsePin(arena: Allocator, text: []const u8) (PinError || Allocator.Error
         .v8 = fields.v8,
         .webdriver = fields.webdriver,
         .installed = fields.installed,
+        .args = fields.args,
     };
     if (!journal.isSha256(pin.sha256)) return error.PinBadSha256;
+    if (pin.args != null and !pin.name.isCrane()) return error.PinArgsNotCrane;
     if (pin.name.isCrane()) {
         if (pin.commit == null or pin.optimize == null or pin.v8 == null) return error.PinMissingBuildIdentity;
         // The CPU the build's code is for (repl.modes `target_cpu`): a build
@@ -440,6 +454,13 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
                 try argv.append(arena, f);
                 try flags.append(arena, f);
             }
+            if (pin.args) |args| {
+                var each = std.mem.tokenizeScalar(u8, args, ' ');
+                while (each.next()) |f| {
+                    try argv.append(arena, f);
+                    try flags.append(arena, f);
+                }
+            }
             if (options.remote_debugging) {
                 try argv.append(arena, try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port}));
                 try flags.append(arena, "--remote-debugging-port=<port>");
@@ -545,6 +566,37 @@ test "a pin file: keys, comments, and Crane's build identity" {
     const bad_sha = try std.mem.replaceOwned(u8, a, crane_pin_text, "sha256=0123", "sha256=XYZ");
     try testing.expectError(error.PinBadSha256, parsePin(a, bad_sha));
     try testing.expectError(error.PinMissingWebDriver, parsePin(a, "name=safari\nversion=26.1\nbuild=x\nbinary=/Applications/Safari.app\nsha256=" ++ "abababababababababababababababababababababababababababababababab" ++ "\n"));
+}
+
+test "a Crane pin's args: its console's flags after the suite's; another engine's is refused; a shared window runs them from a copy of the console (lane conc1 B6a-1)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const with_args = try std.mem.concat(a, u8, &.{ crane_pin_text, "\nargs=--renderer-process-limit=2  --foo\n" });
+    const pin = try parsePin(a, with_args);
+    try testing.expectEqualStrings("--renderer-process-limit=2  --foo", pin.args.?);
+    // None: no args.
+    try testing.expect((try parsePin(a, crane_pin_text)).args == null);
+    // Only a Crane console takes them.
+    try testing.expectError(error.PinArgsNotCrane, parsePin(a, "name=chrome\nversion=1\nbuild=b\nbinary=/c\nargs=--x\nsha256=" ++ "abababababababababababababababababababababababababababababababab" ++ "\n"));
+    const url = "http://127.0.0.1:8000/workloads/timers.html?perf=t";
+    const run = try launch(a, pin, url, "/p", 0);
+    try expectStrings(&.{ "/x/repl", url, "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--foo" }, run.argv);
+    try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--foo" }, run.flags);
+    // A shared window runs the tip's console plainly and, from a byte copy
+    // of it, with args; one binary twice is one engine twice whatever its
+    // args - a record names its pin by its binary (runner.pinOf).
+    var base = pin;
+    base.name = .crane_base;
+    base.binary = "/b/repl";
+    base.commit = "9b0f1b1f382";
+    base.args = null;
+    var plain = pin;
+    plain.args = null;
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, plain, pin }, .{ .shared = true }));
+    var copy = pin;
+    copy.binary = "/x-profile/repl";
+    try checkPinSet(&.{ base, plain, copy }, .{ .shared = true });
 }
 
 test "Crane ReleaseFast's pin: Crane's build identity, in its own mode" {

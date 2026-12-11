@@ -527,8 +527,16 @@ const PageExtraInfo = struct {
         const link = relay.link orelse return allocator.free(params);
         const self = allocator.create(PageExtraInfo) catch return allocator.free(params);
         self.* = .{ .allocator = allocator, .network = network, .tab = relay.tab, .frame = relay.frame, .method = method, .params = params };
-        // A closed owner loop drops it (TaskSink.post).
-        _ = link.owner_sink.post(.{ .run = run, .drop = drop, .data = self, .source = .internal });
+        // To the page's Browser's loop: a dedicated worker's owner's, a
+        // shared worker's creator's (WorkerRelay.report_sink) - not its
+        // link's owner loop when the Profile hosts the worker, a thread with
+        // no observer (lane conc1 B6a-1, [ruling conc1-47]). A closed loop -
+        // that Browser ended - drops it (TaskSink.post): the sink is
+        // counted, never freed while the relay holds it. Every later
+        // request of a shared worker reports on its own target's sessions,
+        // on its own thread, as Chrome's do (result-chrome-4.txt), whichever
+        // Browser made it.
+        _ = (relay.report_sink orelse link.owner_sink).post(.{ .run = run, .drop = drop, .data = self, .source = .internal });
     }
 
     fn run(data: ?*anyopaque) void {

@@ -76,10 +76,12 @@ pub fn transfer(realm: runtime.Context, instance: *runtime.Instance) !TransferDa
 
 /// StructuredSerializeWithTransfer step 5's loop over the transfer list's
 /// platform objects (`objects`, in transfer-list order): their data holders,
-/// in the same order. OWNED slice (`allocator`); each holder is the caller's
-/// to put in a message or discard. On an error the holders made so far are
-/// discarded - the objects whose transfer steps ran stay detached, as the
-/// spec leaves them when a later step throws.
+/// in the same order, each in memory that lives as long as `allocator`'s -
+/// the message's (TransferDataHolder.rehome: a Profile's channel outlives
+/// its sender's Browser). OWNED slice (`allocator`); each holder is the
+/// caller's to put in a message or discard. On an error the holders made so
+/// far are discarded - the objects whose transfer steps ran stay detached, as
+/// the spec leaves them when a later step throws.
 pub fn transferAll(realm: runtime.Context, objects: []const *runtime.Instance, allocator: Allocator) ![]TransferDataHolder {
     const holders = try allocator.alloc(TransferDataHolder, objects.len);
     var made: usize = 0;
@@ -90,6 +92,7 @@ pub fn transferAll(realm: runtime.Context, objects: []const *runtime.Instance, a
     for (objects) |instance| {
         holders[made] = try transfer(realm, instance);
         made += 1;
+        try holders[made - 1].rehome(allocator);
     }
     return holders;
 }

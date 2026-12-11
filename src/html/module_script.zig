@@ -72,6 +72,34 @@ pub const ModuleType = enum {
         };
     }
 
+    /// The module type a modulepreload of `destination` fetches: "json" for
+    /// "json", "css" for "style", otherwise "javascript-or-wasm".
+    ///
+    /// HTML "module type from fetch destination", from whatwg/html#12223
+    /// (open), which fixes issue #12214: since #11981 (merged 2026-01-31)
+    /// HTML's modulepreload takes "json" and "style" as module preload
+    /// destinations, but its "fetch a single module script" still takes
+    /// "javascript-or-wasm" for a request with no ModuleRequest, so `as=style`
+    /// would fetch a JavaScript module with a "style" destination. Golden
+    /// rule 2, newer spec that Chrome ships (Blink "[CSS Modules] Support JSON
+    /// and CSS in <link type=modulepreload>", crbug 466888680):
+    /// preload/modulepreload-as.html as=style and as=json and
+    /// preload/modulepreload-style.html PASS in Chrome 159 at wpt.fyi
+    /// 9145fa2dc4 (2026-12-11); a JavaScript file preloaded as=style fires
+    /// error in all three (preload/modulepreload.html "non-style as= value
+    /// (style)", and crane/net-link-stylesheet-events.html in Chrome 157,
+    /// Firefox 161 and Safari's WebKit 22625, lane conf1 probe). "text" - a
+    /// module preload destination since #11933 - stays "javascript-or-wasm":
+    /// #12223 maps only json and style, and no browser fetches a text module
+    /// for it (ruling conf1-3).
+    pub fn fromFetchDestination(destination: fetch.internal.Destination) ModuleType {
+        return switch (destination) {
+            .json => .json,
+            .style => .css,
+            else => .javascript,
+        };
+    }
+
     /// HTML "fetch destination from module type" given
     /// `default_destination`: "json", "style" and "text" for those types,
     /// else the default ("script", or a worklet's destination).
@@ -1085,8 +1113,9 @@ pub const AsyncModuleLoader = struct {
     }
 
     /// HTML "fetch a modulepreload module script graph" step 1: fetch a
-    /// single module script of `url` - "javascript-or-wasm", the link's
-    /// `destination`, referrer "client" - into the module map, and run
+    /// single module script of `url` - of the module type the link's
+    /// `destination` names (ModuleType.fromFetchDestination), with that
+    /// destination, referrer "client" - into the module map, and run
     /// `client.done` with the result: the module script, a parse error and
     /// all, or null. A later import() of the URL finds it there, or joins
     /// the fetch while it is in flight, instead of fetching again under its
@@ -1098,7 +1127,7 @@ pub const AsyncModuleLoader = struct {
         // Resource Timing's initiatorType stays "link" for the request, as
         // the link fetch it replaces had it (Firefox and Safari; row 47
         // Q5/Q6), where fetch-single step 11 says "script".
-        return self.startGraph(url, .javascript, null, options, "", .{ .destination = destination, .initiator_type = .link }, client);
+        return self.startGraph(url, ModuleType.fromFetchDestination(destination), null, options, "", .{ .destination = destination, .initiator_type = .link }, client);
     }
 
     fn startGraph(self: *AsyncModuleLoader, url: []const u8, module_type: ModuleType, inline_script: ?*ModuleScript, options: FetchOptions, referrer: []const u8, modulepreload: ?RequestShape, client: Client) !void {
