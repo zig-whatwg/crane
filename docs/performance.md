@@ -17,6 +17,11 @@ carries its memory beside its time.
 
 These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it can:
 
+- **Since 2026-12-10 the published series is measured on Linux** (the user's "yes" at 8:26 PM ET to lane icount1's
+  proposal; lane linperf1): every day on server1, in a closed timed window, read in instructions first ("The Linux
+  series", "The daily Linux report, Safari's week, and the browsers on the servers"); Safari, which runs on macOS
+  only, weekly on chat.local in a section of its own; rounds 0-14 stay the archived macOS wall-time series. The rule
+  below held for those rounds.
 - **Comparisons run only on chat.local**, in a closed timed window, with pinned engine versions
   recorded in every row, the engines in alternating order, the same pages for every engine.
   Never on the Mac. A run anywhere else is a dry run: its numbers are not results.
