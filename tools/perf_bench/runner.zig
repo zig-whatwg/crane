@@ -69,6 +69,8 @@ pub const Config = struct {
     stop_files: []const []const u8 = &.{},
     /// Only the pages or workloads whose name contains this.
     only: ?[]const u8 = null,
+    /// Pages an engine is not launched on (`--skip=<engine>:<page>`).
+    skips: []const Skip = &.{},
     iterations: u32 = 10,
     warmup: u32 = 3,
     /// The least time a timed workload's warm-up runs, beside its `warmup`
@@ -1041,6 +1043,41 @@ pub const Runner = struct {
 /// contains the text - or one of the texts, comma-separated (the on-demand
 /// pressure pass's pages, window.zig `onlyOf`). A selected page runs all
 /// its workloads.
+/// A page an engine is not launched on (`perf_bench run --skip=<engine>:<page>`,
+/// lane linperf1): the Linux report's Lightpanda, which hangs to the page's
+/// timeout on frames.html, storage.html and observers-mutation-deliver.html
+/// (rounds 13 and 14 left those launches out by hand). The other engines
+/// run the page in the same pass, in their order; each of the engine's
+/// workloads on it gets an `unsupported` record that says so, so the page's
+/// rows read "not run" and never count in a comparison.
+pub const Skip = struct {
+    engine: journal.EngineName,
+    page: []const u8,
+};
+
+/// `<engine>:<page>`; null where either part is not one.
+pub fn parseSkip(text: []const u8) ?Skip {
+    _ = text;
+    return null;
+}
+
+/// Whether `engine` skips `page`.
+pub fn isSkipped(list: []const Skip, engine: journal.EngineName, page: []const u8) bool {
+    _ = list;
+    _ = engine;
+    _ = page;
+    return false;
+}
+
+/// A skipped launch's records: every workload of the page `unsupported`,
+/// with why.
+pub fn skippedRecords(arena: Allocator, base: collector_mod.Base, page: suite_mod.Page) ![]const journal.Record {
+    _ = arena;
+    _ = base;
+    _ = page;
+    return &.{};
+}
+
 pub fn pageSelected(page: suite_mod.Page, only: ?[]const u8) bool {
     const text = only orelse return true;
     if (text.len == 0) return true;
@@ -1936,4 +1973,39 @@ test "a Crane console is started through a link of one length to its own directo
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "out/profiles/bin", .{}));
     try testing.expectEqualStrings("tip", try tmp.dir.readFile(io, "bins/tip-7396e9891/repl", &buf));
     try testing.expectEqualStrings("base", try tmp.dir.readFile(io, "bins/main-1020309005/repl", &buf));
+}
+
+test "--skip: an engine left out of a page by name; its workloads there recorded as not run, every other engine's untouched" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sk = parseSkip("lightpanda:workloads/frames.html").?;
+    try testing.expectEqual(journal.EngineName.lightpanda, sk.engine);
+    try testing.expectEqualStrings("workloads/frames.html", sk.page);
+    try testing.expect(parseSkip("lightpanda") == null);
+    try testing.expect(parseSkip("nobody:workloads/frames.html") == null);
+    try testing.expect(parseSkip("lightpanda:") == null);
+    const list = [_]Skip{ sk, .{ .engine = .lightpanda, .page = "workloads/storage.html" } };
+    try testing.expect(isSkipped(&list, .lightpanda, "workloads/frames.html"));
+    try testing.expect(isSkipped(&list, .lightpanda, "workloads/storage.html"));
+    try testing.expect(!isSkipped(&list, .lightpanda, "workloads/dom.html"));
+    try testing.expect(!isSkipped(&list, .chrome, "workloads/frames.html"));
+    const page: suite_mod.Page = .{ .page = "workloads/frames.html", .kind = .timed, .workloads = &.{ "frames.srcdoc-load", "frames.blank-load" } };
+    const base: collector_mod.Base = .{
+        .round = 15,
+        .time = "2026-12-11T09:00:00Z",
+        .host = .{ .name = "h", .os = "Linux", .arch = "x86_64", .cpu = "c", .cores = 32, .memory_bytes = 1 },
+        .engine = .{ .name = .lightpanda, .version = "1.1.0", .build = "nightly", .binary = "/b/lightpanda", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
+        .page = page.page,
+        .run = 2,
+    };
+    const records = try skippedRecords(a, base, page);
+    try testing.expectEqual(@as(usize, 2), records.len);
+    for (records, page.workloads) |r, w| {
+        try testing.expectEqualStrings(w, r.workload);
+        try testing.expectEqual(journal.Status.unsupported, r.status);
+        try testing.expect(std.mem.indexOf(u8, r.message.?, "--skip") != null);
+        try testing.expectEqual(@as(u32, 2), r.run);
+        try journal.validate(r);
+    }
 }
