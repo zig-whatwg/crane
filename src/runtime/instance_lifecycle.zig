@@ -294,28 +294,3 @@ pub fn reset(instance: *const Instance) void {
 }
 
 // Tests: tests/runtime/ (instance_lifecycle_test.zig, browser_scope_allocators_test.zig).
-
-test "the lifecycle flags' layout is pinned: each flag's bit, and one byte in all" {
-    // The slab stores these eight bits above a slot's generation
-    // (SlabAllocator.lifecycleBitsOf / setLifecycleBits), every write a
-    // read-modify-write of the whole byte through `read` and `write` here;
-    // the slab's issue clears them and its free keeps them. Readers outside
-    // this file: runtime.BrowserScope.reportLiveInstances prints the byte
-    // (its legend names the bits from bit 0), and tests read them through
-    // `get`. A flag moved or added changes what those read: this test says
-    // so first (GH #317, [ruling rfail1-10]: `storage_release_pending` took
-    // a reserved bit).
-    comptime {
-        std.debug.assert(@bitSizeOf(LifecycleFlags) == 8);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "cleanup_started") == 0);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "cleanup_complete") == 1);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "attached_to_dom") == 2);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "gc_weak_callback_pending") == 3);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "wrapped") == 4);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "wrapper_gone") == 5);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "storage_release_pending") == 6);
-        std.debug.assert(@bitOffsetOf(LifecycleFlags, "_reserved") == 7);
-    }
-    const flags: LifecycleFlags = .{ .storage_release_pending = true };
-    try std.testing.expectEqual(@as(u8, 0b0100_0000), @as(u8, @bitCast(flags)));
-}
