@@ -2427,6 +2427,11 @@ pub extern fn v8_DynamicImport_Reject(
     error_message_len: c_int,
 ) void;
 
+/// Let go of a dynamic import's `context` and `resolver` without settling its
+/// promise (engine.discardDynamicImport), consuming both like Resolve and
+/// Reject. Runs no script and needs no entered context.
+pub extern fn v8_DynamicImport_Discard(context: *anyopaque, resolver: *anyopaque) void;
+
 // ShadowRealm support
 
 /// The process's HostCreateShadowRealmContextCallback dispatcher: invoked

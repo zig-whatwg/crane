@@ -633,6 +633,7 @@ pub fn evaluateModule(realm: Context, record: *engine.ModuleRecord) Error!engine
     return protocol_modules.evaluateModule(realm, record);
 }
 pub const finishDynamicImport = protocol_modules.finishDynamicImport;
+pub const discardDynamicImport = protocol_modules.discardDynamicImport;
 pub const releaseModuleRecord = protocol_modules.releaseModuleRecord;
 
 // ============================================================================

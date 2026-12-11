@@ -598,6 +598,17 @@ pub fn finishDynamicImport(request: *engine.ImportRequest, outcome: engine.Dynam
     }
 }
 
+/// The import's document was destroyed: end the host's hold on `request`
+/// without settling its promise (engine.discardDynamicImport). The request's
+/// context and resolver handles go, and nothing runs: no realm is entered,
+/// so this holds for a realm that has ended too.
+pub fn discardDynamicImport(request: *engine.ImportRequest) void {
+    const pending: *ImportRequest = @ptrCast(@alignCast(request));
+    const alloc = pending.allocator;
+    defer alloc.destroy(pending);
+    ffi.v8_DynamicImport_Discard(pending.context, pending.resolver);
+}
+
 // ============================================================================
 // import.meta - HostGetImportMetaProperties
 // ============================================================================

@@ -21,6 +21,7 @@ const std = @import("std");
 const testing = std.testing;
 const runtime = @import("runtime");
 const engine = @import("engine");
+const interfaces = @import("interfaces");
 const Browser = @import("browser").Browser;
 
 const page_url = "https://conf5.test/page.html";
@@ -178,4 +179,127 @@ test "conf5: a removed frame's discarded import() keeps no handle and lets its r
             try testing.expect(bytes_after - bytes_before < margin);
         }
     }.body);
+}
+
+// The protocol operation alone, on the pattern of
+// sc2_import_request_control_test: a Window realm whose host captures each
+// import()'s request and discards it at once. None of the promises settles,
+// and the requests' context and resolver handles are gone.
+
+const Capture = struct {
+    window: ?*runtime.Instance = null,
+    request: ?*engine.ImportRequest = null,
+
+    fn load(host: ?*anyopaque, _: runtime.Context, _: engine.ImportReferrer, _: []const u8, _: ?[]const u8, request: *engine.ImportRequest) void {
+        const self: *Capture = @ptrCast(@alignCast(host.?));
+        self.request = request;
+    }
+
+    fn makeWindow(realm: runtime.Context, _: runtime.JSValue, data: ?*anyopaque) ?*runtime.Instance {
+        const self: *Capture = @ptrCast(@alignCast(data.?));
+        const window = interfaces.Window.init(testing.allocator, realm) catch return null;
+        self.window = window;
+        return window;
+    }
+};
+
+fn ignoreReport(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
+
+fn evaluateTrue(realm: runtime.Context, source: []const u8) !void {
+    const value = try engine.evaluateClassicScript(realm, .{ .utf8 = source }, "https://conf5.test/referring.js", null, .{ .report = ignoreReport });
+    defer value.release();
+    if (!engine.toBoolean(realm, value.value)) {
+        std.debug.print("false: {s}\n", .{source});
+        return error.TestUnexpectedResult;
+    }
+}
+
+const Discarding = struct {
+    realm: runtime.Context,
+    agent: *engine.Agent,
+    capture: *Capture,
+
+    /// `count` import() calls, each request discarded as it is made.
+    fn imports(self: Discarding, count: usize) !void {
+        for (0..count) |_| {
+            try evaluateTrue(self.realm, "import('./imported.js').then(() => { ++conf5Settled; }, () => { ++conf5Settled; }); true");
+            const request = self.capture.request orelse return error.NoImportRequest;
+            self.capture.request = null;
+            engine.discardDynamicImport(request);
+            try engine.performMicrotaskCheckpoint(self.agent);
+        }
+    }
+
+    /// V8's global handle bytes after two full collections.
+    fn globalHandleBytes(self: Discarding) !i64 {
+        const Probe = struct {
+            value: ?i64 = null,
+            agent: *engine.Agent,
+            fn read(data: ?*anyopaque) void {
+                const probe: *@This() = @ptrCast(@alignCast(data.?));
+                engine.requestGarbageCollection(probe.agent);
+                engine.requestGarbageCollection(probe.agent);
+                const counters = engine.diagnosticCounters(testing.allocator) catch return;
+                defer testing.allocator.free(counters);
+                for (counters) |counter| {
+                    if (std.mem.eql(u8, counter.name, "global_handle_bytes")) probe.value = counter.value;
+                }
+            }
+        };
+        var probe: Probe = .{ .agent = self.agent };
+        try engine.runInRealm(self.realm, Probe.read, &probe);
+        return probe.value orelse error.NoCounter;
+    }
+};
+
+fn discardRun() !void {
+    runtime.initializeRuntime(testing.allocator);
+    defer runtime.deinitializeRuntime();
+    interfaces.process_hooks.startHooksForTest();
+    try engine.initializeEngine(.{});
+    var capture: Capture = .{};
+    const hooks: engine.HostHooks = .{ .loadImportedModule = Capture.load };
+    const agent = try engine.createAgent(.{
+        .can_block = false,
+        .from_snapshot = false,
+        .allocator = testing.allocator,
+        .host = &capture,
+        .hooks = &hooks,
+    });
+    defer engine.destroyAgent(agent);
+    const realm = try engine.createWindowRealm(&.{
+        .agent_cluster_cross_origin_isolated = true,
+        .agent = agent,
+        .allocator = testing.allocator,
+        .from_snapshot = false,
+        .timer = null,
+        .origin = "https://conf5.test",
+        .create_global_object = Capture.makeWindow,
+        .host = &capture,
+    });
+    defer engine.destroyWindowRealm(realm, .global_detached);
+    _ = capture.window orelse return error.NoWindow;
+    try evaluateTrue(realm, "globalThis.conf5Settled = 0; true");
+
+    const discarding: Discarding = .{ .realm = realm, .agent = agent, .capture = &capture };
+    // A first round makes what later ones reuse.
+    try discarding.imports(8);
+    const before = try discarding.globalHandleBytes();
+    try discarding.imports(64);
+    const after = try discarding.globalHandleBytes();
+    if (after - before >= margin) std.debug.print("64 discarded import() requests left {d} global handle bytes\n", .{after - before});
+    try testing.expect(after - before < margin);
+    try evaluateTrue(realm, "conf5Settled === 0");
+}
+
+test "conf5: engine.discardDynamicImport ends a request without settling its promise or keeping a handle" {
+    const Run = struct {
+        fn run(result: *anyerror!void) void {
+            result.* = discardRun();
+        }
+    };
+    var result: anyerror!void = {};
+    const thread = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, Run.run, .{&result});
+    thread.join();
+    try result;
 }
