@@ -14,6 +14,9 @@
 //! copies, its source policy container clone, and the source document's
 //! origin record it held) - the 8 blocks of the bug-finding run's
 //! "8 State block(s) and 0 Instance slot(s) alive at the Browser's end".
+//! A kept javascript: URL whose task is dropped while its page stays open -
+//! a String result replaced the Window the task was named by - ends with
+//! that task, and the host page's first javascript: URL still runs.
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
@@ -132,6 +135,73 @@ fn replacedJavascriptUrlEndsWithNextPage() !void {
 
 test "a javascript: URL the host page kept past a later one ends when the next page replaces it" {
     try onFreshThread(replacedJavascriptUrlEndsWithNextPage);
+}
+
+/// The kept javascript: URL's task is dropped while the page stays open: the
+/// first javascript: URL's String result replaces the document, in a new
+/// Window, and the second's task was named by the Window that went.
+fn droppedJavascriptUrlEndsWithItsTask() !void {
+    var left: usize = std.math.maxInt(usize);
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    var browser_alive = true;
+    defer if (browser_alive) browser.deinit();
+    browser.scope.heap_leak_count_out = &left;
+    try browser.navigate("about:blank", .window);
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body><a id=a>x</a></body>", .{ .base_url = "http://example.test/one" });
+    try until(browser, "document.readyState === 'complete'");
+    const before = inFlight(browser);
+    try page.runScript(
+        \\const a = document.getElementById('a');
+        \\a.href = "javascript:'<p id=js>from javascript</p>'"; a.click();
+        \\a.href = 'javascript:globalThis.second = "ran";undefined'; a.click();
+    );
+    try testing.expectEqual(before + 2, inFlight(browser));
+    try until(browser, "document.getElementById('js') !== null");
+    // The loop drops the second task as it meets it: its document is gone.
+    for (0..5) |_| _ = try browser.runEventLoopBlocking(10);
+    try testing.expectEqual(before, inFlight(browser));
+    browser_alive = false;
+    browser.deinit();
+    try testing.expectEqual(@as(usize, 0), left);
+}
+
+test "a javascript: URL the host page kept ends when its task is dropped with its Window" {
+    try onFreshThread(droppedJavascriptUrlEndsWithItsTask);
+}
+
+/// url/javascript-urls.window.js: two javascript: URLs followed in one task
+/// both run - a later navigation does not cancel the host page's first one
+/// (setOngoingNavigation's `queued_javascript`) - and each record ends with
+/// its task.
+fn keptJavascriptUrlStillRuns() !void {
+    var left: usize = std.math.maxInt(usize);
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    var browser_alive = true;
+    defer if (browser_alive) browser.deinit();
+    browser.scope.heap_leak_count_out = &left;
+    try browser.navigate("about:blank", .window);
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body><a id=a>x</a></body>", .{ .base_url = "http://example.test/one" });
+    try until(browser, "document.readyState === 'complete'");
+    const before = inFlight(browser);
+    try page.runScript(
+        \\const a = document.getElementById('a');
+        \\a.href = 'javascript:globalThis.first = "ran";undefined'; a.click();
+        \\a.href = 'javascript:globalThis.second = "ran";undefined'; a.click();
+    );
+    try until(browser, "globalThis.second === 'ran'");
+    const first = try page.evaluateScriptToString("String(globalThis.first)", testing.allocator);
+    defer testing.allocator.free(first);
+    try testing.expectEqualStrings("ran", first);
+    try testing.expectEqual(before, inFlight(browser));
+    browser_alive = false;
+    browser.deinit();
+    try testing.expectEqual(@as(usize, 0), left);
+}
+
+test "the host page's first javascript: URL still runs after a later one, and both records end" {
+    try onFreshThread(keptJavascriptUrlStillRuns);
 }
 
 fn queuedJavascriptUrlEndsWithBrowser() !void {
