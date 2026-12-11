@@ -653,6 +653,10 @@ pub const Runner = struct {
                         outcome = .stopped;
                         break :outer;
                     }
+                    if (isSkipped(self.config.skips, pin.name, page.page)) {
+                        try self.writeSkipped(pin, page, r);
+                        continue;
+                    }
                     const end = try self.launchOne(pin, labels[k], k, page, @intCast(pi), r);
                     if (end == .stopped) {
                         outcome = .stopped;
@@ -1027,6 +1031,33 @@ pub const Runner = struct {
         return passOf(self.config.collected, self.config.pressure);
     }
 
+    /// A skipped launch (`Config.skips`): its records, no launch.
+    fn writeSkipped(self: *Runner, pin: engines.Pin, page: suite_mod.Page, run_index: u32) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const base: collector_mod.Base = .{
+            .round = self.config.round,
+            .time = try self.nowRfc3339(arena),
+            .host = self.config.host,
+            .engine = .{
+                .name = pin.name,
+                .version = pin.version,
+                .build = pin.build,
+                .commit = pin.commit,
+                .optimize = pin.optimize,
+                .target_cpu = pin.target_cpu,
+                .v8 = pin.v8,
+                .binary = pin.binary,
+                .binary_sha256 = pin.sha256,
+                .flags = &.{},
+            },
+            .page = page.page,
+            .run = run_index,
+        };
+        try self.writeRecords(try skippedRecords(arena, base, page));
+    }
+
     fn writeRecords(self: *Runner, records: []const journal.Record) !void {
         for (records) |r| {
             journal.validate(r) catch |err| {
@@ -1057,25 +1088,24 @@ pub const Skip = struct {
 
 /// `<engine>:<page>`; null where either part is not one.
 pub fn parseSkip(text: []const u8) ?Skip {
-    _ = text;
-    return null;
+    const colon = std.mem.indexOfScalar(u8, text, ':') orelse return null;
+    if (colon + 1 >= text.len) return null;
+    return .{ .engine = std.meta.stringToEnum(journal.EngineName, text[0..colon]) orelse return null, .page = text[colon + 1 ..] };
 }
 
 /// Whether `engine` skips `page`.
 pub fn isSkipped(list: []const Skip, engine: journal.EngineName, page: []const u8) bool {
-    _ = list;
-    _ = engine;
-    _ = page;
+    for (list) |sk| if (sk.engine == engine and std.mem.eql(u8, sk.page, page)) return true;
     return false;
 }
 
 /// A skipped launch's records: every workload of the page `unsupported`,
 /// with why.
 pub fn skippedRecords(arena: Allocator, base: collector_mod.Base, page: suite_mod.Page) ![]const journal.Record {
-    _ = arena;
-    _ = base;
-    _ = page;
-    return &.{};
+    var c: Collector = .{ .arena = arena, .base = base, .page = page };
+    const message = try std.fmt.allocPrint(arena, "not run: {s} is left out of {s} (perf_bench run --skip)", .{ base.engine.name.label(), page.page });
+    for (page.workloads) |w| try c.failed.put(arena, w, .{ .message = message, .unsupported = true });
+    return c.finish(.done);
 }
 
 pub fn pageSelected(page: suite_mod.Page, only: ?[]const u8) bool {

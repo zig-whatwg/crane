@@ -7,6 +7,7 @@
 //!                  [--iterations=<n>] [--warmup=<n>] [--warmup-ms=<n>] [--settle-ms=<n>] [--port=<n>]
 //!                  [--collected | --pressure] [--max-timeouts=<n>] [--same-commit]
 //!                  [--shared] [--order=rotate|balanced] [--sample-ms=50]
+//!                  [--skip=<engine>:<page> ...]
 //!       every engine pinned on every page of the suite, <runs> times, in
 //!       alternating order; the journal is <out>/journal.jsonl. --collected
 //!       (a memory-only pass of a lane's cost pair, never a round): each
@@ -264,6 +265,13 @@ pub fn main(init: std.process.Init) !void {
             .environ = init.environ_map,
             .stop_files = try args.all(arena, "stop-file"),
             .only = args.get("only"),
+            // --skip=<engine>:<page>, repeated: an engine left out of a page
+            // (lane linperf1: the Linux report's Lightpanda).
+            .skips = blk: {
+                var list: std.ArrayList(runner.Skip) = .empty;
+                for (try args.all(arena, "skip")) |text| try list.append(arena, runner.parseSkip(text) orelse fail("--skip={s}: <engine>:<page>", .{text}));
+                break :blk list.items;
+            },
             .iterations = args.int(u32, "iterations", 10),
             .warmup = args.int(u32, "warmup", 3),
             // A timed workload warms up for at least this long as well
