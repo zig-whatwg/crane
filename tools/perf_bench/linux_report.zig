@@ -992,3 +992,30 @@ test "the round's tables: a failed cell red with its status, a row not run grey,
     try testing.expectEqual(@as(usize, 4 * (2 + 2 + 2)), std.mem.count(u8, round, "<td class=\"na\">&ndash;</td>"));
     try testing.expect(std.mem.indexOf(u8, round, "<td class=\"n\">&ndash;</td>") == null);
 }
+
+test "the headline leaves a browser's failed and not-run rows out of its means, and says so under the table" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recs: std.ArrayList(journal.Record) = .empty;
+    for (0..2) |i| {
+        const run: u32 = @intCast(i);
+        for ([_][]const u8{ "dom.a", "dom.b", "dom.c" }) |w| {
+            try recs.append(a, try rec(a, .{ .round = 14, .name = .crane, .version = "9e612343f15", .workload = w, .run = run, .instr = 2_000_000 }));
+            try recs.append(a, try rec(a, .{ .round = 14, .name = .chrome, .version = "160", .workload = w, .run = run, .instr = 1_000_000 }));
+        }
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .lightpanda, .version = "1.1.0", .workload = "dom.a", .run = run, .instr = 4_000_000 }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .lightpanda, .version = "1.1.0", .workload = "dom.b", .run = run, .status = .timeout }));
+        try recs.append(a, try rec(a, .{ .round = 14, .name = .lightpanda, .version = "1.1.0", .workload = "dom.c", .run = run, .status = .unsupported }));
+    }
+    const m = try report.build(a, recs.items);
+    // Lightpanda's mean is over dom.a alone: its failed and unsupported rows are not counted as anything.
+    const lp = try headline(a, &m, 14, .lightpanda);
+    try testing.expectEqual(@as(usize, 1), lp.instr_n);
+    try testing.expectApproxEqAbs(@as(f64, 0.5), lp.instr_ratio.?, 1e-9);
+    const ch = try headline(a, &m, 14, .chrome);
+    try testing.expectEqual(@as(usize, 3), ch.instr_n);
+    const page = (try render(a, .{ .linux = &m }, .{})).index_html;
+    const head = page[std.mem.indexOf(u8, page, "id=\"headline\"").?..std.mem.indexOf(u8, page, "id=\"fairness\"").?];
+    try testing.expect(std.mem.indexOf(u8, head, "<p class=\"left-out\">A browser&rsquo;s rows that failed or were not run are left out of its means, not counted: Lightpanda 2 (dom.b timeout, dom.c not run).</p>") != null);
+}
