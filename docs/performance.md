@@ -17,6 +17,11 @@ carries its memory beside its time.
 
 These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it can:
 
+- **Since 2026-12-10 the published series is measured on Linux** (the user's "yes" at 8:26 PM ET to lane icount1's
+  proposal; lane linperf1): every day on server1, in a closed timed window, read in instructions first ("The Linux
+  series", "The daily Linux report, Safari's week, and the browsers on the servers"); Safari, which runs on macOS
+  only, weekly on chat.local in a section of its own; rounds 0-14 stay the archived macOS wall-time series. The rule
+  below held for those rounds.
 - **Comparisons run only on chat.local**, in a closed timed window, with pinned engine versions
   recorded in every row, the engines in alternating order, the same pages for every engine.
   Never on the Mac. A run anywhere else is a dry run: its numbers are not results.
@@ -1545,6 +1550,100 @@ counts as quiet now, and a tie goes to chat3.local. In 12-03..10 a lane's cost w
 median and 65 at the 90th percentile, waiting on jobs that were already running when it queued.
 The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
+### A Linux instruction verdict
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes", to lane icount1's proposal; lane linperf1, [rulings
+linperf1-1, -4]): a lane's cost check moves to Linux instruction counts, after an A/A on each server under
+real load and one shadow week. Instruction counts carry between the two servers and under load where time
+does not (lesson testing-instruction-counts-carry-between-hosts-time-does-not.md), so the check needs no
+drained Mac: it runs as a `job` beside the builds.
+
+**The window** (`perf_bench window --verdict=instructions`, window.zig `Verdict`):
+- timed on server1 or server2 (`linux_instruction_hosts`, `hostname -s`), never a Mac; queued as a job:
+  `crane-pool.sh queue <server> <mirror> job --est <min> '<perf_bench window ... --verdict=instructions>'`;
+- **no quiet gate**: the log says the load at each pass's start instead;
+- **consoles built on either server** and timed as byte copies on the other: BUILD_INFO's `host=` names
+  server1 or server2, the window checks every file against SHA256SUMS on the timing host, and the pair's two
+  consoles name one build host (`pairProblem`). Two builds are two layouts, which moves time; a byte copy is
+  the same layout, and a count is what is judged;
+- **D and C only** (`--steps=D,C`): memory verdicts stay on the Macs until the Linux memory pass is
+  calibrated; **seven launches a side** by default (`--launches=full`, as approved);
+- `perf_bench cost --judge=instructions`: instructions are judged by the same rule as a Mac pair's - levels
+  against levels (rule (a)) and the near-bar second read, which reads instruction rows alone; time rows above
+  the bar are printed in `TIME ABOVE THE BAR, REPORTED - NOT JUDGED` and never fail the verdict; the
+  VERDICT line says `on instructions; TIME REPORTED, NOT JUDGED`. WINDOW records `verdict=instructions`;
+- every cost report now ends with a `SPREAD` line: the mean and median |tip / base - 1| of each figure over
+  the headline's rows, an A/A's reading.
+
+**The A/A on each server** (lane linperf1, 2026-12-10; `wpt-results/lanes/linperf1/c/aa-server2/`, `aa-server1/`): two
+byte copies of one console (C's tip 791036bbd, built on server2), `--verdict=instructions --same-commit --steps=D,C`, the
+whole suite at seven launches a side, as a job. The approved bar: no instruction row over 3% after rule (a), and mean
+|1 - ratio| of the instructions at most .005.
+
+| | server2 (beside the lanes' builds, load 22-37) | server1 (no build there, load 0.4-0.9) |
+|---|---|---|
+| instruction rows over the bar | 0 (1 above it, cleared by (a): `streams.body-pipe-to` 1.036, two levels) | 0 |
+| instructions, mean / median \|1 - r\| (n=103) | .0047 / .0008 | .0029 / .0005 |
+| time, mean / median \|1 - r\| (n=106), reported only | .066 / .038 (38 rows above the bar) | .013 / .010 (9 rows above the bar) |
+| VERDICT | within the bar on instructions | within the bar on instructions |
+
+Both pass. Time under the lanes' builds is what icount1 measured: unusable for a verdict. The instructions are not.
+
+**The Linux memory pass, calibrated once** (lane linperf1, 2026-12-10, `wpt-results/lanes/linperf1/c/memcal-server2/`):
+the same two byte copies on server2, `--steps=M,C --memory-runs=9 --same-commit` with the glibc settings above (the
+first hour beside the lanes' builds, then quiet). Five figures read above the bar on the memory pass -
+`dom.event-ctor` steady 1.108, `observers.mutation-deliver` steady 1.071, `streams.transform-chain` steady 1.085 and
+peak 1.066, `timers.post-message-self` peak 1.030 - and the pressure pass's collected figure cleared all five by
+rule (b); the VERDICT is within the bar. Mean / median |1 - r|: steady .0078 / .0029, peak .0057 / .0018,
+collected .0046 / .0027. The Macs' A/A bar is steady .005 and peak .003, so the Linux memory pass is not
+calibrated yet: memory verdicts stay on the Macs, a memory-relevant lane takes its memory pass from chat3 (the
+split pair), and only the collected figure reads within a Mac's spread. A second calibration on server1 at a quiet hour
+(12:23-12:49 AM ET 2026-12-11, load under 1; `c/memcal-server1/`) read one figure above the bar
+(`dom.event-ctor-dict` steady 1.159, cleared by (b), its collected launches in two modes) and steady .0059 / .0022,
+peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
+
+**A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
+the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.
+
+**What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): through the shadow week `shadow` - a Linux
+instruction window is noted (`cost (shadow): ...`) and never read as the pair; the Mac pair is the evidence as
+before. Main sets `accepted` after the shadow week: then a Linux instruction window is the pair where no Mac
+pair is, and a memory-relevant diff takes its memory pass from a Mac window of the same tip and base.
+
+**How a lane runs its Linux job** (the shadow week; after it, in place of the Mac pair for time and instructions):
+
+```bash
+# 1. the tip's console, on server2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
+#    repl, repl.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) commit=<sha40> v8=<ver>
+crane-remote.sh --os linux <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
+# 2. the base: the cost base of the day's Linux store (built once on server2, copied to server1)
+tmp/remote/costbase.sh ensure server2        # and `ensure server1` when the job goes there
+# 3. the server a job starts on first: a job waits only for a running window, and when both servers are free it
+#    goes to server1 (no lane builds there; its A/A read .0029 against server2's .0047 beside the builds, near the
+#    .005 limit - the integrator, 2026-12-10)
+tmp/remote/crane-pool.sh cost-host --os linux --job
+# 4. on server1, the tip console copied byte for byte from server2 (scp between the servers, sha256sum -c there)
+# 5. the job: the whole suite or the row map's --only, D and C, seven launches a side
+crane-pool.sh queue <server> <mirror> job --est 60 --note '...' \
+  '<bins>/tip-<sha>/perf_bench window --verdict=instructions --tip=<bins>/tip-<sha> --tip-commit=<sha> \
+     <the words `costbase.sh words <server>` prints> --steps=D,C --out=<mirror>/tmp/linux-<sha> --tree-head=... --stop-file=...'
+# 6. both outs done (the Mac pair as before): the shadow line
+tmp/remote/shadow-pair.sh <lane> <mac host> <mac out> <server> <linux out>
+```
+
+**The shadow week** (`perf_bench shadow --mac=<pair out> --linux=<pair out>`, shadow.zig): every lane pair
+runs on chat3 as before and as a Linux job; the tool compares them row by row and its last line goes to
+held-files.md:
+- an instruction row over the bar on both sides agrees; over on one side only is a DISAGREEMENT, unless
+  either side reads the row on two levels with launches on both (EXPLAINED: the engine's own
+  nondeterminism, which a median of seven reads by chance on either host);
+- a Mac time row over the bar with the Mac's instructions within is a METHOD GAP: listed, every one, for main
+  and the user, never a disagreement ([ruling linperf1-1] point 5). The daily full run on chat3 is the net
+  under it;
+- memory is not compared.
+Main switches lane cost checks to Linux when ten pairs or more show no disagreement that a macOS-only cause
+or a two-level row does not explain.
+
 ## Concurrent page loads: `perf_bench load`
 
 `perf_bench load` (tools/perf_bench/load.zig; lane conc1, GH #208) is the external stress harness
@@ -1706,6 +1805,50 @@ perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
   --build='crane_control:a byte copy of the measured console (an A/A within the run)' \
   --out=<linux rounds>/14/journal.jsonl W1-a.jsonl W1-b.jsonl
 ```
+
+## The daily Linux report, Safari's week, and the browsers on the servers
+
+**The user's approval** (2026-12-10 8:26 PM ET, "yes"; [ruling linperf1-1]: server1 only, after the nightly releases
+it; the gh-pages push from this Mac, never a key on the servers): /performance/ is published every day from Linux,
+and Safari's section every week from a Mac. The scripts are pool tooling (`tmp/remote/`, outside git):
+
+| When (US Eastern) | Where | What |
+|---|---|---|
+| 2:30 AM daily | server2, systemd user timer `crane-daily-linux-build` | `daily-linux.sh build`: ONE job on server2's keeper - main from GitHub into its own clone, the release console for `-Dcpu=baseline` with perf_bench, frozen (SHA256SUMS, BUILD_INFO `host=server2`), the pages (`tests/perf`) and the first-parent merges since the last round beside it, copied byte for byte to server1 and checked there - never into a window: while server1 is closed (`~/crane-pool-closed`) the copy waits, up to 90 min, then ALERTs and no round runs that day. Main that has not moved builds nothing |
+| 4:00 AM daily | server1, systemd user timer `crane-daily-linux` | `daily-linux.sh enqueue`: ONE short window on server1 (est 170 min), drained like any window, after the nightly's hold; another window there, or a job, goes first and the round starts after it |
+| in the window | server1 | `daily-linux.sh run`: today's console (`crane`; a newest console over 20 h old is the day before's: no round, never a stale one) against the console built before it (`crane_control`), Chrome, Firefox, Lightpanda and Ladybird from `~/crane-browsers` (each checked against its sha256 first), 5 runs, Lightpanda skipping `frames.html`, `storage.html` and `observers-mutation-deliver.html` (`perf_bench run --skip=lightpanda:<page>`: it hangs to the page's timeout there); the journal into `~/crane-perf/linux/<round>/` with its `note.txt` (the merges); the report rendered (`perf_bench report --journals=~/crane-perf/linux --archive=~/crane-perf/macos --safari=~/crane-perf/safari`); one events line |
+| 5:00 AM Sundays | chat.local, LaunchAgent `com.crane.safari-weekly` | `safari-weekly.sh enqueue`: ONE short window on chat.local (est 100): main's apple_m1 console, built in the window, and Safari, 5 runs, the suite but `blob.html` (Safari hangs there); the journal into `~/crane-work/safari-weekly-bins/week-<date>/` |
+| 7:00 to 10:00 AM daily, hourly | this Mac, LaunchAgent `com.crane.perf-publish` | `perf-publish.sh run`, which does nothing while server1 is closed for a window (the daily round's own included; the next hour publishes): Safari's newest week carried to server1's store, the report rendered again there, `performance/` fetched into the dedicated worktree `.claude/worktrees/gh-pages-perf` (detached at origin/gh-pages), committed ("performance: round <n>L (<date>)") and pushed (a rejected push: fetch, rebase, three tries), and the Pages build checked (`gh api .../pages/builds/latest`, a build asked for when it lags) |
+
+Each step's end is one events line through its host's keeper (the relay copies it into held-files.md): a note with
+the round's headline, or an ALERT naming what failed. The rounds are numbered on from 14L: a daily round is the last
+round + 1, labelled `<n>L`, its note generated from the merges.
+
+**Logs and stopping.** The build job's and the window's output are the keeper's job logs on their hosts
+(`~/crane-work/daily-linux-build/tmp/crane-pool-run-<jid>.log` on server2, `~/crane-work/daily-linux/tmp/...` on
+server1, the round's own `run.log` and `report.log` beside its journal under `~/crane-work/daily-linux/tmp/round-*`);
+Safari's under `~/crane-work/safari-weekly/tmp/` on chat.local (the LaunchAgent's own in
+`~/crane-safari-weekly/launchd.log`); the publisher's in `tmp/remote/pool/perf-publish/` on this Mac. To stop: a timer,
+`systemctl --user disable --now crane-daily-linux-build.timer` (server2) or `crane-daily-linux.timer` (server1); a
+LaunchAgent, `perf-publish.sh agent uninstall` (this Mac) or `launchctl bootout gui/$(id -u)/com.crane.safari-weekly`
+(chat.local); a queued job or window, `crane-wq.sh drop <owner>` on its host (owners `daily-linux-build`,
+`daily-linux`, `safari-weekly`); a round already timing, `touch ~/crane-work/<owner>/STOP` (perf_bench's
+`--stop-file`: it stops between launches).
+
+**The browsers on the servers** (the user, 2026-12-10 8:31 PM ET: permanent, version-pinned copies in
+`~/crane-browsers` on server1 and server2, the user's home only, nothing system-wide; upgraded only on purpose):
+`tmp/remote/crane-browsers-linux.sh`, run on each server:
+- `install`: Chrome for Testing (linux64), Firefox (the linux-x86_64 release), the Lightpanda nightly
+  (`lightpanda-x86_64-linux`, by its fixed download URL: the GitHub API answers 403 to the servers' unauthenticated
+  calls) and the Ladybird Alpha AppImage (its sha256 checked against `download.ladybird.org/releases.json`, then
+  extracted: the browser and `ladybird-driver`). The first install takes round 14L's releases (Chrome 160.0.8195.19,
+  Firefox 162.0, Ladybird 2026.50.0; Lightpanda's rolling nightly as of that day);
+- `~/crane-browsers/PINS`: one line per browser (version, binary, sha256, the pin's public build text, WebDriver,
+  source URL); `~/crane-browsers/HISTORY`: every install and upgrade with its time;
+- `verify` (every binary against its sha256: the daily window runs it first), `check` (the newest each source
+  offers: exit 10 when one is newer - a decision, never automatic), `upgrade <browser> [<version>]` (installs it,
+  moves its PINS line, records the change in HISTORY), `pins <dir>` (perf_bench's `.pin` files), `prune`.
+Every row of a round names its browser's version and binary sha256, so the page names exactly what ran.
 
 ## The browsers on chat.local
 
