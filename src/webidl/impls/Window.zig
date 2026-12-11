@@ -1127,6 +1127,12 @@ pub fn setOpener(instance: *runtime.Instance, opener_window: *runtime.Instance) 
     // Also update the browsing context's opener
     const opener_internal = getInternal(opener_window) orelse return error.InvalidStateError;
     internal.browsing_context.opener = opener_internal.browsing_context;
+    // HTML window open step 16.2 SETS the opener browsing context, so an
+    // earlier `opener = null` (which `disown` records) no longer hides it:
+    // reopening a named frame after disowning restores its opener. Firefox
+    // 161 and Safari 27 restore it; Chrome 157 keeps null
+    // (crane/or2-named-opener.html subtest 2).
+    internal.browsing_context.disowned = false;
 }
 
 /// Set the opener with noopener semantics.
