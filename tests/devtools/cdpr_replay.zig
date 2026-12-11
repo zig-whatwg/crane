@@ -338,6 +338,9 @@ pub const Site = struct {
                 .{ .body = index_html }
             else if (std.mem.eql(u8, path, "/app.js"))
                 .{ .content_type = "text/javascript", .body = "window.appRan = true;" }
+            else if (std.mem.eql(u8, path, "/sw.js"))
+                // A service worker that handles nothing (lane conc1 B6a-2).
+                .{ .content_type = "text/javascript", .body = "self.addEventListener('fetch', () => {});" }
             else if (std.mem.eql(u8, path, "/frame.html"))
                 .{ .body = "<!doctype html><p>frame</p>" }
             else if (std.mem.eql(u8, path, "/reject.html"))
