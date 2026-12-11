@@ -322,8 +322,10 @@ fn readJournal(arena: std.mem.Allocator, io: std.Io, path: []const u8) !std.Stri
 // ============================================================================
 
 /// What a source uses that the runner's host supplies and the console's does
-/// not: testdriver's vendor actions (the runner's test_driver.zig), TestUtils
-/// (the runner's namespace), the testing platform's media and image backends.
+/// not: testdriver's actions (wptrunner's testdriver-extra.js, which the
+/// runner answers as a WebDriver client of Crane's remote end:
+/// tests/wpt_runner/testdriver_client.zig), TestUtils (the runner's
+/// namespace), the testing platform's media and image backends.
 fn hintsOf(source: []const u8, out: *std.Io.Writer) !void {
     const hints = [_]struct { needle: []const u8, name: []const u8 }{
         .{ .needle = "testdriver", .name = "testdriver" },

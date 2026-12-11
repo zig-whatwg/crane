@@ -598,8 +598,8 @@ pub fn hitTest(element: *Instance, x: f64, y: f64) *Instance {
     // A navigable container's in-view centre is in its content navigable's
     // viewport, so the hit test goes on in that navigable's active document
     // - where, with no layout, the element at any point is its root element
-    // (the user's ruling of 2026-10-27 for the WPT runner's no-layout hit
-    // test; tests/wpt_runner/test_driver.zig's viewport origin). Browsers
+    // (the user's ruling of 2026-10-27 for the no-layout hit test; WebDriver
+    // actions' viewport origin, src/webdriver/input.zig moveTarget). Browsers
     // deliver a click on an iframe inside the frame, which gets the user
     // activation: fullscreen/api/element-ready-check-allowed-cross-origin.
     // sub.html (wpt.fyi 2358bd4835: Chrome 157 and Safari 27.2 pass - the
