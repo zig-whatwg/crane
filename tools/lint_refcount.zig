@@ -330,9 +330,12 @@ fn isHeapStateBlock(tree: *const std.zig.Ast, call: std.zig.Ast.full.Call) bool 
 /// sweep that returns it (`state-arena-no-sweep`). A registry's
 /// `createIn(instance, arena)` is the registry's, whose sweep returns it.
 fn isArenaStateBlock(tree: *const std.zig.Ast, call: std.zig.Ast.full.Call) bool {
-    _ = tree;
-    _ = call;
-    return false; // RED: the rule is not implemented yet.
+    if (call.ast.params.len != 1) return false;
+    if (!std.mem.eql(u8, nodeText(tree, call.ast.params[0]), "InternalState")) return false;
+    if (tree.nodeTag(call.ast.fn_expr) != .field_access) return false;
+    const object, const field_token = tree.nodeData(call.ast.fn_expr).node_and_token;
+    if (!std.mem.eql(u8, tree.tokenSlice(field_token), "create")) return false;
+    return std.ascii.findIgnoreCase(nodeText(tree, object), "arena") != null;
 }
 
 /// Rule 3: whether a callee installs a teardown sweep - `dom.teardown_sweeps`'
@@ -739,7 +742,7 @@ test "state-heap-block: a node's InternalState from a non-arena allocator" {
         \\    const f = try allocator.create(OtherState);
         \\    _ = .{ a, b, c, d, e, f };
         \\}
-    , &.{ "3:state-heap-block", "4:state-heap-block" });
+    , &.{ "3:state-heap-block", "4:state-heap-block", "5:state-arena-no-sweep", "6:state-arena-no-sweep" });
     // Not node state: a non-node impl's block has its wrapper's exit.
     try expectFindings("src/webidl/impls/Blob.zig",
         \\fn make(allocator: Allocator) !void { _ = try allocator.create(InternalState); }
