@@ -365,22 +365,33 @@ pub const StorageProxyMap = struct {
         return self.backing_map.get(key);
     }
 
+    /// What a write to the map makes and frees on the writing thread: a
+    /// shared area's holder's memory (UserAgentStorage.lockFor - its
+    /// Browser's cache of the Profile's heap, GH #413), else the map's own
+    /// allocator. Either is the area's memory: a key or value one made, any
+    /// other frees.
+    fn memory(self: Self) std.mem.Allocator {
+        if (self.shared) |shared| if (shared.heldMemory()) |held| return held;
+        return self.allocator;
+    }
+
     /// Set a value in the map
     pub fn set(self: Self, key: []const u8, value: []const u8) !void {
         if (self.area) |area| area.recordKey(key);
+        const memory = self.memory();
         // Remove the old entry if it exists: its key copy too - the put below
         // stores a new one (freeing only the value leaked a key per overwrite).
         if (self.backing_map.fetchRemove(key)) |old| {
-            self.allocator.free(old.key);
-            self.allocator.free(old.value);
+            memory.free(old.key);
+            memory.free(old.value);
         }
 
         // Copy key and value
-        const key_copy = try self.allocator.dupe(u8, key);
-        errdefer self.allocator.free(key_copy);
+        const key_copy = try memory.dupe(u8, key);
+        errdefer memory.free(key_copy);
 
-        const value_copy = try self.allocator.dupe(u8, value);
-        errdefer self.allocator.free(value_copy);
+        const value_copy = try memory.dupe(u8, value);
+        errdefer memory.free(value_copy);
 
         try self.backing_map.put(key_copy, value_copy);
     }
@@ -391,8 +402,9 @@ pub const StorageProxyMap = struct {
             if (self.backing_map.contains(key)) area.recordKey(key);
         }
         if (self.backing_map.fetchRemove(key)) |old| {
-            self.allocator.free(old.key);
-            self.allocator.free(old.value);
+            const memory = self.memory();
+            memory.free(old.key);
+            memory.free(old.value);
             return true;
         }
         return false;
@@ -411,10 +423,11 @@ pub const StorageProxyMap = struct {
     /// Clear all entries
     pub fn clear(self: Self) void {
         if (self.area) |area| area.recordClear();
+        const memory = self.memory();
         var iter = self.backing_map.iterator();
         while (iter.next()) |entry| {
-            self.allocator.free(entry.key_ptr.*);
-            self.allocator.free(entry.value_ptr.*);
+            memory.free(entry.key_ptr.*);
+            memory.free(entry.value_ptr.*);
         }
         self.backing_map.clearRetainingCapacity();
     }
@@ -773,6 +786,16 @@ pub const UserAgentStorage = struct {
 
     allocator: std.mem.Allocator,
     mutex: std.Io.Mutex = .init,
+    /// Whether `mutex` is held (`lock`, `unlock`): `memory`'s Debug check.
+    held: bool = false,
+    /// The memory of the thread holding the maps (`lockFor`): what its
+    /// writes make and free there - a shared area's values, each Browser's
+    /// cache of the Profile's heap, lock-free on its thread (GH #413, lane
+    /// conc1, [ruling conc1-58]); a value made with it may be freed
+    /// anywhere, through the shared path. Set only while held, read only
+    /// under the hold (`heldMemory`), cleared by `unlock`. Null: the maps'
+    /// own allocator.
+    memory: ?std.mem.Allocator = null,
     /// Several Browsers reach it (its Profile's: Profile.create sets it):
     /// its localStorage maps are read and written under `mutex`, and their
     /// changes are told to every other Browser's `Hearer` (StorageProxyMap
@@ -851,6 +874,22 @@ pub const UserAgentStorage = struct {
 
     pub fn lock(self: *UserAgentStorage) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        self.held = true;
+    }
+
+    /// `lock`, the holder's `memory` (null: the maps' own allocator) making
+    /// and freeing what its writes make and free (`memory`, GH #413).
+    pub fn lockFor(self: *UserAgentStorage, memory: ?std.mem.Allocator) void {
+        self.lock();
+        self.memory = memory;
+    }
+
+    /// The holder's memory, while it holds the maps (`lockFor`); null
+    /// otherwise. `memory` is never set unheld.
+    pub fn heldMemory(self: *const UserAgentStorage) ?std.mem.Allocator {
+        const memory = self.memory orelse return null;
+        invariant.assert(self.held, @src());
+        return memory;
     }
 
     /// A Browser told of the changes the others make to a shared area: its
@@ -934,6 +973,8 @@ pub const UserAgentStorage = struct {
     }
 
     pub fn unlock(self: *UserAgentStorage) void {
+        self.memory = null;
+        self.held = false;
         std.Io.Threaded.mutexUnlock(&self.mutex);
     }
 

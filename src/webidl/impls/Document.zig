@@ -1354,6 +1354,9 @@ pub fn get_cookie(instance: *runtime.Instance) anyerror!runtime.USVString {
         // expose the document's captured site for cookies, including its
         // cross-site ancestors. An origin alone cannot decide this mode.
         .same_site = .strict_or_less,
+        // A Profile's jar: the copies in this Browser's cache of its heap,
+        // lock-free here (GH #413).
+        .memory = @import("dom").browser_state.profileMemoryOf(instance.ctx),
     });
     if (std.unicode.utf8ValidateSlice(cookie_string)) return cookie_string;
     defer allocator.free(cookie_string);
@@ -2083,6 +2086,9 @@ pub fn set_cookie(instance: *runtime.Instance, value: runtime.USVString) anyerro
         // Its source scheme and port: the document's URL, as a script's
         // cookie records them (cookiestore.CookieSource `script`).
         .source = target.parts.source(.script),
+        // A Profile's jar: the stored cookie in this Browser's cache of its
+        // heap, lock-free here (GH #413).
+        .memory = @import("dom").browser_state.profileMemoryOf(instance.ctx),
     });
 }
 
