@@ -44,9 +44,19 @@ pub const ImplError = error{
 /// The element's own state: its style block, as an HTML style element's.
 pub const InternalState = style_block.StyleBlock;
 
+/// In this interface's own State, by value (runtime.OwnState): no block of
+/// its own to leave behind, and the final sweep releases its sheet record
+/// for an element no deinit reached (`sweepRemaining`, GH #411).
+const Own = runtime.OwnState(State, InternalState);
+
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
+}
+
+/// `dom.teardown_sweeps`: the sheet record of every style element of
+/// `scope` no deinit reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start.
@@ -67,29 +77,28 @@ pub fn installHooks() void {
     dom_module.mutation.registerChildrenChangedCallback(&childrenChangedSteps) catch |err| {
         log.warn("SVG style children changed steps not registered: {}", .{err});
     };
+    dom_module.teardown_sweeps.install(.element_types, &sweepRemaining);
 }
 
-/// Its own construction steps, after SVGElement's: an empty style block,
-/// from the arena that holds the element's state (teardown does not always
-/// run `deinitOwn`), as HTMLStyleElement's.
+/// Its own construction steps, after SVGElement's: an empty style block, in
+/// the element's own State (teardown does not always run `deinitOwn`; the
+/// final sweep releases what the block owns then), as HTMLStyleElement's.
 pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
     _ = allocator;
     _ = args;
-    const internal = try runtime.arenaOf(instance).create(InternalState);
+    _ = StateType;
+    const internal = try Own.create(instance);
     internal.* = .{};
-    instance.getState(StateType).own._internal = internal;
 }
 
 /// Its own teardown, before SVGElement's: its style sheet's load ends and
 /// its sheet goes.
 pub fn deinitOwn(instance: *runtime.Instance) void {
-    const state = instance.getState(State);
-    if (state.own._internal) |internal| {
+    if (Own.get(instance)) |internal| {
         style_sheet_loading.elementGone(instance);
         style_block.removeSheet(instance, internal);
-        runtime.arenaOf(instance).destroy(InternalState, internal);
-        state.own._internal = null;
     }
+    Own.remove(instance);
 }
 
 /// dom.style's `svg_style_sheet_of`.

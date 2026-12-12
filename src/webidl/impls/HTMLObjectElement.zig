@@ -28,31 +28,42 @@ pub const ImplError = error{
 
 /// The element's processing record (src/html/embedded_content.zig), made
 /// with the element and handed back when it goes, and its custom validity.
-/// A block of the Browser's arena, registered (dom.orphan_states): an object
+/// Kept by value in this interface's own State (runtime.OwnState): an object
 /// no deinit reaches - an orphan, removed from its tree while script held no
-/// wrapper of it - still frees its custom validity message at its Browser's
-/// end. Its record is the arena's too.
+/// wrapper of it - is reached by its Browser's final sweep, which frees its
+/// custom validity message and ends its record (`deinit`). It was a block of
+/// a registry (orphan_states.Swept), whose sweep left the record behind
+/// (GH #411).
 pub const InternalState = struct {
     /// The allocator the custom validity message came from: the context's.
     allocator: std.mem.Allocator,
     content: *embedded_content.Content,
     validation: forms.Validation = .{},
 
-    /// What the state owns, without its element (dom.orphan_states): the
-    /// custom validity message. The record and the validity object are the
-    /// element's to hand back (`deinit`).
+    pub const embedded_in_state = true;
+
+    /// What the state owns, with no element, document or realm: the custom
+    /// validity message and the record, ended by the final sweep
+    /// (`sweepRemaining`). The validity object is the element's to hand back
+    /// (its `deinit`).
     pub fn deinit(self: *InternalState) void {
         self.validation.custom_error.deinit(self.allocator);
+        embedded_content.orphaned(self.content);
     }
 };
 
-const States = dom.orphan_states.Swept(.html_object_element, InternalState);
+const Own = runtime.OwnState(State, InternalState);
 
 /// `instance`'s state, or null when it is no HTMLObjectElement - the DOM's
 /// steps reach this with any element named "object".
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
+}
+
+/// `dom.teardown_sweeps`: the state of every object element of `scope` no
+/// deinit reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
 }
 
 fn validationState(instance: *runtime.Instance) !*forms.Validation {
@@ -82,7 +93,7 @@ pub fn installHooks() void {
     // "Its data attribute is set, changed, or removed", and its type.
     dom.attribute_change_steps.install("object", &attributeChangeSteps);
     // The states no deinit reached, at their Browser's end.
-    States.installSweep();
+    dom.teardown_sweeps.install(.element_types, &sweepRemaining);
 }
 
 /// Initialize instance (creates the instance)
@@ -102,25 +113,23 @@ pub fn init(
     if (dom.instance_bridge.getNodeBase(instance)) |node_base| {
         if (!node_base.hasOwnedNodeName()) try node_base.setStaticNodeName("OBJECT");
     }
-    // From the runtime arena, registered: an element torn down with its
-    // tree may never run its own deinit (dom.orphan_states).
-    const content = try embedded_content.create(allocator, instance, .object);
-    instance.getState(StateType).own._internal = try States.create(instance, .{ .allocator = ctx.allocator, .content = content });
+    // In the element's own State: an element torn down with its tree may
+    // never run its own deinit, and the final sweep ends its record then.
+    const internal = try Own.create(instance);
+    errdefer Own.remove(instance);
+    internal.* = .{ .allocator = ctx.allocator, .content = try embedded_content.create(allocator, instance, .object) };
     return instance;
 }
 
 /// Deinitialize instance
 pub fn deinit(instance: *runtime.Instance) void {
-    if (instance.stateAs(State)) |state| {
-        if (state.own._internal) |internal| {
-            if (internal.validation.validity_traced) @import("engine").forgetTracedChild(instance, .{ .name = "validity" });
-            internal.validation.deinit(instance.ctx.allocator);
-            // A second deinit must find nothing to free.
-            state.own._internal = null;
-            embedded_content.elementGone(internal.content);
-            States.destroy(instance);
-        }
+    // A second deinit finds nothing to free: `remove` clears the bit.
+    if (Own.get(instance)) |internal| {
+        if (internal.validation.validity_traced) @import("engine").forgetTracedChild(instance, .{ .name = "validity" });
+        internal.validation.deinit(instance.ctx.allocator);
+        embedded_content.elementGone(internal.content);
     }
+    Own.remove(instance);
     interfaces.HTMLElement.deinit(instance);
 }
 
