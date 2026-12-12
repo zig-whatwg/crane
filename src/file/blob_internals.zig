@@ -218,6 +218,19 @@ pub const BlobData = struct {
     /// (docs/instances.md).
     ref_count: std.atomic.Value(u32) = .init(1),
 
+    /// The copy of this data a shared blob URL store keeps (a Profile's,
+    /// lane conc1 B5a), in that store's memory: made at this blob's first
+    /// registration there and named by every later one, so all of its URLs
+    /// share one copy, as Chrome's BlobURLStoreImpl::Register hands the blob
+    /// to BlobUrlRegistry::AddUrlMapping and copies no bytes
+    /// (storage/browser/blob/blob_url_store_impl.cc; GH #413, lane conc1).
+    /// This blob holds one reference, released by its last `deinit`; each
+    /// store entry naming the copy holds its own, so the copy outlives this
+    /// blob while a URL still names it ([ruling conc1-57]: a blob URL keeps
+    /// its blob's data reachable). Set once, by compare-and-swap: two
+    /// threads holding this data may register it at once.
+    registry_copy: std.atomic.Value(?*BlobData) = .init(null),
+
     /// Initialize a new in-memory BlobData with the given bytes and MIME type.
     ///
     /// The bytes are copied, and the MIME type is validated and normalized.
@@ -377,6 +390,40 @@ pub const BlobData = struct {
         }
     }
 
+    /// The data a shared blob URL store whose memory is `allocator` keeps
+    /// for this blob, with one reference for the caller (`deinit`): this
+    /// blob itself when its data is already that memory (a blob a page
+    /// received from another Browser of the Profile is); else its
+    /// `registry_copy` - the one an earlier registration made, or made now
+    /// with `copyForRegistry` (GH #413). A blob registered in a store of
+    /// other memory than its registry copy's gets a copy of its own.
+    pub fn forRegistry(self: *BlobData, allocator: std.mem.Allocator) error{OutOfMemory}!*BlobData {
+        if (sameAllocator(self.allocator, allocator)) return self.retain();
+        if (self.registry_copy.load(.acquire)) |kept| {
+            if (sameAllocator(kept.allocator, allocator)) return kept.retain();
+            return self.copyForRegistry(allocator);
+        }
+        // The caller's reference, then this blob's.
+        const made = try self.copyForRegistry(allocator);
+        _ = made.retain();
+        if (self.registry_copy.cmpxchgStrong(null, made, .acq_rel, .acquire)) |current| {
+            // Another thread's registration kept its copy first: this one
+            // goes, both references with it.
+            made.deinit();
+            made.deinit();
+            const kept = current.?;
+            if (sameAllocator(kept.allocator, allocator)) return kept.retain();
+            return self.copyForRegistry(allocator);
+        }
+        return made;
+    }
+
+    /// Whether `a` and `b` are one allocator value (the same context and
+    /// functions): memory one makes, the other may keep and free.
+    fn sameAllocator(a: std.mem.Allocator, b: std.mem.Allocator) bool {
+        return a.ptr == b.ptr and a.vtable == b.vtable;
+    }
+
     /// Take another reference: the data stays until each holder has called
     /// `deinit`. Returns `self`, for the holder to keep.
     pub fn retain(self: *BlobData) *BlobData {
@@ -391,6 +438,9 @@ pub const BlobData = struct {
         invariant.assert(previous > 0, @src());
         if (previous != 1) return;
         _ = self.ref_count.load(.acquire);
+        // This blob's reference to its registry copy; the store's entries
+        // keep theirs.
+        if (self.registry_copy.load(.acquire)) |kept| kept.deinit();
         switch (self.storage) {
             .memory => |mem| {
                 if (mem.owns_bytes) {

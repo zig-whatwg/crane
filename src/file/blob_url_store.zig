@@ -211,9 +211,11 @@ pub const BlobURLStore = struct {
     /// store outlives one Browser (tmp/plans/conc1-design.md, the Profile).
     /// The entry the store keeps is made with its own.
     pub fn createObjectURLIn(self: *BlobURLStore, allocator: std.mem.Allocator, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
-        // A shared store's entry holds the Profile's copy of the data
-        // (`shared`), made before the lock: it copies the bytes.
-        const shared_copy = if (self.shared) try blob.copyForRegistry(self.allocator) else null;
+        // A shared store's entry holds the data in the store's memory
+        // (`shared`): the blob's own when it is there, else its one registry
+        // copy (BlobData.forRegistry: made at its first registration, before
+        // the lock, and named by every later URL - GH #413).
+        const shared_copy = if (self.shared) try blob.forRegistry(self.allocator) else null;
         defer if (shared_copy) |copy| copy.deinit();
         const held = shared_copy orelse blob;
 
@@ -802,4 +804,84 @@ test "BlobURLStore - a shared store's entry keeps the store's copy of the blob's
     defer resolved.deinit();
     try std.testing.expectEqualStrings("kept", resolved.memoryBytes().?);
     try std.testing.expectEqualStrings("text/plain;charset=UTF-8", resolved.getType());
+}
+
+// GH #413 (lane conc1, [rulings conc1-56, conc1-57]): a shared store keeps ONE
+// copy of a blob's data however many URLs name it, as Chrome's
+// BlobURLStoreImpl::Register hands the blob to BlobUrlRegistry::AddUrlMapping
+// and copies no bytes (storage/browser/blob/blob_url_store_impl.cc); the copy
+// was made per URL (448 KB per createObjectURL in perf's images.load-png).
+const once_bytes = 64 * 1024;
+
+fn onceBlob(allocator: std.mem.Allocator) !*BlobData {
+    const bytes = try std.testing.allocator.alloc(u8, once_bytes);
+    defer std.testing.allocator.free(bytes);
+    for (bytes, 0..) |*b, i| b.* = @truncate(i *% 31);
+    return BlobData.initWithType(allocator, bytes, "application/octet-stream");
+}
+
+test "BlobURLStore - a shared store copies a blob's data once, for every URL that names it" {
+    var counting = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var store = BlobURLStore.init(counting.allocator());
+    defer store.deinit();
+    store.shared = true;
+    const blob = try onceBlob(std.testing.allocator);
+    defer blob.deinit();
+
+    const first = try store.createObjectURLIn(std.testing.allocator, blob, "https://example.com", null, null);
+    defer std.testing.allocator.free(first);
+    const after_first = counting.allocated_bytes;
+    try std.testing.expect(after_first >= once_bytes);
+    const second = try store.createObjectURLIn(std.testing.allocator, blob, "https://example.com", null, null);
+    defer std.testing.allocator.free(second);
+    // The second URL's entry names the first one's copy: no bytes again.
+    try std.testing.expect(counting.allocated_bytes - after_first < once_bytes);
+}
+
+test "BlobURLStore - a blob whose data is already the shared store's memory registers with no copy" {
+    var counting = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var store = BlobURLStore.init(counting.allocator());
+    defer store.deinit();
+    store.shared = true;
+    // Made in the store's memory, as a blob a page received from another
+    // Browser of the Profile is (dom.blob_bytes.attachmentsForProfile).
+    const blob = try onceBlob(counting.allocator());
+    defer blob.deinit();
+    const before = counting.allocated_bytes;
+    const url = try store.createObjectURLIn(std.testing.allocator, blob, "https://example.com", null, null);
+    defer std.testing.allocator.free(url);
+    try std.testing.expect(counting.allocated_bytes - before < once_bytes);
+}
+
+test "BlobURLStore - with its Blob gone first, the shared copy stays while any URL still names it" {
+    // FileAPI: a blob URL keeps its blob's data reachable; the store's entry
+    // holds the copy, not the Blob ([ruling conc1-57]). The Blob's memory -
+    // the maker Browser's - ends first and leaves nothing behind.
+    var maker_gpa: @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 }) = .init;
+    const allocator = std.testing.allocator;
+    var store = BlobURLStore.init(allocator);
+    defer store.deinit();
+    store.shared = true;
+
+    var urls: [2][]u8 = undefined;
+    {
+        const blob = try onceBlob(maker_gpa.allocator());
+        defer blob.deinit();
+        urls[0] = try store.createObjectURLIn(allocator, blob, "https://example.com", null, null);
+        urls[1] = try store.createObjectURLIn(allocator, blob, "https://example.com", null, null);
+    }
+    defer for (urls) |url| allocator.free(url);
+    try std.testing.expect(maker_gpa.deinit() == .ok);
+
+    for (urls, 0..) |url, i| {
+        const resolved = store.resolve(url, .{ .environment = "https://example.com" }) orelse return error.NotResolved;
+        defer resolved.deinit();
+        const bytes = resolved.memoryBytes().?;
+        try std.testing.expectEqual(@as(usize, once_bytes), bytes.len);
+        try std.testing.expectEqual(@as(u8, @truncate(@as(usize, once_bytes - 1) *% 31)), bytes[once_bytes - 1]);
+        // The first URL's revocation leaves the second's copy whole.
+        if (i == 0) store.revokeObjectURL(url, "https://example.com");
+    }
+    store.revokeObjectURL(urls[1], "https://example.com");
+    try std.testing.expectEqual(@as(usize, 0), store.entries.count());
 }

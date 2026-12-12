@@ -13,6 +13,7 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const engine = @import("engine");
+const interfaces = @import("interfaces");
 
 const page_url = "http://so-storage.test/page.html";
 
@@ -31,9 +32,11 @@ fn onThread(comptime function: anytype, args: anytype) !void {
 }
 
 /// A Browser showing a page of the test's origin (no network: its markup is
-/// given), with an empty localStorage.
-fn openPage() !*browser_mod.Browser {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+/// given), with an empty localStorage - its own, or with `profile` its
+/// Profile's shared area (lane conc1 B3: read and written under the area's
+/// lock).
+fn openPage(profile: ?*browser_mod.Profile) !*browser_mod.Browser {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .profile = profile });
     errdefer browser.deinit();
     try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
     const page = browser.current_context orelse return error.NoPage;
@@ -44,7 +47,12 @@ fn openPage() !*browser_mod.Browser {
 /// Run `body` - script ending in `problems`, an array of what went wrong -
 /// against both storage areas, and fail with every problem printed.
 fn expectStorage(comptime body: []const u8) !void {
-    const browser = try openPage();
+    try expectStorageOn(null, body);
+}
+
+/// `expectStorage` in a Browser of `profile` (null: one of its own).
+fn expectStorageOn(profile: ?*browser_mod.Profile, comptime body: []const u8) !void {
+    const browser = try openPage(profile);
     defer browser.deinit();
     const source =
         \\(() => {
@@ -70,33 +78,55 @@ fn expectStorage(comptime body: []const u8) !void {
     try testing.expectEqualStrings("ok", got);
 }
 
+const named_getter_body =
+    \\    storage.setItem('k', 'v');
+    \\    check(at('storage.k'), storage.k, 'v');
+    \\    check(at("storage['k']"), storage['k'], 'v');
+    \\    check(at('in'), 'k' in storage, true);
+    \\    check(at('missing'), storage.missing, undefined);
+    \\    check(at('missing in'), 'missing' in storage, false);
+    \\    check(at('Object.keys'), Object.keys(storage).join(), 'k');
+    \\    const desc = Object.getOwnPropertyDescriptor(storage, 'k');
+    \\    check(at('desc'), desc !== undefined, true);
+    \\    if (desc) {
+    \\      check(at('desc.value'), desc.value, 'v');
+    \\      check(at('desc.writable'), desc.writable, true);
+    \\      check(at('desc.enumerable'), desc.enumerable, true);
+    \\      check(at('desc.configurable'), desc.configurable, true);
+    \\    }
+    \\    // A prototype member hides a key of its name (the named property
+    \\    // visibility algorithm), and is no enumerable own key.
+    \\    storage.setItem('key', 'not a function');
+    \\    check(at('key is the method'), typeof storage.key, 'function');
+    \\    check(at('keys without key'), Object.keys(storage).sort().join(), 'k');
+;
+
 fn namedGetter() !void {
-    try expectStorage(
-        \\    storage.setItem('k', 'v');
-        \\    check(at('storage.k'), storage.k, 'v');
-        \\    check(at("storage['k']"), storage['k'], 'v');
-        \\    check(at('in'), 'k' in storage, true);
-        \\    check(at('missing'), storage.missing, undefined);
-        \\    check(at('missing in'), 'missing' in storage, false);
-        \\    check(at('Object.keys'), Object.keys(storage).join(), 'k');
-        \\    const desc = Object.getOwnPropertyDescriptor(storage, 'k');
-        \\    check(at('desc'), desc !== undefined, true);
-        \\    if (desc) {
-        \\      check(at('desc.value'), desc.value, 'v');
-        \\      check(at('desc.writable'), desc.writable, true);
-        \\      check(at('desc.enumerable'), desc.enumerable, true);
-        \\      check(at('desc.configurable'), desc.configurable, true);
-        \\    }
-        \\    // A prototype member hides a key of its name (the named property
-        \\    // visibility algorithm), and is no enumerable own key.
-        \\    storage.setItem('key', 'not a function');
-        \\    check(at('key is the method'), typeof storage.key, 'function');
-        \\    check(at('keys without key'), Object.keys(storage).sort().join(), 'k');
-    );
+    try expectStorage(named_getter_body);
 }
 
 test "Storage: a key is a named property - get, in, keys and its descriptor" {
     try onThread(namedGetter, .{});
+}
+
+// WebIDL 3.9.7 "named property visibility" step 1 asks whether a name is a
+// supported property name. Storage answers it with one lookup in its map
+// (isSupportedPropertyName) rather than the binding building every key's
+// list for each name script reads - localStorage.setItem, localStorage.k -
+// as Chrome's named getter asks CachedStorageArea::GetItem (blink
+// cached_storage_area.cc) (GH #413, lane conc1, [ruling conc1-56]).
+test "Storage: the binding asks the map whether a name is a key, not the list of every key" {
+    try testing.expect(interfaces.Storage.Meta.special_operations.supported_property_name.?.implemented);
+}
+
+fn namedGetterOnProfile() !void {
+    const profile = try browser_mod.Profile.create(testing.allocator, .{});
+    defer profile.release();
+    try expectStorageOn(profile, named_getter_body);
+}
+
+test "Storage: a key is a named property on a Profile's shared area too" {
+    try onThread(namedGetterOnProfile, .{});
 }
 
 fn namedSetter() !void {
