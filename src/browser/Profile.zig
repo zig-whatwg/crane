@@ -38,6 +38,8 @@ const html = @import("html");
 const storage = @import("storage");
 const dom = @import("dom");
 const fetch = @import("fetch");
+const cookiestore = @import("cookiestore");
+const service_worker = @import("service_worker");
 const clear_site_data = @import("clear_site_data.zig");
 const profile_thread = @import("profile_thread.zig");
 const log = std.log.scoped(.profile);
@@ -123,6 +125,21 @@ pub const Profile = struct {
         // and Cache Storage attach (profile_stores.attachWith), their
         // commits armed on the Profile's thread.
         if (profile_dir) |dir| try @import("profile_stores.zig").attachWith(scope, store_platform, thread.commitTimer(), dir);
+        // Its service workers (lane conc1 B6a-2, [ruling conc1-51]): one
+        // manager for every Browser of it - one registration map, one job
+        // queue, one set of running workers - as Chrome's
+        // ServiceWorkerContextCore is its StoragePartition's. Its job thread
+        // and workers run in this scope (its WorkerRegistry, which the last
+        // release terminates and joins; its heap; the DevTools door its
+        // context installs here), and it hears the Profile's jar through
+        // listeners of the Profile's own, so a cookie any Browser changes
+        // reaches the registrations. The jar, then its listeners, then the
+        // manager: supplements end in reverse, the manager stops hearing
+        // before the listeners go, and they before the jar.
+        const jar = try scope.of(cookiestore.CookieJar);
+        const listeners = try scope.of(dom.cookie_change_listeners.CookieChangeListeners);
+        listeners.hearJar(jar);
+        (try scope.of(service_worker.Manager)).adoptScope(scope, listeners);
         // Its blob URL store, shared: a blob URL one Browser's page makes
         // resolves in another's of the same storage key, and its entry keeps
         // the Profile's copy of the blob's data (file.BlobURLStore `shared`;

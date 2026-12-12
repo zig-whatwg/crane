@@ -59,9 +59,13 @@ pub const FetchClient = struct {
     network: ?*fetch.network.NetworkContext,
     blob_url_store: ?*anyopaque,
 
-    pub fn create(scope: ?*runtime.BrowserScope, client: *const fetch.internal.RequestClient) Allocator.Error!*FetchClient {
-        // direct-allocator: fallback for standalone service-worker tests without a BrowserScope
-        const allocator = if (scope) |s| s.allocator else std.heap.c_allocator;
+    /// In `memory` - its manager's, the job thread's, which frees it once
+    /// the job is done: the client's Browser may have ended by then (a
+    /// Profile's manager outlives each of its Browsers: lane conc1 B6a-2,
+    /// [ruling conc1-51]).
+    pub fn create(memory: ?Allocator, client: *const fetch.internal.RequestClient) Allocator.Error!*FetchClient {
+        // direct-allocator: fallback for standalone service-worker tests without a manager
+        const allocator = memory orelse std.heap.c_allocator;
         const self = try allocator.create(FetchClient);
         errdefer allocator.destroy(self);
         const origin = if (client.origin) |o| try allocator.dupe(u8, o) else null;

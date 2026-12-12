@@ -756,6 +756,17 @@ const Running = struct {
 };
 
 pub const Manager = struct {
+    /// A Profile's when its Browser shares one (runtime.BrowserScope
+    /// .ScopeOwner; lane conc1 B6a-2, [ruling conc1-51]): one registration
+    /// map, one job queue and one set of running workers for every Browser
+    /// of the Profile, as Chrome's ServiceWorkerContextCore is its
+    /// StoragePartition's, not a renderer's (content/browser/service_worker/
+    /// service_worker_context_core.h; Chromium, BSD-3: the design, not the
+    /// code) - a registration one Browser's page makes controls another's,
+    /// and outlives the Browser that made it. Profile.create makes it
+    /// (`adoptScope`), its scope the Profile's.
+    pub const scope_owner = .profile;
+
     allocator: Allocator,
     /// Protects every field below but `host`, `idle_timeout_ms`, the job
     /// thread's fields and `closed`. Never held across a fetch, a thread's
@@ -766,8 +777,11 @@ pub const Manager = struct {
     /// report from a service worker's thread), never the other way round.
     job_lock: std.Io.Mutex = .init,
     registry: Registry,
-    /// The Browser's scope, once a realm has reached the manager (`of`).
-    /// BORROWED. Null for a manager a test makes.
+    /// The scope the manager's job thread and workers run in - their
+    /// WorkerRegistry, their heap, their realms' scope and DevTools door:
+    /// the Browser's, once a realm has reached the manager (`of`), or the
+    /// Profile's, set when the Profile makes it (`adoptScope`). BORROWED: it
+    /// outlives the manager. Null for a manager a test makes.
     scope: ?*runtime.BrowserScope = null,
     host: *const Host = &@import("run.zig").host,
     /// How long a running worker with no event to handle lives on (2.1.1):
@@ -958,8 +972,20 @@ pub const Manager = struct {
         self.registry.deinit();
     }
 
-    /// The manager of the Browser `realm` belongs to, made on first use;
-    /// null for a realm with none.
+    /// A Profile's manager, made by Profile.create before any Browser: its
+    /// scope is `scope` - the Profile's - and it hears `listeners`, the
+    /// Profile's own change hook on its jar, so a cookie any Browser of the
+    /// Profile changes reaches its registrations.
+    pub fn adoptScope(self: *Manager, scope: *runtime.BrowserScope, listeners: *CookieChangeListeners) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        invariant.assert(self.scope == null, @src());
+        self.scope = scope;
+        self.hearCookieChanges(listeners);
+    }
+
+    /// The manager of the Browser `realm` belongs to - its Profile's when it
+    /// shares one - made on first use; null for a realm with none.
     pub fn of(realm: runtime.Context) ?*Manager {
         const scope = realm.browserScope() orelse return null;
         const manager = scope.of(Manager) catch return null;
