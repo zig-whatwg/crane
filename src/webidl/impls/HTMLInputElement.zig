@@ -243,6 +243,10 @@ pub const InternalState = struct {
         if (self.image_src) |src| self.allocator.free(src);
         self.image_src = null;
         self.validation.deinit(self.allocator);
+        // A labels NodeList a native read made, for an input its Browser's
+        // final sweep reached with no deinit (GH #414); after the element's
+        // own `labels.deinit`, nothing.
+        self.labels.orphaned();
         self.clearEditor();
         if (self.value) |v| self.allocator.free(v);
         self.value = null;

@@ -64,9 +64,19 @@ pub const ImplError = error{
 /// which an SVG style element has too.
 pub const InternalState = style_block.StyleBlock;
 
+/// In this interface's own State, by value (runtime.OwnState): no block of
+/// its own to leave behind, and the final sweep releases its sheet record
+/// for an element no deinit reached (`sweepRemaining`, GH #411).
+const Own = runtime.OwnState(State, InternalState);
+
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
+}
+
+/// `dom.teardown_sweeps`: the sheet record of every style element of
+/// `scope` no deinit reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start,
@@ -87,6 +97,7 @@ pub fn installHooks() void {
     dom_module.mutation.registerChildrenChangedCallback(&childrenChangedSteps) catch |err| {
         log.warn("style children changed steps not registered: {}", .{err});
     };
+    dom_module.teardown_sweeps.install(.element_types, &sweepRemaining);
 }
 
 /// Initialize instance: the chain to HTMLElement.
@@ -98,23 +109,20 @@ pub fn init(
 ) !*runtime.Instance {
     const instance = try interfaces.HTMLElement.initWithState(allocator, StateType, vtable, ctx);
     errdefer interfaces.HTMLElement.deinit(instance);
-    // From the arena that holds the element's state, as every element's
-    // internal state is: teardown does not always run `deinit`.
-    const internal = try runtime.arenaOf(instance).create(InternalState);
+    // In the element's own State: teardown does not always run `deinit`,
+    // and the final sweep releases what the block owns then.
+    const internal = try Own.create(instance);
     internal.* = .{};
-    instance.getState(StateType).own._internal = internal;
     return instance;
 }
 
 /// Deinitialize instance: its style sheets' loads end with it.
 pub fn deinit(instance: *runtime.Instance) void {
-    const state = instance.getState(State);
-    if (state.own._internal) |internal| {
+    if (Own.get(instance)) |internal| {
         style_sheet_loading.elementGone(instance);
         style_block.removeSheet(instance, internal);
-        runtime.arenaOf(instance).destroy(InternalState, internal);
-        state.own._internal = null;
     }
+    Own.remove(instance);
     interfaces.HTMLElement.deinit(instance);
 }
 

@@ -2295,6 +2295,8 @@ pub fn selectUsedFonts(set: *Set, selection: ?*ResourceSelection, skip: Skip) !v
             try selector.selectControl(selection, instance);
             if (since) |s| if (skip.now) |n| if (@import("engine.zig").styleUnchangedSince(instance, s, n)) continue;
             for ([_][]const u8{ "before", "after" }) |pseudo| {
+                // No rule makes it: no box, no text (engine.pseudoMayGenerate).
+                if (!@import("engine.zig").pseudoMayGenerate(instance, pseudo)) continue;
                 ResourceSelection.noteRead(selection);
                 const held = (try @import("engine.zig").computedStyle(instance, pseudo)) orelse continue;
                 defer held.release();

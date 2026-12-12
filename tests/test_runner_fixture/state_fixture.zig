@@ -93,6 +93,27 @@ test "leaves the active cleanup coordinator set" {
     runtime.cleanup_coordinator.setActiveCoordinator(&Left.coordinator);
 }
 
+/// The leftover of "leaves a platform object in a standalone scope": its
+/// type is the name the scope's end must print.
+const LeftInAStandaloneScope = struct { value: u64 = 0 };
+const left_methods = .{};
+const left_vtable = runtime.VTable{
+    .name = "LeftInAStandaloneScope",
+    .deinit = null,
+    .methods_ptr = &left_methods,
+    .state_size = @sizeOf(LeftInAStandaloneScope),
+    .state_align = @alignOf(LeftInAStandaloneScope),
+};
+
+// GH #409: a scope that is no Browser's ends holding a platform object - a
+// slot and its State block - which fails the test, as a Browser's end does,
+// and names what it held: the leftover's interface and its block's type.
+test "leaves a platform object in a standalone scope" {
+    var scope = runtime.BrowserScope.init(std.testing.allocator);
+    defer scope.deinit();
+    _ = try scope.slab.allocWithState(&left_vtable, LeftInAStandaloneScope);
+}
+
 // Not a state check: the runner's report of a failure. The error began on a
 // thread the test made and crossed back as a value, as a test that runs a
 // Browser on a thread of its own returns its body's error, so the test's

@@ -25,16 +25,35 @@ pub const ImplError = error{
 };
 
 /// The element's processing record (src/html/embedded_content.zig), made
-/// with the element and handed back when it goes.
+/// with the element and handed back when it goes. Kept by value in this
+/// interface's own State (runtime.OwnState): an element torn down with its
+/// tree may never run its own deinit, and its Browser's final sweep ends the
+/// record then (`deinit`). A block of the arena, and the record, once
+/// stayed behind for such an orphan (GH #411).
 pub const InternalState = struct {
     content: *embedded_content.Content,
+
+    pub const embedded_in_state = true;
+
+    /// What the state owns, with no element, document or realm: its record,
+    /// ended by the final sweep (`sweepRemaining`).
+    pub fn deinit(self: *InternalState) void {
+        embedded_content.orphaned(self.content);
+    }
 };
+
+const Own = runtime.OwnState(State, InternalState);
 
 /// `instance`'s state, or null when it is no HTMLEmbedElement - the DOM's
 /// steps reach this with any element named "embed".
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
+}
+
+/// `dom.teardown_sweeps`: the record of every embed element of `scope` no
+/// deinit reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start,
@@ -47,6 +66,7 @@ pub fn installHooks() void {
     // "Has its src attribute set, changed, or removed or its type attribute
     // set, changed, or removed".
     dom.attribute_change_steps.install("embed", &attributeChangeSteps);
+    dom.teardown_sweeps.install(.element_types, &sweepRemaining);
 }
 
 /// Initialize instance (creates the instance)
@@ -66,28 +86,21 @@ pub fn init(
     if (dom.instance_bridge.getNodeBase(instance)) |node_base| {
         if (!node_base.hasOwnedNodeName()) try node_base.setStaticNodeName("EMBED");
     }
-    // From the runtime arena, as the iframe's state is: an element torn
-    // down with its tree may never run its own deinit.
-    const arena = runtime.arenaOf(instance);
-    const internal = try arena.create(InternalState);
-    errdefer arena.destroy(InternalState, internal);
+    // In the element's own State: an element torn down with its tree may
+    // never run its own deinit, and the final sweep ends its record then.
+    const internal = try Own.create(instance);
+    errdefer Own.remove(instance);
     internal.* = .{
         .content = try embedded_content.create(allocator, instance, .embed),
     };
-    instance.getState(StateType).own._internal = internal;
     return instance;
 }
 
 /// Deinitialize instance
 pub fn deinit(instance: *runtime.Instance) void {
-    if (instance.stateAs(State)) |state| {
-        if (state.own._internal) |internal| {
-            // A second deinit must find nothing to free.
-            state.own._internal = null;
-            embedded_content.elementGone(internal.content);
-            runtime.arenaOf(instance).destroy(InternalState, internal);
-        }
-    }
+    // A second deinit finds nothing to free: `remove` clears the bit.
+    if (Own.get(instance)) |internal| embedded_content.elementGone(internal.content);
+    Own.remove(instance);
     interfaces.HTMLElement.deinit(instance);
 }
 

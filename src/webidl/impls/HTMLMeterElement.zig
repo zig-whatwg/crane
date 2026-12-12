@@ -16,18 +16,41 @@ pub const ImplError = error{
     NotImplemented,
 };
 
-/// Created only when labels is read, from the element's arena.
+/// Set only when labels is read. Kept by value in this interface's own
+/// State (runtime.OwnState): the State block takes it back whichever exit
+/// the element leaves by, and the element's Browser's final sweep - an
+/// orphan no deinit reached - releases the labels list a native read made
+/// (`deinit`, which needs no element), which once stayed with a block of the
+/// arena (GH #411).
 pub const InternalState = struct {
     labels: form_associated.LabelsCache = .{},
+
+    pub const embedded_in_state = true;
+
+    /// What the state owns, with no element, realm or engine call: the
+    /// final sweep's (`sweepRemaining`).
+    pub fn deinit(self: *InternalState) void {
+        self.labels.orphaned();
+    }
 };
 
+const Own = runtime.OwnState(State, InternalState);
+
+/// The hooks this type owns, installed once, at process start, through the
+/// generated interface: the final sweep of the states no deinit reached.
+pub fn installHooks() void {
+    @import("dom").teardown_sweeps.install(.element_types, &sweepRemaining);
+}
+
+/// `dom.teardown_sweeps`: the labels of every element of `scope` no deinit
+/// reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
+}
+
 pub fn deinitOwn(instance: *runtime.Instance) void {
-    const state = instance.getState(State);
-    if (state.own._internal) |internal| {
-        internal.labels.deinit(instance);
-        runtime.arenaOf(instance).destroy(InternalState, internal);
-        state.own._internal = null;
-    }
+    if (Own.get(instance)) |internal| internal.labels.deinit(instance);
+    Own.remove(instance);
 }
 
 /// Constructor implementation
@@ -95,11 +118,10 @@ pub fn get_optimum(instance: *runtime.Instance) anyerror!f64 {
 
 /// Getter for labels
 pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    const state = instance.getState(State);
-    if (state.own._internal == null) {
-        const internal = try runtime.arenaOf(instance).create(InternalState);
-        internal.* = .{};
-        state.own._internal = internal;
-    }
-    return state.own._internal.?.labels.get(instance);
+    const internal = Own.get(instance) orelse blk: {
+        const made = try Own.create(instance);
+        made.* = .{};
+        break :blk made;
+    };
+    return internal.labels.get(instance);
 }

@@ -307,6 +307,7 @@ pub fn installHooks() void {
         .parsing_stopped = &lifecycleParsingStopped,
         .finish_loading = &lifecycleFinishLoading,
         .load_delay_may_have_ended = &lifecycleLoadDelayMayHaveEnded,
+        .script_load_delay_may_have_ended = &lifecycleScriptLoadDelayMayHaveEnded,
         .script_delivery_discarded = &lifecycleScriptDeliveryDiscarded,
         .delays_load_event = &lifecycleDelaysLoadEvent,
         .load_under_way = &lifecycleLoadUnderWay,
@@ -4605,7 +4606,7 @@ fn completeLoadUnlessDelayed(document: *runtime.Instance) void {
     // implicitClose). Completed now, the load came before the navigation,
     // and replace-before-load/form-submit.html's iframe fired load at its
     // first document.
-    if (@import("dom").navigables.navigationPlanned(document)) return queueLoadUnlessDelayed(document);
+    if (@import("dom").navigables.navigationPlanned(document)) return queueLoadUnlessDelayed(document, .recheck);
     // Step 12, the printing steps when print() asked before the load; step
     // 13, "ready for post-load tasks", as queueLoadUnlessDelayed sets it
     // before step 9's task runs.
@@ -4628,7 +4629,7 @@ fn completeLoadingSteps(data: ?*anyopaque) void {
 /// when it stops (dom.content_navigables: a frame that finished loading, or
 /// went away).
 ///
-fn queueLoadUnlessDelayed(document: *runtime.Instance) void {
+fn queueLoadUnlessDelayed(document: *runtime.Instance, queued: QueuedLoad) void {
     const internal = getInternal(document) orelse return;
     // Step 7: "Spin the event loop until the set of scripts that will
     // execute as soon as possible and the list of scripts that will execute
@@ -4650,7 +4651,61 @@ fn queueLoadUnlessDelayed(document: *runtime.Instance) void {
     internal.ready_for_post_load_tasks = true;
     const token = nextSerial(internal);
     internal.pending_load_token = token;
-    queueLifecycleTaskWith(document, .load, token);
+    queueLoadTask(document, token, queued);
+}
+
+/// What a load task "the end" queued does when it runs, by what stopped
+/// delaying the load event when it was queued.
+///
+/// HTML 13.2.7 "the end" step 11 queues a task that fires load with no
+/// condition: once steps 9-10 found nothing delaying the load event, a
+/// script or image inserted before that task runs does not hold it. The
+/// browsers split by what ended the delay - golden rule 2, no newer spec
+/// involved, the majority mechanism by mechanism (lane nyt1, [ruling
+/// nyt1-2]; GitHub #119):
+/// - An image's or a style sheet's load ended it: Chrome 157 and Firefox
+///   161 fire load before a 0 ms timer that the element's load handler arms
+///   can insert a script that delays it - Blink checks inside the resource's
+///   end and fires load in that call (ResourceLoadObserverForFrame::
+///   DidFinishLoading -> Document::CheckCompleted; an image's delay through
+///   IncrementLoadEventDelayCount::ClearAndCheckLoadEvent ->
+///   Document::DecrementLoadEventDelayCountAndCheckLoadEvent; CheckCompleted
+///   -> CheckCompletedInternal -> DispatchLoadEventAndFinalize, chromium
+///   e8725e4acfe1, core/dom/document.cc), Gecko when its load group empties
+///   (nsDocLoader::DocLoaderIsEmpty, uriloader/base/nsDocLoader.cpp,
+///   firefox 6db35b8f6d30). With the spec: `fire`, the task fires load.
+/// - A script's delay ended it (its execution, or its fetch settling):
+///   Chrome 157 waits for a script such a timer inserts, Firefox 161 fires
+///   load first. Blink posts its check (ScriptRunner ->
+///   Document::DecrementLoadEventDelayCount -> CheckLoadEventSoon ->
+///   load_event_delay_timer_ -> CheckCompleted, which looks again), and so
+///   does WebKit (Document::decrementLoadEventDelayCount starts
+///   m_loadEventDelayTimer, 0 s -> checkCompleted; ScriptRunner.cpp, WebKit
+///   ca61f93b88be). Chrome + Safari by source: `recheck`, the task looks at
+///   the delay again and waits when something delays the load.
+/// Probe (nyt1 probe F, 2026-12-12, 2 runs per engine; a page whose last
+/// delayer's load handler arms setTimeout(0) inserting a 1 s script):
+/// image - Chrome load 328/312 ms, Firefox 428/402, both before the timer;
+/// style sheet - Chrome 312/318, Firefox 721/737, both before the timer;
+/// async script - Chrome after the late script (1320/1344), Firefox before
+/// (406/414); iframe - all three before. Crane tests:
+/// crane/nyt1-queued-load-fires.html, crane/nyt1-queued-load-fires-sheet.html
+/// and crane/nyt1-script-end-load-recheck.html. On nytimes.com the delay
+/// last ended with a style sheet, and an ad timer that ran before the load
+/// task inserted scripts and images: the re-check dropped the load, and a
+/// page that keeps inserting them never fired it.
+const QueuedLoad = enum {
+    /// An image's, a style sheet's, a frame's or any other delay ended: the
+    /// task fires load whatever was inserted since it was queued.
+    fire,
+    /// A script's delay ended (or the parse ended with a navigation
+    /// planned): the task checks "the end" steps 9-10 again first.
+    recheck,
+};
+
+/// Queue "the end" step 11's task, `token` its load token.
+fn queueLoadTask(document: *runtime.Instance, token: u64, queued: QueuedLoad) void {
+    queueLifecycleTaskWith(document, .load, token, queued == .recheck);
 }
 
 /// One line of the load-delay trace (dom.document_lifecycle.load_delay_log)
@@ -4736,6 +4791,18 @@ fn lifecycleMarkReadyForPostLoadTasks(document: *runtime.Instance) void {
 /// dom.document_lifecycle: something that delayed `document`'s load event
 /// may have stopped. If "the end" waits at step 8, look again.
 fn lifecycleLoadDelayMayHaveEnded(document: *runtime.Instance) void {
+    loadDelayMayHaveEndedBy(document, .fire);
+}
+
+/// A script's delay of the load event may have ended (script_execution:
+/// the as-soon-as-possible scripts drained, a script's fetch settled): a
+/// load this queues checks the delay again when its task runs
+/// (`QueuedLoad.recheck`).
+fn lifecycleScriptLoadDelayMayHaveEnded(document: *runtime.Instance) void {
+    loadDelayMayHaveEndedBy(document, .recheck);
+}
+
+fn loadDelayMayHaveEndedBy(document: *runtime.Instance, queued: QueuedLoad) void {
     const internal = getInternal(document) orelse return;
     // "The end" steps 5 and 7 wait by spinning the event loop. A DOM
     // removal or resource undelay must not enter parser/deferred script on
@@ -4746,7 +4813,7 @@ fn lifecycleLoadDelayMayHaveEnded(document: *runtime.Instance) void {
         queueScriptDeliveryContinuation(document, false);
     } else if (internal.load_waiting_on_delay) {
         // Rechecking step 8 only queues the load task; it executes no script.
-        queueLoadUnlessDelayed(document);
+        queueLoadUnlessDelayed(document, queued);
     }
     @import("dom").content_navigables.loadDelayMayHaveEnded(document);
 }
@@ -4788,7 +4855,9 @@ fn resumeAfterLoadDelay(document: *runtime.Instance) void {
         return;
     }
     if (!internal.load_waiting_on_delay) return;
-    queueLoadUnlessDelayed(document);
+    // Parser and deferred scripts may have run in this continuation: a
+    // script's end, as Blink's and WebKit's posted checks see it.
+    queueLoadUnlessDelayed(document, .recheck);
 }
 
 /// A task drop only relinquishes delivery ownership. Continuing the parser,
@@ -5526,6 +5595,9 @@ const LifecycleTask = struct {
     parser_epoch: u64 = 0,
     /// A load task's token (Document.pending_load_token); 0 for other steps.
     load_token: u64 = 0,
+    /// A load task that checks "the end" steps 9-10 again before it fires
+    /// load (`QueuedLoad.recheck`); one that does not fires it.
+    recheck_delay: bool = false,
     had_engine: bool = false,
     removed_parser_blocker: bool = false,
     /// The task's counted reference on its document, from its queueing to
@@ -5589,10 +5661,10 @@ fn lifecycleDropUnobservedTasks(document: *runtime.Instance) void {
 }
 
 fn queueLifecycleTask(target: *runtime.Instance, step: LifecycleStep) void {
-    queueLifecycleTaskWith(target, step, 0);
+    queueLifecycleTaskWith(target, step, 0, false);
 }
 
-fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_token: u64) void {
+fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_token: u64, recheck_delay: bool) void {
     const allocator = target.ctx.allocator;
     const task = allocator.create(LifecycleTask) catch return;
     task.* = .{
@@ -5601,6 +5673,7 @@ fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_t
         .generation = runtime.SlabAllocator.generationOf(target),
         .step = step,
         .load_token = load_token,
+        .recheck_delay = recheck_delay,
     };
     task.ref.take(target, @import("dom").instance_bridge.getNodeBase(@ptrCast(target)));
     linkLifecycleTask(task);
@@ -5663,19 +5736,28 @@ fn lifecycleTaskSteps(data: ?*anyopaque) void {
             if (getInternal(task.target)) |internal| {
                 // Its last child's load completed the document already.
                 if (task.load_token != 0 and task.load_token == internal.early_load_token) return;
-                // "The end" steps 7-8 (lane nav2 batch 6, H-NAV2-DOC-LOAD-
-                // RECHECK): "spin the event loop until ... nothing delays the
-                // load event". A task that ran between the delay's end, which
-                // queued this one, and this task may have inserted a frame or
-                // a script that delays the load again (DOMContentLoaded itself
-                // fires as the parser stops, before step 7 is first checked:
-                // completeLoadUnlessDelayed). Delayed again:
-                // wait, and the delayer's end queues the load anew
-                // (lifecycleLoadDelayMayHaveEnded). The browsers wait too
-                // (trusted-types/inheriting-csp-for-local-schemes.html, whose
-                // frames are appended from DOMContentLoaded, posts to them
-                // after the load).
-                if (task.load_token != 0 and internal.pending_load_token == task.load_token) {
+                // "The end" steps 9-10 again, for a load a script's end
+                // queued (`QueuedLoad.recheck`): a task that ran between the
+                // delay's end and this one may have inserted a script or an
+                // image that delays the load. Delayed again: wait, and the
+                // delayer's end queues the load anew
+                // (lifecycleLoadDelayMayHaveEnded) - Blink's
+                // CheckLoadEventSoon and WebKit's m_loadEventDelayTimer look
+                // again the same way. A load an image's, a style sheet's or a
+                // frame's end queued fires: HTML step 11, Chrome and Firefox
+                // (QueuedLoad says why).
+                //
+                // Lane nav2 batch 6 (H-NAV2-DOC-LOAD-RECHECK) made every load
+                // task look again, for a frame a DOMContentLoaded handler
+                // inserts (crane/nav2b6-dcl-frame-delays-load.html,
+                // trusted-types/inheriting-csp-for-local-schemes.html): the
+                // load task was queued then before DOMContentLoaded's task
+                // ran. DOMContentLoaded now fires as the parser stops
+                // (lifecycleFinishLoading, the user's ruling of 2026-11-12)
+                // and completeLoadUnlessDelayed checks steps 9-10 after its
+                // listeners, so such a frame already delays the load at the
+                // first check, and that reason no longer needs this branch.
+                if (task.recheck_delay and task.load_token != 0 and internal.pending_load_token == task.load_token) {
                     const scripts_pending = internal.scripts.scripts_to_execute_asap.items.len > 0 or internal.scripts.scripts_to_execute_in_order_asap.items.len > 0;
                     if (scripts_pending or lifecycleDelaysLoadEvent(task.target)) {
                         internal.pending_load_token = 0;

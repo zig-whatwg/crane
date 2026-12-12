@@ -194,6 +194,10 @@ pub const InternalState = struct {
     /// one thing worth not doing on a teardown path.
     pub fn deinit(self: *InternalState) void {
         if (self.allocator) |allocator| self.validation.deinit(allocator);
+        // A labels NodeList a native read made, for a textarea its Browser's
+        // final sweep reached with no deinit (GH #414); after the element's
+        // own `labels.deinit`, nothing.
+        self.labels.orphaned();
         if (self.raw_value) |v| {
             if (self.allocator) |a| a.free(v);
         }
