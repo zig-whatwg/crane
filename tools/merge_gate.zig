@@ -47,8 +47,19 @@
 //!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below) and floor-moved
 //!   (`<suite>\t<to suite>[,<to suite>...]`: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
-//!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
+//!   or a `USER RULING` line carrying `[ruling <id>]` - the newest such line,
+//!   since two lanes that reuse a name reuse its ids: a lane cannot rule on
 //!   its own findings.
+//!
+//! A waiver binds to the tree it was ruled for (lane mgfix1, post-audit 406):
+//! `ab-waived`, `cost-waived`, `bug-gate *` and `cost *` waive a gate, not a
+//! finding, so a line from a lane's last batch carried into its next one
+//! (drain1, 2026-12-12). Such a line takes a tree column - `<id>\t<kind>\t
+//! <key>\t<tree>` - or else stands for the commits main's lines for its id
+//! name; it counts only where that tree stands for what it waives: the tip,
+//! as an A/B's evidence would (`ab-waived`) or a build's (`cost-waived`), or
+//! the A/B's or the window's own tip (`bug-gate *`, `cost *`). A waiver that
+//! binds to no tree is refused with each tree and why it does not stand.
 //!
 //! When evidence at tree E counts for tip T: every path that differs between
 //! them is one of
@@ -2056,7 +2067,42 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 
 pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved" };
 
-pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
+pub const Ruling = struct {
+    id: []const u8,
+    kind: RulingKind,
+    key: []const u8,
+    line_no: usize,
+    used: bool = false,
+    /// A waiver's tree column (`waiverParts`): the tree it was ruled for.
+    tree: ?[]const u8 = null,
+};
+
+/// A waiver line's key and its optional tree column (lane mgfix1, post-audit
+/// 406), or null when the line is no waiver. A waiver waives a gate, not a
+/// finding: `ab-waived` and `cost-waived` (any key: `*`, `only`, `memory`),
+/// `bug-gate *` and `cost *`. Before the column such a line bound to nothing,
+/// and drain1's batch 2 `ab-waived *` / `cost-waived *` (2026-12-12) stayed in
+/// the evidence folder and passed batch 3, whose diff no ruling had read.
+/// `<id>\t<kind>\t<key>\t<tree>` names the tree it was ruled for; a line
+/// without it takes the commits main's ruling names (`waiverRuled`).
+pub fn waiverParts(kind: RulingKind, key: []const u8) ?struct { key: []const u8, tree: ?[]const u8 } {
+    const tab = mem.indexOfScalar(u8, key, '\t');
+    const first = if (tab) |t| key[0..t] else key;
+    const waiver = switch (kind) {
+        .@"ab-waived", .@"cost-waived" => true,
+        .@"bug-gate", .cost => mem.eql(u8, first, "*"),
+        else => false,
+    };
+    if (!waiver) return null;
+    return .{ .key = first, .tree = if (tab) |t| mem.trim(u8, key[t + 1 ..], " ") else null };
+}
+
+/// A commit as a person writes one: 7 to 40 hex digits.
+fn isCommitText(t: []const u8) bool {
+    if (t.len < 7 or t.len > 40) return false;
+    for (t) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
+}
 
 pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]const u8)) ![]Ruling {
     var out: std.ArrayList(Ruling) = .empty;
@@ -2096,6 +2142,14 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
         }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
+            continue;
+        }
+        if (waiverParts(kind, key)) |w| {
+            if (w.tree) |t| if (!isCommitText(t)) {
+                try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: a waiver's tree column names a commit (7 to 40 hex digits): <id>\\t{t}\\t{s}\\t<the tree main ruled it for>", .{ n, kind, w.key }));
+                continue;
+            };
+            try out.append(arena, .{ .id = id, .kind = kind, .key = w.key, .line_no = n, .tree = w.tree });
             continue;
         }
         try out.append(arena, .{ .id = id, .kind = kind, .key = key, .line_no = n });
@@ -2871,6 +2925,47 @@ pub const Context = struct {
         return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files, {d} gate data files and {d} files of main's the lane does not touch{s}", .{ tree[0..10], docs, tests, data, main_only, stood.items }) };
     }
 
+    /// The commits main's (or the user's) held-files lines for ruling `id`
+    /// name - each word of 7 to 40 hex digits git resolves to a commit, as
+    /// written - for a waiver whose rulings.txt line names no tree (`waiverRuled`).
+    fn heldCommits(c: *Context, id: []const u8) ![]const []const u8 {
+        var buf: [256]u8 = undefined;
+        const token = std.fmt.bufPrint(&buf, "[ruling {s}]", .{id}) catch return &.{};
+        var out: std.ArrayList([]const u8) = .empty;
+        var lines = mem.splitScalar(u8, c.held, '\n');
+        while (lines.next()) |l| {
+            if (mem.indexOf(u8, l, token) == null or !isRulingLine(l)) continue;
+            var words = mem.tokenizeAny(u8, l, " \t,;:.()[]'\"`/");
+            while (words.next()) |w| {
+                if (!isCommitText(w)) continue;
+                const seen = for (out.items) |o| {
+                    if (mem.eql(u8, o, w)) break true;
+                } else false;
+                if (seen or (try c.git.resolve(c.arena, w)) == null) continue;
+                try out.append(c.arena, w);
+            }
+        }
+        return out.items;
+    }
+
+    /// Whether a waiver ruled for `tree_text` stands for what it waives
+    /// (`WaiverFor`): `binds` says how, `not` why not.
+    fn waiverBinds(c: *Context, tree_text: []const u8, want: WaiverFor) !union(enum) { binds: []const u8, not: []const u8 } {
+        switch (want) {
+            .tip => |reach| {
+                const st = try c.standing(tree_text, reach);
+                if (st.problem) |p| return .{ .not = p };
+                return .{ .binds = st.how };
+            },
+            .evidence => |ev_tree| {
+                const a = (try c.git.resolve(c.arena, tree_text)) orelse return .{ .not = try std.fmt.allocPrint(c.arena, "names {s}, which is no commit here", .{tree_text}) };
+                const b = (try c.git.resolve(c.arena, ev_tree)) orelse return .{ .not = try std.fmt.allocPrint(c.arena, "the waived evidence's tree {s} is no commit here", .{ev_tree}) };
+                if (!mem.eql(u8, a, b)) return .{ .not = try std.fmt.allocPrint(c.arena, "ruled for {s}, not for the tree of the evidence here, {s}", .{ a[0..10], b[0..10] }) };
+                return .{ .binds = try std.fmt.allocPrint(c.arena, "the tree of the evidence it waives ({s})", .{b[0..10]}) };
+            },
+        }
+    }
+
     const Stands = union(enum) {
         /// No `evidence-stands` ruling names the file.
         none,
@@ -3057,6 +3152,49 @@ fn ruled(rulings: []Ruling, held: []const u8, kind: RulingKind, key: []const u8,
         return true; // refused once, not again as unruled
     }
     return false;
+}
+
+/// What a waiver must stand for (lane mgfix1, post-audit 406): the tip, as
+/// evidence of the kind it waives would - `ab-waived` the runners' reach,
+/// `cost-waived` a build's (`Context.standing`) - or the tree of the one
+/// piece of evidence whose finding it waives: `bug-gate *` its A/B's tip,
+/// `cost *` its window's.
+pub const WaiverFor = union(enum) { tip: Reach, evidence: []const u8 };
+
+/// Finds a waiver of `kind` for `key` (`waiverParts`) that binds: main's
+/// ruling, for a tree that stands for what it waives (`WaiverFor`). The tree
+/// is the line's own column, or else each commit main's lines for its id
+/// name. A waiver that binds to nothing is refused once, with every tree it
+/// was tried for and why that tree does not stand; a line from another batch
+/// beside one that binds is passed over. Marks what it read used.
+fn waiverRuled(ctx: *Context, kind: RulingKind, key: []const u8, want: WaiverFor, report: *Report) !bool {
+    const arena = ctx.arena;
+    var why: std.ArrayList(u8) = .empty;
+    var refused: ?*Ruling = null;
+    for (ctx.rulings) |*r| {
+        if (r.kind != kind or !mem.eql(u8, r.key, key)) continue;
+        var buf: [256]u8 = undefined;
+        const src = rulingSource(ctx.held, r.id, &buf) orelse {
+            r.used = true;
+            try report.refused("ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
+            return true;
+        };
+        r.used = true;
+        const trees: []const []const u8 = if (r.tree) |t| try arena.dupe([]const u8, &.{t}) else try ctx.heldCommits(r.id);
+        if (trees.len == 0) try why.print(arena, "; rulings.txt:{d} names no tree, and main's [ruling {s}] line names no commit", .{ r.line_no, r.id });
+        for (trees) |t| switch (try ctx.waiverBinds(t, want)) {
+            .binds => |how| {
+                const s = mem.trim(u8, src, " ");
+                try report.ok("ruling {s} ({t} {s}) for {s}, {s}: {s}", .{ r.id, kind, key, t, how, s[0..@min(s.len, 240)] });
+                return true;
+            },
+            .not => |p| try why.print(arena, "; rulings.txt:{d} for {s}: {s}", .{ r.line_no, t, p }),
+        };
+        if (refused == null) refused = r;
+    }
+    const r = refused orelse return false;
+    try report.refused("ruling {s} ({t} {s}) binds to no tree that stands here{s}. A waiver counts only for the tree it was ruled for: name it in rulings.txt ({s}\\t{t}\\t{s}\\t<that tree>), or ask main for a ruling at this tip", .{ r.id, kind, key, why.items, r.id, kind, key });
+    return true;
 }
 
 /// The cost policy at the merge base: the row map, the memory list and the
@@ -3580,7 +3718,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             // Counters with no key (leaks, poison reads, STALE entries...): the
             // gate as a whole.
             if (keyed == 0 or g.stale_differences > 0 or !g.build_compare_pass) {
-                if (!try ruled(ev.rulings, held, .@"bug-gate", "*", &report)) try report.refused("bug-finding gate failed: {s} / {s} / {s}: needs a `bug-gate *` ruling", .{ g.gate.?.line, g.differences.?.line, g.build_compare.?.line });
+                if (!try waiverRuled(&ctx, .@"bug-gate", "*", .{ .evidence = run.compare.tip }, &report)) try report.refused("bug-finding gate failed: {s} / {s} / {s}: needs a `bug-gate *` ruling", .{ g.gate.?.line, g.differences.?.line, g.build_compare.?.line });
             }
         }
         // WPT verify: the Crane tests and the files the A/B changed. A verify
@@ -3595,7 +3733,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         } else try report.note("WPT verify: the A/B changed no file and ran no verify (Crane tests the lane added are checked by hand)", .{});
     } else if (ab_need == .none) {
         // Noted above: no path the A/B map names changed.
-    } else if (!try ruled(ev.rulings, held, .@"ab-waived", "*", &report))
+    } else if (!try waiverRuled(&ctx, .@"ab-waived", "*", .{ .tip = .runner }, &report))
         try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory (a branch that changes nothing a runner runs needs an `ab-waived *` ruling)"});
 
     // 3. The cost pair: the rows and passes the diff needs, from the row map
@@ -3621,10 +3759,10 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             const found = try findCostRun(arena, &ctx, git, opts, ev);
             if (found.run) |run| {
                 try reportCostRun(arena, &ctx, run, try std.fmt.allocPrint(arena, "hot path {s}", .{hit}), &report);
-                if (run.only.len > 0 and !try ruled(ev.rulings, held, .@"cost-waived", "only", &report))
+                if (run.only.len > 0 and !try waiverRuled(&ctx, .@"cost-waived", "only", .{ .tip = .build }, &report))
                     try report.refused("cost: the window ran only {s} (--only): the whole suite, or a `cost-waived only` ruling", .{run.only});
-                try costVerdict(run, ev, held, &report);
-            } else if (!try ruled(ev.rulings, held, .@"cost-waived", "*", &report))
+                try costVerdict(&ctx, run, ev, held, &report);
+            } else if (!try waiverRuled(&ctx, .@"cost-waived", "*", .{ .tip = .build }, &report))
                 try report.missing("cost pair: {s} changed, {s}", .{ hit, found.nearest orelse "and the evidence holds no perf_bench window output" });
         } else if (hot_text != null) try report.note("cost: not required (no hot-path file changed)", .{});
     }
@@ -3814,10 +3952,10 @@ fn stampText(arena: Allocator, stamp: u64) ![]const u8 {
 }
 
 /// A verdict over the bar needs a ruling per row it names.
-fn costVerdict(run: CostRun, ev: Evidence, held: []const u8, report: *Report) !void {
+fn costVerdict(ctx: *Context, run: CostRun, ev: Evidence, held: []const u8, report: *Report) !void {
     try secondReads(run, report);
     if (run.within) return;
-    if (run.over.len == 0 and !try ruled(ev.rulings, held, .cost, "*", report))
+    if (run.over.len == 0 and !try waiverRuled(ctx, .cost, "*", .{ .evidence = run.tip }, report))
         try report.refused("cost: {s} and no row is named: a `cost *` ruling", .{run.verdict.?.line});
     for (run.over) |row| if (!try ruled(ev.rulings, held, .cost, row, report))
         try report.refused("cost row over the bar without a ruling: {s}", .{row});
@@ -3952,7 +4090,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         },
     }
     const run = linux_run orelse found.run orelse {
-        if (!try ruled(ev.rulings, held, .@"cost-waived", "*", report))
+        if (!try waiverRuled(ctx, .@"cost-waived", "*", .{ .tip = .build }, report))
             try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse "and the evidence holds no perf_bench window output" });
         return;
     };
@@ -3964,9 +4102,9 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         const gone = try cost_rows.missing(arena, need.workloads, measured);
         if (gone.len == 0) {
             try report.ok("cost: the window's rows cover the {d} workloads the diff needs (--only={s})", .{ need.workloads.len, run.only });
-        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
+        } else if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
             try report.refused("cost: the window's rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
-    } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
+    } else if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
         try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
     // The memory pass: the window's own, or - for a Linux instruction
     // verdict - a Mac window of the same tip and base (the split pair).
@@ -3980,18 +4118,18 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         }) {
             try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s})", .{ m, run.host, memory_run.?.host, memory_run.?.dir });
             try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ memory_run.?.dir, memory_run.?.verdict.?.line_no, memory_run.?.verdict.?.line });
-        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "memory", report))
+        } else if (!try waiverRuled(ctx, .@"cost-waived", "memory", .{ .tip = .build }, report))
             try report.refused("cost: the memory pass is required ({s}): the window ran none (--steps with M), or a `cost-waived memory` ruling", .{m});
     }
     if (run.instructions_verdict) {
         try report.note("cost: a Linux instruction verdict on {s}: instructions judged, time reported, not judged; memory judged on a Mac", .{run.host});
     } else if (mem.eql(u8, run.os, "linux"))
         try report.note("cost: timed on {s} (Linux): Linux counts no instructions, so an instruction-only regression is left to the daily full run of main on a Mac", .{run.host});
-    try costVerdict(run, ev, held, report);
+    try costVerdict(ctx, run, ev, held, report);
     if (memory_run) |mr| {
         var half = mr;
         half.within = if (mr.verdict) |v| memoryWithin(v.line) else false;
-        try costVerdict(half, ev, held, report);
+        try costVerdict(ctx, half, ev, held, report);
     }
 }
 
@@ -5195,8 +5333,8 @@ test "the check: no cost pair for a hot-path change, an exemption added without 
     try testing.expect(reportHas(&report, "MISSING A/B", "no wpt_ab output"));
     // smoke + 6 native + 4 verify + A/B + cost + exemption
     try testing.expectEqual(@as(u32, 14), report.problems);
-    // An A/B main waived.
-    const waived = try readEvidence(ar, &[_]EvidenceFile{.{ .path = "rulings.txt", .text = "lane1-2\tab-waived\t*\n" }});
+    // An A/B main waived for this tip (the line names it: lane mgfix1).
+    const waived = try readEvidence(ar, &[_]EvidenceFile{.{ .path = "rulings.txt", .text = "lane1-2\tab-waived\t*\t" ++ sha_b[0..10] ++ "\n" }});
     const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, waived, held_text ++ "- 3:01 PM ET main: [ruling lane1-2] no runner change: no A/B\n", .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "OK ruling lane1-2 (ab-waived *)", "no runner change"));
     try testing.expect(!reportHas(&r3, "MISSING A/B", ""));
@@ -6931,7 +7069,7 @@ test "the check: a cost pair's base is the merge base of the tip the window time
     const r6 = try check(ar, g.git(), opts, self, held, costbase_policy);
     try testing.expect(reportHas(&r6, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
     // `cost-waived *` is another ruling: no pair was needed - not a pair on another base.
-    const waived = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-6\tcost-waived\t*\n");
+    const waived = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-6\tcost-waived\t*\t" ++ sha_b[0..10] ++ "\n");
     const r7 = try check(ar, g.git(), opts, waived, held_text ++ "- 3:06 PM ET main: [ruling lane1-6] no pair needed\n", costbase_policy);
     try testing.expect(reportHas(&r7, "OK ruling lane1-6 (cost-waived *)", "no pair needed"));
     try testing.expect(!reportHas(&r7, "OK cost pair base", ""));
