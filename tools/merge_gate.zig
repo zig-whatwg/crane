@@ -7127,3 +7127,129 @@ test "rulings: an id two lanes reused is read from main's newest line that carri
     const later = held ++ "- 8:00 AM ET drain1: [ruling drain1-9] done\n";
     try testing.expect(mem.indexOf(u8, rulingSource(later, "drain1-9", &buf).?, "batch 4 at 3a2c741ab") != null);
 }
+
+/// An older tree of the lane's, sha_w (its batch 1 tip): the lane changed
+/// src/dom/a.zig again after it, so neither evidence nor a waiver at sha_w
+/// stands for the tip sha_b.
+const sha_w = "4444444444444444444444444444444444444444";
+
+fn addOlderLaneTree(ar: Allocator, g: *FakeGit) !void {
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_w ++ "^{commit}", sha_w);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_w[0..10] ++ "^{commit}", sha_w);
+    try g.put(ar, "merge-base " ++ sha_w ++ " main", sha_m);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ sha_w, "src/dom/a.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_w ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+}
+
+/// The lane's evidence at sha_a without the files under each prefix of
+/// `drop`, with `replace` in place of the files of the same path, and
+/// `rulings` as its rulings.txt.
+fn waiverEvidence(ar: Allocator, drop: []const []const u8, replace: []const EvidenceFile, rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    outer: for (try evidenceFiles(ar, sha_a)) |f| {
+        for (drop) |d| if (mem.startsWith(u8, f.path, d)) continue :outer;
+        for (replace) |r| if (mem.eql(u8, r.path, f.path)) {
+            try all.append(ar, r);
+            continue :outer;
+        };
+        try all.append(ar, f);
+    }
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    return readEvidence(ar, all.items);
+}
+
+const waiver_held = "- 1:00 AM ET main: [ruling lane1-5] ab-waived * and cost-waived * for lane1 batch 1 at " ++ sha_w[0..10] ++ "\n" ++
+    "- 2:00 AM ET main: [ruling lane1-6] ab-waived * and cost-waived * for lane1 batch 2 at " ++ sha_a[0..10] ++ "\n" ++
+    "- 3:00 AM ET main: [ruling lane1-7] ab-waived *, cost-waived *, bug-gate * and cost * for lane1: tools only\n" ++
+    held_text;
+
+test "a waiver binds to the tree it was ruled for: its rulings.txt column, or a commit main's ruling names (post-audit 406)" {
+    // drain1, 2026-12-12: batch 2's `ab-waived *` and `cost-waived *` lines
+    // stayed in the evidence folder and passed batch 3, whose diff no ruling
+    // had read.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try addOlderLaneTree(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const no_ab: []const []const u8 = &.{"ab/"};
+
+    // No tree in the line, and main's ruling names no commit: it binds to nothing.
+    const r1 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r1, "REFUSED ruling lane1-7 (ab-waived *)", "binds to no tree"));
+    try testing.expect(!reportHas(&r1, "OK ruling lane1-7", ""));
+
+    // Main's ruling names batch 1's tip, and the lane changed src/dom/a.zig since.
+    const r2 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-5\tab-waived\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r2, "REFUSED ruling lane1-5 (ab-waived *)", "src/dom/a.zig"));
+
+    // Main's ruling names a tree that stands for the tip: main's file and a lesson since.
+    const r3 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-6\tab-waived\t*\n"), waiver_held, policy);
+    for (r3.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK ruling lane1-6 (ab-waived *)", sha_a[0..10]));
+
+    // The line's own tree column binds it, as main's text would.
+    const r4 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (r4.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+    try testing.expect(reportHas(&r4, "OK ruling lane1-7 (ab-waived *)", sha_a[0..10]));
+    const r5 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r5, "REFUSED ruling lane1-7 (ab-waived *)", "src/dom/a.zig"));
+
+    // Batch 1's line left in the folder beside batch 2's: the one that binds counts.
+    const r6 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-5\tab-waived\t*\nlane1-6\tab-waived\t*\n"), waiver_held, policy);
+    try testing.expectEqual(@as(u32, 0), r6.problems);
+
+    // A column that names no commit is no ruling line.
+    const r7 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\tnot-a-commit\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r7, "REFUSED rulings.txt:1", "commit"));
+}
+
+test "cost waivers bind as the A/B's do; `bug-gate *` and `cost *` bind to their own A/B's and window's tip (post-audit 406)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try addOlderLaneTree(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const no_ab_cost: []const []const u8 = &.{ "ab/", "cost/" };
+
+    const c1 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab_cost, &.{}, "lane1-6\tab-waived\t*\nlane1-5\tcost-waived\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&c1, "REFUSED ruling lane1-5 (cost-waived *)", "src/dom/a.zig"));
+    const c2 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab_cost, &.{}, "lane1-6\tab-waived\t*\nlane1-6\tcost-waived\t*\n"), waiver_held, policy);
+    try testing.expectEqual(@as(u32, 0), c2.problems);
+    const c3 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab_cost, &.{}, "lane1-6\tab-waived\t*\nlane1-7\tcost-waived\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (c3.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), c3.problems);
+
+    // `bug-gate *`: the A/B at sha_a whose bug-finding gate failed with no keyed entry.
+    const failed_bug: EvidenceFile = .{ .path = "ab/bug-compare.txt", .text =
+        \\build compare: production 3 files, bug-finding 3 files
+        \\bug-finding gate: FAIL - crashes 0, ownership violations 0, leaks 0, bad frees 0, panics 0, poison reads 0, refcount 0, heap leaks 1, unexpected rungs 0, handle leaks 0 (and 0 node(s) swept at Browser ends, not counted)
+        \\  handle gate: checked 3 of the bug-finding run's 3 OK file(s) (1 runner process summaries), 0 handle leak(s) over the baseline (first: -); baseline x
+        \\differences: 0 (0 known, 0 NEW, 0 STALE)
+        \\build compare: FAIL
+        \\
+    };
+    const b1 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{failed_bug}, rulings_text ++ "lane1-7\tbug-gate\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (b1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), b1.problems);
+    const b2 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{failed_bug}, rulings_text ++ "lane1-7\tbug-gate\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
+    try testing.expect(reportHas(&b2, "REFUSED ruling lane1-7 (bug-gate *)", sha_w[0..10]));
+    const b3 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{failed_bug}, rulings_text ++ "lane1-7\tbug-gate\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&b3, "REFUSED ruling lane1-7 (bug-gate *)", "binds to no tree"));
+
+    // `cost *`: the window at sha_a over the bar with no row named.
+    const over: EvidenceFile = .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: OVER THE BAR\n" };
+    const w1 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{over}, rulings_text ++ "lane1-7\tcost\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (w1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), w1.problems);
+    const w2 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{over}, rulings_text ++ "lane1-7\tcost\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
+    try testing.expect(reportHas(&w2, "REFUSED ruling lane1-7 (cost *)", sha_w[0..10]));
+}
