@@ -472,7 +472,16 @@ pub const BrowserScope = struct {
                         fn line(_: void, _: heap_engine.LeakLine) void {}
                     }.line);
                     const slots = engine.instanceCounts().live;
-                    if (blocks != 0 or slots != 0) std.log.scoped(.heap).err(standalone_end_leak_line, .{ blocks, slots });
+                    if (blocks != 0 or slots != 0) {
+                        // What it held, by type and by interface, before
+                        // the line that fails the test: a count alone names
+                        // no owner (GH #409, lane drain1 - the 214 tests the
+                        // list once held sorted into four causes from these
+                        // lines in one run).
+                        reportStandaloneBlocks(engine);
+                        reportLiveInstances(engine);
+                        std.log.scoped(.heap).err(standalone_end_leak_line, .{ blocks, slots });
+                    }
                 }
             }
             self.engine.store(null, .release);
@@ -573,12 +582,29 @@ pub const BrowserScope = struct {
     /// build (GH #317): the standalone runtime's scope, or one a test made
     /// for itself. Its State blocks and Instance slots were never reported
     /// at all - only satellite and general blocks were, as errors - so a
-    /// test that left platform objects there passed. The test runner reads
-    /// this line by its words (tests/test_runner/runner.zig): a test it
-    /// names fails unless tools/scope_leak_baseline.txt lists it - the
-    /// tests that leaked there when the line came, a list that only goes
-    /// down.
+    /// test that left platform objects there passed. An error, which fails
+    /// the test that logged it, as a Browser's end line does: every scope is
+    /// held to zero (GH #409 drained the list of tests once excused from it,
+    /// 214 of them, and removed it). The lines before it name what was held
+    /// (`reportStandaloneBlocks`, `reportLiveInstances`).
     pub const standalone_end_leak_line = "heap leak: {d} block(s) and {d} Instance slot(s) alive at a standalone scope's end";
+
+    /// A standalone scope's end: one line per type (or allocation site) with
+    /// blocks still alive, before `standalone_end_leak_line` - the leak
+    /// named by what it is, as a Browser's end names it (`reportHeapLeaks`).
+    fn reportStandaloneBlocks(engine: *heap_engine.Engine) void {
+        const log = std.log.scoped(.heap);
+        _ = engine.leakReport({}, struct {
+            fn line(_: void, l: heap_engine.LeakLine) void {
+                if (l.type_name) |name|
+                    log.warn("heap leak: {d} block(s) of {d} B alive in a standalone scope: {s}", .{ l.count, l.block_bytes, name })
+                else if (l.return_address != 0)
+                    log.warn("heap leak: {d} block(s) of {d} B ({t}) alive in a standalone scope: made at 0x{x}", .{ l.count, l.block_bytes, l.partition, l.return_address })
+                else
+                    log.warn("heap leak: {d} block(s) of {d} B ({t}) alive in a standalone scope (no site recorded)", .{ l.count, l.block_bytes, l.partition });
+            }
+        }.line);
+    }
 
     /// The Instances alive at the scope's end, by interface and lifecycle
     /// flags (runtime.instance_lifecycle: wrapped, wrapper gone, cleanup

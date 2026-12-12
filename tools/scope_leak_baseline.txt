@@ -1,5 +1,0 @@
-# The tests allowed to leave platform objects in a scope that is no
-# Browser's (GH #317; tools/scope_leak_baseline.zig says how). One test
-# name per line, as the test runner names it. It only goes down:
-# regenerate it (zig build scope-leak-baseline -- --update ...), never
-# add a name by hand - free what the test makes instead.
