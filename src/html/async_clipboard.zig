@@ -45,6 +45,7 @@ const mimesniff = @import("mimesniff");
 const platform_state = @import("platform_state.zig");
 const user_activation = @import("user_activation.zig");
 const clipboard_platform = @import("execcommand/clipboard_platform.zig");
+const platform_reply_link = @import("platform_reply_link.zig");
 const sanitizer = @import("sanitizer.zig");
 const dom_parser = @import("dom_parser.zig");
 const serialization = @import("serialization.zig");
@@ -1063,9 +1064,68 @@ fn startRead(clipboard: *Instance, kind: ReadKind, unsanitized_html: bool, permi
     // parallel - the platform's, answered through the Reply.
     const requester = parts.requester();
     if (comptime platform.capabilities.clipboard != .unsupported) {
-        platform.readClipboard(browser, &requester, &.{}, op.reply());
+        // The read does not wait for the platform, which may answer after
+        // this Browser's end (protocol section 4; GH #396): the Reply's
+        // context is a link the Browser's `PlatformReads` owns.
+        const scope = realm.browserScope() orelse {
+            op.destroy();
+            return error.InvalidStateError;
+        };
+        const reads = scope.of(PlatformReads) catch |err| {
+            op.destroy();
+            return err;
+        };
+        const link = ReadLink.create(scope.host_allocator, reads, op, completeRead, letGoRead) catch |err| {
+            op.destroy();
+            return err;
+        };
+        reads.outstanding.add(reads.allocator, link) catch |err| {
+            // Never handed out: the owner lets go (the op with it), then the
+            // Reply's reference goes.
+            link.detach();
+            const unused = link.reply();
+            unused.drop(unused.context);
+            return err;
+        };
+        platform.readClipboard(browser, &requester, &.{}, link.reply());
     }
     return promise.take();
+}
+
+/// A read's platform Reply (platform_reply_link.zig), owned by the Browser's
+/// `PlatformReads`.
+const ReadLink = platform_reply_link.Link(platform.ClipboardItems, *ReadOp);
+
+/// The Browser's clipboard reads the platform has not answered: an op (in
+/// the Browser's heap) goes with its answer's hop, or at the Browser's end,
+/// whichever is first; an answer after the end only frees its link.
+pub const PlatformReads = struct {
+    allocator: Allocator,
+    outstanding: platform_reply_link.Outstanding(ReadLink) = .{},
+
+    pub fn init(allocator: Allocator) PlatformReads {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *PlatformReads) void {
+        self.outstanding.detachAll(self.allocator);
+    }
+};
+
+/// The platform answered while the Browser lives: the copy and the hop to
+/// the agent (`ReadOp.deliver`'s and `dropReply`'s steps).
+fn completeRead(owner: *anyopaque, link: *ReadLink, value: ?*const platform.ClipboardItems) bool {
+    const reads: *PlatformReads = @ptrCast(@alignCast(owner));
+    const op = link.data;
+    if (value) |items| op.delivered = op.contents.copyFrom(items);
+    const removed = reads.outstanding.remove(link);
+    op.hop();
+    return removed;
+}
+
+/// The Browser ends with the read still out: the op goes now.
+fn letGoRead(op: **ReadOp) void {
+    op.*.destroy();
 }
 
 /// One asynchronous clipboard read (see the file comment). The Reply's
@@ -1087,22 +1147,6 @@ const ReadOp = struct {
     sink: ?*runtime.TaskSink,
     contents: clipboard_platform.Contents,
     delivered: bool = false,
-
-    fn reply(self: *ReadOp) platform.Reply(platform.ClipboardItems) {
-        return .{ .context = self, .deliver = &deliver, .drop = &dropReply };
-    }
-
-    fn deliver(context: *anyopaque, value: *const platform.ClipboardItems) callconv(.c) void {
-        const self: *ReadOp = @ptrCast(@alignCast(context));
-        // The value is borrowed for the call: copy all of it.
-        self.delivered = self.contents.copyFrom(value);
-        self.hop();
-    }
-
-    fn dropReply(context: *anyopaque) callconv(.c) void {
-        const self: *ReadOp = @ptrCast(@alignCast(context));
-        self.hop();
-    }
 
     /// To the agent: directly on its own thread (kit/memory_clipboard
     /// answers inside the call), else as a task through its sink - whose

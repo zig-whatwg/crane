@@ -437,10 +437,13 @@ pub fn call_parseValue(ctx: runtime.Context, css: runtime.DOMString) anyerror!ty
 }
 
 /// Properties and Values §4.1. The namespace binding converts `definition`
-/// per WebIDL §3.2.18 before these steps run.
+/// per WebIDL §3.2.18 before these steps run. Its inherits member is
+/// required, as all three browsers ship it (the draft's default of true is in
+/// none yet): specs/supplementary/property-definition-inherits.idl restates
+/// it, so a definition without one is the conversion's TypeError, thrown
+/// before the later members are read.
 pub fn call_registerProperty(ctx: runtime.Context, definition: dictionaries.PropertyDefinition) anyerror!void {
-    // Current-browser seam (Q2): inherits is still required.
-    const inherits = definition.inherits orelse return error.TypeError;
+    const inherits = definition.inherits;
     const initial = if (definition.initialValue) |text| text.asSlice() else null;
     const name = definition.name.asSlice();
     const syntax = if (definition.syntax) |text| text.asSlice() else "*";

@@ -3250,6 +3250,107 @@ const ContainerEvaluation = struct {
     }
 };
 
+/// `data`'s class tokens - its class value's distinct tokens, from the
+/// values table's token list (attribute_values.Table.classNames, made on the
+/// value's first class read; a one-token value is its own token) - in
+/// `buffer`, for the rule buckets (sheet.ElementKeys.classes). Null when
+/// there is no token list to read (no values table, no memory to make one)
+/// or more tokens than `buffer` holds: the buckets split the value then.
+fn classTokensOf(data: element_data.View, buffer: [][]const u8) ?[]const []const u8 {
+    const id = data.classId();
+    if (id == .empty) return buffer[0..0];
+    const table = attribute_values.classTable(data.scope) orelse return null;
+    if (id.isOneToken()) {
+        buffer[0] = table.get(id).bytes();
+        return buffer[0..1];
+    }
+    const names = table.classNames(id) catch return null;
+    const tokens = names.tokens();
+    if (tokens.len > buffer.len) return null;
+    for (tokens, 0..) |token, i| buffer[i] = table.get(token).bytes();
+    return buffer[0..tokens.len];
+}
+
+/// A point in a document's style history the resource selection steps
+/// (resource_loading.renderingSteps) compare against: a style serial taken
+/// then, and the cache key every style resolved at that point would carry.
+/// GitHub #119 ([ruling load119-6]): a rendering step selected the CSS
+/// images and fonts of EVERY element after any DOM change, reading each
+/// element's style again - on theguardian.com the two walks held 22% of the
+/// window agent's thread. Blink selects an element's images as that
+/// element's style is resolved (StyleResolver::ResolveStyle ends with
+/// state.LoadPendingResources(), ElementStyleResources::LoadPendingImages:
+/// core/css/resolver/style_resolver.cc and element_style_resources.cc,
+/// chromium main 73258034a2; read for the design), so an element whose
+/// style did not change is not looked at again. Here a step skips the
+/// elements whose style is the one it had at the previous step's mark.
+pub const StyleMark = struct {
+    serial: u32,
+    key: element_style.Key,
+    focused: ?*runtime.Instance,
+};
+
+/// A mark of `document`'s styles now (StyleMark), or null when it has no
+/// style engine or none of its styles was ever read. Takes a style serial:
+/// every style resolved after it carries a later one.
+pub fn styleMark(document: *runtime.Instance) ?StyleMark {
+    const engine = hooks.engineOf(document) orelse return null;
+    if (engine.active == null) return null;
+    const singletons = singletonState(document);
+    const key: element_style.Key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key };
+    const serial = animations.effect_stack.nextStyleSerial(document.ctx);
+    // A realm with no animation registry counts no serials: nothing can be
+    // told unchanged there.
+    if (serial == 0) return null;
+    return .{ .serial = @truncate(serial), .key = key, .focused = singletons.focused };
+}
+
+/// Whether `element`'s style is the one it had at `since`: cached, valid
+/// under `now`'s key, not invalidated, not volatile, with no running
+/// effect, resolved before `since` was taken, and resolved under its
+/// flat-tree parent's current style - and its cached ::before and ::after
+/// styles the same. The caller walks the document in tree order and reads
+/// (computedStyle) every element this says no to, so a parent resolved
+/// again has its serial in place when its children are asked. False when
+/// anything is unsure.
+pub fn styleUnchangedSince(element: *runtime.Instance, since: StyleMark, now: StyleMark) bool {
+    if (since.key.generation != now.key.generation) return false;
+    const node = instance_bridge.getNodeBase(element) orelse return false;
+    if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return false;
+    const state = element_style.existingOf(element) orelse return false;
+    const cached = if (state.cached) |*c| c else return false;
+    if (!cachedUnchanged(cached, since, now, focusedNow(now, element, node))) return false;
+    var slotted = false;
+    const parent_serial: u32 = switch (flatParent(node, &slotted)) {
+        .root => 0,
+        .none => return false,
+        .element => |parent| cachedSerialOf(parent),
+    };
+    if (cached.parent_serial != parent_serial) return false;
+    for (state.pseudo.items) |*p| {
+        if (!std.mem.eql(u8, p.name, "before") and !std.mem.eql(u8, p.name, "after")) continue;
+        if (!cachedUnchanged(&p.cached, since, now, false) or p.cached.parent_serial != cached.serial) return false;
+    }
+    return true;
+}
+
+fn cachedUnchanged(cached: *const element_style.Cached, since: StyleMark, now: StyleMark, is_focused_now: bool) bool {
+    if (cached.@"volatile" or cached.animations != 0) return false;
+    if (!cached.validFor(now.key, is_focused_now)) return false;
+    // Resolved before `since`: within one generation - one serial epoch,
+    // whose u32 serials span less than 2^31 - the wrapping difference says
+    // which came first.
+    const age: i32 = @bitCast(since.serial -% cached.serial);
+    return age > 0;
+}
+
+/// Resolution.isFocused for a mark's focused element.
+fn focusedNow(mark: StyleMark, element: *runtime.Instance, node: *const NodeBase) bool {
+    const focused = mark.focused orelse return false;
+    if (element != focused and !node.is_shadow_host) return false;
+    return @import("../focus_matching.zig").matchesFocus(element);
+}
+
 /// The root of `element`'s tree (a document or a shadow root).
 fn rootOf(element: *runtime.Instance) ?*NodeBase {
     var root = instance_bridge.getNodeBase(element) orelse return null;
@@ -3299,9 +3400,16 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     const is_root = pseudo == null and node.parent_node != null and node.parent_node.?.node_type == NodeBase.DOCUMENT_NODE;
     const is_link = pseudo == null and has_href and ((is_html and (std.mem.eql(u8, local, "a") or std.mem.eql(u8, local, "area"))) or
         (!is_html and ns != null and std.mem.eql(u8, ns.?, mathml_namespace) and std.mem.eql(u8, local, "a")));
+    // The element's class tokens, split once for every sheet and every
+    // generated-content request of this resolution: its class value's token
+    // list (Blink's ElementRuleCollector reads element.ClassNames(); GitHub
+    // #119). A value of more tokens than the buffer is split by each sheet.
+    var class_token_buffer: [64][]const u8 = undefined;
+    const class_tokens = classTokensOf(data, &class_token_buffer);
     const keys: sheet_mod.ElementKeys = .{
         .id = data.idValue(),
         .class_name = data.classValue(),
+        .classes = class_tokens,
         .local_name_lower = local_lower,
         .attribute_names = names_storage[0..name_count],
         .is_focused = pseudo == null and res.isFocused(element, node),
@@ -3311,6 +3419,9 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         // the predicate selector matching answers :autofill with, which
         // matches HTML elements only.
         .is_autofilled = pseudo == null and is_html and html_pseudo_classes.matches(element, .autofill),
+        // Debug builds count the candidate collection's passes over the
+        // class value with the values table's own (sheet.ElementKeys).
+        .class_scans = if (comptime builtin.mode == .debug) (if (attribute_values.classTable(data.scope)) |table| &table.class_scans else null) else null,
     };
 
     var matcher = selector_matching.StyleMatcher.init(element, reads) orelse return;

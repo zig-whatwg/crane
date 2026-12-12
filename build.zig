@@ -285,6 +285,8 @@ const TestLaunch = struct {
     many_browsers: bool,
     /// -Dtest-log-level: the test executables' log level (`useCraneTestRunner`).
     log_level: ?std.log.Level,
+    /// -Dscope-leak-baseline (`ScopeLeakBaseline`; `useCraneTestRunner`).
+    scope_leak_baseline: ScopeLeakBaseline,
     /// The build's engine: asked whether a test executable links it
     /// (`useCraneTestRunner`).
     engine: *const engine_build.Engine,
@@ -366,6 +368,11 @@ const StandaloneRuntime = test_suites.StandaloneRuntime;
 const DeclaredTest = test_suites.DeclaredTest;
 const VariantMode = test_suites.VariantMode;
 const StateChecks = test_suites.StateChecks;
+/// -Dscope-leak-baseline (GH #317): whether the Crane test runner lets the
+/// tests tools/scope_leak_baseline.txt lists leave platform objects in a
+/// scope that is no Browser's (`enforce`), or ignores the list (`ignore`),
+/// so that every such test fails - the run the list is regenerated from.
+const ScopeLeakBaseline = enum { enforce, ignore };
 
 /// The per-suite table, by the name `addSuiteRun` is given. A suite not
 /// listed gets `SuiteConfig{}`.
@@ -483,7 +490,7 @@ fn addSuiteRunWith(b: *std.Build, launch: *const TestLaunch, test_exe: *std.Buil
     // Whether this executable can run the many-Browsers variant's busy
     // Browser: -Dmany-browsers, and it links the engine and the browser module. The
     // others run as usual under -Dmany-browsers, and say nothing about it.
-    const many_browsers = useCraneTestRunner(b, test_exe, launch.engine, name, config.state_checks, config.standalone_runtime, groups, launch.many_browsers, launch.log_level);
+    const many_browsers = useCraneTestRunner(b, test_exe, launch.engine, name, config.state_checks, config.standalone_runtime, groups, launch.many_browsers, launch.log_level, launch.scope_leak_baseline);
     const run = b.addRunArtifact(launch.launcher);
     run.setName(b.fmt("test {s}", .{name}));
     // The build runner speaks the test-runner protocol to the launcher.
@@ -662,6 +669,30 @@ fn addSuiteRuntimeInputs(b: *std.Build, run: *std.Build.Step.Run, launch: *const
             addRunInputTree(b, run, launch.inputs, tests.dir);
         }
     }
+}
+
+/// tools/scope_leak_baseline.zig (GH #317, lane rfail1): its own tests, in
+/// `test`; and `scope-leak-baseline`, which regenerates
+/// tools/scope_leak_baseline.txt from the launcher's failure logs of a run
+/// with -Dscope-leak-baseline=ignore (`-- --update tmp/test-launch/*.jsonl.log`).
+/// The list only goes down: the tool refuses, by name, a test the logs show
+/// leaking that the list lacks. The Crane test runner reads the list itself
+/// (`useCraneTestRunner` copies it beside the runner).
+fn addScopeLeakBaseline(b: *std.Build, launch: *const TestLaunch, test_step: *std.Build.Step) void {
+    const module = b.createModule(.{
+        .root_source_file = b.path("tools/scope_leak_baseline.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = module }), "tools-scope_leak_baseline", null).step);
+    const exe = b.addExecutable(.{ .name = "scope_leak_baseline", .root_module = module });
+    const run = b.addRunArtifact(exe);
+    // It reads the logs and the list, which the build graph does not track.
+    run.has_side_effects = true;
+    run.setCwd(b.path("."));
+    run.addPassthruArgs();
+    b.step("scope-leak-baseline", "Regenerate tools/scope_leak_baseline.txt: -- --update <the launcher .jsonl.log files of a -Dscope-leak-baseline=ignore run> (it only goes down)").dependOn(&run.step);
 }
 
 /// tools/src_test_reach.zig: the src/ test blocks no test step runs (lane
@@ -1141,11 +1172,15 @@ fn checkCrossLinks(b: *std.Build, check: *std.Build.Step, roots: []const []const
     )).step);
 }
 
-fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: *const engine_build.Engine, name: []const u8, checks: StateChecks, standalone: StandaloneRuntime, members: []const SuiteGroup, many_browsers: bool, log_level: ?std.log.Level) bool {
+fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: *const engine_build.Engine, name: []const u8, checks: StateChecks, standalone: StandaloneRuntime, members: []const SuiteGroup, many_browsers: bool, log_level: ?std.log.Level, scope_leak_baseline: ScopeLeakBaseline) bool {
     const root = test_exe.root_module;
     const wf = b.addWriteFiles();
     _ = wf.addCopyDirectory(b.path("tests/test_runner"), "", .{ .include_extensions = &.{".zig"} });
     _ = wf.addCopyFile(b.path("tools/global_state_baseline.txt"), "global_state_baseline.txt");
+    // GH #317: the list of tests still allowed to leak into a scope that is
+    // no Browser's, and its reader (runner.zig `judgeStandaloneScopeLeaks`).
+    _ = wf.addCopyFile(b.path("tools/scope_leak_baseline.txt"), "scope_leak_baseline.txt");
+    _ = wf.addCopyFile(b.path("tools/scope_leak_baseline.zig"), "scope_leak_baseline.zig");
 
     var suite: std.Io.Writer.Allocating = .init(b.allocator);
     const w = &suite.writer;
@@ -1161,6 +1196,9 @@ fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: 
         \\/// Who makes the standalone runtime (tools/test_suites.zig StandaloneRuntime).
         \\pub const StandaloneRuntime = enum {{ per_test, process_start }};
         \\pub const standalone_runtime: StandaloneRuntime = .{t};
+        \\/// -Dscope-leak-baseline (build.zig ScopeLeakBaseline).
+        \\pub const ScopeLeakBaseline = enum {{ enforce, ignore }};
+        \\pub const scope_leak_baseline: ScopeLeakBaseline = .{t};
         \\/// A joined executable's member suites (build.zig -Dtest-binaries=engine):
         \\/// a test whose name starts with a member's prefix is judged by that
         \\/// member's own StandaloneRuntime - the longest prefix wins. Empty for an
@@ -1168,7 +1206,7 @@ fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: 
         \\pub const Member = struct {{ prefix: []const u8, standalone_runtime: StandaloneRuntime }};
         \\pub const members: []const Member = &.{{
         \\
-    , .{ name, name, checks, if (log_level) |level| b.fmt(".{t}", .{level}) else "null", standalone }) catch @panic("OOM");
+    , .{ name, name, checks, if (log_level) |level| b.fmt(".{t}", .{level}) else "null", standalone, scope_leak_baseline }) catch @panic("OOM");
     for (members) |m| w.print("    .{{ .prefix = \"{s}\", .standalone_runtime = .{t} }},\n", .{ m.prefix, m.config.standalone_runtime }) catch @panic("OOM");
     w.writeAll(
         \\};
@@ -2113,7 +2151,7 @@ fn addAloneCheck(
     const name = builder.fmt("{s}-alone", .{dir_name});
     const exe = makeTestExe(builder, empty, name, target, modules, runs_engine, launch, engine_link);
     const config = suiteConfig(launch.engine, dir_name);
-    _ = useCraneTestRunner(builder, exe, launch.engine, name, config.state_checks, config.standalone_runtime, &.{}, false, launch.log_level);
+    _ = useCraneTestRunner(builder, exe, launch.engine, name, config.state_checks, config.standalone_runtime, &.{}, false, launch.log_level, launch.scope_leak_baseline);
     // Linked: a compile whose binary nothing asks for never reaches the
     // linker (-fno-emit-bin).
     _ = exe.getEmittedBin();
@@ -3062,6 +3100,7 @@ pub fn build(b: *std.Build) void {
     const launch: *const TestLaunch = launch: {
         const many_browsers = b.option(bool, "many-browsers", "The many-Browsers variant: every test runs beside a second, busy Browser on another thread of its process (suites that link the engine)") orelse false;
         const test_log_level = b.option(std.log.Level, "test-log-level", "The test executables' log level: compiled and printed while a test runs (default: compiled at info, printed at warn; debug for a local diagnosis)");
+        const scope_leak_baseline = b.option(ScopeLeakBaseline, "scope-leak-baseline", "enforce (default): a test that leaves platform objects in a scope that is no Browser's fails unless tools/scope_leak_baseline.txt lists it; ignore: the list is ignored, so EVERY such test fails - the run the list is regenerated from (zig build scope-leak-baseline -- --update)") orelse .enforce;
         // The CRANE_POISON_FREES switch the launcher reads for libc's
         // scribbling in every test child (child.zig, `malloc_scribble`), as
         // the Crane test runner reads it (lane poison2): std only.
@@ -3110,7 +3149,7 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
-        _ = useCraneTestRunner(b, state_fixture, &engine, "test_state_fixture", .fail, .per_test, &.{}, false, test_log_level);
+        _ = useCraneTestRunner(b, state_fixture, &engine, "test_state_fixture", .fail, .per_test, &.{}, false, test_log_level, scope_leak_baseline);
         launcher_fixture_options.addOptionPath("state_path", state_fixture.getEmittedBin());
         // A joined executable as -Dtest-binaries=engine makes one (tests/
         // test_runner_fixture/joined_fixture.zig): two members, "start."
@@ -3131,7 +3170,7 @@ pub fn build(b: *std.Build) void {
         _ = useCraneTestRunner(b, joined_fixture, &engine, "test_joined_fixture", .fail, .per_test, &.{
             .{ .prefix = "start.", .config = .{ .standalone_runtime = .process_start }, .plain = false },
             .{ .prefix = "held.", .config = .{}, .plain = false },
-        }, false, test_log_level);
+        }, false, test_log_level, scope_leak_baseline);
         launcher_fixture_options.addOptionPath("joined_path", joined_fixture.getEmittedBin());
         // Reads after a free, through std.testing.allocator and through a
         // test's own allocator (tests/test_runner_fixture/poison_fixture.zig):
@@ -3148,7 +3187,7 @@ pub fn build(b: *std.Build) void {
                 .link_libc = true,
             }),
         });
-        _ = useCraneTestRunner(b, poison_fixture, &engine, "test_poison_fixture", .fail, .per_test, &.{}, false, test_log_level);
+        _ = useCraneTestRunner(b, poison_fixture, &engine, "test_poison_fixture", .fail, .per_test, &.{}, false, test_log_level, scope_leak_baseline);
         launcher_fixture_options.addOptionPath("poison_path", poison_fixture.getEmittedBin());
         // A test that races, built with ThreadSanitizer: child.zig's tests
         // check that the launcher's TSAN_OPTIONS make the race a crash of
@@ -3186,7 +3225,7 @@ pub fn build(b: *std.Build) void {
                 }),
             });
             tests_engine_link.into(b, many_fixture.root_module);
-            _ = useCraneTestRunner(b, many_fixture, &engine, "test_many_browsers_fixture", .fail, .per_test, &.{}, true, test_log_level);
+            _ = useCraneTestRunner(b, many_fixture, &engine, "test_many_browsers_fixture", .fail, .per_test, &.{}, true, test_log_level, scope_leak_baseline);
             launcher_fixture_options.addOptionPath("many_browsers_path", many_fixture.getEmittedBin());
             // Under -Dsanitize-thread the fixture shares the tests'
             // instrumented modules: child.zig's tests run it as the launcher
@@ -3238,6 +3277,7 @@ pub fn build(b: *std.Build) void {
             .sanitize_thread = sanitize_thread_option,
             .many_browsers = many_browsers,
             .log_level = test_log_level,
+            .scope_leak_baseline = scope_leak_baseline,
             .engine = &engine,
             .browser_module = testing_graph.browser,
             .test_exes = test_exes: {
@@ -3934,7 +3974,7 @@ pub fn build(b: *std.Build) void {
         // tests' allocators are its `poisoning.DebugAllocator`
         // (@import("root").poisoning; tests/AGENTS.md), which std's default
         // runner does not declare. Compiled only - never run here.
-        _ = useCraneTestRunner(b, devtools_client_check, launch.engine, "devtools_compile_check", .fail, .per_test, &.{}, false, launch.log_level);
+        _ = useCraneTestRunner(b, devtools_client_check, launch.engine, "devtools_compile_check", .fail, .per_test, &.{}, false, launch.log_level, launch.scope_leak_baseline);
         check_devtools.dependOn(&devtools_client_check.step);
         if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "devtools")) {
             test_step.dependOn(&addSuiteRun(b, launch, devtools_tests, "src-devtools", null).step);
@@ -5651,7 +5691,7 @@ pub fn build(b: *std.Build) void {
             const alone_name = "mcp_flags_test-alone";
             const alone = makeTestExe(b, b.path("tests/cli/mcp_flags_test.zig"), alone_name, target, &cli_test_imports, true, test_selection.launch, test_selection.engine_link);
             const alone_config = suiteConfig(test_selection.launch.engine, "tests-cli");
-            _ = useCraneTestRunner(b, alone, test_selection.launch.engine, alone_name, alone_config.state_checks, alone_config.standalone_runtime, &.{}, false, test_selection.launch.log_level);
+            _ = useCraneTestRunner(b, alone, test_selection.launch.engine, alone_name, alone_config.state_checks, alone_config.standalone_runtime, &.{}, false, test_selection.launch.log_level, test_selection.launch.scope_leak_baseline);
             // Linked, not only analyzed: a compile whose binary nothing asks
             // for runs with -fno-emit-bin and never reaches the linker - the
             // first form of this check passed with the fix removed for that
@@ -7829,6 +7869,9 @@ pub fn build(b: *std.Build) void {
     // known here, once every suite exists - and only where `test` makes every
     // suite. With -Dcdp=false nothing of src/devtools is compiled.
     addSrcTestReach(b, launch, test_step, spec_filter == null or std.mem.eql(u8, spec_filter.?, "all"), test_selection.file == null, if (enable_cdp) &.{} else &.{"src/devtools"});
+    // The list of tests still allowed to leak into a scope that is no
+    // Browser's (tools/scope_leak_baseline.zig, GH #317).
+    addScopeLeakBaseline(b, launch, test_step);
 
     // Every test executable runs through the launcher; and `test-launch` is
     // the launcher runs `test` makes. Both known here, once every step exists.

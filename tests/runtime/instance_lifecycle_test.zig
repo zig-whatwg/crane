@@ -192,3 +192,38 @@ test "a new bind undoes a released wrap, and a reissued slot starts with neither
     try testing.expect(!lifecycle.wasWrapped(again));
     try testing.expect(lifecycle.provablyUnwrapped(true, again));
 }
+
+test "the lifecycle flags' layout is pinned: each flag's bit, and one byte in all" {
+    // The slab stores these eight bits above a slot's generation
+    // (SlabAllocator.lifecycleBitsOf / setLifecycleBits), every write a
+    // read-modify-write of the whole byte through instance_lifecycle's `read`
+    // and `write`; the slab's issue clears them and its free keeps them. Readers outside
+    // this file: runtime.BrowserScope.reportLiveInstances prints the byte
+    // (its legend names the bits from bit 0), and tests read them through
+    // `get`. A flag moved or added changes what those read: this test says
+    // so first (GH #317, [ruling rfail1-10]: `storage_release_pending` took
+    // a reserved bit).
+    comptime {
+        std.debug.assert(@bitSizeOf(lifecycle.LifecycleFlags) == 8);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "cleanup_started") == 0);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "cleanup_complete") == 1);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "attached_to_dom") == 2);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "gc_weak_callback_pending") == 3);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "wrapped") == 4);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "wrapper_gone") == 5);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "storage_release_pending") == 6);
+        std.debug.assert(@bitOffsetOf(lifecycle.LifecycleFlags, "_reserved") == 7);
+        // Bit 6 is storage_release_pending's alone: no other flag, and no
+        // wider field, covers it [ruling rfail1-13].
+        const Flags = lifecycle.LifecycleFlags;
+        std.debug.assert(@typeInfo(Flags).@"struct".field_names.len == 8);
+        for (@typeInfo(Flags).@"struct".field_names, @typeInfo(Flags).@"struct".field_types) |name, T| {
+            const first = @bitOffsetOf(Flags, name);
+            const last = first + @bitSizeOf(T) - 1;
+            const covers_bit_6 = first <= 6 and 6 <= last;
+            if (covers_bit_6 and !std.mem.eql(u8, name, "storage_release_pending")) @compileError("bit 6 of the lifecycle flags is storage_release_pending's, not " ++ name ++ "'s");
+        }
+    }
+    const flags: lifecycle.LifecycleFlags = .{ .storage_release_pending = true };
+    try testing.expectEqual(@as(u8, 0b0100_0000), @as(u8, @bitCast(flags)));
+}

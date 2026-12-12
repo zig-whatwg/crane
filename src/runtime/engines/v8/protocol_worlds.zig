@@ -475,7 +475,9 @@ fn makeWorldRealm(worlds: *AgentWorlds, main: Context, facts: protocol_realms.Wi
     // binding, which the world cache's entry adopts).
     const global = ffi.v8_Context_Global(context) orelse return error.OperationFailed;
     ffi.v8_Object_SetAlignedPointerInInternalField(global, 0, null);
-    protocol_realms.bindWindowToGlobal(isolate, context, realm, global, facts.window, allocator);
+    // A binding that cannot be made fails the world's realm, undone by the
+    // errdefer above [ruling rfail1-9].
+    try protocol_realms.bindWindowToGlobal(isolate, context, realm, global, facts.window, allocator);
 
     // The main realm's window operations (timers, animation frames), as a
     // frame takes its parent's.
