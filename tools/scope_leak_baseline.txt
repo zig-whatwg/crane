@@ -7,10 +7,6 @@ ce_adopt_node_test.test.adoptNode moves a detached element's live range to the n
 ce_adopt_node_test.test.adoptNode removes a parented element and relocates its live range
 cf_navigation_report_test.test.navigation response reporting copies and releases legacy and modern snapshots, including OOM
 cp1_inserted_import_encoding_test.test.CSSOM-inserted import inherits a parsed detached parent's encoding
-custom_elements_test.test.CallbackArgs - adopted variant
-custom_elements_test.test.Reaction - callback with adopted args
-custom_elements_test.test.element reaction queue - get or create
-custom_elements_test.test.element reaction queue - removal
 dom_node_names_test.test.createDocument makes an XMLDocument, whole, and its clone is one too
 fx1_deferred_owner_reconcile_test.test.deferred owner preparation frees the taken request under every allocation failure
 fx1_deferred_owner_reconcile_test.test.deferred owner quota cannot underflow for a maximal pending request length
@@ -46,8 +42,6 @@ pm2_permission_key_ownership_test.test.permission key construction transfers on 
 pm2_permission_origin_test.test.a worker without a captured owner has no invented top-level permission origin
 pm2_permission_origin_test.test.permission keys use the top-level origin for a top window and a cross-origin child
 pm2_worker_origin_oom_test.test.pm2 hosted worker scope unwinds its own state when a settings copy fails
-shadow_hosts.test.hostDestroyed forwards to the installed implementation
-shadow_hosts.test.hostDestroyed without an installed implementation does nothing
 vars2_registered_engine_test.test.an @property rule's initial value and syntax reach the cascade, and leave with the rule
 xhr_engine_less_owner_test.test.engine-less asynchronous XHR clears native pending link when swept
 xhr_engine_less_owner_test.test.engine-less document discard clears the still-live XHR pending link

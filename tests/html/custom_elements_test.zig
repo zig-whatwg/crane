@@ -53,6 +53,13 @@ fn createMockInstance(allocator: std.mem.Allocator) !*runtime.Instance {
     return instance;
 }
 
+/// Give back what `createMockInstance` made: its state block, then its slot.
+fn destroyMockInstance(instance: *runtime.Instance) void {
+    const scope = runtime.BrowserScope.ofInstance(instance);
+    scope.arena.destroy(MockState, @ptrCast(@alignCast(instance.state)));
+    scope.slab.free(instance);
+}
+
 /// Initialize allocators needed for Instance creation
 fn initTestAllocators(allocator: std.mem.Allocator) void {
     runtime.initializeRuntime(allocator);
@@ -233,7 +240,9 @@ test "Reaction - callback with adopted args" {
     defer deinitTestAllocators();
 
     const old_doc = try createMockInstance(allocator);
+    defer destroyMockInstance(old_doc);
     const new_doc = try createMockInstance(allocator);
+    defer destroyMockInstance(new_doc);
 
     const reaction = Reaction{
         .reaction_type = .callback,
@@ -275,10 +284,11 @@ test "element reaction queue - get or create" {
     const allocator = std.testing.allocator;
     initTestAllocators(allocator);
     defer deinitTestAllocators();
+    // The element outlives the queues that name it.
+    const element_ptr = try createMockInstance(allocator);
+    defer destroyMockInstance(element_ptr);
     var queues = custom_elements.ElementReactionQueues.init(allocator);
     defer queues.deinit();
-
-    const element_ptr = try createMockInstance(allocator);
 
     // Get or create should create a new empty queue
     const queue1 = try custom_elements.getOrCreateReactionQueue(&queues, element_ptr);
@@ -297,10 +307,11 @@ test "element reaction queue - removal" {
     const allocator = std.testing.allocator;
     initTestAllocators(allocator);
     defer deinitTestAllocators();
+    // The element outlives the queues that name it.
+    const element_ptr = try createMockInstance(allocator);
+    defer destroyMockInstance(element_ptr);
     var queues = custom_elements.ElementReactionQueues.init(allocator);
     defer queues.deinit();
-
-    const element_ptr = try createMockInstance(allocator);
 
     // Create and populate queue
     const queue = try custom_elements.getOrCreateReactionQueue(&queues, element_ptr);
@@ -422,7 +433,9 @@ test "CallbackArgs - adopted variant" {
     defer deinitTestAllocators();
 
     const old_doc = try createMockInstance(allocator);
+    defer destroyMockInstance(old_doc);
     const new_doc = try createMockInstance(allocator);
+    defer destroyMockInstance(new_doc);
 
     const args = Reaction.CallbackArgs{
         .adopted = .{
