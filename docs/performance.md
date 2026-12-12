@@ -1673,7 +1673,8 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   failed or ran outside the top frame, and with `--net` the requests still open when a page never
   loaded), `summary.json` (pages, ok, failed, the load median, p95 and max - the harness's
   definitions: the sorted values' element at index n/2 and n*0.95 - per site, step medians,
-  disposal times, the process tree's CPU and footprint) and `proc.jsonl` (the tree each second).
+  disposal times, the process tree's CPU median and maximum, and its footprint's and resident
+  size's peaks) and `proc.jsonl` (the tree each second).
 - **Where**: real sites, so the network is part of every figure; run it on a Mac pool host in a
   closed window and compare runs from one window only, interleaving the sides. It is a diagnosis
   and a done-when check, never a cost pair: the published performance series stays the suite's.
@@ -1683,10 +1684,11 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   ms; Chrome 157 288 ms at c=1 and 347 ms at c=5.
 - **`--renderer-process-limit=<n>`** starts the browser with Chrome's switch of that name: how
   many renderers a browser context's tabs may run on (docs/instances.md, "Profiles and the renderer
-  pool"; Crane's default is 1 until every state a context's tabs share is the Profile's).
+  pool"; Crane's default is `RendererPool.defaultCap`, a figure for the machine, since lane conc1
+  B6b; `--renderer-process-limit=1` is the one-renderer path).
 - **The renderer pool's first measure** (lane conc1 B2, chat3, 10:42-10:44 PM ET 2026-12-08, the
   release CLI at 0d678c788, 20 pages at c=5, the two limits interleaved twice): in the default
-  context, a limit of 1 (the default) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
+  context, a limit of 1 (the default then) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
   median 115%, footprint peak 474 and 379 MB); a limit of 5 1,618 and 1,193 ms (wall 11.5 and 9.4 s,
   CPU median 344% and 256%, peak 653 and 486 MB); a context per page 1,764 ms; Chrome 157 403 ms
   (peak 1,531 MB). The rest of the gap to Chrome is each page's own cost (style recalculation).
@@ -1696,6 +1698,25 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   closing). That is GH #119, the load event that never fires on those two sites, which section 1's
   runs found at main in every mode - not the pool: one failure was at the default limit, the other
   with a Browser per page.
+- **The default limit's measure** (lane conc1 B6b, [ruling conc1-52]; chat3, 18 cores, 64 GiB, so
+  `defaultCap` 18; 1:14-1:20 AM ET 2026-12-12, the release CLI and this tool at 2dde96a02, 40 pages,
+  each mode twice, interleaved; Chrome 157 for Testing):
+
+  | Mode | median ms | p95 ms | wall s | CPU median | footprint peak MB | resident peak MB |
+  |---|---|---|---|---|---|---|
+  | default (`defaultCap`), c=5 | 1,487 / 1,086 | 2,846 / 2,811 | 14.7 / 20.0 | 246% / 240% | 581 / 762 | 1,000 / 1,191 |
+  | `--renderer-process-limit=1`, c=5 | 3,021 / 2,467 | 10,097 / 8,167 | 34.7 / 32.5 | 124% / 133% | 587 / 618 | 726 / 760 |
+  | a context per page, c=5 | 1,743 / 1,802 | 3,268 / 3,413 | 28.9 / 29.6 | 178% / 222% | 1,109 / 1,092 | 1,307 / 1,356 |
+  | default, c=1 | 1,040 / 966 | 2,205 / 1,751 | 55.3 / 49.4 | 80% / 69% | 269 / 252 | 489 / 497 |
+  | Chrome, c=5 | 222 / 303 | 2,017 / 2,653 | 7.3 / 7.2 | 200% / 204% | 1,755 / 1,732 | 4,217 / 4,248 |
+  | Chrome, c=1 | 356 | 2,560 | 37.4 | 60% | 1,673 | 3,980 |
+
+  The default at c=5 reads 1.43x and 1.12x its c=1 median, run against run (#208's "within about
+  1.5x of a single load"), and 2.0x and 2.3x faster than a limit of 1; it holds 274 and 431 MB more
+  resident memory at its peak than a limit of 1, and a quarter of Chrome's. Five loads failed, all
+  goodreads.com stuck "interactive" at the 20 s timeout - at the default, at a limit of 1 and with a
+  context per page alike; with `--net` its open requests are `ads.stickyadstv.com/user-matching`
+  images, GH #119's finding, not the pool.
 
 ## /performance/
 

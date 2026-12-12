@@ -261,7 +261,7 @@ Profile's (`Manager.adoptScope` at `Profile.create`): one registration map, job 
 workers for every Browser of it, hearing the Profile's own cookie change listeners; a job's fetch client
 and a page's message to a worker are the manager's memory. A Browser with no Profile keeps both managers
 of its own, as before. The repl console, crane and MCP make the default Profile by one rule
-(`browser_cli.defaultProfile`, `--renderer-process-limit` above 1).
+(`browser_cli.defaultProfile`: a renderer limit above 1, the default).
 
 A **renderer** is a Browser on a thread of its own, made with a Profile. A DevTools browser context
 (lane conc1 B2) is one or more renderers sharing its id and its Profile (`src/devtools/targets.zig`
@@ -269,13 +269,17 @@ Context: the first renderer keeps the context's own state). `Target.createTarget
 `browser.RendererPool.place`: an idle renderer of the context first, else a new renderer while the
 context runs fewer than its limit, else the renderer with the fewest tabs (Firefox's MinTabSelect); a
 popup with an opener stays in its opener's renderer, its browsing context group's. The limit is
-Chrome's `--renderer-process-limit` (the CLI's switch; `devtools.Server.Options.renderer_limit`),
-**1 unless given**: until every state a context's tabs share is the Profile's, tabs on two renderers
-would stop sharing what has not moved yet (localStorage, IndexedDB, the HTTP cache, blob URLs,
-BroadcastChannel, Web Locks, permissions, shared and service workers), so the default keeps every tab
-on its context's first renderer, as before. The default context pools only when the embedder made
-its Browser with a Profile (`browser_cli.defaultProfile`: the limit above 1, with the profile
-directory when one is in use); a `Target.createBrowserContext` context that may pool gets a Profile of its own. Later
+Chrome's `--renderer-process-limit` (the CLI's switch; `devtools.Server.Options.renderer_limit`).
+**Unless given, it is `RendererPool.defaultCap`** (lane conc1 B6b, [ruling conc1-52]): Chrome's own
+figure (RenderProcessHost::GetMaxRendererProcessCount: physical MiB / 2 / 85, kept between 3 and 82) and
+at most `max(4, logical processors)`, since what parallel renderers buy is bounded by cores and a Crane
+renderer costs far less than Chrome's process. Every state a context's tabs share is the Profile's
+since batch B6a (storage, the HTTP cache, blob URLs, BroadcastChannel, Web Locks, permissions, shared
+and service workers), so the default pools. `--renderer-process-limit=1` keeps every tab of a context
+on its first renderer, with no Profile, as before the pool. The default context pools when the
+embedder made its Browser with a Profile (`browser_cli.defaultProfile`: the limit above 1, with the
+profile directory when one is in use); a `Target.createBrowserContext` context that may pool - by
+default, every one - gets a Profile of its own, as Chrome makes each such context its own profile. Later
 renderers start with the context's configuration and proxy and end when the context is disposed or
 the server stops (a renderer that ends with its last tab is batch B7, with #196).
 
