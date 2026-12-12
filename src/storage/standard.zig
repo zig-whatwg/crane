@@ -370,7 +370,7 @@ pub const StorageProxyMap = struct {
     /// Browser's cache of the Profile's heap, GH #413), else the map's own
     /// allocator. Either is the area's memory: a key or value one made, any
     /// other frees.
-    fn memory(self: Self) std.mem.Allocator {
+    fn writeMemory(self: Self) std.mem.Allocator {
         if (self.shared) |shared| if (shared.heldMemory()) |held| return held;
         return self.allocator;
     }
@@ -378,7 +378,7 @@ pub const StorageProxyMap = struct {
     /// Set a value in the map
     pub fn set(self: Self, key: []const u8, value: []const u8) !void {
         if (self.area) |area| area.recordKey(key);
-        const memory = self.memory();
+        const memory = self.writeMemory();
         // Remove the old entry if it exists: its key copy too - the put below
         // stores a new one (freeing only the value leaked a key per overwrite).
         if (self.backing_map.fetchRemove(key)) |old| {
@@ -402,7 +402,7 @@ pub const StorageProxyMap = struct {
             if (self.backing_map.contains(key)) area.recordKey(key);
         }
         if (self.backing_map.fetchRemove(key)) |old| {
-            const memory = self.memory();
+            const memory = self.writeMemory();
             memory.free(old.key);
             memory.free(old.value);
             return true;
@@ -423,7 +423,7 @@ pub const StorageProxyMap = struct {
     /// Clear all entries
     pub fn clear(self: Self) void {
         if (self.area) |area| area.recordClear();
-        const memory = self.memory();
+        const memory = self.writeMemory();
         var iter = self.backing_map.iterator();
         while (iter.next()) |entry| {
             memory.free(entry.key_ptr.*);
