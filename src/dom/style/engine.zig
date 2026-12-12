@@ -4451,13 +4451,18 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
         // The invalidated element first. When it keeps its serial (it
         // computed the style it had, and only subject-only changes reached
         // it: resolvedStyle), its descendants keep their caches: only the
-        // marked ones below it are walked. Not when anything resolved it
-        // since it was marked: its descendants may hold the serial it had
-        // before that resolution (Walk.resolved).
+        // marked ones below it are walked. Not when a read resolved it
+        // since it was marked and moved its serial: its descendants may hold
+        // the one it had before (Walk.resolved). A read that kept it left
+        // the cache valid (`invalidated` clear) with the serial they hold -
+        // it could keep it only because every mark was subject-only
+        // (keep_eligible) - so that element is a keep too (GitHub #119,
+        // [ruling load119-18]; Blink recalcs children only on a change of
+        // their parent's style, StyleRecalcChange).
         const keep_candidate = if (instanceOf(node)) |element| blk: {
             const state = element_style.existingOf(element) orelse break :blk false;
             const cached = state.cached orelse break :blk false;
-            break :blk cached.invalidated and cached.keep_serial and !state.walk.resolved;
+            break :blk !state.walk.resolved and (!cached.invalidated or cached.keep_serial);
         } else false;
         const serial = cachedSerialOf(node);
         if (try walk.update(node)) any_volatile = true;
