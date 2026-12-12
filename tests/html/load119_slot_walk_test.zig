@@ -115,3 +115,34 @@ fn slotInsertedAndRemoved() !void {
 test "a slot inserted into or removed from a shadow tree resolves the nodes whose slot changed, not the document" {
     try helpers.onFreshThread(slotInsertedAndRemoved);
 }
+
+fn inheritanceAndNestedSlots() !void {
+    const page = try openHost();
+    defer page.close();
+    // A slotted element with a child: the child inherits through it from
+    // the slot, and follows it to another slot.
+    try page.run("globalThis.p = document.createElement('p'); p.slot = 'a'; p.innerHTML = '<b id=\\'inner\\'>x</b>'; $('host').append(p); $('card9').clientHeight;");
+    try page.run("if (colorOf($('inner')) !== 'rgb(200, 0, 0)') throw new Error('inner under slot a: ' + colorOf($('inner')));");
+    try expectFew(page, "a slotted element with a child moved to another slot", "p.slot = 'b'; $('card9').clientHeight;");
+    try page.run("if (colorOf($('inner')) !== 'rgb(0, 0, 200)') throw new Error('inner under slot b: ' + colorOf($('inner')));");
+    // A host inside the shadow tree whose own slot is assigned to slot b of
+    // the outer tree: an element slotted into the inner host's slot reads the
+    // outer slot through it.
+    try page.run(
+        \\globalThis.innerHost = document.createElement('div');
+        \\innerHost.slot = 'b';
+        \\$('host').append(innerHost);
+        \\globalThis.innerShadow = innerHost.attachShadow({ mode: 'open' });
+        \\innerShadow.innerHTML = '<slot></slot>';
+        \\globalThis.leaf = document.createElement('i');
+        \\innerHost.append(leaf);
+        \\$('card9').clientHeight;
+        \\if (colorOf(leaf) !== 'rgb(0, 0, 200)') throw new Error('leaf through slot b: ' + colorOf(leaf));
+    );
+    try expectFew(page, "a host moved to another slot", "innerHost.slot = 'a'; $('card9').clientHeight;");
+    try page.run("if (colorOf(leaf) !== 'rgb(200, 0, 0)') throw new Error('leaf through slot a: ' + colorOf(leaf));");
+}
+
+test "a slotted element's descendants and a nested host's slotted nodes follow it to another slot" {
+    try helpers.onFreshThread(inheritanceAndNestedSlots);
+}

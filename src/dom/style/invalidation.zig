@@ -1817,7 +1817,10 @@ const DocumentWide = enum {
 /// core/dom/node.cc; read for the design), and leaves the rest of the
 /// document alone. A slot inserted into or removed from a shadow tree
 /// reaches styles only through the assignment it changes, which comes here
-/// (DOM "assign slottables for a tree"), so it is no DocumentWide element.
+/// (DOM "assign slottables for a tree"), so it is no DocumentWide element;
+/// and a shadow host's light child inserted or removed is a child-list
+/// change like any other (childListInvalidation), its slot's part coming
+/// here (DOM insert's "assign a slot", remove's "assign slottables").
 /// False when the change cannot be handled here: every cached style is
 /// keyed again (StyleEngine.moveSlotVersion).
 pub fn slotAssignmentChanged(slot: *NodeBase, old: []const slot_helpers.NodeRef, new: []const slot_helpers.NodeRef) bool {
@@ -2268,8 +2271,6 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     const shadow_root = parent.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE and shadowHostOf(parent) != null;
     if (parent.node_type != NodeBase.ELEMENT_NODE and !shadow_root) return false;
     if (inUseShadowTree(parent)) return false;
-    // a shadow host's light children are assigned to slots;
-    if (parent.is_shadow_host) return false;
     const parent_element = parent.registeredInstance() orelse return false;
     // a slot's children are its fallback content, shown or not by its
     // assignment; a select's, an optgroup's, an option's or a datalist's
