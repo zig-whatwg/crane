@@ -41,7 +41,7 @@ fn exercise(comptime selected: Case) !void {
     defer context.deinit();
     try context.setDocumentUrl("https://client.test/page");
     const window = try interfaces.Window.init(testing.allocator, &context);
-    defer interfaces.Window.deinit(window);
+    defer runtime.Instance.deinit(window);
     const origin = try dom.origin_record.OriginRecord.create(testing.allocator, "https://client.test");
     defer origin.release();
     const document = try interfaces.Document.initWith(testing.allocator, &context, .{ .origin = origin });

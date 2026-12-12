@@ -5492,7 +5492,8 @@ pub const worker_origin_oom_test_cases = if (@import("builtin").is_test) struct 
                     allocator.destroy(browser_scope);
                 }
                 const scope = try interfaces.WorkerGlobalScope.init(allocator, realm);
-                defer interfaces.WorkerGlobalScope.deinit(scope);
+                // Freed whole: an interface's deinit is its destructor only.
+                defer runtime.Instance.deinit(scope);
                 const settings = @import("dom").global_settings;
                 const site = (try settings.topLevelSiteOf(scope)).?;
                 defer realm.allocator.free(site);

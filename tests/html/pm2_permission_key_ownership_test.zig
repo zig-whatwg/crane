@@ -29,7 +29,7 @@ fn constructorAtFailures(allocator: std.mem.Allocator) !void {
         try std.testing.expectEqualStrings(permission_key, key.?);
         return err;
     };
-    defer interfaces.PermissionStatus.deinit(status);
+    defer runtime.Instance.deinit(status);
     try std.testing.expectEqual(null, key);
     try std.testing.expectEqualStrings("geolocation", (try interfaces.PermissionStatus.get_name(status)).asSlice());
     try std.testing.expectEqual(._prompt_, try interfaces.PermissionStatus.get_state(status));
@@ -81,7 +81,7 @@ fn listenerFailuresFor(comptime different_allocator: bool) !void {
         var realm = try runtime.ContextData.init(std.testing.allocator, .{});
         defer realm.deinit();
         const listener = try interfaces.PermissionStatus.init(std.testing.allocator, &realm);
-        defer interfaces.PermissionStatus.deinit(listener);
+        defer runtime.Instance.deinit(listener);
         try std.testing.checkAllAllocationFailures(std.testing.allocator, listenAtFailures, .{ listener, different_allocator });
     } else {
         return error.MissingOwnedPermissionRegistration;
