@@ -742,6 +742,8 @@ fn selectDocumentResources(state: *State, selection: *ResourceSelection, since: 
         // non-none content. Their originating display:contents element
         // need not generate its own box for a pseudo-element to exist.
         for ([_][]const u8{ "before", "after" }) |pseudo| {
+            // No rule makes it: no box, no image (engine.pseudoMayGenerate).
+            if (!@import("engine.zig").pseudoMayGenerate(element, pseudo)) continue;
             selection.style_reads += 1;
             const generated_hold = (try @import("engine.zig").computedStyle(element, pseudo)) orelse continue;
             defer generated_hold.release();

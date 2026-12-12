@@ -3477,9 +3477,33 @@ pub fn styleUnchangedSince(element: *runtime.Instance, since: StyleMark, now: St
     if (cached.parent_serial != parent_serial) return false;
     for (state.pseudo.items) |*p| {
         if (!std.mem.eql(u8, p.name, "before") and !std.mem.eql(u8, p.name, "after")) continue;
+        // One no rule makes has no box to select from (pseudoMayGenerate).
+        if (!cached.generated.has(p.name)) continue;
         if (!cachedUnchanged(&p.cached, since, now, false) or p.cached.parent_serial != cached.serial) return false;
     }
     return true;
+}
+
+/// Whether a rule can make `element`'s pseudo-element `name` - ::before,
+/// ::after or ::marker - a box: its cached style's Cached.generated (Blink's
+/// ComputedStyle::HasPseudoElementStyle, which Element::
+/// CanGeneratePseudoElement reads). True for any other name, and when the
+/// element has no cached style yet. One no rule makes has no box, no
+/// generated content and no animation: a rendering step's resource passes
+/// and the step-16 update pass it over, and its style is resolved when
+/// script reads it (getComputedStyle(element, '::before')). GitHub #119
+/// ([rulings nyt1-1, load119-15], F3a): those passes resolved and cached
+/// both of every element's, and each update resolved them again - three
+/// styles per element on nytimes.com and espn.com.
+pub fn pseudoMayGenerate(element: *runtime.Instance, name: []const u8) bool {
+    if (!isGeneratedPseudo(name)) return true;
+    const state = element_style.existingOf(element) orelse return true;
+    const cached = state.cached orelse return true;
+    return cached.generated.has(name);
+}
+
+fn isGeneratedPseudo(name: []const u8) bool {
+    return std.mem.eql(u8, name, "before") or std.mem.eql(u8, name, "after") or std.mem.eql(u8, name, "marker");
 }
 
 fn cachedUnchanged(cached: *const element_style.Cached, since: StyleMark, now: StyleMark, is_focused_now: bool) bool {
@@ -4568,7 +4592,12 @@ const UpdateWalk = struct {
         // may replace the list's entries.
         for (self.names.items) |n| allocator.free(n);
         self.names.clearRetainingCapacity();
-        for (state.pseudo.items) |p| try self.names.append(allocator, try allocator.dupe(u8, p.name));
+        for (state.pseudo.items) |p| {
+            // A ::before, ::after or ::marker no rule makes has no box and
+            // no animation: its style is resolved when read (pseudoMayGenerate).
+            if (isGeneratedPseudo(p.name)) if (state.cached) |c| if (!c.generated.has(p.name)) continue;
+            try self.names.append(allocator, try allocator.dupe(u8, p.name));
+        }
         // ::before, ::after and ::marker too, when an author sheet styles
         // one of them and a rule can match the element's
         // (Cached.generated): their CSS animations and transitions start at
@@ -4681,6 +4710,8 @@ pub fn flushForAnimations(root: *runtime.Instance, subtree: bool) void {
                 names.deinit(allocator);
             }
             for (state.pseudo.items) |p| {
+                // One no rule makes runs no animation (pseudoMayGenerate).
+                if (isGeneratedPseudo(p.name)) if (state.cached) |c| if (!c.generated.has(p.name)) continue;
                 const copy = allocator.dupe(u8, p.name) catch break;
                 names.append(allocator, copy) catch {
                     allocator.free(copy);
