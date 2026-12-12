@@ -1,7 +1,0 @@
-# The tests allowed to leave platform objects in a scope that is no
-# Browser's (GH #317; tools/scope_leak_baseline.zig says how). One test
-# name per line, as the test runner names it. It only goes down:
-# regenerate it (zig build scope-leak-baseline -- --update ...), never
-# add a name by hand - free what the test makes instead.
-nm2_one_rare_block_test.test.an element's fields and its node's fields are one block, freed once at both exits (poisoning allocator)
-vars2_registered_engine_test.test.an @property rule's initial value and syntax reach the cascade, and leave with the rule

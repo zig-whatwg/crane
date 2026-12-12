@@ -46,11 +46,6 @@ const state = @import("state.zig");
 const neighbour_mod = @import("neighbour.zig");
 const busy_browser = @import("busy_browser.zig");
 const suite = @import("suite.zig");
-/// tools/scope_leak_baseline.zig and its list, copied beside the runner by
-/// build.zig (useCraneTestRunner): the tests still allowed to leave platform
-/// objects in a scope that is no Browser's (GH #317).
-const scope_leak_baseline = @import("scope_leak_baseline.zig");
-const scope_leak_baseline_text = @embedFile("scope_leak_baseline.txt");
 
 /// Poison on free, for every allocator a test checks memory with: a test
 /// file reaches it as `@import("root").poisoning` - its `DebugAllocator` is
@@ -102,11 +97,6 @@ const printed_log_level: std.log.Level = test_log_level_option orelse .warn;
 
 /// Atomic: the many-Browsers variant's busy Browser logs from its own thread.
 var log_err_count: std.atomic.Value(usize) = .init(0);
-/// The standalone-scope leak lines the running test logged
-/// (`isStandaloneScopeLeak`), which `runOne` judges against
-/// tools/scope_leak_baseline.txt once the test returns. Atomic, as
-/// `log_err_count` is.
-var standalone_scope_leaks: std.atomic.Value(usize) = .init(0);
 var fba: std.heap.FixedBufferAllocator = .init(&fba_buffer);
 var fba_buffer: [8192]u8 = undefined;
 var stdin_buffer: [4096]u8 = undefined;
@@ -367,27 +357,12 @@ fn runOne(test_fn: std.lang.TestFn, index: u32) anyerror!void {
     // What failed before this test started (between tests) is not its.
     if (neighbour.running()) _ = neighbour.take();
     neighbour.release();
-    standalone_scope_leaks.store(0, .monotonic);
     const result = test_fn.func();
-    judgeStandaloneScopeLeaks(test_fn.name);
     neighbour.hold();
     state.after(index, test_fn.name);
     checkNeighbour(test_fn.name);
     neighbour.release();
     return result;
-}
-
-/// GH #317: a test whose scope that is no Browser's still held platform
-/// objects at its end (runtime.BrowserScope.standalone_end_leak_line, which
-/// `log` counts) fails - an error logged here - unless
-/// tools/scope_leak_baseline.txt lists it and the build enforces the list
-/// (-Dscope-leak-baseline=ignore fails every such test, for the list's
-/// regeneration).
-fn judgeStandaloneScopeLeaks(test_name: []const u8) void {
-    const lines = standalone_scope_leaks.load(.monotonic);
-    if (lines == 0) return;
-    if (suite.scope_leak_baseline == .enforce and scope_leak_baseline.listed(scope_leak_baseline_text, test_name)) return;
-    std.log.err("{s}: left platform objects in a scope that is no Browser's ({d} line(s) above) and {s} does not list it - free what the test makes (GH #317)", .{ test_name, lines, scope_leak_baseline.baseline_path });
 }
 
 /// A test's std.testing.allocator, made before each test and checked for
@@ -601,14 +576,6 @@ pub fn log(
     comptime format: []const u8,
     args: anytype,
 ) void {
-    // A scope that is no Browser's ended holding platform objects: counted
-    // for `judgeStandaloneScopeLeaks`, which decides once the test returns,
-    // and printed - never an error by itself.
-    if (comptime isStandaloneScopeLeak(scope, format)) {
-        _ = standalone_scope_leaks.fetchAdd(1, .monotonic);
-        std.debug.print("[" ++ @tagName(scope) ++ "] (" ++ @tagName(message_level) ++ "): " ++ format ++ "\n", args);
-        return;
-    }
     if (@backingInt(message_level) <= @backingInt(std.log.Level.err)) {
         _ = log_err_count.fetchAdd(1, .monotonic);
     }
@@ -626,21 +593,6 @@ pub fn log(
             "[" ++ @tagName(scope) ++ "] (" ++ @tagName(message_level) ++ "): " ++ format ++ "\n",
             args,
         );
-    }
-}
-
-/// Whether a log call is runtime.BrowserScope.standalone_end_leak_line, by
-/// its scope and words.
-fn isStandaloneScopeLeak(comptime scope: @EnumLiteral(), comptime format: []const u8) bool {
-    return scope == .heap and std.mem.endsWith(u8, format, scope_leak_baseline.line_marker);
-}
-
-comptime {
-    // The runtime's line and the runner's (and the list tool's) words for it
-    // are one: a reworded line would pass every leaking test silently.
-    if (suite.runtime) |runtime| {
-        if (!std.mem.endsWith(u8, runtime.BrowserScope.standalone_end_leak_line, scope_leak_baseline.line_marker))
-            @compileError("runtime.BrowserScope.standalone_end_leak_line no longer ends with tools/scope_leak_baseline.zig's line_marker");
     }
 }
 

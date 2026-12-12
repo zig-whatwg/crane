@@ -1,0 +1,15 @@
+# Architecture: A read pass that caches what it reads multiplies every later update
+
+**Date**: 2026-12-12
+**Lesson**: When a cache is kept fresh by later updates, every pass that fills it adds to the work of each update after it. Before a pass reads something for every element, check whether that read caches it and what keeps the cached copy fresh afterwards.
+
+**Why**: Crane's step-16 style update re-resolves every pseudo-element style an element has cached (`UpdateWalk.update` lists `state.pseudo`), so that animations on generated boxes start without a read. The rendering step's image and font passes asked for the ::before and ::after style of every element, to look for images and generated text. Each such read resolved and cached a pseudo-element style, including on the many elements where no rule makes a ::before or ::after at all. From then on every update resolved three styles per element where one was needed. Nothing was wrong in any single function. The cost came from a reader whose side effect was enrolling every element in the updater's work.
+
+**What Happened**: Lane nyt1's trace of nytimes.com counted about 3.0 resolutions per walked element in every style walk, on both nytimes.com and espn.com (wpt-results/lanes/nyt1/predcl-c9b6e5cf0). The obvious suspect was the update walk's own ::before/::after rule, but that rule already used `Cached.generated`, Blink's HasPseudoElementStyle: it adds a ::before or ::after only where a rule can match. The multiplier came from the other loop, the one over pseudo-element styles already cached. The rendering step's two passes had cached them. Lane load119's red (`tests/html/load119_pseudo_walk_test.zig`) counted 3,006 resolutions for an update of 1,002 elements after the rendering steps had run. The fix ([rulings nyt1-1, load119-15, load119-16], F3a) is one predicate, `engine.pseudoMayGenerate`, applied in four places: the two passes skip a pseudo-element no rule makes, and so do the update walk and `flushForAnimations`. getComputedStyle still resolves such a pseudo-element on demand, and a test pins that. The update then resolved 1,002 styles. On the sites the resolutions per walked element fell from 2.5-3.0 to about 1.05: nytimes resolved 46-59k styles before DOMContentLoaded where it had resolved 137-148k, and espn about 24k after DOMContentLoaded where it had resolved about 75k.
+
+**Fix**:
+1. For a cache an updater keeps fresh, list everything that puts entries into it, not only the updater's own rule for which entries it adds.
+2. A pass that only needs to know whether something exists (a ::before with content, an image) asks the cheap predicate first (`Cached.generated`), and resolves only where the answer can be yes.
+3. Count the work per unit in a test. Resolutions per element, read from the style serial counter, showed the 3x at once, where timing alone did not.
+
+**Takeaway**: **A cache kept fresh by every update grows the update's work with every reader that fills it. Check what a read pass caches before letting it touch every element, and keep a count test of the work per element.**

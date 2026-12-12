@@ -37,14 +37,21 @@ pub const ImplError = error{
     NotImplemented,
 };
 
-/// The element's own state.
+/// The element's own state, kept by value in this interface's own State
+/// (runtime.OwnState): it owns nothing beyond its bytes, so the State block
+/// takes it back whichever exit the element leaves by - its deinit, or its
+/// Browser's final sweep for an orphan no deinit reached, which once left a
+/// block of the arena behind (GH #411).
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
+
+    pub const embedded_in_state = true;
 };
 
+const Own = runtime.OwnState(State, InternalState);
+
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start,
@@ -127,24 +134,17 @@ fn runSummaryActivation(summary: *runtime.Instance, event: *runtime.Instance) vo
 pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
     _ = StateType;
     _ = args;
-    // From the arena that holds the element's state, as every element's
-    // internal state is: an element in a tree is freed with its tree, and
-    // teardown does not always run `deinit` - a block from the context
-    // allocator leaked once per parsed details element.
-    const internal = try runtime.arenaOf(instance).create(InternalState);
+    // In the element's own State (runtime.OwnState): nothing to allocate,
+    // and nothing left when teardown does not run `deinit`.
+    const internal = try Own.create(instance);
     internal.* = .{ .allocator = allocator };
-    instance.getState(State).own._internal = internal;
 }
 
 /// HTMLDetailsElement's own teardown: the generated chain runs HTMLElement's after it.
 /// A toggle task still queued finds its hold emptied (node_holds) and does
 /// nothing.
 pub fn deinitOwn(instance: *runtime.Instance) void {
-    const state = instance.getState(State);
-    if (state.own._internal) |internal| {
-        runtime.arenaOf(instance).destroy(InternalState, internal);
-        state.own._internal = null;
-    }
+    Own.remove(instance);
 }
 
 /// Constructor implementation

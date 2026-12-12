@@ -29,9 +29,19 @@
 //! read it. Steps that need the instance (an edge to forget, a child to
 //! sever, a load to end) stay in the type's deinit, before `destroy`.
 //!
-//! A state that owns nothing beyond its block needs no registry and no
-//! sweep: take it from `runtime.arenaOf(instance)` and give it back there in
-//! the deinit; an orphan's block then goes with the arena.
+//! A state kept outside the State block must have an exit for the orphan
+//! too: the arena no longer frees wholesale. Since the per-block heap, a
+//! block taken from `runtime.arenaOf(instance)` that no deinit gave back is
+//! a block alive at its Browser's end, which the heap's leak report counts
+//! (GH #411: twelve element types left one, and the orphan's cached children
+//! and records with it). Prefer `runtime.OwnState` (Element's, the table and
+//! style elements'): the state is kept BY VALUE in the State
+//! (`embedded_in_state`), so the State block - which the final sweep returns
+//! (BrowserScope.releaseSweptNodes) - takes it back with no allocation and
+//! no registry; a state that owns something gives its `T.deinit` (no
+//! instance, document or realm) to a sweep, `OwnState.deinitAllAndClear`,
+//! installed in `.element_types`, which walks the Browser's live slots for
+//! the states no deinit removed.
 //!
 //! A state that may outlive its instance (a queued task still holding it)
 //! cannot be the arena's through the registry, whose `remove` returns the

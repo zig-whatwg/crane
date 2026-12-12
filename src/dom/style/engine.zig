@@ -323,6 +323,10 @@ pub const StyleEngine = struct {
         /// each sibling link it walked - while this Rare exists. A test
         /// reads it (tests/html/load119_owner_order_test.zig).
         tree_order_steps: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-17]): the elements the
+        /// step-16 update has walked (`UpdateWalk.update`) while this Rare
+        /// exists. A test reads it (tests/html/load119_kept_serial_read_test.zig).
+        update_walk_visits: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -755,6 +759,25 @@ pub const StyleEngine = struct {
             i += 1;
         }
         self.sheetsChanged();
+    }
+
+    /// The final sweep's exit for `element`, a sheet owner of this document
+    /// that no deinit reached (an orphan held past every realm's end, GH
+    /// #414): its entry goes, and any dead one, as `removeOwner` drops them -
+    /// and nothing else. No `sheetsChanged`: its resource invalidation reads
+    /// the document's realm (document_activity), which a Browser's end has
+    /// freed. The sheets will never be read again; the engine ends with its
+    /// document's sweep. Reads only `owners` and the entries' slab stamps.
+    pub fn ownerSwept(self: *StyleEngine, element: *runtime.Instance) void {
+        var i: usize = 0;
+        while (i < self.owners.items.len) {
+            const o = self.owners.items[i];
+            if (o.element == element or !o.live()) {
+                _ = self.owners.orderedRemove(i);
+                continue;
+            }
+            i += 1;
+        }
     }
 
     /// `owner` into `owners` at its place in shadow-including tree order, so
@@ -1786,8 +1809,13 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         } else false;
         if (must_resolve) {
             // Resolved while the update still owes its subtree a walk: the
-            // walk may not take its serial as its descendants' (Walk.resolved).
-            if (state.walk.subtree) state.walk.resolved = true;
+            // walk may not take its serial as its descendants' (Walk.resolved)
+            // unless the resolution kept it - a kept serial is the one their
+            // caches hold (the keep below reuses it), so only a moved one
+            // orphans them. Set after the resolution, where the kept serial
+            // is known.
+            const serial_before: u32 = if (state.cached) |c| c.serial else 0;
+            const subtree_marked = state.walk.subtree;
             if (forced == null) forced = script_timing.beginForcedStyleRecalculation(document);
             var reads: selector_matching.StateReads = .{};
             const event = styleChangeEvent(state.cached, res.key, is_focused_now, parent_base_serial, parent_volatile);
@@ -1851,6 +1879,10 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
                 .generated = res.generated,
                 .child_explicit_inheritance = child_explicit_inheritance,
             });
+            // A moved serial is the one the descendants' caches do not hold:
+            // the update's walk of this subtree may not take it as theirs
+            // (Walk.resolved). A kept one is, so they stand.
+            if (subtree_marked and state.cached.?.serial != serial_before) state.walk.resolved = true;
         }
         const cached = state.cached.?;
         if (i == lineage.items.len - 1) {
@@ -3477,9 +3509,33 @@ pub fn styleUnchangedSince(element: *runtime.Instance, since: StyleMark, now: St
     if (cached.parent_serial != parent_serial) return false;
     for (state.pseudo.items) |*p| {
         if (!std.mem.eql(u8, p.name, "before") and !std.mem.eql(u8, p.name, "after")) continue;
+        // One no rule makes has no box to select from (pseudoMayGenerate).
+        if (!cached.generated.has(p.name)) continue;
         if (!cachedUnchanged(&p.cached, since, now, false) or p.cached.parent_serial != cached.serial) return false;
     }
     return true;
+}
+
+/// Whether a rule can make `element`'s pseudo-element `name` - ::before,
+/// ::after or ::marker - a box: its cached style's Cached.generated (Blink's
+/// ComputedStyle::HasPseudoElementStyle, which Element::
+/// CanGeneratePseudoElement reads). True for any other name, and when the
+/// element has no cached style yet. One no rule makes has no box, no
+/// generated content and no animation: a rendering step's resource passes
+/// and the step-16 update pass it over, and its style is resolved when
+/// script reads it (getComputedStyle(element, '::before')). GitHub #119
+/// ([rulings nyt1-1, load119-15], F3a): those passes resolved and cached
+/// both of every element's, and each update resolved them again - three
+/// styles per element on nytimes.com and espn.com.
+pub fn pseudoMayGenerate(element: *runtime.Instance, name: []const u8) bool {
+    if (!isGeneratedPseudo(name)) return true;
+    const state = element_style.existingOf(element) orelse return true;
+    const cached = state.cached orelse return true;
+    return cached.generated.has(name);
+}
+
+fn isGeneratedPseudo(name: []const u8) bool {
+    return std.mem.eql(u8, name, "before") or std.mem.eql(u8, name, "after") or std.mem.eql(u8, name, "marker");
 }
 
 fn cachedUnchanged(cached: *const element_style.Cached, since: StyleMark, now: StyleMark, is_focused_now: bool) bool {
@@ -4414,13 +4470,18 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
         // The invalidated element first. When it keeps its serial (it
         // computed the style it had, and only subject-only changes reached
         // it: resolvedStyle), its descendants keep their caches: only the
-        // marked ones below it are walked. Not when anything resolved it
-        // since it was marked: its descendants may hold the serial it had
-        // before that resolution (Walk.resolved).
+        // marked ones below it are walked. Not when a read resolved it
+        // since it was marked and moved its serial: its descendants may hold
+        // the one it had before (Walk.resolved). A read that kept it left
+        // the cache valid (`invalidated` clear) with the serial they hold -
+        // it could keep it only because every mark was subject-only
+        // (keep_eligible) - so that element is a keep too (GitHub #119,
+        // [ruling load119-18]; Blink recalcs children only on a change of
+        // their parent's style, StyleRecalcChange).
         const keep_candidate = if (instanceOf(node)) |element| blk: {
             const state = element_style.existingOf(element) orelse break :blk false;
             const cached = state.cached orelse break :blk false;
-            break :blk cached.invalidated and cached.keep_serial and !state.walk.resolved;
+            break :blk !state.walk.resolved and (!cached.invalidated or cached.keep_serial);
         } else false;
         const serial = cachedSerialOf(node);
         if (try walk.update(node)) any_volatile = true;
@@ -4558,6 +4619,7 @@ const UpdateWalk = struct {
     fn update(self: *UpdateWalk, node: *NodeBase) !bool {
         const allocator = self.allocator;
         const element = instanceOf(node) orelse return false;
+        if (builtin.mode == .debug) countWalkVisit(element);
         // Walked: no mark of the invalidation's is left on it.
         if (element_style.existingOf(element)) |state| state.walk = .{};
         _ = resolvedStyle(element, null) catch return false;
@@ -4568,7 +4630,12 @@ const UpdateWalk = struct {
         // may replace the list's entries.
         for (self.names.items) |n| allocator.free(n);
         self.names.clearRetainingCapacity();
-        for (state.pseudo.items) |p| try self.names.append(allocator, try allocator.dupe(u8, p.name));
+        for (state.pseudo.items) |p| {
+            // A ::before, ::after or ::marker no rule makes has no box and
+            // no animation: its style is resolved when read (pseudoMayGenerate).
+            if (isGeneratedPseudo(p.name)) if (state.cached) |c| if (!c.generated.has(p.name)) continue;
+            try self.names.append(allocator, try allocator.dupe(u8, p.name));
+        }
         // ::before, ::after and ::marker too, when an author sheet styles
         // one of them and a rule can match the element's
         // (Cached.generated): their CSS animations and transitions start at
@@ -4585,6 +4652,15 @@ const UpdateWalk = struct {
         return any_volatile;
     }
 };
+
+/// Debug builds: one element walked by the step-16 update, counted on its
+/// document's engine (Rare.update_walk_visits) when that has its Rare state.
+fn countWalkVisit(element: *runtime.Instance) void {
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
+    const engine = hooks.engineOf(document) orelse return;
+    const rare = engine.rare orelse return;
+    rare.update_walk_visits += 1;
+}
 
 /// The serial of `node`'s cached style; 0 when it has none.
 fn cachedSerialOf(node: *NodeBase) u32 {
@@ -4681,6 +4757,8 @@ pub fn flushForAnimations(root: *runtime.Instance, subtree: bool) void {
                 names.deinit(allocator);
             }
             for (state.pseudo.items) |p| {
+                // One no rule makes runs no animation (pseudoMayGenerate).
+                if (isGeneratedPseudo(p.name)) if (state.cached) |c| if (!c.generated.has(p.name)) continue;
                 const copy = allocator.dupe(u8, p.name) catch break;
                 names.append(allocator, copy) catch {
                     allocator.free(copy);
