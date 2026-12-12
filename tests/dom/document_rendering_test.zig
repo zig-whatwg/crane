@@ -115,7 +115,7 @@ test "Document owns blockers before body and removal and token writes erase them
     try std.testing.expect(rendering.contains(document, script));
     try interfaces.Element.call_setAttribute(script, runtime.DOMString.initInterned("blocking"), .{ .domstring = runtime.DOMString.initInterned("render") });
     const tokens = try interfaces.HTMLScriptElement.get_blocking(script);
-    defer interfaces.DOMTokenList.deinit(tokens);
+    defer runtime.Instance.deinit(tokens);
     try std.testing.expect(tokens == try interfaces.HTMLScriptElement.get_blocking(script));
     try std.testing.expect(try interfaces.DOMTokenList.call_supports(tokens, runtime.DOMString.initInterned("RENDER")));
     try std.testing.expect(!(try interfaces.DOMTokenList.call_supports(tokens, runtime.DOMString.initInterned("unknown"))));

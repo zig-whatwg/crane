@@ -122,7 +122,7 @@ test "a node is still an EventTarget: its ancestry ends with EventTarget's State
 
     // A target that is no node keeps its EventTarget State.
     const target = try interfaces.EventTarget.init(testing.allocator, &page.ctx);
-    defer interfaces.EventTarget.deinit(target);
+    defer runtime.Instance.deinit(target);
     try testing.expect(target.implements(interfaces.EventTarget.State));
     try testing.expect(target.stateAs(interfaces.EventTarget.State) != null);
     try testing.expect(!target.implements(interfaces.Node.State));

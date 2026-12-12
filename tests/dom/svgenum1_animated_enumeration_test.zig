@@ -54,7 +54,7 @@ test "textPath side: initial left, keywords match case-sensitively, baseVal writ
     const text_path = try interfaces.SVGTextPathElement.init(allocator, &realm.ctx);
     defer interfaces.SVGTextPathElement.deinit(text_path);
     const side = try interfaces.SVGTextPathElement.get_side(text_path);
-    defer Enumeration.deinit(side);
+    defer runtime.Instance.deinit(side);
     try testing.expectEqual(side, try interfaces.SVGTextPathElement.get_side(text_path));
 
     try expectValue(side, 1); // TEXTPATH_SIDETYPE_LEFT, the initial value
@@ -83,9 +83,9 @@ test "textPath method and spacing keep their own tables and initial values" {
     const text_path = try interfaces.SVGTextPathElement.init(allocator, &realm.ctx);
     defer interfaces.SVGTextPathElement.deinit(text_path);
     const method = try interfaces.SVGTextPathElement.get_method(text_path);
-    defer Enumeration.deinit(method);
+    defer runtime.Instance.deinit(method);
     const spacing = try interfaces.SVGTextPathElement.get_spacing(text_path);
-    defer Enumeration.deinit(spacing);
+    defer runtime.Instance.deinit(spacing);
     try expectValue(method, 1); // TEXTPATH_METHODTYPE_ALIGN
     try expectValue(spacing, 2); // TEXTPATH_SPACINGTYPE_EXACT
     try Enumeration.set_baseVal(method, 2);
@@ -103,7 +103,7 @@ test "marker orientType: auto and auto-start-reverse by keyword, anything else a
     const marker = try interfaces.SVGMarkerElement.init(allocator, &realm.ctx);
     defer interfaces.SVGMarkerElement.deinit(marker);
     const orient_type = try interfaces.SVGMarkerElement.get_orientType(marker);
-    defer Enumeration.deinit(orient_type);
+    defer runtime.Instance.deinit(orient_type);
 
     try expectValue(orient_type, 2); // SVG_MARKER_ORIENT_ANGLE: the initial "0"
     try setAttr(marker, "orient", "auto");
@@ -127,7 +127,7 @@ test "marker orientType: auto and auto-start-reverse by keyword, anything else a
     try expectAttr(marker, "orient", "0");
 
     const units = try interfaces.SVGMarkerElement.get_markerUnits(marker);
-    defer Enumeration.deinit(units);
+    defer runtime.Instance.deinit(units);
     try expectValue(units, 2); // SVG_MARKERUNITS_STROKEWIDTH
     try Enumeration.set_baseVal(units, 1);
     try expectAttr(marker, "markerUnits", "userSpaceOnUse");
@@ -140,7 +140,7 @@ test "feComposite operator: lighter is 7, as Firefox and WebKit number it" {
     const composite = try interfaces.SVGFECompositeElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFECompositeElement.deinit(composite);
     const operator = try interfaces.SVGFECompositeElement.get_operator(composite);
-    defer Enumeration.deinit(operator);
+    defer runtime.Instance.deinit(operator);
     try expectValue(operator, 1); // OVER
     try setAttr(composite, "operator", "lighter");
     try expectValue(operator, 7);
@@ -161,7 +161,7 @@ fn expectUnits(comptime Iface: type, comptime Owner: type, comptime getter: []co
     const element = try Iface.init(allocator, &realm.ctx);
     defer Iface.deinit(element);
     const units = try @field(Owner, getter)(element);
-    defer Enumeration.deinit(units);
+    defer runtime.Instance.deinit(units);
     try expectValue(units, initial);
     try setAttr(element, attribute, "userSpaceOnUse");
     try expectValue(units, 1); // SVG_UNIT_TYPE_USERSPACEONUSE
@@ -196,7 +196,7 @@ test "an animated enumeration whose element was torn down reports an invalid sta
         interfaces.SVGTextElement.deinit(text);
         return err;
     };
-    defer Enumeration.deinit(length_adjust);
+    defer runtime.Instance.deinit(length_adjust);
     try expectValue(length_adjust, 1); // LENGTHADJUST_SPACING
     interfaces.SVGTextElement.deinit(text);
     try testing.expectError(error.InvalidStateError, Enumeration.get_baseVal(length_adjust));

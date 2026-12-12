@@ -27,7 +27,7 @@ const Page = struct {
         errdefer self.scope.deinit();
         self.context.browser_scope = &self.scope;
         self.window = try interfaces.Window.init(allocator, &self.context);
-        errdefer interfaces.Window.deinit(self.window);
+        errdefer runtime.Instance.deinit(self.window);
         self.document = blk: {
             const document = try interfaces.Document.init(allocator, &self.context);
             errdefer interfaces.Document.deinit(document);
@@ -45,7 +45,7 @@ const Page = struct {
     }
 
     fn deinit(self: *Page) void {
-        interfaces.Window.deinit(self.window);
+        runtime.Instance.deinit(self.window);
         dom.teardown_sweeps.runAll(&self.scope);
         self.scope.deinit();
         self.context.deinit();
@@ -90,13 +90,13 @@ fn readWithFailures(failing: std.mem.Allocator, page: *Page, canonical: []const 
     const style = try interfaces.CSSStyleProperties.initWith(failing, &page.context, .{
         .computed_for = dom.style.ComputedFor{ .element = page.target },
     });
-    defer interfaces.CSSStyleProperties.deinit(style);
+    defer runtime.Instance.deinit(style);
     try expectPair(style, canonical, alias, expected, alias_expected);
 }
 
 fn checkComputed(page: *Page, canonical: []const u8, alias: []const u8, expected: []const u8, alias_expected: []const u8) !void {
     const style = try page.computed();
-    defer interfaces.CSSStyleProperties.deinit(style);
+    defer runtime.Instance.deinit(style);
     try expectPair(style, canonical, alias, expected, alias_expected);
     try testing.checkAllAllocationFailures(allocator, readWithFailures, .{ page, canonical, alias, expected, alias_expected });
 }

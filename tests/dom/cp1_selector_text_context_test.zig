@@ -29,7 +29,7 @@ fn rejected(context: runtime.Context, nested: bool) !Work {
     const outer = list.items[0];
     const child = if (nested) outer.children().?.items[0] else outer;
     const object = try interfaces.CSSStyleRule.initWith(a, context, .{ .css_rule = child });
-    defer interfaces.CSSStyleRule.deinit(object);
+    defer runtime.Instance.deinit(object);
     const compiled = try record.contentsOf(.{ .allocator = allocator });
     _ = try record.namespaceMap(object);
     const version = record.contents_version;

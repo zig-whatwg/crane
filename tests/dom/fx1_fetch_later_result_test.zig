@@ -12,7 +12,7 @@ fn initialResult() !void {
     var ctx = try runtime.ContextData.init(allocator, .{});
     defer ctx.deinit();
     const result = try interfaces.FetchLaterResult.init(allocator, &ctx);
-    defer interfaces.FetchLaterResult.deinit(result);
+    defer runtime.Instance.deinit(result);
     try std.testing.expect(!try interfaces.FetchLaterResult.get_activated(result));
 }
 

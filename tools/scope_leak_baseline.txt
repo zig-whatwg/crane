@@ -3,60 +3,19 @@
 # name per line, as the test runner names it. It only goes down:
 # regenerate it (zig build scope-leak-baseline -- --update ...), never
 # add a name by hand - free what the test makes instead.
-bx1_transform_alias_test.test.computed transform alias uses the canonical resolver in every display case
-bx1_transform_alias_test.test.overflowed transform alias retains the resolved matrix and own-none rule
-bx1_transform_alias_test.test.perspective wrapper already shares canonical computed readback
-bx1_transform_alias_test.test.text orientation wrapper preserves its own spelling after resolution
 ce_adopt_node_test.test.adoptNode moves a detached element's live range to the new document
 ce_adopt_node_test.test.adoptNode removes a parented element and relocates its live range
 cf_navigation_report_test.test.navigation response reporting copies and releases legacy and modern snapshots, including OOM
-characterdata_code_units_test.test.Range stringifies its Text boundaries by code units
-characterdata_code_units_test.test.normalize joins the halves and moves a range by code units
-characterdata_code_units_test.test.replace data moves live range offsets by code units
-ci1_font_alias_test.test.font stretch alias has one canonical declaration and the owner names API controls registration
-construction_chain_test.test.a CookieStore made with or without its construction argument is torn down whole
-cp1_css_rule_tree_test.test.selectorText and CSSOM edits rebuild nested descendants
 cp1_inserted_import_encoding_test.test.CSSOM-inserted import inherits a parsed detached parent's encoding
-cp1_nesting_sharing_mutation_test.test.child deletion releases its shared parent references after re-resolution
-cp1_nesting_sharing_mutation_test.test.flat-parent insertion promotes its selector atomically at every allocation failure
-cp1_nesting_sharing_mutation_test.test.parent deletion preserves shared selectors until their last holder releases
-cp1_nesting_sharing_mutation_test.test.replacing a parent creates a new node while old child selectors remain readable
-cp1_nesting_sharing_mutation_test.test.sheet teardown leaves independently held shared selectors readable
-cp1_selector_text_context_test.test.invalid nested selectorText preserves its parent and adds no parent allocation
-cp1_selector_text_context_test.test.invalid selectorText preserves an ordinary flat rule without promotion
-crash1_range_depth_test.test.cloneContents: a start and an end 3,000 levels deep clone as two chains, the tree untouched
-crash1_range_depth_test.test.deleteContents: a range from 10,000 levels deep to 10,000 levels deep
-crash1_range_depth_test.test.extractContents: a start 3,000 levels below the common ancestor comes out as one clone chain
-crash1_range_depth_test.test.extractContents: an end 3,000 levels below the common ancestor comes out as one clone chain
-crash1_range_depth_test.test.toString: a CDATASection is a Text node - at the boundaries and contained
-crash1_range_depth_test.test.toString: a range from 10,000 levels deep to 10,000 levels deep
-crash1_range_differential_test.test.extract, clone the contents, deleteContents and the stringifier agree with DOM 5.5's steps on 600 random ranges
-crash1_state_casts_test.test.dom.range_boundaries: a div has no Range state - no live points, no boundaries
-crash1_state_casts_test.test.dom.selection: a div is no Selection - binding a document or a range's mutation leaves it alone
 custom_elements_test.test.CallbackArgs - adopted variant
 custom_elements_test.test.Reaction - callback with adopted args
 custom_elements_test.test.element reaction queue - get or create
 custom_elements_test.test.element reaction queue - removal
-document_rendering_test.test.Document owns blockers before body and removal and token writes erase them
 dom_node_names_test.test.createDocument makes an XMLDocument, whole, and its clone is one too
-dp1_domparser_surrogates_test.test.dp1 XML DOMParser replaces lone surrogates in its owned input
-ev1_event_path_differential_test.test.the event path across shadow trees matches DOM 2.9 steps 4-6.11, read literally, on random trees
-event_dispatch_test.test.Event's IDL getters read the dispatch state the dispatcher writes
-event_dispatch_test.test.an event keeps a relatedTarget through a record of its own, and has none when the record cannot be made
-event_dispatch_test.test.createEvent leaves the initialized flag unset until initEvent
-event_dispatch_test.test.initEvent releases the type string it replaces
-event_dispatch_test.test.initEvent stores a type string the Event owns
-event_dispatch_test.test.inner event creation steps initialize an Event subclass's Event attributes through the steps Event installs
-event_dispatch_test.test.the constructor sets the initialized flag
-event_handler_defaults_test.test.handler attributes initially return null and accept null on initialized targets
-fm1_font_palette_rule_test.test.CSSFontPaletteValuesRule getters survive delete and serialized reinsertion
 fx1_deferred_owner_reconcile_test.test.deferred owner preparation frees the taken request under every allocation failure
 fx1_deferred_owner_reconcile_test.test.deferred owner quota cannot underflow for a maximal pending request length
 fx1_deferred_owner_reconcile_test.test.deferred owner snapshots client policy and disables service workers
 fx1_deferred_owner_reconcile_test.test.deferred owner top-level allocation distinguishes 640 KiB from the minimal reservation
-fx1_fetch_later_result_test.test.FetchLaterResult is not activated when constructed
-instance_bridge_test.test.an object that is no node has no NodeBase, and asking reads nothing of it
-maj5_cssom_test.test.-webkit-filter and -webkit-transition are legacy name aliases
 media.objects_test.test.MediaError creation preserves every defined code and an empty message
 media.objects_test.test.TextTrack creation and updates own the attribute strings and one readiness state
 media.objects_test.test.a severed track changes mode without reading its former element
@@ -72,7 +31,6 @@ mx2_worker_mixed_settings_test.test.worker mixed content: callback agrees with t
 mx2_worker_mixed_settings_test.test.worker mixed content: dedicated, shared and service client snapshots use the scope origin
 mx2_worker_mixed_settings_test.test.worker mixed content: the origin restriction callback allocates nothing
 nm2_one_rare_block_test.test.an element's fields and its node's fields are one block, freed once at both exits (poisoning allocator)
-nm3_node_listeners_rare_test.test.a node is still an EventTarget: its ancestry ends with EventTarget's State, with no bytes behind it
 om1_style_value_default_test.test.Q189 default CSSStyleValue owns a non-throwing placeholder copy
 om1_style_value_default_test.test.Q190 CSSImageValue without native payload retains the default
 om1_style_value_default_test.test.Q190 abstract CSSColorValue retains the default
@@ -82,51 +40,14 @@ om1_style_value_default_test.test.Q190 native CSSLab retains its routed default
 om1_style_value_default_test.test.Q190 native CSSOKLCH retains its routed default
 om1_style_value_default_test.test.Q190 native CSSOKLab retains its routed default
 om1_style_value_default_test.test.Q190 native CSSRGB retains its routed default
-permission_status_test.test.permissions getters cache per navigator and statuses are EventTargets
 pm2_permission_key_ownership_test.test.owned permission registration consumes its key only on success under allocation failure
 pm2_permission_key_ownership_test.test.owned permission registration copies a different allocator's key and consumes it only on success
 pm2_permission_key_ownership_test.test.permission key construction transfers on success and keeps caller ownership on every allocation failure
 pm2_permission_origin_test.test.a worker without a captured owner has no invented top-level permission origin
 pm2_permission_origin_test.test.permission keys use the top-level origin for a top window and a cross-origin child
 pm2_worker_origin_oom_test.test.pm2 hosted worker scope unwinds its own state when a settings copy fails
-pr1_property_registry_test.test.pr1 CSSPropertyRule uses the generated CSSRule ownership chain
-range_comparison_order_test.test.Range comparison oracle: sibling subtrees have opposite document positions
-range_intersection_edges_test.test.Range intersectsNode: touching either boundary is not an intersection
-rare1_style_declaration_state_test.test.computed: a construction that runs out of memory leaves no state behind
-rare1_style_declaration_state_test.test.computed: getComputedStyle reads the element's resolved style, read-only, and holds its element
-rare1_style_declaration_state_test.test.detached: a declaration of its own keeps its block until it goes
 shadow_hosts.test.hostDestroyed forwards to the installed implementation
 shadow_hosts.test.hostDestroyed without an installed implementation does nothing
-smil2_svg_a_target_test.test.SVG a.target reflects the target attribute as an animated string
-svg_animated_href_test.test.SVG href falls back to xlink only while href is absent
-svg_animated_href_test.test.SVG href reflects updates through either the element or the animated string
-svg_animated_href_test.test.an SVG animated href safely observes forced native element teardown
-svg_class_name_test.test.SVG className reflects both directions without a deprecated namespace
-svgenum1_animated_enumeration_test.test.an animated enumeration whose element was torn down reports an invalid state
-svgenum1_animated_enumeration_test.test.feComposite operator: lighter is 7, as Firefox and WebKit number it
-svgenum1_animated_enumeration_test.test.marker orientType: auto and auto-start-reverse by keyword, anything else an angle
-svgenum1_animated_enumeration_test.test.textPath method and spacing keep their own tables and initial values
-svgenum1_animated_enumeration_test.test.textPath side: initial left, keywords match case-sensitively, baseVal writes the keyword
-svgenum1_animated_enumeration_test.test.the SVGUnitTypes owners each start from their own initial value
-svgtyped1_length_test.test.SVGLength reflecting rect.x: units kept, absolute units resolved, written back
-svgtyped1_length_test.test.createSVGLength: a detached length, percentages against 100 and em against 16px
-svgtyped1_length_test.test.each element's initial values: filter -10%/120%, filter primitives 0%/100%, marker 3, radial 50%
-svgtyped1_scalar_reflection_test.test.SVGAnimatedAngle: orient's angle, 0 unspecified for a keyword, written back through SVGAngle
-svgtyped1_scalar_reflection_test.test.SVGAnimatedBoolean: "true" or "false" exactly, false otherwise
-svgtyped1_scalar_reflection_test.test.SVGAnimatedInteger: <integer> syntax, order's pair defaulting its second to its first
-svgtyped1_scalar_reflection_test.test.SVGAnimatedNumber pairs: one attribute, two numbers, the second defaulting to the first
-svgtyped1_scalar_reflection_test.test.SVGAnimatedNumber: feDropShadow's own initial values, stop offset's percentage, pathLength
-svgtyped1_scalar_reflection_test.test.SVGAnimatedNumber: the attribute through CSS <number> syntax, the initial value when absent or invalid
-svgtyped1_scalar_reflection_test.test.SVGAnimatedPreserveAspectRatio: xMidYMid meet initially; align and meetOrSlice write the attribute
-svgtyped1_scalar_reflection_test.test.SVGMarkerElement.orient reflects the orient attribute as a string; orientType and orientAngle follow it
-svgtyped1_scalar_reflection_test.test.createSVGAngle: a detached angle, its value its own
-svgtyped1_scalar_reflection_test.test.filter primitives' in, in2 and result reflect as SVGAnimatedString
 vars2_registered_engine_test.test.an @property rule's initial value and syntax reach the cascade, and leave with the rule
-websocket_api_validation_test.test.WebSocket close validation precedes state changes and counts UTF-8 bytes
-websocket_api_validation_test.test.WebSocket validates URL and protocols without leaking partial state
-wk4_worker_origin_record_test.test.a data: worker's origin is one opaque record, the same each time
-wk4_worker_origin_record_test.test.a worker with a tuple origin keeps it as a record, rebuilt from its serialization
-wk4_worker_origin_record_test.test.two data: workers have two opaque origins
 xhr_engine_less_owner_test.test.engine-less asynchronous XHR clears native pending link when swept
 xhr_engine_less_owner_test.test.engine-less document discard clears the still-live XHR pending link
-xpath_api_test.test.XPath compiled grammar releases native allocations on success and syntax errors

@@ -95,7 +95,7 @@ const Page = struct {
 
     fn range(self: *Page, start: *runtime.Instance, start_offset: u32, end: *runtime.Instance, end_offset: u32) !*runtime.Instance {
         const r = try interfaces.Document.call_createRange(self.document);
-        errdefer interfaces.Range.deinit(r);
+        errdefer runtime.Instance.deinit(r);
         try interfaces.Range.call_setStart(r, start, start_offset);
         try interfaces.Range.call_setEnd(r, end, end_offset);
         return r;
@@ -175,7 +175,7 @@ test "extractContents: a start 3,000 levels below the common ancestor comes out 
             const mid_div = (try interfaces.Node.get_parentNode(mid)).?;
             const end = try page.shallow("wxyz");
             const r = try page.range(start, 2, end, 2);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
 
             const fragment = try interfaces.Range.call_extractContents(r);
             defer dom.node_creation.destroyUninserted(fragment);
@@ -206,7 +206,7 @@ test "extractContents: an end 3,000 levels below the common ancestor comes out a
             const mid_div = (try interfaces.Node.get_parentNode(mid)).?;
             const end = try page.chain(page.body, contents_depth, "wxyz");
             const r = try page.range(start, 2, end, 2);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
 
             const fragment = try interfaces.Range.call_extractContents(r);
             defer dom.node_creation.destroyUninserted(fragment);
@@ -233,7 +233,7 @@ test "cloneContents: a start and an end 3,000 levels deep clone as two chains, t
             _ = try page.shallow("MID");
             const end = try page.chain(page.body, contents_depth, "wxyz");
             const r = try page.range(start, 2, end, 2);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
 
             const fragment = try interfaces.Range.call_cloneContents(r);
             defer dom.node_creation.destroyUninserted(fragment);
@@ -263,7 +263,7 @@ test "deleteContents: a range from 10,000 levels deep to 10,000 levels deep" {
             _ = try page.shallow("MID");
             const end = try page.chain(page.body, depth, "wxyz");
             const r = try page.range(start, 2, end, 2);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
 
             try interfaces.Range.call_deleteContents(r);
 
@@ -287,7 +287,7 @@ test "toString: a range from 10,000 levels deep to 10,000 levels deep" {
             _ = try page.chain((try interfaces.Node.get_parentNode(mid)).?, 3, "-in-");
             const end = try page.chain(page.body, depth, "wxyz");
             const r = try page.range(start, 2, end, 2);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
 
             const s = try interfaces.Range.serialize(r);
             defer r.ctx.allocator.free(s);
@@ -300,9 +300,12 @@ test "toString: a CDATASection is a Text node - at the boundaries and contained"
     var page: Page = undefined;
     try page.open();
     defer page.close();
-    // CDATA sections exist only in XML documents.
+    // CDATA sections exist only in XML documents. The getter makes the
+    // DOMImplementation for its caller (a wrapper frees it in a page).
+    const implementation = try interfaces.Document.get_implementation(page.document);
+    defer runtime.Instance.deinit(implementation);
     const xml = try interfaces.DOMImplementation.call_createDocument(
-        try interfaces.Document.get_implementation(page.document),
+        implementation,
         null,
         str("root"),
         .notPassed(),
@@ -317,7 +320,7 @@ test "toString: a CDATASection is a Text node - at the boundaries and contained"
     _ = try interfaces.Node.call_appendChild(root, last);
 
     const r = try interfaces.Document.call_createRange(xml);
-    defer interfaces.Range.deinit(r);
+    defer runtime.Instance.deinit(r);
     try interfaces.Range.call_setStart(r, first, 1);
     try interfaces.Range.call_setEnd(r, last, 2);
     const across = try interfaces.Range.serialize(r);

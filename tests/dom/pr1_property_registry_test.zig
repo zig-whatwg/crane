@@ -162,7 +162,7 @@ test "pr1 CSSPropertyRule uses the generated CSSRule ownership chain" {
     const tree = try sheet.rulesWith(.{ .allocator = allocator });
     try testing.expectEqual(@as(usize, 1), tree.items.len);
     const object = try interfaces.CSSPropertyRule.initWith(allocator, &page.context, .{ .css_rule = tree.items[0] });
-    defer interfaces.CSSPropertyRule.deinit(object);
+    defer runtime.Instance.deinit(object);
     var name = try interfaces.CSSPropertyRule.get_name(object);
     defer name.deinit(allocator);
     try testing.expectEqualStrings("--native", name.asSlice());
