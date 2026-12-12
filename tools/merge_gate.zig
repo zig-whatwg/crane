@@ -44,8 +44,9 @@
 //!   clears the unstable WPT verify entries of that file only, and every
 //!   entry it clears is printed), evidence-stands (`<path>\t<the
 //!   evidence's tree>\t<why>`: below), flaky (GitHub #210: below),
-//!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below) and floor-moved
-//!   (`<suite>\t<to suite>[,<to suite>...]`: below). An id
+//!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below), floor-moved
+//!   (`<suite>\t<to suite>[,<to suite>...]`: below) and floor-removed
+//!   (`<suite>`: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]` - the newest such line,
 //!   since two lanes that reuse a name reuse its ids: a lane cannot rule on
@@ -164,7 +165,20 @@
 //! main's `floor-moved` ruling - `<suite>\t<to suite>[,<to suite>...]` - when
 //! the run's count across it and the suites named reaches the reference's
 //! count across them within the same slack; each named suite is still held
-//! to its own count.
+//! to its own count. A suite that left the build (lane mgfix1, post-audit
+//! 407: drain1's #409 deleted tools-scope_leak_baseline with its tool, and
+//! the reference - nyt1's run from before it, newer by commit time than any
+//! run after it - refused every lane since) is read from the build files
+//! (build.zig and the files it imports by path), where its name is a quoted
+//! string: named at the reference's tree and at none of the run's merge
+//! base, the run's tree or the tip, main removed it, and it is not expected;
+//! named at the run's merge base but not at the run's tree or the tip, the
+//! branch removed it, and it stands by main's `floor-removed` ruling
+//! (`<suite>`); still named at the run's tree or the tip, it did not run
+//! though the build has it, and no ruling excuses it. A name the build
+//! computes (wpt_runner-<stem>, tests-<dir>) is in no build file, so the
+//! floor holds for it and a `floor-removed` ruling is refused; post-audit 408
+//! is the build's own record of the suites it registered.
 //!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
@@ -2065,7 +2079,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved", @"floor-removed" };
 
 pub const Ruling = struct {
     id: []const u8,
@@ -2138,6 +2152,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
         }
         if (kind == .@"floor-moved" and (try FloorMoved.parse(arena, key)) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-moved wants <id>\\tfloor-moved\\t<suite>\\t<to suite>[,<to suite>...] (suite names as the launcher prints them, none the suite itself)", .{n}));
+            continue;
+        }
+        if (kind == .@"floor-removed" and !FloorMoved.suiteName(key)) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-removed wants <id>\\tfloor-removed\\t<suite> (the suite's name as the launcher prints it)", .{n}));
             continue;
         }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
@@ -2341,6 +2359,20 @@ fn floorMovedRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite
         var buf: [256]u8 = undefined;
         if (rulingSource(held, r.id, &buf) == null) continue;
         return .{ .ruling = r, .key = k };
+    }
+    return null;
+}
+
+/// Main's `floor-removed` ruling for `suite` (lane mgfix1, post-audit 407),
+/// with its held-files line, or null. Its key is the suite alone: a suite
+/// the branch deletes from the build with its tool (drain1's
+/// tools-scope_leak_baseline, #409), which `floor-moved` cannot record.
+fn floorRemovedRuling(rulings: []Ruling, held: []const u8, suite: []const u8) ?*Ruling {
+    for (rulings) |*r| {
+        if (r.kind != .@"floor-removed" or !mem.eql(u8, r.key, suite)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return r;
     }
     return null;
 }
@@ -2925,6 +2957,56 @@ pub const Context = struct {
         return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files, {d} gate data files and {d} files of main's the lane does not touch{s}", .{ tree[0..10], docs, tests, data, main_only, stood.items }) };
     }
 
+    /// Where `tree`'s build files name `suite` as a quoted string (lane
+    /// mgfix1, post-audit 407): build.zig, then each .zig file it imports by
+    /// path (`buildImports`). `unreadable` when one of them cannot be read
+    /// there: absence is then not shown.
+    fn suiteInBuild(c: *Context, tree: []const u8, suite: []const u8) !union(enum) { named: []const u8, absent, unreadable } {
+        const build = (try c.git.show(c.arena, tree, "build.zig")) orelse return .unreadable;
+        const quoted = try std.fmt.allocPrint(c.arena, "\"{s}\"", .{suite});
+        if (mem.indexOf(u8, build, quoted) != null) return .{ .named = "build.zig" };
+        for (try buildImports(c.arena, build)) |p| {
+            const text = (try c.git.show(c.arena, tree, p)) orelse return .unreadable;
+            if (mem.indexOf(u8, text, quoted) != null) return .{ .named = p };
+        }
+        return .absent;
+    }
+
+    /// Whether a suite the floor's reference ran (at `ref_tree`) and a run
+    /// (at `run_tree`, merge base `run_base`) did not has left the build
+    /// (lane mgfix1, post-audit 407): `main` - the reference's build files
+    /// name it and none do at the run's merge base, the run's tree or the
+    /// tip, so main's history removed it (drain1's #409 deleted
+    /// tools-scope_leak_baseline, and the floor's reference, nyt1's run from
+    /// before it, refused every lane after); `lane` - the build files name it
+    /// at the run's merge base and not at the run's tree or the tip, so the
+    /// branch removed it; `built` - the build files still name it at the
+    /// run's tree or the tip: it did not run though the build has it;
+    /// `unknown` - the reference's build files do not name it (a name the
+    /// build computes: wpt_runner-<stem>, tests-<dir>) or cannot be read, so
+    /// whether it left cannot be read from them. The record that would
+    /// answer every suite - the build printing what it registered - is
+    /// post-audit 408.
+    fn suiteRemoval(c: *Context, suite: []const u8, ref_tree: []const u8, run_base: []const u8, run_tree: []const u8) !union(enum) { main: []const u8, lane: []const u8, built: []const u8, unknown: []const u8 } {
+        const a = c.arena;
+        const ref_path = switch (try c.suiteInBuild(ref_tree, suite)) {
+            .named => |p| p,
+            .absent => return .{ .unknown = try std.fmt.allocPrint(a, "no build file of the reference's tree {s} names \"{s}\" (a name the build computes), so whether it left the build cannot be read from them", .{ ref_tree[0..@min(10, ref_tree.len)], suite }) },
+            .unreadable => return .{ .unknown = try std.fmt.allocPrint(a, "the build files of the reference's tree {s} cannot be read", .{ref_tree[0..@min(10, ref_tree.len)]}) },
+        };
+        for ([_][]const u8{ run_tree, c.tip }) |t| switch (try c.suiteInBuild(t, suite)) {
+            .named => |p| return .{ .built = try std.fmt.allocPrint(a, "{s} at {s} still names \"{s}\"", .{ p, t[0..@min(10, t.len)], suite }) },
+            .absent => {},
+            .unreadable => return .{ .unknown = try std.fmt.allocPrint(a, "the build files at {s} cannot be read", .{t[0..@min(10, t.len)]}) },
+        };
+        const where = try std.fmt.allocPrint(a, "no build file does at the run's tree {s} or the tip {s}", .{ run_tree[0..@min(10, run_tree.len)], c.tip[0..@min(10, c.tip.len)] });
+        return switch (try c.suiteInBuild(run_base, suite)) {
+            .named => |p| .{ .lane = try std.fmt.allocPrint(a, "{s} names it at the run's merge base {s}, and {s}", .{ p, run_base[0..@min(10, run_base.len)], where }) },
+            .absent => .{ .main = try std.fmt.allocPrint(a, "{s} named it at the reference's tree {s}, and none at the run's merge base {s}; {s}", .{ ref_path, ref_tree[0..@min(10, ref_tree.len)], run_base[0..@min(10, run_base.len)], where }) },
+            .unreadable => .{ .unknown = try std.fmt.allocPrint(a, "the build files at the run's merge base {s} cannot be read", .{run_base[0..@min(10, run_base.len)]}) },
+        };
+    }
+
     /// The commits main's (or the user's) held-files lines for ruling `id`
     /// name - each word of 7 to 40 hex digits git resolves to a commit, as
     /// written - for a waiver whose rulings.txt line names no tree (`waiverRuled`).
@@ -3043,9 +3125,20 @@ pub fn floorBase(arena: Allocator, git: Git, run_tree: []const u8, main_ref: []c
 /// across it and the suites the ruling names reaches the reference's count
 /// across them, within the same slack; each named suite is still held to its
 /// own count.
+///
+/// A suite the reference ran and this run did not may have left the build
+/// (lane mgfix1, post-audit 407; `Context.suiteRemoval`): when main's history
+/// removed it - its name quoted in the reference's build files and in none
+/// at the run's merge base, the run's tree or the tip - it is not expected
+/// here; when the branch removed it, it stands only by main's `floor-removed`
+/// ruling; while the build still names it, or when the build files cannot
+/// say (a name the build computes), the floor holds and no ruling excuses it.
 const FloorCheck = struct { problem: ?[]const u8 = null, moved: []const u8 = "" };
 
-fn floorProblem(arena: Allocator, it: Item, ref: Item, rulings: []Ruling, held: []const u8) !FloorCheck {
+fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !FloorCheck {
+    const arena = ctx.arena;
+    const rulings = ctx.rulings;
+    const held = ctx.held;
     const at = ref.tree[0..@min(10, ref.tree.len)];
     var moved: std.ArrayList(u8) = .empty;
     for (ref.suites) |rs| {
@@ -3065,7 +3158,33 @@ fn floorProblem(arena: Allocator, it: Item, ref: Item, rulings: []Ruling, held: 
             try moved.print(arena, "; {s} moved to {s} by [ruling {s}]: the reference ran {d} tests across them, this run {d}", .{ rs.name, names, fm.ruling.id, ref_total, run_total });
             continue;
         }
-        if (got == null) return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at }) };
+        if (got == null) {
+            const did_not_run = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
+            const removed_by = floorRemovedRuling(rulings, held, rs.name);
+            switch (try ctx.suiteRemoval(rs.name, ref.tree, run_base, it.tree)) {
+                .main => |how| {
+                    try moved.print(arena, "; {s} left the build on main: {s}", .{ rs.name, how });
+                    continue;
+                },
+                .lane => |how| {
+                    if (removed_by) |r| {
+                        r.used = true;
+                        try moved.print(arena, "; {s} removed by the branch by [ruling {s}]: {s}", .{ rs.name, r.id, how });
+                        continue;
+                    }
+                    return .{ .problem = try std.fmt.allocPrint(arena, "{s}, and the branch removed it from the build ({s}): main's `floor-removed` ruling (<id>\\tfloor-removed\\t{s})", .{ did_not_run, how, rs.name }) };
+                },
+                .built => |how| if (removed_by) |r| {
+                    r.used = true;
+                    return .{ .problem = try std.fmt.allocPrint(arena, "{s}; [ruling {s}] (floor-removed) cannot excuse it: {s} - a suite still in the build that did not run", .{ did_not_run, r.id, how }) };
+                },
+                .unknown => |why| if (removed_by) |r| {
+                    r.used = true;
+                    return .{ .problem = try std.fmt.allocPrint(arena, "{s}; [ruling {s}] (floor-removed) cannot be checked: {s}", .{ did_not_run, r.id, why }) };
+                },
+            }
+            return .{ .problem = did_not_run };
+        }
         return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at }) };
     }
     return .{ .moved = moved.items };
@@ -3506,7 +3625,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
                 const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
                 if (reference) |ref| {
-                    const fc = try floorProblem(arena, it, ref, ev.rulings, held);
+                    const fc = try floorProblem(&ctx, it, ref, run_base);
                     if (fc.problem) |p| {
                         if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
                         continue;
@@ -3514,7 +3633,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                     floor_line = if (fc.moved.len == 0)
                         try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
                     else
-                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
+                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved or left the build{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
                 } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
             };
             accepted = true;
