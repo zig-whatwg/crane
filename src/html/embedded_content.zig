@@ -193,6 +193,27 @@ pub fn elementGone(content: *Content) void {
     content.unref();
 }
 
+/// The element's Browser's final sweep reached it with no deinit - an orphan
+/// held past every realm's end (GH #411) - so its record ends here, reading
+/// no element, document or realm: its processing ends (fetch terminated,
+/// the agent's live list left), its navigable is released, and the record
+/// goes once nothing else holds it. A delayed load event is its document's,
+/// which ends with it.
+pub fn orphaned(content: *Content) void {
+    content.element_gone = true;
+    content.delayed_document = null;
+    advanceProcessing(content);
+    unregister(content);
+    terminateFetch(content);
+    content.kept_alive = false;
+    content.pending = 0;
+    if (content.integration) |integration| {
+        content.integration = null;
+        dom.navigables.releaseContentNavigable(integration);
+    }
+    content.unref();
+}
+
 /// (object) The HTML parser created the element (dom.finish_parsing_children).
 pub fn createdByParser(content: *Content) void {
     content.parser_open = true;

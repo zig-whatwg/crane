@@ -35,7 +35,7 @@ fn snapshotOrigins() !void {
             .{ "http://localhost/worker.js", true },
         }) |case| {
             const scope = try Scope.initWith(allocator, &context, .{ .url = case[0] });
-            defer Scope.deinit(scope);
+            defer runtime.Instance.deinit(scope);
             var client = try settings.requestClient(scope);
             defer client.deinit();
             try std.testing.expectEqual(case[1], client.request.prohibits_mixed_security_contexts);
@@ -59,7 +59,7 @@ fn comparePredicate() !void {
         "http://[::1]/worker.js",
     }) |url| {
         const scope = try interfaces.DedicatedWorkerGlobalScope.initWith(allocator, &context, .{ .url = url });
-        defer interfaces.DedicatedWorkerGlobalScope.deinit(scope);
+        defer runtime.Instance.deinit(scope);
         var client = try settings.requestClient(scope);
         defer client.deinit();
         try std.testing.expectEqual(
@@ -71,7 +71,7 @@ fn comparePredicate() !void {
     // A scope without URL setup reports an opaque origin. This pins the
     // absent-state default without giving a data/blob worker an owner rule.
     const scope = try interfaces.WorkerGlobalScope.init(allocator, &context);
-    defer interfaces.WorkerGlobalScope.deinit(scope);
+    defer runtime.Instance.deinit(scope);
     var client = try settings.requestClient(scope);
     defer client.deinit();
     try std.testing.expectEqualStrings("null", client.request.origin.?);
@@ -98,7 +98,7 @@ fn noAllocationForCallback() !void {
     var context = try runtime.ContextData.init(allocator, .{});
     defer context.deinit();
     const scope = try interfaces.DedicatedWorkerGlobalScope.initWith(allocator, &context, .{ .url = "https://example.test/worker.js" });
-    defer interfaces.DedicatedWorkerGlobalScope.deinit(scope);
+    defer runtime.Instance.deinit(scope);
     const callback = (settings.of(scope) orelse return error.NoSettings).prohibits_mixed_security_contexts orelse return error.NoCallback;
 
     // Once the scope exists, reading its immutable origin must work even

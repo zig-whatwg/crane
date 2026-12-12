@@ -1033,4 +1033,16 @@ pub const LabelsCache = struct {
         }
         self.* = .{};
     }
+
+    /// `deinit` for an element its Browser's final sweep reached with no
+    /// deinit (an orphan held past every realm's end, GH #411): no element,
+    /// realm or engine call. A traced list is its own wrapper's, whose end
+    /// frees it with the agent's; a list a native read made goes whole now,
+    /// as `deinit` sends it (runtime.gc.releaseOwned).
+    pub fn orphaned(self: *LabelsCache) void {
+        if (!self.traced) {
+            if (@import("forms/root.zig").liveChild(self.list, self.generation)) |list| runtime.gc.releaseOwned(list);
+        }
+        self.* = .{};
+    }
 };

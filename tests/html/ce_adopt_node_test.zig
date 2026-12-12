@@ -50,7 +50,7 @@ fn exercise(comptime case: Case) !void {
     _ = try interfaces.Node.call_appendChild(host, text);
     if (case == .parented_range) _ = try interfaces.Node.call_appendChild(document, host);
     const range = try interfaces.Document.call_createRange(document);
-    defer interfaces.Range.deinit(range);
+    defer runtime.Instance.deinit(range);
     try interfaces.Range.call_setStart(range, text, 1);
     try interfaces.Range.call_setEnd(range, text, 4);
     try testing.expectEqual(host, try interfaces.Document.call_adoptNode(destination, host));

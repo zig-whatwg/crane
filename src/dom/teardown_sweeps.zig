@@ -91,8 +91,10 @@ pub const Phase = enum {
 const phase_count = @typeInfo(Phase).@"enum".field_names.len;
 
 /// Room per phase: `.element_types` holds a sweep per node type whose state
-/// has one (dom.orphan_states), eighteen since lane orphanleak.
-const max_sweeps = 32;
+/// has one (dom.orphan_states, runtime.OwnState), eighteen since lane
+/// orphanleak and thirty-seven since GH #411 gave every element state kept
+/// outside its State block an exit.
+const max_sweeps = 48;
 /// Process-wide, written once at start-up (hook.zig): a list per phase.
 var sweeps: hook.Hook([phase_count]hook.List(Sweep, max_sweeps)) = .init(@splat(.empty));
 

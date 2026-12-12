@@ -114,8 +114,9 @@ pub const Options = struct {
     /// --renderer-process-limit (Chrome's switch, content_switches.cc
     /// kRendererProcessLimit): how many renderers - Browsers on threads of
     /// their own sharing their context's Profile - a context's tabs may run
-    /// on. Null: 1 (lane conc1 B2: 1 until every state a context's tabs
-    /// share is the Profile's, tmp/plans/conc1-design.md section 9).
+    /// on. Null: this machine's `RendererPool.defaultCap` (lane conc1 B6b),
+    /// so a Target.createBrowserContext context gets a Profile of its own;
+    /// 1 keeps every context on one Browser.
     renderer_limit: ?u32 = null,
     /// Browser.close, or the pipe's end: the embedder ends (the console
     /// exits, WebDriver ends its session). Called on the devtools thread.

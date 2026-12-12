@@ -17,7 +17,7 @@ test "new TextTrackList is empty and missing IDs return null" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const list = try hooks.createTextTrackList(&ctx);
-    defer interfaces.TextTrackList.deinit(list);
+    defer runtime.Instance.deinit(list);
     try testing.expectEqual(@as(u32, 0), try interfaces.TextTrackList.get_length(list));
     try testing.expect((try interfaces.TextTrackList.call_getTrackById(list, .initInterned("absent"))) == null);
 }
@@ -27,11 +27,11 @@ test "appendTextTrack is ordered and idempotent for one identity" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const a = try track(&ctx, "same");
-    defer interfaces.TextTrack.deinit(a);
+    defer runtime.Instance.deinit(a);
     const b = try track(&ctx, "same");
-    defer interfaces.TextTrack.deinit(b);
+    defer runtime.Instance.deinit(b);
     const list = try hooks.createTextTrackList(&ctx);
-    defer interfaces.TextTrackList.deinit(list);
+    defer runtime.Instance.deinit(list);
     try hooks.appendTextTrack(list, a);
     try hooks.appendTextTrack(list, a);
     try hooks.appendTextTrack(list, b);
@@ -46,11 +46,11 @@ test "removeTextTrack removes one edge without destroying a held track" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const a = try track(&ctx, "first");
-    defer interfaces.TextTrack.deinit(a);
+    defer runtime.Instance.deinit(a);
     const b = try track(&ctx, "second");
-    defer interfaces.TextTrack.deinit(b);
+    defer runtime.Instance.deinit(b);
     const list = try hooks.createTextTrackList(&ctx);
-    defer interfaces.TextTrackList.deinit(list);
+    defer runtime.Instance.deinit(list);
     try hooks.appendTextTrack(list, a);
     try hooks.appendTextTrack(list, b);
     hooks.removeTextTrack(list, a);
@@ -74,11 +74,11 @@ test "trackElementParentChanged moves membership between two media lists" {
     defer interfaces.HTMLTrackElement.deinit(element);
     const child = try interfaces.HTMLTrackElement.get_track(element);
     // With no engine the fixture owns every explicitly retrieved child.
-    defer interfaces.TextTrack.deinit(child);
+    defer runtime.Instance.deinit(child);
     const a_list = try interfaces.HTMLMediaElement.get_textTracks(a);
-    defer interfaces.TextTrackList.deinit(a_list);
+    defer runtime.Instance.deinit(a_list);
     const b_list = try interfaces.HTMLMediaElement.get_textTracks(b);
-    defer interfaces.TextTrackList.deinit(b_list);
+    defer runtime.Instance.deinit(b_list);
     hooks.trackElementParentChanged(element, null, a);
     try testing.expectEqual(child, try interfaces.TextTrackList.call_getter(a_list, 0));
     hooks.trackElementParentChanged(element, a, b);
@@ -155,12 +155,12 @@ test "TrackEvent constructor initializes type flags and nullable track" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const empty = try interfaces.TrackEvent.call_constructor(&ctx, .initInterned("change"), .notPassed());
-    defer interfaces.TrackEvent.deinit(empty);
+    defer runtime.Instance.deinit(empty);
     try testing.expect((try interfaces.TrackEvent.get_track(empty)) == null);
     const child = try track(&ctx, "held");
-    defer interfaces.TextTrack.deinit(child);
+    defer runtime.Instance.deinit(child);
     const event = try interfaces.TrackEvent.call_constructor(&ctx, .initInterned("addtrack"), .passed(.{ .base = .{ .bubbles = true, .cancelable = true, .composed = true }, .track = .{ .text_track = child } }));
-    defer interfaces.TrackEvent.deinit(event);
+    defer runtime.Instance.deinit(event);
     var name = try interfaces.Event.get_type(event);
     defer name.deinit(testing.allocator);
     try testing.expectEqualStrings("addtrack", name.asSlice());

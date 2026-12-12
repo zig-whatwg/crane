@@ -136,7 +136,9 @@ pub const usage =
     \\Browser & network options:
     \\  --user-data-dir=<dir>            Profile directory (also --userDataDir)
     \\  --isolated                       In-memory Browser without a profile dir
-    \\  --renderer-process-limit=<n>     Run a context's tabs on up to n threads (default 1)
+    \\  --renderer-process-limit=<n>     Run a context's tabs on up to n threads (default:
+    \\                                   Chrome's figure for this machine, at most
+    \\                                   max(4, its logical processors))
     \\  --viewport=<WxH>                 Initial viewport in CSS px (e.g. 1280x720)
     \\  --accept-insecure-certs          Skip TLS certificate verification
     \\  --ca-bundle=<pem>                Additional trusted CA bundle PEM

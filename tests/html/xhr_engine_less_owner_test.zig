@@ -97,7 +97,7 @@ fn check(scenario: Scenario) !void {
             context.agent = agent;
             try std.testing.expect(!context.hasEngine());
             const request = try interfaces.XMLHttpRequest.call_constructor(&context);
-            defer interfaces.XMLHttpRequest.deinit(request);
+            defer runtime.Instance.deinit(request);
             const before = fetches.inFlight();
             try interfaces.XMLHttpRequest.call_open(request, "GET", "http://127.0.0.1:65533/pending");
             try interfaces.XMLHttpRequest.call_send(request, .{ .was_passed = false, .value = undefined });
