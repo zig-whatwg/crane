@@ -41,7 +41,7 @@ fn checkInsertedImport() !void {
     try std.testing.expect(parent.text == null);
     parent.detach();
     const object = try interfaces.CSSStyleSheet.initWith(a, realm, .{ .sheet_record = parent });
-    defer interfaces.CSSStyleSheet.deinit(object);
+    defer runtime.Instance.deinit(object);
     try std.testing.expectEqual(@as(u32, 0), try interfaces.CSSStyleSheet.call_insertRule(
         object,
         runtime.DOMString.initInterned("@import url(https://sheet.example/child.css);"),
