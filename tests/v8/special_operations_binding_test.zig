@@ -105,13 +105,15 @@ comptime {
     // has. An impl opts in by declaring `isSupportedPropertyName`: the form,
     // whose list is a walk of its tree (codex-lpo review M1), the
     // collections, whose answer is namedItem's (WebKit
-    // HTMLCollection::isSupportedPropertyName, Blink NamedPropertyQuery), and
-    // the Document, whose answer is its tree scope's named-element map
-    // (domindex1; WebKit HTMLDocument::isSupportedPropertyName).
+    // HTMLCollection::isSupportedPropertyName, Blink NamedPropertyQuery), the
+    // Document, whose answer is its tree scope's named-element map
+    // (domindex1; WebKit HTMLDocument::isSupportedPropertyName), and Storage,
+    // whose answer is one lookup in its map (GH #413; Chrome's named getter
+    // asks CachedStorageArea::GetItem).
     std.debug.assert((webidl.SpecialOperations{}).supported_property_name == null);
     std.debug.assert((SpecialBinding{}).supported_property_name == null);
     std.debug.assert(specialBinding(interfaces.Node).supported_property_name == null);
-    std.debug.assert(specialBinding(interfaces.Storage).supported_property_name == null);
+    std.debug.assert(eqlOpt(specialBinding(interfaces.Storage).supported_property_name, "isSupportedPropertyName"));
     std.debug.assert(specialBinding(interfaces.NamedNodeMap).supported_property_name == null);
     std.debug.assert(specialBinding(interfaces.DOMStringMap).supported_property_name == null);
     std.debug.assert(eqlOpt(specialBinding(interfaces.Document).supported_property_name, "isSupportedPropertyName"));
