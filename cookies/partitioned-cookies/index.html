@@ -21,8 +21,8 @@
 <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Crane WPT results</a></li><li><a href="../../cookies/"><code>cookies/</code></a></li><li aria-current="page"><code>partitioned-<wbr>cookies/</code></li></ol></nav>
 <h1 class="page-title"><span class="secno">11.7</span><code>cookies/<wbr>partitioned-<wbr>cookies/</code></h1>
 <div class="figures" role="group" aria-label="cookies/partitioned-cookies/">
-<p class="figures-main"><span class="fg-pass">2</span><span class="fg-of"> / 2</span> <span class="fg-label">WPT subtests passing</span></p>
-<dl class="figures-counts"><div><dt>Failed</dt><dd>0</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>1</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+<p class="figures-main"><span class="fg-pass">2</span><span class="fg-of"> / 3</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>1</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>1</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
 </div>
 <p class="figures-ref"><span class="ref-name">Chrome</span> <b>3</b> / 3 WPT subtests passing on the same files, <span class="quiet">none blocking</span></p>
 </header>
@@ -30,8 +30,8 @@
 <aside class="box conf" aria-label="Conformance of cookies/partitioned-cookies/">
 <div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">1 file</span></div>
 <div class="conf-body">
-<div class="meter" role="img" aria-label="1 clean, 0 with failures, 0 blocking, 0 with no subtests, 0 not run, of 1 file"><span class="m-clean" style="width:100.000%"></span></div>
-<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>1</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>0</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div></dl>
+<div class="meter" role="img" aria-label="0 clean, 1 with failures, 0 blocking, 0 with no subtests, 0 not run, of 1 file"><span class="m-partial" style="width:100.000%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>0</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>1</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div></dl>
 </div>
 </aside>
 <div class="box tests">
@@ -39,14 +39,17 @@
 <div class="tf-list has-ref">
 <p class="tf-hint">Each test file opens in place to its subtests, and each subtest that did not pass to its message.</p>
 <div class="tf-head"><span>Test file</span><span>Subtests passing</span><span>Chrome</span><span>Failed</span><span>Standing</span></div>
-<details class="tf" id="partitioned-cookies-samesite-attribute.https.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0" data-ref-pass="3" data-ref-of="3"><summary><span class="tf-name"><code>partitioned-<wbr>cookies-<wbr>samesite-<wbr>attribute.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>3</b> / 3</span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<details class="tf" id="partitioned-cookies-samesite-attribute.https.html" data-gate="partial" data-pass="2" data-of="3" data-failed="1" data-ref-pass="3" data-ref-of="3"><summary><span class="tf-name"><code>partitioned-<wbr>cookies-<wbr>samesite-<wbr>attribute.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>2</b> / 3<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>3</b> / 3</span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
 <div class="tf-body">
 <dl class="file-meta">
-<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Chrome</dt><dd><span class="gate gate-clean">Clean</span> <b>3</b> / 3 WPT subtests passing <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/cookies/partitioned-cookies/partitioned-cookies-samesite-attribute.https.html"><code>cookies/<wbr>partitioned-<wbr>cookies/<wbr>partitioned-<wbr>cookies-<wbr>samesite-<wbr>attribute.<wbr>https.<wbr>html</code></a></dd></div>
 </dl>
 <div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-cf2758d5a5e0"><details><summary><span class="mark">FAIL</span><span class="sub-name">In embedded cross-site contexts, partitioned cookies can only be set with explicit SameSite=None</span></summary><pre class="msg">assert_equals: expected 0 but got 3</pre></details><a class="self" href="#s-cf2758d5a5e0" aria-label="Link to this subtest">&para;</a></li>
+</ol>
 <details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>In top-level contexts, partitioned cookies default to the same SameSite attribute as unpartitioned cookies.</li><li>In top-level contexts, partitioned cookies can be set with all SameSite attributes.</li></ol></details>
 </div>
 </div>
@@ -78,7 +81,7 @@
 <li class="toc-suite"><a href="../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,529 test files">2,529</span></a></li>
+<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,537 test files">2,537</span></a></li>
 <li class="toc-suite"><a href="../../css/"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>
