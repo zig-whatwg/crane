@@ -31,20 +31,43 @@ pub const ImplError = error{
 };
 
 /// The element's content navigable, made the first time it is connected to
-/// a document with a browsing context, and released with the element.
+/// a document with a browsing context, and released with the element. Kept
+/// by value in this interface's own State (runtime.OwnState): an element
+/// torn down with its tree may never run its own deinit, and its Browser's
+/// final sweep releases the navigable then (`deinit`), as the iframe's swept
+/// state does - a block of the arena once stayed behind (GH #411).
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
     /// An html_core IFrameIntegration from the runtime arena, as every
     /// container's content navigable is (dom.navigables.releaseContentNavigable
     /// returns it there).
     integration: ?*IFrameIntegration = null,
+
+    pub const embedded_in_state = true;
+
+    /// What the state owns, with no element, realm or engine call: its
+    /// content navigable (the element's deinit and the final sweep's,
+    /// `sweepRemaining`).
+    pub fn deinit(self: *InternalState) void {
+        if (self.integration) |integration| {
+            self.integration = null;
+            dom.navigables.releaseContentNavigable(integration);
+        }
+    }
 };
+
+const Own = runtime.OwnState(State, InternalState);
 
 /// `instance`'s state, or null when it is no HTMLFrameElement - the DOM's
 /// steps reach this with any element named "frame".
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
+}
+
+/// `dom.teardown_sweeps`: the content navigable of every frame of `scope` no
+/// deinit reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start,
@@ -56,6 +79,7 @@ pub fn installHooks() void {
     // "Whenever a frame element with a non-null content navigable has its
     // src attribute set, changed, or removed".
     dom.attribute_change_steps.install("frame", &attributeChangeSteps);
+    dom.teardown_sweeps.install(.element_types, &sweepRemaining);
 }
 
 /// Initialize instance (creates the instance)
@@ -75,29 +99,20 @@ pub fn init(
     if (dom.instance_bridge.getNodeBase(instance)) |node_base| {
         if (!node_base.hasOwnedNodeName()) try node_base.setStaticNodeName("FRAME");
     }
-    // From the runtime arena, as the iframe's state is: an element torn
-    // down with its tree may never run its own deinit.
-    const arena = runtime.arenaOf(instance);
-    const internal = try arena.create(InternalState);
+    // In the element's own State (runtime.OwnState): an element torn down
+    // with its tree may never run its own deinit, and the final sweep
+    // releases what it owns then.
+    const internal = try Own.create(instance);
     internal.* = .{ .allocator = allocator };
-    instance.getState(StateType).own._internal = internal;
     return instance;
 }
 
 /// Deinitialize instance: the content navigable, if it made one, goes with
 /// the element.
 pub fn deinit(instance: *runtime.Instance) void {
-    if (instance.stateAs(State)) |state| {
-        if (state.own._internal) |internal| {
-            // A second deinit must find nothing to free.
-            state.own._internal = null;
-            if (internal.integration) |integration| {
-                internal.integration = null;
-                dom.navigables.releaseContentNavigable(integration);
-            }
-            runtime.arenaOf(instance).destroy(InternalState, internal);
-        }
-    }
+    // A second deinit finds nothing to free: `remove` clears the bit.
+    if (Own.get(instance)) |internal| internal.deinit();
+    Own.remove(instance);
     interfaces.HTMLElement.deinit(instance);
 }
 

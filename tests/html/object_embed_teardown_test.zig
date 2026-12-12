@@ -8,7 +8,7 @@
 //! hands back. Torn down as a plain Element, an object that had shown a
 //! document leaked three allocations (crane/obj-navigables.html,
 //! CRANE_LEAK_TRACES=1). An element's own deinit hands its state back and
-//! clears the pointer to it, which says whose deinit ran.
+//! clears its live bit, which says whose deinit ran.
 
 const std = @import("std");
 const html = @import("html");
@@ -18,10 +18,11 @@ const interfaces = html.interfaces;
 const testing = std.testing;
 
 /// Whether `element`'s own state is still held: its interface's deinit hands
-/// it back and clears the pointer to it.
+/// it back and clears its live bit (the state is kept by value in the State,
+/// runtime.OwnState - GH #411).
 fn holdsState(comptime Interface: type, element: *runtime.Instance) bool {
-    const state = element.stateAs(Interface.State) orelse return false;
-    return state.own._internal != null;
+    const Own = runtime.OwnState(Interface.State, @FieldType(Interface.State, "_embedded"));
+    return Own.get(element) != null;
 }
 
 test "an object or embed torn down with its tree runs its own deinit" {
