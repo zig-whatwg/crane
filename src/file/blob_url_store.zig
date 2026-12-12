@@ -211,9 +211,11 @@ pub const BlobURLStore = struct {
     /// store outlives one Browser (tmp/plans/conc1-design.md, the Profile).
     /// The entry the store keeps is made with its own.
     pub fn createObjectURLIn(self: *BlobURLStore, allocator: std.mem.Allocator, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
-        // A shared store's entry holds the Profile's copy of the data
-        // (`shared`), made before the lock: it copies the bytes.
-        const shared_copy = if (self.shared) try blob.copyForRegistry(self.allocator) else null;
+        // A shared store's entry holds the data in the store's memory
+        // (`shared`): the blob's own when it is there, else its one registry
+        // copy (BlobData.forRegistry: made at its first registration, before
+        // the lock, and named by every later URL - GH #413).
+        const shared_copy = if (self.shared) try blob.forRegistry(self.allocator) else null;
         defer if (shared_copy) |copy| copy.deinit();
         const held = shared_copy orelse blob;
 
