@@ -239,7 +239,7 @@ pub fn setExactType(blob: *runtime.Instance, serialized_type: []const u8) !void 
 /// backings are made with, which `copyForRegistry` and the shared blob URL
 /// store compare by identity ([ruling conc1-61]).
 pub fn attachmentsForProfile(attachments: *const runtime.SerializedAttachments, given: std.mem.Allocator) (error{ OutOfMemory, DataCloneError })!*runtime.SerializedAttachments {
-    const allocator = if (runtime.heap.general.engineOf(given)) |engine| runtime.heap.general.allocatorOf(engine) else given;
+    const allocator = if (runtime.heap.general.engineOf(given)) |heap_engine| runtime.heap.general.allocatorOf(heap_engine) else given;
     const copied = try runtime.SerializedAttachments.create(allocator);
     errdefer copied.release();
     for (attachments.items.items) |entry| {
