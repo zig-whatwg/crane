@@ -337,6 +337,23 @@ pub const Features = struct {
     /// The same for the anchors of :has() in an ancestor position
     /// (`has_outer.ancestor`).
     has_subjects: Subjects = .{},
+    /// The same for the forward and backward positional pseudo-classes
+    /// (:nth-child(), :nth-of-type(), :first-of-type and their kin) in an
+    /// ancestor position: what a child-list change under a parent whose
+    /// children they read reaches below those children
+    /// (`childListInvalidation`). Blink's NthSiblingInvalidationSet matches
+    /// every sibling, and its sibling-descendant set holds the features
+    /// right of the positional compound (RuleInvalidationDataVisitor::
+    /// AddFeaturesToInvalidationSetsForSimpleSelector, core/css/
+    /// invalidation/rule_invalidation_data_visitor.cc; StyleInvalidator::
+    /// SiblingData::MatchCurrentInvalidationSets pushes it).
+    positional_subjects: Subjects = .{},
+    /// The same for :first-child and :last-child (:only-child both): Blink's
+    /// pseudo invalidation sets for kPseudoFirstChild and kPseudoLastChild,
+    /// scheduled by ContainerNode::CheckForSiblingStyleChanges through
+    /// Element::PseudoStateChanged.
+    first_child_subjects: Subjects = .{},
+    last_child_subjects: Subjects = .{},
     /// The subject features the sets hold, interned.
     // tombstones: built once from the active sheets and freed with them; its one removal undoes a failed insert.
     subject_keys: std.StringHashMapUnmanaged(void) = .empty,
@@ -454,6 +471,9 @@ pub const Features = struct {
         while (sets.next()) |set| set.keys.deinit(self.allocator);
         self.descendant_sets.deinit(self.allocator);
         self.has_subjects.keys.deinit(self.allocator);
+        self.positional_subjects.keys.deinit(self.allocator);
+        self.first_child_subjects.keys.deinit(self.allocator);
+        self.last_child_subjects.keys.deinit(self.allocator);
         var subjects = self.subject_keys.keyIterator();
         while (subjects.next()) |key| self.allocator.free(key.*);
         self.subject_keys.deinit(self.allocator);
@@ -521,7 +541,7 @@ pub const Features = struct {
         var right: Outer = outer;
         for (pairs, 0..) |*pair, i| {
             switch (pair.combinator) {
-                .NextSibling, .SubsequentSibling => self.noteStructural("adjacent", right, ctx),
+                .NextSibling, .SubsequentSibling => try self.noteStructural("adjacent", right, ctx),
                 .Descendant, .Child => {},
             }
             // The compound left of combinator i; what joins it to the
@@ -571,8 +591,11 @@ pub const Features = struct {
     /// A structural read (or, for `adjacent`, a sibling combinator) in a
     /// compound of relation `outer`. Inside a :has() argument it is the
     /// anchors' (`has_structural`); inside an @scope boundary the
-    /// document's.
-    fn noteStructural(self: *Features, comptime part: []const u8, outer: Outer, ctx: Context) void {
+    /// document's. A positional, :first-child or :last-child read in an
+    /// ancestor position adds the rule's subject to that read's descendant
+    /// set (`positional_subjects`, `first_child_subjects`,
+    /// `last_child_subjects`).
+    fn noteStructural(self: *Features, comptime part: []const u8, outer: Outer, ctx: Context) Allocator.Error!void {
         const add: Relation = switch (ctx) {
             .plain => relationFor(outer),
             .has => {
@@ -582,6 +605,14 @@ pub const Features = struct {
             .scope => .{ .document = true },
         };
         @field(self.structural, part) = @field(self.structural, part).merge(add);
+        if (!add.ancestor) return;
+        if (comptime (std.mem.eql(u8, part, "forward") or std.mem.eql(u8, part, "backward"))) {
+            try self.addSubject(&self.positional_subjects);
+        } else if (comptime std.mem.eql(u8, part, "first_child")) {
+            try self.addSubject(&self.first_child_subjects);
+        } else if (comptime std.mem.eql(u8, part, "last_child")) {
+            try self.addSubject(&self.last_child_subjects);
+        }
     }
 
     /// An attribute-driven pseudo-class in a compound of relation `outer`.
@@ -636,19 +667,19 @@ pub const Features = struct {
                     };
                     try self.addList(list, relation, if (ctx == .scope) .scope else .has);
                 },
-                .FirstChild => self.noteStructural("first_child", relation, ctx),
-                .LastChild => self.noteStructural("last_child", relation, ctx),
+                .FirstChild => try self.noteStructural("first_child", relation, ctx),
+                .LastChild => try self.noteStructural("last_child", relation, ctx),
                 .OnlyChild => {
-                    self.noteStructural("first_child", relation, ctx);
-                    self.noteStructural("last_child", relation, ctx);
+                    try self.noteStructural("first_child", relation, ctx);
+                    try self.noteStructural("last_child", relation, ctx);
                 },
-                .FirstOfType, .NthOfType => self.noteStructural("forward", relation, ctx),
-                .LastOfType, .NthLastOfType => self.noteStructural("backward", relation, ctx),
+                .FirstOfType, .NthOfType => try self.noteStructural("forward", relation, ctx),
+                .LastOfType, .NthLastOfType => try self.noteStructural("backward", relation, ctx),
                 .OnlyOfType => {
-                    self.noteStructural("forward", relation, ctx);
-                    self.noteStructural("backward", relation, ctx);
+                    try self.noteStructural("forward", relation, ctx);
+                    try self.noteStructural("backward", relation, ctx);
                 },
-                .Empty => self.noteStructural("empty", relation, ctx),
+                .Empty => try self.noteStructural("empty", relation, ctx),
                 .Valid, .Invalid, .UserValid, .UserInvalid => {
                     self.reads_form_aggregate = true;
                     self.notePseudo(.validity, relation, ctx);
@@ -678,7 +709,7 @@ pub const Features = struct {
                 .State => self.notePseudo(.custom_state, relation, ctx),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| {
-                    if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
+                    if (pseudo.kind == .NthChild) try self.noteStructural("forward", relation, ctx) else try self.noteStructural("backward", relation, ctx);
                     if (pattern.of) |list| {
                         if (ctx == .has and hasComplex(list)) self.has_opaque = true;
                         // S is matched against the element's siblings:
@@ -1957,6 +1988,26 @@ fn invalidateStructural(element: *NodeBase, relation: Relation) bool {
     return invalidateSiblings(element, relation);
 }
 
+/// An element whose :first-child or :last-child state changed
+/// (`invalidateStructural`), read by `relation`: in an ancestor position,
+/// itself as a subject and the descendants the rules' subjects name
+/// (`set`, Blink's pseudo invalidation set for kPseudoFirstChild or
+/// kPseudoLastChild with its descendant features, scheduled by
+/// Element::PseudoStateChanged from ContainerNode::
+/// CheckForSiblingStyleChanges) - the subtree when one of those subjects
+/// names nothing, or the element is a shadow host.
+fn invalidatePositional(features: *Features, element: *NodeBase, relation: Relation, set: *Subjects) bool {
+    if (relation.document) return false;
+    if (!relation.ancestor or set.whole or element.is_shadow_host) return invalidateStructural(element, relation);
+    var own = relation;
+    own.ancestor = false;
+    if (!invalidate(element, keepsSubtree(own))) return false;
+    var sets: SetList = .{};
+    _ = sets.add(set);
+    if (!invalidateDescendantsOnce(features, element, &sets)) return false;
+    return invalidateSiblings(element, relation);
+}
+
 /// An element brought into the document (or put back): it has no style
 /// for its new place, its old one invalid (never keeping its serial, so its
 /// descendants resolve again through the serial chain), and the update
@@ -2258,22 +2309,35 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // StyleEngine::ScheduleNthPseudoInvalidations; WebKit's
     // invalidateForForward/BackwardPositionalRules walk one side).
     if ((flags.forward and after != null) or (flags.backward and before != null)) {
-        // Every child: a sibling relation of the reads adds no element.
         const relation = features.structural.forward.merge(features.structural.backward);
         if (relation.document) return false;
+        // Every child, as a subject (Blink's NthSiblingInvalidationSet
+        // matches every sibling): a sibling relation of the reads reaches no
+        // element but them, and their subtrees only through a sibling
+        // compound in an ancestor position (`sibling_subtree`). Reads in an
+        // ancestor position reach, under each child, the elements their
+        // rules' subjects name (`positional_subjects`, Blink's
+        // sibling-descendant set) - or, when some subject names nothing, the
+        // child's subtree. A shadow host's subtree resolves with it.
+        const narrowed = !relation.ancestor or !features.positional_subjects.whole;
+        const keep = narrowed and !relation.sibling_subtree;
         var child = parent.firstChild();
         while (child) |c| : (child = c.next_sibling) {
             if (c == node or c.node_type != NodeBase.ELEMENT_NODE) continue;
-            if (!invalidate(c, relation.subjectOnly() and !c.is_shadow_host)) return false;
+            if (!invalidate(c, keep and !c.is_shadow_host)) return false;
+            if (!keep or c.is_shadow_host or !relation.ancestor or c.firstChild() == null) continue;
+            var sets: SetList = .{};
+            _ = sets.add(&features.positional_subjects);
+            if (!invalidateDescendantsOnce(features, c, &sets)) return false;
         }
     }
     // :first-child: the element after it was first before an insertion,
     // or is first after a removal; :last-child, the element before it.
     if (flags.first_child and before == null) if (after) |first| {
-        if (!invalidateStructural(first, features.structural.first_child)) return false;
+        if (!invalidatePositional(features, first, features.structural.first_child, &features.first_child_subjects)) return false;
     };
     if (flags.last_child and after == null) if (before) |last| {
-        if (!invalidateStructural(last, features.structural.last_child)) return false;
+        if (!invalidatePositional(features, last, features.structural.last_child, &features.last_child_subjects)) return false;
     };
     // `+` and `~`: the elements after it read their earlier siblings
     // (Blink's ScheduleInvalidationsForInsertedSibling and
