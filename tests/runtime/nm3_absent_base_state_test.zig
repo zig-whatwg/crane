@@ -95,6 +95,12 @@ fn make(scope: *BrowserScope, comptime State: type, vtable: *const runtime.VTabl
     return instance;
 }
 
+/// What `make` made, given back: the state block, then the slot.
+fn unmake(scope: *BrowserScope, comptime State: type, instance: *runtime.Instance) void {
+    scope.arena.destroy(State, @ptrCast(@alignCast(instance.state)));
+    scope.slab.free(instance);
+}
+
 test "a State whose impl omits its base's State starts at its own level and keeps no live word of its own" {
     if (comptime !omits) return error.BaseStateStillNested;
     // The base's 8 bytes and the 4-byte live word (8 with its padding) are
@@ -126,7 +132,9 @@ test "an instance implements the base interface it keeps no State of, and stateA
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const leaf = try make(&scope, LeafState, &leaf_vtable);
+    defer unmake(&scope, LeafState, leaf);
     const base = try make(&scope, BaseState, &base_vtable);
+    defer unmake(&scope, BaseState, base);
 
     try testing.expect(leaf.implements(BaseState));
     try testing.expect(leaf.implements(HostState));
@@ -156,6 +164,7 @@ test "the chain's live bits are the root level's own: create sets a level's bit 
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const leaf = try make(&scope, LeafState, &leaf_vtable);
+    defer unmake(&scope, LeafState, leaf);
     const state: *LeafState = @ptrCast(@alignCast(leaf.state));
     const node = &state.base._embedded.base;
 
@@ -187,8 +196,11 @@ test "a sweep finds the states no deinit reached by the root level's bits" {
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     var made: [3]*runtime.Instance = undefined;
+    var count: usize = 0;
+    defer for (made[0..count]) |instance| unmake(&scope, LeafState, instance);
     for (&made, 0..) |*slot, i| {
         slot.* = try make(&scope, LeafState, &leaf_vtable);
+        count += 1;
         _ = try HostOwn.create(slot.*);
         (try LeafOwn.create(slot.*)).bytes = try std.fmt.allocPrint(testing.allocator, "orphan {d}", .{i});
     }

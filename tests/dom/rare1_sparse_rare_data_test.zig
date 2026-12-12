@@ -227,16 +227,23 @@ test "click() makes no rare data: its in-progress flag is no block's" {
     // An engine-less page leaves click()'s synthetic PointerEvent alive
     // (runtime.Instance.releaseIfUnwrapped leaves an unwrapped event it knows
     // nothing about), which std.testing.allocator would count: an arena
-    // stands under this page, and the test reads only the rare data.
+    // stands under this page, and the test reads only the rare data. The
+    // page's end takes the count of what the two clicks left instead of
+    // failing (`heap_leak_count_out`): each event's block and its dispatch
+    // state's.
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     var page: Page = undefined;
     try page.open(arena.allocator());
-    defer page.close();
-
-    try interfaces.HTMLElement.call_click(page.div);
-    try interfaces.HTMLElement.call_click(page.div);
-    try testing.expectEqual(@as(usize, 0), rareBlockBytes(page.div));
+    var left: usize = 0;
+    page.scope.heap_leak_count_out = &left;
+    {
+        defer page.close();
+        try interfaces.HTMLElement.call_click(page.div);
+        try interfaces.HTMLElement.call_click(page.div);
+        try testing.expectEqual(@as(usize, 0), rareBlockBytes(page.div));
+    }
+    try testing.expectEqual(@as(usize, 4), left);
 }
 
 // ============================================================================

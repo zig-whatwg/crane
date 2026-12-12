@@ -119,7 +119,7 @@ test "detached: a declaration of its own keeps its block until it goes" {
     defer page.close();
 
     const style = try interfaces.CSSStyleDeclaration.init(page.ctx.allocator, &page.ctx);
-    defer interfaces.CSSStyleDeclaration.deinit(style);
+    defer runtime.Instance.deinit(style);
     try interfaces.CSSStyleDeclaration.set_cssText(style, str("color: blue; padding: 1px 2px"));
     try testing.expectEqual(@as(u32, 5), try interfaces.CSSStyleDeclaration.get_length(style));
     try page.expectString("blue", try interfaces.CSSStyleDeclaration.call_getPropertyValue(style, str("color")));
@@ -143,7 +143,7 @@ const WindowPage = struct {
         errdefer self.scope.deinit();
         self.context.browser_scope = &self.scope;
         self.window = try interfaces.Window.init(testing.allocator, &self.context);
-        errdefer interfaces.Window.deinit(self.window);
+        errdefer runtime.Instance.deinit(self.window);
         const document = try interfaces.Document.init(testing.allocator, &self.context);
         try dom.document_internals.setContentType(document, "text/html");
         try dom.document_internals.setDocumentType(document, .html);
@@ -157,7 +157,7 @@ const WindowPage = struct {
     }
 
     fn deinit(self: *WindowPage) void {
-        interfaces.Window.deinit(self.window);
+        runtime.Instance.deinit(self.window);
         dom.teardown_sweeps.runAll(&self.scope);
         self.scope.deinit();
         self.context.deinit();
@@ -179,7 +179,7 @@ test "computed: getComputedStyle reads the element's resolved style, read-only, 
     try interfaces.CSSStyleDeclaration.call_setProperty(inline_style, str("display"), str("block"), .notPassed());
     try interfaces.CSSStyleDeclaration.call_setProperty(inline_style, str("color"), str("rgb(1, 2, 3)"), .notPassed());
     const computed = try interfaces.Window.call_getComputedStyle(page.window, page.target, .notPassed());
-    defer interfaces.CSSStyleProperties.deinit(computed);
+    defer runtime.Instance.deinit(computed);
     try expectValue(computed, "color", "rgb(1, 2, 3)");
     try expectValue(computed, "display", "block");
     try testing.expect((try interfaces.CSSStyleDeclaration.get_length(computed)) > 100);
@@ -193,7 +193,7 @@ fn computedWithFailures(failing: std.mem.Allocator, page: *WindowPage) !void {
     const style = try interfaces.CSSStyleProperties.initWith(failing, &page.context, .{
         .computed_for = dom.style.ComputedFor{ .element = page.target, .pseudo = "::before" },
     });
-    defer interfaces.CSSStyleProperties.deinit(style);
+    defer runtime.Instance.deinit(style);
     // Its serialization allocates too; the value itself is not this test's.
     var value = try interfaces.CSSStyleDeclaration.call_getPropertyValue(style, str("display"));
     value.deinit(style.ctx.allocator);

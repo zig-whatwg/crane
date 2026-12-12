@@ -76,7 +76,7 @@ const Fixture = struct {
 
     fn range(self: *Fixture, start: *runtime.Instance, start_offset: u32, end: *runtime.Instance, end_offset: u32) !*runtime.Instance {
         const result = try interfaces.Document.call_createRange(self.document);
-        errdefer interfaces.Range.deinit(result);
+        errdefer runtime.Instance.deinit(result);
         try interfaces.Range.call_setStart(result, start, start_offset);
         try interfaces.Range.call_setEnd(result, end, end_offset);
         return result;
@@ -225,7 +225,7 @@ test "replace data moves live range offsets by code units" {
         fn body(f: *Fixture) !void {
             const node = try f.text("A" ++ grinning ++ "BC");
             const r = try f.range(node, 3, node, 5);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
             try interfaces.CharacterData.call_deleteData(node, 0, 1);
             try testing.expectEqual(@as(u32, 2), try interfaces.AbstractRange.get_startOffset(r));
             try testing.expectEqual(@as(u32, 4), try interfaces.AbstractRange.get_endOffset(r));
@@ -278,7 +278,7 @@ test "normalize joins the halves and moves a range by code units" {
             const second = try interfaces.Document.call_createTextNode(f.document, str(lo_de00 ++ "B"));
             _ = try interfaces.Node.call_appendChild(div, second);
             const r = try f.range(second, 1, second, 2);
-            defer interfaces.Range.deinit(r);
+            defer runtime.Instance.deinit(r);
             try interfaces.Node.call_normalize(div);
             // normalize removed the second node; nothing else frees it here.
             try testing.expectEqual(@as(?*runtime.Instance, null), try interfaces.Node.get_parentNode(second));
@@ -297,13 +297,13 @@ test "Range stringifies its Text boundaries by code units" {
         fn body(f: *Fixture) !void {
             const node = try f.text("A" ++ grinning ++ "BC");
             const inside = try f.range(node, 1, node, 3);
-            defer interfaces.Range.deinit(inside);
+            defer runtime.Instance.deinit(inside);
             const s1 = try interfaces.Range.serialize(inside);
             defer inside.ctx.allocator.free(s1);
             try testing.expectEqualSlices(u8, grinning, s1);
 
             const half = try f.range(node, 2, node, 4);
-            defer interfaces.Range.deinit(half);
+            defer runtime.Instance.deinit(half);
             const s2 = try interfaces.Range.serialize(half);
             defer half.ctx.allocator.free(s2);
             try testing.expectEqualSlices(u8, lo_de00 ++ "B", s2);
@@ -313,7 +313,7 @@ test "Range stringifies its Text boundaries by code units" {
             const next = try f.text(lo_df20 ++ e_acute ++ "Z");
             try interfaces.CharacterData.set_data(node, str("xy" ++ hi_d83c));
             const across = try f.range(node, 1, next, 2);
-            defer interfaces.Range.deinit(across);
+            defer runtime.Instance.deinit(across);
             const s3 = try interfaces.Range.serialize(across);
             defer across.ctx.allocator.free(s3);
             try testing.expectEqualSlices(u8, "y" ++ shooting_star ++ e_acute, s3);

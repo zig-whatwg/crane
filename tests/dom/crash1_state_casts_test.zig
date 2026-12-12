@@ -119,7 +119,7 @@ test "dom.range_boundaries: a div has no Range state - no live points, no bounda
     // A live range made the way createRange makes one, so the live-range
     // steps are installed and a real Range still answers.
     const range = try interfaces.Document.call_createRange(page.document);
-    defer interfaces.Range.deinit(range);
+    defer runtime.Instance.deinit(range);
     try testing.expect(dom.range_boundaries.liveRange().?.points(range) != null);
     try withPoisonFor(interfaces.Range.State, div, {}, struct {
         fn check(_: void, el: *runtime.Instance) anyerror!void {
@@ -160,7 +160,7 @@ test "dom.selection: a div is no Selection - binding a document or a range's mut
     defer page.close();
     const div = try page.div();
     const range = try interfaces.Document.call_createRange(page.document);
-    defer interfaces.Range.deinit(range);
+    defer runtime.Instance.deinit(range);
     const Context = struct { document: *runtime.Instance, range: *runtime.Instance };
     try withPoisonFor(interfaces.Selection.State, div, Context{ .document = page.document, .range = range }, struct {
         fn check(context: Context, el: *runtime.Instance) anyerror!void {

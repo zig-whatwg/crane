@@ -49,7 +49,7 @@ test "initEvent stores a type string the Event owns" {
     const ctx: runtime.Context = &ctx_data;
 
     const event = try newEvent(ctx, "");
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
 
     // The conversion layer hands an impl a heap DOMString and frees it the
     // moment the call returns. Model that exactly.
@@ -85,7 +85,7 @@ test "initEvent releases the type string it replaces" {
     // initEvent has something to release. Leaking it fails under
     // std.testing.allocator.
     const event = try newEvent(ctx, "first");
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
 
     var second = try runtime.DOMString.initDupe(allocator, "second");
     defer second.deinit(allocator);
@@ -113,7 +113,7 @@ test "the constructor sets the initialized flag" {
     const ctx: runtime.Context = &ctx_data;
 
     const event = try newEvent(ctx, "x");
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
 
     try std.testing.expect(initialized(event));
 }
@@ -134,7 +134,7 @@ test "createEvent leaves the initialized flag unset until initEvent" {
     // https://dom.spec.whatwg.org/#dom-document-createevent step 8:
     // "Unset event's initialized flag."
     const event = try newEvent(ctx, "");
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
     dom.event_dispatch.of(event).?.initialized_flag = false;
 
     try std.testing.expect(!initialized(event));
@@ -162,7 +162,7 @@ test "inner event creation steps initialize an Event subclass's Event attributes
     // An interface that inherits from Event, made as its constructor makes
     // it (step 1) - its own state ahead of the Event state it contains.
     const event = try interfaces.CustomEvent.init(allocator, ctx);
-    defer interfaces.CustomEvent.deinit(event);
+    defer runtime.Instance.deinit(event);
     try std.testing.expect(!initialized(event));
 
     var caller_owned = try runtime.DOMString.initDupe(allocator, "made");
@@ -201,9 +201,9 @@ test "Event's IDL getters read the dispatch state the dispatcher writes" {
     const ctx: runtime.Context = &ctx_data;
 
     const event = try newEvent(ctx, "x");
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
     const other = try newEvent(ctx, "y");
-    defer interfaces.Event.deinit(other);
+    defer runtime.Instance.deinit(other);
 
     // One state, Event's, which dom.event_dispatch hands the dispatcher
     // (tmp/plans/impls-boundary-design.md 3.4 e2). Its initial values are the
@@ -258,11 +258,11 @@ test "an event keeps a relatedTarget through a record of its own, and has none w
     const ctx: runtime.Context = &ctx_data;
 
     const event = try newEvent(ctx, "x");
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
     const related = try newEvent(ctx, "related");
-    defer interfaces.Event.deinit(related);
+    defer runtime.Instance.deinit(related);
     const other = try newEvent(ctx, "other");
-    defer interfaces.Event.deinit(other);
+    defer runtime.Instance.deinit(other);
     const state = dom.event_dispatch.of(event).?;
 
     // An event with no relatedTarget keeps no record (lane ev1: 56 bytes

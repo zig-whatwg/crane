@@ -39,7 +39,7 @@ test "SVG href reflects updates through either the element or the animated strin
     const use = try interfaces.SVGScriptElement.init(allocator, &realm.ctx);
     defer interfaces.SVGScriptElement.deinit(use);
     const href = try interfaces.SVGScriptElement.get_href(use);
-    defer interfaces.SVGAnimatedString.deinit(href);
+    defer runtime.Instance.deinit(href);
     try testing.expectEqual(href, try interfaces.SVGScriptElement.get_href(use));
     try expectValue(href, "");
     try interfaces.SVGAnimatedString.set_baseVal(href, .{ .domstring = runtime.DOMString.initInterned("#first") });
@@ -58,7 +58,7 @@ test "SVG href falls back to xlink only while href is absent" {
     const use = try interfaces.SVGScriptElement.init(allocator, &realm.ctx);
     defer interfaces.SVGScriptElement.deinit(use);
     const href = try interfaces.SVGScriptElement.get_href(use);
-    defer interfaces.SVGAnimatedString.deinit(href);
+    defer runtime.Instance.deinit(href);
     try interfaces.Element.call_setAttributeNS(use, xlink, runtime.DOMString.initInterned("xlink:href"), .{ .domstring = runtime.DOMString.initInterned("#old") });
     try expectValue(href, "#old");
     try interfaces.SVGAnimatedString.set_baseVal(href, .{ .domstring = runtime.DOMString.initInterned("#new") });
@@ -81,7 +81,7 @@ test "an SVG animated href safely observes forced native element teardown" {
         interfaces.SVGScriptElement.deinit(use);
         return err;
     };
-    defer interfaces.SVGAnimatedString.deinit(href);
+    defer runtime.Instance.deinit(href);
     interfaces.SVGScriptElement.deinit(use);
     try testing.expectError(error.InvalidStateError, interfaces.SVGAnimatedString.get_baseVal(href));
     try testing.expectError(error.InvalidStateError, interfaces.SVGAnimatedString.set_baseVal(href, .{ .domstring = runtime.DOMString.initInterned("#gone") }));

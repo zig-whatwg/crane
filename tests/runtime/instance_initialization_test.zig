@@ -37,12 +37,21 @@ const TestState = struct {
 const TestDelegates = struct {};
 const test_delegates = TestDelegates{};
 
-/// Test VTable for TestState
-const test_vtable = runtime.VTable{
-    .name = "<test-instance>",
-    .deinit = null,
-    .methods_ptr = &test_delegates,
-};
+/// The test VTable for `State`: its state's size and alignment, as a
+/// generated VTable has them (runtime.buildVTable), so Instance.deinit gives
+/// the State block back with the slot (gc.releaseStorage frees the block the
+/// vtable's `state_size` names; a zero leaves the block Instance.init made).
+fn vtableOf(comptime State: type) *const runtime.VTable {
+    return &struct {
+        const vtable = runtime.VTable{
+            .name = "<test-instance>",
+            .deinit = null,
+            .methods_ptr = &test_delegates,
+            .state_size = @sizeOf(State),
+            .state_align = @alignOf(State),
+        };
+    }.vtable;
+}
 
 test "Instance.init - state memory is zero-initialized" {
     const allocator = testing.allocator;
@@ -58,7 +67,7 @@ test "Instance.init - state memory is zero-initialized" {
     const ctx: runtime.Context = &ctx_data;
 
     // Create instance with TestState
-    const instance = try runtime.Instance.init(allocator, TestState, &test_vtable, ctx);
+    const instance = try runtime.Instance.init(allocator, TestState, vtableOf(TestState), ctx);
     defer runtime.Instance.deinit(instance);
 
     const state = instance.getState(TestState);
@@ -92,7 +101,7 @@ test "Instance.init - optional fields don't contain garbage" {
     defer for (instances) |inst| runtime.Instance.deinit(inst);
 
     for (&instances) |*inst| {
-        inst.* = try runtime.Instance.init(allocator, TestState, &test_vtable, ctx);
+        inst.* = try runtime.Instance.init(allocator, TestState, vtableOf(TestState), ctx);
         const state = inst.*.getState(TestState);
 
         // CRITICAL: Optional pointers MUST be null, not garbage
@@ -113,7 +122,7 @@ test "Instance.init - numeric fields are zero" {
 
     const ctx: runtime.Context = &ctx_data;
 
-    const instance = try runtime.Instance.init(allocator, TestState, &test_vtable, ctx);
+    const instance = try runtime.Instance.init(allocator, TestState, vtableOf(TestState), ctx);
     defer runtime.Instance.deinit(instance);
 
     const state = instance.getState(TestState);
@@ -134,7 +143,7 @@ test "Instance.init - boolean fields are false" {
 
     const ctx: runtime.Context = &ctx_data;
 
-    const instance = try runtime.Instance.init(allocator, TestState, &test_vtable, ctx);
+    const instance = try runtime.Instance.init(allocator, TestState, vtableOf(TestState), ctx);
     defer runtime.Instance.deinit(instance);
 
     const state = instance.getState(TestState);
@@ -154,7 +163,7 @@ test "Instance.init - array fields are zeroed" {
 
     const ctx: runtime.Context = &ctx_data;
 
-    const instance = try runtime.Instance.init(allocator, TestState, &test_vtable, ctx);
+    const instance = try runtime.Instance.init(allocator, TestState, vtableOf(TestState), ctx);
     defer runtime.Instance.deinit(instance);
 
     const state = instance.getState(TestState);
@@ -185,7 +194,7 @@ test "Instance.init - regression test for cached property crash" {
 
     const ctx: runtime.Context = &ctx_data;
 
-    const instance = try runtime.Instance.init(allocator, DocumentLikeState, &test_vtable, ctx);
+    const instance = try runtime.Instance.init(allocator, DocumentLikeState, vtableOf(DocumentLikeState), ctx);
     defer runtime.Instance.deinit(instance);
 
     const state = instance.getState(DocumentLikeState);
@@ -224,7 +233,7 @@ test "Instance.init - large state is fully zeroed" {
 
     const ctx: runtime.Context = &ctx_data;
 
-    const instance = try runtime.Instance.init(allocator, LargeState, &test_vtable, ctx);
+    const instance = try runtime.Instance.init(allocator, LargeState, vtableOf(LargeState), ctx);
     defer runtime.Instance.deinit(instance);
 
     const state = instance.getState(LargeState);
@@ -259,7 +268,7 @@ test "Instance.init - no memory leaks" {
     // Create and destroy many instances
     // testing.allocator will detect any leaks
     for (0..100) |_| {
-        const instance = try runtime.Instance.init(allocator, TestState, &test_vtable, ctx);
+        const instance = try runtime.Instance.init(allocator, TestState, vtableOf(TestState), ctx);
         runtime.Instance.deinit(instance);
     }
 }

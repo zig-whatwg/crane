@@ -73,11 +73,11 @@ test "SVGLength reflecting rect.x: units kept, absolute units resolved, written 
     const rect = try interfaces.SVGRectElement.init(allocator, &realm.ctx);
     defer interfaces.SVGRectElement.deinit(rect);
     const x = try interfaces.SVGRectElement.get_x(rect);
-    defer AnimatedLength.deinit(x);
+    defer runtime.Instance.deinit(x);
     const base = try baseOf(x);
-    defer Length.deinit(base);
+    defer runtime.Instance.deinit(base);
     const anim = try AnimatedLength.get_animVal(x);
-    defer Length.deinit(anim);
+    defer runtime.Instance.deinit(anim);
 
     try expectLength(base, NUMBER, 0, "0"); // initial value 0
     try testing.expectEqual(@as(f32, 0), try Length.get_value(base));
@@ -130,43 +130,43 @@ test "each element's initial values: filter -10%/120%, filter primitives 0%/100%
     const filter = try interfaces.SVGFilterElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFilterElement.deinit(filter);
     const fx = try interfaces.SVGFilterElement.get_x(filter);
-    defer AnimatedLength.deinit(fx);
+    defer runtime.Instance.deinit(fx);
     const fx_base = try baseOf(fx);
-    defer Length.deinit(fx_base);
+    defer runtime.Instance.deinit(fx_base);
     try expectLength(fx_base, PERCENTAGE, -10, "-10%");
     const fw = try interfaces.SVGFilterElement.get_width(filter);
-    defer AnimatedLength.deinit(fw);
+    defer runtime.Instance.deinit(fw);
     const fw_base = try baseOf(fw);
-    defer Length.deinit(fw_base);
+    defer runtime.Instance.deinit(fw_base);
     try expectLength(fw_base, PERCENTAGE, 120, "120%");
 
     const blend = try interfaces.SVGFEBlendElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFEBlendElement.deinit(blend);
     const bw = try interfaces.SVGFEBlendElement.get_width(blend);
-    defer AnimatedLength.deinit(bw);
+    defer runtime.Instance.deinit(bw);
     const bw_base = try baseOf(bw);
-    defer Length.deinit(bw_base);
+    defer runtime.Instance.deinit(bw_base);
     try expectLength(bw_base, PERCENTAGE, 100, "100%");
 
     const marker = try interfaces.SVGMarkerElement.init(allocator, &realm.ctx);
     defer interfaces.SVGMarkerElement.deinit(marker);
     const mw = try interfaces.SVGMarkerElement.get_markerWidth(marker);
-    defer AnimatedLength.deinit(mw);
+    defer runtime.Instance.deinit(mw);
     const mw_base = try baseOf(mw);
-    defer Length.deinit(mw_base);
+    defer runtime.Instance.deinit(mw_base);
     try expectLength(mw_base, NUMBER, 3, "3");
 
     const radial = try interfaces.SVGRadialGradientElement.init(allocator, &realm.ctx);
     defer interfaces.SVGRadialGradientElement.deinit(radial);
     const r = try interfaces.SVGRadialGradientElement.get_r(radial);
-    defer AnimatedLength.deinit(r);
+    defer runtime.Instance.deinit(r);
     const r_base = try baseOf(r);
-    defer Length.deinit(r_base);
+    defer runtime.Instance.deinit(r_base);
     try expectLength(r_base, PERCENTAGE, 50, "50%");
     const fr = try interfaces.SVGRadialGradientElement.get_fr(radial);
-    defer AnimatedLength.deinit(fr);
+    defer runtime.Instance.deinit(fr);
     const fr_base = try baseOf(fr);
-    defer Length.deinit(fr_base);
+    defer runtime.Instance.deinit(fr_base);
     try expectLength(fr_base, PERCENTAGE, 0, "0%");
 }
 
@@ -177,7 +177,7 @@ test "createSVGLength: a detached length, percentages against 100 and em against
     const svg = try interfaces.SVGSVGElement.init(allocator, &realm.ctx);
     defer interfaces.SVGSVGElement.deinit(svg);
     const length = try interfaces.SVGSVGElement.call_createSVGLength(svg);
-    defer Length.deinit(length);
+    defer runtime.Instance.deinit(length);
     try expectLength(length, NUMBER, 0, "0");
     try Length.set_valueAsString(length, runtime.DOMString.initInterned("2px"));
     try Length.call_convertToSpecifiedUnits(length, PERCENTAGE);

@@ -174,10 +174,15 @@ test "two Browsers' scopes make and free a million objects each at once, and one
     }
 
     // Browser 1 ends: its slab, arena and table go, with every object it
-    // still held.
+    // still held - on purpose, so its end takes the count of what it held
+    // (`heap_leak_count_out`) instead of failing the test: the State block
+    // of each object it kept.
     for (churns[0].held) |held| std.heap.smp_allocator.destroy(held.internal);
+    var a_left: usize = 0;
+    scopes[0].heap_leak_count_out = &a_left;
     scopes[0].deinit();
     a_ended = true;
+    try testing.expectEqual(@as(usize, kept), a_left);
 
     // Browser 2's objects are as it left them: the same generations, state,
     // flags and internal states, in its own scope.

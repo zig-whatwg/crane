@@ -38,7 +38,7 @@ test "a data: worker's origin is one opaque record, the same each time" {
     defer realm.deinit();
 
     const scope = try interfaces.DedicatedWorkerGlobalScope.initWith(allocator, &realm.ctx, .{ .url = "data:text/javascript,postMessage(1)" });
-    defer interfaces.DedicatedWorkerGlobalScope.deinit(scope);
+    defer runtime.Instance.deinit(scope);
 
     const first = (try global_settings.shareableOriginOf(scope)) orelse return error.NoRecord;
     const second = (try global_settings.shareableOriginOf(scope)) orelse return error.NoRecord;
@@ -53,9 +53,9 @@ test "two data: workers have two opaque origins" {
     defer realm.deinit();
 
     const a = try interfaces.DedicatedWorkerGlobalScope.initWith(allocator, &realm.ctx, .{ .url = "data:,a" });
-    defer interfaces.DedicatedWorkerGlobalScope.deinit(a);
+    defer runtime.Instance.deinit(a);
     const b = try interfaces.DedicatedWorkerGlobalScope.initWith(allocator, &realm.ctx, .{ .url = "data:,b" });
-    defer interfaces.DedicatedWorkerGlobalScope.deinit(b);
+    defer runtime.Instance.deinit(b);
 
     const record_a = (try global_settings.shareableOriginOf(a)).?;
     const record_b = (try global_settings.shareableOriginOf(b)).?;
@@ -69,7 +69,7 @@ test "a worker with a tuple origin keeps it as a record, rebuilt from its serial
     defer realm.deinit();
 
     const scope = try interfaces.SharedWorkerGlobalScope.initWith(allocator, &realm.ctx, .{ .url = "http://a.test:8000/w.js" });
-    defer interfaces.SharedWorkerGlobalScope.deinit(scope);
+    defer runtime.Instance.deinit(scope);
 
     const record = (try global_settings.shareableOriginOf(scope)) orelse return error.NoRecord;
     try testing.expectEqualStrings("http://a.test:8000", record.serialized.?);

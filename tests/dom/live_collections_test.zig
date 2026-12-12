@@ -40,6 +40,13 @@ const TestDocument = struct {
     nodes: real_nodes.Nodes,
     document: *Instance = undefined,
     root: *Instance = undefined,
+    /// The collections the document's getters handed out: each attribute's
+    /// one object ([SameObject], the binding's cache), whose wrapper frees
+    /// it in a page. An engine-less realm has none, so `close` frees each
+    /// once, the way the collector would (runtime.gc.onObjectFreed), before
+    /// the page ends.
+    collections: [8]*Instance = undefined,
+    collection_count: usize = 0,
 
     /// In place (the scope must not move).
     fn open(self: *TestDocument, kind: enum { html, xhtml }) !void {
@@ -56,7 +63,24 @@ const TestDocument = struct {
     }
 
     fn close(self: *TestDocument) void {
+        for (self.collections[0..self.collection_count]) |collection| runtime.gc.onObjectFreed(collection);
+        self.collection_count = 0;
         self.nodes.close();
+    }
+
+    /// `made`, kept for `close` to free (once: a second read of an
+    /// attribute is the same object).
+    fn kept(self: *TestDocument, made: *Instance) !*Instance {
+        for (self.collections[0..self.collection_count]) |collection| {
+            if (collection == made) return made;
+        }
+        if (self.collection_count == self.collections.len) {
+            runtime.gc.onObjectFreed(made);
+            return error.TooManyCollections;
+        }
+        self.collections[self.collection_count] = made;
+        self.collection_count += 1;
+        return made;
     }
 
     fn createElement(self: *TestDocument, tag_name: []const u8) !*Instance {
@@ -73,19 +97,19 @@ const TestDocument = struct {
     }
 
     fn images(self: *TestDocument) !*Instance {
-        return interfaces.Document.get_images(self.document);
+        return self.kept(try interfaces.Document.get_images(self.document));
     }
 
     fn forms(self: *TestDocument) !*Instance {
-        return interfaces.Document.get_forms(self.document);
+        return self.kept(try interfaces.Document.get_forms(self.document));
     }
 
     fn scripts(self: *TestDocument) !*Instance {
-        return interfaces.Document.get_scripts(self.document);
+        return self.kept(try interfaces.Document.get_scripts(self.document));
     }
 
     fn links(self: *TestDocument) !*Instance {
-        return interfaces.Document.get_links(self.document);
+        return self.kept(try interfaces.Document.get_links(self.document));
     }
 };
 

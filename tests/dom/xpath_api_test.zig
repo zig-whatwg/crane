@@ -13,7 +13,7 @@ test "XPath compiled grammar releases native allocations on success and syntax e
     var ctx = try runtime.ContextData.init(a, .{});
     defer ctx.deinit();
     const evaluator = try interfaces.XPathEvaluator.init(a, &ctx);
-    defer interfaces.XPathEvaluator.deinit(evaluator);
+    defer runtime.Instance.deinit(evaluator);
     for ([_][]const u8{ "1 + 2 * 3", "//div[@id='x'][1]", "preceding-sibling::*[last()]", "substring('12345', 1.5, 2.6)", "(//x | //y)[1]", "processing-instruction('target')", "$v", "concat($p : v, 'b')" }) |text| {
         const expression = try interfaces.XPathEvaluator.call_createExpression(evaluator, runtime.DOMString.initInterned(text), webidl.Opt(?runtime.BorrowedCallbackInterface).notPassed());
         runtime.Instance.deinit(expression);
