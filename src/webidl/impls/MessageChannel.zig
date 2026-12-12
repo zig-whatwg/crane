@@ -148,7 +148,7 @@ pub fn call_constructor(instance: *runtime.Instance) !void {
     // this's port 2 to a new MessagePort in this's relevant realm. Entangle
     // this's port 1 and this's port 2." - two ports on the two ends of a new
     // channel, entangled from the start.
-    const channel = try port_channels.Channel.create(ctx.allocator);
+    const channel = try port_channels.Channel.create(port_channels.allocatorFor(ctx));
     const port1_instance = message_ports.adopt(ctx, channel.end(0)) catch |err| {
         channel.end(1).discard();
         return err;

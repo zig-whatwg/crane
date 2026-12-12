@@ -492,10 +492,31 @@ test "F3c2c 14: the connection whose browser session holds a shared worker's req
     try expectAnswers(&fx, 2, "connected,status 200");
 }
 
+/// How many Fetch.requestPaused are queued.
+fn queuedPauses(fx: *Fixture) !usize {
+    var n: usize = 0;
+    for (fx.client.?.queued.items) |text| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, fx.allocator, text, .{});
+        defer parsed.deinit();
+        if (std.mem.eql(u8, cdp.stringAt(parsed.value, "method") orelse "", "Fetch.requestPaused")) n += 1;
+    }
+    return n;
+}
+
 /// Every shared worker the page started (`answers` holds one `connected` per
 /// worker) has connected, `count` in all, every request the browser session
 /// held meanwhile continued (its answer not waited for: a decision on a hold
-/// a disable let go is answered with an error, which is right).
+/// a disable let go is answered with an error, which is right). A hold's
+/// requestPaused goes before anything lets it go (F3c2c 17), so before its
+/// worker connects and before the answer that counts the worker: once all
+/// have connected, a requestPaused still queued is for a hold a Fetch.disable
+/// already let go, and it is dropped - the next pausedOn would read it as its
+/// own request's. GH #398: the page session's evaluate can be answered before
+/// the browser session's Fetch.disable (two sessions, no order between them),
+/// so a round's requestPaused and the disable's answer can come after the
+/// first look and before the one that counts every worker; with the client
+/// thread held back 30 ms before the disable and before the next round's
+/// first look, every run read a stale /shared.js?r3 pause (30/30).
 fn drainConnected(fx: *Fixture, count: usize) !void {
     const deadline = platform.monotonicMillis() + fixture.event_deadline_ms;
     var source_buffer: [96]u8 = undefined;
@@ -503,7 +524,10 @@ fn drainConnected(fx: *Fixture, count: usize) !void {
     while (true) {
         const done = try fx.evaluate(source);
         defer fx.allocator.free(done);
-        if (std.mem.indexOf(u8, done, "true") != null) return;
+        if (std.mem.indexOf(u8, done, "true") != null) {
+            _ = fx.client.?.dropQueued("Fetch.requestPaused");
+            return;
+        }
         if (platform.monotonicMillis() >= deadline) return error.WorkersNeverConnected;
         const client = fx.client.?;
         var i: usize = 0;
@@ -603,4 +627,38 @@ test "F3c2c 16: Target.closeTarget on a shared worker whose script the browser s
     try fx.ok("Fetch.continueRequest", try requestIdParams(&continue_buffer, cdp.stringAt(paused.value, "params.requestId").?), "");
     try expectStillWaiting(&fx, 0, 100);
     try testing.expectEqual(@as(usize, 0), fx.site.countOf("/shared.js?closed-16"));
+}
+
+test "F3c2c 17: Fetch.disable against shared workers' scripts being held - every requestPaused of a hold it lets go comes before its answer, none after it (GH #398)" {
+    // A hold is put, and its requestPaused sent, under the lock a disable
+    // removes the session's entry under (worker_fetch_observer `hold`), and
+    // the disable lets the holds go only after: whatever a disable let go was
+    // reported before its answer, and nothing is held for the session after
+    // it. Chrome's Fetch.disable continues what its interceptor held, whose
+    // requestPaused it sent before, in the session's order. So a requestPaused
+    // left over from a disabled round is the test's to drop (F3c2c 15's
+    // drainConnected), never a late report.
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{ .browser_auto_attach = false });
+    defer fx.close();
+    fx.allocator.free(try fx.evaluate("window.answers = []; window.start = (u) => { const s = new SharedWorker(u); s.port.onmessage = (e) => answers.push(e.data); return s; }; 0"));
+
+    var round: usize = 0;
+    while (round < 4) : (round += 1) {
+        try enableBrowser(&fx, "{\"patterns\":[{\"urlPattern\":\"*shared.js*\"}]}");
+        var source_buffer: [192]u8 = undefined;
+        fx.allocator.free(try fx.evaluate(try std.fmt.bufPrint(&source_buffer, "start('/shared.js?r{d}a-17'); start('/shared.js?r{d}b-17'); start('/shared.js?r{d}c-17'); 0", .{ round, round, round })));
+        // The disable races the workers' script holds; what came before its
+        // answer is queued when it returns.
+        try fx.ok("Fetch.disable", "{}", "");
+        const before = try queuedPauses(&fx);
+        try testing.expect(before <= 3);
+        // Every worker connects (each hold was let go), and its answer comes
+        // after anything a hold of its script sent: none was sent late.
+        var connected_buffer: [192]u8 = undefined;
+        try fx.expectEvaluate(try std.fmt.bufPrint(&connected_buffer, "new Promise((r) => {{ const t = setInterval(() => {{ if (answers.filter((a) => a === 'connected').length >= {d}) {{ clearInterval(t); r(true); }} }}, 5); }})", .{3 * (round + 1)}), "{\"type\":\"boolean\",\"value\":true}");
+        try testing.expectEqual(before, try queuedPauses(&fx));
+        _ = fx.client.?.dropQueued("Fetch.requestPaused");
+    }
 }

@@ -1,5 +1,6 @@
 //! The user agent style sheet: HTML's chapter 15 "Rendering" CSS
-//! (html.css), its presentational hints (html-hints.css, entering the
+//! (html.css) followed by SVG 2 §6.8's user agent rules as the browsers
+//! apply them (svg.css), its presentational hints (html-hints.css, entering the
 //! cascade at the author presentational hint origin with zero specificity,
 //! Cascade 5 6.5) and its quirks-mode rules (html-quirks.css).
 //!
@@ -30,10 +31,14 @@
 const std = @import("std");
 const css = @import("css");
 const sheet = @import("sheet.zig");
+const style_rules = @import("rules.zig");
 
 const Contents = sheet.Contents;
 
 pub const html_css = @embedFile("html.css");
+/// SVG 2 §6.8's user agent style sheet, as the browsers apply it (svg.css
+/// says which rules and why).
+pub const svg_css = @embedFile("svg.css");
 pub const hints_css = @embedFile("html-hints.css");
 pub const quirks_css = @embedFile("html-quirks.css");
 pub const fullscreen_css = @embedFile("fullscreen.css");
@@ -74,7 +79,7 @@ pub fn get() ?*const Sheets {
 }
 
 pub fn buildWith(a: std.mem.Allocator) std.mem.Allocator.Error!Sheets {
-    const rules = try Contents.parse(a, html_css, .{ .user_agent = true });
+    const rules = try parseRules(a);
     errdefer destroyContents(rules);
     const hints = try Contents.parse(a, hints_css, .{ .user_agent = true });
     errdefer destroyContents(hints);
@@ -84,6 +89,36 @@ pub fn buildWith(a: std.mem.Allocator) std.mem.Allocator.Error!Sheets {
     errdefer destroyContents(fullscreen);
     for ([_]*Contents{ rules, hints, quirks, fullscreen }) |c| makeImmortal(c);
     return .{ .rules = rules, .hints = hints, .quirks = quirks, .fullscreen = fullscreen };
+}
+
+/// The UA rules: html.css, then SVG 2's svg.css, as one rule set in that
+/// order of appearance (Blink and WebKit add their svg.css after html.css).
+/// Each text is a sheet of its own for its @namespace rules - a sheet's
+/// namespace prefixes and default namespace are its own (CSS Namespaces 3
+/// §2) - so each is parsed alone and the two rule lists are compiled as one.
+fn parseRules(a: std.mem.Allocator) std.mem.Allocator.Error!*Contents {
+    var tree: std.ArrayList(*sheet.Rule) = .empty;
+    var tree_owned = true;
+    defer if (tree_owned) {
+        for (tree.items) |r| r.unref();
+        tree.deinit(a);
+    };
+    for ([_][]const u8{ html_css, svg_css }) |text| {
+        var part: std.ArrayList(*sheet.Rule) = .empty;
+        defer {
+            for (part.items) |r| r.unref();
+            part.deinit(a);
+        }
+        try style_rules.parseSheet(.{ .parse = .{ .allocator = a, .user_agent = true } }, text, &part, null);
+        try tree.ensureUnusedCapacity(a, part.items.len);
+        // The tree takes each rule's reference; `part` keeps none.
+        tree.appendSliceAssumeCapacity(part.items);
+        part.clearRetainingCapacity();
+    }
+    const contents = try Contents.compile(a, tree.items);
+    contents.owned_tree = tree;
+    tree_owned = false;
+    return contents;
 }
 
 pub fn destroySheets(s: Sheets) void {
@@ -166,6 +201,26 @@ test "the UA sheets parse with HTML namespace constraints on every selector" {
     try std.testing.expect(s.rules.buckets.tag.get("div") != null);
     try std.testing.expect(s.rules.buckets.attribute.get("hidden") != null);
     try std.testing.expect(s.quirks.rules.items.len > 0);
+}
+
+// RED first (ci1-svg-presentation.html, lane conf3): the UA rules had no SVG
+// rules, so a nested svg element computed overflow visible.
+test "the UA rules hold SVG 2's user agent rules, in the SVG namespace" {
+    const s = try buildWith(std.testing.allocator);
+    defer destroySheets(s);
+    const svg_ns = "http://www.w3.org/2000/svg";
+    // svg:not(:root), symbol, image, marker, pattern, foreignObject and
+    // text are filed by their SVG element names (keys lowercased).
+    for ([_][]const u8{ "svg", "symbol", "image", "marker", "pattern", "foreignobject", "text", "tspan", "textpath" }) |name| {
+        const list = s.rules.buckets.tag.get(name) orelse return error.TestExpectedEqual;
+        var in_svg = false;
+        for (list.items) |index| {
+            for (s.rules.rules.items[index].complex.compound.simple_selectors) |simple| {
+                if (simple == .NamespaceURI and std.mem.eql(u8, simple.NamespaceURI.uri, svg_ns)) in_svg = true;
+            }
+        }
+        try std.testing.expect(in_svg);
+    }
 }
 
 // RED first: before nesting, the declaration run after the child is lost.

@@ -139,7 +139,9 @@ pub fn init(
     vtable: *const runtime.VTable,
     ctx: runtime.Context,
 ) !*runtime.Instance {
-    const channel = try port_channels.Channel.create(allocator);
+    // In the memory of this realm's channels (port_channels.allocatorFor):
+    // the end may be transferred, and outlive this Browser.
+    const channel = try port_channels.Channel.create(port_channels.allocatorFor(ctx));
     // The other end goes at once: this one is disentangled.
     channel.end(1).discard();
     errdefer channel.end(0).discard();
@@ -434,12 +436,16 @@ fn postFromHidden(port: *runtime.Instance, message: runtime.JSValue) anyerror!vo
 /// any), message and options["transfer"].
 fn postMessageSteps(source: *runtime.Instance, message: runtime.JSValue, transfer: []const runtime.JSValue) anyerror!void {
     const internal = getInternal(source) orelse return;
-    const allocator = source.ctx.allocator;
 
     // 1. targetPort: the end this one is entangled with, if any. A detached
     // port (closed, or shipped - its end is another port's) has none.
     const end: ?*End = if (internal.detached) null else internal.end;
     const has_target = if (end) |e| e.state().entangled else false;
+    // The message is its channel's memory (port_channels' header; lane
+    // conc1 B6a-1, [ruling conc1-45]): a Profile's heap when this Browser
+    // shares one - its receiver may read it after this Browser ended -
+    // else this realm's own, as before.
+    const allocator = if (end) |e| e.channel.allocator else source.ctx.allocator;
 
     // Steps 2 and 5: StructuredSerializeWithTransfer(message, transfer) -
     // which throws a DataCloneError when transfer contains sourcePort
@@ -449,6 +455,15 @@ fn postMessageSteps(source: *runtime.Instance, message: runtime.JSValue, transfe
     // a cross-realm transform and ships its other port's end.
     var result = try engine.structuredSerializeWithTransfer(source.ctx, message, transfer, transferableFrom, source, allocator);
     defer result.deinit(allocator);
+    // A Blob carried by reference - its data in the sidecar, this Browser's
+    // memory - is copied to the channel's when that is other memory, as a
+    // BroadcastChannel's delivery is (dom.blob_bytes.attachmentsForProfile;
+    // lane conc1 B5a).
+    if (result.attachments) |attachments| if (!port_channels.sameMemory(allocator, source.ctx.allocator)) {
+        const copied = try dom.blob_bytes.attachmentsForProfile(attachments, allocator);
+        attachments.release();
+        result.attachments = copied;
+    };
     const holders = try dom.transferables.transferAll(source.ctx, result.platform_objects, allocator);
     var holders_taken = false;
     // Holders no message took are discarded.

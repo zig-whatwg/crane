@@ -217,10 +217,14 @@ const Evaluator = struct {
 /// The text between a `(` (already consumed) and its matching `)`,
 /// consuming that too. Null if the block holds a bad string, a bad url
 /// or an unmatched closer; EOF closes every open block, as CSS Syntax's
-/// "consume a simple block" does.
+/// "consume a simple block" does. Also null when blocks nest past
+/// `rules.max_nested_blocks` (Firefox's bound, which the selector parser and
+/// the rule parser keep too): the block itself counts, so selector() hands
+/// its check a selector whose own blocks reach the selector parser's limit
+/// (crash1-selector-depth.html, "selector() counts its own block").
 fn block(tok: *Tokenizer) ?[]const u8 {
     const start = tok.pos;
-    var closers: [64]tokenizer_mod.TokenType = undefined;
+    var closers: [rules.max_nested_blocks]tokenizer_mod.TokenType = undefined;
     closers[0] = .right_paren;
     var depth: usize = 1;
     while (true) {
@@ -392,6 +396,28 @@ test "supports(conditionText): selector()" {
     try testing.expect(cond("not selector(:unknown)"));
     // With no selector check, selector() is false.
     try testing.expect(!supportsCondition(testing.allocator, "selector(div)", null, null));
+}
+
+/// Every selector parses: the answer is the block scanner's alone.
+fn anySelectorCheck(_: std.mem.Allocator, _: []const u8, _: ?*const NamespaceMap) bool {
+    return true;
+}
+
+fn nestedSelectorFn(comptime n: usize) []const u8 {
+    comptime var text: []const u8 = "selector(";
+    inline for (0..n) |_| text = text ++ ":is(";
+    text = text ++ "a";
+    inline for (0..n) |_| text = text ++ ")";
+    return text ++ ")";
+}
+
+// crash1-selector-depth.html "selector() counts its own block": the scanner
+// hands the selector check a block nested as deep as the selector parser
+// takes (rules.max_nested_blocks, Firefox's bound, selector() itself one of
+// them), and refuses one block more.
+test "supports(conditionText): selector() reaches the check at the nesting bound" {
+    try testing.expect(supportsCondition(testing.allocator, nestedSelectorFn(rules.max_nested_blocks - 1), &anySelectorCheck, null));
+    try testing.expect(!supportsCondition(testing.allocator, nestedSelectorFn(rules.max_nested_blocks), &anySelectorCheck, null));
 }
 
 test "supports(conditionText): never fails - garbage is false" {

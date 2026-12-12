@@ -17,6 +17,11 @@ pub const Route = struct {
     etag: ?[]const u8 = null,
     /// More header lines, each ending "\r\n" (a Clear-Site-Data, ...).
     headers: []const u8 = "",
+    /// Held: the answer waits until the test lets it go (`Server.release`)
+    /// - a synchronous request a page's or a worker's thread then waits in,
+    /// holding its loop still while the test does something else (lane
+    /// conc1 B6a-1).
+    hold: bool = false,
 };
 
 pub const max_routes = 8;
@@ -29,6 +34,8 @@ pub const Server = struct {
     routes: []const Route,
     counts: [max_routes]std.atomic.Value(u32) = @splat(.init(0)),
     not_modified: [max_routes]std.atomic.Value(u32) = @splat(.init(0)),
+    /// Set by `release` (and `stop`): held routes answer from then on.
+    released: std.atomic.Value(bool) = .init(false),
 
     pub fn start(allocator: std.mem.Allocator, routes: []const Route) !*Server {
         std.debug.assert(routes.len <= max_routes);
@@ -45,6 +52,8 @@ pub const Server = struct {
     /// unblock accept(), as this did, raced the thread, and an accept()
     /// begun after the close panics on EBADF (lane fixes1).
     pub fn stop(self: *Server) void {
+        // A held answer still waiting ends first.
+        self.release();
         self.listener.stop();
         self.thread.?.join();
         self.listener.close();
@@ -55,6 +64,11 @@ pub const Server = struct {
     /// "http://127.0.0.1:<port>", the Browser's proxy. Written into `buffer`.
     pub fn proxyUrl(self: *const Server, buffer: []u8) ![]const u8 {
         return std.fmt.bufPrint(buffer, "http://127.0.0.1:{d}", .{self.listener.port()});
+    }
+
+    /// The held routes answer, now and from now on.
+    pub fn release(self: *Server) void {
+        self.released.store(true, .release);
     }
 
     /// How many requests the route for `path` has answered.
@@ -113,6 +127,7 @@ pub const Server = struct {
         for (self.routes, 0..) |route, i| {
             if (!std.mem.eql(u8, route.path, path)) continue;
             _ = self.counts[i].fetchAdd(1, .acq_rel);
+            if (route.hold) while (!self.released.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(2), .awake) catch {};
             if (route.etag) |etag| if (header(head, "if-none-match")) |inm| if (std.mem.eql(u8, inm, etag)) {
                 _ = self.not_modified[i].fetchAdd(1, .acq_rel);
                 return reply(&writer.interface, 304, route, "");

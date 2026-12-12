@@ -25,6 +25,7 @@ const html_core = @import("html_core");
 const platform_state = @import("platform_state.zig");
 const user_activation = @import("user_activation.zig");
 const report_exception = @import("report_exception.zig");
+const platform_reply_link = @import("platform_reply_link.zig");
 
 const Instance = runtime.Instance;
 const BrowsingContext = html_core.window.BrowsingContext;
@@ -210,12 +211,17 @@ pub const Registry = struct {
     next_watch_id: i32 = 1,
     slots: std.ArrayListUnmanaged(*GeolocationSlot) = .empty,
     requests: std.ArrayListUnmanaged(*PositionRequest) = .empty,
+    /// The position requests the platform has not answered yet: it may
+    /// answer after this Browser's end (GH #396; platform_reply_link.zig).
+    outstanding: platform_reply_link.Outstanding(PositionLink) = .{},
 
     pub fn init(allocator: std.mem.Allocator) Registry {
         return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *Registry) void {
+        // The Browser's end: a position still out completes into nothing.
+        self.outstanding.detachAll(self.allocator);
         for (self.requests.items) |req| req.deinit(self.allocator);
         self.requests.deinit(self.allocator);
         for (self.slots.items) |slot| {
@@ -665,26 +671,33 @@ fn acquirePosition(registry: *Registry, scope: *runtime.BrowserScope, req: *Posi
 
             // Request current position asynchronously via platform Reply.
             const sink = if (req.realm.task_sink) |s| s.retain() else null;
-            const reply_ctx = registry.allocator.create(PlatformReplyCtx) catch {
-                if (sink) |s| s.release();
-                deliverErrorForAcquisition(registry, req, ErrorCode.position_unavailable, "Position unavailable");
-                return;
-            };
-            reply_ctx.* = .{
+            // The record of a request the platform may answer after this
+            // Browser's end lives in the host's allocator (platform protocol
+            // section 4), its owner the Browser's registry.
+            const link = PositionLink.create(scope.host_allocator, registry, .{
                 .allocator = registry.allocator,
                 .scope = scope,
                 .sink = sink,
                 .request_id = req.id,
                 .acq_seq = req.acq_seq,
                 .request_thread = std.Thread.getCurrentId(),
+            }, completePosition, releasePositionData) catch {
+                if (sink) |s| s.release();
+                deliverErrorForAcquisition(registry, req, ErrorCode.position_unavailable, "Position unavailable");
+                return;
+            };
+            registry.outstanding.add(registry.allocator, link) catch {
+                // Never handed out: the owner lets it go (the sink with it),
+                // then the Reply's reference goes.
+                link.detach();
+                const unused = link.reply();
+                unused.drop(unused.context);
+                deliverErrorForAcquisition(registry, req, ErrorCode.position_unavailable, "Position unavailable");
+                return;
             };
             req.platform_request_id = requester_parts.request_id;
             const plat_req = requester_parts.requester();
-            platform.currentPosition(browser, &plat_req, &plat_opts, .{
-                .context = reply_ctx,
-                .deliver = PlatformReplyCtx.deliver,
-                .drop = PlatformReplyCtx.drop,
-            });
+            platform.currentPosition(browser, &plat_req, &plat_opts, link.reply());
             return;
         }
     }
@@ -782,49 +795,52 @@ fn armTimeoutTimer(allocator: std.mem.Allocator, scope: *runtime.BrowserScope, r
 // Platform Async Reply & Watch Position Events
 // ============================================================================
 
-const PlatformReplyCtx = struct {
+/// A position request's platform Reply (platform_reply_link.zig): the
+/// answer hops to the requesting agent, while the Browser lives.
+const PositionLink = platform_reply_link.Link(platform.PositionResult, PositionData);
+
+const PositionData = struct {
+    /// The registry's (the Browser's heap): only while the link's owner lives.
     allocator: std.mem.Allocator,
     scope: *runtime.BrowserScope,
     sink: ?*runtime.TaskSink,
     request_id: u64,
     acq_seq: u64,
     request_thread: std.Thread.Id,
+};
 
-    fn deliver(context: *anyopaque, value: *const platform.PositionResult) callconv(.c) void {
-        const self: *PlatformReplyCtx = @ptrCast(@alignCast(context));
-        self.dispatch(value.*);
-    }
+/// The owner's end with no answer taken: the sink reference goes.
+fn releasePositionData(data: *PositionData) void {
+    if (data.sink) |sink| sink.release();
+    data.sink = null;
+}
 
-    fn drop(context: *anyopaque) callconv(.c) void {
-        const self: *PlatformReplyCtx = @ptrCast(@alignCast(context));
-        self.dispatch(.{ .error_code = .position_unavailable });
-    }
-
-    fn dispatch(self: *PlatformReplyCtx, result: platform.PositionResult) void {
-        const allocator = self.allocator;
-        const sink = self.sink;
-        const scope = self.scope;
-        const request_id = self.request_id;
-        const acq_seq = self.acq_seq;
-        const request_thread = self.request_thread;
-        allocator.destroy(self);
-
-        if (sink) |held| {
-            defer held.release();
-            const task = allocator.create(PlatformReplyTask) catch return;
+/// A completion while the Browser lives (its registry the link's owner): the
+/// answer posted to the requesting agent's loop, or handled here on the
+/// requesting thread with no sink. A drop is POSITION_UNAVAILABLE.
+fn completePosition(owner: *anyopaque, link: *PositionLink, value: ?*const platform.PositionResult) bool {
+    const registry: *Registry = @ptrCast(@alignCast(owner));
+    const data = &link.data;
+    const result: platform.PositionResult = if (value) |v| v.* else .{ .error_code = .position_unavailable };
+    const sink = data.sink;
+    data.sink = null;
+    if (sink) |held| {
+        defer held.release();
+        if (data.allocator.create(PlatformReplyTask)) |task| {
             task.* = .{
-                .allocator = allocator,
-                .scope = scope,
-                .request_id = request_id,
-                .acq_seq = acq_seq,
+                .allocator = data.allocator,
+                .scope = data.scope,
+                .request_id = data.request_id,
+                .acq_seq = data.acq_seq,
                 .result = result,
             };
             _ = held.post(.{ .run = PlatformReplyTask.run, .drop = PlatformReplyTask.drop, .data = task, .source = .internal });
-        } else if (std.Thread.getCurrentId() == request_thread) {
-            handlePlatformReply(scope, request_id, acq_seq, result);
-        }
+        } else |_| {}
+    } else if (std.Thread.getCurrentId() == data.request_thread) {
+        handlePlatformReply(data.scope, data.request_id, data.acq_seq, result);
     }
-};
+    return registry.outstanding.remove(link);
+}
 
 const PlatformReplyTask = struct {
     allocator: std.mem.Allocator,

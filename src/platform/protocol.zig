@@ -191,9 +191,13 @@ pub const Requester = extern struct {
 
 /// One asynchronous answer (section 4). OWNED by the platform from the call
 /// until it calls exactly one of `deliver` / `drop`, once, from any thread,
-/// at any time after the call - before the operation returns included. Crane
-/// never runs the request's steps inside either: both post a task to the
-/// requesting agent's event loop.
+/// at any time after the call - before the operation returns included, and
+/// after the Browser's end included. Crane never runs the request's steps
+/// inside either: both post a task to the requesting agent's event loop.
+/// A caller that does not wait for its Reply hands the platform a
+/// src/html/platform_reply_link.zig `Link` as the context (host-allocated,
+/// its Browser-side owner held weakly): never a block of the Browser's heap
+/// (GH #396; src/platform/AGENTS.md).
 pub fn Reply(comptime T: type) type {
     return extern struct {
         context: *anyopaque,
