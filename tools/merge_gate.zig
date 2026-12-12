@@ -7367,3 +7367,84 @@ test "the per-suite floor: a suite main removed from the build is not expected; 
         try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "cannot be checked"));
     }
 }
+
+/// remoteLog with the job's own stamp: crane-remote's job id starts with the
+/// UTC time the job was placed (`job 20261212T140221-97823-359`).
+fn remoteLogAt(comptime stamp: []const u8, comptime tree: []const u8, comptime os: []const u8, comptime command: []const u8, comptime body: []const u8, comptime exit: []const u8) []const u8 {
+    return "crane-remote: mgfix1-l placed on server2 (build slot 1; waited 1s)\n" ++
+        "crane-remote: " ++ tree ++ "\n" ++
+        "crane-remote: host server2 os " ++ os ++ " mirror mgfix1-l job " ++ stamp ++ "-1-1 at 9:02 AM ET 2026-12-01\n" ++
+        "crane-remote: command: " ++ command ++ "\n" ++ body ++
+        (if (exit.len > 0) "crane-remote: exit " ++ exit ++ " at 9:30 AM ET 2026-12-01\n" else "");
+}
+
+const gate_cmd = "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line";
+const gate_rest = "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n";
+const gate_failed = "error: 'dom.a_test.test.x' failed:\ntest_launcher: tests-dom: seed 0x1, batch 10: PASS 983 SKIP 0 FAIL 1 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\nBuild Summary: 1055/1056 steps succeeded (1 failed); 15310/15345 tests passed (34 skipped, 1 failed)\n";
+
+/// The lane's evidence at sha_a with `logs` in place of its two gate logs.
+fn gateEvidence(ar: Allocator, logs: []const EvidenceFile) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| {
+        if (mem.startsWith(u8, f.path, "gate-")) continue;
+        try all.append(ar, f);
+    }
+    try all.appendSlice(ar, logs);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings_text });
+    return readEvidence(ar, all.items);
+}
+
+test "the gate log: a red run is never the gate, and the newest gate-shaped run whose tree stands decides (mgfix1)" {
+    // sweep414, 2026-12-12: merge_gate gave red-414-linux-d78d90d42.log - a
+    // narrowed `zig build test` kept as the red's evidence, failing as it
+    // should - as the Linux test gate's reason, and so hid the real gate
+    // log's refusal (the deleted suite's floor).
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    try addOlderLaneTree(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const t = "tree " ++ sha_a ++ " clean";
+    const red: EvidenceFile = .{ .path = "red-x-linux.log", .text = remoteLogAt("20261201T090200", "tree " ++ sha_w ++ " clean", "linux", "zig build test -j2 -Dspec=dom -Dtest-filter='x_*' -Dlaunch-seed=random --summary line", "error: 'x_test.test.a red' failed:\nBuild Summary: 532/534 steps succeeded (1 failed); 103/107 tests passed (2 skipped, 2 failed)\n", "1") };
+    const mac: EvidenceFile = .{ .path = "gate-mac.log", .text = remoteLogAt("20261201T100000", t, "macos", gate_cmd, test_body ++ gate_rest, "0") };
+    const linux: EvidenceFile = .{ .path = "gate-linux.log", .text = remoteLogAt("20261201T093000", t, "linux", gate_cmd, test_body ++ gate_rest, "0") };
+
+    // The gate refused by the floor, the red first in the folder: the
+    // refusal names the gate log, never the red.
+    var ev = try gateEvidence(ar, &.{ red, mac, linux });
+    ev.floor = try floorFiles(ar, sha_m, floor_body);
+    const r1 = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "gate-linux.log: per-suite floor: suite tests-css did not run"));
+    try testing.expect(!reportHas(&r1, "MISSING zig build test on linux", "red-x-linux.log"));
+
+    // No floor: the gate passes, the red beside it.
+    const r2 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ red, mac, linux }), held_text, policy);
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+
+    // An older passing run does not hide a newer failure: the newest decides.
+    const newer_failed: EvidenceFile = .{ .path = "gate-linux-2.log", .text = remoteLogAt("20261201T110000", t, "linux", gate_cmd, gate_failed, "1") };
+    const r3 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ mac, linux, newer_failed }), held_text, policy);
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "gate-linux-2.log: the job exited 1"));
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "the newest decides"));
+
+    // A newer passing run after an older failure: the newer decides, and passes.
+    const older_failed: EvidenceFile = .{ .path = "gate-linux-0.log", .text = remoteLogAt("20261201T080000", t, "linux", gate_cmd, gate_failed, "1") };
+    const r4 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ mac, older_failed, linux }), held_text, policy);
+    for (r4.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+
+    // Newer runs that are no gate of their kind do not displace one: a
+    // narrowed test run at the tip, a console built for a cost pair that
+    // never runs the smoke page.
+    const narrowed: EvidenceFile = .{ .path = "probe-linux.log", .text = remoteLogAt("20261201T120000", t, "linux", "zig build test -j2 -Dtest-filter='x_*' -Dlaunch-seed=random --summary line", "Build Summary: 5/5 steps succeeded; 3/3 tests passed\n", "0") };
+    const freeze: EvidenceFile = .{ .path = "console-freeze.log", .text = remoteLogAt("20261201T120000", t, "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line", "Build Summary: 3/3 steps succeeded\n", "0") };
+    const r5 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ mac, linux, narrowed, freeze }), held_text, policy);
+    for (r5.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r5.problems);
+    try testing.expect(reportHas(&r5, "OK zig build test on linux", "gate-linux.log"));
+    try testing.expect(reportHas(&r5, "OK release console smoke on macos", "smoke.log"));
+}
