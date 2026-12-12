@@ -7106,3 +7106,24 @@ test "the check: a suite whose tests moved stands by main's `floor-moved` ruling
     const r7 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1882", "0"), moved), held, policy);
     try testing.expect(reportHas(&r7, "MISSING zig build test on linux", "tests-sheet ran 0 tests, the reference 10"));
 }
+
+// ---------------------------------------------------------------------------
+// Lane mgfix1 ([ruling mgfix1-1]): a ruling id two lanes reused, waivers bound
+// to the tree they were ruled for (post-audit 406), a suite that left the
+// build (post-audit 407), and the gate log among red runs.
+
+test "rulings: an id two lanes reused is read from main's newest line that carries it (mgfix1)" {
+    // 2026-12-12: drain1's batch 4 ruling drain1-9 was matched to the 12-09
+    // drain1 lane's drain1-9 - the first held-files line with the id.
+    const held =
+        \\- 9:00 PM ET main: [ruling drain1-9] the 12-09 lane's text
+        \\- 7:00 AM ET drain1: asked about [ruling drain1-9]
+        \\- 7:01 AM ET main: [ruling drain1-9] ab-waived * and cost-waived * for drain1 batch 4 at 3a2c741ab
+        \\
+    ;
+    var buf: [64]u8 = undefined;
+    try testing.expect(mem.indexOf(u8, rulingSource(held, "drain1-9", &buf).?, "batch 4 at 3a2c741ab") != null);
+    // A lane's own line after main's is still no source.
+    const later = held ++ "- 8:00 AM ET drain1: [ruling drain1-9] done\n";
+    try testing.expect(mem.indexOf(u8, rulingSource(later, "drain1-9", &buf).?, "batch 4 at 3a2c741ab") != null);
+}
