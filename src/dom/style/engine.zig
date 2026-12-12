@@ -323,6 +323,10 @@ pub const StyleEngine = struct {
         /// each sibling link it walked - while this Rare exists. A test
         /// reads it (tests/html/load119_owner_order_test.zig).
         tree_order_steps: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-17]): the elements the
+        /// step-16 update has walked (`UpdateWalk.update`) while this Rare
+        /// exists. A test reads it (tests/html/load119_kept_serial_read_test.zig).
+        update_walk_visits: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -4582,6 +4586,7 @@ const UpdateWalk = struct {
     fn update(self: *UpdateWalk, node: *NodeBase) !bool {
         const allocator = self.allocator;
         const element = instanceOf(node) orelse return false;
+        if (builtin.mode == .debug) countWalkVisit(element);
         // Walked: no mark of the invalidation's is left on it.
         if (element_style.existingOf(element)) |state| state.walk = .{};
         _ = resolvedStyle(element, null) catch return false;
@@ -4614,6 +4619,15 @@ const UpdateWalk = struct {
         return any_volatile;
     }
 };
+
+/// Debug builds: one element walked by the step-16 update, counted on its
+/// document's engine (Rare.update_walk_visits) when that has its Rare state.
+fn countWalkVisit(element: *runtime.Instance) void {
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
+    const engine = hooks.engineOf(document) orelse return;
+    const rare = engine.rare orelse return;
+    rare.update_walk_visits += 1;
+}
 
 /// The serial of `node`'s cached style; 0 when it has none.
 fn cachedSerialOf(node: *NodeBase) u32 {
