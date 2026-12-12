@@ -65,10 +65,12 @@ pub const InternalState = struct {
     selectedcontent_pending: bool = false,
 
     /// What the state owns, without its element (dom.orphan_states): the
-    /// custom validity message. The collections and the validity object are
-    /// the element's to release (`deinit`).
+    /// custom validity message and the ValidityState a native read made (one
+    /// script read is its wrapper's; GH #414 - an orphan never runs the
+    /// element's `deinit`). The collections are the element's to release
+    /// (`deinit`).
     pub fn deinit(self: *InternalState) void {
-        self.validation.custom_error.deinit(self.allocator);
+        self.validation.deinit(self.allocator);
         self.typeahead.deinit(self.allocator);
     }
 };

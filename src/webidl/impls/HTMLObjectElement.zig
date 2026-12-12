@@ -31,7 +31,8 @@ pub const ImplError = error{
 /// Kept by value in this interface's own State (runtime.OwnState): an object
 /// no deinit reaches - an orphan, removed from its tree while script held no
 /// wrapper of it - is reached by its Browser's final sweep, which frees its
-/// custom validity message and ends its record (`deinit`). It was a block of
+/// custom validity message and the ValidityState a native read made, and
+/// ends its record (`deinit`). It was a block of
 /// a registry (orphan_states.Swept), whose sweep left the record behind
 /// (GH #411).
 pub const InternalState = struct {
@@ -43,11 +44,12 @@ pub const InternalState = struct {
     pub const embedded_in_state = true;
 
     /// What the state owns, with no element, document or realm: the custom
-    /// validity message and the record, ended by the final sweep
-    /// (`sweepRemaining`). The validity object is the element's to hand back
-    /// (its `deinit`).
+    /// validity message, the ValidityState a native read made (one script
+    /// read is its wrapper's) and the record, ended by the final sweep
+    /// (`sweepRemaining`). The validity child was left to the element's own
+    /// `deinit`, which an orphan never runs (GH #414).
     pub fn deinit(self: *InternalState) void {
-        self.validation.custom_error.deinit(self.allocator);
+        self.validation.deinit(self.allocator);
         embedded_content.orphaned(self.content);
     }
 };
