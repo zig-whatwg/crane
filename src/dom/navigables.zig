@@ -881,19 +881,53 @@ pub fn childNavigablesOf(document: *runtime.Instance, allocator: std.mem.Allocat
 /// 6209999629189120 all pass it. Re-check if the spec or test changes. Like
 /// WebKit FrameTree::scopedChild, filter membership while preserving the
 /// parent's frame-list order. Reorder in place; no new holder or list.
+///
+/// The list is the navigable's children, in that order, whose containers
+/// are in `document`'s document tree - found from each child's container,
+/// up its ancestors to `document`, not by walking `document` for
+/// containers: Blink's DOMWindow::length() reads FrameTree::
+/// ScopedChildCount(), its scoped children counted, and ad scripts read
+/// window.length and frames[i] often (GitHub #119, [ruling load119-8]:
+/// 2.7% of theguardian.com's window agent in the walk). The answers through
+/// moves, shadow roots, removals and disconnected subtrees are pinned
+/// (tests/html/load119_window_length_test.zig).
 pub fn documentTreeChildNavigables(navigable: *BrowsingContext, document: *runtime.Instance, allocator: std.mem.Allocator) std.ArrayListUnmanaged(ChildNavigable) {
-    const children = childNavigablesOf(document, allocator);
-    var next: usize = 0;
+    var out: std.ArrayListUnmanaged(ChildNavigable) = .empty;
+    // childNavigablesOf's own test: `document` is the active document of
+    // `navigable`'s Window.
+    const window = (interfaces.Document.get_defaultView(document) catch null) orelse return out;
+    const own = @import("browser_state.zig").browsingContextOf(window) orelse return out;
+    if (own.children.items.len == 0) return out;
+    const root = instance_bridge.getNodeBase(document) orelse return out;
     for (navigable.children.items) |child| {
-        if (next == children.items.len) break;
-        for (children.items[next..], next..) |entry, index| {
-            if (entry.browsing_context != child) continue;
-            std.mem.swap(ChildNavigable, &children.items[next], &children.items[index]);
-            next += 1;
-            break;
-        }
+        // Only `document`'s own navigable's children are its child
+        // navigables (childNavigablesOf matches against them).
+        if (!containsChild(own, child)) continue;
+        const ptr = child.container orelse continue;
+        const node = instance_bridge.getNodeBase(@ptrCast(@alignCast(ptr))) orelse continue;
+        if (node.node_type != 1 or !node.is_connected or !isContainerName(node.nodeName())) continue;
+        if (!inDocumentTree(node, root)) continue;
+        out.append(allocator, .{ .container = @ptrCast(@alignCast(ptr)), .browsing_context = child }) catch return out;
     }
-    return children;
+    return out;
+}
+
+fn containsChild(navigable: *BrowsingContext, child: *BrowsingContext) bool {
+    for (navigable.children.items) |c| if (c == child) return true;
+    return false;
+}
+
+/// Whether `node` is in the document tree whose root is `root`: its
+/// ancestors reach `root` with no shadow root between (a shadow root's
+/// parent is null, so its tree's root is the shadow root itself).
+fn inDocumentTree(node: *NodeBase, root: *NodeBase) bool {
+    var at = node;
+    var depth: usize = 0;
+    while (at.parent_node) |parent| : (depth += 1) {
+        if (depth > 4096) return false;
+        at = parent;
+    }
+    return at == root;
 }
 
 /// `document`'s child navigables in every tree of it: HTML "descendant

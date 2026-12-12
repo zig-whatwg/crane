@@ -347,6 +347,15 @@ pub const State = struct {
     /// The styles the last rendering step's selection read (tests: GitHub
     /// #119, engine.ResourceSelection).
     last_selection_reads: usize = 0,
+    /// The style mark of the last complete selection (engine.StyleMark):
+    /// the next step reads only the elements whose style changed since
+    /// (GitHub #119, [ruling load119-6]). Null when the next step must read
+    /// every element: the first one, after a sheet or font environment
+    /// change, after a step that did not complete.
+    mark: ?@import("engine.zig").StyleMark = null,
+    /// The font faces the last font pass looked for: a step that looks for
+    /// more (a face added since) reads every text and generated text again.
+    font_entries: usize = 0,
     cache: Cache,
     svg: svg_resources.Cache,
     fonts: ?*font_loading.ResourceCache = null,
@@ -405,6 +414,7 @@ pub const State = struct {
 pub fn fontEnvironmentChanged(document: *runtime.Instance) void {
     const style = hooks.engineOf(document) orelse return;
     const state = style.resourceState() orelse return;
+    state.mark = null;
     const set = state.fontSet() orelse return;
     set.environmentChanged();
 }
@@ -601,7 +611,12 @@ pub fn sheetChanged(record: *@import("sheet.zig").SheetRecord) void {
     else
         root.constructorDocument() orelse return;
     const engine = hooks.engineOf(document) orelse return;
-    if (engine.resourceState()) |state| if (state.css_interested) return state.invalidate();
+    if (engine.resourceState()) |state| {
+        // A sheet change can apply resources to styles it does not re-key
+        // (a CSSOM edit, an @font-face): the next step reads everything.
+        state.mark = null;
+        if (state.css_interested) return state.invalidate();
+    }
     if (!sheetMayHaveResources(record)) return;
     const state = engine.ensureResourceState(document) catch return;
     state.noteInterest();
@@ -654,20 +669,28 @@ fn renderingSteps(context: ?*anyopaque) void {
     var selection = ResourceSelection.init(state.allocator);
     defer selection.deinit();
     defer state.last_selection_reads = selection.style_reads;
-    if (state.css_interested) selectDocumentResources(state, &selection) catch {
+    // The elements whose style is the one it had at the last complete step
+    // select nothing new (engine.styleUnchangedSince): a step reads only the
+    // ones a change reached. The mark is taken before either pass reads a
+    // style, and kept only once both have completed.
+    const since = state.mark;
+    const now = @import("engine.zig").styleMark(document);
+    state.mark = null;
+    if (state.css_interested) selectDocumentResources(state, &selection, since, now) catch {
         // Allocation failure must not permanently consume the invalidation.
         state.invalidate();
         return;
     };
-    selectDocumentFonts(state, &selection) catch {
+    selectDocumentFonts(state, &selection, since, now) catch {
         state.invalidate();
         return;
     };
+    state.mark = now;
     // Font selection marks faces loading before the environment can settle.
     if (state.fontSet()) |set| set.environmentReady();
 }
 
-fn selectDocumentFonts(state: *State, selection: *ResourceSelection) !void {
+fn selectDocumentFonts(state: *State, selection: *ResourceSelection, since: ?@import("engine.zig").StyleMark, now: ?@import("engine.zig").StyleMark) !void {
     var set = state.fontSet();
     if (set == null and state.css_interested) {
         const Find = struct {
@@ -686,7 +709,7 @@ fn selectDocumentFonts(state: *State, selection: *ResourceSelection) !void {
     }
     if (set) |fonts| {
         try fonts.reconcile();
-        try font_loading.selectUsedFonts(fonts, selection);
+        try font_loading.selectUsedFonts(fonts, selection, .{ .since = since, .now = now, .prior_entries = &state.font_entries });
     }
 }
 
@@ -695,13 +718,17 @@ fn eligibleOrigin(selection: *ResourceSelection, element: *runtime.Instance) All
     return @import("engine.zig").isCssImageResourceOriginIn(selection, element);
 }
 
-fn selectDocumentResources(state: *State, selection: *ResourceSelection) Allocator.Error!void {
+fn selectDocumentResources(state: *State, selection: *ResourceSelection, since: ?@import("engine.zig").StyleMark, now: ?@import("engine.zig").StyleMark) Allocator.Error!void {
     const root = instance_bridge.getNodeBase(state.document) orelse return;
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(state.allocator, root);
     defer nodes.deinit();
     for (nodes.items()) |node| {
         if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) continue;
         const element: *runtime.Instance = @ptrCast(@alignCast(instance_bridge.getInstance(node) orelse continue));
+        // Its style, and its ::before's and ::after's, are the ones the last
+        // step selected from: nothing of it to select again. In tree order,
+        // so an ancestor read again below has its new serial in place first.
+        if (since) |s| if (now) |n| if (@import("engine.zig").styleUnchangedSince(element, s, n)) continue;
         if (!try eligibleOrigin(selection, element)) continue;
         selection.style_reads += 1;
         const style_hold = (try @import("engine.zig").computedStyle(element, null)) orelse continue;
