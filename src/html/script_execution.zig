@@ -2431,6 +2431,7 @@ fn loadImport(realm: runtime.Context, base: ImportBase, specifier: []const u8, t
             .context = task,
             .done = dynamicModuleGraphDone,
             .gone = dynamicModuleGraphGone,
+            .aborted = dynamicModuleGraphAborted,
             // A graph wholly in the module map settles in microtasks
             // (microtasks/basic.any.html; see Client).
             .settle_cached_in_microtask = true,
@@ -2626,12 +2627,57 @@ fn dynamicModuleGraphDone(data: *anyopaque, result: ?*module_script.ModuleScript
     finishImportWithGraph(task.realm, task.request, graph);
 }
 
+/// The import's document was destroyed - its frame removed, its page
+/// navigated away from and not kept, its Browser ended - or its graph's task
+/// or realm went: the import is discarded, and its promise never settles.
+///
+/// HTML "destroy a document" aborts the document ("abort a document" step 2:
+/// "Cancel any instances of the fetch algorithm in the context of document,
+/// discarding any tasks queued for them") and removes its tasks (step 5), so
+/// FinishLoadingImportedModule never runs. Golden rule 2, the browsers split
+/// three ways on a removed frame's pending import() with a reaction from the
+/// parent's realm (lane conf5's probe, 2026-12-11; Crane test
+/// crane/dw-module-cancellation.html): Chrome 157 never settles it -
+/// DynamicImportTreeClient::NotifyModuleTreeLoadFinished returns once the
+/// modulator's context is gone, its ScriptPromiseResolver detached
+/// (third_party/blink/renderer/core/script/dynamic_module_resolver.cc
+/// @6da49689af64); Firefox 161 rejects it with undefined -
+/// ModuleLoaderBase::Shutdown -> CancelAndClearDynamicImports ->
+/// ModuleLoaderBase::Cancel -> FinishLoadingImportedModuleFailed(payload,
+/// undefined) (js/loader/ModuleLoaderBase.cpp @ac8810dd11f4); Safari (WebKit
+/// 22625) rejects it with a TypeError, "Importing a module script failed." -
+/// ScriptModuleLoader::notifyFinished's errorOccurred() path
+/// (Source/WebCore/bindings/js/ScriptModuleLoader.cpp @2a9ed3771cc6).
+/// Rejecting has a majority, what it rejects with has none, and the two are
+/// not one browser's behaviour: the spec, as Chrome ([ruling conf5-2]). The
+/// discard lets the request's context and resolver go
+/// (engine.discardDynamicImport), so a never-settled import holds nothing.
 fn dynamicModuleGraphGone(data: *anyopaque) void {
     const task: *DynamicImportTask = @ptrCast(@alignCast(data));
     defer task.destroy();
-    // Finishing releases the request's owners. The protocol has no
-    // release-only cancellation; an externally held promise may observe it.
-    finishImport(task.request, .{ .failure = runtime.JSValue.jsUndefined });
+    engine.discardDynamicImport(task.request);
+}
+
+/// The import's live document was aborted - window.stop(), document.open()'s
+/// "stop loading" while the document's navigable navigates (its step 8), or
+/// the abort of the document a navigation leaves - and its graph canceled:
+/// the import rejects with a TypeError of its realm, as an import whose fetch
+/// failed does (HostLoadImportedModule step 14.2, moduleScript null).
+///
+/// The spec discards the fetch's tasks there too, and the promise would never
+/// settle; the browsers reject it at once (lane conf5's probe, 2026-12-11;
+/// Crane test crane/dw-module-cancellation.html). window.stop(), and
+/// document.open() while the frame navigates: Chrome 157 ("Failed to fetch
+/// dynamically imported module"), Firefox 161 and Safari (WebKit 22625) all
+/// reject with a TypeError of the import's realm. A navigation away: Firefox
+/// and Safari reject with that TypeError, Chrome leaves it pending - the
+/// majority. Golden rule 2, the browsers over the spec text with no newer
+/// spec ([ruling conf5-2]). document.open() with no navigation in progress
+/// aborts nothing (its step 8), and all three load the import.
+fn dynamicModuleGraphAborted(data: *anyopaque) void {
+    const task: *DynamicImportTask = @ptrCast(@alignCast(data));
+    defer task.destroy();
+    finishImportWithTypeError(task.realm, task.request, "Failed to fetch dynamically imported module");
 }
 
 // =============================================================================
