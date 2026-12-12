@@ -35,6 +35,8 @@ const Allocator = std.mem.Allocator;
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
 const ArenaAllocator = @import("arena_allocator.zig").ArenaAllocator;
 const Instance = @import("instance.zig").Instance;
+const instance_lifecycle = @import("instance_lifecycle.zig");
+const gc_integration = @import("gc_integration.zig");
 const browser_heap = @import("browser_heap.zig");
 const heap_engine = @import("heap/root.zig");
 
@@ -463,7 +465,14 @@ pub const BrowserScope = struct {
                 }
                 if (self.report_heap_leaks and engine.config.record_sites) {
                     if (swept != 0) std.log.scoped(.heap).warn("heap swept: {d} node(s) released at the Browser's end, after the final sweep (held past every realm's end: refcount_teardown.agentEnded's count)", .{swept});
-                    reportHeapLeaks(engine);
+                    reportHeapLeaks(engine, self.heap_leak_count_out != null);
+                } else if (@import("builtin").is_test and !self.report_heap_leaks and self.heap_leak_count_out == null) {
+                    // A scope that is no Browser's (`standalone_end_leak_line`).
+                    const blocks = engine.leakReport({}, struct {
+                        fn line(_: void, _: heap_engine.LeakLine) void {}
+                    }.line);
+                    const slots = engine.instanceCounts().live;
+                    if (blocks != 0 or slots != 0) std.log.scoped(.heap).err(standalone_end_leak_line, .{ blocks, slots });
                 }
             }
             self.engine.store(null, .release);
@@ -495,11 +504,35 @@ pub const BrowserScope = struct {
         return released;
     }
 
+    /// The storage of this scope's slots whose release a cleanup coordinator
+    /// could not record (out of memory): runtime.instance_lifecycle's
+    /// `storage_release_pending`, which cleanup_coordinator's
+    /// deferStorageRelease sets in place of its list's record, and whose
+    /// coordinator calls this at its teardown's end (releaseDeferredStorage).
+    /// Each slot is released by the record's own rule: a live slot (a
+    /// reissued one never carries the bit) whose cleanup completed. A walk
+    /// of every slot, as `releaseSweptNodes`'s, only on that out-of-memory
+    /// path (GH #317). The count of slots released.
+    pub fn releasePendingStorage(self: *BrowserScope) usize {
+        const engine = self.existingHeapEngine() orelse return 0;
+        var released: usize = 0;
+        var slots = engine.instanceSlots();
+        while (slots.next()) |bytes| {
+            const instance: *Instance = @ptrCast(@alignCast(bytes));
+            if (SlabAllocator.generationOf(instance) == SlabAllocator.dead_generation) continue;
+            if (!instance_lifecycle.isStorageReleasePending(instance)) continue;
+            if (!instance_lifecycle.isCleanedUp(instance)) continue;
+            gc_integration.releaseStorage(instance);
+            released += 1;
+        }
+        return released;
+    }
+
     /// The heap's leak report at the scope's end: one `heap leak:` line per
     /// type (or site) with blocks still alive - the line the bug-finding
     /// gate counts (tests/wpt_runner/build_compare.zig) - and the Instance
     /// slots still issued.
-    fn reportHeapLeaks(engine: *heap_engine.Engine) void {
+    fn reportHeapLeaks(engine: *heap_engine.Engine, counted: bool) void {
         const log = std.log.scoped(.heap);
         const Report = struct {
             fn line(_: void, l: heap_engine.LeakLine) void {
@@ -515,9 +548,37 @@ pub const BrowserScope = struct {
         const slots = engine.instanceCounts().live;
         if (blocks != 0 or slots != 0) {
             reportLiveInstances(engine);
-            log.warn("heap leak: {d} State block(s) and {d} Instance slot(s) alive at the Browser's end", .{ blocks, slots });
+            // The line the bug-finding gate counts (tests/wpt_runner/
+            // build_compare.zig), its words unchanged. A test build's is an
+            // error, which fails the test that left them (GH #317): at warn
+            // it failed none, and a Browser of a failure path left its
+            // Windows, Locations and frames' records alive for months
+            // (lane rfail1, 2026-12-10: 8 tests). The bug-finding runner is
+            // no test build: its log keeps the warning it always had. Nor is
+            // it an error for a test that leaks on purpose and takes the
+            // count instead (`heap_leak_count_out`, `counted`), as the
+            // satellite and general lines are not.
+            if (@import("builtin").is_test and !counted)
+                log.err(browser_end_leak_line, .{ blocks, slots })
+            else
+                log.warn(browser_end_leak_line, .{ blocks, slots });
         }
     }
+
+    /// The summary of what a Browser's heap still held at its end
+    /// (`reportHeapLeaks`): the line the bug-finding gate counts.
+    const browser_end_leak_line = "heap leak: {d} State block(s) and {d} Instance slot(s) alive at the Browser's end";
+
+    /// What a scope that is no Browser's still holds at its end, in a test
+    /// build (GH #317): the standalone runtime's scope, or one a test made
+    /// for itself. Its State blocks and Instance slots were never reported
+    /// at all - only satellite and general blocks were, as errors - so a
+    /// test that left platform objects there passed. The test runner reads
+    /// this line by its words (tests/test_runner/runner.zig): a test it
+    /// names fails unless tools/scope_leak_baseline.txt lists it - the
+    /// tests that leaked there when the line came, a list that only goes
+    /// down.
+    pub const standalone_end_leak_line = "heap leak: {d} block(s) and {d} Instance slot(s) alive at a standalone scope's end";
 
     /// The Instances alive at the scope's end, by interface and lifecycle
     /// flags (runtime.instance_lifecycle: wrapped, wrapper gone, cleanup
@@ -545,7 +606,7 @@ pub const BrowserScope = struct {
                 n += 1;
             }
         }
-        for (groups[0..n]) |g| log.warn("heap leak: {d} live {s} (lifecycle flags 0b{b:0>8}: cleanup_started, cleanup_complete, attached, weak_pending, wrapped, wrapper_gone from bit 0)", .{ g.count, g.name, g.bits });
+        for (groups[0..n]) |g| log.warn("heap leak: {d} live {s} (lifecycle flags 0b{b:0>8}: cleanup_started, cleanup_complete, attached, weak_pending, wrapped, wrapper_gone, storage_release_pending from bit 0)", .{ g.count, g.name, g.bits });
     }
 
     /// How many scopes are alive in the process: every Browser's, and the
