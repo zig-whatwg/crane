@@ -37,9 +37,6 @@ custom_elements_test.test.CallbackArgs - adopted variant
 custom_elements_test.test.Reaction - callback with adopted args
 custom_elements_test.test.element reaction queue - get or create
 custom_elements_test.test.element reaction queue - removal
-document_named_properties_test.test.a collection that is gone is not answered again, and its name leaves the cache
-document_named_properties_test.test.an img's ID names it only while its name is non-empty, in a kept collection too
-document_named_properties_test.test.several named elements are one live collection, the same one while it lives
 document_rendering_test.test.Document owns blockers before body and removal and token writes erase them
 dom_node_names_test.test.createDocument makes an XMLDocument, whole, and its clone is one too
 dp1_domparser_surrogates_test.test.dp1 XML DOMParser replaces lone surrogates in its owned input
@@ -59,24 +56,6 @@ fx1_deferred_owner_reconcile_test.test.deferred owner snapshots client policy an
 fx1_deferred_owner_reconcile_test.test.deferred owner top-level allocation distinguishes 640 KiB from the minimal reservation
 fx1_fetch_later_result_test.test.FetchLaterResult is not activated when constructed
 instance_bridge_test.test.an object that is no node has no NodeBase, and asking reads nothing of it
-live_collections_test.test.XML document - case sensitive tag matching
-live_collections_test.test.collection - out of bounds returns nothing
-live_collections_test.test.document collections - mixed elements sorted in tree order
-live_collections_test.test.document.forms - collection reflects removed elements
-live_collections_test.test.document.forms - empty document returns empty collection
-live_collections_test.test.document.forms - finds deeply nested form elements
-live_collections_test.test.document.forms - returns form elements
-live_collections_test.test.document.images - case insensitive in HTML mode
-live_collections_test.test.document.images - collection reflects added elements
-live_collections_test.test.document.images - does not include other elements
-live_collections_test.test.document.images - empty document returns empty collection
-live_collections_test.test.document.images - finds nested img elements
-live_collections_test.test.document.images - returns img elements
-live_collections_test.test.document.links - empty document returns empty collection
-live_collections_test.test.document.links - returns a and area elements
-live_collections_test.test.document.scripts - empty document returns empty collection
-live_collections_test.test.document.scripts - finds scripts at multiple levels
-live_collections_test.test.document.scripts - returns script elements
 maj5_cssom_test.test.-webkit-filter and -webkit-transition are legacy name aliases
 media.objects_test.test.MediaError creation preserves every defined code and an empty message
 media.objects_test.test.TextTrack creation and updates own the attribute strings and one readiness state
