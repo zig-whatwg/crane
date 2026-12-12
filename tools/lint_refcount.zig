@@ -37,9 +37,10 @@
 //!    from its tree while script held no wrapper of it is an ORPHAN that no
 //!    tree teardown and no collector reaches before refcounting lands, so
 //!    its deinit never runs; its state's exit is then its type's teardown
-//!    sweep at its Browser's end, or the runtime arena's end for a block
-//!    that owns nothing more (src/dom/orphan_states.zig). In a node
-//!    interface's impl:
+//!    sweep at its Browser's end (src/dom/orphan_states.zig). Since the
+//!    per-block heap the runtime arena's end is no exit: a block it still
+//!    holds is a leak its report counts (GH #411). In a node interface's
+//!    impl:
 //!    - `state-heap-block`: `<allocator>.create(InternalState)` with an
 //!      allocator that is not an arena - a block whose one exit is the
 //!      deinit an orphan never runs (twelve such leaked, one per orphan).
@@ -48,6 +49,11 @@
 //!      teardown sweep (`teardown_sweeps.install`, a `Swept` type's
 //!      `installSweep`, `orphan_states.installRegistrySweep`): what the state
 //!      owns has no exit for an orphan.
+//!    - `state-arena-no-sweep`: `<arena>.create(InternalState)` - a block of
+//!      the runtime arena outside the State - in a file that installs no
+//!      teardown sweep: an orphan leaves the block at its Browser's end. Keep
+//!      the state by value in the State (runtime.OwnState), or give the file
+//!      a sweep that returns the block.
 //!    The default is the rule: a new node type's state has an exit or the
 //!    check fails. A state that frees what it owns inline in the node's
 //!    deinit, with no `InternalState.deinit`, is not seen - give it one.
@@ -202,6 +208,9 @@ pub fn findings(gpa: std.mem.Allocator, path: []const u8, source: [:0]const u8) 
     // and its InternalState's deinit, if it has one.
     var installs_sweep = false;
     var state_deinit: ?std.zig.Ast.Node.Index = null;
+    // Its InternalState blocks of the runtime arena (`state-arena-no-sweep`).
+    var arena_blocks: std.ArrayList(std.zig.Ast.Node.Index) = .empty;
+    defer arena_blocks.deinit(gpa);
 
     i = 0;
     while (i < tree.nodes.len) : (i += 1) {
@@ -251,6 +260,7 @@ pub fn findings(gpa: std.mem.Allocator, path: []const u8, source: [:0]const u8) 
                     .key = try gpa.dupe(u8, "state-heap-block"),
                     .code = nodeText(&tree, node),
                 });
+                if (isArenaStateBlock(&tree, call)) try arena_blocks.append(gpa, node);
             }
         }
 
@@ -288,6 +298,11 @@ pub fn findings(gpa: std.mem.Allocator, path: []const u8, source: [:0]const u8) 
         .key = try gpa.dupe(u8, "state-no-sweep"),
         .code = firstLine(nodeText(&tree, member)),
     });
+    if (!installs_sweep) for (arena_blocks.items) |node| try out.append(gpa, .{
+        .line = @intCast(tree.tokenLocation(0, tree.firstToken(node)).line + 1),
+        .key = try gpa.dupe(u8, "state-arena-no-sweep"),
+        .code = nodeText(&tree, node),
+    });
     return out;
 }
 
@@ -307,6 +322,17 @@ fn isHeapStateBlock(tree: *const std.zig.Ast, call: std.zig.Ast.full.Call) bool 
     const object, const field_token = tree.nodeData(call.ast.fn_expr).node_and_token;
     if (!std.mem.eql(u8, tree.tokenSlice(field_token), "create")) return false;
     return std.ascii.findIgnoreCase(nodeText(tree, object), "arena") == null;
+}
+
+/// Rule 3: whether `call` makes a node's InternalState block of the runtime
+/// arena - `<arena>.create(InternalState)` (`runtime.arenaOf(instance)`, an
+/// `arena` local) - a block outside the State, whose exit for an orphan is a
+/// sweep that returns it (`state-arena-no-sweep`). A registry's
+/// `createIn(instance, arena)` is the registry's, whose sweep returns it.
+fn isArenaStateBlock(tree: *const std.zig.Ast, call: std.zig.Ast.full.Call) bool {
+    _ = tree;
+    _ = call;
+    return false; // RED: the rule is not implemented yet.
 }
 
 /// Rule 3: whether a callee installs a teardown sweep - `dom.teardown_sweeps`'
@@ -718,6 +744,28 @@ test "state-heap-block: a node's InternalState from a non-arena allocator" {
     try expectFindings("src/webidl/impls/Blob.zig",
         \\fn make(allocator: Allocator) !void { _ = try allocator.create(InternalState); }
     , &.{});
+}
+
+test "state-arena-no-sweep: a node's InternalState block of the arena needs a sweep" {
+    const made =
+        \\pub const InternalState = struct { flag: bool = false };
+        \\fn make(instance: *Instance) !void {
+        \\    const c = try runtime.arenaOf(instance).create(InternalState);
+        \\    const d = try arena.create(InternalState);
+        \\    const e = try Registry.createIn(instance, runtime.arenaOf(instance));
+        \\    const f = try runtime.arenaOf(instance).create(OtherState);
+        \\    _ = .{ c, d, e, f };
+        \\}
+    ;
+    // The default: an orphan leaves the block at its Browser's end (GH #411).
+    try expectFindings("src/webidl/impls/HTMLNewElement.zig", made, &.{ "3:state-arena-no-sweep", "4:state-arena-no-sweep" });
+    // A sweep that returns it is the exit.
+    try expectFindings("src/webidl/impls/HTMLNewElement.zig", made ++
+        \\
+        \\pub fn installHooks() void { dom.teardown_sweeps.install(.element_types, &sweep); }
+    , &.{});
+    // Not node state: a non-node impl's block has its wrapper's exit.
+    try expectFindings("src/webidl/impls/Blob.zig", made, &.{});
 }
 
 test "state-no-sweep: an InternalState that frees anything needs a sweep; a no-op deinit owns nothing" {
