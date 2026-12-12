@@ -3,7 +3,6 @@
 # name per line, as the test runner names it. It only goes down:
 # regenerate it (zig build scope-leak-baseline -- --update ...), never
 # add a name by hand - free what the test makes instead.
-browser_scope_allocators_test.test.two Browsers' scopes make and free a million objects each at once, and one's end leaves the other's objects intact
 bx1_transform_alias_test.test.computed transform alias uses the canonical resolver in every display case
 bx1_transform_alias_test.test.overflowed transform alias retains the resolved matrix and own-none rule
 bx1_transform_alias_test.test.perspective wrapper already shares canonical computed readback
@@ -44,7 +43,6 @@ document_named_properties_test.test.several named elements are one live collecti
 document_rendering_test.test.Document owns blockers before body and removal and token writes erase them
 dom_node_names_test.test.createDocument makes an XMLDocument, whole, and its clone is one too
 dp1_domparser_surrogates_test.test.dp1 XML DOMParser replaces lone surrogates in its owned input
-eh2_raw_handler_store_test.test.raw handler store releases body and location on every allocation failure
 ev1_event_path_differential_test.test.the event path across shadow trees matches DOM 2.9 steps 4-6.11, read literally, on random trees
 event_dispatch_test.test.Event's IDL getters read the dispatch state the dispatcher writes
 event_dispatch_test.test.an event keeps a relatedTarget through a record of its own, and has none when the record cannot be made
@@ -115,7 +113,6 @@ pm2_worker_origin_oom_test.test.pm2 hosted worker scope unwinds its own state wh
 pr1_property_registry_test.test.pr1 CSSPropertyRule uses the generated CSSRule ownership chain
 range_comparison_order_test.test.Range comparison oracle: sibling subtrees have opposite document positions
 range_intersection_edges_test.test.Range intersectsNode: touching either boundary is not an intersection
-rare1_sparse_rare_data_test.test.click() makes no rare data: its in-progress flag is no block's
 rare1_style_declaration_state_test.test.computed: a construction that runs out of memory leaves no state behind
 rare1_style_declaration_state_test.test.computed: getComputedStyle reads the element's resolved style, read-only, and holds its element
 rare1_style_declaration_state_test.test.detached: a declaration of its own keeps its block until it goes
