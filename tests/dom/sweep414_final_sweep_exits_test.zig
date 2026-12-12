@@ -11,6 +11,8 @@
 //!    deinit (forms.Validation.deinit): its sweep exit freed the custom
 //!    validity message and its embedded-content record, not the child. A
 //!    child a native read made, which no wrapper owns, outlived the scope.
+//!    So did a button's, a select's, an output's and a fieldset's; an
+//!    input's and a textarea's exit already ran Validation.deinit.
 //! 2. A style element's sweep exit releases its sheet record, but its entry
 //!    in its document's style engine's owner list is removed only by
 //!    `removeSheet`, which needs the element and its document. A style
@@ -28,19 +30,52 @@ const real_nodes = @import("real_nodes.zig");
 
 const Instance = runtime.Instance;
 
-test "an orphan object element, its validity read, leaves nothing at its Browser's end" {
+/// A page with an orphan `local_name` control (`Control`, its generated
+/// interface) whose ValidityState a native read made and whose custom
+/// validity message is set, and the page's end - the Browser's final sweep.
+fn orphanWithValidity(comptime local_name: []const u8, comptime Control: type) !void {
     var nodes: real_nodes.Nodes = undefined;
     try nodes.open(testing.allocator);
     defer nodes.close();
     const document = try nodes.document();
-    const element = try nodes.element(document, "object");
+    const element = try nodes.element(document, local_name);
     // HTML 4.10.21.3: the same live ValidityState on every access, made by
     // the first read - here a native one, so no wrapper owns it.
-    const validity = try interfaces.HTMLObjectElement.get_validity(element);
-    try testing.expectEqual(validity, try interfaces.HTMLObjectElement.get_validity(element));
+    const validity = try Control.get_validity(element);
+    try testing.expectEqual(validity, try Control.get_validity(element));
     try testing.expect(try interfaces.ValidityState.get_valid(validity));
-    try interfaces.HTMLObjectElement.call_setCustomValidity(element, real_nodes.str("held"));
+    try Control.call_setCustomValidity(element, real_nodes.str("held"));
     try testing.expect(try interfaces.ValidityState.get_customError(validity));
+}
+
+test "an orphan object element, its validity read, leaves nothing at its Browser's end" {
+    try orphanWithValidity("object", interfaces.HTMLObjectElement);
+}
+
+// The form controls whose state is a registry's block (dom.orphan_states
+// .Swept) had the same exit: the custom validity message, not the child.
+// input and textarea already ran forms.Validation.deinit there; held to the
+// same zero below.
+
+test "an orphan button element, its validity read, leaves nothing at its Browser's end" {
+    try orphanWithValidity("button", interfaces.HTMLButtonElement);
+}
+
+test "an orphan select element, its validity read, leaves nothing at its Browser's end" {
+    try orphanWithValidity("select", interfaces.HTMLSelectElement);
+}
+
+test "an orphan output element, its validity read, leaves nothing at its Browser's end" {
+    try orphanWithValidity("output", interfaces.HTMLOutputElement);
+}
+
+test "an orphan fieldset element, its validity read, leaves nothing at its Browser's end" {
+    try orphanWithValidity("fieldset", interfaces.HTMLFieldSetElement);
+}
+
+test "orphan input and textarea elements, their validity read, leave nothing at their Browser's end" {
+    try orphanWithValidity("input", interfaces.HTMLInputElement);
+    try orphanWithValidity("textarea", interfaces.HTMLTextAreaElement);
 }
 
 /// The final sweep's probe: a sweep the test adds at the end of
