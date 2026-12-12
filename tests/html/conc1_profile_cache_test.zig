@@ -137,6 +137,9 @@ test "a Browser's Profile cache is detached at its end, the Profile living on wi
     defer profile.release();
     if (!generalPools(profile)) return error.SkipZigTest;
     var thread: usize = 0;
+    // The Browser's own heap at its end, the Profile living on: nothing of
+    // it left (its scope's leak count, read instead of reported).
+    var leaked: usize = std.math.maxInt(usize);
     {
         const host = try start(profile);
         defer host.stop();
@@ -144,9 +147,19 @@ test "a Browser's Profile cache is detached at its end, the Profile living on wi
         var job: Job = .{ .source = "document.cookie = 'kept=1'; localStorage.setItem('kept', '1'); true", .profile = profile };
         try runOn(host, &job);
         thread = job.thread;
+        const Count = struct {
+            out: *usize,
+            fn run(ctx: ?*anyopaque, b: *Browser) void {
+                const self: *@This() = @ptrCast(@alignCast(ctx.?));
+                b.scope.heap_leak_count_out = self.out;
+            }
+        };
+        var count: Count = .{ .out = &leaked };
+        try host.call(&count, Count.run);
     }
     try testing.expect(thread != 0);
     try testing.expect(!ownedBy(profile, thread));
+    if (leaked != std.math.maxInt(usize)) try testing.expectEqual(@as(usize, 0), leaked);
     // What the ended Browser stored is the Profile's: another Browser reads it.
     const other = try start(profile);
     defer other.stop();
