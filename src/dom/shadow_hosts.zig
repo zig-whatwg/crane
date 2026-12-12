@@ -120,6 +120,7 @@ test "hostDestroyed without an installed implementation does nothing" {
     var scope = runtime.BrowserScope.init(@import("std").testing.allocator);
     defer scope.deinit();
     const shadow = try scope.slab.alloc(&test_vtable);
+    defer scope.slab.free(shadow);
     hostDestroyed(shadow);
 }
 
@@ -138,6 +139,7 @@ test "hostDestroyed forwards to the installed implementation" {
     var scope = runtime.BrowserScope.init(std.testing.allocator);
     defer scope.deinit();
     const shadow = try scope.slab.alloc(&test_vtable);
+    defer scope.slab.free(shadow);
     hostDestroyed(shadow);
     try std.testing.expectEqual(@as(?*runtime.Instance, shadow), Fake.seen);
 }

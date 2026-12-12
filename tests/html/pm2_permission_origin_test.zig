@@ -20,7 +20,7 @@ test "permission keys use the top-level origin for a top window and a cross-orig
     defer realm.deinit();
 
     const top = try interfaces.Window.init(allocator, &realm);
-    defer interfaces.Window.deinit(top);
+    defer runtime.Instance.deinit(top);
     const top_document = blk: {
         const document = try interfaces.Document.init(allocator, &realm);
         errdefer interfaces.Document.deinit(document);
@@ -33,7 +33,7 @@ test "permission keys use the top-level origin for a top window and a cross-orig
     top_bc.setActiveWindow(top);
 
     const child = try interfaces.Window.init(allocator, &realm);
-    defer interfaces.Window.deinit(child);
+    defer runtime.Instance.deinit(child);
     {
         const document = try interfaces.Document.init(allocator, &realm);
         errdefer interfaces.Document.deinit(document);
@@ -84,6 +84,6 @@ test "a worker without a captured owner has no invented top-level permission ori
     var realm = try runtime.ContextData.init(allocator, .{});
     defer realm.deinit();
     const worker = try interfaces.DedicatedWorkerGlobalScope.initWith(allocator, &realm, .{ .url = "https://worker.example.test/script.js" });
-    defer interfaces.DedicatedWorkerGlobalScope.deinit(worker);
+    defer runtime.Instance.deinit(worker);
     try std.testing.expectEqual(null, try settings.topLevelOriginOf(worker));
 }

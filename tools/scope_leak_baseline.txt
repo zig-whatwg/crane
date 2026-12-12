@@ -3,51 +3,5 @@
 # name per line, as the test runner names it. It only goes down:
 # regenerate it (zig build scope-leak-baseline -- --update ...), never
 # add a name by hand - free what the test makes instead.
-ce_adopt_node_test.test.adoptNode moves a detached element's live range to the new document
-ce_adopt_node_test.test.adoptNode removes a parented element and relocates its live range
-cf_navigation_report_test.test.navigation response reporting copies and releases legacy and modern snapshots, including OOM
-cp1_inserted_import_encoding_test.test.CSSOM-inserted import inherits a parsed detached parent's encoding
-custom_elements_test.test.CallbackArgs - adopted variant
-custom_elements_test.test.Reaction - callback with adopted args
-custom_elements_test.test.element reaction queue - get or create
-custom_elements_test.test.element reaction queue - removal
-dom_node_names_test.test.createDocument makes an XMLDocument, whole, and its clone is one too
-fx1_deferred_owner_reconcile_test.test.deferred owner preparation frees the taken request under every allocation failure
-fx1_deferred_owner_reconcile_test.test.deferred owner quota cannot underflow for a maximal pending request length
-fx1_deferred_owner_reconcile_test.test.deferred owner snapshots client policy and disables service workers
-fx1_deferred_owner_reconcile_test.test.deferred owner top-level allocation distinguishes 640 KiB from the minimal reservation
-media.objects_test.test.MediaError creation preserves every defined code and an empty message
-media.objects_test.test.TextTrack creation and updates own the attribute strings and one readiness state
-media.objects_test.test.a severed track changes mode without reading its former element
-media.objects_test.test.empty TextTrackCueList rejects every anonymous indexed getter
-media.objects_test.test.empty TimeRanges reject every start and end index
-media.objects_test.test.the first track getter seeds attributes set before lazy creation
-media.track_list_test.test.TrackEvent constructor initializes type flags and nullable track
-media.track_list_test.test.appendTextTrack is ordered and idempotent for one identity
-media.track_list_test.test.new TextTrackList is empty and missing IDs return null
-media.track_list_test.test.removeTextTrack removes one edge without destroying a held track
-media.track_list_test.test.trackElementParentChanged moves membership between two media lists
-mx2_worker_mixed_settings_test.test.worker mixed content: callback agrees with the authenticated origin predicate
-mx2_worker_mixed_settings_test.test.worker mixed content: dedicated, shared and service client snapshots use the scope origin
-mx2_worker_mixed_settings_test.test.worker mixed content: the origin restriction callback allocates nothing
 nm2_one_rare_block_test.test.an element's fields and its node's fields are one block, freed once at both exits (poisoning allocator)
-om1_style_value_default_test.test.Q189 default CSSStyleValue owns a non-throwing placeholder copy
-om1_style_value_default_test.test.Q190 CSSImageValue without native payload retains the default
-om1_style_value_default_test.test.Q190 abstract CSSColorValue retains the default
-om1_style_value_default_test.test.Q190 native CSSHSL retains its routed default
-om1_style_value_default_test.test.Q190 native CSSLCH retains its routed default
-om1_style_value_default_test.test.Q190 native CSSLab retains its routed default
-om1_style_value_default_test.test.Q190 native CSSOKLCH retains its routed default
-om1_style_value_default_test.test.Q190 native CSSOKLab retains its routed default
-om1_style_value_default_test.test.Q190 native CSSRGB retains its routed default
-pm2_permission_key_ownership_test.test.owned permission registration consumes its key only on success under allocation failure
-pm2_permission_key_ownership_test.test.owned permission registration copies a different allocator's key and consumes it only on success
-pm2_permission_key_ownership_test.test.permission key construction transfers on success and keeps caller ownership on every allocation failure
-pm2_permission_origin_test.test.a worker without a captured owner has no invented top-level permission origin
-pm2_permission_origin_test.test.permission keys use the top-level origin for a top window and a cross-origin child
-pm2_worker_origin_oom_test.test.pm2 hosted worker scope unwinds its own state when a settings copy fails
-shadow_hosts.test.hostDestroyed forwards to the installed implementation
-shadow_hosts.test.hostDestroyed without an installed implementation does nothing
 vars2_registered_engine_test.test.an @property rule's initial value and syntax reach the cascade, and leave with the rule
-xhr_engine_less_owner_test.test.engine-less asynchronous XHR clears native pending link when swept
-xhr_engine_less_owner_test.test.engine-less document discard clears the still-live XHR pending link

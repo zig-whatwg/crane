@@ -32,7 +32,7 @@ test "navigation response reporting copies and releases legacy and modern snapsh
     var ctx = try runtime.ContextData.init(a, .{});
     defer ctx.deinit();
     const sender = try interfaces.Window.init(a, &ctx);
-    defer interfaces.Window.deinit(sender);
+    defer runtime.Instance.deinit(sender);
     var container = try fetch.internal.PolicyContainer.fromResponseHeaders(a, .{
         .url = "https://child.test/path",
         .csp = "frame-ancestors 'none'; report-uri /legacy /second, frame-ancestors 'none'; report-to child",

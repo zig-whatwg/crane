@@ -47,8 +47,10 @@ fn check(comptime Interface: type, source: ?[]const u8) !void {
         defer a.free(result);
         try std.testing.expectEqualStrings("ok", result);
     } else {
+        // No wrapper owns it (script never saw it): freed whole here - an
+        // interface's deinit is its destructor only.
         const instance = try Interface.init(a, realm);
-        defer Interface.deinit(instance);
+        defer runtime.Instance.deinit(instance);
         const result = try interfaces.CSSStyleValue.serialize(instance);
         defer a.free(result);
         try std.testing.expectEqualStrings("[object]", result);
