@@ -1013,6 +1013,13 @@ pub const AsyncModuleLoader = struct {
         done: *const fn (context: *anyopaque, result: ?*ModuleScript) void,
         /// A destroyed owner or canceled graph produces no script event.
         gone: *const fn (context: *anyopaque) void,
+        /// The graph was canceled by its live document's abort - "abort a
+        /// document" from window.stop(), from document.open()'s "stop
+        /// loading", or from the navigation that leaves the document - and
+        /// not by its destruction: called instead of `gone`, when set. An
+        /// import() rejects there, where a destroyed document's never
+        /// settles (script_execution.zig, dynamicModuleGraphAborted).
+        aborted: ?*const fn (context: *anyopaque) void = null,
         /// Lets parser replacement cancel just its own element's graph.
         element: ?*runtime.Instance = null,
         /// An import(): a graph that needs no fetch - every module of it in
@@ -1079,7 +1086,7 @@ pub const AsyncModuleLoader = struct {
                 index += 1;
                 continue;
             }
-            graph.cancel();
+            graph.cancelFor(.aborted);
         }
     }
 
@@ -1229,7 +1236,15 @@ pub const AsyncModuleLoader = struct {
             self.allocator.destroy(self);
         }
 
+        /// Why a graph is canceled: its document's abort (abortPrepared),
+        /// or everything else - its owner, its realm or its task is gone.
+        const Cancel = enum { aborted, destroyed };
+
         fn cancel(self: *Graph) void {
+            self.cancelFor(.destroyed);
+        }
+
+        fn cancelFor(self: *Graph, why: Cancel) void {
             const loader = self.loader orelse return;
             self.loader = null;
             loader.forgetGraph(self);
@@ -1240,7 +1255,11 @@ pub const AsyncModuleLoader = struct {
             }
             const client = self.client;
             if (!self.task_queued) self.destroy();
-            client.gone(client.context);
+            const end = switch (why) {
+                .aborted => client.aborted orelse client.gone,
+                .destroyed => client.gone,
+            };
+            end(client.context);
         }
 
         fn queue(self: *Graph) void {

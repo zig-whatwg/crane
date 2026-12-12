@@ -11768,6 +11768,28 @@ void v8_DynamicImport_Reject(
     delete resolver_global;
 }
 
+/// Let go of a dynamic import's context and resolver WITHOUT settling its
+/// promise (engine.discardDynamicImport: the import's document was destroyed,
+/// and HTML discards its fetch's tasks, so the promise never settles - Blink
+/// detaches its ScriptPromiseResolver at ContextDestroyed). Consumes both
+/// handles, as Resolve and Reject do, with the same two releases they end
+/// with.
+///
+/// No HandleScope, no Get and no Context::Scope: nothing is read or made, and
+/// a Global's Reset (its delete) needs only its isolate alive, on the
+/// isolate's thread - a global handle's slot goes back to the isolate's
+/// GlobalHandles, which no entered context or handle scope takes part in.
+/// The host discards a request only on its agent's thread, before
+/// destroyAgent: the module loader that owns it is a document's, which ends
+/// with its realm, before its agent.
+void v8_DynamicImport_Discard(void* context_ptr, void* resolver_ptr) {
+    Global<Context>* context_global = static_cast<Global<Context>*>(context_ptr);
+    Global<Promise::Resolver>* resolver_global = static_cast<Global<Promise::Resolver>*>(resolver_ptr);
+    delete context_global;
+    resolver_global->Reset();
+    delete resolver_global;
+}
+
 // ============================================================================
 // Exception Functions
 // ============================================================================

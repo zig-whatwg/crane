@@ -30,6 +30,9 @@
 //! - `gc_weak_callback_pending`: V8 weak callback may fire
 //! - `wrapped`: an engine object was bound to it in some realm (sticky)
 //! - `wrapper_gone`: the last one bound is gone (until the next bind)
+//! - `storage_release_pending`: its teardown handed its storage to a cleanup
+//!   coordinator that could not record it (out of memory); the coordinator's
+//!   end finds it by this bit
 //!
 //! ## Usage
 //!
@@ -88,8 +91,17 @@ pub const LifecycleFlags = packed struct(u8) {
     /// document - keeping its slot when the realm's end tore them down.
     wrapper_gone: bool = false,
 
+    /// The instance's teardown is done and its storage was handed to a
+    /// cleanup coordinator whose list could not take it (out of memory,
+    /// cleanup_coordinator.CleanupCoordinator.deferStorageRelease): the
+    /// coordinator's end gives it back by a walk of the scope's slots for
+    /// this bit (runtime.BrowserScope.releasePendingStorage), with no
+    /// allocation (GH #317). Cleared with every other flag when the slab
+    /// issues the slot again, so a reissued slot never carries it.
+    storage_release_pending: bool = false,
+
     /// Reserved for future use
-    _reserved: u2 = 0,
+    _reserved: u1 = 0,
 };
 
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
@@ -216,6 +228,20 @@ pub fn markWrapperGone(instance: *const Instance) void {
     if (!flags.wrapped) return;
     flags.wrapper_gone = true;
     write(instance, flags);
+}
+
+/// `instance`'s teardown handed its storage to a cleanup coordinator that
+/// could not record the release (see `LifecycleFlags.storage_release_pending`).
+pub fn markStorageReleasePending(instance: *const Instance) void {
+    var flags = read(instance);
+    flags.storage_release_pending = true;
+    write(instance, flags);
+}
+
+/// Whether `instance`'s storage release is pending by the slot's bit alone
+/// (`markStorageReleasePending`).
+pub fn isStorageReleasePending(instance: *const Instance) bool {
+    return read(instance).storage_release_pending;
 }
 
 /// Whether an engine object was ever bound to `instance` since its slot was

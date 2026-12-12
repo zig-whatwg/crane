@@ -873,6 +873,7 @@ Seen in: module_script, script_execution.
   `moduleRequests(record, a)`, `linkModule(realm, record, resolve, data) Error!?Owned`,
   `evaluateModule(realm, record) Error!ModuleEvaluation` (`completed` |
   `rejected: Owned` | `pending: Owned`), `finishDynamicImport(request, outcome)`,
+  `discardDynamicImport(request)` (a destroyed document's import: never settled),
   `releaseModuleRecord(record)`; hooks `loadImportedModule`, `importMetaUrl`.
   [[HostDefined]] (`host_defined`) is the host's module script: Link's
   resolve and the hooks find it through the record, never by V8 identity

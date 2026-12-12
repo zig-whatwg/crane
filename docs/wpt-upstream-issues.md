@@ -86,10 +86,19 @@ of what was filed under the user's account, so each can be re-checked (`gh issue
 ## Kept in the worklist on purpose
 
 `html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation-hidden-document.html`
-also times out in Chrome, Firefox and Safari, but because `test_driver.minimize_window()` cannot hide a
-window in wpt.fyi's automated runs - an infrastructure limit, not a test bug. Crane's test_driver
-implements `minimize_window` by marking the page hidden, and the file PASSES in Crane since the testdriver
-merge (822673be0, 2026-09-30) - the one file in the worklist all three shipping browsers time out on.
+was kept as the one worklist file that Chrome, Firefox and Safari all timed out on. Its popup was the test
+file itself, so it loaded testharnessreport.js. That made the popup its own wptrunner test context, and its
+`test_driver.minimize_window()` waited on a queue that nothing reads. It was a test bug, not an
+infrastructure limit.
+
+- Crane passed it until generation 244 only through the old runner's test_driver natives in every realm.
+- Generation 245 timed out on it, as the browsers had, once the runner followed wptrunner (GH #404).
+- Upstream fixed it on 2026-11-18 in web-platform-tests 5f9b51009f (Mozilla bug 2091146). The popup is now
+  a separate page that sends its actions to the opener. The fix also covers
+  infrastructure/testdriver/minimize_restore_popup.html and
+  css/css-view-transitions/navigation/hide-before-reveal.html.
+- The fix was cherry-picked onto the pin on 2026-12-11 (fork 1f0543658, gitlink 30081105b). The file is
+  STABLE 10/10 on Crane, and all three browsers pass it on wpt.fyi (stable, 9145fa2dc4).
 
 ## Candidates - not filed (the user decides on filing)
 

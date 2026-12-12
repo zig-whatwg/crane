@@ -78,7 +78,16 @@ fn droppedSlotThenGone() !void {
     // HTMLImageElement's state - the one this case is about, with its fetch
     // in flight - is left behind, keyed by the freed address.
     interfaces.HTMLElement.deinitChain(element);
-    runtime.BrowserScope.ofInstance(element).slab.free(element);
+    // The element's State block, which no sweep reaches once its slot is
+    // gone: freed at the case's end, as the final sweep frees a swept
+    // node's (BrowserScope.releaseSweptNodes) - a test build fails a
+    // Browser that ends holding it (GH #317).
+    const scope = runtime.BrowserScope.ofInstance(element);
+    const state_block: [*]u8 = @ptrCast(element.state);
+    const state_size = element.vtable.state_size;
+    const state_align = element.vtable.state_align;
+    defer if (state_size != 0) scope.arena.destroyRaw(state_block, state_size, state_align);
+    scope.slab.free(element);
     // The fetch layer finds its client gone: terminates the fetch, and
     // `gone` destroys it.
     try testing.expect(browser.agent_host.fetches.sweep());
