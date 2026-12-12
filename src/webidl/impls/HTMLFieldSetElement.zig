@@ -31,10 +31,14 @@ pub const InternalState = struct {
     elements_traced: bool = false,
 
     /// What the state owns, without its element (dom.orphan_states): the
-    /// custom validity message. The elements collection and the validity
-    /// object are the element's to release (`deinit`).
+    /// custom validity message, and the ValidityState and elements
+    /// collection a native read made (one script read is its wrapper's; GH
+    /// #414 - an orphan never runs the element's `deinit`, which hands them
+    /// back: the collection whole, runtime.gc.releaseOwned, as here).
     pub fn deinit(self: *InternalState) void {
-        self.validation.custom_error.deinit(self.allocator);
+        self.validation.deinit(self.allocator);
+        if (!self.elements_traced) if (liveChild(self.elements, self.elements_generation)) |collection| runtime.gc.releaseOwned(collection);
+        self.elements = null;
     }
 };
 

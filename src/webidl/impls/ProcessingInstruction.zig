@@ -22,6 +22,8 @@ const dom = @import("dom");
 const engine = @import("engine");
 const Attributes = dom.pi_attributes.Attributes;
 const style_sheet_loading = @import("html").style_sheet_loading;
+// The final sweep's exit for the PI's style sheet (`sweepLive`).
+const style_block = @import("html").style_block;
 
 pub const State = ProcessingInstruction.State;
 
@@ -99,13 +101,24 @@ fn untrackLive(instance: *runtime.Instance) void {
 /// the PI's own teardown does (`deinitOwn`). The old state arena freed the
 /// block wholesale at the Browser's end; the span engine frees per block,
 /// and its leak report named 76 of them in the full worklist (lane hard1,
-/// tests/html/hard1_orphan_side_blocks_test.zig). The PI's State block and
-/// slot go after it, at the scope's end (BrowserScope.releaseSweptNodes).
+/// tests/html/hard1_orphan_side_blocks_test.zig). Its style sheet goes first
+/// by the final sweep's own exit (style_block.releaseSweptSheet, GH #414):
+/// the deinit's `removeSheet` would run `removeOwner` and the CSSOM object's
+/// owner edge, which read the document's and the PI's realm, gone by the
+/// Browser's end; an xml-stylesheet PI held past every realm's end keeps its
+/// sheet until here (tests/html/sweep414_link_pi_final_sweep_test.zig). The
+/// PI's State block and slot go after it, at the scope's end
+/// (BrowserScope.releaseSweptNodes).
 fn sweepLive(scope: *runtime.BrowserScope) void {
     const set = browser_object_lists.existingIn(scope, .processing_instructions) orelse return;
     var it = set.iterator();
     while (it.next()) |instance| {
         if (getInternal(instance.*)) |internal| {
+            if (internal.sheet) |record| {
+                internal.sheet = null;
+                style_block.releaseSweptSheet(instance.*, record, internal.sheet_document, internal.sheet_document_generation);
+                internal.sheet_document = null;
+            }
             internal.deinit(instance.*);
             internal.target = "";
             runtime.arenaOf(instance.*).destroy(InternalState, internal);
