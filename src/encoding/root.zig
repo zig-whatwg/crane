@@ -13,7 +13,6 @@ pub const percent_encode = @import("percent_encode.zig");
 pub const api = @import("api.zig");
 pub const comptime_encoding = @import("comptime.zig");
 pub const inline_string = @import("inline_string.zig");
-pub const buffer_pool = @import("buffer_pool.zig");
 pub const reverse_index = @import("reverse_index.zig");
 
 // I/O Queue support (WHATWG Infra-based)
@@ -77,10 +76,6 @@ pub const decodeUtf8Comptime = comptime_encoding.decodeUtf8Comptime;
 // Re-export inline string optimization (10-100x speedup for small strings)
 pub const InlineDecodeResult = inline_string.InlineDecodeResult;
 pub const InlineEncodeResult = inline_string.InlineEncodeResult;
-
-// Re-export buffer pooling (3-5x speedup for repeated operations)
-pub const DecodeBufferPool = buffer_pool.DecodeBufferPool;
-pub const EncodeBufferPool = buffer_pool.EncodeBufferPool;
 
 // Re-export optimization modules (new in 2025-10-29)
 pub const fast_decoder = @import("fast_decoder.zig");
