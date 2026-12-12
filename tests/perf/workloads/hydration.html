@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Style: hydration churn - class writes interleaved with geometry reads</title>
+<script src="../harness.js"></script>
+<style>
+/* A framework page's shape: whole-subtree rules (a widget root's `root *`), descendant rules
+   keyed on the classes a hydration pass writes, and a transition, so every geometry read is a
+   style update first. The class writes are what React's hydration does on a mismatch and what
+   a widget library does on init: className is written on many elements, each write followed or
+   batched with reads. */
+body { font: 14px sans-serif; }
+.section { margin: 0; }
+.card * { box-sizing: border-box; }
+.card .title::before { content: "> "; }
+.card { margin: 4px; padding: 2px; border: 1px solid rgb(200, 200, 200); transition: opacity 0.2s; }
+.card.hl { border-color: rgb(0, 0, 200); }
+.card.hl .title { color: rgb(200, 0, 0); }
+.card .title { font-weight: bold; color: rgb(10, 20, 30); }
+.card .meta { color: rgb(100, 100, 100); }
+.card .meta time { font-style: italic; }
+[data-kind="promo"] .title { color: rgb(0, 128, 0); }
+.list > li { list-style: none; padding: 1px; }
+.list > li + li { border-top: 1px solid rgb(230, 230, 230); }
+.btn { display: inline-block; padding: 0 2px; }
+.btn:hover { text-decoration: underline; }
+nav ul li a { padding: 1px; }
+.hidden { display: none; }
+</style>
+<body>
+<div id="host"></div>
+<script>
+// The same card shape style-recalc.html uses: 12 elements each, class, attribute, sibling and
+// structural rules. `-3000` is 250 cards (3,000 elements).
+(function () {
+  function card(i) {
+    return '<div class="card" data-kind="' + (i % 7 === 0 ? 'promo' : 'news') + '">' +
+      '<h3 class="title"><a href="#a' + i + '">Headline ' + i + '</a></h3>' +
+      '<p class="meta"><span>by someone</span> <time>today</time></p>' +
+      '<ul class="list"><li><a class="btn">a</a></li><li><a class="btn">b</a></li><li><a class="btn">c</a></li></ul>' +
+      '</div>';
+  }
+  function build(elements) {
+    const host = document.getElementById('host');
+    let html = '<div class="section">';
+    for (let i = 0; i < elements / 12; i++) html += card(i);
+    host.innerHTML = html + '</div>';
+    return Array.from(host.querySelectorAll('.card'));
+  }
+  function clear() { document.getElementById('host').textContent = ''; }
+  // Hydration's write-read alternation: a class written on one card, its height read - so the
+  // update between reads walks the elements whose caches the last read kept (or re-resolved).
+  perf.add('style.hydration-write-read-3000', {
+    ops: 300,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        cards[i % cards.length].classList.toggle('hl');
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  // A hydration commit's batches: 25 classes written, then one read (React commits a tree of
+  // mutations, then the browser lays out once the app asks for geometry).
+  perf.add('style.hydration-batch-3000', {
+    ops: 40,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      let w = 0;
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < 25; j++) cards[(w++) % cards.length].classList.toggle('hl');
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+})();
+</script>
