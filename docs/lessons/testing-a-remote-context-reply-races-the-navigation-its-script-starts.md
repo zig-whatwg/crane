@@ -1,0 +1,16 @@
+# Testing: A RemoteContext reply races the navigation its script starts - ask the dispatcher whether it ever arrived
+
+**Date**: 2026-12-11
+**Lesson**: A WPT `RemoteContext.execute_script()` whose function navigates its page can time out with no defect in the engine. The executor POSTs the function's result to the dispatcher only after the function returned, which is after the navigation started. When the new document commits first, the old page's fetch group is terminated and the reply never reaches the server. `common/dispatcher/README.md` says to navigate from `executor.suspend(callback)` instead.
+
+**Why**: Fetch's "terminate a fetch group" ends a document's ongoing fetches when it unloads, and nothing in HTML or Fetch orders a navigation's commit after a fetch started in the same task. A prefetched document is answered from the HTTP cache, so its navigation needs no network and can commit within a few tasks. The executor's POST still needs a request on the wire. Chrome and Firefox win this race on every wpt.fyi run; an engine whose network thread gets less CPU than its event loop loses it under load.
+
+**What Happened**: GH #329: navigation-timing/prefetch-transfer-size-executor.html timed out once in ten in the bug-finding runner. Under load at main (4 series x 50 per runner, `--load=2` each, 8 runner processes on one wpt serve) it timed out 35/200 in the production runner and 32/200 in the bug-finding runner. Both builds lose the race; the bug-finding build was not at fault. A step-by-step probe copy guarded each `execute_script` with a 3-second limit. It wrapped the global `token()` to record each call's receiver id, then asked `dispatcher.py` what it held for that receiver. 24 of 100 runs failed, and every one failed at the navigating call: the dispatcher held "not ready" for its receiver, while the prefetched page answered from the new document (transferSize 0, readyState complete). Forcing the order made the failure certain. The executor's six dispatcher request slots (dispatcher.js `limiter`) were kept busy for 2 s before `location.href` was set. The file then timed out 5/5 in both Crane runners, in headless Chrome 157 and in Firefox 161. With the navigation inside `executor.suspend(...)` it passed 5/5 in all four. Under the same load that gave 35/200 and 32/200, the suspend fix passed 200/200 in each runner. wpt.fyi history shows Chrome and Firefox passing every run since 2023, and Safari timing out (no link prefetch).
+
+**Fix**:
+1. Probe which `execute_script` never answers: guard each call with a timeout shorter than the harness's, and fail with the step's name.
+2. Ask the dispatcher whether the reply was ever stored. Wrap `token()` to record the receiver ids, and `fetch('/common/dispatcher/dispatcher.py?uuid=<receiver>')`. "not ready" means the POST never arrived. Then ask the other context where it is.
+3. Force the order by keeping the `limiter`'s slots busy before navigating, and check the fix (`executor.suspend(() => { location.href = url; })`) in every engine.
+4. Hand main the upstream issue; do not tune the engine's network thread for a race no spec orders.
+
+**Takeaway**: **A script that navigates its own executor page must navigate from `executor.suspend()`; when one times out, ask the dispatcher whether its reply was ever stored before suspecting the engine.**

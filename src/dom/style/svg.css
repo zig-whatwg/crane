@@ -1,0 +1,74 @@
+/* SVG 2 §6.8 "User agent style sheet"
+ * (https://svgwg.org/svg2-draft/styling.html#UAStyleSheet; specs/w3c/svg2/styling.md),
+ * as Chrome, Firefox and Safari apply it (golden rule 2). Their sheets:
+ * Blink third_party/blink/renderer/core/css/svg.css (chromium/chromium
+ * bcdcc695c23c), WebKit Source/WebCore/css/svg.css (WebKit/WebKit
+ * dcf77bbeb7e8) and Gecko layout/svg/svg.css (mozilla-central tip, read
+ * 2026-12-11). Crane's own text. Every rule below was measured as computed
+ * values of 34 SVG elements in Chrome 157, Firefox 161 and Safari's WebKit
+ * 22625 (lane conf3 probe, 2026-12-11).
+ *
+ * Left out, stated:
+ * - The spec's `defs, clipPath, mask, marker, desc, title, metadata, pattern,
+ *   linearGradient, radialGradient, script, style, symbol { display: none
+ *   !important }` and `:host(use) > symbol { display: inline !important }`:
+ *   no browser ships them (all three compute these elements' display as
+ *   inline, but for the single-browser rules below, and an author display
+ *   applies), and no engine bug to add them
+ *   was found; golden rule 2, the browsers decide. A never-rendered element
+ *   is never rendered whatever its display (SVG 2 §5.1).
+ * - `*[xml|space=preserve]`: Blink and WebKit map xml:space as a
+ *   presentational hint of a text content element (SVGTextContentElement
+ *   CollectStyleForPresentationAttribute / collectPresentationalHintsForAttribute),
+ *   not as a UA rule; it is a mechanism of its own.
+ * - One browser's rules alone: Gecko's script and style display:none and its
+ *   foreignObject box resets, WebKit's title display:none, Blink's
+ *   svg:not(:root) overflow-clip-margin.
+ *
+ * Parsed after html.css, into the same UA rules (ua_sheet.zig), as Blink
+ * and WebKit add their svg.css after html.css. */
+
+@namespace "http://www.w3.org/2000/svg";
+
+/* The spec's list, and foreignObject, which all three browsers add. An
+ * outermost svg element in an HTML document is not :root, so it clips too. */
+svg:not(:root), symbol, image, marker, pattern, foreignObject {
+ overflow: hidden;
+}
+
+/* All three: an svg element that is the document element fills the
+ * viewport. */
+svg:root {
+ width: 100%;
+ height: 100%;
+}
+
+/* The spec's rule, in all three: SVG elements transform around (0, 0),
+ * except an outermost svg element (no SVG parent, or a foreignObject one),
+ * which keeps the initial 50% 50%. */
+*:not(svg),
+*:not(foreignObject) > svg {
+ transform-origin: 0 0;
+}
+
+/* The spec's rule: an SVG link's cursor (all three; Blink and WebKit
+ * a:any-link, Gecko its general :any-link rule). */
+:link, :visited {
+ cursor: pointer;
+}
+
+/* Chrome and Safari (Firefox keeps both inline; the spec has neither): text
+ * and foreignObject are blocks. */
+text, foreignObject {
+ display: block;
+}
+
+/* Chrome and Safari (Firefox wraps; the spec has neither): SVG text does not
+ * wrap, and its tspan and textPath take their parent's white-space. */
+text {
+ white-space: nowrap;
+}
+
+tspan, textPath {
+ white-space: inherit;
+}

@@ -32,6 +32,7 @@ const std = @import("std");
 const runtime = @import("runtime");
 const platform = @import("platform");
 const platform_state = @import("../platform_state.zig");
+const platform_reply_link = @import("../platform_reply_link.zig");
 
 const log = std.log.scoped(.clipboard);
 
@@ -224,22 +225,6 @@ const WriteRequest = struct {
         self.contents.deinit();
         self.allocator.destroy(self);
     }
-
-    fn reply(self: *WriteRequest) platform.Reply(platform.Unit) {
-        return .{ .context = self, .deliver = &deliver, .drop = &drop };
-    }
-
-    fn deliver(context: *anyopaque, value: *const platform.Unit) callconv(.c) void {
-        _ = value;
-        const self: *WriteRequest = @ptrCast(@alignCast(context));
-        self.destroy();
-    }
-
-    fn drop(context: *anyopaque) callconv(.c) void {
-        const self: *WriteRequest = @ptrCast(@alignCast(context));
-        log.debug("the platform dropped a clipboard write", .{});
-        self.destroy();
-    }
 };
 
 /// Read the clipboard for a paste in `realm`, waiting for the answer: the
@@ -277,12 +262,74 @@ pub fn write(realm: runtime.Context, allocator: std.mem.Allocator, transient_act
     var requester_parts = (try platform_state.requester(realm, transient_activation)) orelse return false;
     defer requester_parts.deinit();
     const requester = requester_parts.requester();
+    const scope = realm.browserScope() orelse return false;
     const request = try WriteRequest.create(allocator, parts);
-    // The platform owns the request from here: its deliver or drop frees it.
-    if (platform.capabilities.clipboard != .unsupported) {
-        platform.writeClipboard(browser, &requester, &request.items, request.reply());
+    return handOutWrite(scope, browser, &requester, request);
+}
+
+/// A write's platform Reply: the copy does not wait for it, and the platform
+/// may complete it after the Browser's end (protocol section 4; GH #396). Its
+/// link (platform_reply_link.zig) is owned by the Browser's `PlatformWrites`.
+const WriteLink = platform_reply_link.Link(platform.Unit, *WriteRequest);
+
+/// The Browser's clipboard writes the platform has not completed: each
+/// request (in the Browser's heap) goes when the platform completes it, or
+/// at the Browser's end, whichever is first; a completion after the end
+/// only frees its link.
+pub const PlatformWrites = struct {
+    allocator: std.mem.Allocator,
+    outstanding: platform_reply_link.Outstanding(WriteLink) = .{},
+
+    pub fn init(allocator: std.mem.Allocator) PlatformWrites {
+        return .{ .allocator = allocator };
     }
-    return true;
+
+    pub fn deinit(self: *PlatformWrites) void {
+        self.outstanding.detachAll(self.allocator);
+    }
+};
+
+/// The platform completed the write while the Browser lives: the items it
+/// borrowed go.
+fn completeWrite(owner: *anyopaque, link: *WriteLink, value: ?*const platform.Unit) bool {
+    const writes: *PlatformWrites = @ptrCast(@alignCast(owner));
+    if (value == null) log.debug("the platform dropped a clipboard write", .{});
+    link.data.destroy();
+    return writes.outstanding.remove(link);
+}
+
+/// The Browser ends with the write still out: its request goes now, in the
+/// heap it came from.
+fn letGoWrite(request: **WriteRequest) void {
+    request.*.destroy();
+}
+
+/// Hand `request` to the platform's writeClipboard through a link. Whether
+/// it was asked; the request is gone either way once the platform is done.
+fn handOutWrite(scope: *runtime.BrowserScope, browser: *platform.BrowserPlatform, requester: *const platform.Requester, request: *WriteRequest) bool {
+    if (comptime platform.capabilities.clipboard == .unsupported) {
+        request.destroy();
+        return false;
+    } else {
+        const writes = scope.of(PlatformWrites) catch {
+            request.destroy();
+            return false;
+        };
+        const link = WriteLink.create(scope.host_allocator, writes, request, completeWrite, letGoWrite) catch {
+            request.destroy();
+            return false;
+        };
+        writes.outstanding.add(writes.allocator, link) catch {
+            // Never handed out: the owner lets go (the request with it), then
+            // the Reply's reference goes.
+            link.detach();
+            const unused = link.reply();
+            unused.drop(unused.context);
+            return false;
+        };
+        platform.writeClipboard(browser, requester, &request.items, link.reply());
+        return true;
+    }
 }
 
 /// Empty the clipboard of the Browser `scope` belongs to, as an embedder
@@ -307,7 +354,5 @@ pub fn emptyClipboard(scope: *runtime.BrowserScope) bool {
         .secure_context = true,
         .transient_activation = false,
     };
-    // The platform owns the request from here: its deliver or drop frees it.
-    platform.writeClipboard(browser, &requester, &request.items, request.reply());
-    return true;
+    return handOutWrite(scope, browser, &requester, request);
 }
