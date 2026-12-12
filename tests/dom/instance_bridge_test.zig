@@ -81,7 +81,7 @@ test "an object that is no node has no NodeBase, and asking reads nothing of it"
     defer page.close();
     // A platform object of another type: its vtable's ancestry has no Node.
     const headers = try interfaces.Headers.init(allocator, &page.ctx);
-    defer interfaces.Headers.deinit(headers);
+    defer runtime.Instance.deinit(headers);
     try testing.expect(bridge.getNodeBase(headers) == null);
     try testing.expectEqual(@as(usize, 0), bridge.deadSlotLookups(&page.scope));
 }

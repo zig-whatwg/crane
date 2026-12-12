@@ -402,7 +402,7 @@ fn check(seed: u64, tree: *Tree, d: Dispatch) !void {
     defer expected.deinit();
 
     const event = try interfaces.Event.call_constructor(&tree.ctx, runtime.DOMString.initInterned(if (d.load) "load" else "ev1"), .{ .was_passed = false, .value = undefined });
-    defer interfaces.Event.deinit(event);
+    defer runtime.Instance.deinit(event);
     const state = dom.event_dispatch.of(event).?;
     // Raw, as dispatch reads it: the edge is not what is under test.
     state.related_target = d.related;

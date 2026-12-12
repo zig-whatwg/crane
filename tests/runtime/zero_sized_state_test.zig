@@ -76,6 +76,7 @@ test "a zero-byte block is never recycled into a real allocation" {
 
     // If the zero-byte pointer had gone onto a free list, this could return it.
     const real = try arena.createRaw(64, @alignOf(u64));
+    defer arena.destroyRaw(real, 64, @alignOf(u64));
     try std.testing.expect(@intFromPtr(real) != @intFromPtr(zero));
 
     // And it must be genuinely writable for its whole length.

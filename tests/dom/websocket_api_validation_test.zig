@@ -42,7 +42,7 @@ test "WebSocket validates URL and protocols without leaking partial state" {
     }
 
     const socket = try interfaces.WebSocket.call_constructor(&ctx, "https://EXAMPLE.test:443/echo", .passed(.{ .domstring = runtime.DOMString.initInterned("chat") }));
-    defer interfaces.WebSocket.deinit(socket);
+    defer runtime.Instance.deinit(socket);
     const url = try interfaces.WebSocket.get_url(socket);
     defer allocator.free(url);
     try std.testing.expectEqualStrings("wss://example.test/echo", url);
@@ -58,7 +58,7 @@ test "WebSocket close validation precedes state changes and counts UTF-8 bytes" 
     defer ctx.deinit();
 
     const socket = try interfaces.WebSocket.call_constructor(&ctx, "ws://example.test/", .notPassed());
-    defer interfaces.WebSocket.deinit(socket);
+    defer runtime.Instance.deinit(socket);
     try std.testing.expectError(error.InvalidAccessError, interfaces.WebSocket.call_close(socket, .passed(1001), .passed(&@as([124:0]u8, @splat('x')))));
     try std.testing.expectError(error.SyntaxError, interfaces.WebSocket.call_close(socket, .passed(1000), .passed(repeat("\xc3\xa9", 62))));
     try std.testing.expectEqual(@as(u16, 0), try interfaces.WebSocket.get_readyState(socket));

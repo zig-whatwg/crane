@@ -70,7 +70,7 @@ test "SVGAnimatedNumber: the attribute through CSS <number> syntax, the initial 
     const func = try interfaces.SVGFEFuncAElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFEFuncAElement.deinit(func);
     const slope = try interfaces.SVGComponentTransferFunctionElement.get_slope(func);
-    defer AnimatedNumber.deinit(slope);
+    defer runtime.Instance.deinit(slope);
 
     try expectNumber(slope, 1); // Filter Effects 1 9.6.1: slope's initial value is 1
     try setAttr(func, "slope", " 2.5 ");
@@ -103,9 +103,9 @@ test "SVGAnimatedNumber pairs: one attribute, two numbers, the second defaulting
     const blur = try interfaces.SVGFEGaussianBlurElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFEGaussianBlurElement.deinit(blur);
     const x = try interfaces.SVGFEGaussianBlurElement.get_stdDeviationX(blur);
-    defer AnimatedNumber.deinit(x);
+    defer runtime.Instance.deinit(x);
     const y = try interfaces.SVGFEGaussianBlurElement.get_stdDeviationY(blur);
-    defer AnimatedNumber.deinit(y);
+    defer runtime.Instance.deinit(y);
 
     try expectNumber(x, 0);
     try expectNumber(y, 0);
@@ -146,16 +146,16 @@ test "SVGAnimatedNumber: feDropShadow's own initial values, stop offset's percen
     const shadow = try interfaces.SVGFEDropShadowElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFEDropShadowElement.deinit(shadow);
     const dx = try interfaces.SVGFEDropShadowElement.get_dx(shadow);
-    defer AnimatedNumber.deinit(dx);
+    defer runtime.Instance.deinit(dx);
     const sy = try interfaces.SVGFEDropShadowElement.get_stdDeviationY(shadow);
-    defer AnimatedNumber.deinit(sy);
+    defer runtime.Instance.deinit(sy);
     try expectNumber(dx, 2);
     try expectNumber(sy, 2);
 
     const stop = try interfaces.SVGStopElement.init(allocator, &realm.ctx);
     defer interfaces.SVGStopElement.deinit(stop);
     const offset = try interfaces.SVGStopElement.get_offset(stop);
-    defer AnimatedNumber.deinit(offset);
+    defer runtime.Instance.deinit(offset);
     try expectNumber(offset, 0);
     try setAttr(stop, "offset", "50%");
     try expectNumber(offset, 0.5);
@@ -167,7 +167,7 @@ test "SVGAnimatedNumber: feDropShadow's own initial values, stop offset's percen
     const rect = try interfaces.SVGRectElement.init(allocator, &realm.ctx);
     defer interfaces.SVGRectElement.deinit(rect);
     const path_length = try interfaces.SVGGeometryElement.get_pathLength(rect);
-    defer AnimatedNumber.deinit(path_length);
+    defer runtime.Instance.deinit(path_length);
     try expectNumber(path_length, 0);
     try setAttr(rect, "pathLength", "42");
     try expectNumber(path_length, 42);
@@ -180,11 +180,11 @@ test "SVGAnimatedInteger: <integer> syntax, order's pair defaulting its second t
     const convolve = try interfaces.SVGFEConvolveMatrixElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFEConvolveMatrixElement.deinit(convolve);
     const order_x = try interfaces.SVGFEConvolveMatrixElement.get_orderX(convolve);
-    defer AnimatedInteger.deinit(order_x);
+    defer runtime.Instance.deinit(order_x);
     const order_y = try interfaces.SVGFEConvolveMatrixElement.get_orderY(convolve);
-    defer AnimatedInteger.deinit(order_y);
+    defer runtime.Instance.deinit(order_y);
     const target_x = try interfaces.SVGFEConvolveMatrixElement.get_targetX(convolve);
-    defer AnimatedInteger.deinit(target_x);
+    defer runtime.Instance.deinit(target_x);
 
     try expectInteger(order_x, 3);
     try expectInteger(order_y, 3);
@@ -208,7 +208,7 @@ test "SVGAnimatedInteger: <integer> syntax, order's pair defaulting its second t
     const turbulence = try interfaces.SVGFETurbulenceElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFETurbulenceElement.deinit(turbulence);
     const octaves = try interfaces.SVGFETurbulenceElement.get_numOctaves(turbulence);
-    defer AnimatedInteger.deinit(octaves);
+    defer runtime.Instance.deinit(octaves);
     try expectInteger(octaves, 1);
 }
 
@@ -219,7 +219,7 @@ test "SVGAnimatedBoolean: \"true\" or \"false\" exactly, false otherwise" {
     const convolve = try interfaces.SVGFEConvolveMatrixElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFEConvolveMatrixElement.deinit(convolve);
     const preserve = try interfaces.SVGFEConvolveMatrixElement.get_preserveAlpha(convolve);
-    defer AnimatedBoolean.deinit(preserve);
+    defer runtime.Instance.deinit(preserve);
 
     try testing.expect(!try AnimatedBoolean.get_baseVal(preserve));
     try AnimatedBoolean.set_baseVal(preserve, true);
@@ -239,11 +239,11 @@ test "SVGAnimatedAngle: orient's angle, 0 unspecified for a keyword, written bac
     const marker = try interfaces.SVGMarkerElement.init(allocator, &realm.ctx);
     defer interfaces.SVGMarkerElement.deinit(marker);
     const orient_angle = try interfaces.SVGMarkerElement.get_orientAngle(marker);
-    defer interfaces.SVGAnimatedAngle.deinit(orient_angle);
+    defer runtime.Instance.deinit(orient_angle);
     const base = try interfaces.SVGAnimatedAngle.get_baseVal(orient_angle);
-    defer Angle.deinit(base);
+    defer runtime.Instance.deinit(base);
     const anim = try interfaces.SVGAnimatedAngle.get_animVal(orient_angle);
-    defer Angle.deinit(anim);
+    defer runtime.Instance.deinit(anim);
 
     try expectAngle(base, 0, 1, "0"); // SVG_ANGLETYPE_UNSPECIFIED
     try setAttr(marker, "orient", "45deg");
@@ -294,7 +294,7 @@ test "createSVGAngle: a detached angle, its value its own" {
     const marker = try interfaces.SVGMarkerElement.init(allocator, &realm.ctx);
     defer interfaces.SVGMarkerElement.deinit(marker);
     const angle = try interfaces.SVGSVGElement.call_createSVGAngle(svg);
-    defer Angle.deinit(angle);
+    defer runtime.Instance.deinit(angle);
     try expectAngle(angle, 0, 1, "0");
     try Angle.set_valueAsString(angle, runtime.DOMString.initInterned("20deg"));
     try expectAngle(angle, 20, 2, "20deg");
@@ -311,11 +311,11 @@ test "SVGAnimatedPreserveAspectRatio: xMidYMid meet initially; align and meetOrS
     const image = try interfaces.SVGImageElement.init(allocator, &realm.ctx);
     defer interfaces.SVGImageElement.deinit(image);
     const animated = try interfaces.SVGImageElement.get_preserveAspectRatio(image);
-    defer interfaces.SVGAnimatedPreserveAspectRatio.deinit(animated);
+    defer runtime.Instance.deinit(animated);
     const base = try interfaces.SVGAnimatedPreserveAspectRatio.get_baseVal(animated);
-    defer interfaces.SVGPreserveAspectRatio.deinit(base);
+    defer runtime.Instance.deinit(base);
     const anim = try interfaces.SVGAnimatedPreserveAspectRatio.get_animVal(animated);
-    defer interfaces.SVGPreserveAspectRatio.deinit(anim);
+    defer runtime.Instance.deinit(anim);
     const PAR = interfaces.SVGPreserveAspectRatio;
 
     try testing.expectEqual(@as(u16, 6), try PAR.get_align(base)); // XMIDYMID
@@ -347,11 +347,11 @@ test "filter primitives' in, in2 and result reflect as SVGAnimatedString" {
     const composite = try interfaces.SVGFECompositeElement.init(allocator, &realm.ctx);
     defer interfaces.SVGFECompositeElement.deinit(composite);
     const in1 = try interfaces.SVGFECompositeElement.get_in1(composite);
-    defer interfaces.SVGAnimatedString.deinit(in1);
+    defer runtime.Instance.deinit(in1);
     const in2 = try interfaces.SVGFECompositeElement.get_in2(composite);
-    defer interfaces.SVGAnimatedString.deinit(in2);
+    defer runtime.Instance.deinit(in2);
     const result = try interfaces.SVGFECompositeElement.get_result(composite);
-    defer interfaces.SVGAnimatedString.deinit(result);
+    defer runtime.Instance.deinit(result);
 
     try setAttr(composite, "in", "SourceGraphic");
     try setAttr(composite, "in2", "blur");
@@ -370,11 +370,11 @@ test "SVGMarkerElement.orient reflects the orient attribute as a string; orientT
     const marker = try interfaces.SVGMarkerElement.init(allocator, &realm.ctx);
     defer interfaces.SVGMarkerElement.deinit(marker);
     const orient_type = try interfaces.SVGMarkerElement.get_orientType(marker);
-    defer interfaces.SVGAnimatedEnumeration.deinit(orient_type);
+    defer runtime.Instance.deinit(orient_type);
     const orient_angle = try interfaces.SVGMarkerElement.get_orientAngle(marker);
-    defer interfaces.SVGAnimatedAngle.deinit(orient_angle);
+    defer runtime.Instance.deinit(orient_angle);
     const base = try interfaces.SVGAnimatedAngle.get_baseVal(orient_angle);
-    defer Angle.deinit(base);
+    defer runtime.Instance.deinit(base);
 
     var absent = try interfaces.SVGMarkerElement.get_orient(marker);
     defer absent.deinit(allocator);

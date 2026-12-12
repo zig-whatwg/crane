@@ -11,7 +11,7 @@ test "dp1 XML DOMParser replaces lone surrogates in its owned input" {
     var context = try runtime.ContextData.init(allocator, .{});
     defer context.deinit();
     const parser = try interfaces.DOMParser.call_constructor(&context);
-    defer interfaces.DOMParser.deinit(parser);
+    defer runtime.Instance.deinit(parser);
 
     // WTF-8 preserves the lone high and low UTF-16 code units. The valid
     // surrogate pair is already one supplementary code point in UTF-8.

@@ -64,6 +64,9 @@ const Worst = struct {
 /// map never reads through them.
 const Reissue = struct {
     freed: std.ArrayListUnmanaged(*Instance) = .empty,
+    /// The slots `next` took from the slab once the freed ones ran out:
+    /// still issued, so `deinit` gives them back.
+    fresh: std.ArrayListUnmanaged(*Instance) = .empty,
     slab: *runtime.SlabAllocator,
 
     fn free(self: *Reissue, instance: *Instance) !void {
@@ -72,10 +75,16 @@ const Reissue = struct {
     }
 
     fn next(self: *Reissue) !*Instance {
-        return self.freed.pop() orelse try self.slab.alloc(&vtable);
+        if (self.freed.pop()) |instance| return instance;
+        try self.fresh.ensureUnusedCapacity(testing.allocator, 1);
+        const instance = try self.slab.alloc(&vtable);
+        self.fresh.appendAssumeCapacity(instance);
+        return instance;
     }
 
     fn deinit(self: *Reissue) void {
+        for (self.fresh.items) |instance| self.slab.free(instance);
+        self.fresh.deinit(testing.allocator);
         self.freed.deinit(testing.allocator);
     }
 };

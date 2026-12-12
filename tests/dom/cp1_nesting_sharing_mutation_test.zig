@@ -34,7 +34,7 @@ fn lifecycle(comptime phase: Phase) !void {
     child.ref();
     defer child.unref();
     const object = try interfaces.CSSStyleRule.initWith(a, &context, .{ .css_rule = parent });
-    defer interfaces.CSSStyleRule.deinit(object);
+    defer runtime.Instance.deinit(object);
     const old = parent.matchingSelectors().?.shared_owner.?;
     try std.testing.expectEqual(@as(u32, 3), old.refs);
     // An independent selector holder retains the old parent references.
@@ -75,7 +75,7 @@ fn flatInsertion(allocator: std.mem.Allocator) !void {
     const list = try record.rulesWith(.{ .allocator = allocator });
     const parent = list.items[0];
     const object = try interfaces.CSSStyleRule.initWith(allocator, &context, .{ .css_rule = parent });
-    defer interfaces.CSSStyleRule.deinit(object);
+    defer runtime.Instance.deinit(object);
     try std.testing.expect(parent.data.style.resolved == null);
     const original = parent.matchingSelectors().?;
     const compiled = try record.contentsOf(.{ .allocator = allocator });

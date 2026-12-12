@@ -62,9 +62,9 @@ test "Range comparison oracle: sibling subtrees have opposite document positions
     try std.testing.expectEqual(@as(u16, 4), try interfaces.Node.call_compareDocumentPosition(a, b));
     try std.testing.expectEqual(@as(u16, 2), try interfaces.Node.call_compareDocumentPosition(b, a));
     const ra = try interfaces.Document.call_createRange(document);
-    defer interfaces.Range.deinit(ra);
+    defer runtime.Instance.deinit(ra);
     const rb = try interfaces.Document.call_createRange(document);
-    defer interfaces.Range.deinit(rb);
+    defer runtime.Instance.deinit(rb);
     try interfaces.Range.call_setStart(ra, a, 0);
     try interfaces.Range.call_setEnd(ra, a, 0);
     try interfaces.Range.call_setStart(rb, b, 0);

@@ -23,7 +23,7 @@ test "SVG className reflects both directions without a deprecated namespace" {
     const element = try interfaces.SVGScriptElement.init(allocator, &ctx);
     defer interfaces.SVGScriptElement.deinit(element);
     const value = try interfaces.SVGElement.get_className(element);
-    defer interfaces.SVGAnimatedString.deinit(value);
+    defer runtime.Instance.deinit(value);
     try testing.expectEqual(value, try interfaces.SVGElement.get_className(element));
     try expectValue(value, "");
 
