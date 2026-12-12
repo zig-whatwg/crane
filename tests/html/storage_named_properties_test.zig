@@ -116,7 +116,7 @@ test "Storage: a key is a named property - get, in, keys and its descriptor" {
 // as Chrome's named getter asks CachedStorageArea::GetItem (blink
 // cached_storage_area.cc) (GH #413, lane conc1, [ruling conc1-56]).
 test "Storage: the binding asks the map whether a name is a key, not the list of every key" {
-    try testing.expect(interfaces.Storage.Meta.special_operations.supported_property_name.implemented);
+    try testing.expect(interfaces.Storage.Meta.special_operations.supported_property_name.?.implemented);
 }
 
 fn namedGetterOnProfile() !void {
