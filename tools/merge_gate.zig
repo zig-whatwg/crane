@@ -2448,15 +2448,24 @@ pub const Issues = struct {
 };
 
 /// The held-files line that makes `id` a ruling: from main (` main:`) or the
-/// user (`USER RULING`), carrying `[ruling <id>]`.
+/// user (`USER RULING`), carrying `[ruling <id>]` - the NEWEST such line
+/// (held-files is appended to in time order). Two lanes that reuse a name
+/// reuse its ids: drain1's batch 4 `drain1-9` (2026-12-12) was matched to a
+/// 12-09 drain1 lane's `drain1-9`, the first line with the id (lane mgfix1).
 pub fn rulingSource(held: []const u8, id: []const u8, buf: []u8) ?[]const u8 {
     const token = std.fmt.bufPrint(buf, "[ruling {s}]", .{id}) catch return null;
+    var found: ?[]const u8 = null;
     var lines = mem.splitScalar(u8, held, '\n');
     while (lines.next()) |l| {
         if (mem.indexOf(u8, l, token) == null) continue;
-        if (mem.indexOf(u8, l, " main:") != null or mem.indexOf(u8, l, "USER RULING") != null) return l;
+        if (isRulingLine(l)) found = l;
     }
-    return null;
+    return found;
+}
+
+/// A held-files line a ruling may come from: main's or the user's.
+fn isRulingLine(l: []const u8) bool {
+    return mem.indexOf(u8, l, " main:") != null or mem.indexOf(u8, l, "USER RULING") != null;
 }
 
 /// Whether `key` (from a finding) and `ruled_key` (from rulings.txt) name the
