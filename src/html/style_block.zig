@@ -55,20 +55,44 @@ pub const StyleBlock = struct {
     /// stayed for an orphan no deinit reached (GH #411).
     pub const embedded_in_state = true;
 
-    /// What the block owns, with no element, document or realm: its sheet
-    /// record, released at its element's Browser's final sweep (the style
-    /// elements' `sweepRemaining`) when no deinit reached the element. The
-    /// steps of `removeSheet` that read the element or its document - the
-    /// style engine's owner list, the CSSOM object's owner - end with that
-    /// document and the scope.
+    /// What the block owns, with no element or realm: its sheet record and
+    /// the element's entry in its document's style engine's owner list,
+    /// released at its element's Browser's final sweep (the style elements'
+    /// `sweepRemaining`) when no deinit reached the element
+    /// (`releaseSweptSheet`).
     pub fn deinit(self: *StyleBlock) void {
         const record = self.sheet orelse return;
         self.sheet = null;
+        const document = self.sheet_document;
         self.sheet_document = null;
-        record.detach();
-        record.unref();
+        if (record.owner_node) |element| releaseSweptSheet(element, record, document, self.sheet_document_generation);
     }
 };
+
+/// The final sweep's exit for a style sheet owner - a style element, a
+/// stylesheet link, an xml-stylesheet processing instruction - that no
+/// deinit reached (an orphan, or a node held past every realm's end), and
+/// its sheet `record`, registered with `document` at its slab generation
+/// `generation`: CSSOM "remove a CSS style sheet" without the steps that
+/// need a realm. The entry in the document's style engine's owner list goes
+/// (`StyleEngine.ownerSwept`) when the document is still the one the sheet
+/// was registered with and still has its engine (the Document's own
+/// registry, keyed by address) - a document only the final sweep reaches
+/// ends with its Document sweep, which runs after every element type's, so
+/// the entry outlived the owner's exit (GH #414). Then the record is
+/// detached and released. Not `removeOwner`: its `sheetsChanged` reads the
+/// document's realm, which a Browser's end has freed; nor the CSSOM
+/// object's owner edge (`ownerReleased`), an engine edge that ends with the
+/// agent.
+pub fn releaseSweptSheet(owner: *runtime.Instance, record: *dom_module.style.SheetRecord, document: ?*runtime.Instance, generation: u64) void {
+    if (document) |registered| {
+        if (runtime.SlabAllocator.generationOf(registered) == generation) {
+            if (dom_module.style.engine.engineOf(registered)) |engine| engine.ownerSwept(owner);
+        }
+    }
+    record.detach();
+    record.unref();
+}
 
 /// HTML "update a style block", for `element` and its style block.
 pub fn update(element: *runtime.Instance, internal: *StyleBlock) void {

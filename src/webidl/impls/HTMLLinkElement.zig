@@ -47,6 +47,8 @@ const HTMLLinkElement = interfaces.HTMLLinkElement;
 // load of its style sheet is HTML's (src/html/style_sheet_loading.zig).
 const style_sheet_loading = @import("html").style_sheet_loading;
 const icon_loading = @import("html").icon_loading;
+// The final sweep's exit for the element's style sheet (`sweepLive`).
+const style_block = @import("html").style_block;
 
 // The hooks the element installs its steps into: the attribute change steps
 // (DOM 4.9), the insertion and removing steps (DOM 4.2.3), and the load
@@ -94,10 +96,13 @@ fn getInternal(instance: *runtime.Instance) ?*InternalState {
 /// every realm's end, so its deinit never ran - returns its InternalState
 /// block, which the old state arena freed wholesale (lane hard1: the span
 /// engine's leak report named 27 in the full worklist;
-/// tests/html/hard1_orphan_side_blocks_test.zig). What the block points to
-/// is left as before: its realm and documents are gone, and the style engine
-/// and the loader end with them. Its State block and slot go after it, at the
-/// scope's end (BrowserScope.releaseSweptNodes). A walk of the Browser's
+/// tests/html/hard1_orphan_side_blocks_test.zig) - and, first, its style
+/// sheet: a link held past every realm's end keeps the sheet a finished
+/// fetch gave it, and its entry in its document's owner list, which nothing
+/// else released (GH #414, tests/html/sweep414_link_pi_final_sweep_test.zig;
+/// style_block.releaseSweptSheet, the style element's exit too). A load still
+/// in flight ends with the loader. Its State block and slot go after it, at
+/// the scope's end (BrowserScope.releaseSweptNodes). A walk of the Browser's
 /// live objects (SlabAllocator.iterateLive): at its end no other thread
 /// makes or frees them.
 fn sweepLive(scope: *runtime.BrowserScope) void {
@@ -105,6 +110,11 @@ fn sweepLive(scope: *runtime.BrowserScope) void {
     while (live.next()) |instance| {
         const state = instance.stateAs(State) orelse continue;
         const internal = state.own._internal orelse continue;
+        if (internal.sheet) |record| {
+            internal.sheet = null;
+            style_block.releaseSweptSheet(instance, record, internal.sheet_document, internal.sheet_document_generation);
+            internal.sheet_document = null;
+        }
         runtime.arenaOf(instance).destroy(InternalState, internal);
         state.own._internal = null;
     }

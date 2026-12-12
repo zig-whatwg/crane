@@ -757,6 +757,25 @@ pub const StyleEngine = struct {
         self.sheetsChanged();
     }
 
+    /// The final sweep's exit for `element`, a sheet owner of this document
+    /// that no deinit reached (an orphan held past every realm's end, GH
+    /// #414): its entry goes, and any dead one, as `removeOwner` drops them -
+    /// and nothing else. No `sheetsChanged`: its resource invalidation reads
+    /// the document's realm (document_activity), which a Browser's end has
+    /// freed. The sheets will never be read again; the engine ends with its
+    /// document's sweep. Reads only `owners` and the entries' slab stamps.
+    pub fn ownerSwept(self: *StyleEngine, element: *runtime.Instance) void {
+        var i: usize = 0;
+        while (i < self.owners.items.len) {
+            const o = self.owners.items[i];
+            if (o.element == element or !o.live()) {
+                _ = self.owners.orderedRemove(i);
+                continue;
+            }
+            i += 1;
+        }
+    }
+
     /// `owner` into `owners` at its place in shadow-including tree order, so
     /// collecting the active sheets sorts nothing (GitHub #119, [ruling
     /// load119-12]): sorting every owner at each rebuild was 10-12% of
