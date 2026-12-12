@@ -406,11 +406,12 @@ pub const BlobData = struct {
         // The caller's reference, then this blob's.
         const made = try self.copyForRegistry(allocator);
         _ = made.retain();
-        if (self.registry_copy.cmpxchgStrong(null, made, .acq_rel, .acquire)) |kept| {
+        if (self.registry_copy.cmpxchgStrong(null, made, .acq_rel, .acquire)) |current| {
             // Another thread's registration kept its copy first: this one
             // goes, both references with it.
             made.deinit();
             made.deinit();
+            const kept = current.?;
             if (sameAllocator(kept.allocator, allocator)) return kept.retain();
             return self.copyForRegistry(allocator);
         }
