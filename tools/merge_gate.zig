@@ -7253,3 +7253,117 @@ test "cost waivers bind as the A/B's do; `bug-gate *` and `cost *` bind to their
     const w2 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{over}, rulings_text ++ "lane1-7\tcost\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
     try testing.expect(reportHas(&w2, "REFUSED ruling lane1-7 (cost *)", sha_w[0..10]));
 }
+
+/// A reference from before a suite's deletion (sha_o): tests-dom and
+/// tests-gone, whose tool a later commit deleted.
+const gone_reference_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-gone: seed 0x9, batch 10: PASS 4 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 988/988 tests passed
+    \\
+;
+
+const build_naming_gone = "    test_step.dependOn(&addSuiteRun(b, launch, gone_tests, \"tests-gone\", null).step);\n";
+const build_without_gone = "    test_step.dependOn(&addSuiteRun(b, launch, dom_tests, \"tests-dom\", null).step);\n";
+
+/// floorRepo with the build.zig of the reference's tree (sha_o), the run's
+/// merge base (sha_m), the run's tree (sha_a) and the tip (sha_b), each
+/// naming tests-gone or not.
+fn goneRepo(ar: Allocator, g: *FakeGit, at_ref: bool, at_base: bool, at_run: bool, at_tip: bool) !void {
+    try floorRepo(ar, g);
+    const trees = [_][]const u8{ sha_o, sha_m, sha_a, sha_b };
+    const named = [_]bool{ at_ref, at_base, at_run, at_tip };
+    for (trees, named) |t, n| try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:build.zig", .{t}), if (n) build_naming_gone else build_without_gone);
+}
+
+/// The lane's run of tests-dom alone, the reference at sha_o, and `extra`
+/// after the fixture's rulings.
+fn goneEvidence(ar: Allocator, extra: []const u8) !Evidence {
+    var ev = try randomEvidence(ar, test_body);
+    var bad: std.ArrayList([]const u8) = .empty;
+    ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
+    ev.bad_rulings = bad.items;
+    ev.floor = try floorFiles(ar, sha_o, gone_reference_body);
+    return ev;
+}
+
+test "a `floor-removed` ruling: the suite alone (post-audit 407)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-1\tfloor-removed\ttools-scope_leak_baseline\nx-2\tfloor-removed\ttests gone\nx-3\tfloor-removed\ttests-gone\ttests-dom\n", &bad);
+    try testing.expectEqual(@as(usize, 1), rs.len);
+    try testing.expectEqualStrings("tools-scope_leak_baseline", rs[0].key);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: floor-removed wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:3: floor-removed wants") != null);
+}
+
+test "the per-suite floor: a suite main removed from the build is not expected; one the branch removed needs main's `floor-removed`; one still built is never excused (post-audit 407)" {
+    // 2026-12-12: drain1 (#409) deleted tools-scope_leak_baseline with its
+    // tool. The floor kept taking its reference from nyt1's gate at
+    // 2ecfdebfe (merged before the deletion, newer by commit time than any
+    // reference that has it) and refused sweep414 and every lane after it.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const held = held_text ++ "- 1:00 PM ET main: [ruling lane1-11] floor-removed: the branch deletes tests-gone with its tool\n";
+    const removed = "lane1-11\tfloor-removed\ttests-gone\n";
+
+    // (a) Main removed it: build.zig named it at the reference's tree (here
+    // through a file build.zig imports), and no build file does at the run's
+    // merge base, the run's tree or the tip. No ruling needed.
+    {
+        var g: FakeGit = .{};
+        try floorRepo(ar, &g);
+        try g.put(ar, "show " ++ sha_o ++ ":build.zig", "const suites = @import(\"tools/suites.zig\");\n");
+        try g.put(ar, "show " ++ sha_o ++ ":tools/suites.zig", build_naming_gone);
+        for ([_][]const u8{ sha_m, sha_a, sha_b }) |t| {
+            try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:build.zig", .{t}), "const suites = @import(\"tools/suites.zig\");\n");
+            try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:tools/suites.zig", .{t}), build_without_gone);
+        }
+        const r = try check(ar, g.git(), opts, try goneEvidence(ar, ""), held_text, policy);
+        for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r.problems);
+        try testing.expect(reportHas(&r, "OK   per-suite floor", "tests-gone left the build on main"));
+    }
+    // (b) The branch removed it: named at the run's merge base, not at the
+    // run's tree or the tip. Main's `floor-removed` ruling drops it.
+    {
+        var g: FakeGit = .{};
+        try goneRepo(ar, &g, true, true, false, false);
+        const r0 = try check(ar, g.git(), opts, try goneEvidence(ar, ""), held, policy);
+        try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "the branch removed it from the build"));
+        const r1 = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
+        for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r1.problems);
+        try testing.expect(reportHas(&r1, "OK   per-suite floor", "tests-gone removed by the branch by [ruling lane1-11]"));
+        // The lane's own id moves nothing.
+        const r2 = try check(ar, g.git(), opts, try goneEvidence(ar, "lane1-12\tfloor-removed\ttests-gone\n"), held, policy);
+        try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "the branch removed it from the build"));
+    }
+    // (c) Still built - at the run's tree, or at the tip: a suite that did not
+    // run though the build has it. No ruling excuses it.
+    for ([_][2]bool{ .{ true, false }, .{ false, true } }) |at| {
+        var g: FakeGit = .{};
+        try goneRepo(ar, &g, true, true, at[0], at[1]);
+        const r = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "cannot excuse it"));
+    }
+    // (d) A computed name - no build file of the reference's tree names it:
+    // its removal cannot be read from the build files, so the floor holds.
+    {
+        var g: FakeGit = .{};
+        try goneRepo(ar, &g, false, false, false, false);
+        const r0 = try check(ar, g.git(), opts, try goneEvidence(ar, ""), held, policy);
+        try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "suite tests-gone did not run"));
+        const r1 = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
+        try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "cannot be checked"));
+    }
+}
