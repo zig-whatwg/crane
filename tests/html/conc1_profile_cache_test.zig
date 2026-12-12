@@ -131,3 +131,80 @@ test "a Browser of a Profile works on the Profile's state through a cache of the
     try testing.expect(job.result);
     try testing.expect(job.owns_cache);
 }
+
+test "a Browser's Profile cache is detached at its end, the Profile living on with what the Browser stored" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    if (!generalPools(profile)) return error.SkipZigTest;
+    var thread: usize = 0;
+    {
+        const host = try start(profile);
+        defer host.stop();
+        try openPage(host);
+        var job: Job = .{ .source = "document.cookie = 'kept=1'; localStorage.setItem('kept', '1'); true", .profile = profile };
+        try runOn(host, &job);
+        thread = job.thread;
+    }
+    try testing.expect(thread != 0);
+    try testing.expect(!ownedBy(profile, thread));
+    // What the ended Browser stored is the Profile's: another Browser reads it.
+    const other = try start(profile);
+    defer other.stop();
+    try openPage(other);
+    try expectOn(other, "document.cookie.includes('kept=1') && localStorage.getItem('kept') === '1'");
+}
+
+test "what one Browser stored through its Profile cache, another replaces and frees after the first ended" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    {
+        const first = try start(profile);
+        defer first.stop();
+        try openPage(first);
+        try expectOn(first,
+            \\document.cookie = 'shared=from-first';
+            \\localStorage.setItem('shared', 'from-first');
+            \\const channel = new MessageChannel();
+            \\channel.port1.postMessage('left in flight');
+            \\true
+        );
+    }
+    const second = try start(profile);
+    defer second.stop();
+    try openPage(second);
+    // The first Browser's cookie and value, replaced: freed here, on this
+    // Browser's thread, though the first Browser's cache made them.
+    try expectOn(second,
+        \\document.cookie.includes('shared=from-first') && localStorage.getItem('shared') === 'from-first'
+    );
+    try expectOn(second,
+        \\document.cookie = 'shared=from-second';
+        \\localStorage.setItem('shared', 'from-second');
+        \\localStorage.removeItem('shared');
+        \\document.cookie = 'shared=; max-age=0';
+        \\!document.cookie.includes('shared=') && localStorage.getItem('shared') === null
+    );
+}
+
+test "a Browser with no Profile has no Profile cache: its jar and storage are its own memory, as before" {
+    const host = try start(null);
+    defer host.stop();
+    try openPage(host);
+    var job: Job = .{ .source = "document.cookie = 'own=1'; localStorage.setItem('own', '1'); document.cookie.includes('own=1')" };
+    try runOn(host, &job);
+    try testing.expect(job.result);
+    const Check = struct {
+        own_jar: bool = false,
+        no_profile: bool = false,
+        fn run(ctx: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.no_profile = b.scope.profile == null;
+            const jar = b.scope.of(@import("cookiestore").CookieJar) catch return;
+            self.own_jar = b.scope.isGeneralAllocator(jar.allocator) or (jar.allocator.ptr == b.scope.allocator.ptr);
+        }
+    };
+    var check: Check = .{};
+    try host.call(&check, Check.run);
+    try testing.expect(check.no_profile);
+    try testing.expect(check.own_jar);
+}
