@@ -284,8 +284,9 @@ pub fn assignSlottables(allocator: Allocator, slot: *NodeBase) Error!void {
         _ = try slot_helpers.ensureSlottable(node);
     }
     signalSlotChange(slot);
-    // The style engine's slot-assignment version (lane style2).
-    @import("style/root.zig").slotAssignmentChanged(slot);
+    // The styles the change reaches: the nodes whose slot changes, from the
+    // assigned nodes to the slottables (style.slotAssignmentChanged).
+    @import("style/root.zig").slotAssignmentChanged(slot, state.assigned_nodes.items, slottables.items);
 
     // A slottable slot no longer finds stops being assigned to it. The
     // standard never resets an assigned slot - a removed node, or one whose

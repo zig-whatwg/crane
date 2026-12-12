@@ -106,6 +106,7 @@ const selector = @import("selector");
 const NodeBase = @import("../node_base.zig").NodeBase;
 const instance_bridge = @import("../instance_bridge.zig");
 const element_data = @import("../element_data.zig");
+const slot_helpers = @import("../slot_helpers.zig");
 const refcount = @import("../refcount.zig");
 const element_style = @import("element_style.zig");
 const hooks = @import("hooks.zig");
@@ -1787,9 +1788,6 @@ fn detachedChangeHandled(node: *NodeBase) void {
 /// reaches a style through a path that is not a selector's tree read, and
 /// that path notifies the style of nothing today.
 const DocumentWide = enum {
-    /// A slot: assigning slottables (slot version, ::slotted(), a dir=auto
-    /// slot's direction).
-    slot,
     /// A form control or form-associated custom element, a form, a
     /// fieldset or its legend, an option, an optgroup or a datalist: form
     /// and fieldset :valid/:invalid, :default (the first submit button),
@@ -1807,13 +1805,46 @@ const DocumentWide = enum {
     root,
 };
 
+/// DOM "assign slottables" changed `slot`'s assigned nodes from `old` to
+/// `new` (engine.slotAssignmentChanged, before the assignment's step 3):
+/// each node in one list and not the other moves in the flat tree - its
+/// inherited values are another slot's, or none, and the ::slotted() rules
+/// it matches are another tree's - so it is invalidated as a subject, its
+/// children following through its serial when its style changes; and the
+/// slot. Blink's SlotAssignment::RecalcAssignment calls
+/// Node::FlatTreeParentChanged on each slottable whose assigned slot
+/// changed, which sets its style recalc (core/dom/slot_assignment.cc,
+/// core/dom/node.cc; read for the design), and leaves the rest of the
+/// document alone. A slot inserted into or removed from a shadow tree
+/// reaches styles only through the assignment it changes, which comes here
+/// (DOM "assign slottables for a tree"), so it is no DocumentWide element.
+/// False when the change cannot be handled here: every cached style is
+/// keyed again (StyleEngine.moveSlotVersion).
+pub fn slotAssignmentChanged(slot: *NodeBase, old: []const slot_helpers.NodeRef, new: []const slot_helpers.NodeRef) bool {
+    _ = styledDocument(slot) orelse return false;
+    if (!invalidate(slot, !slot.is_shadow_host)) return false;
+    for ([_][]const slot_helpers.NodeRef{ old, new }, [_][]const slot_helpers.NodeRef{ new, old }) |list, other| {
+        for (list) |ref| {
+            const node = ref.get() orelse continue;
+            if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) continue;
+            if (listHolds(other, node)) continue;
+            if (!invalidate(node, !node.is_shadow_host)) return false;
+        }
+    }
+    return true;
+}
+
+fn listHolds(list: []const slot_helpers.NodeRef, node: *NodeBase) bool {
+    for (list) |ref| if (ref.is(node)) return true;
+    return false;
+}
+
 fn documentWideElement(element: *runtime.Instance) ?DocumentWide {
     const data = element_data.of(element) orelse return null;
     const ns = data.namespaceSlice() orelse return null;
     if (!std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return null;
     const name = data.localName();
     const table = .{
-        .{ "slot", DocumentWide.slot },
         .{ "form", DocumentWide.form },
         .{ "button", DocumentWide.form },
         .{ "fieldset", DocumentWide.form },
@@ -1857,7 +1888,7 @@ fn insertionReachesDocument(features: *const Features, element: *runtime.Instanc
     return switch (kind) {
         .form => features.reads_form_aggregate or std.mem.eql(u8, name, "legend"),
         .document_metadata => if (std.mem.eql(u8, name, "meta")) metaReachesDocument(data) else true,
-        .slot, .root => true,
+        .root => true,
     };
 }
 

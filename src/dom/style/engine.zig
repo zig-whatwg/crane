@@ -493,7 +493,9 @@ pub const StyleEngine = struct {
         return rare.slot_version;
     }
 
-    /// A slot's assigned nodes changed: every cached style's key moves.
+    /// A slot's assigned nodes changed and the invalidation could not
+    /// reach the nodes they move (slotAssignmentChanged): every cached
+    /// style's key moves.
     fn moveSlotVersion(self: *StyleEngine) void {
         const rare = self.ensureRare() catch {
             // No room for the version: the generation, in every cached
@@ -5203,12 +5205,27 @@ fn contentsSkipped(element: *runtime.Instance, style: *const ComputedStyle) bool
 /// DOM "assign slottables" changed `slot`'s assigned nodes: every cached
 /// style of its document is resolved again (a slotted element inherits
 /// from its slot).
-pub fn slotAssignmentChanged(slot: *NodeBase) void {
+pub fn slotAssignmentChanged(slot: *NodeBase, old: []const slot_helpers.NodeRef, new: []const slot_helpers.NodeRef) void {
     const instance = instanceOf(slot) orelse return;
     const document = (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
-    engine.moveSlotVersion();
     if (engine.resourceState()) |resources| resources.invalidate();
+    // The nodes whose slot changed, and the slot (invalidation.
+    // slotAssignmentChanged): Blink's SlotAssignment::RecalcAssignment marks
+    // each slottable whose assigned slot changed through
+    // Node::FlatTreeParentChanged, not the document (GitHub #119, [ruling
+    // load119-26]). A dir=auto slot's direction reads its assigned nodes'
+    // text, which reaches its flat-tree descendants' :dir(): every cached
+    // style is keyed again, as is any change the invalidation cannot make.
+    if (!isAutoDirection(instance) and invalidation.slotAssignmentChanged(slot, old, new)) return engine.stateChangeHandled(document);
+    engine.moveSlotVersion();
+}
+
+/// Whether `element`'s dir attribute is in the auto state (HTML 3.2.6.4).
+fn isAutoDirection(element: *runtime.Instance) bool {
+    const data = element_data.of(element) orelse return true;
+    const dir = data.findValue(null, "dir") orelse return false;
+    return std.ascii.eqlIgnoreCase(dir, "auto");
 }
 
 /// The engine of `document`, for the owners' registration.
