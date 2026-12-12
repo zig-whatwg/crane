@@ -1698,6 +1698,25 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   closing). That is GH #119, the load event that never fires on those two sites, which section 1's
   runs found at main in every mode - not the pool: one failure was at the default limit, the other
   with a Browser per page.
+- **The default limit's measure** (lane conc1 B6b, [ruling conc1-52]; chat3, 18 cores, 64 GiB, so
+  `defaultCap` 18; 1:14-1:20 AM ET 2026-12-12, the release CLI and this tool at 2dde96a02, 40 pages,
+  each mode twice, interleaved; Chrome 157 for Testing):
+
+  | Mode | median ms | p95 ms | wall s | CPU median | footprint peak MB | resident peak MB |
+  |---|---|---|---|---|---|---|
+  | default (`defaultCap`), c=5 | 1,487 / 1,086 | 2,846 / 2,811 | 14.7 / 20.0 | 246% / 240% | 581 / 762 | 1,000 / 1,191 |
+  | `--renderer-process-limit=1`, c=5 | 3,021 / 2,467 | 10,097 / 8,167 | 34.7 / 32.5 | 124% / 133% | 587 / 618 | 726 / 760 |
+  | a context per page, c=5 | 1,743 / 1,802 | 3,268 / 3,413 | 28.9 / 29.6 | 178% / 222% | 1,109 / 1,092 | 1,307 / 1,356 |
+  | default, c=1 | 1,040 / 966 | 2,205 / 1,751 | 55.3 / 49.4 | 80% / 69% | 269 / 252 | 489 / 497 |
+  | Chrome, c=5 | 222 / 303 | 2,017 / 2,653 | 7.3 / 7.2 | 200% / 204% | 1,755 / 1,732 | 4,217 / 4,248 |
+  | Chrome, c=1 | 356 | 2,560 | 37.4 | 60% | 1,673 | 3,980 |
+
+  The default at c=5 reads 1.43x and 1.12x its c=1 median, run against run (#208's "within about
+  1.5x of a single load"), and 2.0x and 2.3x faster than a limit of 1; it holds 274 and 431 MB more
+  resident memory at its peak than a limit of 1, and a quarter of Chrome's. Five loads failed, all
+  goodreads.com stuck "interactive" at the 20 s timeout - at the default, at a limit of 1 and with a
+  context per page alike; with `--net` its open requests are `ads.stickyadstv.com/user-matching`
+  images, GH #119's finding, not the pool.
 
 ## /performance/
 
