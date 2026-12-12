@@ -1673,7 +1673,8 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   failed or ran outside the top frame, and with `--net` the requests still open when a page never
   loaded), `summary.json` (pages, ok, failed, the load median, p95 and max - the harness's
   definitions: the sorted values' element at index n/2 and n*0.95 - per site, step medians,
-  disposal times, the process tree's CPU and footprint) and `proc.jsonl` (the tree each second).
+  disposal times, the process tree's CPU median and maximum, and its footprint's and resident
+  size's peaks) and `proc.jsonl` (the tree each second).
 - **Where**: real sites, so the network is part of every figure; run it on a Mac pool host in a
   closed window and compare runs from one window only, interleaving the sides. It is a diagnosis
   and a done-when check, never a cost pair: the published performance series stays the suite's.
@@ -1683,10 +1684,11 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   ms; Chrome 157 288 ms at c=1 and 347 ms at c=5.
 - **`--renderer-process-limit=<n>`** starts the browser with Chrome's switch of that name: how
   many renderers a browser context's tabs may run on (docs/instances.md, "Profiles and the renderer
-  pool"; Crane's default is 1 until every state a context's tabs share is the Profile's).
+  pool"; Crane's default is `RendererPool.defaultCap`, a figure for the machine, since lane conc1
+  B6b; `--renderer-process-limit=1` is the one-renderer path).
 - **The renderer pool's first measure** (lane conc1 B2, chat3, 10:42-10:44 PM ET 2026-12-08, the
   release CLI at 0d678c788, 20 pages at c=5, the two limits interleaved twice): in the default
-  context, a limit of 1 (the default) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
+  context, a limit of 1 (the default then) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
   median 115%, footprint peak 474 and 379 MB); a limit of 5 1,618 and 1,193 ms (wall 11.5 and 9.4 s,
   CPU median 344% and 256%, peak 653 and 486 MB); a context per page 1,764 ms; Chrome 157 403 ms
   (peak 1,531 MB). The rest of the gap to Chrome is each page's own cost (style recalculation).

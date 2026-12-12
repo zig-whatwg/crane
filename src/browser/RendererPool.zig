@@ -62,12 +62,13 @@ pub fn place(tabs: []const u32, limit: u32) Choice {
 }
 
 /// The limit a --renderer-process-limit value gives: at least 1, at most
-/// `max_limit` (SetMaxRendererProcessCount). None given: 1 - every tab of a
-/// context on its first renderer, as before the pool - until every state a
-/// context's tabs share is its Profile's (design section 9, batch B6, which
-/// makes `defaultCap` the default).
+/// `max_limit` (SetMaxRendererProcessCount). None given: this machine's
+/// `defaultCap`, as Chrome's GetMaxRendererProcessCount answers its own
+/// figure when no override is set (lane conc1 B6b, [ruling conc1-52]: every
+/// state a context's tabs share is its Profile's since B6a). 1 keeps every
+/// tab of a context on its first renderer, with no Profile.
 pub fn limitOf(requested: ?u32) u32 {
-    const value = requested orelse return 1;
+    const value = requested orelse return defaultCapHere();
     return std.math.clamp(value, 1, max_limit);
 }
 
