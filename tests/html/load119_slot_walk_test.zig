@@ -146,3 +146,33 @@ fn inheritanceAndNestedSlots() !void {
 test "a slotted element's descendants and a nested host's slotted nodes follow it to another slot" {
     try helpers.onFreshThread(inheritanceAndNestedSlots);
 }
+
+fn textUnderSlottedElements() !void {
+    const page = try openHost();
+    defer page.close();
+    // A text change under a slotted element that no dir=auto slot reads:
+    // what reads the text, not the document.
+    try expectFew(page, "a text change under a slotted element", "$('s1').firstChild.data = 'changed'; $('card9').clientHeight;");
+    try expectFew(page, "an element put under a slotted element", "$('s1').append(document.createElement('em')); $('card9').clientHeight;");
+    // A dir=auto slot reads the text of what is assigned to it: its
+    // direction, and its assigned nodes', follow the text.
+    try page.run(
+        \\globalThis.autoSlot = document.createElement('slot');
+        \\autoSlot.name = 'r';
+        \\autoSlot.dir = 'auto';
+        \\shadow.getElementById('wrap').append(autoSlot);
+        \\globalThis.rtl = document.createElement('span');
+        \\rtl.slot = 'r';
+        \\rtl.textContent = 'abc';
+        \\$('host').append(rtl);
+        \\$('card9').clientHeight;
+        \\if (getComputedStyle(rtl).direction !== 'ltr') throw new Error('rtl with Latin text: ' + getComputedStyle(rtl).direction);
+        \\rtl.firstChild.data = '\u05d0\u05d1\u05d2';
+        \\$('card9').clientHeight;
+        \\if (getComputedStyle(rtl).direction !== 'rtl') throw new Error('rtl with Hebrew text: ' + getComputedStyle(rtl).direction);
+    );
+}
+
+test "a text change under a slotted element resolves what reads the text; a dir=auto slot's assigned nodes follow its direction" {
+    try helpers.onFreshThread(textUnderSlottedElements);
+}
