@@ -216,8 +216,8 @@ fn sweepOnce(coordinator_allocator: std.mem.Allocator, expect_returned: bool) !b
 
     coordinator.endContextCleanup();
     coordinator.releaseDeferredStorage();
-    // Then each goes back - once - or, when the teardown could not record
-    // it, stays with the Browser as before.
+    // Then each goes back - once - recorded or not (a release the teardown
+    // could not record is carried by the slot: GH #317).
     for (seen.children, seen.child_generations) |child, generation| {
         if (expect_returned)
             try testing.expectEqual(runtime.SlabAllocator.dead_generation, runtime.SlabAllocator.generationOf(child))
@@ -247,12 +247,17 @@ test "a detached wrapped tree's nodes give their slots to the teardown" {
     try testing.expect(exercised);
 }
 
-test "a sweep that cannot record a slot keeps it, as before" {
+test "a sweep that cannot record a slot still gives it back at the teardown's end, once" {
     defer test_agent.close();
     // The set-aside list allocates nothing (an entry's own link); only the
-    // teardown's record of the slot can fail - then the slot stays with its
-    // Browser, never freed twice or early.
+    // teardown's record of the slot can fail. Then the slot itself carries
+    // the release (instance_lifecycle's storage_release_pending), and the
+    // teardown's end finds it there: returned once, after the teardown's
+    // last phase - never early (sweepOnce checks each child's slot is still
+    // its own before releaseDeferredStorage), never twice. Until GH #317 the
+    // slot stayed with its Browser until the Browser ended ([ruling
+    // rfail1-10] superseded that contract).
     var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
-    _ = try sweepOnce(failing.allocator(), false);
+    _ = try sweepOnce(failing.allocator(), true);
     try testing.expect(failing.has_induced_failure);
 }
