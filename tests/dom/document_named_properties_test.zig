@@ -112,7 +112,7 @@ test "several named elements are one live collection, the same one while it live
     const first = try f.add(f.body, html_ns, "form", null, "live");
     const second = try f.add(f.body, html_ns, "img", null, "live");
     const list = (try named(f.document, "live")).collection;
-    defer interfaces.HTMLCollection.deinit(list);
+    defer runtime.gc.onObjectFreed(list);
     try testing.expectEqual(Named{ .collection = list }, try named(f.document, "live"));
     var out: [3]?*runtime.Instance = undefined;
     try testing.expectEqual(@as(usize, 2), try contents(list, &out));
@@ -152,7 +152,7 @@ test "a collection that is gone is not answered again, and its name leaves the c
     // Its wrapper collected: the wrapper cache frees it, slot and all.
     runtime.gc.onObjectFreed(list);
     const again = (try named(f.document, "gone")).collection;
-    defer interfaces.HTMLCollection.deinit(again);
+    defer runtime.gc.onObjectFreed(again);
     try testing.expectEqual(@as(usize, 1), map.cachedCollectionNames(f.document));
     try testing.expectEqual(@as(usize, 2), try interfaces.HTMLCollection.get_length(again));
     // Many names whose collections all went: a sweep takes them out once
@@ -175,7 +175,7 @@ test "an img's ID names it only while its name is non-empty, in a kept collectio
     const first = try f.add(f.body, html_ns, "img", "pair", "a");
     const second = try f.add(f.body, html_ns, "img", "pair", "b");
     const list = (try named(f.document, "pair")).collection;
-    defer interfaces.HTMLCollection.deinit(list);
+    defer runtime.gc.onObjectFreed(list);
     var out: [3]?*runtime.Instance = undefined;
     try testing.expectEqual(@as(usize, 2), try contents(list, &out));
     try interfaces.Element.call_removeAttribute(first, str("name"));

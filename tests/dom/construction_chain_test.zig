@@ -123,9 +123,9 @@ test "a CookieStore made with or without its construction argument is torn down 
     defer realm.deinit();
 
     const insecure = try interfaces.CookieStore.initWith(allocator, &realm.ctx, .{ .is_secure_context = false });
-    interfaces.CookieStore.deinit(insecure);
+    runtime.Instance.deinit(insecure);
     const secure = try interfaces.CookieStore.init(allocator, &realm.ctx);
-    interfaces.CookieStore.deinit(secure);
+    runtime.Instance.deinit(secure);
 }
 
 test "a CharacterData node's data is a construction argument of every CharacterData" {

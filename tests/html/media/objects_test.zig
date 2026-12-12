@@ -18,7 +18,7 @@ test "MediaError creation preserves every defined code and an empty message" {
     defer ctx.deinit();
     for ([_]hooks.ErrorCode{ .aborted, .network, .decode, .source_not_supported }, 1..) |code, value| {
         const object = try hooks.createError(&ctx, code);
-        defer interfaces.MediaError.deinit(object);
+        defer runtime.Instance.deinit(object);
         try testing.expectEqual(@as(u16, @intCast(value)), try interfaces.MediaError.get_code(object));
         var message = try interfaces.MediaError.get_message(object);
         defer message.deinit(testing.allocator);
@@ -32,7 +32,7 @@ test "empty TimeRanges reject every start and end index" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const ranges = try interfaces.TimeRanges.init(testing.allocator, &ctx);
-    defer interfaces.TimeRanges.deinit(ranges);
+    defer runtime.Instance.deinit(ranges);
     try testing.expectEqual(@as(u32, 0), try interfaces.TimeRanges.get_length(ranges));
     for ([_]u32{ 0, 1, std.math.maxInt(u32) }) |index| {
         try testing.expectError(error.IndexSizeError, interfaces.TimeRanges.call_start(ranges, index));
@@ -47,7 +47,7 @@ test "TextTrack creation and updates own the attribute strings and one readiness
     defer ctx.deinit();
     var text = [_]u8{ 'e', 'n' };
     const track = try hooks.createTrackElementTrack(&ctx, .captions, runtime.DOMString.initInterned(&text), runtime.DOMString.initInterned("en"), runtime.DOMString.initInterned("captions"));
-    defer interfaces.TextTrack.deinit(track);
+    defer runtime.Instance.deinit(track);
     text[0] = 'x';
     try testing.expect((try interfaces.TextTrack.get_kind(track)) == ._captions_);
     try testing.expect((try interfaces.TextTrack.get_mode(track)) == ._disabled_);
@@ -75,7 +75,7 @@ test "a severed track changes mode without reading its former element" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const track = try hooks.createTrackElementTrack(&ctx, .subtitles, .initEmpty(), .initEmpty(), .initEmpty());
-    defer interfaces.TextTrack.deinit(track);
+    defer runtime.Instance.deinit(track);
     const element = try interfaces.HTMLTrackElement.init(testing.allocator, &ctx);
     hooks.linkTrackElement(track, element);
     hooks.trackElementDestroyed(track);
@@ -147,7 +147,7 @@ test "the first track getter seeds attributes set before lazy creation" {
     try interfaces.HTMLTrackElement.set_kind(element, .initInterned("captions"));
     try interfaces.HTMLTrackElement.set_label(element, .initInterned("before"));
     const child = try interfaces.HTMLTrackElement.get_track(element);
-    defer interfaces.TextTrack.deinit(child); // The engine-free fixture owns it.
+    defer runtime.Instance.deinit(child); // The engine-free fixture owns it.
     var label = try interfaces.TextTrack.get_label(child);
     defer label.deinit(testing.allocator);
     try testing.expectEqualStrings("before", label.asSlice());
@@ -161,7 +161,7 @@ test "empty TextTrackCueList rejects every anonymous indexed getter" {
     var ctx = try runtime.ContextData.init(testing.allocator, .{});
     defer ctx.deinit();
     const list = try interfaces.TextTrackCueList.init(testing.allocator, &ctx);
-    defer interfaces.TextTrackCueList.deinit(list);
+    defer runtime.Instance.deinit(list);
     try testing.expectEqual(@as(u32, 0), try interfaces.TextTrackCueList.get_length(list));
     for ([_]u32{ 0, 1, std.math.maxInt(u32) }) |index| {
         try testing.expectError(error.IndexSizeError, interfaces.TextTrackCueList.call_getter(list, index));

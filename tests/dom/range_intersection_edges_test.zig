@@ -19,7 +19,7 @@ test "Range intersectsNode: touching either boundary is not an intersection" {
         _ = try interfaces.Node.call_appendChild(parent, child.*);
     }
     const range = try interfaces.Document.call_createRange(document);
-    defer interfaces.Range.deinit(range);
+    defer runtime.Instance.deinit(range);
 
     // Includes both equal-boundary edges and a collapsed range between nodes.
     for (0..4) |start| {

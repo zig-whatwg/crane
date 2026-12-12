@@ -14,7 +14,9 @@ fn checkDefaults() !void {
 
     inline for (.{ interfaces.Element, interfaces.HTMLBodyElement, interfaces.HTMLMediaElement, interfaces.HTMLVideoElement, interfaces.HTMLPortalElement, interfaces.Keyboard }) |Interface| {
         const target = try Interface.init(allocator, &ctx);
-        defer Interface.deinit(target);
+        // An element is a node, its storage the final sweep's; a Keyboard
+        // is freed whole here (an interface's deinit is its destructor only).
+        defer if (Interface == interfaces.Keyboard) runtime.Instance.deinit(target) else Interface.deinit(target);
         const names = if (Interface == interfaces.Element)
             .{ "onfullscreenchange", "onfullscreenerror" }
         else if (Interface == interfaces.HTMLBodyElement)

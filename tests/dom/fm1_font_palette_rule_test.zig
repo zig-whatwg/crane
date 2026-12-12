@@ -123,7 +123,7 @@ fn getters() !void {
     const list = try record.rulesWith(.{ .allocator = a });
     try std.testing.expectEqual(@as(usize, 1), list.items.len);
     const object = try interfaces.CSSFontPaletteValuesRule.initWith(a, &ctx, .{ .css_rule = list.items[0] });
-    defer interfaces.CSSFontPaletteValuesRule.deinit(object);
+    defer runtime.Instance.deinit(object);
     var name = try interfaces.CSSFontPaletteValuesRule.get_name(object);
     defer name.deinit(a);
     try std.testing.expectEqualStrings("--{", name.asSlice());
@@ -137,7 +137,7 @@ fn getters() !void {
     defer colors.deinit(a);
     try std.testing.expectEqualStrings("0 rgb(17, 34, 51)", colors.asSlice());
     const sheet = try interfaces.CSSStyleSheet.initWith(a, &ctx, .{ .sheet_record = record });
-    defer interfaces.CSSStyleSheet.deinit(sheet);
+    defer runtime.Instance.deinit(sheet);
     const text = try list.items[0].serialize(a);
     defer a.free(text);
     try interfaces.CSSStyleSheet.call_deleteRule(sheet, 0);

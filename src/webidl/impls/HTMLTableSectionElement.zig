@@ -10,6 +10,7 @@ const callbacks = @import("callbacks");
 const webidl = @import("webidl");
 const HTMLTableSectionElement = interfaces.HTMLTableSectionElement;
 const tables = @import("html").tables;
+const dom = @import("dom");
 
 pub const State = HTMLTableSectionElement.State;
 
@@ -17,22 +18,43 @@ pub const ImplError = error{
     NotImplemented,
 };
 
-/// The element's collections, made when script first asks for one. A block
-/// of the Browser's runtime arena: it owns nothing beyond itself (each
-/// collection is a child its wrapper keeps), so an element removed from its
-/// tree while nothing wrapped it - an orphan nothing deinits - leaves its
-/// block to the arena's end, not to the process's (lane orphanleak;
-/// dom.orphan_states).
+/// The element's collections, made when script first asks for one. Kept by
+/// value in this interface's own State (runtime.OwnState): the State block
+/// takes it back whichever exit the element leaves by, and the element's
+/// Browser's final sweep - an element removed from its tree while nothing
+/// wrapped it, an orphan nothing deinits - releases a collection a native
+/// read made (`deinit`, which needs no element). It once stayed, with a
+/// block of the arena, past the arena's per-block heap (GH #411).
 pub const InternalState = struct {
     rows: tables.Collection = .{},
+
+    pub const embedded_in_state = true;
+
+    /// What the state owns, with no element, realm or engine call: the
+    /// final sweep's (`sweepRemaining`).
+    pub fn deinit(self: *InternalState) void {
+        self.rows.orphaned();
+    }
 };
 
+const Own = runtime.OwnState(State, InternalState);
+
+/// The hooks this type owns, installed once, at process start, through the
+/// generated interface: the final sweep of the states no deinit reached.
+pub fn installHooks() void {
+    dom.teardown_sweeps.install(.element_types, &sweepRemaining);
+}
+
+/// `dom.teardown_sweeps`: the collections of every element of `scope` no
+/// deinit reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
+}
+
 fn internalState(instance: *runtime.Instance) !*InternalState {
-    const state = instance.getState(State);
-    if (state.own._internal) |internal| return internal;
-    const internal = try runtime.arenaOf(instance).create(InternalState);
+    if (Own.get(instance)) |internal| return internal;
+    const internal = try Own.create(instance);
     internal.* = .{};
-    state.own._internal = internal;
     return internal;
 }
 
@@ -52,12 +74,10 @@ pub fn init(
 
 /// Deinitialize instance
 pub fn deinit(instance: *runtime.Instance) void {
-    const state = instance.getState(State);
-    if (state.own._internal) |internal| {
+    if (Own.get(instance)) |internal| {
         internal.rows.deinit(instance, "rows");
-        runtime.arenaOf(instance).destroy(InternalState, internal);
-        state.own._internal = null;
     }
+    Own.remove(instance);
     interfaces.HTMLElement.deinit(instance);
 }
 

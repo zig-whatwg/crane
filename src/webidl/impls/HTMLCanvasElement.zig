@@ -32,12 +32,14 @@ const ContextMode = enum { none, @"2d" };
 /// algorithm step 4); with no context it is transparent black of the
 /// width and height attributes' size, which nothing stores.
 ///
-/// A block of the Browser's runtime arena, made with the element: it owns
-/// nothing beyond itself (the context is a child its wrapper keeps), so a
-/// canvas removed from its tree while nothing wrapped it - an orphan nothing
-/// deinits - leaves its block to the arena's end. A block of its own leaked
-/// once per orphaned canvas (lane orphanleak, crane/cl-orphan-canvas.html;
-/// dom.orphan_states).
+/// Kept by value in this interface's own State (runtime.OwnState), made with
+/// the element: the State block takes it back whichever exit the canvas
+/// leaves by. A canvas removed from its tree while nothing wrapped it - an
+/// orphan nothing deinits - is reached by its Browser's final sweep, which
+/// sends its context whole (`deinit`). A block of the arena of its own was
+/// left once per orphaned canvas (lane orphanleak,
+/// crane/cl-orphan-canvas.html), and with the per-block heap its context's
+/// bitmap too (GH #411).
 pub const InternalState = struct {
     mode: ContextMode = .none,
     /// The 2D context, made once and handed out by every getContext("2d").
@@ -46,11 +48,30 @@ pub const InternalState = struct {
     /// traced edge: same_object.KeptChild), as Blink's
     /// HTMLCanvasElement::Trace visits context_.
     context_kept: same_object.KeptChild = .{},
+
+    pub const embedded_in_state = true;
+
+    /// What the state owns, with no canvas, realm or engine call: the final
+    /// sweep's (`sweepRemaining`). The context, if it is still the one this
+    /// canvas made, goes whole, as the canvas's own teardown sends it - its
+    /// bitmap with it (GH #411: an orphan's 2D context kept its bitmap past
+    /// its Browser's end).
+    pub fn deinit(self: *InternalState) void {
+        if (self.context) |context| self.context_kept.releaseOwned(context);
+        self.context = null;
+    }
 };
 
+const Own = runtime.OwnState(State, InternalState);
+
 fn internalOf(instance: *runtime.Instance) ?*InternalState {
-    const state = instance.stateAs(State) orelse return null;
-    return state.own._internal;
+    return Own.get(instance);
+}
+
+/// `dom.teardown_sweeps`: the contexts of every canvas of `scope` no deinit
+/// reached.
+fn sweepRemaining(scope: *runtime.BrowserScope) void {
+    Own.deinitAllAndClear(scope);
 }
 
 /// The context's edge from its canvas.
@@ -72,21 +93,19 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     _ = StateType;
     _ = args;
     _ = allocator;
-    const internal = try runtime.arenaOf(instance).create(InternalState);
+    const internal = try Own.create(instance);
     internal.* = .{};
-    instance.getState(State).own._internal = internal;
 }
 
 /// HTMLCanvasElement's own teardown: the generated chain runs HTMLElement's
 /// after it.
 pub fn deinitOwn(instance: *runtime.Instance) void {
-    if (instance.stateAs(State)) |state| if (state.own._internal) |internal| {
+    if (Own.get(instance)) |internal| {
         // The context, if it is still the one this canvas made, loses its
         // state: script that still holds it gets InvalidStateError.
-        if (internal.context) |context| internal.context_kept.releaseOwned(context);
-        state.own._internal = null;
-        runtime.arenaOf(instance).destroy(InternalState, internal);
-    };
+        internal.deinit();
+    }
+    Own.remove(instance);
 }
 
 /// The hooks this type owns: its width and height attributes' change steps
@@ -95,6 +114,7 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 pub fn installHooks() void {
     dom.attribute_change_steps.install("canvas", &attributeChangeSteps);
     dom.image_sources.installCanvasElement(canvasUsability);
+    dom.teardown_sweeps.install(.element_types, &sweepRemaining);
 }
 
 /// "Whenever the width and height content attributes are set, removed,

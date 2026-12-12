@@ -108,7 +108,10 @@ test "createDocument makes an XMLDocument, whole, and its clone is one too" {
     defer h.deinit();
     const html = try h.document(.html);
     defer interfaces.Document.deinit(html);
+    // The getter makes the DOMImplementation for its caller (a wrapper
+    // frees it in a page).
     const implementation = try interfaces.Document.get_implementation(html);
+    defer runtime.Instance.deinit(implementation);
     const doc = try interfaces.DOMImplementation.call_createDocument(
         implementation,
         runtime.DOMString.initInterned(svg_ns),

@@ -475,11 +475,11 @@ fn compareOne(page: *Page, random: std.Random, template: Node, op: Op) !void {
         second = p1;
     }
     const ra = try interfaces.Document.call_createRange(page.document);
-    defer interfaces.Range.deinit(ra);
+    defer runtime.Instance.deinit(ra);
     try interfaces.Range.call_setStart(ra, try nodeAt(a, first.path), first.offset);
     try interfaces.Range.call_setEnd(ra, try nodeAt(a, second.path), second.offset);
     const rb = try interfaces.Document.call_createRange(page.document);
-    defer interfaces.Range.deinit(rb);
+    defer runtime.Instance.deinit(rb);
     const bb: Bounds = .{ .start_node = try nodeAt(b, first.path), .start_offset = first.offset, .end_node = try nodeAt(b, second.path), .end_offset = second.offset };
     try interfaces.Range.call_setStart(rb, bb.start_node, bb.start_offset);
     try interfaces.Range.call_setEnd(rb, bb.end_node, bb.end_offset);

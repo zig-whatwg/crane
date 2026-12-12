@@ -26,7 +26,7 @@ test "SVG a.target reflects the target attribute as an animated string" {
     const element = try interfaces.SVGAElement.init(allocator, &ctx);
     defer interfaces.SVGAElement.deinit(element);
     const value = try interfaces.SVGAElement.get_target(element);
-    defer interfaces.SVGAnimatedString.deinit(value);
+    defer runtime.Instance.deinit(value);
     try testing.expectEqual(value, try interfaces.SVGAElement.get_target(element));
     try expectValue(value, "");
 

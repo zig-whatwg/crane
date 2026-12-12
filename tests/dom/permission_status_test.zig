@@ -12,20 +12,20 @@ test "permissions getters cache per navigator and statuses are EventTargets" {
     defer ctx.deinit();
 
     const navigator = try interfaces.Navigator.init(allocator, &ctx);
-    defer interfaces.Navigator.deinit(navigator);
+    defer runtime.Instance.deinit(navigator);
     const permissions = try interfaces.Navigator.get_permissions(navigator);
-    defer interfaces.Permissions.deinit(permissions);
+    defer runtime.Instance.deinit(permissions);
     try std.testing.expectEqual(permissions, try interfaces.Navigator.get_permissions(navigator));
 
     const worker = try interfaces.WorkerNavigator.init(allocator, &ctx);
-    defer interfaces.WorkerNavigator.deinit(worker);
+    defer runtime.Instance.deinit(worker);
     const worker_permissions = try interfaces.WorkerNavigator.get_permissions(worker);
-    defer interfaces.Permissions.deinit(worker_permissions);
+    defer runtime.Instance.deinit(worker_permissions);
     try std.testing.expectEqual(worker_permissions, try interfaces.WorkerNavigator.get_permissions(worker));
     try std.testing.expect(permissions != worker_permissions);
 
     const status = try interfaces.PermissionStatus.init(allocator, &ctx);
-    defer interfaces.PermissionStatus.deinit(status);
+    defer runtime.Instance.deinit(status);
     try std.testing.expectEqualStrings("", (try interfaces.PermissionStatus.get_name(status)).asSlice());
     try std.testing.expectEqual(._prompt_, try interfaces.PermissionStatus.get_state(status));
     try std.testing.expectEqual(null, try interfaces.PermissionStatus.get_onchange(status));
@@ -35,7 +35,7 @@ test "permissions getters cache per navigator and statuses are EventTargets" {
     const initialized = try interfaces.PermissionStatus.initWith(allocator, &ctx, .{
         .permission_state = .granted,
     });
-    defer interfaces.PermissionStatus.deinit(initialized);
+    defer runtime.Instance.deinit(initialized);
     try std.testing.expectEqualStrings("", (try interfaces.PermissionStatus.get_name(initialized)).asSlice());
     try std.testing.expectEqual(._granted_, try interfaces.PermissionStatus.get_state(initialized));
 }

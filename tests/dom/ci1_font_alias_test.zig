@@ -22,7 +22,7 @@ fn run() !void {
     var context = try runtime.ContextData.init(testing.allocator, .{});
     defer context.deinit();
     const style = try interfaces.CSSStyleDeclaration.init(testing.allocator, &context);
-    defer interfaces.CSSStyleDeclaration.deinit(style);
+    defer runtime.Instance.deinit(style);
     const names = try interfaces.CSSStyleDeclaration.getSupportedPropertyNames(style, testing.allocator);
     defer {
         for (names) |*name| name.deinit(testing.allocator);

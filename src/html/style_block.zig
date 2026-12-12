@@ -48,6 +48,26 @@ pub const StyleBlock = struct {
     /// generation when it was registered.
     sheet_document: ?*runtime.Instance = null,
     sheet_document_generation: u64 = 0,
+
+    /// Kept by value in its element's own State (runtime.OwnState, the HTML
+    /// and SVG style elements'): the State block takes it back whichever
+    /// exit the element leaves by. A block of the arena of its own once
+    /// stayed for an orphan no deinit reached (GH #411).
+    pub const embedded_in_state = true;
+
+    /// What the block owns, with no element, document or realm: its sheet
+    /// record, released at its element's Browser's final sweep (the style
+    /// elements' `sweepRemaining`) when no deinit reached the element. The
+    /// steps of `removeSheet` that read the element or its document - the
+    /// style engine's owner list, the CSSOM object's owner - end with that
+    /// document and the scope.
+    pub fn deinit(self: *StyleBlock) void {
+        const record = self.sheet orelse return;
+        self.sheet = null;
+        self.sheet_document = null;
+        record.detach();
+        record.unref();
+    }
 };
 
 /// HTML "update a style block", for `element` and its style block.

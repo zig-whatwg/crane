@@ -180,7 +180,7 @@ fn edits() !void {
     try std.testing.expect(parent.children() != null);
     const child = parent.children().?.items[0];
     const object = try interfaces.CSSStyleRule.initWith(a, &ctx, .{ .css_rule = parent });
-    defer interfaces.CSSStyleRule.deinit(object);
+    defer runtime.Instance.deinit(object);
     try interfaces.CSSStyleRule.set_selectorText(object, runtime.DOMString.initInterned("#replacement"));
     const copied_parent = child.matchingSelectors().?.selectors[0].combinators[0].compound.simple_selectors[0].PseudoClass.kind.Is;
     try std.testing.expectEqualStrings("replacement", copied_parent.selectors[0].compound.simple_selectors[0].Id.id);

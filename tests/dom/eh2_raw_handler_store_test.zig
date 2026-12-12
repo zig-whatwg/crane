@@ -19,7 +19,7 @@ fn store(allocator: std.mem.Allocator, ctx: runtime.Context) !void {
         allocator.destroy(scope);
     }
     const target = try interfaces.EventTarget.init(allocator, ctx);
-    defer interfaces.EventTarget.deinit(target);
+    defer runtime.Instance.deinit(target);
     try dom.event_handlers.setRaw(target, "click", .{ .body = "return 1", .url = "https://handler.test/first" });
     try dom.event_handlers.setRaw(target, "click", .{ .body = "return 2", .url = "https://handler.test/second" });
     try dom.event_handlers.set(dom.event_handlers.HandlerValue, target, "click", null);
@@ -36,10 +36,25 @@ fn check() !void {
     defer ctx.deinit();
     try std.testing.checkAllAllocationFailures(std.testing.allocator, store, .{&ctx});
 
-    // Leave this target to the standalone scope's registry teardown, which
-    // releases native source with no engine. The scope owns its slab/state.
-    const orphan = try interfaces.EventTarget.init(std.testing.allocator, &ctx);
-    try dom.event_handlers.setRaw(orphan, "click", .{ .body = "return 5", .url = "https://handler.test/no-engine" });
+    // Leave this target to its scope's registry teardown, which releases
+    // native source with no engine (the testing allocator checks it). The
+    // scope's end frees the target's storage with its heap - on purpose, so
+    // the end takes the count instead of failing the test
+    // (`heap_leak_count_out`): the target's State block.
+    var scope = runtime.BrowserScope.init(std.testing.allocator);
+    var left: usize = 0;
+    scope.heap_leak_count_out = &left;
+    const previous = runtime.BrowserScope.standalone();
+    runtime.BrowserScope.setStandalone(&scope);
+    {
+        defer {
+            runtime.BrowserScope.setStandalone(previous);
+            scope.deinit();
+        }
+        const orphan = try interfaces.EventTarget.init(std.testing.allocator, &ctx);
+        try dom.event_handlers.setRaw(orphan, "click", .{ .body = "return 5", .url = "https://handler.test/no-engine" });
+    }
+    try std.testing.expectEqual(@as(usize, 1), left);
 }
 
 test "raw handler store releases body and location on every allocation failure" {

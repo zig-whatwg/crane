@@ -101,7 +101,7 @@ const Page = struct {
         errdefer self.scope.deinit();
         self.context.browser_scope = &self.scope;
         self.window = try interfaces.Window.init(allocator, &self.context);
-        errdefer interfaces.Window.deinit(self.window);
+        errdefer runtime.Instance.deinit(self.window);
         self.document = blk: {
             const document = try interfaces.Document.init(allocator, &self.context);
             errdefer interfaces.Document.deinit(document);
@@ -117,7 +117,7 @@ const Page = struct {
     }
 
     fn deinit(self: *Page) void {
-        interfaces.Window.deinit(self.window);
+        runtime.Instance.deinit(self.window);
         dom.teardown_sweeps.runAll(&self.scope);
         self.scope.deinit();
         self.context.deinit();
@@ -173,7 +173,7 @@ fn aliasCases() !void {
     // The computed declaration is read-only for the alias as for the
     // property (CSSOM setProperty step 1).
     const computed = try interfaces.Window.call_getComputedStyle(page.window, page.target, .notPassed());
-    defer interfaces.CSSStyleProperties.deinit(computed);
+    defer runtime.Instance.deinit(computed);
     try testing.expectError(error.NoModificationAllowedError, interfaces.CSSStyleDeclaration.call_setProperty(computed, .initInterned("-webkit-transition"), .initInterned(""), .notPassed()));
     // The alias reads the computed filter too (a percentage computes to a
     // number: Filter Effects §6.2).

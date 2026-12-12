@@ -86,8 +86,9 @@ const Pool = struct {
     site: *replay.Site,
 
     /// A default Browser (with a Profile of its own when `shared`) and a
-    /// server whose contexts may use `limit` renderers.
-    fn start(allocator: std.mem.Allocator, limit: u32, shared: bool) !*Pool {
+    /// server whose contexts may use `limit` renderers (null: none given,
+    /// the default).
+    fn start(allocator: std.mem.Allocator, limit: ?u32, shared: bool) !*Pool {
         const self = try allocator.create(Pool);
         errdefer allocator.destroy(self);
         const profile: ?*browser.Profile = if (shared) try browser.Profile.create(allocator, .{}) else null;
@@ -416,6 +417,23 @@ test "a context Target.createBrowserContext made uses up to the limit too, its t
     const contexts = try send(pool.client, "Target.getBrowserContexts", "{}", "");
     defer contexts.deinit();
     try testing.expectEqual(@as(usize, 0), cdp.at(contexts.value, "result.browserContextIds").?.array.items.len);
+}
+
+test "with no limit given, a context Target.createBrowserContext made runs its tabs at once: the default is defaultCap renderers (lane conc1 B6b)" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, null, false);
+    defer pool.stop();
+    const made = try send(pool.client, "Target.createBrowserContext", "{}", "");
+    defer made.deinit();
+    const context = cdp.stringAt(made.value, "result.browserContextId").?;
+    var x = try pool.newTab(context, "/frame.html");
+    defer x.deinit(allocator);
+    var y = try pool.newTab(context, "/frame.html");
+    defer y.deinit(allocator);
+
+    try testing.expect(try pool.together(&x, &y, "dflt", together_cap_ms));
 }
 
 test "a default Browser with no Profile of its own keeps the context on one renderer, whatever the limit" {
