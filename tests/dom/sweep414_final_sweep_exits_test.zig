@@ -78,6 +78,60 @@ test "orphan input and textarea elements, their validity read, leave nothing at 
     try orphanWithValidity("textarea", interfaces.HTMLTextAreaElement);
 }
 
+// The form controls' other cached children - the [SameObject] collections
+// their getters make (`labels`, `options`, `selectedOptions`, `elements`) -
+// had the validity child's gap: the element's own deinit handed back one a
+// native read made, and the final sweep's exit did not.
+
+/// A page with an orphan `local_name` control whose `read` made a cached
+/// child natively - twice, the same object - and the page's end.
+fn orphanWithChild(comptime local_name: []const u8, comptime read: fn (*Instance) anyerror!?*Instance) !void {
+    var nodes: real_nodes.Nodes = undefined;
+    try nodes.open(testing.allocator);
+    defer nodes.close();
+    const document = try nodes.document();
+    const element = try nodes.element(document, local_name);
+    const child = (try read(element)) orelse return error.NoChild;
+    try testing.expectEqual(child, (try read(element)).?);
+}
+
+fn Labels(comptime Control: type) type {
+    return struct {
+        fn read(element: *Instance) anyerror!?*Instance {
+            return try Control.get_labels(element);
+        }
+    };
+}
+
+test "orphan button, output, select, input and textarea elements, their labels read, leave nothing at their Browser's end" {
+    try orphanWithChild("button", Labels(interfaces.HTMLButtonElement).read);
+    try orphanWithChild("output", Labels(interfaces.HTMLOutputElement).read);
+    try orphanWithChild("select", Labels(interfaces.HTMLSelectElement).read);
+    try orphanWithChild("input", Labels(interfaces.HTMLInputElement).read);
+    try orphanWithChild("textarea", Labels(interfaces.HTMLTextAreaElement).read);
+}
+
+test "an orphan select element, its options and selectedOptions read, leaves nothing at its Browser's end" {
+    try orphanWithChild("select", struct {
+        fn read(element: *Instance) anyerror!?*Instance {
+            return try interfaces.HTMLSelectElement.get_options(element);
+        }
+    }.read);
+    try orphanWithChild("select", struct {
+        fn read(element: *Instance) anyerror!?*Instance {
+            return try interfaces.HTMLSelectElement.get_selectedOptions(element);
+        }
+    }.read);
+}
+
+test "an orphan fieldset element, its elements read, leaves nothing at its Browser's end" {
+    try orphanWithChild("fieldset", struct {
+        fn read(element: *Instance) anyerror!?*Instance {
+            return try interfaces.HTMLFieldSetElement.get_elements(element);
+        }
+    }.read);
+}
+
 /// The final sweep's probe: a sweep the test adds at the end of
 /// `.element_types` (`teardown_sweeps.withSweepForTest`), after every style
 /// element's sweep exit and before the Document sweep, which ends the
