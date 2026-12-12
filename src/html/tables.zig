@@ -45,6 +45,18 @@ pub const Collection = struct {
         }
         self.* = .{};
     }
+
+    /// `deinit` for an owner its Browser's final sweep reached with no
+    /// deinit (an orphan held past every realm's end, GH #411): no owner,
+    /// realm or engine call. A traced collection is its own wrapper's, whose
+    /// end frees it with the agent's; one a native read made goes whole now,
+    /// as `deinit` sends it (runtime.gc.releaseOwned).
+    pub fn orphaned(self: *Collection) void {
+        if (!self.traced) {
+            if (@import("forms/root.zig").liveChild(self.child, self.generation)) |child| runtime.gc.releaseOwned(child);
+        }
+        self.* = .{};
+    }
 };
 
 pub fn isNamed(node: *runtime.Instance, comptime name: []const u8) bool {
