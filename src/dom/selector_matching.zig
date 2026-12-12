@@ -443,10 +443,11 @@ noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: Pse
 /// SelectorChecker::CheckPseudoHas: SetAffectedBySubjectHas or
 /// SetAffectedByNonSubjectHas on the anchor, SiblingsAffectedByHas flags on
 /// the siblings; WebKit's affectedByHasWith*SiblingRelationship on the
-/// parent). A shadow root's children's parent flag is kept on its host. The
-/// invalidation's walk (invalidation.walkHasAnchors) treats an ancestor with
-/// no style state as one whose flag was lost, and leaves the change to the
-/// whole document.
+/// parent). A shadow root's children's parent flag is kept on its host. An
+/// element with no style state records nothing: the invalidation's walk
+/// (invalidation.walkHasAnchors) passes over it - one whose state could not
+/// be made here caches no style either, and its parent, styled before it,
+/// has a state to take the sibling flag.
 noinline fn recordHas(node: *NodeBase, list: *const SelectorList, non_subject: bool) void {
     if (node.node_type != ELEMENT_NODE) return;
     const element = instanceOf(node) orelse return;
