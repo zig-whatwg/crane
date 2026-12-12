@@ -194,6 +194,26 @@ pub fn getSupportedPropertyNames(instance: *runtime.Instance, allocator: std.mem
     return names;
 }
 
+/// WebIDL 3.9.7 "named property visibility" step 1 for one name: whether
+/// `name` is a supported property name - a key of storage's map (HTML
+/// 12.2.1) - answered with one lookup, not the list
+/// `getSupportedPropertyNames` builds, which the binding would otherwise
+/// search for every name script reads (`localStorage.setItem`,
+/// `localStorage.k`). Chrome's named getter asks the renderer's map the same
+/// way (blink cached_storage_area.cc, CachedStorageArea::GetItem). A shared
+/// area is looked up under its lock: another Browser's write may change the
+/// map (GH #413, lane conc1).
+pub fn isSupportedPropertyName(instance: *runtime.Instance, name: runtime.DOMString) anyerror!bool {
+    const state = instance.getState(State);
+    const internal = state.own._internal orelse return false;
+    if (internal.storage.map.shared) |shared| {
+        shared.lock();
+        defer shared.unlock();
+        return internal.storage.getItem(name.asSlice()) != null;
+    }
+    return internal.storage.getItem(name.asSlice()) != null;
+}
+
 /// Operation: getItem
 /// Returns the current value associated with the given key, or null if not found.
 pub fn call_getItem(instance: *runtime.Instance, key: runtime.DOMString) anyerror!?runtime.DOMString {
