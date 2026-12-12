@@ -21,12 +21,14 @@
 //! --net enables the Network domain on each page and lists, for a page that
 //! never loaded, the requests still open at its timeout.
 //! --renderer-process-limit=<n> starts the browser with Chrome's switch of
-//! that name: how many renderers a browser context's tabs may run on (Crane:
-//! 1 unless given, GH #208 lane conc1 B2).
+//! that name: how many renderers a browser context's tabs may run on (Crane's
+//! default, as Chrome's, is a figure for the machine: RendererPool.defaultCap,
+//! GH #208 lane conc1 B6b).
 //!
 //! Out: <out>/results.jsonl (one row per page), <out>/summary.json, and one
 //! summary line; the browser's output in <out>/browser.log; the process
-//! tree's CPU and footprint each second in <out>/proc.jsonl (proc.zig).
+//! tree's CPU, footprint and resident size each second in <out>/proc.jsonl
+//! (proc.zig), and their peaks in the summary.
 //! The figures are the harness's: the median is the sorted values' element
 //! at index n/2, the p95 the one at n*0.95.
 
@@ -629,19 +631,52 @@ const Inbox = struct {
     }
 };
 
-/// The browser's process tree each second: CPU and footprint.
+/// The browser's process tree in one second: its CPU, the memory it holds
+/// (footprint) and its resident size, summed over its processes.
+pub const ProcSample = struct { t_ms: i64, cpu_percent: f64, footprint_mb: f64, resident_mb: f64, processes: usize };
+
+/// The process tree's figures over a run's timed samples.
+pub const ProcessFigures = struct {
+    cpu_percent_median: ?f64,
+    cpu_percent_max: ?f64,
+    footprint_peak_mb: f64,
+    resident_peak_mb: f64,
+};
+
+/// The figures of the samples from `timed_start` on (the warm-up's are not
+/// counted; null: every sample): the CPU's median (the harness's: the
+/// sorted values' element at index n/2) and maximum, and the footprint's
+/// and the resident size's peaks.
+pub fn processFigures(arena: Allocator, samples: []const ProcSample, timed_start: ?i64) !ProcessFigures {
+    var cpu: std.ArrayList(f64) = .empty;
+    var footprint_peak: f64 = 0;
+    var resident_peak: f64 = 0;
+    for (samples) |s| {
+        if (timed_start) |ts| if (s.t_ms < ts) continue;
+        try cpu.append(arena, s.cpu_percent);
+        footprint_peak = @max(footprint_peak, s.footprint_mb);
+        resident_peak = @max(resident_peak, s.resident_mb);
+    }
+    std.mem.sort(f64, cpu.items, {}, std.sort.asc(f64));
+    return .{
+        .cpu_percent_median = if (cpu.items.len > 0) cpu.items[cpu.items.len / 2] else null,
+        .cpu_percent_max = if (cpu.items.len > 0) cpu.items[cpu.items.len - 1] else null,
+        .footprint_peak_mb = footprint_peak,
+        .resident_peak_mb = resident_peak,
+    };
+}
+
+/// The browser's process tree each second: CPU, footprint and resident size.
 const Sampler = struct {
     io: Io,
     pid: i32,
     t0: Io.Timestamp,
     stop: std.atomic.Value(bool) = .init(false),
     mutex: Io.Mutex = .init,
-    samples: std.ArrayList(Sample) = .empty,
+    samples: std.ArrayList(ProcSample) = .empty,
     gpa: Allocator,
     first: proc.Reading = .{},
     last: proc.Reading = .{},
-
-    const Sample = struct { t_ms: i64, cpu_percent: f64, footprint_mb: f64, processes: usize };
 
     fn main(self: *Sampler) void {
         var before = proc.Reading.take(.{ .root = self.pid });
@@ -653,10 +688,11 @@ const Sampler = struct {
             const now_ms = msSince(self.io, self.t0);
             const delta = now.since(&before);
             const wall_ns: f64 = @floatFromInt(@max(1, now_ms - before_ms) * std.time.ns_per_ms);
-            const sample: Sample = .{
+            const sample: ProcSample = .{
                 .t_ms = now_ms,
                 .cpu_percent = @as(f64, @floatFromInt(delta.cpu_ns)) / wall_ns * 100.0,
                 .footprint_mb = @as(f64, @floatFromInt(now.footprint())) / (1024.0 * 1024.0),
+                .resident_mb = @as(f64, @floatFromInt(now.resident())) / (1024.0 * 1024.0),
                 .processes = now.count,
             };
             self.mutex.lockUncancelable(self.io);
@@ -824,16 +860,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, options: *const Options) !u
     }
     try out.writeFile(io, .{ .sub_path = "proc.jsonl", .data = proc_text.written() });
 
-    var cpu: std.ArrayList(f64) = .empty;
-    var footprint_peak: f64 = 0;
-    for (sampler.samples.items) |s| {
-        if (driver.timed_start) |ts| if (s.t_ms < ts) continue;
-        try cpu.append(arena, s.cpu_percent);
-        footprint_peak = @max(footprint_peak, s.footprint_mb);
-    }
-    std.mem.sort(f64, cpu.items, {}, std.sort.asc(f64));
-    const cpu_median: ?f64 = if (cpu.items.len > 0) cpu.items[cpu.items.len / 2] else null;
-    const cpu_max: ?f64 = if (cpu.items.len > 0) cpu.items[cpu.items.len - 1] else null;
+    const figures = try processFigures(arena, sampler.samples.items, driver.timed_start);
     const cpu_s: f64 = @as(f64, @floatFromInt(sampler.last.since(&sampler.first).cpu_ns)) / std.time.ns_per_s;
     const wall_s: f64 = @as(f64, @floatFromInt(driver.timed_end - (driver.timed_start orelse 0))) / 1000.0;
     const steps: Steps = .{
@@ -857,21 +884,23 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, options: *const Options) !u
         .dispose_median_ms = harnessMedian(driver.dispose_ms.items),
         .dispose_max_ms = dispose_max,
         .process_cpu_s = cpu_s,
-        .process_cpu_percent_median = cpu_median,
-        .process_cpu_percent_max = cpu_max,
-        .footprint_peak_mb = footprint_peak,
+        .process_cpu_percent_median = figures.cpu_percent_median,
+        .process_cpu_percent_max = figures.cpu_percent_max,
+        .footprint_peak_mb = figures.footprint_peak_mb,
+        .resident_peak_mb = figures.resident_peak_mb,
         .connection_lost = if (lost) |e| @errorName(e) else null,
     };
     const summary_text = try std.json.Stringify.valueAlloc(arena, full, .{ .whitespace = .indent_2 });
     try out.writeFile(io, .{ .sub_path = "summary.json", .data = summary_text });
-    std.debug.print("perf_bench load: {t}, {s}, c={d}: {d} pages, {d} ok, {d} failed; load median {?d} ms, p95 {?d} ms, max {?d} ms; wall {d:.1} s; process CPU median {d:.0}% max {d:.0}%, footprint peak {d:.0} MB; {s}/summary.json\n", .{
-        options.engine,         if (options.contexts) "a context per page" else "default context",
-        options.concurrency,    summary.pages,
-        summary.ok,             summary.failed,
-        summary.load_median_ms, summary.load_p95_ms,
-        summary.load_max_ms,    wall_s,
-        cpu_median orelse 0,    cpu_max orelse 0,
-        footprint_peak,         options.out,
+    std.debug.print("perf_bench load: {t}, {s}, c={d}: {d} pages, {d} ok, {d} failed; load median {?d} ms, p95 {?d} ms, max {?d} ms; wall {d:.1} s; process CPU median {d:.0}% max {d:.0}%, footprint peak {d:.0} MB, resident peak {d:.0} MB; {s}/summary.json\n", .{
+        options.engine,                      if (options.contexts) "a context per page" else "default context",
+        options.concurrency,                 summary.pages,
+        summary.ok,                          summary.failed,
+        summary.load_median_ms,              summary.load_p95_ms,
+        summary.load_max_ms,                 wall_s,
+        figures.cpu_percent_median orelse 0, figures.cpu_percent_max orelse 0,
+        figures.footprint_peak_mb,           figures.resident_peak_mb,
+        options.out,
     });
     if (lost) |err| {
         std.debug.print("perf_bench load: the connection to the browser ended before the load did: {t}\n", .{err});
