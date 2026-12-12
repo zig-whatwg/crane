@@ -23,3 +23,5 @@ Upstream files were unaffected: they already follow wptrunner's rules (cookies/r
 3. The test does not count every message event: the test window also receives testdriver's own messages (filter by the data the test expects).
 
 **Takeaway**: **Write Crane tests against the path browsers' runs take, not the runner's private one: a test that passes only because the runner gives every realm a shortcut tests the shortcut, and fails the day the shortcut goes.**
+
+**Status (2026-12-11, lane min1)**: one upstream file at Crane's pin did rely on the shortcut, as a test bug: pageswap-push-navigation-hidden-document.html's popup was the test file itself, so it loaded testharnessreport.js and was its own test context (a third case beside the two above: its actions sit on a queue nothing reads). It timed out from generation 245 until upstream's fix 5f9b51009f was picked onto the fork (GH #404; lesson [testing-a-popup-that-loads-testharnessreport-is-a-test-window-of-its-own.md](testing-a-popup-that-loads-testharnessreport-is-a-test-window-of-its-own.md)).
