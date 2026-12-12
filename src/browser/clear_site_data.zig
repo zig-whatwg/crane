@@ -100,6 +100,9 @@ fn clearProfile(context: *anyopaque, origin: []const u8, types: Types) void {
     log.debug("Clear-Site-Data for {s}, the Profile's Browsers", .{origin});
     // The HTTP cache is the Profile's network context's.
     if (types.cache) clearCache(profile_scope, origin);
+    // So are the service worker registrations (lane conc1 B6a-2): cleared
+    // once, not once per Browser (`clearOwn` skips a Profile's).
+    if (types.storage) if (profile_scope.existing(service_worker.Manager)) |manager| manager.clearOrigin(origin);
     const browsers = profile_scope.existing(ProfileBrowsers) orelse return;
     std.Io.Threaded.mutexLockUncancelable(&browsers.mutex);
     defer std.Io.Threaded.mutexUnlock(&browsers.mutex);
@@ -165,7 +168,9 @@ fn clearOwn(scope: *runtime.BrowserScope, origin: []const u8, types: Types) void
         // 4. Every service worker registration whose scope URL's origin is
         // `origin`: unregistered - at once, as Chrome and Safari do
         // (Registry.clearOrigin says why).
-        if (scope.existing(service_worker.Manager)) |manager| manager.clearOrigin(origin);
+        // A Browser of a Profile shares the Profile's manager, which
+        // `clearProfile` clears once.
+        if (scope.profile == null) if (scope.existing(service_worker.Manager)) |manager| manager.clearOrigin(origin);
         // TODO(Clear-Site-Data storage): 1-2. clear() on the origin's
         // localStorage and sessionStorage areas (with their storage events'
         // rules); 3. delete each of the origin's IndexedDB databases; 6.

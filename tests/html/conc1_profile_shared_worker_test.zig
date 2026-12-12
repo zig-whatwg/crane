@@ -244,13 +244,14 @@ fn probeSharedWorkerFetch(host: *BrowserHost) ![]u8 {
     return textOn(host, "heard[0]");
 }
 
-test "a shared Profile: until the service worker manager is the Profile's, a shared worker the Profile hosts is no page's service worker client" {
-    // [ruling conc1-46]: the interim of lane conc1 B6a-1. A Browser with no
-    // Profile hosts its shared workers itself, and the page's registration
-    // controls them (Service Workers 2.5.2, a worker client's reserved
-    // client). A shared worker a Profile hosts reserves no client until
-    // B6a-2 makes the service worker manager the Profile's: this test pins
-    // that gap, and B6a-2 flips its second answer to "from-sw".
+test "a shared Profile: a shared worker the Profile hosts is a service worker client of the Profile's manager, as a Browser's own is of its own" {
+    // A Browser with no Profile hosts its shared workers itself, and the
+    // page's registration controls them (Service Workers 2.5.2, a worker
+    // client's reserved client). A shared worker a Profile hosts is a client
+    // of the Profile's service worker manager, where the page registered
+    // (lane conc1 B6a-2, [ruling conc1-51]): its fetch is the worker's too.
+    // Until B6a-2 it reserved no client ([ruling conc1-46], the interim this
+    // test pinned with "from-network").
     const server = try http.Server.start(testing.allocator, &sw_routes);
     defer server.stop();
     {
@@ -273,6 +274,6 @@ test "a shared Profile: until the service worker manager is the Profile's, a sha
         defer member.stop();
         const answer = try probeSharedWorkerFetch(member);
         defer testing.allocator.free(answer);
-        try testing.expectEqualStrings("from-network", answer);
+        try testing.expectEqualStrings("from-sw", answer);
     }
 }

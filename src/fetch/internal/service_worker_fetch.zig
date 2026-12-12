@@ -63,7 +63,8 @@ const body_pipe = @import("body_pipe.zig");
 const PipeSource = body_pipe.PipeSource;
 
 /// How a request reaches its Browser's service workers. BORROWED by the
-/// request: the Browser outlives every fetch it makes.
+/// request: the Browser - or its Profile, whose manager every Browser of it
+/// shares (lane conc1 B6a-2) - outlives every fetch it makes.
 pub const Route = struct {
     /// The service workers' owner (a Browser's manager), opaque here.
     context: *anyopaque,

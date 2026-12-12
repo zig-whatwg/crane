@@ -1488,7 +1488,7 @@ pub fn register(container: *runtime.Instance, script_url: []const u8, options: R
         .script_url = urls.script_url,
         .worker_type = options.worker_type,
         .update_via_cache = options.update_via_cache,
-        .client = .{ .environment = environment.id, .promise = made.id, .fetch_client = try fetchClientOf(realm) },
+        .client = .{ .environment = environment.id, .promise = made.id, .fetch_client = try fetchClientOf(realm, environment.manager) },
         .referrer = environment.creation_url,
     });
     // 8. Return p.
@@ -1509,13 +1509,14 @@ fn scriptUrlBlockedByCsp(realm: runtime.Context, url: []const u8) bool {
     return fetch.algorithms.csp_check.isBlockedFor(container, url, .serviceworker, dom.csp_violations.reporterFor(global));
 }
 
-/// What the job thread's script fetch reads of `realm`'s settings object.
-/// Null for a realm with none.
-fn fetchClientOf(realm: runtime.Context) !?*anyopaque {
+/// What the job thread's script fetch reads of `realm`'s settings object,
+/// in `manager`'s memory: the job thread frees it, maybe after the realm's
+/// Browser ended. Null for a realm with none.
+fn fetchClientOf(realm: runtime.Context, manager: *Manager) !?*anyopaque {
     const global = globalOf(realm) orelse return null;
     var client = try dom.global_settings.requestClient(global);
     defer client.deinit();
-    const made = try run_mod.FetchClient.create(realm.browserScope(), &client.request);
+    const made = try run_mod.FetchClient.create(manager.allocator, &client.request);
     return @ptrCast(made);
 }
 
@@ -1632,7 +1633,7 @@ pub fn update(registration: *runtime.Instance, data: *const objects.Registration
         .script_url = target.script_url,
         .worker_type = target.worker_type,
         .update_via_cache = target.update_via_cache,
-        .client = .{ .environment = environment.id, .promise = made.id, .fetch_client = try fetchClientOf(realm) },
+        .client = .{ .environment = environment.id, .promise = made.id, .fetch_client = try fetchClientOf(realm, environment.manager) },
         .referrer = environment.creation_url,
     });
     return made.promise.take();

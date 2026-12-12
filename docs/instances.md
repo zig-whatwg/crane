@@ -248,6 +248,20 @@ the directory go. The Profile's thread also answers memory pressure (a Browser's
 Profile heap's hook): the Profile's HTTP cache gives memory back, to half its cap at the warning level and
 a tenth at critical (`HttpCache.releaseMemory`, Chrome's MemBackendImpl::OnReleaseMemory). The CLI makes
 the default context's Profile with `--user-data-dir` too.
+Since B6a the Profile hosts its workers, as Chrome's browser process keeps a StoragePartition's
+SharedWorkerServiceImpl and ServiceWorkerContextCore apart from its renderers. B6a-1: the shared worker
+manager is the Profile's, with a `home` (`html.SharedWorkerManager.Home`: the Profile's scope, its
+thread's loop and timers) - a page of each Browser connects to one worker of one URL and name, the
+worker's memory, realm scope, WorkerRegistry and DevTools door are the Profile's, and it outlives the
+Browser whose page made it while another Browser's page owns it; each SharedWorker hears its reports on
+its own loop. A Profile Browser's message channels and their messages are the Profile heap's
+(`dom.port_channels.allocatorFor`), a message's Blobs and transferred bitmaps copied there, so an end that
+reaches a Profile's worker outlives its maker's Browser. B6a-2: the service worker manager is the
+Profile's (`Manager.adoptScope` at `Profile.create`): one registration map, job queue and set of running
+workers for every Browser of it, hearing the Profile's own cookie change listeners; a job's fetch client
+and a page's message to a worker are the manager's memory. A Browser with no Profile keeps both managers
+of its own, as before. The repl console, crane and MCP make the default Profile by one rule
+(`browser_cli.defaultProfile`, `--renderer-process-limit` above 1).
 
 A **renderer** is a Browser on a thread of its own, made with a Profile. A DevTools browser context
 (lane conc1 B2) is one or more renderers sharing its id and its Profile (`src/devtools/targets.zig`

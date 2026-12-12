@@ -771,3 +771,42 @@ test "a Profile's shared worker outlives the Browser whose page made it: its lat
     defer sent.deinit();
     try testing.expectEqualStrings(session, cdp.stringAt(sent.value, "sessionId") orelse "");
 }
+
+/// The service workers Target.getTargets lists.
+fn serviceWorkerTargets(pool: *Pool) !usize {
+    const listed = try send(pool.client, "Target.getTargets", "{}", "");
+    defer listed.deinit();
+    var found: usize = 0;
+    for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+        if (std.mem.eql(u8, cdp.stringAt(info, "type") orelse "", "service_worker")) found += 1;
+    }
+    return found;
+}
+
+test "two tabs on two renderers register one service worker: ONE registration of the context's Profile, ONE target (lane conc1 B6a-2)" {
+    // The context's service workers are its Profile's (service_worker
+    // .Manager, [ruling conc1-51]): two tabs of the origin on two renderers
+    // registering one script and scope reach one registration and one
+    // worker, as Chrome's ServiceWorkerContextCore is its StoragePartition's
+    // - and its target is listed once, through the door on the Profile's
+    // scope (lane conc1 B6a-1).
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    const register = "globalThis.ready = 'no'; navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(r => { ready = r.active ? 'yes' : 'none'; }, e => { ready = 'failed: ' + e; }); 'ok'";
+    allocator.free(try pool.evaluate(&a, register));
+    try waitFor(pool, &a, "ready", "yes");
+    allocator.free(try pool.evaluate(&b, register));
+    try waitFor(pool, &b, "ready", "yes");
+    var tries: u32 = 0;
+    while (try serviceWorkerTargets(pool) == 0 and tries < 250) : (tries += 1) platform.sleepThread(20 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(usize, 1), try serviceWorkerTargets(pool));
+}
