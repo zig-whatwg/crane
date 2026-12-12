@@ -2068,9 +2068,18 @@ fn elementHasArgumentNames(features: *const Features, node: *NodeBase) bool {
 /// InvalidateAncestorsOrSiblingsAffectedByHas does by its
 /// AncestorsOrAncestorSiblingsAffectedByHas and SiblingsAffectedByHas
 /// flags. At a shadow root, its host (Blink's IsFirstElementShadowHost:
-/// :host:has() reads the shadow tree), and no further. False to leave the
-/// change to the document: an ancestor with no style state, whose flag
-/// may have been lost (selector_matching.recordHas), or one `invalidate`
+/// :host:has() reads the shadow tree), and no further. An ancestor with no
+/// style state is passed over (GitHub #119, [rulings nyt1-1, load119-15]):
+/// a state is made on an element's first style and kept, so one without was
+/// never matched - no :has() was evaluated on it or recorded on its
+/// children (selector_matching.recordHas), and no style of it or under it is
+/// cached - and the anchors above it are what the change can reach. Blink's
+/// walk passes through the elements a :has() match visited, and an element
+/// no match visited carries no flag (core/css/style_engine.cc
+/// InvalidateAncestorsOrSiblingsAffectedByHas, read for the design). Giving
+/// up there left the change to the whole document: on espn.com, six full
+/// updates a run from lists filled before their container's first style.
+/// False to leave the change to the document: an anchor `invalidate`
 /// cannot mark.
 fn walkHasAnchors(features: *Features, from: *NodeBase, before: ?*NodeBase) bool {
     var parent = from;
@@ -2079,16 +2088,17 @@ fn walkHasAnchors(features: *Features, from: *NodeBase, before: ?*NodeBase) bool
         const host: ?*NodeBase = if (parent.node_type == NodeBase.ELEMENT_NODE) null else shadowHostOf(parent);
         if (parent.node_type != NodeBase.ELEMENT_NODE and host == null) return true;
         const holder = host orelse parent;
-        const holder_state = element_style.existingOf(holder.registeredInstance() orelse return false) orelse return false;
-        if (scan) |first| if (holder_state.structure.sibling_has_anchors) {
-            var at: ?*NodeBase = first;
-            while (at) |sibling| : (at = elementSibling(sibling, false)) {
-                const sibling_element = sibling.registeredInstance() orelse return false;
-                const sibling_state = element_style.existingOf(sibling_element) orelse continue;
-                if (!invalidateHasAnchor(features, sibling, sibling_state.structure)) return false;
-            }
-        };
-        if (!invalidateHasAnchor(features, holder, holder_state.structure)) return false;
+        if (element_style.existingOf(holder.registeredInstance() orelse return false)) |holder_state| {
+            if (scan) |first| if (holder_state.structure.sibling_has_anchors) {
+                var at: ?*NodeBase = first;
+                while (at) |sibling| : (at = elementSibling(sibling, false)) {
+                    const sibling_element = sibling.registeredInstance() orelse return false;
+                    const sibling_state = element_style.existingOf(sibling_element) orelse continue;
+                    if (!invalidateHasAnchor(features, sibling, sibling_state.structure)) return false;
+                }
+            };
+            if (!invalidateHasAnchor(features, holder, holder_state.structure)) return false;
+        }
         if (host != null) return true;
         scan = elementSibling(parent, false);
         parent = parent.parent_node orelse return true;
