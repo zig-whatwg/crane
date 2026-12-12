@@ -1216,6 +1216,9 @@ test "real processes: the Crane test runner fails a test that leaves process sta
         .{ .name = "leaves the process starting", .first = .log_err, .says = "process_start.phase: not_started -> starting" },
         .{ .name = "ends the process", .first = .log_err, .says = "process_start.phase: not_started -> ended" },
         .{ .name = "leaves the active cleanup coordinator set", .first = .log_err, .says = "global src/runtime/cleanup_coordinator.zig active_coordinator: " },
+        // GH #409: a standalone scope's end that holds a platform object
+        // fails the test and names what it held, by interface.
+        .{ .name = "leaves a platform object in a standalone scope", .first = .log_err, .says = "1 live LeftInAStandaloneScope" },
         // A failure's output names its error, though the error began on
         // another thread and its trace there is lost (lane flakes9).
         .{ .name = "fails with an error its own thread returned", .first = .fail, .says = "the test failed: error.ReturnedByItsOwnThread" },
