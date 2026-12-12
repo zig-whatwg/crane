@@ -44,11 +44,23 @@
 //!   clears the unstable WPT verify entries of that file only, and every
 //!   entry it clears is printed), evidence-stands (`<path>\t<the
 //!   evidence's tree>\t<why>`: below), flaky (GitHub #210: below),
-//!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below) and floor-moved
-//!   (`<suite>\t<to suite>[,<to suite>...]`: below). An id
+//!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below), floor-moved
+//!   (`<suite>\t<to suite>[,<to suite>...]`: below) and floor-removed
+//!   (`<suite>`: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
-//!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
+//!   or a `USER RULING` line carrying `[ruling <id>]` - the newest such line,
+//!   since two lanes that reuse a name reuse its ids: a lane cannot rule on
 //!   its own findings.
+//!
+//! A waiver binds to the tree it was ruled for (lane mgfix1, post-audit 406):
+//! `ab-waived`, `cost-waived`, `bug-gate *` and `cost *` waive a gate, not a
+//! finding, so a line from a lane's last batch carried into its next one
+//! (drain1, 2026-12-12). Such a line takes a tree column - `<id>\t<kind>\t
+//! <key>\t<tree>` - or else stands for the commits main's lines for its id
+//! name; it counts only where that tree stands for what it waives: the tip,
+//! as an A/B's evidence would (`ab-waived`) or a build's (`cost-waived`), or
+//! the A/B's or the window's own tip (`bug-gate *`, `cost *`). A waiver that
+//! binds to no tree is refused with each tree and why it does not stand.
 //!
 //! When evidence at tree E counts for tip T: every path that differs between
 //! them is one of
@@ -153,7 +165,20 @@
 //! main's `floor-moved` ruling - `<suite>\t<to suite>[,<to suite>...]` - when
 //! the run's count across it and the suites named reaches the reference's
 //! count across them within the same slack; each named suite is still held
-//! to its own count.
+//! to its own count. A suite that left the build (lane mgfix1, post-audit
+//! 407: drain1's #409 deleted tools-scope_leak_baseline with its tool, and
+//! the reference - nyt1's run from before it, newer by commit time than any
+//! run after it - refused every lane since) is read from the build files
+//! (build.zig and the files it imports by path), where its name is a quoted
+//! string: named at the reference's tree and at none of the run's merge
+//! base, the run's tree or the tip, main removed it, and it is not expected;
+//! named at the run's merge base but not at the run's tree or the tip, the
+//! branch removed it, and it stands by main's `floor-removed` ruling
+//! (`<suite>`); still named at the run's tree or the tip, it did not run
+//! though the build has it, and no ruling excuses it. A name the build
+//! computes (wpt_runner-<stem>, tests-<dir>) is in no build file, so the
+//! floor holds for it and a `floor-removed` ruling is refused; post-audit 408
+//! is the build's own record of the suites it registered.
 //!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
@@ -451,7 +476,20 @@ pub const RemoteLog = struct {
     body: []const u8,
     /// The line number of the body's first line in the file.
     body_line: usize,
+    /// When the job was placed, from its id in the host line (`job
+    /// 20261212T140221-...`, UTC) as YYYYMMDDHHMMSS; 0 when the line has none.
+    /// Of a gate's runs, the newest decides (`check`, lane mgfix1).
+    stamp: u64 = 0,
 };
+
+/// A crane-remote job id's stamp (`20261212T140221-97823-359`, UTC) as
+/// YYYYMMDDHHMMSS, or null.
+pub fn jobStamp(id: []const u8) ?u64 {
+    if (id.len < 15 or id[8] != 'T') return null;
+    const day = std.fmt.parseInt(u64, id[0..8], 10) catch return null;
+    const time = std.fmt.parseInt(u64, id[9..15], 10) catch return null;
+    return day * 1_000_000 + time;
+}
 
 /// The header and trailer, or null when the file is not a crane-remote job
 /// log written since the header exists.
@@ -507,6 +545,10 @@ pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
                 log.host = it.next() orelse "";
                 if (it.next()) |kw| if (mem.eql(u8, kw, "os")) {
                     log.os = std.meta.stringToEnum(Os, it.next() orelse "");
+                };
+                while (it.next()) |kw| if (mem.eql(u8, kw, "job")) {
+                    log.stamp = jobStamp(it.next() orelse "") orelse 0;
+                    break;
                 };
             } else if (have_tree and mem.startsWith(u8, line, "crane-remote: command: ")) {
                 log.command = line["crane-remote: command: ".len..];
@@ -1155,6 +1197,18 @@ pub const Item = struct {
     /// `flakyVerdicts`). Such an item has no `problem`: it counts only when
     /// `check` finds a `flaky` ruling for each of them.
     flaky: []const Flaky = &.{},
+    /// Null: the run is a gate of its kind; else why it is none (lane
+    /// mgfix1) - a tree that is not clean or names no commit, output through a
+    /// pipe, a test run narrowed or with a fixed seed, a verify that names no
+    /// files, a console not built as published or that never runs the smoke
+    /// page, a cross check with no target. Such a run is never the gate,
+    /// however it ended: a red (a narrowed run, failing as it should) and a
+    /// console frozen for a cost pair are not attempts at the gate.
+    shape: ?[]const u8 = null,
+    /// The job's stamp (`RemoteLog.stamp`) and the invocation's place in it:
+    /// of a gate's runs, the newest decides.
+    stamp: u64 = 0,
+    order: usize = 0,
 };
 
 /// A test the launcher classified FLAKY (GitHub #210): its suite (the
@@ -1252,6 +1306,35 @@ fn replCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
     // One source to a path that is no directory: the copy is that path.
     if (target_dir == null and sources.len == 1 and !mem.endsWith(u8, dest, "/")) try out.append(arena, dest);
     return out.items;
+}
+
+/// Why invocation `inv` of `log` is no gate of `kind` (`Item.shape`), or
+/// null: what the command and the header say, never how the run ended.
+fn gateShape(arena: Allocator, log: RemoteLog, inv: Invocation, kind: NativeKind, repl_runs: u32) !?[]const u8 {
+    if (!log.clean) return try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
+    if (!isFullSha(log.tree)) return "the header names no commit";
+    if (inv.piped) return "its output goes through a pipe, so the job's exit status is the pipe's last command's";
+    switch (kind) {
+        .test_all, .test_browser => {
+            for ([_][]const u8{ "-Dspec=", "-Dtest-filter=", "-Dtest-file=" }) |narrow| if (inv.argPrefixed(narrow) != null)
+                return try std.fmt.allocPrint(arena, "`zig build {s}` narrowed by {s}: not the whole suite", .{ if (kind == .test_all) "test" else "test-browser", narrow });
+            if (kind == .test_all and !inv.hasArg("-Dlaunch-seed=random")) return "`zig build test` without -Dlaunch-seed=random: on a warm cache every suite whose test binary already ran there is a cache hit, neither run nor counted";
+        },
+        .verify_plain, .verify_tsan => {
+            const list = inv.argPrefixed("-Dverify-files=") orelse "";
+            if (mem.trim(u8, list, ", ").len == 0) return "test-verify without -Dverify-files=: the files it verified are not named";
+            if (mem.indexOfScalar(u8, list, '$') != null) return try std.fmt.allocPrint(arena, "-Dverify-files={s} names a variable no assignment of the command sets: the files it verified are not known", .{list});
+        },
+        .smoke => {
+            if (log.os == null or log.os.? != .macos) return "not built on macOS";
+            for ([_][]const u8{ "-Dwpt-runner-release", "-Dcpu=apple_m1" }) |flag| if (!inv.hasArg(flag))
+                return try std.fmt.allocPrint(arena, "the console was not built as published: no {s}", .{flag});
+            if (repl_runs == 0) return "the command never runs ./zig-out/bin/repl on the smoke page (nor a copy a `cp` made of it after the console's build)";
+        },
+        .cross_links => if (inv.argPrefixed("-Dtarget=") == null) return "check-cross-links without -Dtarget=: the native configuration, which no cross link can break",
+        .wpt_runner => {},
+    }
+    return null;
 }
 
 /// Every gate a crane-remote log holds.
@@ -1383,7 +1466,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                 };
             }
             const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[k].text) else &.{};
-            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{} });
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{}, .shape = try gateShape(arena, log, inv, kind, repl_runs), .stamp = log.stamp, .order = k });
         }
     }
     return items.items;
@@ -2054,9 +2137,44 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved", @"floor-removed" };
 
-pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
+pub const Ruling = struct {
+    id: []const u8,
+    kind: RulingKind,
+    key: []const u8,
+    line_no: usize,
+    used: bool = false,
+    /// A waiver's tree column (`waiverParts`): the tree it was ruled for.
+    tree: ?[]const u8 = null,
+};
+
+/// A waiver line's key and its optional tree column (lane mgfix1, post-audit
+/// 406), or null when the line is no waiver. A waiver waives a gate, not a
+/// finding: `ab-waived` and `cost-waived` (any key: `*`, `only`, `memory`),
+/// `bug-gate *` and `cost *`. Before the column such a line bound to nothing,
+/// and drain1's batch 2 `ab-waived *` / `cost-waived *` (2026-12-12) stayed in
+/// the evidence folder and passed batch 3, whose diff no ruling had read.
+/// `<id>\t<kind>\t<key>\t<tree>` names the tree it was ruled for; a line
+/// without it takes the commits main's ruling names (`waiverRuled`).
+pub fn waiverParts(kind: RulingKind, key: []const u8) ?struct { key: []const u8, tree: ?[]const u8 } {
+    const tab = mem.indexOfScalar(u8, key, '\t');
+    const first = if (tab) |t| key[0..t] else key;
+    const waiver = switch (kind) {
+        .@"ab-waived", .@"cost-waived" => true,
+        .@"bug-gate", .cost => mem.eql(u8, first, "*"),
+        else => false,
+    };
+    if (!waiver) return null;
+    return .{ .key = first, .tree = if (tab) |t| mem.trim(u8, key[t + 1 ..], " ") else null };
+}
+
+/// A commit as a person writes one: 7 to 40 hex digits.
+fn isCommitText(t: []const u8) bool {
+    if (t.len < 7 or t.len > 40) return false;
+    for (t) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
+}
 
 pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]const u8)) ![]Ruling {
     var out: std.ArrayList(Ruling) = .empty;
@@ -2094,8 +2212,20 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-moved wants <id>\\tfloor-moved\\t<suite>\\t<to suite>[,<to suite>...] (suite names as the launcher prints them, none the suite itself)", .{n}));
             continue;
         }
+        if (kind == .@"floor-removed" and !FloorMoved.suiteName(key)) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-removed wants <id>\\tfloor-removed\\t<suite> (the suite's name as the launcher prints it)", .{n}));
+            continue;
+        }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
+            continue;
+        }
+        if (waiverParts(kind, key)) |w| {
+            if (w.tree) |t| if (!isCommitText(t)) {
+                try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: a waiver's tree column names a commit (7 to 40 hex digits): <id>\\t{t}\\t{s}\\t<the tree main ruled it for>", .{ n, kind, w.key }));
+                continue;
+            };
+            try out.append(arena, .{ .id = id, .kind = kind, .key = w.key, .line_no = n, .tree = w.tree });
             continue;
         }
         try out.append(arena, .{ .id = id, .kind = kind, .key = key, .line_no = n });
@@ -2291,6 +2421,20 @@ fn floorMovedRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite
     return null;
 }
 
+/// Main's `floor-removed` ruling for `suite` (lane mgfix1, post-audit 407),
+/// with its held-files line, or null. Its key is the suite alone: a suite
+/// the branch deletes from the build with its tool (drain1's
+/// tools-scope_leak_baseline, #409), which `floor-moved` cannot record.
+fn floorRemovedRuling(rulings: []Ruling, held: []const u8, suite: []const u8) ?*Ruling {
+    for (rulings) |*r| {
+        if (r.kind != .@"floor-removed" or !mem.eql(u8, r.key, suite)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return r;
+    }
+    return null;
+}
+
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
 /// test run, owned by an open issue -
 /// `<suite>\t<test name>\t#<issue>\t<main commit>`: the suite and the test's
@@ -2448,15 +2592,24 @@ pub const Issues = struct {
 };
 
 /// The held-files line that makes `id` a ruling: from main (` main:`) or the
-/// user (`USER RULING`), carrying `[ruling <id>]`.
+/// user (`USER RULING`), carrying `[ruling <id>]` - the NEWEST such line
+/// (held-files is appended to in time order). Two lanes that reuse a name
+/// reuse its ids: drain1's batch 4 `drain1-9` (2026-12-12) was matched to a
+/// 12-09 drain1 lane's `drain1-9`, the first line with the id (lane mgfix1).
 pub fn rulingSource(held: []const u8, id: []const u8, buf: []u8) ?[]const u8 {
     const token = std.fmt.bufPrint(buf, "[ruling {s}]", .{id}) catch return null;
+    var found: ?[]const u8 = null;
     var lines = mem.splitScalar(u8, held, '\n');
     while (lines.next()) |l| {
         if (mem.indexOf(u8, l, token) == null) continue;
-        if (mem.indexOf(u8, l, " main:") != null or mem.indexOf(u8, l, "USER RULING") != null) return l;
+        if (isRulingLine(l)) found = l;
     }
-    return null;
+    return found;
+}
+
+/// A held-files line a ruling may come from: main's or the user's.
+fn isRulingLine(l: []const u8) bool {
+    return mem.indexOf(u8, l, " main:") != null or mem.indexOf(u8, l, "USER RULING") != null;
 }
 
 /// Whether `key` (from a finding) and `ruled_key` (from rulings.txt) name the
@@ -2862,6 +3015,97 @@ pub const Context = struct {
         return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files, {d} gate data files and {d} files of main's the lane does not touch{s}", .{ tree[0..10], docs, tests, data, main_only, stood.items }) };
     }
 
+    /// Where `tree`'s build files name `suite` as a quoted string (lane
+    /// mgfix1, post-audit 407): build.zig, then each .zig file it imports by
+    /// path (`buildImports`). `unreadable` when one of them cannot be read
+    /// there: absence is then not shown.
+    fn suiteInBuild(c: *Context, tree: []const u8, suite: []const u8) !union(enum) { named: []const u8, absent, unreadable } {
+        const build = (try c.git.show(c.arena, tree, "build.zig")) orelse return .unreadable;
+        const quoted = try std.fmt.allocPrint(c.arena, "\"{s}\"", .{suite});
+        if (mem.indexOf(u8, build, quoted) != null) return .{ .named = "build.zig" };
+        for (try buildImports(c.arena, build)) |p| {
+            const text = (try c.git.show(c.arena, tree, p)) orelse return .unreadable;
+            if (mem.indexOf(u8, text, quoted) != null) return .{ .named = p };
+        }
+        return .absent;
+    }
+
+    /// Whether a suite the floor's reference ran (at `ref_tree`) and a run
+    /// (at `run_tree`, merge base `run_base`) did not has left the build
+    /// (lane mgfix1, post-audit 407): `main` - the reference's build files
+    /// name it and none do at the run's merge base, the run's tree or the
+    /// tip, so main's history removed it (drain1's #409 deleted
+    /// tools-scope_leak_baseline, and the floor's reference, nyt1's run from
+    /// before it, refused every lane after); `lane` - the build files name it
+    /// at the run's merge base and not at the run's tree or the tip, so the
+    /// branch removed it; `built` - the build files still name it at the
+    /// run's tree or the tip: it did not run though the build has it;
+    /// `unknown` - the reference's build files do not name it (a name the
+    /// build computes: wpt_runner-<stem>, tests-<dir>) or cannot be read, so
+    /// whether it left cannot be read from them. The record that would
+    /// answer every suite - the build printing what it registered - is
+    /// post-audit 408.
+    fn suiteRemoval(c: *Context, suite: []const u8, ref_tree: []const u8, run_base: []const u8, run_tree: []const u8) !union(enum) { main: []const u8, lane: []const u8, built: []const u8, unknown: []const u8 } {
+        const a = c.arena;
+        const ref_path = switch (try c.suiteInBuild(ref_tree, suite)) {
+            .named => |p| p,
+            .absent => return .{ .unknown = try std.fmt.allocPrint(a, "no build file of the reference's tree {s} names \"{s}\" (a name the build computes), so whether it left the build cannot be read from them", .{ ref_tree[0..@min(10, ref_tree.len)], suite }) },
+            .unreadable => return .{ .unknown = try std.fmt.allocPrint(a, "the build files of the reference's tree {s} cannot be read", .{ref_tree[0..@min(10, ref_tree.len)]}) },
+        };
+        for ([_][]const u8{ run_tree, c.tip }) |t| switch (try c.suiteInBuild(t, suite)) {
+            .named => |p| return .{ .built = try std.fmt.allocPrint(a, "{s} at {s} still names \"{s}\"", .{ p, t[0..@min(10, t.len)], suite }) },
+            .absent => {},
+            .unreadable => return .{ .unknown = try std.fmt.allocPrint(a, "the build files at {s} cannot be read", .{t[0..@min(10, t.len)]}) },
+        };
+        const where = try std.fmt.allocPrint(a, "no build file does at the run's tree {s} or the tip {s}", .{ run_tree[0..@min(10, run_tree.len)], c.tip[0..@min(10, c.tip.len)] });
+        return switch (try c.suiteInBuild(run_base, suite)) {
+            .named => |p| .{ .lane = try std.fmt.allocPrint(a, "{s} names it at the run's merge base {s}, and {s}", .{ p, run_base[0..@min(10, run_base.len)], where }) },
+            .absent => .{ .main = try std.fmt.allocPrint(a, "{s} named it at the reference's tree {s}, and none at the run's merge base {s}; {s}", .{ ref_path, ref_tree[0..@min(10, ref_tree.len)], run_base[0..@min(10, run_base.len)], where }) },
+            .unreadable => .{ .unknown = try std.fmt.allocPrint(a, "the build files at the run's merge base {s} cannot be read", .{run_base[0..@min(10, run_base.len)]}) },
+        };
+    }
+
+    /// The commits main's (or the user's) held-files lines for ruling `id`
+    /// name - each word of 7 to 40 hex digits git resolves to a commit, as
+    /// written - for a waiver whose rulings.txt line names no tree (`waiverRuled`).
+    fn heldCommits(c: *Context, id: []const u8) ![]const []const u8 {
+        var buf: [256]u8 = undefined;
+        const token = std.fmt.bufPrint(&buf, "[ruling {s}]", .{id}) catch return &.{};
+        var out: std.ArrayList([]const u8) = .empty;
+        var lines = mem.splitScalar(u8, c.held, '\n');
+        while (lines.next()) |l| {
+            if (mem.indexOf(u8, l, token) == null or !isRulingLine(l)) continue;
+            var words = mem.tokenizeAny(u8, l, " \t,;:.()[]'\"`/");
+            while (words.next()) |w| {
+                if (!isCommitText(w)) continue;
+                const seen = for (out.items) |o| {
+                    if (mem.eql(u8, o, w)) break true;
+                } else false;
+                if (seen or (try c.git.resolve(c.arena, w)) == null) continue;
+                try out.append(c.arena, w);
+            }
+        }
+        return out.items;
+    }
+
+    /// Whether a waiver ruled for `tree_text` stands for what it waives
+    /// (`WaiverFor`): `binds` says how, `not` why not.
+    fn waiverBinds(c: *Context, tree_text: []const u8, want: WaiverFor) !union(enum) { binds: []const u8, not: []const u8 } {
+        switch (want) {
+            .tip => |reach| {
+                const st = try c.standing(tree_text, reach);
+                if (st.problem) |p| return .{ .not = p };
+                return .{ .binds = st.how };
+            },
+            .evidence => |ev_tree| {
+                const a = (try c.git.resolve(c.arena, tree_text)) orelse return .{ .not = try std.fmt.allocPrint(c.arena, "names {s}, which is no commit here", .{tree_text}) };
+                const b = (try c.git.resolve(c.arena, ev_tree)) orelse return .{ .not = try std.fmt.allocPrint(c.arena, "the waived evidence's tree {s} is no commit here", .{ev_tree}) };
+                if (!mem.eql(u8, a, b)) return .{ .not = try std.fmt.allocPrint(c.arena, "ruled for {s}, not for the tree of the evidence here, {s}", .{ a[0..10], b[0..10] }) };
+                return .{ .binds = try std.fmt.allocPrint(c.arena, "the tree of the evidence it waives ({s})", .{b[0..10]}) };
+            },
+        }
+    }
+
     const Stands = union(enum) {
         /// No `evidence-stands` ruling names the file.
         none,
@@ -2939,9 +3183,20 @@ pub fn floorBase(arena: Allocator, git: Git, run_tree: []const u8, main_ref: []c
 /// across it and the suites the ruling names reaches the reference's count
 /// across them, within the same slack; each named suite is still held to its
 /// own count.
+///
+/// A suite the reference ran and this run did not may have left the build
+/// (lane mgfix1, post-audit 407; `Context.suiteRemoval`): when main's history
+/// removed it - its name quoted in the reference's build files and in none
+/// at the run's merge base, the run's tree or the tip - it is not expected
+/// here; when the branch removed it, it stands only by main's `floor-removed`
+/// ruling; while the build still names it, or when the build files cannot
+/// say (a name the build computes), the floor holds and no ruling excuses it.
 const FloorCheck = struct { problem: ?[]const u8 = null, moved: []const u8 = "" };
 
-fn floorProblem(arena: Allocator, it: Item, ref: Item, rulings: []Ruling, held: []const u8) !FloorCheck {
+fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !FloorCheck {
+    const arena = ctx.arena;
+    const rulings = ctx.rulings;
+    const held = ctx.held;
     const at = ref.tree[0..@min(10, ref.tree.len)];
     var moved: std.ArrayList(u8) = .empty;
     for (ref.suites) |rs| {
@@ -2961,7 +3216,33 @@ fn floorProblem(arena: Allocator, it: Item, ref: Item, rulings: []Ruling, held: 
             try moved.print(arena, "; {s} moved to {s} by [ruling {s}]: the reference ran {d} tests across them, this run {d}", .{ rs.name, names, fm.ruling.id, ref_total, run_total });
             continue;
         }
-        if (got == null) return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at }) };
+        if (got == null) {
+            const did_not_run = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
+            const removed_by = floorRemovedRuling(rulings, held, rs.name);
+            switch (try ctx.suiteRemoval(rs.name, ref.tree, run_base, it.tree)) {
+                .main => |how| {
+                    try moved.print(arena, "; {s} left the build on main: {s}", .{ rs.name, how });
+                    continue;
+                },
+                .lane => |how| {
+                    if (removed_by) |r| {
+                        r.used = true;
+                        try moved.print(arena, "; {s} removed by the branch by [ruling {s}]: {s}", .{ rs.name, r.id, how });
+                        continue;
+                    }
+                    return .{ .problem = try std.fmt.allocPrint(arena, "{s}, and the branch removed it from the build ({s}): main's `floor-removed` ruling (<id>\\tfloor-removed\\t{s})", .{ did_not_run, how, rs.name }) };
+                },
+                .built => |how| if (removed_by) |r| {
+                    r.used = true;
+                    return .{ .problem = try std.fmt.allocPrint(arena, "{s}; [ruling {s}] (floor-removed) cannot excuse it: {s} - a suite still in the build that did not run", .{ did_not_run, r.id, how }) };
+                },
+                .unknown => |why| if (removed_by) |r| {
+                    r.used = true;
+                    return .{ .problem = try std.fmt.allocPrint(arena, "{s}; [ruling {s}] (floor-removed) cannot be checked: {s}", .{ did_not_run, r.id, why }) };
+                },
+            }
+            return .{ .problem = did_not_run };
+        }
         return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at }) };
     }
     return .{ .moved = moved.items };
@@ -3048,6 +3329,49 @@ fn ruled(rulings: []Ruling, held: []const u8, kind: RulingKind, key: []const u8,
         return true; // refused once, not again as unruled
     }
     return false;
+}
+
+/// What a waiver must stand for (lane mgfix1, post-audit 406): the tip, as
+/// evidence of the kind it waives would - `ab-waived` the runners' reach,
+/// `cost-waived` a build's (`Context.standing`) - or the tree of the one
+/// piece of evidence whose finding it waives: `bug-gate *` its A/B's tip,
+/// `cost *` its window's.
+pub const WaiverFor = union(enum) { tip: Reach, evidence: []const u8 };
+
+/// Finds a waiver of `kind` for `key` (`waiverParts`) that binds: main's
+/// ruling, for a tree that stands for what it waives (`WaiverFor`). The tree
+/// is the line's own column, or else each commit main's lines for its id
+/// name. A waiver that binds to nothing is refused once, with every tree it
+/// was tried for and why that tree does not stand; a line from another batch
+/// beside one that binds is passed over. Marks what it read used.
+fn waiverRuled(ctx: *Context, kind: RulingKind, key: []const u8, want: WaiverFor, report: *Report) !bool {
+    const arena = ctx.arena;
+    var why: std.ArrayList(u8) = .empty;
+    var refused: ?*Ruling = null;
+    for (ctx.rulings) |*r| {
+        if (r.kind != kind or !mem.eql(u8, r.key, key)) continue;
+        var buf: [256]u8 = undefined;
+        const src = rulingSource(ctx.held, r.id, &buf) orelse {
+            r.used = true;
+            try report.refused("ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
+            return true;
+        };
+        r.used = true;
+        const trees: []const []const u8 = if (r.tree) |t| try arena.dupe([]const u8, &.{t}) else try ctx.heldCommits(r.id);
+        if (trees.len == 0) try why.print(arena, "; rulings.txt:{d} names no tree, and main's [ruling {s}] line names no commit", .{ r.line_no, r.id });
+        for (trees) |t| switch (try ctx.waiverBinds(t, want)) {
+            .binds => |how| {
+                const s = mem.trim(u8, src, " ");
+                try report.ok("ruling {s} ({t} {s}) for {s}, {s}: {s}", .{ r.id, kind, key, t, how, s[0..@min(s.len, 240)] });
+                return true;
+            },
+            .not => |p| try why.print(arena, "; rulings.txt:{d} for {s}: {s}", .{ r.line_no, t, p }),
+        };
+        if (refused == null) refused = r;
+    }
+    const r = refused orelse return false;
+    try report.refused("ruling {s} ({t} {s}) binds to no tree that stands here{s}. A waiver counts only for the tree it was ruled for: name it in rulings.txt ({s}\\t{t}\\t{s}\\t<that tree>), or ask main for a ruling at this tip", .{ r.id, kind, key, why.items, r.id, kind, key });
+    return true;
 }
 
 /// The cost policy at the merge base: the row map, the memory list and the
@@ -3307,86 +3631,103 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
         for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
     } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
+    // The gate of each need (lane mgfix1): of the runs of its kind on its OS
+    // that are a gate of that kind (`Item.shape`: a red - a narrowed run,
+    // failing as it should - is not one, nor a console frozen for a cost
+    // pair) and whose tree stands for the tip, the NEWEST - by the job's own
+    // stamp, then its place in the job - decides, however it ended: an older
+    // run that passed does not hide a newer one that failed. With no such
+    // run, the newest other run says why none counts. sweep414 (2026-12-12):
+    // the first refused log in the folder's order was quoted, a red, and it
+    // hid the real gate log's refusal.
     for (needs.items) |need| {
+        const kind_text = kindName(need.kind);
+        const os_text = if (need.os) |o| @tagName(o) else "any";
+        var gate: ?Item = null;
+        var gate_how: []const u8 = "";
+        var runs: u32 = 0;
         var nearest: ?[]const u8 = null;
-        var accepted = false;
-        for (ev.items) |it| {
-            if (it.kind != need.kind or !osMatches(need.os, it.os)) continue;
-            if (it.problem) |p| {
-                if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                continue;
-            }
-            const st = try ctx.standing(it.tree, reachOf(it.kind));
-            if (st.problem) |p| {
-                if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                continue;
-            }
-            // A run whose only failures are FLAKY verdicts: each needs a
-            // `flaky` ruling that holds (GitHub #210).
-            var flaky_lines: []const []const u8 = &.{};
-            if (it.flaky.len > 0) {
-                const fr = try ctx.flakyRuled(it);
-                if (fr.problem) |p| {
-                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                    continue;
-                }
-                flaky_lines = fr.lines;
-            }
-            if (need.kind == .verify_plain or need.kind == .verify_tsan) {
-                var uncovered: ?[]const u8 = null;
-                for (changed_tests.items) |t| {
-                    const covered = for (it.verify_files) |v| {
+        var nearest_stamp: u64 = 0;
+        for (ev.items) |cand| {
+            if (cand.kind != need.kind or !osMatches(need.os, cand.os)) continue;
+            const not_gate: ?[]const u8 = blk: {
+                if (cand.shape) |sh| break :blk sh;
+                if (need.kind == .verify_plain or need.kind == .verify_tsan) for (changed_tests.items) |t| {
+                    const covered = for (cand.verify_files) |v| {
                         if (mem.eql(u8, v, t)) break true;
                     } else false;
-                    if (!covered) {
-                        uncovered = t;
-                        break;
-                    }
+                    if (!covered) break :blk try std.fmt.allocPrint(arena, "its -Dverify-files does not name {s}", .{t});
+                };
+                const st = try ctx.standing(cand.tree, reachOf(cand.kind));
+                if (st.problem) |p| break :blk p;
+                runs += 1;
+                const newer = if (gate) |g| cand.stamp > g.stamp or (cand.stamp == g.stamp and mem.eql(u8, cand.file, g.file) and cand.order > g.order) else true;
+                if (newer) {
+                    gate = cand;
+                    gate_how = st.how;
                 }
-                if (uncovered) |u| {
-                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: its -Dverify-files does not name {s}", .{ it.file, u });
+                break :blk null;
+            };
+            if (not_gate) |w| if (nearest == null or cand.stamp > nearest_stamp) {
+                nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ cand.file, w });
+                nearest_stamp = cand.stamp;
+            };
+        }
+        const it = gate orelse {
+            try report.missing("{s} on {s}: {s}", .{ kind_text, os_text, nearest orelse "no log of it in the evidence directory" });
+            continue;
+        };
+        const decides: []const u8 = if (runs > 1) try std.fmt.allocPrint(arena, " (the newest of {d} runs whose tree stands: the newest decides)", .{runs}) else "";
+        if (it.problem) |p| {
+            try report.missing("{s} on {s}: {s}: {s}{s}", .{ kind_text, os_text, it.file, p, decides });
+            continue;
+        }
+        // A run whose only failures are FLAKY verdicts: each needs a
+        // `flaky` ruling that holds (GitHub #210).
+        var flaky_lines: []const []const u8 = &.{};
+        if (it.flaky.len > 0) {
+            const fr = try ctx.flakyRuled(it);
+            if (fr.problem) |p| {
+                try report.missing("{s} on {s}: {s}: {s}{s}", .{ kind_text, os_text, it.file, p, decides });
+                continue;
+            }
+            flaky_lines = fr.lines;
+        }
+        var floor_line: ?[]const u8 = null;
+        if (need.kind == .test_all) if (need.os) |os| {
+            // Queue 284's per-suite floor, against what main's tree had run
+            // at this run's own merge base (queue 336). Where that base has
+            // no reference, or the run has no base, the tip's base decides
+            // as it always did ([ruling infra2-18]): the fallback refuses
+            // what it refused, and never passes a run unchecked.
+            const run_base = try floorBase(arena, git, it.tree, opts.main_ref, tip_base);
+            const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
+            const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
+            if (reference) |ref| {
+                const fc = try floorProblem(&ctx, it, ref, run_base);
+                if (fc.problem) |p| {
+                    try report.missing("{s} on {s}: {s}: {s}{s}", .{ kind_text, os_text, it.file, p, decides });
                     continue;
                 }
-            }
-            var floor_line: ?[]const u8 = null;
-            if (need.kind == .test_all) if (need.os) |os| {
-                // Queue 284's per-suite floor, against what main's tree had run
-                // at this run's own merge base (queue 336). Where that base has
-                // no reference, or the run has no base, the tip's base decides
-                // as it always did ([ruling infra2-18]): the fallback refuses
-                // what it refused, and never passes a run unchecked.
-                const run_base = try floorBase(arena, git, it.tree, opts.main_ref, tip_base);
-                const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
-                const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
-                if (reference) |ref| {
-                    const fc = try floorProblem(arena, it, ref, ev.rulings, held);
-                    if (fc.problem) |p| {
-                        if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                        continue;
-                    }
-                    floor_line = if (fc.moved.len == 0)
-                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
-                    else
-                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
-                } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
-            };
-            accepted = true;
-            try report.ok("{s} on {s}: {s}, {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", it.file, st.how });
-            for (it.shown) |s| {
-                try report.ok("  {s}", .{s});
-                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
-            }
-            if (floor_line) |s| {
-                try report.ok("  {s}", .{s});
-                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
-            }
-            for (flaky_lines) |s| {
-                try report.ok("  {s}", .{s});
-                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
-            }
-            break;
+                floor_line = if (fc.moved.len == 0)
+                    try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
+                else
+                    try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved or left the build{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
+            } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
+        };
+        try report.ok("{s} on {s}: {s}, {s}{s}", .{ kind_text, os_text, it.file, gate_how, decides });
+        for (it.shown) |sl| {
+            try report.ok("  {s}", .{sl});
+            try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kind_text, os_text, sl }));
         }
-        if (!accepted) try report.missing("{s} on {s}: {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", nearest orelse "no log of it in the evidence directory" });
+        if (floor_line) |sl| {
+            try report.ok("  {s}", .{sl});
+            try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kind_text, os_text, sl }));
+        }
+        for (flaky_lines) |sl| {
+            try report.ok("  {s}", .{sl});
+            try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kind_text, os_text, sl }));
+        }
     }
 
     // 1b. A release build's graph (queue 244, [ruling infra1-2]): every
@@ -3571,7 +3912,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             // Counters with no key (leaks, poison reads, STALE entries...): the
             // gate as a whole.
             if (keyed == 0 or g.stale_differences > 0 or !g.build_compare_pass) {
-                if (!try ruled(ev.rulings, held, .@"bug-gate", "*", &report)) try report.refused("bug-finding gate failed: {s} / {s} / {s}: needs a `bug-gate *` ruling", .{ g.gate.?.line, g.differences.?.line, g.build_compare.?.line });
+                if (!try waiverRuled(&ctx, .@"bug-gate", "*", .{ .evidence = run.compare.tip }, &report)) try report.refused("bug-finding gate failed: {s} / {s} / {s}: needs a `bug-gate *` ruling", .{ g.gate.?.line, g.differences.?.line, g.build_compare.?.line });
             }
         }
         // WPT verify: the Crane tests and the files the A/B changed. A verify
@@ -3586,7 +3927,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         } else try report.note("WPT verify: the A/B changed no file and ran no verify (Crane tests the lane added are checked by hand)", .{});
     } else if (ab_need == .none) {
         // Noted above: no path the A/B map names changed.
-    } else if (!try ruled(ev.rulings, held, .@"ab-waived", "*", &report))
+    } else if (!try waiverRuled(&ctx, .@"ab-waived", "*", .{ .tip = .runner }, &report))
         try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory (a branch that changes nothing a runner runs needs an `ab-waived *` ruling)"});
 
     // 3. The cost pair: the rows and passes the diff needs, from the row map
@@ -3612,10 +3953,10 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             const found = try findCostRun(arena, &ctx, git, opts, ev);
             if (found.run) |run| {
                 try reportCostRun(arena, &ctx, run, try std.fmt.allocPrint(arena, "hot path {s}", .{hit}), &report);
-                if (run.only.len > 0 and !try ruled(ev.rulings, held, .@"cost-waived", "only", &report))
+                if (run.only.len > 0 and !try waiverRuled(&ctx, .@"cost-waived", "only", .{ .tip = .build }, &report))
                     try report.refused("cost: the window ran only {s} (--only): the whole suite, or a `cost-waived only` ruling", .{run.only});
-                try costVerdict(run, ev, held, &report);
-            } else if (!try ruled(ev.rulings, held, .@"cost-waived", "*", &report))
+                try costVerdict(&ctx, run, ev, held, &report);
+            } else if (!try waiverRuled(&ctx, .@"cost-waived", "*", .{ .tip = .build }, &report))
                 try report.missing("cost pair: {s} changed, {s}", .{ hit, found.nearest orelse "and the evidence holds no perf_bench window output" });
         } else if (hot_text != null) try report.note("cost: not required (no hot-path file changed)", .{});
     }
@@ -3805,10 +4146,10 @@ fn stampText(arena: Allocator, stamp: u64) ![]const u8 {
 }
 
 /// A verdict over the bar needs a ruling per row it names.
-fn costVerdict(run: CostRun, ev: Evidence, held: []const u8, report: *Report) !void {
+fn costVerdict(ctx: *Context, run: CostRun, ev: Evidence, held: []const u8, report: *Report) !void {
     try secondReads(run, report);
     if (run.within) return;
-    if (run.over.len == 0 and !try ruled(ev.rulings, held, .cost, "*", report))
+    if (run.over.len == 0 and !try waiverRuled(ctx, .cost, "*", .{ .evidence = run.tip }, report))
         try report.refused("cost: {s} and no row is named: a `cost *` ruling", .{run.verdict.?.line});
     for (run.over) |row| if (!try ruled(ev.rulings, held, .cost, row, report))
         try report.refused("cost row over the bar without a ruling: {s}", .{row});
@@ -3943,7 +4284,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         },
     }
     const run = linux_run orelse found.run orelse {
-        if (!try ruled(ev.rulings, held, .@"cost-waived", "*", report))
+        if (!try waiverRuled(ctx, .@"cost-waived", "*", .{ .tip = .build }, report))
             try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse "and the evidence holds no perf_bench window output" });
         return;
     };
@@ -3955,9 +4296,9 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         const gone = try cost_rows.missing(arena, need.workloads, measured);
         if (gone.len == 0) {
             try report.ok("cost: the window's rows cover the {d} workloads the diff needs (--only={s})", .{ need.workloads.len, run.only });
-        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
+        } else if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
             try report.refused("cost: the window's rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
-    } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
+    } else if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
         try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
     // The memory pass: the window's own, or - for a Linux instruction
     // verdict - a Mac window of the same tip and base (the split pair).
@@ -3971,18 +4312,18 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         }) {
             try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s})", .{ m, run.host, memory_run.?.host, memory_run.?.dir });
             try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ memory_run.?.dir, memory_run.?.verdict.?.line_no, memory_run.?.verdict.?.line });
-        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "memory", report))
+        } else if (!try waiverRuled(ctx, .@"cost-waived", "memory", .{ .tip = .build }, report))
             try report.refused("cost: the memory pass is required ({s}): the window ran none (--steps with M), or a `cost-waived memory` ruling", .{m});
     }
     if (run.instructions_verdict) {
         try report.note("cost: a Linux instruction verdict on {s}: instructions judged, time reported, not judged; memory judged on a Mac", .{run.host});
     } else if (mem.eql(u8, run.os, "linux"))
         try report.note("cost: timed on {s} (Linux): Linux counts no instructions, so an instruction-only regression is left to the daily full run of main on a Mac", .{run.host});
-    try costVerdict(run, ev, held, report);
+    try costVerdict(ctx, run, ev, held, report);
     if (memory_run) |mr| {
         var half = mr;
         half.within = if (mr.verdict) |v| memoryWithin(v.line) else false;
-        try costVerdict(half, ev, held, report);
+        try costVerdict(ctx, half, ev, held, report);
     }
 }
 
@@ -4207,6 +4548,13 @@ fn readTree(arena: Allocator, io: Io, root: []const u8) ![]const EvidenceFile {
         const text = try Io.Dir.cwd().readFileAlloc(io, full, arena, .limited(256 << 20));
         try out.append(arena, .{ .path = rel, .text = text });
     }
+    // By path, not the walk's order (which the file system decides): where
+    // two runs tie, the report is the same on every machine (lane mgfix1).
+    mem.sort(EvidenceFile, out.items, {}, struct {
+        fn lessThan(_: void, a: EvidenceFile, b: EvidenceFile) bool {
+            return mem.lessThan(u8, a.path, b.path);
+        }
+    }.lessThan);
     return out.items;
 }
 
@@ -5186,8 +5534,8 @@ test "the check: no cost pair for a hot-path change, an exemption added without 
     try testing.expect(reportHas(&report, "MISSING A/B", "no wpt_ab output"));
     // smoke + 6 native + 4 verify + A/B + cost + exemption
     try testing.expectEqual(@as(u32, 14), report.problems);
-    // An A/B main waived.
-    const waived = try readEvidence(ar, &[_]EvidenceFile{.{ .path = "rulings.txt", .text = "lane1-2\tab-waived\t*\n" }});
+    // An A/B main waived for this tip (the line names it: lane mgfix1).
+    const waived = try readEvidence(ar, &[_]EvidenceFile{.{ .path = "rulings.txt", .text = "lane1-2\tab-waived\t*\t" ++ sha_b[0..10] ++ "\n" }});
     const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, waived, held_text ++ "- 3:01 PM ET main: [ruling lane1-2] no runner change: no A/B\n", .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "OK ruling lane1-2 (ab-waived *)", "no runner change"));
     try testing.expect(!reportHas(&r3, "MISSING A/B", ""));
@@ -6922,7 +7270,7 @@ test "the check: a cost pair's base is the merge base of the tip the window time
     const r6 = try check(ar, g.git(), opts, self, held, costbase_policy);
     try testing.expect(reportHas(&r6, "MISSING cost pair", "base 2222222222 is not the merge base of its tip"));
     // `cost-waived *` is another ruling: no pair was needed - not a pair on another base.
-    const waived = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-6\tcost-waived\t*\n");
+    const waived = try costbaseEvidence(ar, &baseWindow(sha_a, "2222222222"), "lane1-6\tcost-waived\t*\t" ++ sha_b[0..10] ++ "\n");
     const r7 = try check(ar, g.git(), opts, waived, held_text ++ "- 3:06 PM ET main: [ruling lane1-6] no pair needed\n", costbase_policy);
     try testing.expect(reportHas(&r7, "OK ruling lane1-6 (cost-waived *)", "no pair needed"));
     try testing.expect(!reportHas(&r7, "OK cost pair base", ""));
@@ -7105,4 +7453,346 @@ test "the check: a suite whose tests moved stands by main's `floor-moved` ruling
     // reference, and 1882 in tests-style alone covers the move but not tests-sheet's own.
     const r7 = try check(ar, g.git(), opts, try movedEvidence(ar, movedRunBody("1882", "0"), moved), held, policy);
     try testing.expect(reportHas(&r7, "MISSING zig build test on linux", "tests-sheet ran 0 tests, the reference 10"));
+}
+
+// ---------------------------------------------------------------------------
+// Lane mgfix1 ([ruling mgfix1-1]): a ruling id two lanes reused, waivers bound
+// to the tree they were ruled for (post-audit 406), a suite that left the
+// build (post-audit 407), and the gate log among red runs.
+
+test "rulings: an id two lanes reused is read from main's newest line that carries it (mgfix1)" {
+    // 2026-12-12: drain1's batch 4 ruling drain1-9 was matched to the 12-09
+    // drain1 lane's drain1-9 - the first held-files line with the id.
+    const held =
+        \\- 9:00 PM ET main: [ruling drain1-9] the 12-09 lane's text
+        \\- 7:00 AM ET drain1: asked about [ruling drain1-9]
+        \\- 7:01 AM ET main: [ruling drain1-9] ab-waived * and cost-waived * for drain1 batch 4 at 3a2c741ab
+        \\
+    ;
+    var buf: [64]u8 = undefined;
+    try testing.expect(mem.indexOf(u8, rulingSource(held, "drain1-9", &buf).?, "batch 4 at 3a2c741ab") != null);
+    // A lane's own line after main's is still no source.
+    const later = held ++ "- 8:00 AM ET drain1: [ruling drain1-9] done\n";
+    try testing.expect(mem.indexOf(u8, rulingSource(later, "drain1-9", &buf).?, "batch 4 at 3a2c741ab") != null);
+}
+
+/// An older tree of the lane's, sha_w (its batch 1 tip): the lane changed
+/// src/dom/a.zig again after it, so neither evidence nor a waiver at sha_w
+/// stands for the tip sha_b.
+const sha_w = "4444444444444444444444444444444444444444";
+
+fn addOlderLaneTree(ar: Allocator, g: *FakeGit) !void {
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_w ++ "^{commit}", sha_w);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_w[0..10] ++ "^{commit}", sha_w);
+    try g.put(ar, "merge-base " ++ sha_w ++ " main", sha_m);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ sha_w, "src/dom/a.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_w ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+}
+
+/// The lane's evidence at sha_a without the files under each prefix of
+/// `drop`, with `replace` in place of the files of the same path, and
+/// `rulings` as its rulings.txt.
+fn waiverEvidence(ar: Allocator, drop: []const []const u8, replace: []const EvidenceFile, rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    outer: for (try evidenceFiles(ar, sha_a)) |f| {
+        for (drop) |d| if (mem.startsWith(u8, f.path, d)) continue :outer;
+        for (replace) |r| if (mem.eql(u8, r.path, f.path)) {
+            try all.append(ar, r);
+            continue :outer;
+        };
+        try all.append(ar, f);
+    }
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    return readEvidence(ar, all.items);
+}
+
+const waiver_held = "- 1:00 AM ET main: [ruling lane1-5] ab-waived * and cost-waived * for lane1 batch 1 at " ++ sha_w[0..10] ++ "\n" ++
+    "- 2:00 AM ET main: [ruling lane1-6] ab-waived * and cost-waived * for lane1 batch 2 at " ++ sha_a[0..10] ++ "\n" ++
+    "- 3:00 AM ET main: [ruling lane1-7] ab-waived *, cost-waived *, bug-gate * and cost * for lane1: tools only\n" ++
+    held_text;
+
+test "a waiver binds to the tree it was ruled for: its rulings.txt column, or a commit main's ruling names (post-audit 406)" {
+    // drain1, 2026-12-12: batch 2's `ab-waived *` and `cost-waived *` lines
+    // stayed in the evidence folder and passed batch 3, whose diff no ruling
+    // had read.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try addOlderLaneTree(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const no_ab: []const []const u8 = &.{"ab/"};
+
+    // No tree in the line, and main's ruling names no commit: it binds to nothing.
+    const r1 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r1, "REFUSED ruling lane1-7 (ab-waived *)", "binds to no tree"));
+    try testing.expect(!reportHas(&r1, "OK ruling lane1-7", ""));
+
+    // Main's ruling names batch 1's tip, and the lane changed src/dom/a.zig since.
+    const r2 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-5\tab-waived\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r2, "REFUSED ruling lane1-5 (ab-waived *)", "src/dom/a.zig"));
+
+    // Main's ruling names a tree that stands for the tip: main's file and a lesson since.
+    const r3 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-6\tab-waived\t*\n"), waiver_held, policy);
+    for (r3.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK ruling lane1-6 (ab-waived *)", sha_a[0..10]));
+
+    // The line's own tree column binds it, as main's text would.
+    const r4 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (r4.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+    try testing.expect(reportHas(&r4, "OK ruling lane1-7 (ab-waived *)", sha_a[0..10]));
+    const r5 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r5, "REFUSED ruling lane1-7 (ab-waived *)", "src/dom/a.zig"));
+
+    // Batch 1's line left in the folder beside batch 2's: the one that binds counts.
+    const r6 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-5\tab-waived\t*\nlane1-6\tab-waived\t*\n"), waiver_held, policy);
+    try testing.expectEqual(@as(u32, 0), r6.problems);
+
+    // A column that names no commit is no ruling line.
+    const r7 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab, &.{}, "lane1-7\tab-waived\t*\tnot-a-commit\n"), waiver_held, policy);
+    try testing.expect(reportHas(&r7, "REFUSED rulings.txt:1", "commit"));
+}
+
+test "cost waivers bind as the A/B's do; `bug-gate *` and `cost *` bind to their own A/B's and window's tip (post-audit 406)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try addOlderLaneTree(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const no_ab_cost: []const []const u8 = &.{ "ab/", "cost/" };
+
+    const c1 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab_cost, &.{}, "lane1-6\tab-waived\t*\nlane1-5\tcost-waived\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&c1, "REFUSED ruling lane1-5 (cost-waived *)", "src/dom/a.zig"));
+    const c2 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab_cost, &.{}, "lane1-6\tab-waived\t*\nlane1-6\tcost-waived\t*\n"), waiver_held, policy);
+    try testing.expectEqual(@as(u32, 0), c2.problems);
+    const c3 = try check(ar, g.git(), opts, try waiverEvidence(ar, no_ab_cost, &.{}, "lane1-6\tab-waived\t*\nlane1-7\tcost-waived\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (c3.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), c3.problems);
+
+    // `bug-gate *`: the A/B at sha_a whose bug-finding gate failed with no keyed entry.
+    const failed_bug: EvidenceFile = .{ .path = "ab/bug-compare.txt", .text =
+        \\build compare: production 3 files, bug-finding 3 files
+        \\bug-finding gate: FAIL - crashes 0, ownership violations 0, leaks 0, bad frees 0, panics 0, poison reads 0, refcount 0, heap leaks 1, unexpected rungs 0, handle leaks 0 (and 0 node(s) swept at Browser ends, not counted)
+        \\  handle gate: checked 3 of the bug-finding run's 3 OK file(s) (1 runner process summaries), 0 handle leak(s) over the baseline (first: -); baseline x
+        \\differences: 0 (0 known, 0 NEW, 0 STALE)
+        \\build compare: FAIL
+        \\
+    };
+    const b1 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{failed_bug}, rulings_text ++ "lane1-7\tbug-gate\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (b1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), b1.problems);
+    const b2 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{failed_bug}, rulings_text ++ "lane1-7\tbug-gate\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
+    try testing.expect(reportHas(&b2, "REFUSED ruling lane1-7 (bug-gate *)", sha_w[0..10]));
+    const b3 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{failed_bug}, rulings_text ++ "lane1-7\tbug-gate\t*\n"), waiver_held, policy);
+    try testing.expect(reportHas(&b3, "REFUSED ruling lane1-7 (bug-gate *)", "binds to no tree"));
+
+    // `cost *`: the window at sha_a over the bar with no row named.
+    const over: EvidenceFile = .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: OVER THE BAR\n" };
+    const w1 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{over}, rulings_text ++ "lane1-7\tcost\t*\t" ++ sha_a[0..10] ++ "\n"), waiver_held, policy);
+    for (w1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), w1.problems);
+    const w2 = try check(ar, g.git(), opts, try waiverEvidence(ar, &.{}, &.{over}, rulings_text ++ "lane1-7\tcost\t*\t" ++ sha_w[0..10] ++ "\n"), waiver_held, policy);
+    try testing.expect(reportHas(&w2, "REFUSED ruling lane1-7 (cost *)", sha_w[0..10]));
+}
+
+/// A reference from before a suite's deletion (sha_o): tests-dom and
+/// tests-gone, whose tool a later commit deleted.
+const gone_reference_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-gone: seed 0x9, batch 10: PASS 4 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 988/988 tests passed
+    \\
+;
+
+const build_naming_gone = "    test_step.dependOn(&addSuiteRun(b, launch, gone_tests, \"tests-gone\", null).step);\n";
+const build_without_gone = "    test_step.dependOn(&addSuiteRun(b, launch, dom_tests, \"tests-dom\", null).step);\n";
+
+/// floorRepo with the build.zig of the reference's tree (sha_o), the run's
+/// merge base (sha_m), the run's tree (sha_a) and the tip (sha_b), each
+/// naming tests-gone or not.
+fn goneRepo(ar: Allocator, g: *FakeGit, at_ref: bool, at_base: bool, at_run: bool, at_tip: bool) !void {
+    try floorRepo(ar, g);
+    const trees = [_][]const u8{ sha_o, sha_m, sha_a, sha_b };
+    const named = [_]bool{ at_ref, at_base, at_run, at_tip };
+    for (trees, named) |t, n| try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:build.zig", .{t}), if (n) build_naming_gone else build_without_gone);
+}
+
+/// The lane's run of tests-dom alone, the reference at sha_o, and `extra`
+/// after the fixture's rulings.
+fn goneEvidence(ar: Allocator, extra: []const u8) !Evidence {
+    var ev = try randomEvidence(ar, test_body);
+    var bad: std.ArrayList([]const u8) = .empty;
+    ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
+    ev.bad_rulings = bad.items;
+    ev.floor = try floorFiles(ar, sha_o, gone_reference_body);
+    return ev;
+}
+
+test "a `floor-removed` ruling: the suite alone (post-audit 407)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-1\tfloor-removed\ttools-scope_leak_baseline\nx-2\tfloor-removed\ttests gone\nx-3\tfloor-removed\ttests-gone\ttests-dom\n", &bad);
+    try testing.expectEqual(@as(usize, 1), rs.len);
+    try testing.expectEqualStrings("tools-scope_leak_baseline", rs[0].key);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: floor-removed wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:3: floor-removed wants") != null);
+}
+
+test "the per-suite floor: a suite main removed from the build is not expected; one the branch removed needs main's `floor-removed`; one still built is never excused (post-audit 407)" {
+    // 2026-12-12: drain1 (#409) deleted tools-scope_leak_baseline with its
+    // tool. The floor kept taking its reference from nyt1's gate at
+    // 2ecfdebfe (merged before the deletion, newer by commit time than any
+    // reference that has it) and refused sweep414 and every lane after it.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const held = held_text ++ "- 1:00 PM ET main: [ruling lane1-11] floor-removed: the branch deletes tests-gone with its tool\n";
+    const removed = "lane1-11\tfloor-removed\ttests-gone\n";
+
+    // (a) Main removed it: build.zig named it at the reference's tree (here
+    // through a file build.zig imports), and no build file does at the run's
+    // merge base, the run's tree or the tip. No ruling needed.
+    {
+        var g: FakeGit = .{};
+        try floorRepo(ar, &g);
+        try g.put(ar, "show " ++ sha_o ++ ":build.zig", "const suites = @import(\"tools/suites.zig\");\n");
+        try g.put(ar, "show " ++ sha_o ++ ":tools/suites.zig", build_naming_gone);
+        for ([_][]const u8{ sha_m, sha_a, sha_b }) |t| {
+            try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:build.zig", .{t}), "const suites = @import(\"tools/suites.zig\");\n");
+            try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:tools/suites.zig", .{t}), build_without_gone);
+        }
+        const r = try check(ar, g.git(), opts, try goneEvidence(ar, ""), held_text, policy);
+        for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r.problems);
+        try testing.expect(reportHas(&r, "OK   per-suite floor", "tests-gone left the build on main"));
+    }
+    // (b) The branch removed it: named at the run's merge base, not at the
+    // run's tree or the tip. Main's `floor-removed` ruling drops it.
+    {
+        var g: FakeGit = .{};
+        try goneRepo(ar, &g, true, true, false, false);
+        const r0 = try check(ar, g.git(), opts, try goneEvidence(ar, ""), held, policy);
+        try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "the branch removed it from the build"));
+        const r1 = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
+        for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r1.problems);
+        try testing.expect(reportHas(&r1, "OK   per-suite floor", "tests-gone removed by the branch by [ruling lane1-11]"));
+        // The lane's own id moves nothing.
+        const r2 = try check(ar, g.git(), opts, try goneEvidence(ar, "lane1-12\tfloor-removed\ttests-gone\n"), held, policy);
+        try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "the branch removed it from the build"));
+    }
+    // (c) Still built - at the run's tree, or at the tip: a suite that did not
+    // run though the build has it. No ruling excuses it.
+    for ([_][2]bool{ .{ true, false }, .{ false, true } }) |at| {
+        var g: FakeGit = .{};
+        try goneRepo(ar, &g, true, true, at[0], at[1]);
+        const r = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "cannot excuse it"));
+    }
+    // (d) A computed name - no build file of the reference's tree names it:
+    // its removal cannot be read from the build files, so the floor holds.
+    {
+        var g: FakeGit = .{};
+        try goneRepo(ar, &g, false, false, false, false);
+        const r0 = try check(ar, g.git(), opts, try goneEvidence(ar, ""), held, policy);
+        try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "suite tests-gone did not run"));
+        const r1 = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
+        try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "cannot be checked"));
+    }
+}
+
+/// remoteLog with the job's own stamp: crane-remote's job id starts with the
+/// UTC time the job was placed (`job 20261212T140221-97823-359`).
+fn remoteLogAt(comptime stamp: []const u8, comptime tree: []const u8, comptime os: []const u8, comptime command: []const u8, comptime body: []const u8, comptime exit: []const u8) []const u8 {
+    return "crane-remote: mgfix1-l placed on server2 (build slot 1; waited 1s)\n" ++
+        "crane-remote: " ++ tree ++ "\n" ++
+        "crane-remote: host server2 os " ++ os ++ " mirror mgfix1-l job " ++ stamp ++ "-1-1 at 9:02 AM ET 2026-12-01\n" ++
+        "crane-remote: command: " ++ command ++ "\n" ++ body ++
+        (if (exit.len > 0) "crane-remote: exit " ++ exit ++ " at 9:30 AM ET 2026-12-01\n" else "");
+}
+
+const gate_cmd = "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line";
+const gate_rest = "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n";
+const gate_failed = "error: 'dom.a_test.test.x' failed:\ntest_launcher: tests-dom: seed 0x1, batch 10: PASS 983 SKIP 0 FAIL 1 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\nBuild Summary: 1055/1056 steps succeeded (1 failed); 15310/15345 tests passed (34 skipped, 1 failed)\n";
+
+/// The lane's evidence at sha_a with `logs` in place of its two gate logs.
+fn gateEvidence(ar: Allocator, logs: []const EvidenceFile) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| {
+        if (mem.startsWith(u8, f.path, "gate-")) continue;
+        try all.append(ar, f);
+    }
+    try all.appendSlice(ar, logs);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings_text });
+    return readEvidence(ar, all.items);
+}
+
+test "the gate log: a red run is never the gate, and the newest gate-shaped run whose tree stands decides (mgfix1)" {
+    // sweep414, 2026-12-12: merge_gate gave red-414-linux-d78d90d42.log - a
+    // narrowed `zig build test` kept as the red's evidence, failing as it
+    // should - as the Linux test gate's reason, and so hid the real gate
+    // log's refusal (the deleted suite's floor).
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    try addOlderLaneTree(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const t = "tree " ++ sha_a ++ " clean";
+    const red: EvidenceFile = .{ .path = "red-x-linux.log", .text = remoteLogAt("20261201T090200", "tree " ++ sha_w ++ " clean", "linux", "zig build test -j2 -Dspec=dom -Dtest-filter='x_*' -Dlaunch-seed=random --summary line", "error: 'x_test.test.a red' failed:\nBuild Summary: 532/534 steps succeeded (1 failed); 103/107 tests passed (2 skipped, 2 failed)\n", "1") };
+    const mac: EvidenceFile = .{ .path = "gate-mac.log", .text = remoteLogAt("20261201T100000", t, "macos", gate_cmd, test_body ++ gate_rest, "0") };
+    const linux: EvidenceFile = .{ .path = "gate-linux.log", .text = remoteLogAt("20261201T093000", t, "linux", gate_cmd, test_body ++ gate_rest, "0") };
+
+    // The gate refused by the floor, the red first in the folder: the
+    // refusal names the gate log, never the red.
+    var ev = try gateEvidence(ar, &.{ red, mac, linux });
+    ev.floor = try floorFiles(ar, sha_m, floor_body);
+    const r1 = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "gate-linux.log: per-suite floor: suite tests-css did not run"));
+    try testing.expect(!reportHas(&r1, "MISSING zig build test on linux", "red-x-linux.log"));
+
+    // No floor: the gate passes, the red beside it.
+    const r2 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ red, mac, linux }), held_text, policy);
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+
+    // An older passing run does not hide a newer failure: the newest decides.
+    const newer_failed: EvidenceFile = .{ .path = "gate-linux-2.log", .text = remoteLogAt("20261201T110000", t, "linux", gate_cmd, gate_failed, "1") };
+    const r3 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ mac, linux, newer_failed }), held_text, policy);
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "gate-linux-2.log: the job exited 1"));
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "the newest decides"));
+
+    // A newer passing run after an older failure: the newer decides, and passes.
+    const older_failed: EvidenceFile = .{ .path = "gate-linux-0.log", .text = remoteLogAt("20261201T080000", t, "linux", gate_cmd, gate_failed, "1") };
+    const r4 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ mac, older_failed, linux }), held_text, policy);
+    for (r4.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+
+    // Newer runs that are no gate of their kind do not displace one: a
+    // narrowed test run at the tip, a console built for a cost pair that
+    // never runs the smoke page.
+    const narrowed: EvidenceFile = .{ .path = "probe-linux.log", .text = remoteLogAt("20261201T120000", t, "linux", "zig build test -j2 -Dtest-filter='x_*' -Dlaunch-seed=random --summary line", "Build Summary: 5/5 steps succeeded; 3/3 tests passed\n", "0") };
+    const freeze: EvidenceFile = .{ .path = "console-freeze.log", .text = remoteLogAt("20261201T120000", t, "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line", "Build Summary: 3/3 steps succeeded\n", "0") };
+    const r5 = try check(ar, g.git(), opts, try gateEvidence(ar, &.{ mac, linux, narrowed, freeze }), held_text, policy);
+    for (r5.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r5.problems);
+    try testing.expect(reportHas(&r5, "OK zig build test on linux", "gate-linux.log"));
+    try testing.expect(reportHas(&r5, "OK release console smoke on macos", "smoke.log"));
 }
