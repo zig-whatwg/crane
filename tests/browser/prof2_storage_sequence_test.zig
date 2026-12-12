@@ -55,29 +55,9 @@ fn launch(browser: *Browser, comptime body: []const u8) !void {
     testing.allocator.free(try evaluate(browser, source));
 }
 
-/// The guard on a settle-wait: a promise unsettled this long is a hang.
-const settle_guard_s = 120;
-
-/// Turn the Browser's loop until the page's answer is in.
-/// Waits for the condition, not for a count of turns, with real time only
-/// as the guard against a promise that never settles: runEventLoopBlocking
-/// returns once nothing is pending, so a turn spent waiting on another
-/// thread is not the 10 ms it is given, and with a profile directory each
-/// operation is a job on the Browser's storage sequence that commits to
-/// disk (kit/sqlite, synchronous=FULL: an fsync each). Under write load the
-/// turns ran out first - prof1_cache_api_persistence_test's error.TimedOut
-/// in 7 of 10 runs on server1 beside three writers fsyncing 128 MB files,
-/// and this file's in 1 of 5 (lane flakes9, queue 188).
-fn awaitAnswer(browser: *Browser) ![]u8 {
-    const guard_ns = platform.monotonicNow().ns + settle_guard_s * std.time.ns_per_s;
-    while (true) {
-        const answer = try evaluate(browser, "globalThis.answer");
-        if (!std.mem.eql(u8, answer, "pending")) return answer;
-        testing.allocator.free(answer);
-        if (platform.monotonicNow().ns > guard_ns) return error.NeverSettled;
-        _ = try browser.runEventLoopBlocking(10);
-    }
-}
+/// Turn the Browser's loop until the page's answer is in (profile_page.zig:
+/// its guard bounds a stall of the page's storage, not the chain).
+const awaitAnswer = profile_page.awaitAnswer;
 
 fn expectInPage(browser: *Browser, comptime body: []const u8, want: []const u8) !void {
     try launch(browser, body);
@@ -457,7 +437,7 @@ fn chainLongerThanTheGuard() !void {
         \\await new Promise(resolve => setTimeout(resolve, 6000));
         \\return 'settled';
     );
-    const answer = try profile_page.awaitAnswer(browser, short_guard_ns);
+    const answer = try profile_page.awaitAnswerWithin(browser, short_guard_ns);
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("settled", answer);
 }
@@ -485,11 +465,11 @@ fn heldSequenceNeverSettles() !void {
         \\return 'answered';
     );
     const start = platform.monotonicNow().ns;
-    try testing.expectError(error.NeverSettled, profile_page.awaitAnswer(browser, short_guard_ns));
+    try testing.expectError(error.NeverSettled, profile_page.awaitAnswerWithin(browser, short_guard_ns));
     try testing.expect(platform.monotonicNow().ns - start >= short_guard_ns);
     // Let go, the operation runs and the page is answered.
     held.gate.set();
-    const answer = try profile_page.awaitAnswer(browser, profile_page.guard_ns);
+    const answer = try profile_page.awaitAnswer(browser);
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("answered", answer);
 }
@@ -506,7 +486,7 @@ fn noProfileGuardBoundsTheWait() !void {
         \\await new Promise(() => {});
     );
     const start = platform.monotonicNow().ns;
-    try testing.expectError(error.NeverSettled, profile_page.awaitAnswer(browser, short_guard_ns));
+    try testing.expectError(error.NeverSettled, profile_page.awaitAnswerWithin(browser, short_guard_ns));
     try testing.expect(platform.monotonicNow().ns - start >= short_guard_ns);
 }
 
