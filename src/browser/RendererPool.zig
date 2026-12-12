@@ -105,8 +105,9 @@ test "place: an idle renderer first, then a new one under the limit, then the fe
     try std.testing.expectEqual(Choice{ .renderer = 2 }, place(&.{ 3, 2, 1, 2 }, 4));
 }
 
-test "limitOf: 1 when none is given, else the value kept between 1 and Chrome's maximum" {
-    try std.testing.expectEqual(@as(u32, 1), limitOf(null));
+test "limitOf: this machine's defaultCap when none is given, else the value kept between 1 and Chrome's maximum" {
+    try std.testing.expectEqual(defaultCapHere(), limitOf(null));
+    try std.testing.expect(limitOf(null) > 1);
     try std.testing.expectEqual(@as(u32, 1), limitOf(0));
     try std.testing.expectEqual(@as(u32, 5), limitOf(5));
     try std.testing.expectEqual(max_limit, limitOf(1000));

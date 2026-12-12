@@ -10,10 +10,11 @@ const std = @import("std");
 const testing = std.testing;
 const repl = @import("repl");
 
-test "the console's Profile: made for a renderer limit above 1, in memory; none by default or for a limit of 1" {
+test "the console's Profile: made for a renderer limit above 1 - the default - in memory; none for a limit of 1" {
     var bad: []const u8 = "";
     const cases = [_]struct { args: []const []const u8, made: bool }{
-        .{ .args = &.{}, .made = false },
+        // None given: defaultCap (lane conc1 B6b, [ruling conc1-52]).
+        .{ .args = &.{}, .made = true },
         .{ .args = &.{"--renderer-process-limit=1"}, .made = false },
         .{ .args = &.{"--renderer-process-limit=2"}, .made = true },
         .{ .args = &.{ "--renderer-process-limit=4", "--user-data-dir=/nonexistent/conc1-console" }, .made = true },
