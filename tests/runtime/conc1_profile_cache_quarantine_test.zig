@@ -64,7 +64,9 @@ test "an objects free through a Profile engine's cache, on a thread whose Browse
     // and in no quarantine - the Profile engine holds no task.
     try testing.expect(!profile_engine.isQuarantined(block.ptr));
     try testing.expectEqual(stacked_after_alloc + 1, profile_cache.counts[0][class]);
-    try testing.expectEqual(@as(usize, 0), profile_cache.heldBlocks(0));
+    // No quarantine entry is the Profile cache's (its held blocks are its
+    // stacks alone, `heldBlocks`), and the Profile engine's is empty.
+    try testing.expect(profile_engine.quarantine.window_cache.load(.monotonic) != profile_cache);
     try testing.expectEqual(@as(usize, 0), profile_engine.quarantine.count);
     // The Browser engine: its quarantine and its window cache as they were.
     try testing.expect(browser_engine.isQuarantined(quarantined.ptr));
