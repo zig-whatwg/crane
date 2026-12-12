@@ -313,6 +313,11 @@ pub const StyleEngine = struct {
         view_transition_sheet: ?*Contents = null,
         /// The style invalidation's state (invalidation.zig).
         invalidation: InvalidationState = .{},
+        /// Debug builds (GitHub #119, [ruling load119-12]): the steps the
+        /// sheet owners' tree-order bookkeeping took - each comparison and
+        /// each sibling link it walked - while this Rare exists. A test
+        /// reads it (tests/html/load119_owner_order_test.zig).
+        tree_order_steps: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -435,6 +440,14 @@ pub const StyleEngine = struct {
             self.allocator.destroy(rare);
             self.rare = null;
         }
+    }
+
+    /// Where the tree-order bookkeeping counts its steps: the Rare state's
+    /// `tree_order_steps`, in Debug builds, when the engine has one.
+    fn orderSteps(self: *StyleEngine) ?*usize {
+        if (builtin.mode != .debug) return null;
+        const rare = self.rare orelse return null;
+        return &rare.tree_order_steps;
     }
 
     fn ensureRare(self: *StyleEngine) Error!*Rare {
@@ -914,8 +927,8 @@ pub const StyleEngine = struct {
             }
             try owners.append(self.allocator, o.element);
         }
-        sortTreeOrder(owners.items);
-        sortTreeOrder(shadow_owners.items);
+        sortTreeOrder(owners.items, self.orderSteps());
+        sortTreeOrder(shadow_owners.items, self.orderSteps());
         try self.buildScopes(document, active, shadow_owners.items);
 
         var layers = LayerTree.init(self.allocator);
@@ -1118,7 +1131,8 @@ fn isQuirks(document: *runtime.Instance) bool {
 }
 
 /// Whether `a` precedes `b` in shadow-including tree order.
-fn precedes(a: *NodeBase, b: *NodeBase) bool {
+fn precedes(a: *NodeBase, b: *NodeBase, steps: ?*usize) bool {
+    if (steps) |count| count.* += 1;
     if (a == b) return false;
     var chain_a: [256]*NodeBase = undefined;
     var chain_b: [256]*NodeBase = undefined;
@@ -1132,7 +1146,10 @@ fn precedes(a: *NodeBase, b: *NodeBase) bool {
     const sa = chain_a[la - 1 - i];
     const sb = chain_b[lb - 1 - i];
     var s = sa.next_sibling;
-    while (s) |sib| : (s = sib.next_sibling) if (sib == sb) return true;
+    while (s) |sib| : (s = sib.next_sibling) {
+        if (steps) |count| count.* += 1;
+        if (sib == sb) return true;
+    }
     return false;
 }
 
@@ -5012,7 +5029,7 @@ pub fn scopeSheets(scope: *runtime.Instance, out: *std.ArrayList(*SheetRecord), 
         if (hooks.sheetOf(o.element) == null) continue;
         try owners.append(allocator, o.element);
     }
-    sortTreeOrder(owners.items);
+    sortTreeOrder(owners.items, engine.orderSteps());
     for (owners.items) |owner| try out.append(allocator, hooks.sheetOf(owner).?);
 }
 
@@ -5049,12 +5066,12 @@ fn visitFontSheets(engine: *StyleEngine, document: *runtime.Instance, active: *A
     };
 }
 
-fn sortTreeOrder(items: []*runtime.Instance) void {
-    std.mem.sort(*runtime.Instance, items, {}, struct {
-        fn lessThan(_: void, a: *runtime.Instance, b: *runtime.Instance) bool {
+fn sortTreeOrder(items: []*runtime.Instance, steps: ?*usize) void {
+    std.mem.sort(*runtime.Instance, items, steps, struct {
+        fn lessThan(count: ?*usize, a: *runtime.Instance, b: *runtime.Instance) bool {
             const na = instance_bridge.getNodeBase(a) orelse return false;
             const nb = instance_bridge.getNodeBase(b) orelse return false;
-            return precedes(na, nb);
+            return precedes(na, nb, count);
         }
     }.lessThan);
 }
