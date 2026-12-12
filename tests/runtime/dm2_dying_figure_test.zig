@@ -80,6 +80,9 @@ const Fixture = struct {
     scope: runtime.BrowserScope,
     queue: DeferredTeardown,
     memory: ExternalMemory = .{},
+    /// The roots the fixture made (`root`): the fake steps free a counter,
+    /// not a slot, so the fixture's end gives them back before its scope's.
+    roots: std.ArrayListUnmanaged(*Instance) = .empty,
 
     fn init() Fixture {
         return .{ .scope = runtime.BrowserScope.init(testing.allocator), .queue = DeferredTeardown.init(testing.allocator) };
@@ -87,12 +90,22 @@ const Fixture = struct {
 
     fn deinit(self: *Fixture) void {
         self.queue.deinit();
+        for (self.roots.items) |instance| self.scope.slab.free(instance);
+        self.roots.deinit(testing.allocator);
         self.scope.deinit();
+    }
+
+    /// A tree's root: a slot of the fixture's scope, freed at its end.
+    fn root(self: *Fixture) !*Instance {
+        try self.roots.ensureUnusedCapacity(testing.allocator, 1);
+        const instance = try self.scope.slab.alloc(&vtable);
+        self.roots.appendAssumeCapacity(instance);
+        return instance;
     }
 
     /// Queue `tree` as a garbage tree whose queueing summed `summed` bytes.
     fn push(self: *Fixture, tree: *FakeTree, summed: usize, owner: ?*const anyopaque) !*Instance {
-        const instance = try self.scope.slab.alloc(&vtable);
+        const instance = try self.root();
         try testing.expect(self.queue.push(.{
             .instance = instance,
             .generation = SlabAllocator.generationOf(instance),
@@ -393,7 +406,7 @@ test "a weight beyond what an item can carry is clamped, and the memory bound st
     var f = Fixture.init();
     defer f.deinit();
     var tree = FakeTree.make(&f.memory, 10, 100);
-    const instance = try f.scope.slab.alloc(&vtable);
+    const instance = try f.root();
     try testing.expect(f.queue.push(.{
         .instance = instance,
         .generation = SlabAllocator.generationOf(instance),
@@ -429,7 +442,7 @@ test "an item with no dying bytes run inside another tree's teardown does not pa
     outer.other_owner = &realms[1];
     outer.during = endOtherRealmAndLook;
     _ = try f.push(&outer, outer.bytes(), &realms[0]);
-    const inner_instance = try f.scope.slab.alloc(&vtable);
+    const inner_instance = try f.root();
     try testing.expect(f.queue.push(.{
         .instance = inner_instance,
         .generation = SlabAllocator.generationOf(inner_instance),

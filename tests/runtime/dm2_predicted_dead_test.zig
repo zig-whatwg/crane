@@ -64,6 +64,9 @@ const Fixture = struct {
     scope: runtime.BrowserScope,
     queue: DeferredTeardown,
     memory: ExternalMemory = .{},
+    /// The roots `queueTree` made: the fake steps free a counter, not a
+    /// slot, so the fixture's end gives them back before its scope's.
+    roots: std.ArrayListUnmanaged(*Instance) = .empty,
 
     fn init() Fixture {
         return .{ .scope = runtime.BrowserScope.init(testing.allocator), .queue = DeferredTeardown.init(testing.allocator) };
@@ -71,13 +74,17 @@ const Fixture = struct {
 
     fn deinit(self: *Fixture) void {
         self.queue.deinit();
+        for (self.roots.items) |root| self.scope.slab.free(root);
+        self.roots.deinit(testing.allocator);
         self.scope.deinit();
     }
 
     /// The counts queue `tree` (its wrapper's reference was released): its
     /// queueing sums `tree.bytes()`.
     fn queueTree(self: *Fixture, tree: *FakeTree) !void {
+        try self.roots.ensureUnusedCapacity(testing.allocator, 1);
         const instance = try self.scope.slab.alloc(&vtable);
+        self.roots.appendAssumeCapacity(instance);
         try testing.expect(self.queue.push(.{
             .instance = instance,
             .generation = SlabAllocator.generationOf(instance),
@@ -287,7 +294,9 @@ test "Debug: a root predicted dead that is alive when the releases are done is c
     // Three roots a collection predicted dead.
     const freed = try f.scope.slab.alloc(&vtable);
     const decided = try f.scope.slab.alloc(&vtable);
+    defer f.scope.slab.free(decided);
     const alive = try f.scope.slab.alloc(&living_vtable);
+    defer f.scope.slab.free(alive);
     for ([_]*Instance{ freed, decided, alive }) |root| {
         f.queue.notePredicted(.{ .instance = root, .generation = SlabAllocator.generationOf(root), .lives = &rootLives });
     }

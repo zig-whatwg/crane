@@ -79,6 +79,12 @@ fn make(scope: *BrowserScope, comptime State: type, vtable: *const runtime.VTabl
     return instance;
 }
 
+/// What `make` made, given back: the state block, then the slot.
+fn unmake(scope: *BrowserScope, comptime State: type, instance: *runtime.Instance) void {
+    scope.arena.destroy(State, @ptrCast(@alignCast(instance.state)));
+    scope.slab.free(instance);
+}
+
 /// The old scan, kept here as the oracle.
 fn scan(instance: *const runtime.Instance, comptime T: type) ?*T {
     for (instance.vtable.ancestors) |a| {
@@ -94,8 +100,11 @@ test "stateAs finds every ancestor of a deep chain where the scan did, and nothi
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const leaf = try make(&scope, LeafState, &leaf_vtable);
+    defer unmake(&scope, LeafState, leaf);
     const mid = try make(&scope, MidState, &mid_vtable);
+    defer unmake(&scope, MidState, mid);
     const other = try make(&scope, OtherState, &other_vtable);
+    defer unmake(&scope, OtherState, other);
 
     const leaf_state: *LeafState = @ptrCast(@alignCast(leaf.state));
     try testing.expectEqual(leaf_state, leaf.stateAs(LeafState).?);
@@ -119,6 +128,7 @@ test "stateAs on a vtable with no ancestry answers null" {
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const bare = try make(&scope, LeafState, &bare_vtable);
+    defer unmake(&scope, LeafState, bare);
     try testing.expect(bare.stateAs(LeafState) == null);
     try testing.expect(bare.stateAs(RootState) == null);
 }
@@ -127,7 +137,9 @@ test "OwnState: a level's state is its instance's own, beside the other levels' 
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const leaf = try make(&scope, LeafState, &leaf_vtable);
+    defer unmake(&scope, LeafState, leaf);
     const mid = try make(&scope, MidState, &mid_vtable);
+    defer unmake(&scope, MidState, mid);
 
     try testing.expect(MidOwn.get(leaf) == null);
     const leaf_mid = try MidOwn.create(leaf);
@@ -171,7 +183,10 @@ test "OwnState: a freed slot answers null, and its reissue starts with no state"
     const leaf = try make(&scope, LeafState, &leaf_vtable);
     _ = try MidOwn.create(leaf);
     MidOwn.remove(leaf);
+    // The slot alone first, its state block after (read before the free).
+    const leaf_state: *LeafState = @ptrCast(@alignCast(leaf.state));
     scope.slab.free(leaf);
+    defer scope.arena.destroy(LeafState, leaf_state);
     // The free list's pointer now sits where the vtable was: get must not read it.
     try testing.expect(MidOwn.get(leaf) == null);
     try testing.expect(!MidOwn.contains(leaf));
@@ -179,6 +194,7 @@ test "OwnState: a freed slot answers null, and its reissue starts with no state"
     // The slab hands the address out again (LIFO) to an object with a fresh,
     // zeroed state block: nothing of the dead one is found there.
     const again = try make(&scope, LeafState, &leaf_vtable);
+    defer unmake(&scope, LeafState, again);
     try testing.expectEqual(leaf, again);
     try testing.expect(MidOwn.get(again) == null);
 }
@@ -192,25 +208,34 @@ test "OwnState's sweep frees what no deinit reached, in its own Browser only, an
     // In A: two orphans whose deinit never ran, one torn down properly, a
     // shorter chain, a foreign type and a mock with no ancestry.
     var orphans: [2]*runtime.Instance = undefined;
+    var made: usize = 0;
+    defer for (orphans[0..made]) |orphan| unmake(&a, LeafState, orphan);
     for (&orphans, 0..) |*slot, i| {
         slot.* = try make(&a, LeafState, &leaf_vtable);
+        made += 1;
         const state = try MidOwn.create(slot.*);
         state.bytes = try std.fmt.allocPrint(testing.allocator, "orphan {d}", .{i});
     }
     const done = try make(&a, LeafState, &leaf_vtable);
+    defer unmake(&a, LeafState, done);
     _ = try MidOwn.create(done);
     MidOwn.remove(done);
     const mid = try make(&a, MidState, &mid_vtable);
+    defer unmake(&a, MidState, mid);
     (try MidOwn.create(mid)).bytes = try testing.allocator.dupe(u8, "mid orphan");
     const other = try make(&a, OtherState, &other_vtable);
-    _ = other;
+    defer unmake(&a, OtherState, other);
     const bare = try make(&a, LeafState, &bare_vtable);
-    _ = bare;
-    // A freed slot of A, which the walk must not read.
+    defer unmake(&a, LeafState, bare);
+    // A freed slot of A, which the walk must not read (its state block goes
+    // at the test's end).
     const freed = try make(&a, LeafState, &leaf_vtable);
+    const freed_state: *LeafState = @ptrCast(@alignCast(freed.state));
     a.slab.free(freed);
+    defer a.arena.destroy(LeafState, freed_state);
     // In B: one of the same type, which A's sweep must leave.
     const in_b = try make(&b, LeafState, &leaf_vtable);
+    defer unmake(&b, LeafState, in_b);
     (try MidOwn.create(in_b)).bytes = try testing.allocator.dupe(u8, "b");
 
     try testing.expectEqual(@as(usize, 3), MidOwn.count(&a));

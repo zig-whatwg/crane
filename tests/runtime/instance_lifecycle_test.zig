@@ -58,6 +58,7 @@ test "a reissued slot starts fresh" {
 
     // The slab clears the flags of the slot it hands out.
     const again = try slab.alloc(&vtable);
+    defer slab.free(again);
     try testing.expectEqual(instance, again);
     try testing.expect(!lifecycle.isCleanupStarted(again));
     try testing.expect(!lifecycle.isAttachedToDOM(again));
@@ -69,7 +70,9 @@ test "flags are each instance's own, and never change its generation" {
     defer slab_scope.deinit();
     const slab = &slab_scope.slab;
     const first = try slab.alloc(&vtable);
+    defer slab.free(first);
     const second = try slab.alloc(&vtable);
+    defer slab.free(second);
     const generation = runtime.SlabAllocator.generationOf(first);
 
     lifecycle.markGCWeakCallbackPending(first);
@@ -108,6 +111,7 @@ test "a wrap mark is sticky until the slab issues the slot again" {
     try testing.expect(lifecycle.wasWrapped(instance));
 
     const again = try slab.alloc(&vtable);
+    defer slab.free(again);
     try testing.expectEqual(instance, again);
     try testing.expect(!lifecycle.wasWrapped(again));
 }
@@ -117,6 +121,7 @@ test "the DEFAULT: an engine that does not track wraps proves no instance unwrap
     defer slab_scope.deinit();
     const slab = &slab_scope.slab;
     const instance = try slab.alloc(&vtable);
+    defer slab.free(instance);
 
     // Unmarked, on an engine that does not mark (JavaScriptCore, QuickJS,
     // the test adapter): the missing mark proves nothing, so nothing may be
@@ -127,6 +132,7 @@ test "the DEFAULT: an engine that does not track wraps proves no instance unwrap
 
     // On an engine that marks every wrap, only an unmarked instance is.
     const unmarked = try slab.alloc(&vtable);
+    defer slab.free(unmarked);
     try testing.expect(lifecycle.provablyUnwrapped(true, unmarked));
     try testing.expect(!lifecycle.provablyUnwrapped(true, instance));
 }
@@ -142,6 +148,7 @@ test "the DEFAULT of a released wrap: only a release the adapter recorded proves
 
     // Marked and never released: reachable, tracked or not.
     const held = try slab.alloc(&vtable);
+    defer slab.free(held);
     lifecycle.markWrapped(held);
     try testing.expect(!lifecycle.provablyUnwrapped(true, held));
     try testing.expect(!lifecycle.provablyUnwrapped(false, held));
@@ -150,6 +157,7 @@ test "the DEFAULT of a released wrap: only a release the adapter recorded proves
     // engine that does not (JavaScriptCore, QuickJS, the test adapter)
     // proves nothing, released or not: the slot is kept.
     const released = try slab.alloc(&vtable);
+    defer slab.free(released);
     lifecycle.markWrapped(released);
     lifecycle.markWrapperGone(released);
     try testing.expect(lifecycle.provablyUnwrapped(true, released));
@@ -160,6 +168,7 @@ test "the DEFAULT of a released wrap: only a release the adapter recorded proves
     // A release on an instance never wrapped records nothing: there is no
     // bind for a later one to undo.
     const never = try slab.alloc(&vtable);
+    defer slab.free(never);
     lifecycle.markWrapperGone(never);
     try testing.expectEqual(@as(u8, 0), runtime.SlabAllocator.lifecycleBitsOf(never));
     try testing.expect(lifecycle.provablyUnwrapped(true, never));
@@ -188,6 +197,7 @@ test "a new bind undoes a released wrap, and a reissued slot starts with neither
 
     slab.free(instance);
     const again = try slab.alloc(&vtable);
+    defer slab.free(again);
     try testing.expectEqual(instance, again);
     try testing.expect(!lifecycle.wasWrapped(again));
     try testing.expect(lifecycle.provablyUnwrapped(true, again));

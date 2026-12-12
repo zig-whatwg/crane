@@ -55,14 +55,36 @@ const fake_steps: DeferredTeardown.Steps = .{ .run = runFake };
 /// ends it).
 var test_scope: runtime.BrowserScope = undefined;
 var test_slab: *SlabAllocator = undefined;
+/// The roots `root` made for the test's fake trees: the fake steps free a
+/// counter, not the slot a real tree's walk frees, so `endScope` gives them
+/// back before the scope ends.
+var roots: [8]*Instance = undefined;
+var root_count: usize = 0;
 
 fn setupSlab() void {
     test_scope = runtime.BrowserScope.init(testing.allocator);
     test_slab = &test_scope.slab;
+    root_count = 0;
+}
+
+/// The test's end: its fake trees' roots, then the scope.
+fn endScope() void {
+    for (roots[0..root_count]) |inst| test_slab.free(inst);
+    root_count = 0;
+    test_scope.deinit();
+}
+
+/// A fake tree's root: a slot of the test's scope, freed by `endScope`.
+fn root() !*Instance {
+    if (root_count == roots.len) return error.TooManyRoots;
+    const inst = try test_slab.alloc(&vtable);
+    roots[root_count] = inst;
+    root_count += 1;
+    return inst;
 }
 
 fn push(queue: *DeferredTeardown, tree: *FakeTree, owner: ?*const anyopaque) !*Instance {
-    const inst = try test_slab.alloc(&vtable);
+    const inst = try root();
     try testing.expect(queue.push(.{
         .instance = inst,
         .generation = SlabAllocator.generationOf(inst),
@@ -76,7 +98,7 @@ fn push(queue: *DeferredTeardown, tree: *FakeTree, owner: ?*const anyopaque) !*I
 
 test "a slice frees at most its budget, and the item resumes in the next one" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
@@ -98,7 +120,7 @@ test "a slice frees at most its budget, and the item resumes in the next one" {
 
 test "items are freed in the order they were queued, a slice running into the next item" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
     var log: std.ArrayListUnmanaged(usize) = .empty;
@@ -118,7 +140,7 @@ test "items are freed in the order they were queued, a slice running into the ne
 
 test "an owner's end drains its items fully and leaves the others queued" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
     var realm_a: u8 = 0;
@@ -144,7 +166,7 @@ test "an owner's end drains its items fully and leaves the others queued" {
 
 test "an item in the middle of its teardown is finished by its owner's end" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
     var realm: u8 = 0;
@@ -160,7 +182,7 @@ test "an item in the middle of its teardown is finished by its owner's end" {
 
 test "drop forgets an owner's items without running them" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
     var realm: u8 = 0;
@@ -175,12 +197,12 @@ test "drop forgets an owner's items without running them" {
 
 test "a closed queue refuses items: the caller tears them down inline" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
     queue.close();
-    const inst = try test_slab.alloc(&vtable);
+    const inst = try root();
     trees[0] = .{ .nodes = 1 };
     try testing.expect(!queue.push(.{
         .instance = inst,
@@ -195,7 +217,7 @@ test "a closed queue refuses items: the caller tears them down inline" {
 
 test "under the high-water mark relieve frees nothing; over it, what was added and a slice more" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
@@ -222,7 +244,7 @@ fn pushAnotherAndRelieve(tree: *FakeTree) void {
     const queue = tree.queue.?;
     tree.during = null;
     trees[7] = .{ .nodes = DeferredTeardown.high_water };
-    const inst = test_slab.alloc(&vtable) catch return;
+    const inst = root() catch return;
     _ = queue.push(.{
         .instance = inst,
         .generation = SlabAllocator.generationOf(inst),
@@ -237,7 +259,7 @@ fn pushAnotherAndRelieve(tree: *FakeTree) void {
 
 test "a collection during a slice queues its items but runs no nested slice" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
@@ -261,7 +283,7 @@ fn endOtherRealm(tree: *FakeTree) void {
 
 test "an item whose teardown ends another realm drains that realm's items, nested" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
     var realm: u8 = 0;
@@ -286,7 +308,7 @@ test "an item whose teardown ends another realm drains that realm's items, neste
 /// `push` with the tree's lowest slab generation: the instance's own, as a
 /// one-node tree's walk would find (dom.tree_teardown.Measure).
 fn pushMade(queue: *DeferredTeardown, tree: *FakeTree) !*Instance {
-    const inst = try test_slab.alloc(&vtable);
+    const inst = try root();
     try testing.expect(queue.push(.{
         .instance = inst,
         .generation = SlabAllocator.generationOf(inst),
@@ -307,7 +329,7 @@ fn bindingReturn(queue: *DeferredTeardown) void {
 
 test "inside a callback, past a bound, a binding's return frees a slice of the trees made inside it and none older" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
@@ -332,7 +354,7 @@ test "inside a callback, past a bound, a binding's return frees a slice of the t
 
 test "under the bounds a binding's return inside a callback frees nothing" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
@@ -347,7 +369,7 @@ test "under the bounds a binding's return inside a callback frees nothing" {
 
 test "fresh is proven, never assumed: no generation, another slab's object, or no callback known is old" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var other_scope = runtime.BrowserScope.init(testing.allocator);
     defer other_scope.deinit();
     const other_slab = &other_scope.slab;
@@ -392,7 +414,7 @@ test "fresh is proven, never assumed: no generation, another slab's object, or n
 
 test "a tree made inside a nested callback is fresh in the callback around it, and not in a later one" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
 
@@ -423,7 +445,7 @@ test "a tree made inside a nested callback is fresh in the callback around it, a
 
 test "a finalizer's stamp by generation: the innermost callback's for what it made, the outermost's for what an outer one made, none for the rest" {
     setupSlab();
-    defer test_scope.deinit();
+    defer endScope();
     var other_scope = runtime.BrowserScope.init(testing.allocator);
     defer other_scope.deinit();
     const other_slab = &other_scope.slab;

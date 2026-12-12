@@ -42,6 +42,7 @@ test "two Browsers' registries share nothing: each one's sweep and end leave the
 
     const in_a = try register(&a, "a");
     const in_b = try register(&b, "b");
+    defer b.slab.free(in_b);
     try testing.expectEqualStrings("a", Registry.get(in_a).?.bytes.?);
     try testing.expectEqualStrings("b", Registry.get(in_b).?.bytes.?);
     try testing.expectEqual(@as(usize, 1), Registry.count(&a));
@@ -53,7 +54,8 @@ test "two Browsers' registries share nothing: each one's sweep and end leave the
     try testing.expect(!Registry.contains(in_a));
     try testing.expectEqualStrings("b", Registry.get(in_b).?.bytes.?);
 
-    // A's end.
+    // A's end, its object given back first.
+    a.slab.free(in_a);
     a.deinit();
     a_ended = true;
     try testing.expectEqualStrings("b", Registry.get(in_b).?.bytes.?);
@@ -78,15 +80,22 @@ test "a page's worth of states registered and released, page after page, leaves 
     var state: Plain = .{ .value = 1 };
 
     // Addresses never used before: the objects stay allocated, only their
-    // entries come and go.
-    for (0..resident) |_| try PlainRegistry.set(try scope.slab.alloc(&vtable), &state);
-    var page_objects: std.ArrayListUnmanaged(*runtime.Instance) = .empty;
-    defer page_objects.deinit(testing.allocator);
+    // entries come and go - until the test's end, which gives every one back.
+    var objects: std.ArrayListUnmanaged(*runtime.Instance) = .empty;
+    defer objects.deinit(testing.allocator);
+    defer for (objects.items) |instance| scope.slab.free(instance);
+    try objects.ensureTotalCapacity(testing.allocator, resident + pages * per_page);
+    for (0..resident) |_| {
+        const instance = try scope.slab.alloc(&vtable);
+        objects.appendAssumeCapacity(instance);
+        try PlainRegistry.set(instance, &state);
+    }
+    defer for (objects.items[0..@min(resident, objects.items.len)]) |instance| PlainRegistry.remove(instance);
     for (0..pages) |page| {
-        page_objects.clearRetainingCapacity();
+        const first = objects.items.len;
         for (0..per_page) |i| {
             const instance = try scope.slab.alloc(&vtable);
-            try page_objects.append(testing.allocator, instance);
+            objects.appendAssumeCapacity(instance);
             try PlainRegistry.set(instance, &state);
             if (i == 0 and page > 0) {
                 const table = scope.existingTable(.css_style_declaration, PlainRegistry.Table).?;
@@ -97,7 +106,7 @@ test "a page's worth of states registered and released, page after page, leaves 
                 }
             }
         }
-        for (page_objects.items) |instance| PlainRegistry.remove(instance);
+        for (objects.items[first..]) |instance| PlainRegistry.remove(instance);
     }
     try testing.expectEqual(@as(usize, resident), PlainRegistry.count(&scope));
 }
