@@ -476,7 +476,20 @@ pub const RemoteLog = struct {
     body: []const u8,
     /// The line number of the body's first line in the file.
     body_line: usize,
+    /// When the job was placed, from its id in the host line (`job
+    /// 20261212T140221-...`, UTC) as YYYYMMDDHHMMSS; 0 when the line has none.
+    /// Of a gate's runs, the newest decides (`check`, lane mgfix1).
+    stamp: u64 = 0,
 };
+
+/// A crane-remote job id's stamp (`20261212T140221-97823-359`, UTC) as
+/// YYYYMMDDHHMMSS, or null.
+pub fn jobStamp(id: []const u8) ?u64 {
+    if (id.len < 15 or id[8] != 'T') return null;
+    const day = std.fmt.parseInt(u64, id[0..8], 10) catch return null;
+    const time = std.fmt.parseInt(u64, id[9..15], 10) catch return null;
+    return day * 1_000_000 + time;
+}
 
 /// The header and trailer, or null when the file is not a crane-remote job
 /// log written since the header exists.
@@ -532,6 +545,10 @@ pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
                 log.host = it.next() orelse "";
                 if (it.next()) |kw| if (mem.eql(u8, kw, "os")) {
                     log.os = std.meta.stringToEnum(Os, it.next() orelse "");
+                };
+                while (it.next()) |kw| if (mem.eql(u8, kw, "job")) {
+                    log.stamp = jobStamp(it.next() orelse "") orelse 0;
+                    break;
                 };
             } else if (have_tree and mem.startsWith(u8, line, "crane-remote: command: ")) {
                 log.command = line["crane-remote: command: ".len..];
@@ -1180,6 +1197,18 @@ pub const Item = struct {
     /// `flakyVerdicts`). Such an item has no `problem`: it counts only when
     /// `check` finds a `flaky` ruling for each of them.
     flaky: []const Flaky = &.{},
+    /// Null: the run is a gate of its kind; else why it is none (lane
+    /// mgfix1) - a tree that is not clean or names no commit, output through a
+    /// pipe, a test run narrowed or with a fixed seed, a verify that names no
+    /// files, a console not built as published or that never runs the smoke
+    /// page, a cross check with no target. Such a run is never the gate,
+    /// however it ended: a red (a narrowed run, failing as it should) and a
+    /// console frozen for a cost pair are not attempts at the gate.
+    shape: ?[]const u8 = null,
+    /// The job's stamp (`RemoteLog.stamp`) and the invocation's place in it:
+    /// of a gate's runs, the newest decides.
+    stamp: u64 = 0,
+    order: usize = 0,
 };
 
 /// A test the launcher classified FLAKY (GitHub #210): its suite (the
@@ -1277,6 +1306,35 @@ fn replCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
     // One source to a path that is no directory: the copy is that path.
     if (target_dir == null and sources.len == 1 and !mem.endsWith(u8, dest, "/")) try out.append(arena, dest);
     return out.items;
+}
+
+/// Why invocation `inv` of `log` is no gate of `kind` (`Item.shape`), or
+/// null: what the command and the header say, never how the run ended.
+fn gateShape(arena: Allocator, log: RemoteLog, inv: Invocation, kind: NativeKind, repl_runs: u32) !?[]const u8 {
+    if (!log.clean) return try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
+    if (!isFullSha(log.tree)) return "the header names no commit";
+    if (inv.piped) return "its output goes through a pipe, so the job's exit status is the pipe's last command's";
+    switch (kind) {
+        .test_all, .test_browser => {
+            for ([_][]const u8{ "-Dspec=", "-Dtest-filter=", "-Dtest-file=" }) |narrow| if (inv.argPrefixed(narrow) != null)
+                return try std.fmt.allocPrint(arena, "`zig build {s}` narrowed by {s}: not the whole suite", .{ if (kind == .test_all) "test" else "test-browser", narrow });
+            if (kind == .test_all and !inv.hasArg("-Dlaunch-seed=random")) return "`zig build test` without -Dlaunch-seed=random: on a warm cache every suite whose test binary already ran there is a cache hit, neither run nor counted";
+        },
+        .verify_plain, .verify_tsan => {
+            const list = inv.argPrefixed("-Dverify-files=") orelse "";
+            if (mem.trim(u8, list, ", ").len == 0) return "test-verify without -Dverify-files=: the files it verified are not named";
+            if (mem.indexOfScalar(u8, list, '$') != null) return try std.fmt.allocPrint(arena, "-Dverify-files={s} names a variable no assignment of the command sets: the files it verified are not known", .{list});
+        },
+        .smoke => {
+            if (log.os == null or log.os.? != .macos) return "not built on macOS";
+            for ([_][]const u8{ "-Dwpt-runner-release", "-Dcpu=apple_m1" }) |flag| if (!inv.hasArg(flag))
+                return try std.fmt.allocPrint(arena, "the console was not built as published: no {s}", .{flag});
+            if (repl_runs == 0) return "the command never runs ./zig-out/bin/repl on the smoke page (nor a copy a `cp` made of it after the console's build)";
+        },
+        .cross_links => if (inv.argPrefixed("-Dtarget=") == null) return "check-cross-links without -Dtarget=: the native configuration, which no cross link can break",
+        .wpt_runner => {},
+    }
+    return null;
 }
 
 /// Every gate a crane-remote log holds.
@@ -1408,7 +1466,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                 };
             }
             const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[k].text) else &.{};
-            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{} });
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{}, .shape = try gateShape(arena, log, inv, kind, repl_runs), .stamp = log.stamp, .order = k });
         }
     }
     return items.items;
@@ -3573,86 +3631,103 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
         for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
     } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
+    // The gate of each need (lane mgfix1): of the runs of its kind on its OS
+    // that are a gate of that kind (`Item.shape`: a red - a narrowed run,
+    // failing as it should - is not one, nor a console frozen for a cost
+    // pair) and whose tree stands for the tip, the NEWEST - by the job's own
+    // stamp, then its place in the job - decides, however it ended: an older
+    // run that passed does not hide a newer one that failed. With no such
+    // run, the newest other run says why none counts. sweep414 (2026-12-12):
+    // the first refused log in the folder's order was quoted, a red, and it
+    // hid the real gate log's refusal.
     for (needs.items) |need| {
+        const kind_text = kindName(need.kind);
+        const os_text = if (need.os) |o| @tagName(o) else "any";
+        var gate: ?Item = null;
+        var gate_how: []const u8 = "";
+        var runs: u32 = 0;
         var nearest: ?[]const u8 = null;
-        var accepted = false;
-        for (ev.items) |it| {
-            if (it.kind != need.kind or !osMatches(need.os, it.os)) continue;
-            if (it.problem) |p| {
-                if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                continue;
-            }
-            const st = try ctx.standing(it.tree, reachOf(it.kind));
-            if (st.problem) |p| {
-                if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                continue;
-            }
-            // A run whose only failures are FLAKY verdicts: each needs a
-            // `flaky` ruling that holds (GitHub #210).
-            var flaky_lines: []const []const u8 = &.{};
-            if (it.flaky.len > 0) {
-                const fr = try ctx.flakyRuled(it);
-                if (fr.problem) |p| {
-                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                    continue;
-                }
-                flaky_lines = fr.lines;
-            }
-            if (need.kind == .verify_plain or need.kind == .verify_tsan) {
-                var uncovered: ?[]const u8 = null;
-                for (changed_tests.items) |t| {
-                    const covered = for (it.verify_files) |v| {
+        var nearest_stamp: u64 = 0;
+        for (ev.items) |cand| {
+            if (cand.kind != need.kind or !osMatches(need.os, cand.os)) continue;
+            const not_gate: ?[]const u8 = blk: {
+                if (cand.shape) |sh| break :blk sh;
+                if (need.kind == .verify_plain or need.kind == .verify_tsan) for (changed_tests.items) |t| {
+                    const covered = for (cand.verify_files) |v| {
                         if (mem.eql(u8, v, t)) break true;
                     } else false;
-                    if (!covered) {
-                        uncovered = t;
-                        break;
-                    }
+                    if (!covered) break :blk try std.fmt.allocPrint(arena, "its -Dverify-files does not name {s}", .{t});
+                };
+                const st = try ctx.standing(cand.tree, reachOf(cand.kind));
+                if (st.problem) |p| break :blk p;
+                runs += 1;
+                const newer = if (gate) |g| cand.stamp > g.stamp or (cand.stamp == g.stamp and mem.eql(u8, cand.file, g.file) and cand.order > g.order) else true;
+                if (newer) {
+                    gate = cand;
+                    gate_how = st.how;
                 }
-                if (uncovered) |u| {
-                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: its -Dverify-files does not name {s}", .{ it.file, u });
+                break :blk null;
+            };
+            if (not_gate) |w| if (nearest == null or cand.stamp > nearest_stamp) {
+                nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ cand.file, w });
+                nearest_stamp = cand.stamp;
+            };
+        }
+        const it = gate orelse {
+            try report.missing("{s} on {s}: {s}", .{ kind_text, os_text, nearest orelse "no log of it in the evidence directory" });
+            continue;
+        };
+        const decides: []const u8 = if (runs > 1) try std.fmt.allocPrint(arena, " (the newest of {d} runs whose tree stands: the newest decides)", .{runs}) else "";
+        if (it.problem) |p| {
+            try report.missing("{s} on {s}: {s}: {s}{s}", .{ kind_text, os_text, it.file, p, decides });
+            continue;
+        }
+        // A run whose only failures are FLAKY verdicts: each needs a
+        // `flaky` ruling that holds (GitHub #210).
+        var flaky_lines: []const []const u8 = &.{};
+        if (it.flaky.len > 0) {
+            const fr = try ctx.flakyRuled(it);
+            if (fr.problem) |p| {
+                try report.missing("{s} on {s}: {s}: {s}{s}", .{ kind_text, os_text, it.file, p, decides });
+                continue;
+            }
+            flaky_lines = fr.lines;
+        }
+        var floor_line: ?[]const u8 = null;
+        if (need.kind == .test_all) if (need.os) |os| {
+            // Queue 284's per-suite floor, against what main's tree had run
+            // at this run's own merge base (queue 336). Where that base has
+            // no reference, or the run has no base, the tip's base decides
+            // as it always did ([ruling infra2-18]): the fallback refuses
+            // what it refused, and never passes a run unchecked.
+            const run_base = try floorBase(arena, git, it.tree, opts.main_ref, tip_base);
+            const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
+            const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
+            if (reference) |ref| {
+                const fc = try floorProblem(&ctx, it, ref, run_base);
+                if (fc.problem) |p| {
+                    try report.missing("{s} on {s}: {s}: {s}{s}", .{ kind_text, os_text, it.file, p, decides });
                     continue;
                 }
-            }
-            var floor_line: ?[]const u8 = null;
-            if (need.kind == .test_all) if (need.os) |os| {
-                // Queue 284's per-suite floor, against what main's tree had run
-                // at this run's own merge base (queue 336). Where that base has
-                // no reference, or the run has no base, the tip's base decides
-                // as it always did ([ruling infra2-18]): the fallback refuses
-                // what it refused, and never passes a run unchecked.
-                const run_base = try floorBase(arena, git, it.tree, opts.main_ref, tip_base);
-                const run_ref = try floorReference(arena, git, run_base, ev.floor, os);
-                const reference = run_ref orelse if (!mem.eql(u8, run_base, tip_base)) try floorReference(arena, git, tip_base, ev.floor, os) else null;
-                if (reference) |ref| {
-                    const fc = try floorProblem(&ctx, it, ref, run_base);
-                    if (fc.problem) |p| {
-                        if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                        continue;
-                    }
-                    floor_line = if (fc.moved.len == 0)
-                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
-                    else
-                        try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved or left the build{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
-                } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
-            };
-            accepted = true;
-            try report.ok("{s} on {s}: {s}, {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", it.file, st.how });
-            for (it.shown) |s| {
-                try report.ok("  {s}", .{s});
-                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
-            }
-            if (floor_line) |s| {
-                try report.ok("  {s}", .{s});
-                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
-            }
-            for (flaky_lines) |s| {
-                try report.ok("  {s}", .{s});
-                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
-            }
-            break;
+                floor_line = if (fc.moved.len == 0)
+                    try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
+                else
+                    try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved or left the build{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
+            } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
+        };
+        try report.ok("{s} on {s}: {s}, {s}{s}", .{ kind_text, os_text, it.file, gate_how, decides });
+        for (it.shown) |sl| {
+            try report.ok("  {s}", .{sl});
+            try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kind_text, os_text, sl }));
         }
-        if (!accepted) try report.missing("{s} on {s}: {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", nearest orelse "no log of it in the evidence directory" });
+        if (floor_line) |sl| {
+            try report.ok("  {s}", .{sl});
+            try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kind_text, os_text, sl }));
+        }
+        for (flaky_lines) |sl| {
+            try report.ok("  {s}", .{sl});
+            try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kind_text, os_text, sl }));
+        }
     }
 
     // 1b. A release build's graph (queue 244, [ruling infra1-2]): every
@@ -4473,6 +4548,13 @@ fn readTree(arena: Allocator, io: Io, root: []const u8) ![]const EvidenceFile {
         const text = try Io.Dir.cwd().readFileAlloc(io, full, arena, .limited(256 << 20));
         try out.append(arena, .{ .path = rel, .text = text });
     }
+    // By path, not the walk's order (which the file system decides): where
+    // two runs tie, the report is the same on every machine (lane mgfix1).
+    mem.sort(EvidenceFile, out.items, {}, struct {
+        fn lessThan(_: void, a: EvidenceFile, b: EvidenceFile) bool {
+            return mem.lessThan(u8, a.path, b.path);
+        }
+    }.lessThan);
     return out.items;
 }
 
