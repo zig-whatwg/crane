@@ -132,3 +132,25 @@ test "an orphan embed element leaves nothing at its Browser's end" {
 test "an orphan object element leaves nothing at its Browser's end" {
     try orphan("object", null);
 }
+
+// The node types whose arena state already had a sweep that returns it: held
+// to the same zero, so the rule above (and tools/lint_refcount's) stays true
+// for them.
+
+test "an orphan link element leaves nothing at its Browser's end" {
+    try orphan("link", null);
+}
+
+test "orphan audio, video and track elements leave nothing at their Browser's end" {
+    try orphan("audio", null);
+    try orphan("video", null);
+    try orphan("track", null);
+}
+
+test "an orphan processing instruction leaves nothing at its Browser's end" {
+    var nodes: real_nodes.Nodes = undefined;
+    try nodes.open(testing.allocator);
+    defer nodes.close();
+    const document = try nodes.document();
+    _ = try interfaces.Document.call_createProcessingInstruction(document, real_nodes.str("xml-stylesheet"), real_nodes.str("href=\"a.css\""));
+}
