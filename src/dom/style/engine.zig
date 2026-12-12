@@ -241,6 +241,11 @@ pub const StyleEngine = struct {
     /// metaElementColorSchemeChanged walk on every change). Set at first:
     /// nothing has run it for this document.
     page_color_schemes_dirty: bool = true,
+    /// A registered sheet owner moved by DOM "move" (`movingSteps`): it ran
+    /// no removing or insertion steps, so `owners` may be out of tree order
+    /// until `orderOwners` sorts it - once, at the next read of the list.
+    /// A byte of the tail padding, as the two above.
+    owners_unordered: bool = false,
 
     /// What `rare` holds.
     pub const Rare = struct {
@@ -766,6 +771,7 @@ pub const StyleEngine = struct {
     /// script puts at the front of n siblings costs O(n) steps, not the
     /// O(n) comparisons of a walk back from the end.
     fn insertOwner(self: *StyleEngine, owner: Owner) Error!void {
+        self.orderOwners();
         const node = instance_bridge.getNodeBase(owner.element) orelse return self.owners.append(self.allocator, owner);
         const steps = self.orderSteps();
         const items = self.owners.items;
@@ -778,6 +784,42 @@ pub const StyleEngine = struct {
             if (ownerPrecedes(items[mid], node, steps)) lo = mid + 1 else hi = mid;
         }
         try self.owners.insert(self.allocator, lo, owner);
+    }
+
+    /// A registered owner was moved by DOM "move" (`movingSteps`): the
+    /// list is put back in tree order at its next read, and the active
+    /// sheets are rebuilt.
+    fn ownerMoved(self: *StyleEngine) void {
+        self.owners_unordered = true;
+        self.sheetsChanged();
+    }
+
+    /// `owners` back in tree order after a move (`ownerMoved`): one stable
+    /// sort, the dead entries dropped and the unconnected ones last. Blink
+    /// takes a moved candidate out of its TreeOrderedList and adds it back
+    /// (HTMLLinkElement::RemovedFrom and InsertedInto during an atomic move);
+    /// a moved subtree's owners move together here, so they are placed once
+    /// for all, after the move.
+    fn orderOwners(self: *StyleEngine) void {
+        if (!self.owners_unordered) return;
+        self.owners_unordered = false;
+        var i: usize = 0;
+        while (i < self.owners.items.len) {
+            if (!self.owners.items[i].live()) {
+                _ = self.owners.orderedRemove(i);
+                continue;
+            }
+            i += 1;
+        }
+        std.mem.sort(Owner, self.owners.items, self.orderSteps(), struct {
+            fn lessThan(steps: ?*usize, a: Owner, b: Owner) bool {
+                const na = instance_bridge.getNodeBase(a.element) orelse return false;
+                const nb = instance_bridge.getNodeBase(b.element) orelse return false;
+                if (na.is_connected != nb.is_connected) return na.is_connected;
+                if (!na.is_connected) return false;
+                return precedes(na, nb, steps);
+            }
+        }.lessThan);
     }
 
     /// HTML 4.2.5.1's re-run trigger for the page's supported color schemes
@@ -953,7 +995,9 @@ pub const StyleEngine = struct {
     /// CSSOM 6.2's final CSS style sheets of the document, enabled and
     /// matching.
     fn buildActive(self: *StyleEngine, document: *runtime.Instance, active: *Active) Error!void {
-        // Owners in tree order: `owners` keeps them so (`insertOwner`).
+        // Owners in tree order: `owners` keeps them so (`insertOwner`,
+        // `orderOwners` after a move).
+        self.orderOwners();
         var owners: std.ArrayList(*runtime.Instance) = .empty;
         defer owners.deinit(self.allocator);
         // A sheet in a shadow tree is that tree's, not the document's.
@@ -4072,7 +4116,7 @@ pub fn movingSteps(node: *NodeBase, old_parent: ?*NodeBase) void {
     if (hooks.sheetOf(owner) == null) return;
     const document = (interfaces.Node.get_ownerDocument(owner) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
-    engine.sheetsChanged();
+    engine.ownerMoved();
 }
 
 /// CSSOM View's layout-dependent reads of `element` - getBoundingClientRect,
@@ -5104,6 +5148,7 @@ pub fn scopeSheets(scope: *runtime.Instance, out: *std.ArrayList(*SheetRecord), 
     const scope_node = instance_bridge.getNodeBase(scope) orelse return;
     const document = if (scope_node.node_type == NodeBase.DOCUMENT_NODE) scope else ((interfaces.Node.get_ownerDocument(scope) catch null) orelse return);
     const engine = hooks.engineOf(document) orelse return;
+    engine.orderOwners();
     var owners: std.ArrayList(*runtime.Instance) = .empty;
     defer owners.deinit(allocator);
     for (engine.owners.items) |o| {
