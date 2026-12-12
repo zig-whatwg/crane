@@ -19,6 +19,7 @@ const testing = std.testing;
 const Browser = @import("browser").Browser;
 const storage = @import("storage");
 const platform = @import("platform");
+const profile_page = @import("profile_page.zig");
 
 const page_url = "https://example.test/";
 
@@ -395,6 +396,122 @@ fn workerAndPageSideBySide() !void {
 
 test "a worker's IndexedDB transactions and the page's commit on the storage sequence side by side" {
     try onThread(workerAndPageSideBySide);
+}
+
+/// Posts a job that does nothing to the Browser's storage sequence every
+/// `period_ms` until stopped: the jobs a chain of storage operations posts
+/// as it moves, one per operation, paced as a slow disk paces them (GH #406:
+/// on server2 beside six writers fsyncing 128 MB files and 32 busy loops, a
+/// commit took 4.3 s on average and up to 12.7 s).
+const Pacer = struct {
+    sequence: *storage.StorageSequence,
+    period_ms: u64,
+    jobs: [max_jobs]storage.sequence.Job = @splat(.{ .run = nothing, .drop = nothing }),
+    stopped: std.atomic.Value(bool) = .init(false),
+    thread: ?std.Thread = null,
+
+    const max_jobs = 1000;
+
+    fn nothing(job: *storage.sequence.Job) void {
+        _ = job;
+    }
+
+    fn start(self: *Pacer) !void {
+        self.thread = try std.Thread.spawn(.{}, pace, .{self});
+    }
+
+    fn pace(self: *Pacer) void {
+        for (&self.jobs) |*job| {
+            if (self.stopped.load(.acquire)) return;
+            self.sequence.post(job);
+            std.Io.sleep(testing.io, .fromMilliseconds(@intCast(self.period_ms)), .awake) catch {};
+        }
+    }
+
+    /// Before the Browser ends: the sequence is the Browser's.
+    fn stop(self: *Pacer) void {
+        self.stopped.store(true, .release);
+        if (self.thread) |thread| thread.join();
+        self.thread = null;
+    }
+};
+
+/// The guard the two tests below give the settle-wait: short, so that a
+/// chain three times its length is quick to run.
+const short_guard_ns: u64 = 2 * std.time.ns_per_s;
+
+fn chainLongerThanTheGuard() !void {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const profile = try profilePath(&tmp);
+    defer testing.allocator.free(profile);
+    const browser = try openPage(profile);
+    defer browser.deinit();
+    const sequence = sequenceOf(browser) orelse return error.NoSequence;
+    // The page's chain moves all along - a job taken every 50 ms - and
+    // settles at three times the guard's length.
+    var pacer: Pacer = .{ .sequence = sequence, .period_ms = 50 };
+    try pacer.start();
+    defer pacer.stop();
+    try launch(browser,
+        \\await new Promise(resolve => setTimeout(resolve, 6000));
+        \\return 'settled';
+    );
+    const answer = try profile_page.awaitAnswer(browser, short_guard_ns);
+    defer testing.allocator.free(answer);
+    try testing.expectEqualStrings("settled", answer);
+}
+
+test "the settle-wait's guard bounds a stall, not the chain: a page that settles after three times the guard, its storage sequence taking a job every 50 ms, is answered" {
+    try onThread(chainLongerThanTheGuard);
+}
+
+fn heldSequenceNeverSettles() !void {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const profile = try profilePath(&tmp);
+    defer testing.allocator.free(profile);
+    const browser = try openPage(profile);
+    defer browser.deinit();
+    const sequence = sequenceOf(browser) orelse return error.NoSequence;
+    var held: Held = .{};
+    // Set before the Browser ends, whatever happens below (its end waits
+    // for the sequence).
+    defer held.gate.set();
+    sequence.post(&held.job);
+    // A storage operation behind the held job: the chain stops there.
+    try launch(browser,
+        \\await caches.keys();
+        \\return 'answered';
+    );
+    const start = platform.monotonicNow().ns;
+    try testing.expectError(error.NeverSettled, profile_page.awaitAnswer(browser, short_guard_ns));
+    try testing.expect(platform.monotonicNow().ns - start >= short_guard_ns);
+    // Let go, the operation runs and the page is answered.
+    held.gate.set();
+    const answer = try profile_page.awaitAnswer(browser, profile_page.guard_ns);
+    defer testing.allocator.free(answer);
+    try testing.expectEqualStrings("answered", answer);
+}
+
+test "the settle-wait fails a page whose storage operation waits behind a held sequence: error.NeverSettled once the guard's length passes with no job taken" {
+    try onThread(heldSequenceNeverSettles);
+}
+
+fn noProfileGuardBoundsTheWait() !void {
+    const browser = try openPage(null);
+    defer browser.deinit();
+    try testing.expect(sequenceOf(browser) == null);
+    try launch(browser,
+        \\await new Promise(() => {});
+    );
+    const start = platform.monotonicNow().ns;
+    try testing.expectError(error.NeverSettled, profile_page.awaitAnswer(browser, short_guard_ns));
+    try testing.expect(platform.monotonicNow().ns - start >= short_guard_ns);
+}
+
+test "with no profile directory the settle-wait's guard bounds the whole wait: error.NeverSettled for a promise that never settles" {
+    try onThread(noProfileGuardBoundsTheWait);
 }
 
 fn noProfileNoSequence() !void {
