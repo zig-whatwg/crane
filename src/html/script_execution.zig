@@ -901,8 +901,9 @@ fn markReadyNow(allocator: std.mem.Allocator, script_element: *runtime.Instance,
     };
     if ((document_had_engine and !document_realm.hasEngine()) or runtime.SlabAllocator.generationOf(document) != document_generation) return;
     // "The end" step 7 waits for the document's as-soon-as-possible
-    // scripts: the drain may have emptied them.
-    dom.document_lifecycle.loadDelayMayHaveEnded(document);
+    // scripts: the drain may have emptied them - a script's end, whose
+    // queued load looks at the delay again (Document's QueuedLoad).
+    dom.document_lifecycle.scriptLoadDelayMayHaveEnded(document);
 }
 
 /// `script_element`, a script `parser_document`'s parser waits on, is ready
@@ -4187,7 +4188,7 @@ fn finishFetch(self: *ClassicScriptFetch, ending: FetchEnding) void {
     self.allocator.destroy(self);
     // A script that never ran still leaves nothing to wait for once its
     // fetch is over - unless the page itself is going.
-    if (ending == .settled and document_live) dom.document_lifecycle.loadDelayMayHaveEnded(document);
+    if (ending == .settled and document_live) dom.document_lifecycle.scriptLoadDelayMayHaveEnded(document);
 }
 
 // =============================================================================
