@@ -1279,6 +1279,33 @@ test "the summary: the harness's median and p95 over loaded pages, failures apar
     try testing.expectEqual(@as(u32, 1), s.sites[1].failed);
 }
 
+test "the process tree's figures: CPU median and max, footprint and resident peaks, over the timed samples only" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const samples = [_]ProcSample{
+        // The warm-up's: before the timed start, not counted.
+        .{ .t_ms = 100, .cpu_percent = 900, .footprint_mb = 999, .resident_mb = 999, .processes = 1 },
+        .{ .t_ms = 600, .cpu_percent = 100, .footprint_mb = 200, .resident_mb = 300, .processes = 1 },
+        .{ .t_ms = 1600, .cpu_percent = 300, .footprint_mb = 250, .resident_mb = 280, .processes = 2 },
+        .{ .t_ms = 2600, .cpu_percent = 200, .footprint_mb = 220, .resident_mb = 350, .processes = 2 },
+    };
+    const timed = try processFigures(arena, &samples, 500);
+    try testing.expectEqual(@as(?f64, 200), timed.cpu_percent_median); // index 3/2 = 1 of 100, 200, 300
+    try testing.expectEqual(@as(?f64, 300), timed.cpu_percent_max);
+    try testing.expectEqual(@as(f64, 250), timed.footprint_peak_mb);
+    // The resident size peaks apart from the footprint.
+    try testing.expectEqual(@as(f64, 350), timed.resident_peak_mb);
+
+    const all = try processFigures(arena, &samples, null);
+    try testing.expectEqual(@as(?f64, 900), all.cpu_percent_max);
+    try testing.expectEqual(@as(f64, 999), all.resident_peak_mb);
+
+    const none = try processFigures(arena, &.{}, null);
+    try testing.expectEqual(@as(?f64, null), none.cpu_percent_median);
+    try testing.expectEqual(@as(f64, 0), none.resident_peak_mb);
+}
+
 test "the command lines: Crane's CDP port with MCP off; Chrome headless with a profile of its own" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
