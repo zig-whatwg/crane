@@ -39,6 +39,7 @@ pub const Implementation = struct {
     parsing_stopped: *const fn (document: *runtime.Instance) void,
     finish_loading: *const fn (document: *runtime.Instance) void,
     load_delay_may_have_ended: *const fn (document: *runtime.Instance) void,
+    script_load_delay_may_have_ended: *const fn (document: *runtime.Instance) void,
     script_delivery_discarded: *const fn (document: *runtime.Instance, removed_parser_blocker: bool) void,
     delays_load_event: *const fn (document: *runtime.Instance) bool,
     /// Whether `document`'s own load is under way (`loadUnderWay`).
@@ -185,6 +186,16 @@ pub fn finishLoading(document: *runtime.Instance) void {
 pub fn loadDelayMayHaveEnded(document: *runtime.Instance) void {
     const impl = implementation.get() orelse return;
     impl.load_delay_may_have_ended(document);
+}
+
+/// `loadDelayMayHaveEnded` for a script's delay: the as-soon-as-possible
+/// scripts drained, or a script's fetch settled. A load this queues looks at
+/// the delay again when its task runs, as Blink's and WebKit's posted checks
+/// do after a script; one queued by any other delay's end fires (Document's
+/// QueuedLoad says why).
+pub fn scriptLoadDelayMayHaveEnded(document: *runtime.Instance) void {
+    const impl = implementation.get() orelse return;
+    impl.script_load_delay_may_have_ended(document);
 }
 
 /// A delivery owner relinquished its preparation and load delay. Recheck
