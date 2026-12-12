@@ -443,7 +443,9 @@ pub const AsyncIteratorSteps = struct {
 pub const ModuleRecord = opaque {};
 
 /// An `import()` in flight: the host owns it from `loadImportedModule` until
-/// `finishDynamicImport`.
+/// `finishDynamicImport` - or `discardDynamicImport`, when the import's
+/// document is destroyed and its promise never settles. Exactly one of the
+/// two ends it.
 pub const ImportRequest = opaque {};
 
 /// A ModuleRequest Record: a specifier and its `type` import attribute.
@@ -655,7 +657,7 @@ pub const HostHooks = struct {
     /// Absent means false: shared memory cannot be serialized or received.
     crossOriginIsolatedCapability: ?*const fn (host: ?*anyopaque, realm: Context) bool = null,
     /// HostLoadImportedModule for `import()` [module_scripts]: the host owns
-    /// `request` until `finishDynamicImport`.
+    /// `request` until `finishDynamicImport` or `discardDynamicImport`.
     loadImportedModule: ?*const fn (host: ?*anyopaque, realm: Context, referrer: ImportReferrer, specifier: []const u8, type_attribute: ?[]const u8, request: *ImportRequest) void = null,
     /// HostGetImportMetaProperties [module_scripts]: `import.meta.url` of the
     /// module the host defined as `module_host_defined`. "" when the host no
@@ -2512,6 +2514,21 @@ pub inline fn evaluateModule(realm: Context, record: *ModuleRecord) Error!Module
 pub inline fn finishDynamicImport(request: *ImportRequest, outcome: DynamicImportOutcome) void {
     comptime gate(.module_scripts, "finishDynamicImport");
     impl.finishDynamicImport(request, outcome);
+}
+
+/// Ends the host's ownership of `request` WITHOUT settling its promise: the
+/// engine lets go of what it kept for the import (the realm and the promise
+/// capability) and runs no script. For an import whose document is
+/// destroyed: HTML "destroy a document" aborts it - step 2 of "abort a
+/// document" cancels its fetches, "discarding any tasks queued for them" -
+/// and removes its tasks (step 5), so FinishLoadingImportedModule never
+/// runs and the promise stays pending. Blink's design: its
+/// ScriptPromiseResolver is detached at ContextDestroyed and never settles
+/// (DynamicImportTreeClient::NotifyModuleTreeLoadFinished returns once the
+/// context is gone).
+pub inline fn discardDynamicImport(request: *ImportRequest) void {
+    comptime gate(.module_scripts, "discardDynamicImport");
+    impl.discardDynamicImport(request);
 }
 
 pub inline fn releaseModuleRecord(record: *ModuleRecord) void {

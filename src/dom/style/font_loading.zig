@@ -2253,7 +2253,19 @@ const UsedFonts = struct {
 /// CSS Fonts 4 §5.2: discover only fonts needed by rendered text. Read
 /// borrowed text through the owning DOM hook, never another impl's state.
 /// `selection`: the rendering step's resource selection, if one asks.
-pub fn selectUsedFonts(set: *Set, selection: ?*ResourceSelection) !void {
+/// What a step may skip (resource_loading.renderingSteps): the elements
+/// whose style is the one it had at `since` (engine.styleUnchangedSince)
+/// generate no text the last step did not read. `prior_entries` is how
+/// many faces the last step looked for; a step that looks for more reads
+/// everything. Their text nodes are always read: a text can be new under
+/// an unchanged element.
+pub const Skip = struct {
+    since: ?@import("engine.zig").StyleMark = null,
+    now: ?@import("engine.zig").StyleMark = null,
+    prior_entries: ?*usize = null,
+};
+
+pub fn selectUsedFonts(set: *Set, selection: ?*ResourceSelection, skip: Skip) !void {
     const document = set.liveDocument() orelse return;
     if (set.retired or set.members.items.len == 0) return;
     const hold = engine.holdTeardowns(set.realm);
@@ -2261,6 +2273,10 @@ pub fn selectUsedFonts(set: *Set, selection: ?*ResourceSelection) !void {
     var selector = try UsedFonts.init(set);
     defer selector.deinit();
     if (selector.entries.items.len == 0) return;
+    const entries = selector.entries.items.len;
+    const prior = if (skip.prior_entries) |p| p.* else 0;
+    if (skip.prior_entries) |p| p.* = entries;
+    const since: ?@import("engine.zig").StyleMark = if (entries <= prior) skip.since else null;
     const bridge = @import("../instance_bridge.zig");
     const NodeBase = @import("../node_base.zig").NodeBase;
     const root = bridge.getNodeBase(document) orelse return;
@@ -2277,6 +2293,7 @@ pub fn selectUsedFonts(set: *Set, selection: ?*ResourceSelection) !void {
             try selector.selectText(held.style, text);
         } else if (node.node_type == NodeBase.ELEMENT_NODE) {
             try selector.selectControl(selection, instance);
+            if (since) |s| if (skip.now) |n| if (@import("engine.zig").styleUnchangedSince(instance, s, n)) continue;
             for ([_][]const u8{ "before", "after" }) |pseudo| {
                 ResourceSelection.noteRead(selection);
                 const held = (try @import("engine.zig").computedStyle(instance, pseudo)) orelse continue;
@@ -2324,7 +2341,7 @@ pub fn flushSettledReady(set: *Set) !void {
     const style = hooks.engineOf(document) orelse return;
     const resources = style.resourceState() orelse return;
     if (!resources.pending or !document_activity.fullyActive(document, resources.document_generation)) return;
-    try selectUsedFonts(set, null);
+    try selectUsedFonts(set, null, .{});
 }
 
 const InstanceLink = struct {

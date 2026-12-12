@@ -353,6 +353,7 @@ pub fn evaluateModule(_: Context, _: *engine.ModuleRecord) Error!engine.ModuleEv
     return error.NotSupported;
 }
 pub fn finishDynamicImport(_: *engine.ImportRequest, _: engine.DynamicImportOutcome) void {}
+pub fn discardDynamicImport(_: *engine.ImportRequest) void {}
 pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 
 // 4.4 Invoking callbacks

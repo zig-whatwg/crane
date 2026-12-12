@@ -1878,11 +1878,23 @@ test "protocol: a realm made around a WindowProxy that runs out of memory at any
     // attach a global again. So at every failure point: the Crane
     // allocations of the new realm (its realm record, its state) are freed, its context is gone, and script holding the proxy
     // sees V8's one state for a proxy with no global - member reads throw
-    // TypeError "no access".
+    // TypeError "no access". And the Window the host made for a realm that
+    // was then undone goes back to its scope's heap (GH #323): the agent's
+    // own scope counts what it still holds at its end.
+    var leaked_heap_blocks: usize = 0;
+    try sweepRealmsAroundAProxy(&leaked_heap_blocks);
+    try std.testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+/// The sweep of the test above, its agent closed - and its scope ended,
+/// `leaked_heap_blocks` counting what the scope's heap still held - when it
+/// returns.
+fn sweepRealmsAroundAProxy(leaked_heap_blocks: *usize) !void {
     defer test_agent.close();
     var host_page: WindowHost = .{};
     const page = try windowRealm(&host_page, false, .new_window_proxy);
     defer protocol.destroyWindowRealm(page, .global_detached);
+    test_agent.own_scope.?.heap_leak_count_out = leaked_heap_blocks;
     var failed: usize = 0;
     var index: usize = 0;
     const made = while (index < 2000) : (index += 1) {

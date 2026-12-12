@@ -59,6 +59,7 @@ const Instance = @import("instance.zig").Instance;
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
 const instance_lifecycle = @import("instance_lifecycle.zig");
 const gc_integration = @import("gc_integration.zig");
+const BrowserScope = @import("browser_scope.zig").BrowserScope;
 
 /// Cleanup phases in order of execution
 /// These must be cleaned up in this order to avoid use-after-free
@@ -120,6 +121,17 @@ pub const CleanupCoordinator = struct {
     /// never releases stays with its Browser's slab, as before.
     deferred_storage: std.ArrayListUnmanaged(DeferredStorage) = .empty,
 
+    /// The scopes of instances whose release `deferred_storage` could not
+    /// take (out of memory, `deferStorageRelease`): their slots carry
+    /// instance_lifecycle's `storage_release_pending`, and
+    /// `releaseDeferredStorage` walks these scopes' slots for it. No
+    /// allocation: a teardown is one Browser's, so one entry is the rule and
+    /// four are room to spare.
+    pending_scopes: [max_pending_scopes]*BrowserScope = undefined,
+    pending_scope_count: usize = 0,
+
+    const max_pending_scopes = 4;
+
     const Self = @This();
 
     /// Initialize a new cleanup coordinator
@@ -143,16 +155,42 @@ pub const CleanupCoordinator = struct {
     }
 
     /// `instance`, torn down by this teardown and provably never reached by
-    /// an engine object, gives its storage back at the teardown's end. Out
-    /// of memory, it keeps the storage until its Browser ends - what every
-    /// such instance did before.
+    /// an engine object, gives its storage back at the teardown's end
+    /// (`releaseDeferredStorage`) - out of memory too. A list that cannot
+    /// take the record leaves it on the slot instead, with no allocation:
+    /// instance_lifecycle's `storage_release_pending` bit, and its scope on
+    /// this coordinator for the walk at the end. It was dropped there, and
+    /// the storage stayed issued until the Browser ended (GH #317: a
+    /// realm's Location after an out-of-memory navigation, 22 to 139 per
+    /// test).
     pub fn deferStorageRelease(self: *Self, instance: *Instance, generation: u64) void {
-        self.deferred_storage.append(self.allocator, .{ .instance = instance, .generation = generation }) catch return;
+        self.deferred_storage.append(self.allocator, .{ .instance = instance, .generation = generation }) catch {
+            // Only while the slot still holds the instance handed over: the
+            // bit is the slot's, and a reissued slot is another's.
+            if (SlabAllocator.generationOf(instance) != generation) return;
+            instance_lifecycle.markStorageReleasePending(instance);
+            self.notePendingScope(BrowserScope.ofInstance(instance));
+        };
+    }
+
+    /// `scope` has a slot `releaseDeferredStorage` must find by its bit.
+    fn notePendingScope(self: *Self, scope: *BrowserScope) void {
+        for (self.pending_scopes[0..self.pending_scope_count]) |known| if (known == scope) return;
+        if (self.pending_scope_count == max_pending_scopes) {
+            // More Browsers than one teardown reaches: the slot keeps its
+            // bit, and its Browser's end reports it.
+            std.log.scoped(.heap).err("a cleanup coordinator met more than {d} Browsers' instances it could not record: one keeps its storage until its Browser ends", .{max_pending_scopes});
+            return;
+        }
+        self.pending_scopes[self.pending_scope_count] = scope;
+        self.pending_scope_count += 1;
     }
 
     /// The teardown's last phase is done: return the storage handed over,
     /// each only while its slot still holds the instance handed over (the
     /// generation) and its cleanup completed - never twice, never a newcomer's.
+    /// Then the releases no record could hold: each scope's slots that carry
+    /// `storage_release_pending` (`deferStorageRelease`), by the same rule.
     pub fn releaseDeferredStorage(self: *Self) void {
         for (self.deferred_storage.items) |deferred| {
             if (SlabAllocator.generationOf(deferred.instance) != deferred.generation) continue;
@@ -160,6 +198,8 @@ pub const CleanupCoordinator = struct {
             gc_integration.releaseStorage(deferred.instance);
         }
         self.deferred_storage.clearAndFree(self.allocator);
+        for (self.pending_scopes[0..self.pending_scope_count]) |scope| _ = scope.releasePendingStorage();
+        self.pending_scope_count = 0;
     }
 
     /// Begin context teardown
