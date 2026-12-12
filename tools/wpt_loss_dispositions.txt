@@ -2569,3 +2569,10 @@ kind = user-ruling
 why = #216 (merged 0e1dc1c71): a Web IDL member whose impl body only returns NotImplemented is no longer exposed to script; the lost subtests are idlharness "member exists" checks for those stub members (1 subtest, 'namedItem method with no argument' reads document.all.namedItem.length; HTMLAllCollection #226). No behaviour test lost a subtest. Ruled loss expose1-18, accounted per file in lane expose1-b2's targeted A/B (290 subtests) and in generation 243's per-file table.
 date = 2026-12-08
 decision = the user's own request of 2026-12-08 (GH #216, opened at the user's direction: expose only implemented members, hide stubs at compile time; and "re-run the wpt progress report so we can get a more accurate number")
+
+[html/browsers/origin/cross-origin-objects/cross-origin-objects.html]
+generation = 245
+kind = user-ruling
+why = 81 -> 78 in generation 245 (main fdd0117335; generation 244 was main 9e612343f1): "Only certain properties are usable as cross-origin this objects" (same-origin + document.domain, cross-site, cross-origin) fail with "Should throw when calling window.__wptrunner_testdriver_callback with cross-origin this object": since vendor1 (merged ccb8a5026) the runner is an in-process WebDriver client of Crane's shipped remote end and Execute Async Script installs wptrunner's window.__wptrunner_testdriver_callback as a plain built-in resolve function, as chromedriver does, so the test's own-property walk meets a function that does not throw for a cross-origin this. Ruled [ruling vendor1-5]: Safari fails identically and Chrome failed earlier; upstream web-platform-tests/wpt#66456 filed.
+date = 2026-12-10
+decision = main's ruling vendor1-5 (tmp/plans/held-files.md, 11:49 AM ET 2026-12-10), taken on its recommendation under the user's standing 2026-12-02 instruction to go with main's recommendation
