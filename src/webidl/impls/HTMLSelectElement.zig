@@ -65,12 +65,18 @@ pub const InternalState = struct {
     selectedcontent_pending: bool = false,
 
     /// What the state owns, without its element (dom.orphan_states): the
-    /// custom validity message and the ValidityState a native read made (one
+    /// custom validity message, and the ValidityState, labels NodeList,
+    /// options and selectedOptions collections a native read made (one
     /// script read is its wrapper's; GH #414 - an orphan never runs the
-    /// element's `deinit`). The collections are the element's to release
-    /// (`deinit`).
+    /// element's `deinit`, which hands them back: there each goes whole now,
+    /// runtime.gc.releaseOwned, as here).
     pub fn deinit(self: *InternalState) void {
         self.validation.deinit(self.allocator);
+        self.labels.orphaned();
+        if (!self.options_traced) if (forms.liveChild(self.options, self.options_generation)) |child| runtime.gc.releaseOwned(child);
+        self.options = null;
+        if (!self.selected_options_traced) if (forms.liveChild(self.selected_options, self.selected_options_generation)) |child| runtime.gc.releaseOwned(child);
+        self.selected_options = null;
         self.typeahead.deinit(self.allocator);
     }
 };

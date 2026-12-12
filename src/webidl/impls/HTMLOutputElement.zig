@@ -31,11 +31,13 @@ pub const InternalState = struct {
     default_value_override: ?runtime.DOMString = null,
 
     /// What the state owns, without its element (dom.orphan_states): the
-    /// custom validity message, the ValidityState a native read made (one
-    /// script read is its wrapper's; GH #414 - an orphan never runs the
-    /// element's `deinit`) and the default value override.
+    /// custom validity message, the ValidityState and labels NodeList a
+    /// native read made (one script read is its wrapper's; GH #414 - an
+    /// orphan never runs the element's `deinit`, which hands them back) and
+    /// the default value override.
     pub fn deinit(self: *InternalState) void {
         self.validation.deinit(self.allocator);
+        self.labels.orphaned();
         if (self.default_value_override) |*value| value.deinit(self.allocator);
         self.default_value_override = null;
     }
