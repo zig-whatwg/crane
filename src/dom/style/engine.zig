@@ -1638,8 +1638,13 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         } else false;
         if (must_resolve) {
             // Resolved while the update still owes its subtree a walk: the
-            // walk may not take its serial as its descendants' (Walk.resolved).
-            if (state.walk.subtree) state.walk.resolved = true;
+            // walk may not take its serial as its descendants' (Walk.resolved)
+            // unless the resolution kept it - a kept serial is the one their
+            // caches hold (the keep below reuses it), so only a moved one
+            // orphans them. Set after the resolution, where the kept serial
+            // is known.
+            const serial_before: u32 = if (state.cached) |c| c.serial else 0;
+            const subtree_marked = state.walk.subtree;
             if (forced == null) forced = script_timing.beginForcedStyleRecalculation(document);
             var reads: selector_matching.StateReads = .{};
             const event = styleChangeEvent(state.cached, res.key, is_focused_now, parent_base_serial, parent_volatile);
@@ -1703,6 +1708,10 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
                 .generated = res.generated,
                 .child_explicit_inheritance = child_explicit_inheritance,
             });
+            // A moved serial is the one the descendants' caches do not hold:
+            // the update's walk of this subtree may not take it as theirs
+            // (Walk.resolved). A kept one is, so they stand.
+            if (subtree_marked and state.cached.?.serial != serial_before) state.walk.resolved = true;
         }
         const cached = state.cached.?;
         if (i == lineage.items.len - 1) {
