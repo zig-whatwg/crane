@@ -92,8 +92,9 @@ pub const Options = struct {
     /// Chrome's `--renderer-process-limit=<n>` (content_switches.cc
     /// kRendererProcessLimit): how many renderers - Browsers on threads of
     /// their own sharing their context's Profile - a context's tabs may run
-    /// on (lane conc1 B2, GH #208). Null: 1, until every state a context's
-    /// tabs share is its Profile's (tmp/plans/conc1-design.md section 9).
+    /// on (lane conc1 B2, GH #208). Null: this machine's
+    /// `RendererPool.defaultCap` (lane conc1 B6b); 1 keeps every tab of a
+    /// context on one Browser, with no Profile.
     renderer_process_limit: ?u32 = null,
 
     // Model Context Protocol (Crane's built-in chrome-devtools-mcp tools).
@@ -1367,9 +1368,10 @@ pub fn browserConfigWith(options: Options, rules: ?*ProxyRules, profile: ?*brows
     return config;
 }
 
-/// The default context's Profile (lane conc1 B2, GH #208): made when
-/// --renderer-process-limit lets the default context run more than one
-/// renderer - with the profile directory in use (--user-data-dir, not
+/// The default context's Profile (lane conc1 B2, GH #208): made when the
+/// renderer limit lets the default context run more than one renderer - by
+/// default (`RendererPool.defaultCap`, lane conc1 B6b), unless
+/// --renderer-process-limit=1 - with the profile directory in use (--user-data-dir, not
 /// --isolated), which is then the Profile's, its lock, stores and timers
 /// shared by every renderer of the context (lane conc1 B5c-1); null
 /// otherwise, and the default Browser is made as before, alone in its

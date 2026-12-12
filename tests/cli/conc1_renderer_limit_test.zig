@@ -22,7 +22,7 @@ test "--renderer-process-limit: a whole number from 1, either spelling; none giv
     try testing.expectError(error.InvalidRendererLimit, crane.parseOptions(&.{"--renderer-process-limit=many"}, &bad));
 }
 
-test "the default context's Profile: made for a limit above 1 - with the profile directory when one is in use - else none" {
+test "the default context's Profile: made for a limit above 1 - the default, defaultCap - with the profile directory when one is in use; none for a limit of 1" {
     var bad: []const u8 = "";
     // A real directory: the Profile opens its stores there (and locks it).
     var tmp = testing.tmpDir(.{});
@@ -32,7 +32,9 @@ test "the default context's Profile: made for a limit above 1 - with the profile
     const dir_arg = try std.fmt.allocPrint(testing.allocator, "--user-data-dir={s}", .{path});
     defer testing.allocator.free(dir_arg);
     const cases = [_]struct { args: []const []const u8, made: bool }{
-        .{ .args = &.{}, .made = false },
+        // None given: the default limit, defaultCap - at least Chrome's 3
+        // (lane conc1 B6b, [ruling conc1-52]).
+        .{ .args = &.{}, .made = true },
         .{ .args = &.{"--renderer-process-limit=1"}, .made = false },
         .{ .args = &.{ "--renderer-process-limit=4", dir_arg }, .made = true },
         .{ .args = &.{ "--renderer-process-limit=4", "--user-data-dir=/nonexistent/conc1", "--isolated" }, .made = true },
