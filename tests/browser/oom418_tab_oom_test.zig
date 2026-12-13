@@ -180,7 +180,8 @@ test "a crashed Browser's localStorage writes of its crashing task are lost, its
     const profile = try browser_mod.Profile.create(testing.allocator, .{});
     defer profile.release();
     const a = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .js_memory_limit = memory_limit });
-    defer a.stop();
+    var a_stopped = false;
+    defer if (!a_stopped) a.stop();
     const b = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
     defer b.stop();
     var open_a: StorageJob = .{ .html = "<!doctype html><body></body>" };
@@ -200,7 +201,17 @@ test "a crashed Browser's localStorage writes of its crashing task are lost, its
         if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
         std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
     }
-    var read: StorageJob = .{ .source = "localStorage.getItem('kept') === '1' && localStorage.getItem('lost') === null" };
-    try storageCall(b, &read);
-    try testing.expect(read.result);
+    // The crashed Browser's whole end - its scope, and the cached areas with
+    // it - before the read: that end writes nothing either. (Read at once,
+    // the end raced the read, and the areas' teardown applied the crashing
+    // task's write in the runs where it came first: a Linux verify run's
+    // alone launch.)
+    a.stop();
+    a_stopped = true;
+    var read_kept: StorageJob = .{ .source = "localStorage.getItem('kept') === '1'" };
+    try storageCall(b, &read_kept);
+    try testing.expect(read_kept.result);
+    var read_lost: StorageJob = .{ .source = "localStorage.getItem('lost') === null" };
+    try storageCall(b, &read_lost);
+    try testing.expect(read_lost.result);
 }
