@@ -112,9 +112,10 @@ fn cheapPageKeepsSixtyHertz() !void {
     const stamps = try numbers(browser, "stamps");
     defer testing.allocator.free(stamps);
     try testing.expectEqual(@as(usize, 8), stamps.len);
-    // Consecutive refresh moments: one 60 Hz interval apart, every time.
+    // Consecutive refresh moments: one 60 Hz interval apart, every time (the
+    // timestamps are coarsened, HR Time's "coarsen time": 0.25 ms of slack).
     for (stamps[1..], stamps[0 .. stamps.len - 1]) |now, before| {
-        try testing.expectApproxEqAbs(@as(f64, 1000.0 / 60.0), now - before, 0.01);
+        try testing.expectApproxEqAbs(@as(f64, 1000.0 / 60.0), now - before, 0.25);
     }
 }
 
