@@ -248,8 +248,9 @@ test "a page that exhausts its heap in a session message the CPU throttle's paus
     // [ruling oom418-3]: a loop reads the kill before every wait, nested
     // ones included. The throttle's pause (BrowserPause.pauseUntilDeadline)
     // runs session messages between tasks; a 30 ms task at rate 1000 owes
-    // about 30 s. The runaway message runs inside that pause, and the tab
-    // must crash long before the debt is paid. (A debugger pause cannot be
+    // 30 s, capped at 10 s (EventLoop.max_throttle_debt_ns). The runaway
+    // message runs inside that pause, and the tab must crash long before
+    // the debt is paid: with the pause's check taken out it came at 10.03 s. (A debugger pause cannot be
     // this nested loop: V8 postpones every interrupt while paused -
     // DebugScope's PostponeInterruptsScope, src/debug/debug.h - so a script
     // the debugger's loop runs cannot be killed until the pause ends.)
@@ -273,7 +274,7 @@ test "a page that exhausts its heap in a session message the CPU throttle's paus
     const crashed = try f.client.waitEventOn("Inspector.targetCrashed", session_a);
     crashed.deinit();
     const elapsed_ms = (platform.monotonicNow().ns - start) / std.time.ns_per_ms;
-    if (elapsed_ms > 10_000) {
+    if (elapsed_ms > 5_000) {
         std.debug.print("the crash came {d} ms after the runaway: the throttle's pause waited out its debt\n", .{elapsed_ms});
         return error.PauseWaitedOutTheDebt;
     }
