@@ -358,9 +358,14 @@ fn broadcast(storage: *runtime.Instance, key: ?[]const u8, old_value: ?[]const u
 }
 
 /// Process start: the step another Browser's change to a shared area runs
-/// on this Browser's window thread (dom.storage_events).
+/// on this Browser's window thread (dom.storage_events); and a document's
+/// unload checkpoints its Browser's cached areas (GH #413, lane conc1
+/// #413-5b: Firefox ends an LSObject's snapshot when its window drops the
+/// database, LSObject::DropDatabase) - a document step only: a worker's end
+/// runs on its own thread, and never reaches the window thread's areas.
 pub fn installHooks() void {
     dom.storage_events.installFire(&fireRemote);
+    dom.unloading_cleanup.installDocumentOnly(&dom.storage_checkpoint.flushRealm);
 }
 
 /// HTML 12.2.1 broadcast steps 3-4 for a change another Browser of the
