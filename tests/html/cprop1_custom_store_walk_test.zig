@@ -244,7 +244,7 @@ fn deadEntriesDoNotPileUp() !void {
     // reached it, every walk's entry held a dead root record (style.custom-
     // shared-3000: 260 walks, ~1 MB).
     try page.run(
-        \\document.head.insertAdjacentHTML('beforeend', '<style>' + cprop1BigRule + ' #list > div { padding-left: var(--v5); }</style>');
+        \\document.head.insertAdjacentHTML('beforeend', '<style>' + cprop1BigRule + ' #list > div { padding-left: var(--v5); transition: opacity 1s; }</style>');
         \\document.body.innerHTML = '<div id="list"></div>';
         \\const list = document.getElementById('list');
         \\for (let i = 0; i < 50; i++) {
@@ -252,8 +252,11 @@ fn deadEntriesDoNotPileUp() !void {
         \\  e.setAttribute('style', 'margin-left: ' + i + 'px');
         \\  list.append(e);
         \\}
+        \\// The page declares a transition: each geometry read is a whole-
+        \\// document style update (as the perf row and the saved-page walks).
         \\for (let w = 0; w < 30; w++) {
         \\  document.documentElement.style.setProperty('--x', String(w));
+        \\  list.lastChild.clientHeight;
         \\  if (getComputedStyle(list.lastChild).getPropertyValue('--v71') !== 'calc(1px + 71px)') throw new Error('walk ' + w);
         \\}
     );
