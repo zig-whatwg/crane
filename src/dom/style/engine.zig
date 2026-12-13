@@ -4642,6 +4642,18 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
     invalidation.childListChanged(parent, node, previous, next, inserted);
 }
 
+/// DOM "adopt" set `node`'s node document from `old` to `new` (the Node
+/// interface's owner calls it beside refcount.nodeDocumentChanged, which
+/// moved `old`'s tree version, and `new`'s when there was an `old`; each is
+/// null when that document has no live counts and nothing moved): the style
+/// invalidation's (invalidation.adoptionHandled; GitHub #427).
+pub fn nodeDocumentChanged(node: *NodeBase, old: ?*runtime.Instance, new: ?*runtime.Instance) void {
+    const previous = old orelse return;
+    if (node.node_type == NodeBase.DOCUMENT_NODE) return;
+    invalidation.adoptionHandled(node, previous);
+    if (new) |document| invalidation.adoptionHandled(node, document);
+}
+
 /// DOM "replace data" for `node`, after its tree version move
 /// (CharacterData's owner calls it beside refcount.characterDataChanged):
 /// the style invalidation's (invalidation.characterDataChanged).
