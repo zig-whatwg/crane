@@ -290,13 +290,22 @@ fn changed(internal: *InternalState) !void {
 /// step 5's conditions fail).
 fn heldStyleOf(internal: *InternalState) !?dom.style.HeldStyle {
     const extra = internal.extra orelse return null;
-    if (!extra.no_object) if (extra.computed_element.get()) |element| {
-        if (try dom.style.hasComputedStyle(element)) return dom.style.computedStyle(element, extra.pseudo);
+    const element = (try styledElementOf(extra)) orelse {
+        // No style (the element left the document, or never had one): the
+        // kept custom names go, with the references on a style it no
+        // longer has.
+        extra.custom_names.clear(internal.allocator);
+        return null;
     };
-    // No style (the element left the document, or never had one): the kept
-    // custom names go, with the references on a style it no longer has.
-    extra.custom_names.clear(internal.allocator);
-    return null;
+    return dom.style.computedStyle(element, extra.pseudo);
+}
+
+/// A computed declaration's element, when it has a computed style.
+fn styledElementOf(extra: *const InternalState.Extra) !?*runtime.Instance {
+    if (extra.no_object) return null;
+    const element = extra.computed_element.get() orelse return null;
+    if (!try dom.style.hasComputedStyle(element)) return null;
+    return element;
 }
 
 /// A computed declaration's custom-property names for `style`, the style
