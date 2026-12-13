@@ -9,7 +9,7 @@
 
 **Fix**:
 1. BrowserHost.end_lock guards other threads' reads of `scope` and `pause`; the Browser's thread clears both under it before the Browser - and they with it - ends, on every path (crash and stop alike). The Browser's own thread reads them without the lock.
-2. The agent's near-heap-limit callback is put back on top (removed and added again) after an inspector dispatch of Debugger.enable (protocol_inspector.inspectorDispatch); tests/devtools/oom418_target_crashed_test.zig kills an agent paused in the debugger.
+2. The agent's near-heap-limit callback is put back on top (removed and added again) after an inspector dispatch of Debugger.enable (protocol_inspector.inspectorDispatch); tests/devtools/oom418_target_crashed_test.zig kills a debugged agent (Debugger.enable, not paused) the same way. A runaway started from a debugger-PAUSED frame still aborts the process: V8's DebugScope postpones every interrupt while paused, TerminateExecution included (a known limit, tracked as its own issue).
 3. A test for the new end: the object ends by itself while its host is still running, then the host's `stop()`, and a thread that keeps posting meanwhile (the seeded crash race in the same devtools test).
 
 **Takeaway**: **Adding a second way for an object to end voids every "safe because it ends only at stop()" argument: list each pointer other threads read into it and put the end under a lock they take. And for an engine callback list where only the newest runs, re-assert yours after anything that may add one.**
