@@ -375,24 +375,22 @@ pub const StorageProxyMap = struct {
         return self.allocator;
     }
 
-    /// Set a value in the map
+    /// Set a value in the map. A key already there keeps its entry and its
+    /// copy, and only the value is replaced: HTML setItem step 3.3 does not
+    /// reorder an existing key, and the replace makes one allocation (GH
+    /// #413, #413-5b trim).
     pub fn set(self: Self, key: []const u8, value: []const u8) !void {
         if (self.area) |area| area.recordKey(key);
         const memory = self.writeMemory();
-        // Remove the old entry if it exists: its key copy too - the put below
-        // stores a new one (freeing only the value leaked a key per overwrite).
-        if (self.backing_map.fetchRemove(key)) |old| {
-            memory.free(old.key);
-            memory.free(old.value);
-        }
-
-        // Copy key and value
-        const key_copy = try memory.dupe(u8, key);
-        errdefer memory.free(key_copy);
-
         const value_copy = try memory.dupe(u8, value);
         errdefer memory.free(value_copy);
-
+        if (self.backing_map.getEntry(key)) |entry| {
+            memory.free(entry.value_ptr.*);
+            entry.value_ptr.* = value_copy;
+            return;
+        }
+        const key_copy = try memory.dupe(u8, key);
+        errdefer memory.free(key_copy);
         try self.backing_map.put(key_copy, value_copy);
     }
 
@@ -458,7 +456,21 @@ pub const StorageBottle = struct {
     /// proxy maps record their changes there. Owned by the Profile.
     area: ?*profile_mod.Area = null,
 
+    /// The bytes the Browsers of a Profile reserved in this bottle - a
+    /// shared localStorage bottle - for writes their cached areas hold until
+    /// a checkpoint (storage.cached_area; GH #413, lane conc1 #413-5b,
+    /// Firefox's peak usage: Datastore::UpdateUsage). Counted against the
+    /// quota beside the stored bytes. Under its UserAgentStorage's `mutex`.
+    reserved: u64 = 0,
+
     const Self = @This();
+
+    /// The proxy map a checkpoint writes `shared`'s bottle through, under
+    /// `shared`'s lock (its holder's memory: StorageProxyMap.writeMemory). No
+    /// proxy reference is counted: it lasts the hold.
+    pub fn sharedProxy(self: *Self, shared: *UserAgentStorage) StorageProxyMap {
+        return .{ .backing_map = &self.map, .allocator = self.allocator, .area = self.area, .shared = shared };
+    }
 
     /// Create a new storage bottle
     pub fn init(allocator: std.mem.Allocator, quota: ?u64) Self {
@@ -785,6 +797,10 @@ pub const UserAgentStorage = struct {
     pub const scope_owner = .profile;
 
     allocator: std.mem.Allocator,
+    /// The maps' lock (`lock`, `lockFor`). LOCK ORDER: this `mutex`, then
+    /// `hearers_mutex` - a checkpoint tells the other Browsers while it
+    /// holds the maps (storage.cached_area; GH #413 #413-5b); nothing takes
+    /// `hearers_mutex` and then this one.
     mutex: std.Io.Mutex = .init,
     /// Whether `mutex` is held (`lock`, `unlock`): `memory`'s Debug check.
     held: bool = false,
@@ -808,7 +824,13 @@ pub const UserAgentStorage = struct {
     /// Browser's of the Profile). Guarded by `hearers_mutex`, never held
     /// across a hook.
     hearers: ?*Hearer = null,
+    /// LOCK ORDER: `mutex`, then this one (above); `hear`, `stopHearing`
+    /// and `tell` take it alone, and no hook runs while it is held.
     hearers_mutex: std.Io.Mutex = .init,
+    /// How many hearers `hearers` holds, read without its lock
+    /// (`hearersCount`): a writer alone in its Profile tells nobody (GH #413,
+    /// #413-5b).
+    hearers_count: std.atomic.Value(u32) = .init(0),
     /// The user agent's storage shed: local storage, a shelf per storage
     /// key. (Session storage is not the user agent's: each traversable
     /// navigable holds a shed of its own - `initTraversableStorageShed`.)
@@ -893,8 +915,10 @@ pub const UserAgentStorage = struct {
     }
 
     /// A Browser told of the changes the others make to a shared area: its
-    /// hook runs on the changing thread, outside every lock of the storage,
-    /// and may copy and post, never run script.
+    /// hook runs on the changing thread, outside `hearers_mutex`, and may
+    /// copy and post, never run script. A checkpoint tells while it holds
+    /// `mutex` (storage.cached_area: notices posted in the shared area's
+    /// apply order), so a hook never takes `mutex`.
     pub const Hearer = struct {
         context: *anyopaque,
         changed: *const fn (context: *anyopaque, change: *const Change) void,
@@ -913,6 +937,12 @@ pub const UserAgentStorage = struct {
         new_value: ?[]const u8,
         url: []const u8,
         storage_key: StorageKey,
+        /// No change to fire: the hearer's cached copy of the area reloads,
+        /// and no storage event follows. A coalesced checkpoint's, when a
+        /// Browser began hearing after the writes it applies - they came
+        /// before it heard, but its copy may predate them (storage.
+        /// cached_area; GH #413, #413-5b, [ruling conc1-72]).
+        reload: bool = false,
     };
 
     /// `hearer` is told of every change another Browser makes from now
@@ -922,6 +952,12 @@ pub const UserAgentStorage = struct {
         defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
         hearer.next = self.hearers;
         self.hearers = hearer;
+        _ = self.hearers_count.fetchAdd(1, .acq_rel);
+    }
+
+    /// How many Browsers hear this storage's changes now (one atomic load).
+    pub fn hearersCount(self: *const UserAgentStorage) u32 {
+        return self.hearers_count.load(.acquire);
     }
 
     /// `hearer` hears nothing more: once this returns, no call to its hook
@@ -934,6 +970,7 @@ pub const UserAgentStorage = struct {
             while (link.*) |current| : (link = &current.next) {
                 if (current == hearer) {
                     link.* = current.next;
+                    _ = self.hearers_count.fetchSub(1, .acq_rel);
                     break;
                 }
             }
@@ -972,6 +1009,14 @@ pub const UserAgentStorage = struct {
         }
     }
 
+    /// `tell` from the Browser whose hearer is `own`: nothing when no other
+    /// Browser hears - one atomic load (`hearersCount`; GH #413, #413-5b).
+    pub fn tellOthers(self: *UserAgentStorage, own: ?*const Hearer, change: *const Change) void {
+        const hearers = self.hearersCount();
+        if (hearers == 0 or (hearers == 1 and own != null)) return;
+        self.tell(own, change);
+    }
+
     pub fn unlock(self: *UserAgentStorage) void {
         self.memory = null;
         self.held = false;
@@ -996,6 +1041,18 @@ pub const UserAgentStorage = struct {
             return err;
         };
         return shelf;
+    }
+
+    /// `key`'s localStorage bottle, made on first use, the caller holding
+    /// the lock: a cached area's checkpoint and reservation (storage.
+    /// cached_area; GH #413, #413-5b). Null when "obtain a storage key"
+    /// fails for `key`.
+    pub fn localBottleLocked(self: *UserAgentStorage, key: StorageKey) !?*StorageBottle {
+        const shelf = try self.obtainLocalShelfLocked(key) orelse return null;
+        const bucket = shelf.getDefaultBucket() orelse return null;
+        if (bucket.getBottle(.localStorage)) |bottle| return bottle;
+        try bucket.bottle_map.put(.localStorage, StorageBottle.init(self.allocator, getEndpoint(.localStorage).quota));
+        return bucket.bottle_map.getPtr(.localStorage).?;
     }
 
     /// A new shelf's localStorage, read from the profile.
@@ -1150,6 +1207,54 @@ pub fn obtainLocalStorageBottleMap(
     return obtainStorageBottleMap(user_agent_storage, key, identifier);
 }
 
+/// `key`'s local storage area in `user_agent_storage` - a Profile's,
+/// shared - copied into `into` (keys and values made with `memory`), under
+/// its lock: a Browser's cached area loading (storage.cached_area; GH #413).
+/// False when "obtain a storage key" fails for `key`.
+pub fn copyLocalArea(user_agent_storage: *UserAgentStorage, key: StorageKey, into: *std.StringHashMap([]u8), memory: std.mem.Allocator) !bool {
+    user_agent_storage.lock();
+    defer user_agent_storage.unlock();
+    const shelf = try user_agent_storage.obtainLocalShelfLocked(key) orelse return false;
+    const map = (try bottleMapOf(user_agent_storage.allocator, shelf, .localStorage)) orelse return false;
+    try into.ensureUnusedCapacity(map.backing_map.count());
+    var it = map.backing_map.iterator();
+    while (it.next()) |entry| {
+        const name = try memory.dupe(u8, entry.key_ptr.*);
+        errdefer memory.free(name);
+        const value = try memory.dupe(u8, entry.value_ptr.*);
+        into.putAssumeCapacity(name, value);
+    }
+    return true;
+}
+
+/// `name`'s current value in `key`'s shared local storage area copied into
+/// `into` (made with `memory`, what it replaces freed), or `name` removed
+/// from `into` when the area no longer has it, under the area's lock: a
+/// Browser's cached area hearing another Browser's change (GH #413).
+pub fn copyLocalKey(user_agent_storage: *UserAgentStorage, key: StorageKey, name: []const u8, into: *std.StringHashMap([]u8), memory: std.mem.Allocator) !void {
+    user_agent_storage.lock();
+    defer user_agent_storage.unlock();
+    const shelf = try user_agent_storage.obtainLocalShelfLocked(key) orelse return;
+    const map = (try bottleMapOf(user_agent_storage.allocator, shelf, .localStorage)) orelse return;
+    const current = map.backing_map.get(name) orelse {
+        if (into.fetchRemove(name)) |old| {
+            memory.free(old.key);
+            memory.free(old.value);
+        }
+        return;
+    };
+    const value = try memory.dupe(u8, current);
+    errdefer memory.free(value);
+    if (into.getEntry(name)) |entry| {
+        memory.free(entry.value_ptr.*);
+        entry.value_ptr.* = value;
+        return;
+    }
+    const copied = try memory.dupe(u8, name);
+    errdefer memory.free(copied);
+    try into.put(copied, value);
+}
+
 /// Obtain a session storage bottle map: `key`'s, in `shed` - the storage
 /// shed of a top-level traversable (`initTraversableStorageShed`), its tab's.
 /// Null when "obtain a storage key" fails for `key`. On the Browser's window
@@ -1255,6 +1360,41 @@ test "StorageProxyMap - setting a key again frees the copies it replaces" {
     try proxy.set("key", "third");
     try std.testing.expectEqualStrings("third", proxy.get("key").?);
     try std.testing.expectEqual(@as(usize, 1), proxy.count());
+}
+
+test "StorageProxyMap - setting a key again keeps the key's copy and replaces only the value (no reorder: HTML setItem step 3.3)" {
+    // GH #413 (#413-5b trim): a replace allocates the new value alone.
+    var counting = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var bottle = StorageBottle.init(counting.allocator(), FIVE_MEBIBYTES);
+    defer bottle.deinit();
+    var proxy = bottle.createProxyMap();
+    try proxy.set("key", "first");
+    const key_ptr = proxy.backing_map.getKey("key").?.ptr;
+    const before = counting.allocations;
+    try proxy.set("key", "second");
+    try std.testing.expectEqual(before + 1, counting.allocations);
+    try std.testing.expectEqual(key_ptr, proxy.backing_map.getKey("key").?.ptr);
+    try std.testing.expectEqualStrings("second", proxy.get("key").?);
+    try std.testing.expectEqual(@as(usize, 1), proxy.count());
+}
+
+test "UserAgentStorage - hearersCount counts the hearers from hear to stopHearing (GH #413)" {
+    var storage = UserAgentStorage.init(std.testing.allocator);
+    defer storage.deinit();
+    const Noop = struct {
+        fn changed(_: *anyopaque, _: *const UserAgentStorage.Change) void {}
+    };
+    var context: u8 = 0;
+    var first: UserAgentStorage.Hearer = .{ .context = &context, .changed = &Noop.changed };
+    var second: UserAgentStorage.Hearer = .{ .context = &context, .changed = &Noop.changed };
+    try std.testing.expectEqual(@as(u32, 0), storage.hearersCount());
+    storage.hear(&first);
+    storage.hear(&second);
+    try std.testing.expectEqual(@as(u32, 2), storage.hearersCount());
+    storage.stopHearing(&first);
+    try std.testing.expectEqual(@as(u32, 1), storage.hearersCount());
+    storage.stopHearing(&second);
+    try std.testing.expectEqual(@as(u32, 0), storage.hearersCount());
 }
 
 test "StorageBucket - init with bottles" {
