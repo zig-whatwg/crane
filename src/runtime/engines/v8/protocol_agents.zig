@@ -355,7 +355,50 @@ pub const AgentRecord = struct {
     /// and nothing is made for the agent - while its realms end, which still
     /// look their contexts up (`realmsOf`). Then `removeAgent` takes it out.
     ending: bool = false,
+    /// [memory_limit] The agent's script reached its memory limit and the
+    /// agent is killed (memory_limit.zig; GH #418): nothing of it runs again.
+    /// The near-heap-limit callback's data is this record.
+    memory_limit: memory_limit.State = .{},
 };
+
+/// What memory_limit.zig's callback reads of `data`, the agent's record. An
+/// agent whose end began reaches its host no more: its hook is not called.
+fn memoryLimitAgentOf(data: *anyopaque) memory_limit.Agent {
+    const record: *AgentRecord = @ptrCast(@alignCast(data));
+    return .{
+        .isolate = record.isolate,
+        .hooks = if (record.ending) &no_memory_limit_hooks else record.hooks,
+        .host = record.host,
+        .state = &record.memory_limit,
+    };
+}
+const no_memory_limit_hooks: engine.HostHooks = .{};
+
+/// [memory_limit] Whether `isolate`'s agent is killed - its script reached
+/// its memory limit: no script, callback, microtask or engine task of it may
+/// run (memory_limit.zig). False for an isolate createAgent did not make. On
+/// the agent's thread: one load there while the agent lives
+/// (`fastRecordOf`), the registry - its record found through its end too,
+/// unlike `recordOf` - once its end began.
+pub fn memoryLimitExceeded(isolate: *ffi.Isolate) bool {
+    const record = fastRecordOf(isolate) orelse blk: {
+        std.Io.Threaded.mutexLockUncancelable(&agents_lock);
+        defer std.Io.Threaded.mutexUnlock(&agents_lock);
+        break :blk agents.get(isolate) orelse return false;
+    };
+    return record.memory_limit.isExceeded();
+}
+
+/// [memory_limit] The agent's near-heap-limit callback again on top of any
+/// added after it: V8's inspector adds its own on Debugger.enable
+/// (src/inspector/v8-debugger.cc V8Debugger::enable), and V8 calls only the
+/// newest (Heap::InvokeNearHeapLimitCallback) - which would pause, raise the
+/// limit to four times the initial one, and end the process when that is
+/// reached. Called after an inspector dispatch (protocol_inspector).
+pub fn raiseMemoryLimitCallback(isolate: *ffi.Isolate) void {
+    const record = callbackRecordOf(isolate) orelse return;
+    memory_limit.raiseAbove(isolate, &record.memory_limit, record, memoryLimitAgentOf);
+}
 
 /// The agent's teardown holds (engine.deferTeardowns); null for an isolate
 /// createAgent did not make, which then holds nothing. Called on the agent's
@@ -930,6 +973,12 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
             invariant.assert(ffi.v8_Isolate_GetCurrent() == isolate, @src());
             storage.agent_record = record;
         }
+        // [memory_limit] An agent whose script reaches its memory limit is
+        // killed, not the process (memory_limit.zig; GH #418): the record is
+        // the callback's data, and endAgent takes the callback off before
+        // the record goes. V8 calls it only near the limit: nothing runs
+        // until then.
+        memory_limit.install(isolate, &record.memory_limit, record, memoryLimitAgentOf);
         isolate_allocator.initIsolateAllocator(isolate, options.allocator, false) catch |err| {
             // One restored from a snapshot may have it already.
             if (err != error.AllocatorAlreadyInitialized) log.warn("the isolate's allocator was not made: {}", .{err});
@@ -1118,6 +1167,16 @@ pub fn endAgent(agent: *Agent) void {
         break :blk head;
     } else null;
     if (pending_microtasks) |first| first.prev_link = &pending_microtasks;
+    // [memory_limit] The near-heap-limit callback off, before its data - the
+    // record - goes; a killed agent's limit stays raised for the collections
+    // below. And a killed agent's queues are dropped, not run: with the
+    // termination in force, V8 deletes them unrun (MicrotaskQueue::
+    // RunMicrotasks), so the runaway chain is not restarted here, and the
+    // host microtasks among them are freed below with the rest.
+    if (record) |r| {
+        if (r.memory_limit.isExceeded()) ffi.v8_Isolate_TerminateExecution(isolate);
+        memory_limit.uninstall(isolate, &r.memory_limit, memoryLimitAgentOf);
+    }
     removeAgent(isolate);
     for (0..2) |_| {
         ffi.v8_Isolate_RequestGarbageCollection(isolate);
@@ -1165,6 +1224,7 @@ pub fn endAgent(agent: *Agent) void {
 /// current one: V8 runs microtasks and collections only in the entered
 /// isolate.
 const isolate_templates = @import("isolate_templates.zig");
+const memory_limit = @import("memory_limit.zig");
 
 const EnteredIsolate = struct {
     isolate: *ffi.Isolate,
@@ -1509,6 +1569,8 @@ fn hostCheckpointAllowed(isolate: *ffi.Isolate) bool {
 /// the next checkpoint. Then the window agents done with are let go.
 fn checkpointEveryQueue(isolate: *ffi.Isolate) void {
     const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    // [memory_limit] A killed agent runs no microtask (memory_limit.zig).
+    if (record.memory_limit.isExceeded()) return;
     // No window agent: the default queue alone, as before.
     if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     if (!hostCheckpointAllowed(isolate)) return;
@@ -1543,6 +1605,8 @@ fn checkpointEveryQueue(isolate: *ffi.Isolate) void {
 /// a realm made with none (`context` null too: the caller knows no context).
 pub fn cleanUpCheckpoint(isolate: *ffi.Isolate, context: ?*ffi.Context) void {
     const record = callbackRecordOf(isolate) orelse return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    // [memory_limit] A killed agent runs no microtask (memory_limit.zig).
+    if (record.memory_limit.isExceeded()) return;
     if (record.window_agent_queues == null) return ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     if (!hostCheckpointAllowed(isolate)) return;
     // A detached context's queue is cleared (Context::DetachGlobal): its
@@ -2048,6 +2112,8 @@ pub fn abortRunningScript(agent: *Agent) void {
 /// TryCatch at call depth zero clears it); a termination requested while no
 /// script ran stays pending until this.
 pub fn resumeScripts(agent: *Agent) void {
+    // [memory_limit] Never for a killed agent: its termination is for good.
+    if (memoryLimitExceeded(@ptrCast(@alignCast(agent)))) return;
     ffi.v8_Isolate_CancelTerminateExecution(@ptrCast(@alignCast(agent)));
 }
 // ---- end lane: speed ----
@@ -2132,6 +2198,8 @@ pub fn endInterruptedAbortAtCleanUp(record: *AgentRecord, isolate: *ffi.Isolate)
     if (record.interrupted_abort != .call) return;
     record.interrupted_abort = .none;
     ffi.v8_Isolate_RemoveCallCompletedCallback(isolate, endInterruptedAbort);
+    // [memory_limit] A killed agent's termination is never withdrawn.
+    if (record.memory_limit.isExceeded()) return;
     ffi.v8_Isolate_CancelTerminateExecution(isolate);
 }
 
@@ -2165,6 +2233,8 @@ fn endInterruptedAbort(isolate: *ffi.Isolate) callconv(.c) void {
     if (record) |r| {
         if (r.interrupted_abort != .call) return;
         r.interrupted_abort = .none;
+        // [memory_limit] A killed agent's termination is never withdrawn.
+        if (r.memory_limit.isExceeded()) return;
     }
     if (ffi.v8_Isolate_IsExecutionTerminating(isolate)) return;
     ffi.v8_Isolate_CancelTerminateExecution(isolate);
@@ -2187,7 +2257,11 @@ fn endInterruptedAbortAfterCheckpoint(isolate: *ffi.Isolate, data: ?*anyopaque) 
         ffi.v8_Isolate_AddCallCompletedCallback(isolate, endInterruptedAbort);
         return;
     }
-    if (record) |r| r.interrupted_abort = .none;
+    if (record) |r| {
+        r.interrupted_abort = .none;
+        // [memory_limit] A killed agent's termination is never withdrawn.
+        if (r.memory_limit.isExceeded()) return;
+    }
     ffi.v8_Isolate_CancelTerminateExecution(isolate);
 }
 

@@ -324,6 +324,10 @@ pub fn hasPendingEngineWork(agent: *Agent) bool {
 }
 
 pub fn runEngineTasks(agent: *Agent) bool {
+    // [memory_limit] A killed agent's engine tasks - a FinalizationRegistry's
+    // cleanup, a WebAssembly compilation's end - would run its script: they
+    // wait, and go with the agent (memory_limit.zig; GH #418).
+    if (protocol_agents.memoryLimitExceeded(isolateOf(agent))) return false;
     return worker_realm.runEngineTasks(agent);
 }
 pub fn nextEngineTaskDelay(agent: *Agent) ?u64 {

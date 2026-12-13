@@ -21418,6 +21418,20 @@ void v8_Isolate_CancelTerminateExecution(Isolate* isolate) {
     if (isolate) isolate->CancelTerminateExecution();
 }
 
+/// [memory_limit] Isolate::AddNearHeapLimitCallback (memory_limit.zig; GH
+/// #418): V8 calls the newest such callback before it would end the process
+/// at the heap limit (15.7.112.43 src/heap/heap.cc
+/// Heap::InvokeNearHeapLimitCallback). On the isolate's thread.
+void v8_Isolate_AddNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallback callback, void* data) {
+    if (isolate) isolate->AddNearHeapLimitCallback(callback, data);
+}
+
+/// Isolate::RemoveNearHeapLimitCallback: `heap_limit` 0 leaves the limit
+/// where the callback last put it. On the isolate's thread.
+void v8_Isolate_RemoveNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallback callback, size_t heap_limit) {
+    if (isolate) isolate->RemoveNearHeapLimitCallback(callback, heap_limit);
+}
+
 bool v8_Isolate_IsExecutionTerminating(Isolate* isolate) {
     return isolate && isolate->IsExecutionTerminating();
 }

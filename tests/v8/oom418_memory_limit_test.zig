@@ -102,12 +102,14 @@ fn withRunaway(comptime body: fn (*engine.Agent, runtime.Context, *Heard) anyerr
 
         fn check() !void {
             test_process.start();
-            const own_runtime = test_process.OwnRuntime.begin(std.testing.allocator);
-            defer own_runtime.end();
+            // A Browser scope of its own (not the process's standalone one,
+            // which the bystander's thread may read meanwhile).
+            var scope = runtime.BrowserScope.init(std.testing.allocator);
+            defer scope.deinit();
             var heard: Heard = .{};
             const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &limited_hooks, .host = &heard, .allocator = std.testing.allocator, .memory_limit = memory_limit });
             defer engine.destroyAgent(agent);
-            const realm = try engine.createWindowRealm(&.{ .agent_cluster_cross_origin_isolated = true, .agent = agent, .allocator = std.testing.allocator, .from_snapshot = false, .timer = null, .origin = "https://oom418.test", .create_global_object = createGlobal });
+            const realm = try engine.createWindowRealm(&.{ .agent_cluster_cross_origin_isolated = true, .agent = agent, .allocator = std.testing.allocator, .from_snapshot = false, .timer = null, .origin = "https://oom418.test", .browser_scope = &scope, .create_global_object = createGlobal });
             defer engine.destroyWindowRealm(realm, .global_detached);
             try body(agent, realm, &heard);
         }
