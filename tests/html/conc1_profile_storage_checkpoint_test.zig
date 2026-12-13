@@ -21,6 +21,9 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const engine = @import("engine");
+const html_mod = @import("html");
+const platform = @import("platform");
+const http = @import("hc1_http_server.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
@@ -63,10 +66,23 @@ fn start(profile: ?*Profile) !*BrowserHost {
     return BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
 }
 
+/// One more command on `host`, so its previous command's task has ended:
+/// BrowserHost.call returns as its command returns, before the task's end -
+/// its microtask checkpoint, then the localStorage checkpoint that hands its
+/// writes to the Profile's shared areas and the other Browsers (GH #413,
+/// lane conc1 #413-5b). Every later command, on any Browser, comes after
+/// that end.
+fn settle(host: *BrowserHost) !void {
+    var job: Job = .{};
+    try host.call(&job, Job.run);
+    if (job.failure) |err| return err;
+}
+
 fn truthy(host: *BrowserHost, source: []const u8) !bool {
     var job: Job = .{ .source = source };
     try host.call(&job, Job.run);
     if (job.failure) |err| return err;
+    try settle(host);
     return job.result;
 }
 
@@ -241,4 +257,240 @@ test "a Browser started during another's task, its copy loaded before that task 
         return;
     }
     return error.InterleavingNeverArranged;
+}
+
+/// Run `body` on a thread of its own: a test that makes a Browser on its
+/// own thread (no BrowserHost) starts it there (AGENTS.md "A test directory
+/// is one executable").
+fn onFreshThread(comptime body: fn () anyerror!void) !void {
+    const Run = struct {
+        failure: ?anyerror = null,
+        fn thread(self: *@This()) void {
+            body() catch |err| {
+                self.failure = err;
+            };
+        }
+    };
+    var run: Run = .{};
+    const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
+    thread.join();
+    if (run.failure) |err| return err;
+}
+
+/// Another Browser of `profile`, started now on a thread of its own, reads
+/// `check` from the shared area: what a Browser sees while the writer is
+/// held mid-task.
+const Reader = struct {
+    profile: *Profile,
+    check: []const u8,
+    /// Wait for this first (a held request, a held dialog), up to 10 s.
+    ready: *const fn (context: *anyopaque) bool,
+    context: *anyopaque,
+    /// Then let the writer go.
+    release: *const fn (context: *anyopaque) void,
+    /// The Profile's manual HTTP proxy, when its Browsers have one: every
+    /// Browser of a Profile has its network settings.
+    proxy: ?[]const u8 = null,
+    seen: bool = false,
+    failure: ?anyerror = null,
+
+    fn run(self: *Reader) void {
+        self.steps() catch |err| {
+            self.failure = err;
+        };
+        self.release(self.context);
+    }
+
+    fn steps(self: *Reader) !void {
+        var waited: usize = 0;
+        while (!self.ready(self.context)) : (waited += 1) {
+            if (waited == 2000) return error.WriterNeverHeld;
+            std.Io.sleep(testing.io, .fromMilliseconds(5), .awake) catch {};
+        }
+        const reader = if (self.proxy) |proxy| try BrowserHost.start(testing.allocator, .{
+            .snapshot_path = "",
+            .profile = self.profile,
+            .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
+        }) else try start(self.profile);
+        defer reader.stop();
+        try openPage(reader);
+        self.seen = try truthy(reader, self.check);
+    }
+};
+
+test "a synchronous XMLHttpRequest checkpoints first: while it waits, another Browser reads the writes made before it" {
+    const routes = [_]http.Route{.{ .path = "/hold", .cache_control = "no-store", .body = "held", .hold = true }};
+    const server = try http.Server.start(testing.allocator, &routes);
+    defer server.stop();
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    var proxy_buf: [64]u8 = undefined;
+    const proxy = try server.proxyUrl(&proxy_buf);
+    const writer = try BrowserHost.start(testing.allocator, .{
+        .snapshot_path = "",
+        .profile = profile,
+        .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
+    });
+    defer writer.stop();
+    try openPage(writer);
+
+    const Held = struct {
+        fn ready(context: *anyopaque) bool {
+            const held: *http.Server = @ptrCast(@alignCast(context));
+            return held.count("/hold") == 1;
+        }
+        fn release(context: *anyopaque) void {
+            const held: *http.Server = @ptrCast(@alignCast(context));
+            held.release();
+        }
+    };
+    var reader: Reader = .{ .profile = profile, .check = "localStorage.getItem('x') === 'before the request'", .ready = Held.ready, .release = Held.release, .context = server, .proxy = proxy };
+    const thread = try std.Thread.spawn(.{}, Reader.run, .{&reader});
+    const answered = truthy(writer,
+        \\localStorage.setItem('x', 'before the request');
+        \\const request = new XMLHttpRequest();
+        \\request.open('GET', '/hold', false);
+        \\request.send();
+        \\request.responseText === 'held'
+    );
+    thread.join();
+    if (reader.failure) |err| return err;
+    try testing.expect(try answered);
+    try testing.expect(reader.seen);
+}
+
+fn alertHeld() !void {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "", .profile = profile });
+    defer browser.deinit();
+    try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = page_url });
+    const realm = browser.getRealm() orelse return error.NoRealm;
+    const bp = html_mod.platform_state.of(realm) orelse return error.NoBrowserPlatform;
+    platform.adapter.setDialogMode(bp, .hold);
+    const pending = html_mod.simple_dialogs.pendingOf(browser.scope) orelse return error.NoPendingPrompt;
+
+    // The host's side, as WebDriver's Accept Alert: the embedder's dialog
+    // (its Reply) taken, the open prompt answered; the Reply ends once the
+    // page went on.
+    const Dialog = struct {
+        bp: *platform.BrowserPlatform,
+        answer: html_mod.navigation.user_prompts.DialogAnswer,
+        taken: ?platform.Reply(platform.DialogResult) = null,
+        fn ready(context: *anyopaque) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return platform.adapter.heldDialogCount(self.bp) == 1;
+        }
+        fn release(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.taken = platform.adapter.takeHeldDialogReply(self.bp);
+            _ = self.answer.call(true, "");
+        }
+    };
+    var dialog: Dialog = .{ .bp = bp, .answer = pending.dialogAnswer() };
+    defer if (dialog.taken) |reply| reply.drop(reply.context);
+    var reader: Reader = .{ .profile = profile, .check = "localStorage.getItem('d') === 'before the dialog' && localStorage.getItem('after') === null", .ready = Dialog.ready, .release = Dialog.release, .context = &dialog };
+    const thread = try std.Thread.spawn(.{}, Reader.run, .{&reader});
+    page.runScript("localStorage.setItem('d', 'before the dialog'); alert('held'); localStorage.setItem('after', 'it')") catch |err| {
+        thread.join();
+        return err;
+    };
+    thread.join();
+    if (reader.failure) |err| return err;
+    try testing.expect(reader.seen);
+}
+
+test "a simple dialog checkpoints before it pauses: while alert() waits for its answer, another Browser reads the writes made before it" {
+    try onFreshThread(alertHeld);
+}
+
+test "a document's unload checkpoints: an iframe removed mid-task leaves its writes - and the task's before it - in the shared area for another Browser" {
+    var attempt: usize = 0;
+    while (attempt < 3) : (attempt += 1) {
+        var mid = try MidTask.init("true");
+        defer mid.deinit();
+        const seen = try mid.run(busyTask(
+            \\localStorage.setItem('top', 'written');
+            \\const frame = document.createElement('iframe');
+            \\document.body.appendChild(frame);
+            \\frame.contentWindow.localStorage.setItem('frame', 'written');
+            \\frame.remove();
+        , "true"), "localStorage.getItem('top') === 'written' && localStorage.getItem('frame') === 'written'") orelse continue;
+        try testing.expect(seen);
+        return;
+    }
+    return error.InterleavingNeverArranged;
+}
+
+/// Another Browser of `profile` reading `check`, on a thread of its own,
+/// started when `go` is set.
+const Look = struct {
+    profile: *Profile,
+    check: []const u8,
+    go: std.atomic.Value(bool) = .init(false),
+    done: std.atomic.Value(bool) = .init(false),
+    seen: bool = false,
+    failure: ?anyerror = null,
+
+    fn run(self: *Look) void {
+        while (!self.go.load(.acquire)) std.Io.sleep(testing.io, .fromMilliseconds(2), .awake) catch {};
+        self.steps() catch |err| {
+            self.failure = err;
+        };
+        self.done.store(true, .release);
+    }
+
+    fn steps(self: *Look) !void {
+        const reader = try start(self.profile);
+        defer reader.stop();
+        try openPage(reader);
+        self.seen = try truthy(reader, self.check);
+    }
+};
+
+fn spinWithNoTask() !void {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "", .profile = profile });
+    defer browser.deinit();
+    try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = page_url });
+    // Script run outside any task - as the console runs its input - writes;
+    // no task has ended since.
+    try page.runScript("localStorage.setItem('s', 'before the spin')");
+
+    // Until the loop turns, the write is this Browser's alone.
+    var before: Look = .{ .profile = profile, .check = "localStorage.getItem('s') === null" };
+    before.go.store(true, .release);
+    const before_thread = try std.Thread.spawn(.{}, Look.run, .{&before});
+    before_thread.join();
+    if (before.failure) |err| return err;
+    try testing.expect(before.seen);
+
+    // A spin that waits on a condition no task meets: each turn's first
+    // step is the end of a task (the microtasks pending from before it, then
+    // the checkpoint), so the write reaches the shared area at the first
+    // turn, with no task run.
+    var during: Look = .{ .profile = profile, .check = "localStorage.getItem('s') === 'before the spin'" };
+    const during_thread = try std.Thread.spawn(.{}, Look.run, .{&during});
+    const Goal = struct {
+        fn met(context: *anyopaque) bool {
+            const look: *Look = @ptrCast(@alignCast(context));
+            look.go.store(true, .release);
+            return look.done.load(.acquire);
+        }
+    };
+    const outcome = browser.spinEventLoopUntil(.{ .context = &during, .met = Goal.met }, 20_000);
+    during.go.store(true, .release);
+    during_thread.join();
+    if (during.failure) |err| return err;
+    try testing.expectEqual(Browser.SpinOutcome.met, try outcome);
+    try testing.expect(during.seen);
+}
+
+test "a spin that runs no task: another Browser reads nothing of the writes made outside a task until the loop turns, and reads them during the spin, whose first turn checkpoints" {
+    try onFreshThread(spinWithNoTask);
 }
