@@ -26,8 +26,14 @@
 //! declaration object, and keep the CSSOM order.
 const std = @import("std");
 const testing = std.testing;
+const runtime = @import("runtime");
+const engine = @import("engine");
+const dom = @import("dom");
+const css = @import("css");
+const interfaces = @import("interfaces");
 const browser_mod = @import("browser");
 const helpers = @import("edges_node_holders_helpers.zig");
+const loop_settle = @import("loop_settle.zig");
 
 /// Counts what the Browser's general memory allocates, forwarding
 /// everything to `child`. Atomic: the Browser allocates on more than one
@@ -86,8 +92,8 @@ const Counting = struct {
 const Page = struct {
     browser: *browser_mod.Browser,
 
-    fn open(counting: *Counting) !Page {
-        const browser = try browser_mod.Browser.init(counting.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    fn open(allocator: std.mem.Allocator) !Page {
+        const browser = try browser_mod.Browser.init(allocator, .{ .snapshot_path = "", .general_memory = .host });
         errdefer browser.deinit();
         try browser.navigate("about:blank", .window);
         const page = browser.current_context orelse return error.NoPage;
@@ -114,6 +120,15 @@ const Page = struct {
             std.debug.print("script failed: {s}\n", .{source});
             return err;
         };
+    }
+
+    /// The platform object `source` evaluates to; script keeps it alive (a
+    /// global names it).
+    fn instance(self: Page, source: []const u8) !*runtime.Instance {
+        const held = try self.browser.evaluateScript(source);
+        defer held.release();
+        const realm = self.browser.getRealm() orelse return error.NoRealm;
+        return engine.convertToPlatformObject(realm, held.borrow()) orelse error.NotAPlatformObject;
     }
 
     fn expectString(self: Page, source: []const u8, expected: []const u8) !void {
@@ -153,7 +168,7 @@ const Enumeration = struct {
 /// each index, `item(i)` and the indexed getter `cs[i]` - after a first
 /// `length` read, counting the general memory's allocations meanwhile.
 fn enumerateOnce(counting: *Counting, custom: usize) !Enumeration {
-    const page = try Page.open(counting);
+    const page = try Page.open(counting.allocator());
     defer page.close();
     try defineRootProperties(page, custom);
     try page.run("globalThis.cs = getComputedStyle(document.getElementById('t')); cs.length;");
@@ -212,7 +227,7 @@ const custom_tail =
 
 fn liveDeclarationFollowsCustomPropertyChanges() !void {
     var counting: Counting = .{ .child = testing.allocator };
-    const page = try Page.open(&counting);
+    const page = try Page.open(counting.allocator());
     defer page.close();
     try page.run(
         \\document.head.innerHTML = '<style>:root { --b: 1; --d: 2 } .on { --c: 3 } .off { --d: var(--missing) }</style>';
@@ -258,7 +273,7 @@ test "a kept computed style lists the custom properties the element has now, aft
 
 fn registeredPropertiesFollowRegistrations() !void {
     var counting: Counting = .{ .child = testing.allocator };
-    const page = try Page.open(&counting);
+    const page = try Page.open(counting.allocator());
     defer page.close();
     try page.run(
         \\document.head.innerHTML = '<style>:root { --b: 1 } .own { --own: z }</style>';
@@ -286,7 +301,7 @@ test "a kept computed style follows property registrations and the element's own
 
 fn pseudoElementDeclarationFollowsChanges() !void {
     var counting: Counting = .{ .child = testing.allocator };
-    const page = try Page.open(&counting);
+    const page = try Page.open(counting.allocator());
     defer page.close();
     try page.run(
         \\document.head.innerHTML = '<style>#t::before { content: "x"; --pb: 1 } #t.more::before { --pc: 2 }</style>';
@@ -302,4 +317,278 @@ fn pseudoElementDeclarationFollowsChanges() !void {
 
 test "a kept ::before computed style follows its custom properties" {
     try helpers.onFreshThread(pseudoElementDeclarationFollowsChanges);
+}
+
+const CustomProperties = css.custom_properties.CustomProperties;
+
+/// The inherited custom-property record of `element`'s computed style,
+/// with a reference of the test's own (released by the caller), so its
+/// count can be read after the style lets it go.
+fn recordOf(element: *runtime.Instance) !*CustomProperties {
+    const held = (try dom.style.computedStyle(element, null)) orelse return error.NoComputedStyle;
+    defer held.release();
+    const record = held.style.custom orelse return error.NoCustomProperties;
+    record.retain();
+    return record;
+}
+
+/// Fails the allocation `index` places after `arm` on the arming thread,
+/// once, and serves every other allocation from `child` (lane load119: a
+/// FailingAllocator fails every allocation from its index on, so it never
+/// tests a failure that a later allocation outlives).
+const FailOnce = struct {
+    child: std.mem.Allocator,
+    /// Set (release) after `thread` and `left`; other threads only read it.
+    armed: std.atomic.Value(bool) = .init(false),
+    thread: std.Thread.Id = 0,
+    left: usize = 0,
+    induced: bool = false,
+
+    fn allocator(self: *FailOnce) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: std.mem.Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+
+    fn arm(self: *FailOnce, index: usize) void {
+        self.thread = std.Thread.getCurrentId();
+        self.left = index;
+        self.induced = false;
+        self.armed.store(true, .release);
+    }
+
+    /// Whether the failure happened; disarmed either way.
+    fn disarm(self: *FailOnce) bool {
+        self.armed.store(false, .release);
+        return self.induced;
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        if (self.armed.load(.acquire) and std.Thread.getCurrentId() == self.thread) {
+            if (self.left == 0) {
+                self.armed.store(false, .release);
+                self.induced = true;
+                return null;
+            }
+            self.left -= 1;
+        }
+        return self.child.rawAlloc(len, alignment, ret);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) bool {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        return self.child.rawResize(memory, alignment, new_len, ret);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) ?[*]u8 {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        return self.child.rawRemap(memory, alignment, new_len, ret);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        self.child.rawFree(memory, alignment, ret);
+    }
+};
+
+/// A page whose #t inherits 100 custom properties from the root, with a
+/// computed style of #t kept in `cs` and read once.
+fn openKeptDeclaration(allocator: std.mem.Allocator) !Page {
+    const page = try Page.open(allocator);
+    errdefer page.close();
+    try defineRootProperties(page, 100);
+    try page.run(
+        \\globalThis.t = document.getElementById('t');
+        \\(() => { globalThis.cs = getComputedStyle(t); cs.length; })();
+    );
+    return page;
+}
+
+/// #t's own `--own: <i>`, resolved through the kept declaration without a
+/// read of its names (getPropertyValue): #t's style now has a new record,
+/// which the declaration does not hold yet.
+fn giveOwnRecord(page: Page, i: usize) !void {
+    var buffer: [128]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&buffer, "t.setAttribute('style', '--own: {d}'); if (cs.getPropertyValue('--own') !== '{d}') throw new Error('--own');", .{ i, i }));
+}
+
+fn keptDeclarationHoldsOneSetOfReferences() !void {
+    const page = try openKeptDeclaration(testing.allocator);
+    defer page.close();
+    var kept: std.ArrayList(*CustomProperties) = .empty;
+    defer {
+        for (kept.items) |record| record.release();
+        kept.deinit(testing.allocator);
+    }
+    const element = try page.instance("t");
+    const declaration = try page.instance("cs");
+    const expected_length: u32 = css.properties.Longhand.count + 101;
+    // #t sets no custom property: it shares the root's record, on which the
+    // first read took one reference.
+    var previous = try recordOf(element);
+    try kept.append(testing.allocator, previous);
+    for (0..40) |i| {
+        try giveOwnRecord(page, i);
+        const current = try recordOf(element);
+        try kept.append(testing.allocator, current);
+        try testing.expect(current != previous);
+        const previous_before = previous.refs;
+        const current_before = current.refs;
+        // Only the declaration's read runs between the counts: it gives
+        // back its one reference on the record it held and takes one on
+        // the new one.
+        try testing.expectEqual(expected_length, try interfaces.CSSStyleDeclaration.get_length(declaration));
+        try testing.expectEqual(previous_before - 1, previous.refs);
+        try testing.expectEqual(current_before + 1, current.refs);
+        // Reads of the same style take nothing more.
+        try testing.expectEqual(expected_length, try interfaces.CSSStyleDeclaration.get_length(declaration));
+        try testing.expectEqual(current_before + 1, current.refs);
+        previous = current;
+    }
+    // Collected, the declaration gives back the last one.
+    const last_before = previous.refs;
+    try page.run("delete globalThis.cs; TestUtils.gc(); TestUtils.gc();");
+    try loop_settle.settle(page.browser);
+    try testing.expectEqual(last_before - 1, previous.refs);
+}
+
+test "a kept computed style holds one reference on the custom-property record it listed, moves it when the record changes, and gives it back when collected" {
+    try helpers.onFreshThread(keptDeclarationHoldsOneSetOfReferences);
+}
+
+fn eachAllocationFailureKeepsTheReferences() !void {
+    var fail: FailOnce = .{ .child = testing.allocator };
+    const page = try openKeptDeclaration(fail.allocator());
+    defer page.close();
+    var kept: std.ArrayList(*CustomProperties) = .empty;
+    defer {
+        for (kept.items) |record| record.release();
+        kept.deinit(testing.allocator);
+    }
+    const element = try page.instance("t");
+    const declaration = try page.instance("cs");
+    const expected_length: u32 = css.properties.Longhand.count + 101;
+    var previous = try recordOf(element);
+    try kept.append(testing.allocator, previous);
+    var index: usize = 0;
+    var failures: usize = 0;
+    while (true) : (index += 1) {
+        try testing.expect(index < 10_000);
+        try giveOwnRecord(page, index);
+        const current = try recordOf(element);
+        try kept.append(testing.allocator, current);
+        const previous_before = previous.refs;
+        const current_before = current.refs;
+        // The read that builds the list again, its allocation `index`
+        // failing.
+        fail.arm(index);
+        const got = interfaces.CSSStyleDeclaration.get_length(declaration);
+        const induced = fail.disarm();
+        if (got) |length| {
+            try testing.expectEqual(expected_length, length);
+            if (!induced) {
+                try testing.expectEqual(previous_before - 1, previous.refs);
+                try testing.expectEqual(current_before + 1, current.refs);
+                // Every allocation the read makes has failed once.
+                break;
+            }
+        } else |err| {
+            try testing.expectEqual(error.OutOfMemory, err);
+            try testing.expect(induced);
+            failures += 1;
+            // The declaration still holds what it held, and nothing new.
+            try testing.expectEqual(previous_before, previous.refs);
+            try testing.expectEqual(current_before, current.refs);
+        }
+        // The next read is right, and holds the new record alone.
+        try testing.expectEqual(expected_length, try interfaces.CSSStyleDeclaration.get_length(declaration));
+        try testing.expectEqual(previous_before - 1, previous.refs);
+        try testing.expectEqual(current_before + 1, current.refs);
+        previous = current;
+    }
+    // The list build allocates: some index failed the read.
+    try testing.expect(failures != 0);
+    try page.expectString(custom_tail, "--own " ++ comptime customNamesText(100));
+}
+
+/// "--p0 --p1 ... --p<n-1>" in code-point order.
+fn customNamesText(comptime n: usize) []const u8 {
+    @setEvalBranchQuota(100_000);
+    var names: [n][]const u8 = undefined;
+    for (0..n) |i| names[i] = std.fmt.comptimePrint("--p{d}", .{i});
+    std.mem.sort([]const u8, &names, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    var text: []const u8 = "";
+    for (names, 0..) |name, i| text = text ++ (if (i == 0) "" else " ") ++ name;
+    return text;
+}
+
+test "an allocation failure at any point of a computed style's list build leaves its references as they were, and the next read builds it" {
+    try helpers.onFreshThread(eachAllocationFailureKeepsTheReferences);
+}
+
+/// `record.names` against the definition: every name of `universe` (sorted)
+/// that `lookup` finds a value for, in that order.
+fn expectNamesAsLookupSees(record: *const CustomProperties, universe: []const []const u8) !void {
+    const got = try record.names(testing.allocator);
+    defer testing.allocator.free(got);
+    var expected: std.ArrayList([]const u8) = .empty;
+    defer expected.deinit(testing.allocator);
+    for (universe) |name| if (record.get(name) != null) try expected.append(testing.allocator, name);
+    try testing.expectEqual(expected.items.len, got.len);
+    for (expected.items, got) |e, g| try testing.expectEqualStrings(e, g);
+}
+
+test "a record's names are the names lookup finds a value for, in code-point order, over chains of every shape" {
+    const Text = css.custom_properties.Text;
+    // Names whose code-point order is not their numeric order.
+    var storage: [48][8]u8 = undefined;
+    var universe: [48][]const u8 = undefined;
+    for (&universe, &storage, 0..) |*name, *bytes, i| name.* = try std.fmt.bufPrint(bytes, "--{c}{d}", .{ @as(u8, if (i % 3 == 0) 'B' else 'a'), i });
+    std.mem.sort([]const u8, &universe, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    var prng = std.Random.DefaultPrng.init(0x424);
+    const random = prng.random();
+    for (0..300) |_| {
+        var records: std.ArrayList(*CustomProperties) = .empty;
+        defer {
+            for (records.items) |record| record.release();
+            records.deinit(testing.allocator);
+        }
+        var parent: ?*CustomProperties = null;
+        // Up to ten levels: past the chain limit, so records are both
+        // referenced and flattened (more or fewer than 8 values of their own).
+        for (0..random.intRangeAtMost(usize, 1, 10)) |_| {
+            var changes: std.ArrayList(CustomProperties.Entry) = .empty;
+            defer {
+                for (changes.items) |e| {
+                    e.name.release();
+                    if (e.value) |v| v.release();
+                }
+                changes.deinit(testing.allocator);
+            }
+            const density = random.intRangeAtMost(u8, 0, 4);
+            for (universe) |name| {
+                if (random.intRangeLessThan(u8, 0, 8) >= density) continue;
+                const n = try Text.create(testing.allocator, name);
+                errdefer n.release();
+                // One in four the guaranteed-invalid value, which hides an
+                // inherited one.
+                const v: ?*Text = if (random.intRangeLessThan(u8, 0, 4) == 0) null else try Text.create(testing.allocator, "v");
+                try changes.append(testing.allocator, .{ .name = n, .value = v });
+            }
+            const record = try CustomProperties.create(testing.allocator, parent, changes.items);
+            try records.append(testing.allocator, record);
+            try testing.expect(record.ancestors <= CustomProperties.max_ancestors);
+            parent = record;
+        }
+        try expectNamesAsLookupSees(parent.?, &universe);
+    }
 }

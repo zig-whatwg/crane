@@ -12,8 +12,11 @@
 //! - `computed`: getComputedStyle()'s live, read-only view (CSSOM 7.2):
 //!   every member resolves the element's computed style now
 //!   (dom.style.computedStyle) and reads the resolved values of every
-//!   supported longhand, in lexicographic order. It holds its element, as
-//!   Blink's CSSComputedStyleDeclaration holds its Member<Element>.
+//!   supported longhand, in lexicographic order, then its custom properties.
+//!   It holds its element, as Blink's CSSComputedStyleDeclaration holds its
+//!   Member<Element>, and keeps the list of its style's custom-property
+//!   names from one `length` or `item(i)` to the next while the style's
+//!   custom-property data is the same (InternalState.CustomNames).
 //! - `rule`: a CSS rule's declaration block (CSSOM 6.4.3 CSSStyleRule
 //!   `style`), which the rule (dom.style.Rule, held) owns - every change
 //!   moves its sheet's version, so the sheet is compiled again for the
@@ -34,6 +37,7 @@ const dom = @import("dom");
 const CSSStyleDeclaration = interfaces.CSSStyleDeclaration;
 
 const DeclarationBlock = css.declarations.DeclarationBlock;
+const ComputedStyle = css.computed_style.ComputedStyle;
 const properties = css.properties;
 
 pub const State = CSSStyleDeclaration.State;
@@ -83,8 +87,68 @@ pub const InternalState = struct {
         computed_element: dom.node_holds.MemberHold = .{},
         pseudo: ?[]u8 = null,
         no_object: bool = false,
+        /// `computed`: the custom-property names its style listed at the
+        /// last read that needed them (CustomNames).
+        custom_names: CustomNames = .{},
         /// `detached`: the block.
         own: DeclarationBlock,
+    };
+
+    /// A computed declaration's list of its style's custom-property names
+    /// (ComputedStyle.customNames: code-point order), kept from one `length`
+    /// or `item(i)` to the next - GitHub #424: built on every call, it made
+    /// each call O(n) in the custom properties and an enumeration O(n^2)
+    /// (973 names, 529 custom, on each nytimes.com element). Blink keeps the
+    /// list on the style itself, built once (core/style/computed_style.cc
+    /// ComputedStyle::GetVariableNames, cached_data_->variable_names_, read
+    /// by CSSComputedStyleDeclaration::length() and item(); chromium
+    /// bd2f10e719cc), so a style that changes is a new list.
+    ///
+    /// The list is a function of three objects of the style: its inherited
+    /// and its own custom-property records and its registrations snapshot.
+    /// It is kept with a REFERENCE on each (both kinds are refcounted and
+    /// never changed after they are made), so the next read's style uses
+    /// the list only when it holds those very objects - an address compare
+    /// that is exact because nothing can free and reuse an object this
+    /// holds (lesson architecture-a-cache-keyed-by-address-must-exclude-
+    /// objects-their-owner-rewrites-in-place) - and the names, borrowed
+    /// from them, stay valid. Any other style builds the list again. The
+    /// records are made with their element's realm allocator, the Browser's
+    /// general memory every realm of it shares, on the window agent's
+    /// thread, like this object.
+    const CustomNames = struct {
+        custom: ?*css.custom_properties.CustomProperties = null,
+        custom_own: ?*css.custom_properties.CustomProperties = null,
+        registered: ?*css.registered_properties.Snapshot = null,
+        /// Null: no list kept.
+        names: ?[]const []const u8 = null,
+
+        /// The kept list, when `style` is made of the objects it was built
+        /// from.
+        fn of(self: *const CustomNames, style: *const ComputedStyle) ?[]const []const u8 {
+            const names = self.names orelse return null;
+            if (self.custom != style.custom or self.custom_own != style.custom_own or self.registered != style.registered) return null;
+            return names;
+        }
+
+        /// `style`'s list, kept in place of the one before.
+        fn rebuild(self: *CustomNames, allocator: std.mem.Allocator, style: *const ComputedStyle) ![]const []const u8 {
+            const names = try style.customNames(allocator);
+            self.clear(allocator);
+            if (style.custom) |r| r.retain();
+            if (style.custom_own) |r| r.retain();
+            if (style.registered) |s| s.retain();
+            self.* = .{ .custom = style.custom, .custom_own = style.custom_own, .registered = style.registered, .names = names };
+            return names;
+        }
+
+        fn clear(self: *CustomNames, allocator: std.mem.Allocator) void {
+            if (self.names) |names| allocator.free(names);
+            if (self.custom) |r| r.release();
+            if (self.custom_own) |r| r.release();
+            if (self.registered) |s| s.release();
+            self.* = .{};
+        }
     };
 
     /// Give the state its out-of-line part.
@@ -102,6 +166,9 @@ pub const InternalState = struct {
     /// (`@hasDecl(T, "deinit")`), which a private declaration never answered
     /// (Zig 0.17's @hasDecl sees only `pub` ones; tools/lint_hasdecl.zig).
     fn release(self: *InternalState, instance: *runtime.Instance) void {
+        // The kept names' records first, while the element they came from
+        // is still held.
+        if (self.extra) |extra| extra.custom_names.clear(self.allocator);
         if (self.kind == .computed) if (self.extra) |extra| extra.computed_element.release(instance, element_slot);
         if (self.rule) |r| r.unref();
         self.rule = null;
@@ -229,6 +296,25 @@ fn heldStyleOf(internal: *InternalState) !?dom.style.HeldStyle {
     return dom.style.computedStyle(element, extra.pseudo);
 }
 
+/// `heldStyleOf` for a read of the declarations' names: with no style
+/// (the element left the document, or never had one) the kept custom names
+/// are let go - their records belong to a style the element no longer has.
+fn listedStyleOf(internal: *InternalState) !?dom.style.HeldStyle {
+    if (try heldStyleOf(internal)) |held| return held;
+    if (internal.extra) |extra| extra.custom_names.clear(internal.allocator);
+    return null;
+}
+
+/// A computed declaration's custom-property names for `style`, the style
+/// its read holds: the kept list when `style` is made of the objects it was
+/// built from, else a new one, kept (InternalState.CustomNames). Valid
+/// until the next read of this declaration.
+fn customNamesOf(internal: *InternalState, style: *const ComputedStyle) ![]const []const u8 {
+    const extra = internal.extra.?;
+    if (extra.custom_names.of(style)) |names| return names;
+    return extra.custom_names.rebuild(internal.allocator, style);
+}
+
 fn ownedString(allocator: std.mem.Allocator, bytes: []const u8) !runtime.DOMString {
     if (bytes.len == 0) return runtime.DOMString.initEmpty();
     return runtime.DOMString.initOwned(try allocator.dupe(u8, bytes));
@@ -283,11 +369,9 @@ pub fn set_cssText(instance: *runtime.Instance, value: typedefs.CSSOMString) any
 pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
     const internal = getInternal(instance) orelse return 0;
     if (internal.kind == .computed) {
-        const style_hold = (try heldStyleOf(internal)) orelse return 0;
+        const style_hold = (try listedStyleOf(internal)) orelse return 0;
         defer style_hold.release();
-        const style = style_hold.style;
-        const names = try style.customNames(internal.allocator);
-        defer internal.allocator.free(names);
+        const names = try customNamesOf(internal, style_hold.style);
         return @intCast(properties.Longhand.count + names.len);
     }
     const block = (try writableBlock(internal)) orelse return 0;
@@ -312,13 +396,11 @@ pub fn get_parentRule(instance: *runtime.Instance) anyerror!?*runtime.Instance {
 pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!typedefs.CSSOMString {
     const internal = getInternal(instance) orelse return runtime.DOMString.initEmpty();
     if (internal.kind == .computed) {
-        const style_hold = (try heldStyleOf(internal)) orelse return runtime.DOMString.initEmpty();
+        const style_hold = (try listedStyleOf(internal)) orelse return runtime.DOMString.initEmpty();
         defer style_hold.release();
-        const style = style_hold.style;
         if (index < properties.Longhand.count) return runtime.DOMString.initInterned(properties.lexicographic[index].name());
         // The custom properties follow, in code-point order.
-        const names = try style.customNames(internal.allocator);
-        defer internal.allocator.free(names);
+        const names = try customNamesOf(internal, style_hold.style);
         const at = index - properties.Longhand.count;
         if (at >= names.len) return runtime.DOMString.initEmpty();
         return ownedString(instance.ctx.allocator, names[at]);
