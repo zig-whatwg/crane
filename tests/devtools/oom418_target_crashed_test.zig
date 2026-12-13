@@ -16,6 +16,12 @@
 //! Commands to the crashed tab are answered -32000 "Target crashed" at once
 //! ([ruling oom418-1] R3; Chrome holds them until a reload).
 //!
+//! A crashed tab's own page socket (/devtools/page/<id>), when
+//! Target.closeTarget closes the tab or Target.disposeBrowserContext ends its
+//! context, hears Inspector.detached {reason: "target_closed"} alone, then
+//! the TCP end (tmp/oom418-probe/probe3.mjs -> result-chrome-closed.txt I,
+//! J): no "Render process gone." - the renderer's end was told as the crash.
+//!
 //! The context's renderers have a small memory limit (BrowserConfig.
 //! js_memory_limit), so the runaway reaches it in well under a second, and a
 //! renderer pool of two keeps the second tab on a renderer of its own.
@@ -214,6 +220,80 @@ test "a tab whose page exhausts its heap: Inspector.targetCrashed on its session
         defer destroyed.deinit();
         if (std.mem.eql(u8, cdp.stringAt(destroyed.value, "params.targetId").?, a)) break;
     }
+}
+
+/// The Inspector.detached reasons `page` hears before its TCP end, joined by
+/// "|" into `buffer`. error.CloseFrame on a WebSocket close frame (Chrome
+/// sends none), error.NothingInTime when no end comes within 20 s.
+fn detachedReasonsUntilEnd(page: *cdp.Client, buffer: []u8) ![]const u8 {
+    var len: usize = 0;
+    const deadline = platform.monotonicMillis() + 20_000;
+    while (true) {
+        // Something read already (a whole frame may wait in `pending`).
+        if (page.queued.items.len == 0 and page.pending.items.len == 0) {
+            const left = deadline - platform.monotonicMillis();
+            if (left <= 0) return error.NothingInTime;
+            var ready: [1]std.posix.pollfd = .{.{ .fd = page.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+            if ((std.posix.poll(&ready, @intCast(@min(left, 200))) catch 0) == 0) continue;
+        }
+        const text = (page.receive() catch |err| switch (err) {
+            error.Closed => return error.CloseFrame,
+            else => return buffer[0..len],
+        }) orelse return buffer[0..len];
+        defer testing.allocator.free(text);
+        const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, text, .{});
+        defer parsed.deinit();
+        if (!std.mem.eql(u8, cdp.stringAt(parsed.value, "method") orelse "", "Inspector.detached")) continue;
+        const reason = cdp.stringAt(parsed.value, "params.reason") orelse "";
+        const written = try std.fmt.bufPrint(buffer[len..], "{s}{s}", .{ if (len > 0) "|" else "", reason });
+        len += written.len;
+    }
+}
+
+const PageEnd = enum { close_target, dispose_context };
+
+/// Open `target`'s own page socket, crash its tab, then end it by `how`:
+/// the socket hears Inspector.targetCrashed, then Inspector.detached
+/// (target_closed) alone, then its end.
+fn expectCrashedPageSocketEnds(f: *Fixture, target: []const u8, context: []const u8, how: PageEnd) !void {
+    var path_buffer: [96]u8 = undefined;
+    const page = try cdp.Client.openWebSocket(testing.allocator, f.server.port, try std.fmt.bufPrint(&path_buffer, "/devtools/page/{s}", .{target}), null);
+    defer page.close();
+    try testing.expectEqual(@as(u16, 101), page.upgrade_status);
+    (try send(page, "Inspector.enable", "{}", "")).deinit();
+    var buffer: [256]u8 = undefined;
+    try page.sendText(try std.fmt.bufPrint(&buffer, "{{\"id\":900,\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"{s}\"}}}}", .{runaway_chain}));
+    (try page.waitEvent("Inspector.targetCrashed")).deinit();
+    switch (how) {
+        .close_target => (try send(f.client, "Target.closeTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\"}}", .{target}), "")).deinit(),
+        .dispose_context => (try send(f.client, "Target.disposeBrowserContext", try std.fmt.bufPrint(&buffer, "{{\"browserContextId\":\"{s}\"}}", .{context}), "")).deinit(),
+    }
+    var reasons: [128]u8 = undefined;
+    try testing.expectEqualStrings("target_closed", try detachedReasonsUntilEnd(page, &reasons));
+}
+
+test "a crashed tab's own page socket hears Inspector.detached (target_closed) alone, then its end, on Target.closeTarget and on Target.disposeBrowserContext: the renderer's end was told as the crash" {
+    const f = try Fixture.start(testing.allocator);
+    defer f.stop();
+    // A tab of the default context, closed.
+    const a = try f.newTarget();
+    defer testing.allocator.free(a);
+    try expectCrashedPageSocketEnds(f, a, "", .close_target);
+    // A tab of a context the server made: its disposal stops the crashed
+    // renderer's host.
+    const made = try send(f.client, "Target.createBrowserContext", "{}", "");
+    defer made.deinit();
+    const context = cdp.stringAt(made.value, "result.browserContextId").?;
+    var buffer: [160]u8 = undefined;
+    const created = try send(f.client, "Target.createTarget", try std.fmt.bufPrint(&buffer, "{{\"url\":\"about:blank\",\"browserContextId\":\"{s}\"}}", .{context}), "");
+    defer created.deinit();
+    try expectCrashedPageSocketEnds(f, cdp.stringAt(created.value, "result.targetId").?, context, .dispose_context);
+    // The server answers on, and a new tab goes to a live renderer.
+    const c = try f.newTarget();
+    defer testing.allocator.free(c);
+    const session_c = try attach(f.client, testing.allocator, c);
+    defer testing.allocator.free(session_c);
+    try f.expectEvaluates(session_c, "'c:' + (3 + 3)", "c:6");
 }
 
 test "a debugged tab (Debugger.enable) that exhausts its heap is killed the same way: not paused at the limit, then aborted" {
