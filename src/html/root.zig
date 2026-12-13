@@ -187,6 +187,7 @@ pub const queryCommandSupported = editing.queryCommandSupported;
 pub const queryCommandValue = editing.queryCommandValue;
 
 pub const agent_host = @import("agent_host.zig");
+pub const agent_memory_limit = @import("agent_memory_limit.zig");
 pub const media = @import("media/root.zig");
 
 test {

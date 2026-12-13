@@ -907,6 +907,10 @@ pub const IsolateOptions = extern struct {
     /// (young_generation.zig computes it from the build's limit,
     /// -Dv8-young-generation-mb); 0: none, V8's own ceiling.
     max_young_generation_bytes: usize = 0,
+    /// The isolate's ResourceConstraints max_old_generation_size_in_bytes:
+    /// the agent's memory limit (engine.AgentOptions.memory_limit; GH #418);
+    /// 0: none, V8's own ceiling.
+    max_old_generation_bytes: usize = 0,
 };
 
 /// v8_Isolate_New, with `options` applied before the isolate initializes.

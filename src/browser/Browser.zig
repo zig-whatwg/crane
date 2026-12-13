@@ -194,6 +194,14 @@ pub const BrowserConfig = struct {
     /// (`random_seed`) - among others. Code meant for every platform leaves
     /// it `.{}`, which is real time and the engine's own entropy.
     platform: platform.PlatformBrowserOptions = .{},
+    /// The memory limit of each of the Browser's agents' script, in bytes
+    /// (engine.AgentOptions.memory_limit): its window agent's and every
+    /// worker it starts - as Chrome's --js-flags=--max-old-space-size sizes
+    /// every isolate of a renderer. Script that reaches it is killed and the
+    /// Browser crashes (its window agent's) or the worker is killed (a
+    /// worker's), never the process (GH #418). Null, the default: the
+    /// engine's own ceiling, which it sizes from the machine's memory.
+    js_memory_limit: ?usize = null,
 
     pub const HttpCacheConfig = @import("fetch").network.NetworkContext.HttpCacheConfig;
 
@@ -512,6 +520,10 @@ pub const Browser = struct {
             agent_host.deinit();
             memory.destroy(agent_host);
         }
+        // The memory limit of every worker agent the Browser starts, read as
+        // each is made (html.agent_memory_limit; GH #418); its window
+        // agent's is given below.
+        if (config.js_memory_limit) |bytes| (try scope.of(@import("html").agent_memory_limit.AgentMemoryLimit)).bytes = bytes;
         // The agent's host and host state: the Browser's AgentHost.
         const agent = engine.createAgent(@import("dom").agent_hosts.agentOptions(agent_host, .{
             .can_block = false,
@@ -528,6 +540,8 @@ pub const Browser = struct {
             .clock = if (browser_clock.wall_now) |wall_now| .{ .context = browser_clock.context, .wall_now = wall_now } else null,
             // Math.random replays from the Browser's stream when it has one.
             .random_seed = if (seeded) random_seed else null,
+            // The agent's memory limit (GH #418).
+            .memory_limit = config.js_memory_limit,
         })) catch return error.V8InitFailed;
 
         // What the agent really is: one asked for the snapshot is made without

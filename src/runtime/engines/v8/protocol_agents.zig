@@ -800,6 +800,8 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
         .clock_context = if (options.clock) |agent_clock| agent_clock.context else null,
         .clock_wall_now = if (options.clock) |agent_clock| agent_clock.wall_now else null,
         .max_young_generation_bytes = young_generation.maxYoungGenerationBytes(young_generation_limit),
+        // The agent's memory limit (GH #418): its old generation's ceiling.
+        .max_old_generation_bytes = options.memory_limit orelse 0,
     };
     const isolate: *ffi.Isolate = blk: {
         if (options.from_snapshot) {

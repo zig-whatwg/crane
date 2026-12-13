@@ -1046,6 +1046,8 @@ pub const WorkerHost = struct {
             // loop to run between tasks (runtime.gc.DeferredTeardown).
             .deferred_teardown = &self.agent_host.deferred_teardown,
             .engine_task_sink = thread.loop.sink,
+            // The Browser's memory limit for its agents (GH #418).
+            .memory_limit = workerMemoryLimit(start.browser_scope),
         }));
         self.agent = agent;
         thread.loop.agent = agent;
@@ -1147,6 +1149,7 @@ pub const WorkerHost = struct {
             .allocator = allocator,
             .deferred_teardown = &self.agent_host.deferred_teardown,
             .engine_task_sink = thread.loop.sink,
+            .memory_limit = workerMemoryLimit(start.browser_scope),
         }));
         self.agent = agent;
         thread.loop.agent = agent;
@@ -3477,6 +3480,13 @@ fn creatorCookieJar(realm: runtime.Context) ?*CookieJar {
 // ============================================================================
 // import() in a worker - the agent's host hooks
 // ============================================================================
+
+/// The memory limit a worker agent made in `scope` gets: its Browser's
+/// BrowserConfig.js_memory_limit (html.agent_memory_limit; GH #418), or null
+/// for the engine's own ceiling.
+fn workerMemoryLimit(scope: ?*runtime.BrowserScope) ?usize {
+    return @import("agent_memory_limit.zig").forWorkersOf(scope orelse return null);
+}
 
 /// A worker agent's host hooks (HTML "obtain a dedicated/shared worker
 /// agent", which `WorkerHost.initOnThread` does): HostLoadImportedModule for
