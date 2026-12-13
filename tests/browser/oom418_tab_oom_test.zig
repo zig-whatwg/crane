@@ -161,10 +161,10 @@ const StorageJob = struct {
             const page = b.current_context orelse return error.NoPage;
             try page.loadHTML(html, .{ .base_url = page_url });
         }
-        const held = try b.evaluateScript(self.source);
-        defer held.release();
-        const realm = b.getRealm() orelse return error.NoRealm;
-        self.result = @import("engine").toBoolean(realm, held.borrow());
+        const page = b.current_context orelse return error.NoPage;
+        const text = try page.evaluateScriptToString(self.source, testing.allocator);
+        defer testing.allocator.free(text);
+        self.result = std.mem.eql(u8, text, "true");
     }
 };
 
