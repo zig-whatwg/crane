@@ -213,6 +213,12 @@ pub const Server = struct {
     /// `running`'s connection ends after its command (endTargetConnection);
     /// true when its renderer went too.
     running_ends_connection: ?bool = null,
+    /// `running`'s halves on its Browser's and worker's threads, let go after
+    /// its command (releaseSession): each ends the session's link - a never
+    /// attached page half at once (PageSession.discard), an attached one on
+    /// its thread (DetachTask) - and the command's answer goes out on that
+    /// link.
+    running_halves: RunningHalves = .{},
 
     /// The in-process links (`openLocal`) not yet closed, by their
     /// connection's id, under `local_links_lock` (any thread opens and
@@ -1349,6 +1355,7 @@ pub const Server = struct {
         }
         if (self.running_detached) {
             self.running_detached = false;
+            self.running_halves.letGo();
             self.destroySession(session);
         }
     }
@@ -1430,9 +1437,12 @@ pub const Server = struct {
         // session's own tasks (one channel); the task takes the devtools
         // thread's reference. What it holds goes on first, here: the
         // worker's thread may be waiting in a held importScripts (F3c2a).
+        // Ended by its own command (`running`): what ends its link waits for
+        // the command's answer (finishRunning).
+        const halves_wait = session == self.running;
         if (session.worker) |half| {
             worker_fetch_observer.disable(half);
-            worker_session.DetachTask.post(half);
+            if (halves_wait) self.running_halves.worker = half else worker_session.DetachTask.post(half);
         }
         session.worker = null;
         if (session.page) |page| {
@@ -1441,7 +1451,7 @@ pub const Server = struct {
                     // Its tab not made yet: its attach never went, and
                     // neither did anything it sent.
                     pending.forget(self.allocator, session);
-                    page.discard();
+                    if (halves_wait) self.running_halves.page = .{ .page = page, .side = null } else page.discard();
                 } else {
                     // A detach lets go of what the session holds (Chrome's
                     // interceptor Detach): its patterns go first, so nothing
@@ -1451,12 +1461,32 @@ pub const Server = struct {
                     // Browser's thread lets go of the rest.
                     fetch_interception.disablePage(t.context.side, page);
                     fetch_interception.release(t.context.side, page, .blocking);
-                    browser_side.DetachTask.post(t.context.side, page);
+                    // The context, and its side, stand until the server
+                    // stops (freeContext): finishRunning may post it.
+                    if (halves_wait) self.running_halves.page = .{ .page = page, .side = t.context.side } else browser_side.DetachTask.post(t.context.side, page);
                 }
+            } else if (halves_wait) {
+                self.running_halves.page = .{ .page = page, .side = null };
             } else page.discard();
             session.page = null;
         }
     }
+
+    /// `running`'s halves, let go after its command's answer.
+    const RunningHalves = struct {
+        /// A page half: discarded (`side` null: never attached) or detached
+        /// on its Browser's thread.
+        page: ?struct { page: *PageSession, side: ?*BrowserSide } = null,
+        worker: ?*worker_session.WorkerSession = null,
+
+        fn letGo(self: *RunningHalves) void {
+            if (self.worker) |half| worker_session.DetachTask.post(half);
+            if (self.page) |p| {
+                if (p.side) |side| browser_side.DetachTask.post(side, p.page) else p.page.discard();
+            }
+            self.* = .{};
+        }
+    };
 
     /// The session's own memory and its link: it reads nothing of its
     /// target, which may be freed by now (`finishRunning`).
