@@ -229,3 +229,39 @@ test "1e: a declaration that restates the parent's very value makes no state, an
     try testing.expectEqualStrings("changed", value(d, "--plain"));
     try testing.expectEqualStrings("changed", value(d, "--v"));
 }
+
+test "every custom-declaring block is part of the key, not only the first" {
+    var store = StoreCache.init(testing.allocator);
+    defer store.deinit();
+    var root_block = try block("--r: 0");
+    defer root_block.deinit();
+    const root = try rootStyle(&root_block);
+    defer root.destroy();
+    var shared = try block("--a: calc(var(--r) + 1)");
+    defer shared.deinit();
+    var one = try block("--b: one");
+    defer one.deinit();
+    var two = try block("--b: two");
+    defer two.deinit();
+    const first = try child(&store, 1, root, &.{
+        .{ .block = &shared, .source = .{ .origin = .author, .order = 1 } },
+        .{ .block = &one, .source = .{ .origin = .author, .order = 2 } },
+    });
+    defer first.destroy();
+    const second = try child(&store, 1, root, &.{
+        .{ .block = &shared, .source = .{ .origin = .author, .order = 1 } },
+        .{ .block = &two, .source = .{ .origin = .author, .order = 2 } },
+    });
+    defer second.destroy();
+    try testing.expectEqual(@as(u32, 0), store.hits);
+    try testing.expectEqualStrings("one", value(first, "--b"));
+    try testing.expectEqualStrings("two", value(second, "--b"));
+    // The same blocks in another order are another key too: equal
+    // priorities tie-break on the matched order.
+    const swapped = try child(&store, 1, root, &.{
+        .{ .block = &two, .source = .{ .origin = .author, .order = 2 } },
+        .{ .block = &shared, .source = .{ .origin = .author, .order = 1 } },
+    });
+    defer swapped.destroy();
+    try testing.expectEqual(@as(u32, 0), store.hits);
+}
