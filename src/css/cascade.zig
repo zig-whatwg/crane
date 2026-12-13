@@ -37,6 +37,7 @@
 //! Spec: https://drafts.csswg.org/css-cascade-5/#defaulting
 
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const properties = @import("properties.zig");
@@ -47,6 +48,7 @@ const color_scheme_mod = @import("color_scheme.zig");
 const custom_mod = @import("custom_properties.zig");
 const registered_mod = @import("registered_properties.zig");
 const substitution = @import("substitution.zig");
+const custom_store_cache = @import("custom_store_cache.zig");
 
 const Longhand = properties.Longhand;
 const Value = values.Value;
@@ -236,6 +238,11 @@ pub const Context = struct {
     /// highlight declares (§3.6, highlight_copied).
     highlight: bool = false,
     highlight_parent: ?*const ComputedStyle = null,
+    /// GH #426: the document's custom-property store cache
+    /// (custom_store_cache.zig), handed only by the style engine's
+    /// matched-properties miss path. Null: every custom property is
+    /// resolved here.
+    custom_store: ?custom_store_cache.StoreCache.Use = null,
 };
 
 /// What one cascade read beyond its matched declarations, its parent's
@@ -754,6 +761,7 @@ pub fn cascade(ctx: Context, matched: []const Matched) Allocator.Error!*Computed
         style.registered = r;
     }
     try builder.run();
+    if (ctx.custom_store) |use| use.cache.resolved +%= @intCast(builder.custom_states.items.len);
     return style;
 }
 

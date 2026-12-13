@@ -211,6 +211,10 @@ pub const MatchedPropertiesCache = struct {
     /// The content keys of own-block resolutions that were given no entry
     /// (`admits`), one tag per slot; held only while `second_sighting`.
     seen: ?*[seen_slots]u32 = null,
+    /// GH #426: the custom-property records cascades resolved, by what they
+    /// read (css/custom_store_cache.zig), handed to every cascade of this
+    /// cache's miss path with the generation its lookups carry.
+    custom_store: css.custom_store_cache.StoreCache,
 
     /// Tuning values, not spec facts: chosen to match the sizes the cited
     /// engines publish for their own caches (Blink's
@@ -270,11 +274,12 @@ pub const MatchedPropertiesCache = struct {
 
     pub fn create(allocator: Allocator) Allocator.Error!*MatchedPropertiesCache {
         const self = try allocator.create(MatchedPropertiesCache);
-        self.* = .{ .allocator = allocator };
+        self.* = .{ .allocator = allocator, .custom_store = .init(allocator) };
         return self;
     }
 
     pub fn destroy(self: *MatchedPropertiesCache) void {
+        self.custom_store.deinit();
         self.clear();
         self.buckets.deinit(self.allocator);
         self.allocator.destroy(self);

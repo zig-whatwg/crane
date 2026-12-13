@@ -2737,6 +2737,7 @@ fn cascadeOrHit(res: *Resolution, ctx: css.cascade.Context, pseudo: ?[]const u8)
     var dependencies: css.cascade.Dependencies = .{};
     var recording = ctx;
     recording.dependencies = &dependencies;
+    recording.custom_store = .{ .cache = &cache.custom_store, .generation = lookup.generation };
     const style = try css.cascade.cascade(recording, res.matched.items);
     if (dependencies.parent_non_inherited) res.parent_non_inherited = true;
     // A miss with an own block: `add` adopts and admits by its shape key
