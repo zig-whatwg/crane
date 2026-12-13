@@ -160,7 +160,7 @@ pub const Storage = struct {
         }
         if (self.cached) |area| self.cached_areas.?.release(area);
         self.cached = null;
-        if (self.storage_key) |*key| key.deinit();
+        if (self.storage_key) |*storage_key| storage_key.deinit();
         self.storage_key = null;
     }
 
