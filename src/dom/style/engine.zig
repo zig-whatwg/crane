@@ -4813,10 +4813,13 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     defer walk.deinit();
     // One ancestor filter for every subtree this update walks: a root next
     // to the last pushes only the ancestors they do not share, not its
-    // whole chain and a fresh 4 KB filter ([ruling load119-42]).
-    var filter: ancestor_filter.Walk = .{ .allocator = allocator };
-    defer filter.deinit();
-    defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
+    // whole chain and a fresh 4 KB filter ([ruling load119-42]). Made at
+    // the first subtree: an update that walks none pays nothing for it.
+    var filter: ?ancestor_filter.Walk = null;
+    defer if (filter) |*f| {
+        if (builtin.mode == .debug) countFilterPushes(root, f.pushes);
+        f.deinit();
+    };
     var any_volatile = false;
     var i: usize = 0;
     while (i < subtrees.items.len) : (i += 1) {
@@ -4844,7 +4847,8 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
             try collectMarked(allocator, node, false, &subtrees);
             continue;
         }
-        if (try updateSubtreeWith(allocator, node, &filter)) any_volatile = true;
+        if (filter == null) filter = .{ .allocator = allocator };
+        if (try updateSubtreeWith(allocator, node, &filter.?)) any_volatile = true;
         // Bounded: past it the rest resolve when read, or at the next full
         // update.
         if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
