@@ -2113,7 +2113,11 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, filter: ?*co
         const entry = lineage.items[i];
         const e = instanceOf(entry.node) orelse return null;
         const state = element_style.of(e) orelse return null;
-        res.ancestor_filter = if (i == lineage.items.len - 1) filter else null;
+        // The walk's filter holds the ancestors of the element it visits,
+        // the lineage's first entry (index 0; the root is the last): only
+        // that element's candidates, and its pseudo-elements' after the
+        // loop, are filtered.
+        res.ancestor_filter = if (i == 0) filter else null;
         // H-R3-ENGINE-KEY: the element's own animation component, and its
         // parent's style serial (an animated parent resolves alone).
         const animated = animation_reader.component(e, null);
