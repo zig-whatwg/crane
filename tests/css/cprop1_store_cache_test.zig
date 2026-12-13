@@ -265,3 +265,74 @@ test "every custom-declaring block is part of the key, not only the first" {
     defer swapped.destroy();
     try testing.expectEqual(@as(u32, 0), store.hits);
 }
+
+/// The bytes of the records nothing but `store` keeps alive: a record whose
+/// every reference comes from the store's entries or from another such
+/// record's parent link (a fixpoint over the entries' records and their
+/// chains), each counted once - header, entries, and its values' texts.
+fn pinnedBytes(store: *const StoreCache) !usize {
+    const R = css.custom_properties.CustomProperties;
+    var list: std.ArrayList(*R) = .empty;
+    defer list.deinit(testing.allocator);
+    for (store.slots[0..store.used]) |*e| if (e.in_use) {
+        for ([_]?*R{ e.parent_custom, e.parent_own, e.custom, e.custom_own }) |held| {
+            var r = held;
+            while (r) |rec| : (r = rec.parent) {
+                if (std.mem.indexOfScalar(*R, list.items, rec) == null) try list.append(testing.allocator, rec);
+            }
+        }
+    };
+    const pinned = try testing.allocator.alloc(bool, list.items.len);
+    defer testing.allocator.free(pinned);
+    @memset(pinned, true);
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (list.items, 0..) |rec, i| {
+            if (!pinned[i]) continue;
+            var inside: u32 = store.holds(rec);
+            for (list.items, 0..) |other, j| if (pinned[j] and other.parent == rec) {
+                inside += 1;
+            };
+            if (rec.refs > inside) {
+                pinned[i] = false;
+                changed = true;
+            }
+        }
+    }
+    var total: usize = 0;
+    for (list.items, 0..) |rec, i| if (pinned[i]) {
+        total += @sizeOf(R) + rec.entries.len * @sizeOf(R.Entry);
+        for (rec.entries) |e| if (e.value) |v| {
+            total += @sizeOf(css.custom_properties.Text) + v.bytes.len;
+        };
+    };
+    return total;
+}
+
+test "entries whose records nothing else holds any more never pin more than the cache's bytes" {
+    var store = StoreCache.init(testing.allocator);
+    defer store.deinit();
+    var rule = try block("--changed: x");
+    defer rule.deinit();
+    const blocks: []const cascade_mod.Matched = &.{.{ .block = &rule, .source = .{ .origin = .author } }};
+    // 24 parents with 600 custom properties each (~50 KB a record with its
+    // values), each with a child whose record changes one of them - so the
+    // child's record chains to its parent's - and then both styles gone: the
+    // store is the only holder of each parent's record and each child's.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(testing.allocator);
+    for (0..24) |i| {
+        text.clearRetainingCapacity();
+        for (0..600) |k| try text.print(testing.allocator, "--p{d}: value-{d}-{d}; ", .{ k, i, k });
+        var parent_block = try block(text.items);
+        defer parent_block.deinit();
+        const parent = try rootStyle(&parent_block);
+        const c = try child(&store, 1, parent, blocks);
+        c.destroy();
+        parent.destroy();
+    }
+    const pinned = try pinnedBytes(&store);
+    std.debug.print("\nCPROP1 pinned after 24 large parents: {d} bytes, live {d}, own {d}\n", .{ pinned, store.live, store.ownBytes() });
+    try testing.expect(pinned + store.ownBytes() <= StoreCache.max_bytes);
+}
