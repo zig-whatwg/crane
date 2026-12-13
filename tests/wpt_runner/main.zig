@@ -1111,6 +1111,11 @@ pub fn executeTests(
                     server,
                     if (report.manifest) |m| m.isCrashtest(test_file.path) else false,
                 ) catch |err| {
+                    // The file's page crashed its Browser (GH #418): the
+                    // child ends here - its Browser ended by its defers -
+                    // and the supervisor journals the file CRASH and
+                    // restarts the child (wpt_browser.ensureNotCrashed).
+                    if (err == error.RendererCrashed) return err;
                     // Create error result with stack trace and context
                     var error_result = try test_harness.TestResult.initWithContext(allocator, test_file.path, context_name);
                     error_result.status = .@"error";
