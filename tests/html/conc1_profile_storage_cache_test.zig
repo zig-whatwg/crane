@@ -138,3 +138,86 @@ test "a Profile Browser reads localStorage from its own copy: getItem completes 
     try testing.expect(finished);
     try testing.expect(call.result);
 }
+
+test "a write is visible at once to the same Browser's other document of the origin" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const host = try start(profile);
+    defer host.stop();
+    try openPage(host);
+    try expectOn(host,
+        \\globalThis.frame = document.createElement('iframe');
+        \\document.body.appendChild(frame);
+        \\const other = frame.contentWindow.localStorage;
+        \\localStorage.setItem('from', 'top');
+        \\const seen = other.getItem('from') === 'top';
+        \\other.setItem('back', 'frame');
+        \\seen && localStorage.getItem('back') === 'frame' && localStorage.length === 2 && other.length === 2
+    );
+}
+
+test "a Browser's own write after another Browser's write to the key, before that write's notice runs, stands everywhere" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const a = try start(profile);
+    defer a.stop();
+    const b = try start(profile);
+    defer b.stop();
+    try openPage(a);
+    try openPage(b);
+    try expectOn(b, "localStorage.getItem('K') === null");
+    // B busy for 400 ms, then writes K; A writes K meanwhile, so A's notice
+    // waits in B's queue until B's write is done.
+    var call: Call = .{ .host = b, .source = "const end = Date.now() + 400; while (Date.now() < end) {} localStorage.setItem('K', 'b'); localStorage.getItem('K') === 'b'" };
+    const thread = try std.Thread.spawn(.{}, Call.run, .{&call});
+    std.Io.sleep(testing.io, .fromMilliseconds(100), .awake) catch {};
+    try expectOn(a, "localStorage.setItem('K', 'a'); true");
+    thread.join();
+    if (call.failure) |err| return err;
+    try testing.expect(call.result);
+    // A's notice ran on B before this: B keeps its own, later write.
+    try expectOn(b, "localStorage.getItem('K') === 'b' && localStorage.length === 1");
+    // B's notice ran on A before this: the shared area holds B's write.
+    try expectOn(a, "localStorage.getItem('K') === 'b' && localStorage.length === 1");
+    const fresh = try start(profile);
+    defer fresh.stop();
+    try openPage(fresh);
+    try expectOn(fresh, "localStorage.getItem('K') === 'b'");
+}
+
+test "another Browser's clear empties a Browser's copy" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const a = try start(profile);
+    defer a.stop();
+    const b = try start(profile);
+    defer b.stop();
+    try openPage(a);
+    try openPage(b);
+    try expectOn(a, "localStorage.setItem('x', '1'); localStorage.setItem('y', '2'); true");
+    try expectOn(b, "localStorage.length === 2 && localStorage.getItem('x') === '1'");
+    try expectOn(a, "localStorage.clear(); true");
+    try expectOn(b, "localStorage.length === 0 && localStorage.getItem('x') === null && Object.keys(localStorage).length === 0");
+    try expectOn(b, "localStorage.setItem('z', '3'); true");
+    try expectOn(a, "localStorage.length === 1 && localStorage.getItem('z') === '3'");
+}
+
+test "the quota is the shared area's: a Browser whose copy was loaded before another filled the area is refused over it" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const a = try start(profile);
+    defer a.stop();
+    const b = try start(profile);
+    defer b.stop();
+    try openPage(a);
+    try openPage(b);
+    // B's copy is loaded first, empty.
+    try expectOn(b, "localStorage.length === 0");
+    try expectOn(a, "localStorage.setItem('big', 'x'.repeat(5 * 1024 * 1024 - 1024)); true");
+    const over =
+        \\(() => { try { localStorage.setItem('more', 'y'.repeat(2048)); return 'set'; } catch (e) { return e.name; } })() === 'QuotaExceededError'
+    ;
+    try expectOn(b, over);
+    try expectOn(b, "localStorage.getItem('more') === null && localStorage.length === 1");
+    try expectOn(a, "localStorage.getItem('more') === null");
+}
