@@ -233,3 +233,36 @@ fn registrationChange() !void {
 test "a registration made after the rows resolved is read by every row" {
     try helpers.onFreshThread(registrationChange);
 }
+
+fn deadEntriesDoNotPileUp() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(big_rule_script);
+    // Each change of a custom property on the root makes a new root record:
+    // the entry keyed by the previous one can serve no element any more, and
+    // its result is that record. Kept until least-recently-used order
+    // reached it, every walk's entry held a dead root record (style.custom-
+    // shared-3000: 260 walks, ~1 MB).
+    try page.run(
+        \\document.head.insertAdjacentHTML('beforeend', '<style>' + cprop1BigRule + ' #list > div { padding-left: var(--v5); }</style>');
+        \\document.body.innerHTML = '<div id="list"></div>';
+        \\const list = document.getElementById('list');
+        \\for (let i = 0; i < 50; i++) {
+        \\  const e = document.createElement('div');
+        \\  e.setAttribute('style', 'margin-left: ' + i + 'px');
+        \\  list.append(e);
+        \\}
+        \\for (let w = 0; w < 30; w++) {
+        \\  document.documentElement.style.setProperty('--x', String(w));
+        \\  if (getComputedStyle(list.lastChild).getPropertyValue('--v71') !== 'calc(1px + 71px)') throw new Error('walk ' + w);
+        \\}
+    );
+    const store = try storeOf(page);
+    std.debug.print("\nCPROP1 30 root changes: live {d} added {d} evictions {d} hits {d}\n", .{ store.live, store.added, store.evictions, store.hits });
+    try testing.expect(store.added >= 30);
+    try testing.expect(store.live <= 4);
+}
+
+test "30 changes of a custom property on the root leave the store holding the live walk's entries, not one dead entry per walk" {
+    try helpers.onFreshThread(deadEntriesDoNotPileUp);
+}
