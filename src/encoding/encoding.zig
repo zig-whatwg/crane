@@ -5,6 +5,8 @@
 const std = @import("std");
 const invariant = @import("invariant");
 const streaming = @import("streaming.zig");
+const simd_validation = @import("utf8/simd_validation.zig");
+const builtin = @import("builtin");
 const utf8 = @import("utf8.zig");
 const utf16 = @import("utf16.zig");
 const index_gen = @import("single_byte/index_generator.zig");
@@ -178,6 +180,9 @@ pub const Encoding = struct {
 pub const Decoder = struct {
     encoding: *const Encoding,
     state: DecoderState,
+    /// Tests only: how many bytes the UTF-8 to UTF-8 path copied through
+    /// without decoding them (`utf8DecodeToUtf8`).
+    fast_bytes: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
 
     pub fn decode(
         self: *Decoder,
@@ -436,6 +441,71 @@ pub const Encoder = struct {
     }
 };
 
+/// The UTF-8 encoding's decodeToUtf8 (GitHub #119, [ruling load119-33]):
+/// a run of whole, valid UTF-8 sequences decodes to the same bytes, so it
+/// is copied through after one SIMD validation (utf8/simd_validation.zig);
+/// the Encoding spec's UTF-8 decoder (§8.1.1, through decodeToUtf8Fallback's
+/// UTF-16 units) runs only where it can differ - a sequence in progress at
+/// the start, an incomplete one at the end, or input with an invalid
+/// sequence anywhere, which it decodes whole. The decoder's steps are
+/// byte-by-byte, so splitting the input where a run ends changes nothing
+/// it emits. On espn.com a 300 KB style sheet's decode took about 100 ms of
+/// the main thread before DOMContentLoaded through the units alone.
+fn utf8DecodeToUtf8(self: *Decoder, input: []const u8, output: []u8, is_last: bool) streaming.DecodeToUtf8Result {
+    if (!utf8Idle(self)) {
+        // A sequence split across chunks: at most three more bytes finish
+        // or fail it.
+        const take = @min(input.len, 3);
+        const first = self.decodeToUtf8Fallback(input[0..take], output, is_last and take == input.len);
+        if (first.status != .input_empty or take == input.len) return first;
+        const rest = if (utf8Idle(self))
+            utf8DecodeToUtf8(self, input[take..], output[first.bytes_written..], is_last)
+        else
+            self.decodeToUtf8Fallback(input[take..], output[first.bytes_written..], is_last);
+        return .{ .status = rest.status, .bytes_consumed = take + rest.bytes_consumed, .bytes_written = first.bytes_written + rest.bytes_written, .error_length = rest.error_length };
+    }
+    const end = completeSequencesEnd(input);
+    if (end == 0 or !simd_validation.utf8ValidateSlice(input[0..end])) return self.decodeToUtf8Fallback(input, output, is_last);
+    const copied = scalarBoundary(input, @min(end, output.len));
+    @memcpy(output[0..copied], input[0..copied]);
+    if (builtin.is_test) self.fast_bytes += copied;
+    if (copied < end) return .{ .status = .output_full, .bytes_consumed = copied, .bytes_written = copied };
+    if (end == input.len) return .{ .status = .input_empty, .bytes_consumed = copied, .bytes_written = copied };
+    const tail = self.decodeToUtf8Fallback(input[end..], output[copied..], is_last);
+    return .{ .status = tail.status, .bytes_consumed = copied + tail.bytes_consumed, .bytes_written = copied + tail.bytes_written, .error_length = tail.error_length };
+}
+
+/// Whether a UTF-8 decoder holds no sequence in progress.
+fn utf8Idle(self: *const Decoder) bool {
+    return switch (self.state) {
+        .neutral => true,
+        .utf8 => |state| state.bytes_needed == 0,
+        else => false,
+    };
+}
+
+/// The end of `input`'s last whole sequence: an incomplete one at the end
+/// (a lead byte with fewer continuation bytes than it needs) is cut off.
+fn completeSequencesEnd(input: []const u8) usize {
+    var i = input.len;
+    var back: usize = 0;
+    while (i > 0 and back < 4) : (back += 1) {
+        i -= 1;
+        const byte = input[i];
+        if (byte & 0xC0 == 0x80) continue;
+        const length: usize = if (byte < 0x80) 1 else if (byte & 0xE0 == 0xC0) 2 else if (byte & 0xF0 == 0xE0) 3 else if (byte & 0xF8 == 0xF0) 4 else 1;
+        return if (input.len - i < length) i else input.len;
+    }
+    return input.len;
+}
+
+/// `n`, or less, so that it does not cut a sequence of valid UTF-8 `input`.
+fn scalarBoundary(input: []const u8, n: usize) usize {
+    var k = n;
+    while (k > 0 and k < input.len and input[k] & 0xC0 == 0x80) k -= 1;
+    return k;
+}
+
 pub const DecoderState = union(enum) {
     neutral,
     utf8: struct {
@@ -526,6 +596,7 @@ pub const UTF_8: Encoding = .{
     .decode_fn = utf8.decode,
     .encode_fn = utf8.encode,
     .max_utf8_length_fn = MaxUtf8Length.utf8,
+    .decode_to_utf8_fn = utf8DecodeToUtf8,
 };
 
 // Single-byte encoding instances
@@ -1470,4 +1541,77 @@ test "maxUtf8LengthForInput - x-user-defined uses 3x" {
 
 test "maxUtf8LengthForInput - ISO-2022-JP uses 3x" {
     try std.testing.expectEqual(@as(usize, 300), ISO_2022_JP.maxUtf8LengthForInput(100));
+}
+
+// [ruling load119-33]: the UTF-8 to UTF-8 path against the decoder's own
+// steps (decode_to_utf8_fn null), byte for byte, over every chunking.
+fn decodeAllForTest(encoding: *const Encoding, input: []const u8, chunk: usize, out_size: usize, out: *std.ArrayList(u8)) !void {
+    const allocator = std.testing.allocator;
+    var decoder = encoding.newDecoder();
+    var buffer: [64]u8 = undefined;
+    var start: usize = 0;
+    while (true) {
+        const end = @min(start + chunk, input.len);
+        const last = end == input.len;
+        var pos = start;
+        while (true) {
+            const result = decoder.decodeToUtf8Replacement(input[pos..end], buffer[0..out_size], last);
+            try out.appendSlice(allocator, buffer[0..result.bytes_written]);
+            pos += result.bytes_consumed;
+            if (result.status == .output_full) continue;
+            break;
+        }
+        if (last) break;
+        start = end;
+    }
+}
+
+test "the UTF-8 to UTF-8 path emits what the decoder's own steps emit, for every chunking and output size" {
+    const allocator = std.testing.allocator;
+    var slow = UTF_8;
+    slow.decode_to_utf8_fn = null;
+    var cases: std.ArrayList([]const u8) = .empty;
+    defer cases.deinit(allocator);
+    const fixed = [_][]const u8{
+        "",                       "plain ascii",                                         "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80",
+        "\xef\xbb\xbfbom first",  "bad \xff byte",                                       "overlong \xc0\x80 nul",
+        "surrogate \xed\xa0\x80", "too big \xf4\x90\x80\x80",                            "truncated \xe2\x82",
+        "\xe2",                   "\xf0\x9f\x98",                                        "nonchars \xef\xbf\xbe \xef\xbf\xbf",
+        "\x80 lone continuation", "mixed \xc3 \xa9\xe2\x82\xac\xff\xf0\x9f\x98\x80 end",
+    };
+    for (fixed) |case| try cases.append(allocator, case);
+    var random_inputs: [120][48]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0x119);
+    const alphabet = "a\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\xff\x80\xed\xa0\xef\xbb\xbf";
+    for (&random_inputs) |*bytes| {
+        for (bytes) |*b| b.* = alphabet[prng.random().uintLessThan(usize, alphabet.len)];
+        try cases.append(allocator, bytes);
+    }
+    for (cases.items) |input| {
+        for ([_]usize{ 1, 2, 3, 4, 7, 64, 4096 }) |chunk| {
+            for ([_]usize{ 4, 5, 64 }) |out_size| {
+                var fast_out: std.ArrayList(u8) = .empty;
+                defer fast_out.deinit(allocator);
+                var slow_out: std.ArrayList(u8) = .empty;
+                defer slow_out.deinit(allocator);
+                try decodeAllForTest(&UTF_8, input, chunk, out_size, &fast_out);
+                try decodeAllForTest(&slow, input, chunk, out_size, &slow_out);
+                try std.testing.expectEqualSlices(u8, slow_out.items, fast_out.items);
+            }
+        }
+    }
+}
+
+test "a valid UTF-8 style sheet is copied through, not decoded through UTF-16 units" {
+    const allocator = std.testing.allocator;
+    var sheet: std.ArrayList(u8) = .empty;
+    defer sheet.deinit(allocator);
+    for (0..400) |i| try sheet.print(allocator, ".c{d}::before {{ content: \"\xe2\x80\xa2 \xc3\xa9\"; }}\n", .{i});
+    const output = try allocator.alloc(u8, sheet.items.len + 16);
+    defer allocator.free(output);
+    var decoder = UTF_8.newDecoder();
+    const result = decoder.decodeToUtf8Replacement(sheet.items, output, true);
+    try std.testing.expectEqual(streaming.DecodeToUtf8Result.Status.input_empty, result.status);
+    try std.testing.expectEqualSlices(u8, sheet.items, output[0..result.bytes_written]);
+    try std.testing.expectEqual(sheet.items.len, decoder.fast_bytes);
 }
