@@ -37,11 +37,12 @@ const element_data = @import("../element_data.zig");
 
 pub const Filter = infra.AncestorBloomFilter;
 
-const Kind = enum(u8) { tag = 't', id = 'i', class = 'c' };
+pub const Kind = enum(u8) { tag = 't', id = 'i', class = 'c' };
 
 /// A name's hash for `kind`, ASCII-lowercased (FNV-1a over the kind's byte
-/// and the name).
-fn hashOf(kind: Kind, name: []const u8) u32 {
+/// and the name). Public for the tests that check what a walk's filter
+/// holds (tests/html/load119_ancestor_filter_walk_test.zig).
+pub fn hashOf(kind: Kind, name: []const u8) u32 {
     var h: u32 = 2166136261;
     h ^= @backingInt(kind);
     h *%= 16777619;
@@ -125,6 +126,11 @@ pub const Walk = struct {
     stack: std.ArrayList(Entry) = .empty,
     /// Each entry's hashes, as added (so each comes out as it went in).
     hashes: std.ArrayList(u32) = .empty,
+    /// An allocation failed while the walk kept its stack: the stack may
+    /// miss an ancestor of what follows, and a filter missing one rejects a
+    /// rule that matches. Every later element is resolved unfiltered
+    /// ([ruling load119-40]).
+    off: bool = false,
 
     const Entry = struct { node: *NodeBase, first_hash: usize };
 
@@ -138,19 +144,24 @@ pub const Walk = struct {
     /// tree (a shadow tree's: its ancestors are not the walk's), whose
     /// candidates are matched unfiltered.
     pub fn enter(self: *Walk, node: *NodeBase) ?*const Filter {
-        if (!inDocumentTree(node)) return null;
+        if (self.off or !inDocumentTree(node)) return null;
         while (self.stack.items.len > 0 and self.stack.items[self.stack.items.len - 1].node != node.parent_node) self.pop();
         if (self.stack.items.len == 0 and !parentIsDocument(node)) {
             // The walk starts below the document element: its ancestors.
-            self.pushAncestors(node) catch return null;
+            self.pushAncestors(node) catch {
+                self.off = true;
+                return null;
+            };
         }
         return &self.filter;
     }
 
     /// `node`, resolved, joins the ancestors of what follows it in the walk.
     pub fn push(self: *Walk, node: *NodeBase) void {
-        if (!inDocumentTree(node)) return;
-        self.pushOne(node) catch {};
+        if (self.off or !inDocumentTree(node)) return;
+        self.pushOne(node) catch {
+            self.off = true;
+        };
     }
 
     fn pushAncestors(self: *Walk, node: *NodeBase) std.mem.Allocator.Error!void {
@@ -168,9 +179,13 @@ pub const Walk = struct {
         }
     }
 
+    /// All or nothing: on an allocation failure the hashes list is as it
+    /// was and the filter unchanged, so the stack and the filter stay in
+    /// step (the caller turns the walk's filter off).
     fn pushOne(self: *Walk, node: *NodeBase) std.mem.Allocator.Error!void {
         try self.stack.ensureUnusedCapacity(self.allocator, 1);
         const first = self.hashes.items.len;
+        errdefer self.hashes.shrinkRetainingCapacity(first);
         if (node.registeredInstance()) |element| if (element_data.of(element)) |data| {
             try self.hashes.append(self.allocator, hashOf(.tag, data.localName()));
             const id = data.idValue();
