@@ -1008,7 +1008,10 @@ pub const EventLoop = struct {
         // ran at once (tests/html/rep2_window_wake_test.zig).
         const wait_cap_ms = if (did_work or !self.sleeps_when_idle) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
-            const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer };
+            // After each timer's task, its end (the microtask checkpoint,
+            // then the storage checkpoint), then whether its script killed
+            // the agent: the timers still due never fire (GH #418).
+            const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer, .stop = killedAfterTimer };
             var start = self.nowNs();
             // Anything already due fires now, rather than after a wait. A
             // poll that fired anything ends the step, as the backend's own
@@ -1299,6 +1302,9 @@ pub const EventLoop = struct {
     ///   while the back/forward cache holds the page - until its document is
     ///   fully active again;
     /// - gone: dropped, its `drop` freeing what it carries.
+    ///
+    /// Once a task's script reaches the agent's memory limit, the rest of
+    /// the batch never runs (`agentKilled`; GH #418).
     fn runPostedWith(self: *Self, classify: Classify, after: AfterTask) bool {
         var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
         defer posted.deinit(self.allocator);
@@ -1308,7 +1314,16 @@ pub const EventLoop = struct {
         const real = self.documents_are_real;
         self.documents_are_real = classify == classifyTask;
         defer self.documents_are_real = real;
-        for (posted.items) |item| {
+        for (posted.items, 0..) |item, i| {
+            // The agent was killed by a task before this one: this task and
+            // the rest are dropped here, each freeing what it carries, as
+            // the loop's end drops what is still queued - taken from the
+            // sink, they are no longer the sink's to drop.
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                for (posted.items[i..]) |rest| rest.drop(rest.data);
+                break;
+            }
             const task = taskOfPosted(item);
             if (task.document == null) {
                 self.runTask(task, after);
@@ -1384,14 +1399,21 @@ pub const EventLoop = struct {
         // (xpcom/base/CycleCollectedJSContext.cpp; GH #413, #413-5b,
         // [rulings conc1-71, conc1-72]). One load, no call, while the
         // Browser has no cached areas.
-        // Never a killed agent's (`agentKilled`; GH #418, [rulings oom418-4,
-        // oom418-12]): a crashed renderer's writes are lost, as Chrome's. The
-        // order at a task's end is its microtask checkpoint (none for a
-        // killed agent), then this storage checkpoint, then the crashed
-        // check. The kill is read only once the Browser has cached areas to
-        // flush, so a task of a Browser without them pays nothing more than
-        // the slot's load.
-        if (self.storage_checkpoint) |slot| if (slot.load(.acquire)) |areas| if (!self.agentKilled()) dom.storage_checkpoint.flush(areas);
+        //
+        // A killed agent's too - the end of the task whose script reached
+        // the memory limit (GH #418, [ruling oom418-18]): the writes its
+        // script made before the kill are kept and told to the other
+        // Browsers, as the browsers keep them. Chrome's renderer sends each
+        // write to the browser process at the call (third_party/blink/
+        // renderer/modules/storage/cached_storage_area.cc, CachedStorageArea
+        // ::SetItem: remote_area_->Put inline) and Safari's web process to
+        // the network process (Source/WebKit/WebProcess/WebStorage/
+        // StorageAreaMap.cpp, StorageAreaMap::setItem: sendWithAsyncReply of
+        // NetworkStorageManager::SetItem inline), so a write made before the
+        // renderer dies outlives it; and HTML 8.1.4.5 ("killing scripts")
+        // stops a script without undoing what it did. Zig only - no script
+        // runs - before the loop's crashed check.
+        if (self.storage_checkpoint) |slot| if (slot.load(.acquire)) |areas| dom.storage_checkpoint.flush(areas);
         if (self.heap) |h| h.purge();
     }
 
@@ -1407,6 +1429,14 @@ pub const EventLoop = struct {
     fn checkpointAfterTimer(context: *anyopaque) void {
         const self: *Self = @ptrCast(@alignCast(context));
         self.endOfTask();
+    }
+
+    /// After a timer's task and its end: whether the poll stops, the task's
+    /// script having killed the agent (NativeTimerManager.AfterEach.stop;
+    /// `agentKilled`).
+    fn killedAfterTimer(context: *anyopaque) bool {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.agentKilled();
     }
 
     /// Run the tasks queued so far, each followed by a microtask checkpoint
@@ -1653,6 +1683,13 @@ pub const EventLoop = struct {
         // stays listed) is not asked again until a step has run.
         var pump_idle = false;
         while (true) {
+            // A step's script reached the agent's memory limit: nothing more
+            // runs between tasks - what is left in `between_tasks` and the
+            // sink goes with the loop's end, dropped (`agentKilled`; GH #418).
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                return ran;
+            }
             if (!pump_idle) if (self.fetches) |fetches| if (fetches.hasNavigationNews()) {
                 if (fetches.pump()) {
                     after(self);
@@ -1661,6 +1698,11 @@ pub const EventLoop = struct {
             };
             if (self.sink.hasUrgent()) self.takeUrgent();
             if (self.between_tasks.items.len == 0) return ran;
+            // The pump's news may have run script too.
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                return ran;
+            }
             const task = self.between_tasks.orderedRemove(0);
             self.runTask(task, after);
             ran = true;

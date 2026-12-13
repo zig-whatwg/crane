@@ -750,13 +750,6 @@ pub const Browser = struct {
     /// What the profile's stores have pending is written first
     /// (profile_stores.flush).
     pub fn deinit(self: *Browser) void {
-        // A crashed Browser's localStorage writes not yet checkpointed - the
-        // crashing task's - are lost with it, as a crashed renderer's writes
-        // never reach Chrome's browser process: the scope's slot is cleared
-        // first, so neither a document's unload (dom.storage_checkpoint.
-        // flushRealm) nor the end's checkpoint below writes them (GH #418,
-        // [ruling oom418-4]).
-        if (self.crashed() != null) self.scope.storage_checkpoint.store(null, .release);
         // Every worker thread of this Browser ends first - terminated, then
         // joined - before the page's teardown and before the runtime's
         // allocators go: the slab and arena every platform object comes from
@@ -814,7 +807,9 @@ pub const Browser = struct {
         // areas now, told to the other Browsers while this one's Relay still
         // hears, and the scope's slot is cleared before the scope frees the
         // areas (dom.storage_checkpoint; GH #413, lane conc1 #413-5b,
-        // [ruling conc1-71]).
+        // [ruling conc1-71]). A crashed Browser's too: what its script wrote
+        // before the kill is kept, whatever step the kill ended (EventLoop.
+        // endOfTask; GH #418, [ruling oom418-18]).
         @import("dom").storage_checkpoint.finish(self.scope);
 
         // What the profile's stores still have pending is written now
