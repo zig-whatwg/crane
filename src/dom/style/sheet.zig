@@ -45,6 +45,7 @@
 //! Spec: https://drafts.csswg.org/css-conditional-3/#processing
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -594,6 +595,13 @@ pub const Contents = struct {
         /// (Blink's RuleSet buckets a pseudo-element rule by its subject
         /// compound, rule_set.cc ExtractBestSelectorValues).
         generated: Keyed = .{},
+        /// Debug builds: the rules filed under a key their subject
+        /// compound's :is() or :where() arguments share (`sharedArgumentKey`),
+        /// which style resolution checks match no element without that key
+        /// (engine.checkArgumentKeyed).
+        argument_keyed: if (builtin.mode == .debug) std.ArrayList(ArgumentKeyed) else void = if (builtin.mode == .debug) .empty else {},
+
+        pub const ArgumentKeyed = struct { index: u32, key: BucketKey, generated: bool };
 
         /// Rules filed by a key of their subject compound.
         pub const Keyed = struct {
@@ -634,6 +642,7 @@ pub const Contents = struct {
         };
 
         fn deinit(self: *Buckets, allocator: Allocator) void {
+            if (builtin.mode == .debug) self.argument_keyed.deinit(allocator);
             self.generated.deinit(allocator);
             inline for (.{ &self.id, &self.class, &self.tag, &self.attribute }) |map| {
                 var it = map.valueIterator();
@@ -805,6 +814,31 @@ pub const ElementKeys = struct {
     fn noteClassSplit(self: ElementKeys) void {
         if (self.class_name.len == 0) return;
         if (self.class_scans) |count| count.* += 1;
+    }
+
+    /// Whether the element carries `key` as collecting candidates reads it:
+    /// in quirks mode every ID and class rule is a candidate. Debug builds'
+    /// check of the rules filed by their :is() arguments' shared key
+    /// (engine.checkArgumentKeyed).
+    pub fn carries(self: ElementKeys, key: BucketKey, quirks: bool) bool {
+        switch (key.kind) {
+            .id => return quirks or std.mem.eql(u8, self.id, key.value),
+            .class => {
+                if (quirks) return true;
+                if (self.classes) |tokens| {
+                    for (tokens) |class| if (std.mem.eql(u8, class, key.value)) return true;
+                    return false;
+                }
+                var words = std.mem.tokenizeAny(u8, self.class_name, " \t\n\r\x0c");
+                while (words.next()) |class| if (std.mem.eql(u8, class, key.value)) return true;
+                return false;
+            },
+            .attribute => {
+                for (self.attribute_names) |name| if (std.mem.eql(u8, name, key.value)) return true;
+                return false;
+            },
+            .tag => return std.mem.eql(u8, self.local_name_lower, key.value),
+        }
     }
 
     /// Append the rules `classes` files under each of the element's class
@@ -1026,7 +1060,10 @@ const Compiler = struct {
             const g = &b.generated;
             const key: ?struct { map: *std.StringHashMapUnmanaged(std.ArrayList(u32)), value: []const u8 } =
                 if (id) |k| .{ .map = &g.id, .value = k } else if (class) |k| .{ .map = &g.class, .value = k } else if (attribute) |k| .{ .map = &g.attribute, .value = k } else if (tag) |k| .{ .map = &g.tag, .value = k } else null;
-            const found = key orelse return g.universal.append(a, index);
+            const found = key orelse {
+                const shared = sharedArgumentKey(&complex.compound) orelse return g.universal.append(a, index);
+                return self.fileByArgumentKey(index, shared, true);
+            };
             const slot = try found.map.getOrPut(a, found.value);
             if (!slot.found_existing) slot.value_ptr.* = .empty;
             return slot.value_ptr.append(a, index);
@@ -1059,6 +1096,10 @@ const Compiler = struct {
         const target: ?struct { map: *std.StringHashMapUnmanaged(std.ArrayList(u32)), key: []const u8 } =
             if (id) |k| .{ .map = &b.id, .key = k } else if (class) |k| .{ .map = &b.class, .key = k } else if (attribute) |k| .{ .map = &b.attribute, .key = k } else if (tag) |k| .{ .map = &b.tag, .key = k } else null;
         const t = target orelse {
+            // A key every argument of a top-level :is() or :where() names
+            // is as selective as one of the compound's own, and more than
+            // :link's bucket.
+            if (sharedArgumentKey(&complex.compound)) |shared| return self.fileByArgumentKey(index, shared, false);
             if (has_link) return b.link.append(a, index);
             return b.universal.append(a, index);
         };
@@ -1066,7 +1107,152 @@ const Compiler = struct {
         if (!slot.found_existing) slot.value_ptr.* = .empty;
         try slot.value_ptr.append(a, index);
     }
+
+    /// File rule `index` under `key`, a key its subject compound's :is() or
+    /// :where() arguments share: with the element rules, or with the
+    /// ::before, ::after and ::marker rules (`generated`).
+    fn fileByArgumentKey(self: *Compiler, index: u32, key: BucketKey, generated: bool) Allocator.Error!void {
+        const a = self.contents.allocator;
+        const b = &self.contents.buckets;
+        const map = if (generated) switch (key.kind) {
+            .id => &b.generated.id,
+            .class => &b.generated.class,
+            .attribute => &b.generated.attribute,
+            .tag => &b.generated.tag,
+        } else switch (key.kind) {
+            .id => &b.id,
+            .class => &b.class,
+            .attribute => &b.attribute,
+            .tag => &b.tag,
+        };
+        if (builtin.mode == .debug) try b.argument_keyed.append(a, .{ .index = index, .key = key, .generated = generated });
+        const slot = try map.getOrPut(a, key.value);
+        if (!slot.found_existing) slot.value_ptr.* = .empty;
+        try slot.value_ptr.append(a, index);
+    }
 };
+
+/// A key the buckets file rules under: an ID, a class, an attribute's local
+/// name (lowercased, in no namespace) or a type's lowercased local name -
+/// what `ElementKeys` collects candidates by.
+pub const BucketKey = struct {
+    kind: Kind,
+    value: []const u8,
+
+    pub const Kind = enum { id, class, attribute, tag };
+
+    fn eql(a: BucketKey, b: BucketKey) bool {
+        return a.kind == b.kind and std.mem.eql(u8, a.value, b.value);
+    }
+};
+
+/// Keys every element a compound matches carries - some of them: a set of
+/// at most `capacity`, so any one of its keys files a rule soundly.
+const KeySet = struct {
+    items: [capacity]BucketKey = undefined,
+    len: u8 = 0,
+
+    const capacity = 16;
+
+    fn add(self: *KeySet, key: BucketKey) void {
+        if (self.len == capacity or self.has(key)) return;
+        self.items[self.len] = key;
+        self.len += 1;
+    }
+
+    fn has(self: *const KeySet, key: BucketKey) bool {
+        for (self.items[0..self.len]) |known| if (known.eql(key)) return true;
+        return false;
+    }
+
+    /// Keep only the keys `other` holds too.
+    fn intersect(self: *KeySet, other: *const KeySet) void {
+        var kept: u8 = 0;
+        for (self.items[0..self.len]) |key| if (other.has(key)) {
+            self.items[kept] = key;
+            kept += 1;
+        };
+        self.len = kept;
+    }
+
+    /// The most selective key, in the buckets' order: ID, class, attribute
+    /// name, type.
+    fn best(self: *const KeySet) ?BucketKey {
+        inline for (.{ BucketKey.Kind.id, .class, .attribute, .tag }) |kind| {
+            for (self.items[0..self.len]) |key| if (key.kind == kind) return key;
+        }
+        return null;
+    }
+};
+
+/// How deep :is() and :where() lists nested in each other are read for a
+/// shared key; a deeper one gives none.
+const max_argument_depth = 8;
+
+/// The most selective key every argument of one of `compound`'s top-level
+/// :is() or :where() names in its subject compound, or null ([rulings
+/// load119-38, load119-39] (iv-c)). An element matching the compound
+/// matches one argument, so it carries a key they all name. This is the
+/// narrow case of Gecko's disjoint buckets, where the rule lands in one
+/// bucket and no element meets it twice: Stylo inserts a rule whose
+/// multi-argument :is()/:where() names a bucket per argument into each of
+/// those buckets, skipping one equal to the last (servo/components/style/
+/// selector_map.rs, find_bucket and specific_bucket_for). Blink reads a
+/// single-argument list only (rule_set.cc, ExtractBucketingValues:
+/// CSSSelectorList::IsSingleComplexSelector). Both read for the design, no
+/// code taken (MPL 2.0, LGPL).
+///
+/// - An argument naming none of the others' keys leaves the rule where it
+///   was; :where()'s zero specificity is the cascade's, untouched here.
+/// - A forgiving list's argument that failed to parse was dropped from the
+///   list (Selectors 4 3.4: it matches nothing) and constrains nothing.
+/// - CSS Nesting's `&` reaches here as :is(<parent>) (selector/nesting.zig),
+///   or :where(:scope), which names no key.
+/// - A featureless shadow host matches no ID, class, attribute or type
+///   selector, so no rule filed under a key could match it
+///   (engine.matchHostRules reads the universal rules alone).
+fn sharedArgumentKey(compound: *const selector.CompoundSelector) ?BucketKey {
+    var keys: KeySet = .{};
+    for (compound.simple_selectors) |*simple| switch (simple.*) {
+        .PseudoClass => |pseudo| switch (pseudo.kind) {
+            .Is, .Where => |list| sharedKeys(list, 0, &keys),
+            else => {},
+        },
+        else => {},
+    };
+    return keys.best();
+}
+
+/// Adds to `out` the keys every argument of `list` names.
+fn sharedKeys(list: *const selector.SelectorList, depth: u8, out: *KeySet) void {
+    if (list.selectors.len == 0 or depth == max_argument_depth) return;
+    var shared: KeySet = .{};
+    compoundKeys(&list.selectors[0].compound, depth + 1, &shared);
+    for (list.selectors[1..]) |*complex| {
+        if (shared.len == 0) return;
+        var keys: KeySet = .{};
+        compoundKeys(&complex.compound, depth + 1, &keys);
+        shared.intersect(&keys);
+    }
+    for (shared.items[0..shared.len]) |key| out.add(key);
+}
+
+/// Adds to `out` the keys of `compound` (an :is() or :where() argument's
+/// subject compound): its ID, class, attribute-name and type selectors, and
+/// the keys its own top-level :is() and :where() share.
+fn compoundKeys(compound: *const selector.CompoundSelector, depth: u8, out: *KeySet) void {
+    for (compound.simple_selectors) |*simple| switch (simple.*) {
+        .Id => |s| out.add(.{ .kind = .id, .value = s.id }),
+        .Class => |s| out.add(.{ .kind = .class, .value = s.class_name }),
+        .Attribute => |s| if (s.namespace == .none) out.add(.{ .kind = .attribute, .value = s.lower_name }),
+        .Type => |s| out.add(.{ .kind = .tag, .value = s.lower_name }),
+        .PseudoClass => |pseudo| switch (pseudo.kind) {
+            .Is, .Where => |list| sharedKeys(list, depth, out),
+            else => {},
+        },
+        else => {},
+    };
+}
 
 /// ::before, ::after and ::marker: the pseudo-elements that make a box of
 /// their own wherever a rule gives them one (CSS Pseudo 4).

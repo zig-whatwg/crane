@@ -4333,10 +4333,29 @@ fn matchAroundRules(res: *Resolution, matcher: *selector_matching.StyleMatcher, 
     }
 }
 
+/// Debug builds ([rulings load119-38, load119-39] (iv-c)): a rule filed
+/// under a key its subject compound's :is() or :where() arguments share
+/// (sheet.sharedArgumentKey) matches no element without that key - the
+/// elements whose candidates leave it out. A scoped rule's match needs its
+/// scoping roots, and is not checked here.
+fn checkArgumentKeyed(matcher: *selector_matching.StyleMatcher, element: *runtime.Instance, keys: sheet_mod.ElementKeys, contents: *const Contents, pseudo: ?[]const u8, quirks: bool) void {
+    const generated = if (pseudo) |name| sheet_mod.isGenerated(name) else false;
+    if (pseudo != null and !generated) return;
+    for (contents.buckets.argument_keyed.items) |entry| {
+        if (entry.generated != generated or keys.carries(entry.key, quirks)) continue;
+        const rule = &contents.rules.items[entry.index];
+        if (rule.scope != null) continue;
+        var check = matcher.*;
+        check.matcher.state_reads = null;
+        if (check.matches(element, rule.complex, pseudo)) @panic("a rule filed under its :is() arguments' shared key matched an element without that key");
+    }
+}
+
 fn matchContents(res: *Resolution, matcher: *selector_matching.StyleMatcher, element: *runtime.Instance, keys: sheet_mod.ElementKeys, contents: *const Contents, pseudo: ?[]const u8, is_html: bool, quirks: bool, base: css.cascade.Source, active_sheet: ?*const ActiveSheet, specificity: ?SpecificityOverride) Error!void {
     if (contents.html_only and !is_html) return;
     res.candidates.clearRetainingCapacity();
     try contents.collectCandidates(keys, pseudo, quirks, &res.candidates, res.allocator);
+    if (builtin.mode == .debug) checkArgumentKeyed(matcher, element, keys, contents, pseudo, quirks);
     // Cascade 6 3.5: only a sheet with @scope rules pays for scoping - a
     // length test here, and one null test per candidate below.
     var subject: ScopeRoot = undefined;
