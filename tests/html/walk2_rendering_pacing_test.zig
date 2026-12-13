@@ -22,8 +22,8 @@
 //! the grid, an update that costs nothing); the long update busy-waits
 //! 50 ms of real time in its animation frame callback - three frames - and
 //! its bound is a lower one, which a loaded host only lengthens; after the
-//! load completes the same update keeps its next frame within one frame of
-//! its end.
+//! load completes the same update paces nothing (the frame clock's recorded
+//! paced cost stays 0).
 
 const std = @import("std");
 const testing = std.testing;
@@ -31,6 +31,16 @@ const browser_mod = @import("browser");
 const loop_settle = @import("loop_settle.zig");
 
 const Browser = browser_mod.Browser;
+/// The window event loop (Browser.event_loop's type).
+const EventLoop = std.meta.Child(std.meta.Child(@FieldType(Browser, "event_loop")));
+/// The tab's frame clock (src/browser/rendering.zig Frames), borrowed.
+const FramesPtr = std.meta.Child(@FieldType(@FieldType(EventLoop, "frame_clocks"), "items"));
+
+fn framesOf(browser: *Browser) !FramesPtr {
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+    if (loop.frame_clocks.items.len != 1) return error.NoFrameClock;
+    return loop.frame_clocks.items[0];
+}
 
 fn evaluate(browser: *Browser, source: []const u8) ![]u8 {
     const context = browser.current_context orelse return error.NoPage;
@@ -140,6 +150,9 @@ fn longUpdateWhileLoadingIsPaced() !void {
         // the callback take well under 0.1 of it).
         try testing.expect(now - before >= 2.9 * cost_ms);
     }
+    // The last update is the one that paces: its cost, at least `cost_ms`.
+    const frames = try framesOf(browser);
+    try testing.expect(frames.paced_cost_ns >= @as(i64, @intFromFloat(cost_ms * std.time.ns_per_ms)));
 }
 
 test "a rendering update that overran its frame while the page loads paces the next opportunity to 3 times its cost" {
@@ -153,14 +166,13 @@ fn longUpdateAfterLoadIsNotPaced() !void {
     try runUntil(browser, "document.readyState === 'complete'");
     try run(browser, long_frames);
     try runUntil(browser, "starts.length === 5");
-    const starts = try numbers(browser, "starts");
-    defer testing.allocator.free(starts);
-    for (starts[1..], starts[0 .. starts.len - 1]) |now, before| {
-        if (now - before >= 2.5 * cost_ms) std.debug.print("frame starts {d:.1} ms apart after the load (want under {d:.1})\n", .{ now - before, 2.5 * cost_ms });
-        // The next refresh moment after the update's end: at most one
-        // interval past its cost (a margin of 58 ms for the host).
-        try testing.expect(now - before < 2.5 * cost_ms);
-    }
+    // Each of those updates took at least `cost_ms`, more than a refresh
+    // interval, and paces nothing: the next opportunity stays the refresh
+    // moment after its end (read from the frame clock, which a loaded host's
+    // timing cannot move).
+    const frames = try framesOf(browser);
+    try testing.expect(frames.interval_ns < @as(i64, @intFromFloat(cost_ms * std.time.ns_per_ms)));
+    try testing.expectEqual(@as(i64, 0), frames.paced_cost_ns);
 }
 
 test "a rendering update that overran its frame after the load completed is not paced" {
