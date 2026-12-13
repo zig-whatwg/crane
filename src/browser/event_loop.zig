@@ -1383,7 +1383,9 @@ pub const EventLoop = struct {
     /// urgent (TaskSink.postUrgent: a navigation, Target.closeTarget's
     /// close) and the steps in parallel (`runBetweenTasks`). The order per
     /// callback: its microtask checkpoint, then its storage checkpoint (both
-    /// `after`, endOfTask), then runBetweenTasks.
+    /// `after`, endOfTask), then runBetweenTasks. A check that the agent was
+    /// stopped as crashed (GH #418) goes between the two, after `after` and
+    /// before runBetweenTasks.
     ///
     /// Before, the timer step fired every due timer back to back, and urgent
     /// work waited for the batch: a closed tab's busy timers ran on for 0.75
@@ -1398,6 +1400,7 @@ pub const EventLoop = struct {
     /// two atomic loads (`betweenTasksWaiting`).
     fn afterTimerTask(self: *Self, after: AfterTask) void {
         after(self);
+        // (GH #418's crashed-agent check goes here.)
         if (self.betweenTasksWaiting()) {
             @branchHint(.unlikely);
             _ = self.runBetweenTasks(after);
