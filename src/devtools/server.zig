@@ -194,6 +194,31 @@ pub const Server = struct {
     /// Security.setIgnoreCertificateErrors' last value on the browser
     /// target, which every renderer started later takes too.
     insecure_certs: ?bool = null,
+    /// The renderer whose Browser ends now (disposeRenderer of a context the
+    /// server made): its targets' own connections hear that it went
+    /// (endTargetConnection). Devtools thread.
+    ending_renderer: ?*targets.Context = null,
+    /// The session whose Target or Browser command the devtools thread is
+    /// dispatching now (handleMessage). A detach that ends it during its own
+    /// command - Target.closeTarget of its own tab not made yet, Target.
+    /// detachFromTarget of itself, Target.disposeBrowserContext of its own
+    /// context - frees it after the command's answer, and its connection
+    /// ends after that answer too (endTargetConnection): the dispatcher
+    /// reads the session once its handler returns, and Chrome answers the
+    /// command before Inspector.detached (tmp/probes/cdp417/
+    /// result-chrome-1.txt B). Devtools thread.
+    running: ?*targets.Session = null,
+    /// `running` was detached during its command: destroyed after it.
+    running_detached: bool = false,
+    /// `running`'s connection ends after its command (endTargetConnection);
+    /// true when its renderer went too.
+    running_ends_connection: ?bool = null,
+    /// `running`'s halves on its Browser's and worker's threads, let go after
+    /// its command (releaseSession): each ends the session's link - a never
+    /// attached page half at once (PageSession.discard), an attached one on
+    /// its thread (DetachTask) - and the command's answer goes out on that
+    /// link.
+    running_halves: RunningHalves = .{},
 
     /// The in-process links (`openLocal`) not yet closed, by their
     /// connection's id, under `local_links_lock` (any thread opens and
@@ -776,11 +801,15 @@ pub const Server = struct {
         // A context's first renderer: its Profile's workers open nothing
         // from now on (WorkerDoor.installOnProfile).
         if (context.primary == null) if (context.profile) |p| worker_relay.WorkerDoor.uninstallFromProfile(p.scope);
+        // A Browser the server made ends with it (below): its targets' own
+        // connections are told the renderer went (endTargetConnection).
+        self.ending_renderer = if (context.owned) context else null;
         // One target at a time, found afresh: a removal takes a tab's pair
         // (and their sessions) out of the lists at once, so no index into
         // them survives it (lane cdpr's G12: the backward walk read past the
         // list's end on Target.disposeBrowserContext).
         while (self.lastTargetOf(context)) |target| self.removeTarget(target, true);
+        self.ending_renderer = null;
         self.dropNavigateWatches(context);
         browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
         if (context.owned) context.host.stop();
@@ -1069,6 +1098,11 @@ pub const Server = struct {
             self.removeTarget(tab, false);
             return;
         };
+        // A connection whose own session is on this target (/devtools/page/
+        // <id>) ends with it, before the session goes (GH #423).
+        for (self.sessions.items) |s| {
+            if (s.implicit and s.target == target) self.endTargetConnection(s);
+        }
         while (self.lastSessionWhere(target, sessionOnTarget)) |s| self.detach(s, true);
         for (self.sessions.items) |s| {
             const filter = s.discover orelse continue;
@@ -1083,6 +1117,57 @@ pub const Server = struct {
             t.parent_target = null;
         };
         self.freeTarget(target);
+    }
+
+    /// Devtools thread: `session` is a connection's own session on a target
+    /// that is going (removeTarget, before the session is freed). Chrome's
+    /// DevToolsHttpHandler does this in DevToolsAgentHostClientImpl::
+    /// AgentHostClosed (content/browser/devtools/devtools_http_handler.cc,
+    /// BSD-3; the design, not the code): it sends Inspector.detached
+    /// {reason: "target_closed"} on the connection, forgets its agent host -
+    /// a message that comes later is dropped, never answered - and closes
+    /// the connection (ServerWrapper::Close: the TCP end, no WebSocket close
+    /// frame). Chrome 157 does exactly that on a closed target's page socket
+    /// (tmp/probes/cdp417/result-chrome-1.txt, -2.txt, -3.txt). When the
+    /// target's renderer ENDS, it sends Inspector.detached {reason: "Render
+    /// process gone."} first, from RenderFrameDevToolsAgentHost::
+    /// RenderProcessExited: a tab alone in its process closed (result-chrome-
+    /// 2.txt F), a context disposed (result-chrome-3.txt G). A popup that
+    /// shares its opener's process gets target_closed alone (result-chrome-
+    /// 2.txt E). A Crane renderer is a Browser on a thread of its own, and it
+    /// outlives its last tab - the pool gives an idle one the next tab
+    /// (placeTab, RendererPool.place), and Browser.releaseIfNoTabLeft keeps
+    /// it - so a tab's close ends none and sends target_closed alone; the
+    /// Browsers a context's disposal stops (disposeRenderer, a context the
+    /// server made) are renderers that end, and their targets' connections
+    /// hear "Render process gone." first.
+    ///
+    /// Before this the connection stayed open, pointing at the session freed
+    /// next: its next message was dispatched on freed memory (the devtools
+    /// thread faulted in dispatch.sendError), and a client that kept such
+    /// sockets open leaked a descriptor and two threads per closed target.
+    fn endTargetConnection(self: *Server, session: *targets.Session) void {
+        const connection = self.connectionById(session.connection_id) orelse return;
+        if (connection.implicit_session != session) return;
+        const renderer_gone = if (self.ending_renderer) |renderer| (if (session.target) |t| t.context == renderer else false) else false;
+        // Its own command ended its target: after that command's answer.
+        if (session == self.running) {
+            self.running_ends_connection = renderer_gone;
+            return;
+        }
+        endConnectionOf(session, connection, renderer_gone);
+    }
+
+    fn endConnectionOf(session: *targets.Session, connection: *Connection, renderer_gone: bool) void {
+        if (renderer_gone) session.emit(protocol.Inspector.detached, .{ .reason = "Render process gone." });
+        session.emit(protocol.Inspector.detached, .{ .reason = "target_closed" });
+        // Its messages from now on find no session and are dropped
+        // (handleMessage), as Chrome's with agent_host_ null.
+        connection.implicit_session = null;
+        // The writer writes what is queued - the event last; whatever the
+        // session's Browser thread still sends is dropped - then shuts the
+        // connection, which ends the reader, whose ClosedTask unlists it.
+        connection.outbound.finish();
     }
 
     fn freeTarget(self: *Server, target: *targets.Target) void {
@@ -1250,8 +1335,29 @@ pub const Server = struct {
             if (session.waiting) self.doneWaiting(t, session.id);
         }
         const waited_for_workers = session.auto_attach.enabled and session.auto_attach.wait_for_debugger;
-        self.freeSession(session);
+        self.releaseSession(session);
+        // Ended by its own command: freed once that command is answered
+        // (`running`; GH #423).
+        if (session == self.running) self.running_detached = true else self.destroySession(session);
         if (waited_for_workers) self.updateWorkerHolds();
+    }
+
+    /// Devtools thread, after `session`'s Target or Browser command
+    /// (handleMessage): what its command ended (`running`) - its
+    /// connection, then the session itself.
+    fn finishRunning(self: *Server, session: *targets.Session) void {
+        self.running = null;
+        if (self.running_ends_connection) |renderer_gone| {
+            self.running_ends_connection = null;
+            if (self.connectionById(session.connection_id)) |connection| {
+                if (connection.implicit_session == session) endConnectionOf(session, connection, renderer_gone);
+            }
+        }
+        if (self.running_detached) {
+            self.running_detached = false;
+            self.running_halves.letGo();
+            self.destroySession(session);
+        }
     }
 
     /// A session attached to `target`: its first makes it `attached`, which
@@ -1311,6 +1417,13 @@ pub const Server = struct {
     }
 
     fn freeSession(self: *Server, session: *targets.Session) void {
+        self.releaseSession(session);
+        self.destroySession(session);
+    }
+
+    /// What a detached session holds on its target and Browser goes - while
+    /// its target still stands (detach runs before removeTarget frees it).
+    fn releaseSession(self: *Server, session: *targets.Session) void {
         // A browser session's Fetch goes with it (F3c2c): its entry first,
         // then what it holds in every context's workers goes on as it was
         // (Chrome's interceptor Detach).
@@ -1324,9 +1437,12 @@ pub const Server = struct {
         // session's own tasks (one channel); the task takes the devtools
         // thread's reference. What it holds goes on first, here: the
         // worker's thread may be waiting in a held importScripts (F3c2a).
+        // Ended by its own command (`running`): what ends its link waits for
+        // the command's answer (finishRunning).
+        const halves_wait = session == self.running;
         if (session.worker) |half| {
             worker_fetch_observer.disable(half);
-            worker_session.DetachTask.post(half);
+            if (halves_wait) self.running_halves.worker = half else worker_session.DetachTask.post(half);
         }
         session.worker = null;
         if (session.page) |page| {
@@ -1335,7 +1451,7 @@ pub const Server = struct {
                     // Its tab not made yet: its attach never went, and
                     // neither did anything it sent.
                     pending.forget(self.allocator, session);
-                    page.discard();
+                    if (halves_wait) self.running_halves.page = .{ .page = page, .side = null } else page.discard();
                 } else {
                     // A detach lets go of what the session holds (Chrome's
                     // interceptor Detach): its patterns go first, so nothing
@@ -1345,11 +1461,42 @@ pub const Server = struct {
                     // Browser's thread lets go of the rest.
                     fetch_interception.disablePage(t.context.side, page);
                     fetch_interception.release(t.context.side, page, .blocking);
-                    browser_side.DetachTask.post(t.context.side, page);
+                    // The context, and its side, stand until the server
+                    // stops (freeContext): finishRunning may post it.
+                    if (halves_wait) self.running_halves.page = .{ .page = page, .side = t.context.side } else browser_side.DetachTask.post(t.context.side, page);
                 }
+            } else if (halves_wait) {
+                self.running_halves.page = .{ .page = page, .side = null };
             } else page.discard();
             session.page = null;
         }
+    }
+
+    /// `running`'s halves, let go after its command's answer.
+    const RunningHalves = struct {
+        /// A page half: discarded (`side` null: never attached) or detached
+        /// on its Browser's thread.
+        page: ?struct { page: *PageSession, side: ?*BrowserSide } = null,
+        worker: ?*worker_session.WorkerSession = null,
+
+        fn letGo(self: *RunningHalves) void {
+            if (self.worker) |half| worker_session.DetachTask.post(half);
+            if (self.page) |p| {
+                if (p.side) |side| browser_side.DetachTask.post(side, p.page) else p.page.discard();
+            }
+            self.* = .{};
+        }
+    };
+
+    /// The session's own memory and its link: it reads nothing of its
+    /// target, which may be freed by now (`finishRunning`).
+    fn destroySession(self: *Server, session: *targets.Session) void {
+        // No connection keeps pointing at it (GH #423): a target's
+        // connection was ended before (endTargetConnection), and a
+        // connection's own end clears it too.
+        if (session.implicit) if (self.connectionById(session.connection_id)) |c| {
+            if (c.implicit_session == session) c.implicit_session = null;
+        };
         session.link.end();
         session.link.release();
         if (session.discover) |*f| f.deinit(self.allocator);
@@ -1690,7 +1837,11 @@ pub const Server = struct {
             session.kind == .browser or session.kind == .tab or
             (session.kind == .page and (memory_domain.answeredOnDevtoolsThread(command.method) or storage_domain.answeredOnDevtoolsThread(command.method)));
         if (devtools_side) {
-            return dispatch.dispatch(browser_target.Handlers, session, arena, &command);
+            // A command may end its own session (`running`).
+            self.running = session;
+            dispatch.dispatch(browser_target.Handlers, session, arena, &command);
+            self.finishRunning(session);
+            return;
         }
         // A worker session's message: to its worker's thread, through its
         // inspector channel. A worker that is ending takes none: its detach
