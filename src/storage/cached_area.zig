@@ -356,6 +356,13 @@ fn expectShared(shared: *UserAgentStorage, key: StorageKey, name: []const u8, ex
     } else try testing.expect(value == null);
 }
 
+/// `n` bytes of `byte`, a constant (the quota tests' values).
+fn filled(comptime byte: u8, comptime n: usize) []const u8 {
+    return &struct {
+        const bytes: [n]u8 = @splat(byte);
+    }.bytes;
+}
+
 /// The quota the record tests write against: small, so a byte is seen.
 const test_quota: u64 = 100;
 
@@ -439,4 +446,69 @@ test "CachedAreas: a Browser that starts hearing mid-task - the coalesced part i
     try testing.expectEqualStrings("", own.log.items);
     try expectShared(&shared, key_a, "k", null);
     try testing.expectEqual(@as(usize, 0), area.map.count());
+}
+
+test "CachedAreas: a single writer is refused at the byte today's check refuses - within a task and across a checkpoint - and a refused write changes nothing" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    var own: Heard = .{};
+    var areas = boundAreas(&shared, &own);
+    defer own.end(&shared);
+    defer areas.deinit();
+    const area = (try areas.acquire(&shared, key_a)).?;
+    defer areas.release(area);
+
+    const x49 = filled('x', 49);
+    // 50 bytes, then 100: exactly the quota (web_storage checkQuota refuses
+    // new usage > quota).
+    try areas.set(area, areas.modeFor(area), "a", x49, test_quota, "u");
+    try areas.set(area, areas.modeFor(area), "b", x49, test_quota, "u");
+    // 101: refused, and neither the copy nor the record changes.
+    try testing.expectError(error.QuotaExceededError, areas.set(area, areas.modeFor(area), "c", "", test_quota, "u"));
+    try testing.expect(area.map.get("c") == null);
+    try testing.expectEqual(@as(usize, 2), area.recordLen());
+    areas.checkpoint(area);
+    try expectShared(&shared, key_a, "b", x49);
+    // Across the checkpoint, the same byte.
+    try testing.expectError(error.QuotaExceededError, areas.set(area, areas.modeFor(area), "c", "", test_quota, "u"));
+    // A removal frees what it held, within the task.
+    try areas.remove(area, areas.modeFor(area), "b", "u");
+    try areas.set(area, areas.modeFor(area), "c", filled('z', 48), test_quota, "u");
+    try areas.set(area, areas.modeFor(area), "d", "", test_quota, "u");
+    try testing.expectError(error.QuotaExceededError, areas.set(area, areas.modeFor(area), "e", "", test_quota, "u"));
+    areas.checkpoint(area);
+    try expectShared(&shared, key_a, "b", null);
+    try expectShared(&shared, key_a, "d", "");
+}
+
+test "CachedAreas: two writers - each is refused over the quota counting the other's unflushed growth, never more" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    var own_a: Heard = .{};
+    var areas_a = boundAreas(&shared, &own_a);
+    defer own_a.end(&shared);
+    defer areas_a.deinit();
+    var own_b: Heard = .{};
+    var areas_b = boundAreas(&shared, &own_b);
+    defer own_b.end(&shared);
+    defer areas_b.deinit();
+    const a = (try areas_a.acquire(&shared, key_a)).?;
+    defer areas_a.release(a);
+    const b = (try areas_b.acquire(&shared, key_a)).?;
+    defer areas_b.release(b);
+
+    // Each hears the other: ordered, and a reservation holds the growth
+    // alone - no slack another writer would be refused for.
+    try testing.expectEqual(Mode.ordered, areas_a.modeFor(a));
+    try areas_a.set(a, .ordered, "a", filled('x', 59), test_quota, "ua");
+    try testing.expectError(error.QuotaExceededError, areas_b.set(b, areas_b.modeFor(b), "b", filled('y', 40), test_quota, "ub"));
+    try areas_b.set(b, areas_b.modeFor(b), "b", filled('y', 39), test_quota, "ub");
+    areas_a.checkpoint(a);
+    // A's 60 bytes are stored now, B's 40 still reserved.
+    try testing.expectError(error.QuotaExceededError, areas_a.set(a, areas_a.modeFor(a), "c", "", test_quota, "ua"));
+    areas_b.checkpoint(b);
+    try expectShared(&shared, key_a, "a", filled('x', 59));
+    try expectShared(&shared, key_a, "b", filled('y', 39));
+    try testing.expectEqualStrings(comptime "b:->" ++ filled('y', 39) ++ ";", own_a.log.items);
+    try testing.expectEqualStrings(comptime "a:->" ++ filled('x', 59) ++ ";", own_b.log.items);
 }
