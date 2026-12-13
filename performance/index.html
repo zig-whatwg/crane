@@ -726,6 +726,14 @@
 <tr><th scope="row"><code>memory.instances</code></th><td class="n">22.9 MB</td><td class="n">1144 MB</td><td class="n">0.02&times;</td><td class="n">1867 MB</td><td class="n">0.01&times;</td><td class="n">18.6 MB</td><td class="n">1.23&times;</td><td class="n">153 MB</td><td class="n">0.15&times;</td></tr>
 </tbody></table></div></details>
 </section>
+<section id="safari"><h2>Safari, weekly on a Mac</h2>
+<p class="banner">Safari runs on macOS only, so it is measured once a week on a Mac, beside Crane&rsquo;s macOS console of that day&rsquo;s main: these are Crane&rsquo;s ratios to Safari on that Mac, not comparable to the Linux rows except as ratios.</p>
+<p>2026-12-13: Safari 27.2 (22625.2.8.11.9) and Crane <code>83955295f67</code> on Apple M4 Pro, 14 cores, macOS 27.2.1 (26B131).</p>
+<div class="table-wrap versus-wrap"><table class="listing versus"><thead><tr><th scope="col">Against</th><th scope="col" class="n">Wall time</th><th scope="col" class="n">Instructions</th><th scope="col" class="n">Steady memory</th><th scope="col" class="n">Peak memory</th><th scope="col" class="n">Workloads</th></tr></thead><tbody>
+<tr><th scope="row">Safari 27.2 (22625.2.8.11.9)</th><td class="n" data-label="Wall time">168%</td><td class="n" data-label="Instructions">236%</td><td class="n" data-label="Steady memory">17%</td><td class="n" data-label="Peak memory">16%</td><td class="n" data-label="Workloads">101</td></tr>
+</tbody></table></div>
+<p>On macOS the instructions are each process&rsquo;s own count, the kernel&rsquo;s work for it included, and Safari&rsquo;s WebKit processes are its set.</p>
+</section>
 <section id="engines"><h2>The engines</h2>
 <p>Every engine is pinned: its version and binary hash are in every journal row, and it is launched with exactly these flags (the page&rsquo;s URL and a fresh profile directory added).</p>
 <div class="table-wrap"><table class="listing"><thead><tr><th scope="col">Engine</th><th scope="col">Version</th><th scope="col">Build</th><th scope="col">Launch flags</th></tr></thead><tbody>
