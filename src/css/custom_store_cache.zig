@@ -58,9 +58,9 @@
 //! 3. the least recently used one when the cache is at `max_entries`, or at
 //!    `max_bytes` counting its own bytes and the records it PINS - those no
 //!    element and no other cache holds, chains and owned values included
-//!    (`recount`, exact, run every `recount_every(live)` adds and whenever
-//!    the last count was near the cap): what the store alone keeps alive is
-//!    held to the cap whatever pattern the sweep misses;
+//!    (`recount`, exact and O(entries), run once per `recountEvery(live)`
+//!    adds and misses - O(1) an operation): what the store alone keeps alive
+//!    is held to the cap whatever pattern the sweep misses;
 //! 4. everything with the matched-properties cache that owns it (`deinit`).
 //!
 //! Admission (lesson architecture-a-caches-admission-rule-follows-what-its-
@@ -110,9 +110,9 @@ pub const StoreCache = struct {
     /// are counted by `ownBytes`).
     block_bytes: usize = 0,
     /// The bytes of the records only this store keeps alive, at the last
-    /// `recount`; adds since then.
+    /// `recount`; adds and misses since then.
     pinned_bytes: usize = 0,
-    adds_since_count: u32 = 0,
+    ops_since_count: u32 = 0,
     /// The admission rule (file comment): on, a key is kept from its second
     /// sighting; `seen` holds one tag per slot while it is on.
     second_sighting: bool = false,
@@ -151,8 +151,6 @@ pub const StoreCache = struct {
     const first_slots = 8;
     /// Dead entries one `add` evicts at most from the old end.
     const sweep_limit = 16;
-    /// Within this many bytes of the cap, every add recounts what it pins.
-    const recount_margin = 8 * 1024;
     /// The admission rule's tuning (file comment): tags kept, evicted entries
     /// weighed at once and the share of them that must have served, lookups
     /// per window and the share of them that hit to turn it off.
@@ -162,10 +160,17 @@ pub const StoreCache = struct {
     pub const lookup_window = 256;
     pub const hit_share = 4;
 
-    /// Adds between two exact counts of the pinned bytes: a quarter of the
-    /// live entries, at least 8 - O(1) a lookup on average.
+    /// Adds and misses between two exact counts of the pinned bytes: as many
+    /// as there are live entries, at least 32 - the count is O(entries), so
+    /// O(1) an operation.
     fn recountEvery(live: u16) u32 {
-        return @max(8, @as(u32, live) / 4);
+        return @max(32, @as(u32, live));
+    }
+
+    /// One add or miss: the pinned bytes counted again when they are due.
+    fn noteOperation(self: *StoreCache) void {
+        self.ops_since_count += 1;
+        if (self.ops_since_count >= recountEvery(self.live)) self.enforce();
     }
 
     /// What a cascade is handed: the cache, and the generation its keys are
@@ -232,7 +237,7 @@ pub const StoreCache = struct {
         self.newest = none;
         self.oldest = none;
         self.pinned_bytes = 0;
-        self.adds_since_count = 0;
+        self.ops_since_count = 0;
         self.keepFirstSightings();
     }
 
@@ -390,6 +395,7 @@ pub const StoreCache = struct {
     fn noteMiss(self: *StoreCache) void {
         self.noteLookup(false);
         self.sweep();
+        self.noteOperation();
     }
 
     /// Keep what a resolution with these inputs made: `custom` and
@@ -444,8 +450,7 @@ pub const StoreCache = struct {
         self.live += 1;
         self.linkNewest(at);
         self.added +%= 1;
-        self.adds_since_count += 1;
-        if (self.adds_since_count >= recountEvery(self.live) or self.bytes() + recount_margin > max_bytes) self.enforce();
+        self.noteOperation();
     }
 
     /// Recount what the store pins and evict the least recently used entries
@@ -474,7 +479,7 @@ pub const StoreCache = struct {
     /// is always deeper than its parent: CustomProperties.ancestors), each
     /// record once, with the values only it holds (byteSize).
     fn recount(self: *StoreCache) Allocator.Error!void {
-        self.adds_since_count = 0;
+        self.ops_since_count = 0;
         self.count_records.clearRetainingCapacity();
         self.count_index.clearRetainingCapacity();
         self.count_inside.clearRetainingCapacity();
