@@ -456,7 +456,21 @@ pub const StorageBottle = struct {
     /// proxy maps record their changes there. Owned by the Profile.
     area: ?*profile_mod.Area = null,
 
+    /// The bytes the Browsers of a Profile reserved in this bottle - a
+    /// shared localStorage bottle - for writes their cached areas hold until
+    /// a checkpoint (storage.cached_area; GH #413, lane conc1 #413-5b,
+    /// Firefox's peak usage: Datastore::UpdateUsage). Counted against the
+    /// quota beside the stored bytes. Under its UserAgentStorage's `mutex`.
+    reserved: u64 = 0,
+
     const Self = @This();
+
+    /// The proxy map a checkpoint writes `shared`'s bottle through, under
+    /// `shared`'s lock (its holder's memory: StorageProxyMap.writeMemory). No
+    /// proxy reference is counted: it lasts the hold.
+    pub fn sharedProxy(self: *Self, shared: *UserAgentStorage) StorageProxyMap {
+        return .{ .backing_map = &self.map, .allocator = self.allocator, .area = self.area, .shared = shared };
+    }
 
     /// Create a new storage bottle
     pub fn init(allocator: std.mem.Allocator, quota: ?u64) Self {
@@ -901,8 +915,10 @@ pub const UserAgentStorage = struct {
     }
 
     /// A Browser told of the changes the others make to a shared area: its
-    /// hook runs on the changing thread, outside every lock of the storage,
-    /// and may copy and post, never run script.
+    /// hook runs on the changing thread, outside `hearers_mutex`, and may
+    /// copy and post, never run script. A checkpoint tells while it holds
+    /// `mutex` (storage.cached_area: notices posted in the shared area's
+    /// apply order), so a hook never takes `mutex`.
     pub const Hearer = struct {
         context: *anyopaque,
         changed: *const fn (context: *anyopaque, change: *const Change) void,
@@ -921,6 +937,12 @@ pub const UserAgentStorage = struct {
         new_value: ?[]const u8,
         url: []const u8,
         storage_key: StorageKey,
+        /// No change to fire: the hearer's cached copy of the area reloads,
+        /// and no storage event follows. A coalesced checkpoint's, when a
+        /// Browser began hearing after the writes it applies - they came
+        /// before it heard, but its copy may predate them (storage.
+        /// cached_area; GH #413, #413-5b, [ruling conc1-72]).
+        reload: bool = false,
     };
 
     /// `hearer` is told of every change another Browser makes from now
@@ -987,6 +1009,14 @@ pub const UserAgentStorage = struct {
         }
     }
 
+    /// `tell` from the Browser whose hearer is `own`: nothing when no other
+    /// Browser hears - one atomic load (`hearersCount`; GH #413, #413-5b).
+    pub fn tellOthers(self: *UserAgentStorage, own: ?*const Hearer, change: *const Change) void {
+        const hearers = self.hearersCount();
+        if (hearers == 0 or (hearers == 1 and own != null)) return;
+        self.tell(own, change);
+    }
+
     pub fn unlock(self: *UserAgentStorage) void {
         self.memory = null;
         self.held = false;
@@ -1011,6 +1041,18 @@ pub const UserAgentStorage = struct {
             return err;
         };
         return shelf;
+    }
+
+    /// `key`'s localStorage bottle, made on first use, the caller holding
+    /// the lock: a cached area's checkpoint and reservation (storage.
+    /// cached_area; GH #413, #413-5b). Null when "obtain a storage key"
+    /// fails for `key`.
+    pub fn localBottleLocked(self: *UserAgentStorage, key: StorageKey) !?*StorageBottle {
+        const shelf = try self.obtainLocalShelfLocked(key) orelse return null;
+        const bucket = shelf.getDefaultBucket() orelse return null;
+        if (bucket.getBottle(.localStorage)) |bottle| return bottle;
+        try bucket.bottle_map.put(.localStorage, StorageBottle.init(self.allocator, getEndpoint(.localStorage).quota));
+        return bucket.bottle_map.getPtr(.localStorage).?;
     }
 
     /// A new shelf's localStorage, read from the profile.

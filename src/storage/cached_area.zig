@@ -1,5 +1,6 @@
 //! A Browser's cached copies of its Profile's shared localStorage areas
-//! (GH #413, lane conc1 #413-5, [rulings conc1-66, conc1-68]).
+//! (GH #413, lane conc1 #413-5 and #413-5b, [rulings conc1-66, conc1-68,
+//! conc1-69, conc1-70, conc1-72]).
 //!
 //! Every browser serves a page's localStorage reads from its own process's
 //! copy of the area: Chrome's renderer CachedStorageArea reads map_ once
@@ -14,17 +15,48 @@
 //!
 //! - LOADED on first use, the shared area's entries copied under its lock
 //!   (`acquire`: Chrome's EnsureLoaded).
-//! - WRITTEN by the Storage implementation after the shared area, under its
-//!   lock, accepted the write - quota, old value and order are the shared
-//!   area's - so the writing Browser reads its write at once.
+//! - WRITTEN to the copy, so the writing Browser's documents read a write at
+//!   once, and to the area's RECORD of this Browser's writes since its last
+//!   checkpoint (`set`, `remove`, `clear`) - Firefox's LSSnapshot, whose
+//!   SetItem records the write and whose Checkpoint sends the task's writes
+//!   to the parent's datastore once the task ends (dom/localstorage/
+//!   LSSnapshot.cpp; design only, MPL). While no other Browser hears the
+//!   area the record is COALESCED - per key the last write, read from the
+//!   copy at the checkpoint, a clear first if one came - as Firefox's
+//!   LSWriteOptimizer when no other process observes it; once one does, it
+//!   is ORDERED: every op, told to the others in order (LSWriteAndNotifyInfo).
+//!   A record that began coalescing is checkpointed first when a Browser
+//!   starts hearing mid-task (`modeFor`, one atomic load an op).
+//! - CHECKPOINTED (`checkpoint`): the record applied to the shared area under
+//!   its lock, each change told to the other Browsers while the lock is
+//!   still held, so every Browser's FIFO sink has them in the shared area's
+//!   apply order, each with the shared area's own old value then (as
+//!   Chrome's StorageAreaImpl::Put computes it). At the end of every task
+//!   (dom.storage_checkpoint, the window event loop after the task's
+//!   microtask checkpoint: Firefox's CycleCollectedJSContext::
+//!   AfterProcessTask runs the stable-state queue, LSSnapshot::Run, there),
+//!   where script stops mid-task (a synchronous XMLHttpRequest, a simple
+//!   dialog), at a document's unload, at the Browser's end, and before an
+//!   area is dropped or hears another Browser's change.
+//! - QUOTA by reservation (`reserve`): a write past this Browser's
+//!   reservation reserves the rest in the shared bottle, under its lock,
+//!   refused when the stored bytes, every Browser's reservations and its own
+//!   pass the quota - web_storage's check, at the same byte, for a single
+//!   writer (Firefox: LSSnapshot::UpdateUsage asks the parent for more peak
+//!   usage). At the checkpoint a growing write over the quota is dropped
+//!   (Chrome's StorageAreaImpl::Put; only a copy that has not yet heard
+//!   another Browser's removal gets one through) and the copy reloads
+//!   (WebKit's StorageAreaMap::didSetItem resyncs its map the same way;
+//!   Chrome's renderer rolls the one key back, CachedStorageArea::
+//!   KeyChangeFailed).
 //! - KEPT COHERENT by `refresh`: another Browser's change reaches this
 //!   Browser's window thread by the notice its storage event travels by
 //!   (dom.storage_events, FIFO: in the shared area's order), and the key's
 //!   CURRENT shared value is read again under the lock (all entries for a
-//!   clear). Chrome applies the value the notice carries and keeps pending
-//!   local writes aside (CachedStorageArea::KeyChanged); one process's lock
-//!   lets Crane read the source instead, which converges on the shared
-//!   area's state whatever this Browser wrote since.
+//!   clear, or a reload notice). Chrome applies the value the notice carries
+//!   and keeps pending local writes aside (CachedStorageArea::KeyChanged);
+//!   one process's lock lets Crane read the source instead, after applying
+//!   its own pending record, which converges on the shared area's state.
 //! - BOUNDED as Blink bounds its cache: on a miss, once the cached areas hold
 //!   `total_limit_bytes` or more, every area no Storage object references is
 //!   dropped first (StorageNamespace::GetCachedArea calls
@@ -34,10 +66,13 @@
 //!   storage_namespace.cc, read 12-12). On critical memory pressure the
 //!   unreferenced areas go too (`evictUnused`, browser.platform_events): Blink
 //!   has no such step there - this one stands on the integrator's [ruling
-//!   conc1-68]. A dropped area loads again on its next use.
+//!   conc1-68]. A dropped area loads again on its next use; a pending record
+//!   is applied before its area goes.
 //!
 //! One Browser's, on its window thread only (localStorage is a Window's):
-//! no lock of its own.
+//! no lock of its own. LOCK ORDER of what it takes: the shared storage's
+//! maps `mutex`, then `hearers_mutex` (a checkpoint's tell) - never the
+//! other way (storage.UserAgentStorage).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -47,6 +82,7 @@ const standard = @import("standard.zig");
 const UserAgentStorage = standard.UserAgentStorage;
 const StorageKey = standard.StorageKey;
 const StorageProxyMap = standard.StorageProxyMap;
+const StorageBottle = standard.StorageBottle;
 
 /// Blink's total cache limit on a device that is not low-end
 /// (kStorageControllerTotalCacheLimitInBytes, 5 * 1024 * 1024; 1 MiB on a
@@ -55,17 +91,121 @@ const StorageProxyMap = standard.StorageProxyMap;
 /// values.
 pub const total_limit_bytes: usize = 5 * 1024 * 1024;
 
+/// How a record keeps a Browser's writes until its checkpoint.
+pub const Mode = enum {
+    /// Per key the last write, read from the copy at the checkpoint (a clear
+    /// first, if one came): no other Browser hears the area, so nothing is
+    /// told (Firefox's LSWriteOptimizer, no other process observing).
+    coalesced,
+    /// Every op with its key, value and document URL: told to the other
+    /// Browsers, in order, as the checkpoint applies it (Firefox's
+    /// LSWriteAndNotifyInfo, another process observing).
+    ordered,
+};
+
+/// The most a coalesced record reserves beyond the write that asked: later
+/// writes within it take no lock. Taken from free space alone, so a single
+/// writer is refused at the byte it would be without it; an ordered record
+/// takes none, so no writer is refused for another's slack.
+pub const slack_bytes: u64 = 64 * 1024;
+
+/// The bytes one key and its value count toward the quota (web_storage's
+/// checkQuota: the UTF-8 lengths).
+fn itemBytes(key: []const u8, value: []const u8) u64 {
+    return key.len + value.len;
+}
+
+/// An ordered record's op.
+const Op = struct {
+    kind: enum { set, remove, clear },
+    /// OWNED: a set's and a remove's key, a set's value, and the URL of the
+    /// document whose Storage object wrote (the storage event's url).
+    key: []u8 = &.{},
+    value: []u8 = &.{},
+    url: []u8 = &.{},
+
+    fn deinit(self: Op, memory: Allocator) void {
+        memory.free(self.key);
+        memory.free(self.value);
+        memory.free(self.url);
+    }
+};
+
+/// A Browser's writes to one area since its last checkpoint.
+const Record = struct {
+    /// Null: nothing recorded since the last checkpoint.
+    mode: ?Mode = null,
+    /// Coalesced: a clear comes first.
+    cleared: bool = false,
+    /// Coalesced: the keys written (each OWNED); their values are the copy's.
+    // tombstones: cleared at every checkpoint (the end of each task, clearRetainingCapacity frees every slot); a key is removed only to undo the insert of a write that failed
+    dirty: std.StringHashMapUnmanaged(void) = .empty,
+    /// Ordered: every op, in order.
+    ops: std.ArrayListUnmanaged(Op) = .empty,
+    /// The quota the writes were checked against, which the checkpoint
+    /// checks them against again.
+    quota: u64 = std.math.maxInt(u64),
+
+    fn len(self: *const Record) usize {
+        const mode = self.mode orelse return 0;
+        return switch (mode) {
+            .coalesced => self.dirty.count(),
+            .ordered => self.ops.items.len,
+        };
+    }
+
+    fn dropDirty(self: *Record, memory: Allocator) void {
+        var it = self.dirty.keyIterator();
+        while (it.next()) |key| memory.free(key.*);
+        self.dirty.clearRetainingCapacity();
+    }
+
+    fn reset(self: *Record, memory: Allocator) void {
+        self.dropDirty(memory);
+        for (self.ops.items) |op| op.deinit(memory);
+        self.ops.clearRetainingCapacity();
+        self.cleared = false;
+        self.mode = null;
+        self.quota = std.math.maxInt(u64);
+    }
+
+    fn deinit(self: *Record, memory: Allocator) void {
+        self.reset(memory);
+        self.dirty.deinit(memory);
+        self.ops.deinit(memory);
+    }
+};
+
 /// One storage key's cached area: a copy of the shared area's map in the
-/// Browser's memory, and how many Storage objects use it.
+/// Browser's memory, how many Storage objects use it, and the Browser's
+/// writes to it not yet in the shared area.
 pub const CachedArea = struct {
     key: StorageKey,
     map: std.StringHashMap([]u8),
     refs: u32 = 0,
+    record: Record = .{},
+    /// The bytes the record's writes add to the area (negative: free), by
+    /// the copy's old values.
+    growth: i64 = 0,
+    /// The bytes reserved for them in the shared bottle
+    /// (StorageBottle.reserved).
+    reserved: u64 = 0,
 
-    /// The proxy a Storage object reads and writes the copy through: the
-    /// Browser's own map, `memory` its allocator - no shared area, no lock.
+    /// The proxy a Storage object reads the copy through: the Browser's own
+    /// map, `memory` its allocator - no shared area, no lock.
     pub fn proxy(self: *CachedArea, memory: Allocator) StorageProxyMap {
         return .{ .backing_map = &self.map, .allocator = memory };
+    }
+
+    /// Whether a checkpoint has something to apply or give back.
+    pub fn pending(self: *const CachedArea) bool {
+        return self.record.mode != null or self.reserved != 0;
+    }
+
+    /// How many entries the record holds: keys when coalesced, ops when
+    /// ordered.
+    pub fn recordLen(self: *const CachedArea) usize {
+        return self.record.len();
     }
 
     fn bytes(self: *const CachedArea) usize {
@@ -85,6 +225,7 @@ pub const CachedArea = struct {
     }
 
     fn destroy(self: *CachedArea, memory: Allocator) void {
+        self.record.deinit(memory);
         self.clearEntries(memory);
         self.map.deinit();
         self.key.deinit();
@@ -98,13 +239,36 @@ pub const CachedAreas = struct {
     areas: std.ArrayListUnmanaged(*CachedArea) = .empty,
     /// When a miss drops the unreferenced areas (`total_limit_bytes`).
     limit: usize = total_limit_bytes,
+    /// What a checkpoint applies with (`bind`): the Profile's shared
+    /// storage, the memory the Browser's thread writes it with (its cache of
+    /// the Profile's heap, by value), and the Browser's own hearer (its
+    /// Relay's), never told of its own writes. BORROWED: each outlives the
+    /// areas (the Profile; the Browser's scope).
+    shared: ?*UserAgentStorage = null,
+    memory: ?Allocator = null,
+    own: ?*const UserAgentStorage.Hearer = null,
+    /// Whether an area may have something pending: the end of a task's
+    /// checkpoint (`checkpointAll`) returns at once when none may.
+    dirty: bool = false,
+
+    pub const WriteError = error{ QuotaExceededError, OutOfMemory };
 
     pub fn init(allocator: Allocator) CachedAreas {
         return .{ .allocator = allocator };
     }
 
-    /// With the Browser's scope: its Storage objects ended before it.
+    /// The Browser's first localStorage use (dom.browser_state.cachedAreasOf).
+    pub fn bind(self: *CachedAreas, shared: *UserAgentStorage, memory: ?Allocator, own: ?*const UserAgentStorage.Hearer) void {
+        self.shared = shared;
+        self.memory = memory;
+        self.own = own;
+    }
+
+    /// With the Browser's scope: its Storage objects ended before it. What
+    /// is still pending is applied first - the Browser's end already
+    /// checkpointed (dom.storage_checkpoint.finish), so normally nothing is.
     pub fn deinit(self: *CachedAreas) void {
+        self.checkpointAll();
         for (self.areas.items) |area| area.destroy(self.allocator);
         self.areas.deinit(self.allocator);
     }
@@ -155,7 +319,8 @@ pub const CachedAreas = struct {
         area.refs -= 1;
     }
 
-    /// Drop every area no Storage object uses; how many went.
+    /// Drop every area no Storage object uses, each applying its pending
+    /// record first; how many went.
     pub fn evictUnused(self: *CachedAreas) usize {
         var dropped: usize = 0;
         var i: usize = 0;
@@ -165,6 +330,7 @@ pub const CachedAreas = struct {
                 i += 1;
                 continue;
             }
+            self.checkpoint(area);
             _ = self.areas.swapRemove(i);
             area.destroy(self.allocator);
             dropped += 1;
@@ -181,13 +347,326 @@ pub const CachedAreas = struct {
 
     /// Another Browser changed `key`'s shared area: `changed`'s current
     /// shared value read again into this Browser's copy (or the key
-    /// removed), every entry for a clear (`changed` null). Nothing when the
-    /// Browser holds no copy of the area.
+    /// removed), every entry for a clear or a reload notice (`changed`
+    /// null). The area's own pending record is applied first, so the read
+    /// never undoes a write this Browser has not checkpointed. Nothing when
+    /// the Browser holds no copy of the area.
     pub fn refresh(self: *CachedAreas, shared: *UserAgentStorage, key: StorageKey, changed: ?[]const u8) !void {
         const area = self.find(key) orelse return;
+        self.checkpoint(area);
         if (changed) |name| return standard.copyLocalKey(shared, key, name, &area.map, self.allocator);
         area.clearEntries(self.allocator);
         _ = try standard.copyLocalArea(shared, key, &area.map, self.allocator);
+    }
+
+    // ------------------------------------------------------------------
+    // The record (#413-5b)
+    // ------------------------------------------------------------------
+
+    /// Whether a Browser other than this one hears the shared storage: one
+    /// atomic load.
+    fn othersHear(self: *const CachedAreas) bool {
+        const shared = self.shared orelse return false;
+        return shared.hearersCount() > @intFromBool(self.own != null);
+    }
+
+    /// Before a write to `area`: the record's mode for it - ordered when
+    /// another Browser hears the shared storage, coalesced otherwise. A
+    /// record that began coalescing and now meets another hearer - a Browser
+    /// that started mid-task - is checkpointed first, then ordered ([ruling
+    /// conc1-70]; Firefox fixes the mode for a snapshot's life).
+    pub fn modeFor(self: *CachedAreas, area: *CachedArea) Mode {
+        const others = self.othersHear();
+        if (area.record.mode) |mode| {
+            if (mode == .ordered or !others) return mode;
+            self.checkpoint(area);
+        }
+        return if (others) .ordered else .coalesced;
+    }
+
+    /// `mode` (`modeFor`'s, just asked) is the record's from the op that
+    /// begins it.
+    fn begin(area: *CachedArea, mode: Mode) void {
+        if (area.record.mode) |current| invariant.assert(current == mode, @src());
+        area.record.mode = mode;
+    }
+
+    /// HTML setItem steps 4-5 on `area` for this Browser - the caller ran
+    /// 1-3 on the copy, so `key` changes: the quota (`reserve`), the copy,
+    /// the record. Refused or out of memory, neither the copy nor the record
+    /// changes. `mode` is `modeFor`'s, just asked; `url` (BORROWED) the
+    /// writing document's, which an ordered record keeps.
+    pub fn set(self: *CachedAreas, area: *CachedArea, mode: Mode, key: []const u8, value: []const u8, quota: u64, url: []const u8) WriteError!void {
+        if (area.record.mode) |current| invariant.assert(current == mode, @src());
+        const old_bytes: u64 = if (area.map.get(key)) |old| itemBytes(key, old) else 0;
+        const delta: i64 = @as(i64, @intCast(itemBytes(key, value))) - @as(i64, @intCast(old_bytes));
+        try self.reserve(area, area.growth + delta, quota, mode);
+        switch (mode) {
+            .coalesced => {
+                const added = try self.markDirty(area, key);
+                errdefer if (added) self.unmarkDirty(area, key);
+                try area.proxy(self.allocator).set(key, value);
+            },
+            .ordered => {
+                try area.record.ops.ensureUnusedCapacity(self.allocator, 1);
+                const op = try self.ownedOp(.set, key, value, url);
+                errdefer op.deinit(self.allocator);
+                try area.proxy(self.allocator).set(key, value);
+                area.record.ops.appendAssumeCapacity(op);
+            },
+        }
+        begin(area, mode);
+        area.record.quota = quota;
+        area.growth += delta;
+        self.dirty = true;
+    }
+
+    /// HTML removeItem steps 2-3 on `area` (the caller found `key` in the
+    /// copy). Out of memory, nothing changes.
+    pub fn remove(self: *CachedAreas, area: *CachedArea, mode: Mode, key: []const u8, url: []const u8) Allocator.Error!void {
+        if (area.record.mode) |current| invariant.assert(current == mode, @src());
+        const old = area.map.get(key) orelse return;
+        const delta: i64 = -@as(i64, @intCast(itemBytes(key, old)));
+        switch (mode) {
+            .coalesced => _ = try self.markDirty(area, key),
+            .ordered => {
+                try area.record.ops.ensureUnusedCapacity(self.allocator, 1);
+                area.record.ops.appendAssumeCapacity(try self.ownedOp(.remove, key, "", url));
+            },
+        }
+        _ = area.proxy(self.allocator).delete(key);
+        begin(area, mode);
+        area.growth += delta;
+        self.dirty = true;
+    }
+
+    /// HTML clear step 1 on `area` (the caller found it not empty). Out of
+    /// memory, nothing changes.
+    pub fn clear(self: *CachedAreas, area: *CachedArea, mode: Mode, url: []const u8) Allocator.Error!void {
+        if (area.record.mode) |current| invariant.assert(current == mode, @src());
+        const freed: i64 = @intCast(area.bytes());
+        switch (mode) {
+            // What was written before the clear is gone with it.
+            .coalesced => {
+                area.record.dropDirty(self.allocator);
+                area.record.cleared = true;
+            },
+            .ordered => {
+                try area.record.ops.ensureUnusedCapacity(self.allocator, 1);
+                area.record.ops.appendAssumeCapacity(try self.ownedOp(.clear, "", "", url));
+            },
+        }
+        area.clearEntries(self.allocator);
+        begin(area, mode);
+        area.growth -= freed;
+        self.dirty = true;
+    }
+
+    fn markDirty(self: *CachedAreas, area: *CachedArea, key: []const u8) Allocator.Error!bool {
+        const entry = try area.record.dirty.getOrPut(self.allocator, key);
+        if (entry.found_existing) return false;
+        entry.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
+            area.record.dirty.removeByPtr(entry.key_ptr);
+            return err;
+        };
+        return true;
+    }
+
+    fn unmarkDirty(self: *CachedAreas, area: *CachedArea, key: []const u8) void {
+        const removed = area.record.dirty.fetchRemove(key) orelse return;
+        self.allocator.free(removed.key);
+    }
+
+    fn ownedOp(self: *CachedAreas, kind: @FieldType(Op, "kind"), key: []const u8, value: []const u8, url: []const u8) Allocator.Error!Op {
+        var op: Op = .{ .kind = kind };
+        errdefer op.deinit(self.allocator);
+        op.key = try self.allocator.dupe(u8, key);
+        op.value = try self.allocator.dupe(u8, value);
+        op.url = try self.allocator.dupe(u8, url);
+        return op;
+    }
+
+    /// The quota for a write that brings `area`'s pending growth to
+    /// `growth`. Within the area's reservation: nothing to do, no lock. Past
+    /// it: the shortfall reserved in the shared bottle under its lock -
+    /// refused when the stored bytes, every Browser's reservations and the
+    /// shortfall pass `quota`, which for a single writer, whose reservation
+    /// is its own, is web_storage's check (new usage > quota) at the same
+    /// byte. A coalesced record also takes slack, from free space alone
+    /// (`slack_bytes`); an ordered one - other Browsers may write - only the
+    /// shortfall. Firefox: LSSnapshot::UpdateUsage asks the parent for more
+    /// peak usage, its minimum the shortfall (SendIncreasePeakUsage).
+    fn reserve(self: *CachedAreas, area: *CachedArea, growth: i64, quota: u64, mode: Mode) WriteError!void {
+        if (growth <= @as(i64, @intCast(area.reserved))) return;
+        const shared = self.shared orelse return error.QuotaExceededError;
+        const shortfall: u64 = @intCast(growth - @as(i64, @intCast(area.reserved)));
+        shared.lockFor(self.memory);
+        defer shared.unlock();
+        // A shelf its profile directory could not give (a read that
+        // failed) holds no room for the write.
+        const found = shared.localBottleLocked(area.key) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.QuotaExceededError;
+        const bottle = found orelse return error.QuotaExceededError;
+        const committed = bottle.estimateUsage() + bottle.reserved;
+        if (committed + shortfall > quota) return error.QuotaExceededError;
+        const slack: u64 = switch (mode) {
+            .coalesced => @min(slack_bytes, quota - committed - shortfall),
+            .ordered => 0,
+        };
+        bottle.reserved += shortfall + slack;
+        area.reserved += shortfall + slack;
+        self.dirty = true;
+    }
+
+    /// Every area's `checkpoint`: the end of a task (dom.storage_checkpoint)
+    /// - nothing to do, one load - and the other flush points.
+    pub fn checkpointAll(self: *CachedAreas) void {
+        if (!self.dirty) return;
+        self.dirty = false;
+        for (self.areas.items) |area| self.checkpoint(area);
+    }
+
+    /// Apply `area`'s record to the shared area under its lock, telling the
+    /// other Browsers what changed while the lock is still held - so every
+    /// Browser's FIFO sink has the changes in the shared area's apply order
+    /// (LOCK ORDER: the maps' `mutex`, then `hearers_mutex`, which `tell`
+    /// takes) - and give the reservation back. Firefox: LSSnapshot::
+    /// Checkpoint. An op the shared area refuses (`applyOrdered`) is
+    /// dropped, and the copy reloads after the lock is let go.
+    pub fn checkpoint(self: *CachedAreas, area: *CachedArea) void {
+        if (!area.pending()) return;
+        var reload = false;
+        if (self.shared) |shared| {
+            {
+                shared.lockFor(self.memory);
+                defer shared.unlock();
+                if (shared.localBottleLocked(area.key) catch null) |bottle| {
+                    reload = !self.apply(shared, bottle, area);
+                    // Saturating: a bottle made again since (its shelf
+                    // removed) holds none of this area's reservation.
+                    bottle.reserved -|= area.reserved;
+                } else reload = area.record.len() != 0;
+            }
+            if (reload) {
+                area.clearEntries(self.allocator);
+                _ = standard.copyLocalArea(shared, area.key, &area.map, self.allocator) catch {};
+            }
+        }
+        area.reserved = 0;
+        area.growth = 0;
+        area.record.reset(self.allocator);
+    }
+
+    /// The record applied to `bottle`, the lock held; false when an op was
+    /// dropped (over the quota, or out of memory).
+    fn apply(self: *CachedAreas, shared: *UserAgentStorage, bottle: *StorageBottle, area: *CachedArea) bool {
+        const mode = area.record.mode orelse return true;
+        const map = bottle.sharedProxy(shared);
+        var usage = bottle.estimateUsage();
+        return switch (mode) {
+            .coalesced => self.applyCoalesced(shared, map, area, &usage),
+            .ordered => self.applyOrdered(shared, map, area, &usage),
+        };
+    }
+
+    /// A coalesced record: the clear, then each written key's value in the
+    /// copy (absent: removed) - removals and shrinking writes before growing
+    /// ones, so the bytes only fall and then rise to the copy's total, which
+    /// passed the quota: a single writer never has one dropped. A Browser
+    /// that began hearing after these writes - none heard when they were
+    /// made - may hold a copy loaded before them: it reloads, with no event
+    /// ([ruling conc1-72]).
+    fn applyCoalesced(self: *CachedAreas, shared: *UserAgentStorage, map: StorageProxyMap, area: *CachedArea, usage: *u64) bool {
+        var changed = false;
+        var applied = true;
+        if (area.record.cleared and map.count() != 0) {
+            map.clear();
+            usage.* = 0;
+            changed = true;
+        }
+        for ([_]bool{ false, true }) |growing| {
+            var it = area.record.dirty.keyIterator();
+            while (it.next()) |key_ptr| {
+                const key = key_ptr.*;
+                const old = map.get(key);
+                const old_bytes: u64 = if (old) |v| itemBytes(key, v) else 0;
+                const value = area.map.get(key) orelse {
+                    if (growing or old == null) continue;
+                    _ = map.delete(key);
+                    usage.* -= old_bytes;
+                    changed = true;
+                    continue;
+                };
+                const new_bytes = itemBytes(key, value);
+                if ((new_bytes > old_bytes) != growing) continue;
+                if (old) |v| if (std.mem.eql(u8, v, value)) continue;
+                if (growing and usage.* + new_bytes - old_bytes > area.record.quota) {
+                    applied = false;
+                    continue;
+                }
+                map.set(key, value) catch {
+                    applied = false;
+                    continue;
+                };
+                usage.* = usage.* + new_bytes - old_bytes;
+                changed = true;
+            }
+        }
+        if (changed) {
+            const reload: UserAgentStorage.Change = .{ .key = null, .old_value = null, .new_value = null, .url = "", .storage_key = area.key, .reload = true };
+            shared.tellOthers(self.own, &reload);
+        }
+        return applied;
+    }
+
+    /// An ordered record: each op in turn, its old value the shared area's
+    /// now, told to the other Browsers as it is applied; an op that changes
+    /// nothing there is not told. A growing write over the quota is dropped
+    /// (Chrome's StorageAreaImpl::Put checks only an item that grows).
+    fn applyOrdered(self: *CachedAreas, shared: *UserAgentStorage, map: StorageProxyMap, area: *CachedArea, usage: *u64) bool {
+        var applied = true;
+        for (area.record.ops.items) |op| switch (op.kind) {
+            .set => {
+                const old = map.get(op.key);
+                if (old) |v| if (std.mem.eql(u8, v, op.value)) continue;
+                const old_bytes: u64 = if (old) |v| itemBytes(op.key, v) else 0;
+                const new_bytes = itemBytes(op.key, op.value);
+                if (new_bytes > old_bytes and usage.* + new_bytes - old_bytes > area.record.quota) {
+                    applied = false;
+                    continue;
+                }
+                // The old value outlives the write that frees it: the
+                // others' notices carry it.
+                const old_copy: ?[]u8 = if (old) |v| self.allocator.dupe(u8, v) catch {
+                    applied = false;
+                    continue;
+                } else null;
+                defer if (old_copy) |v| self.allocator.free(v);
+                map.set(op.key, op.value) catch {
+                    applied = false;
+                    continue;
+                };
+                usage.* = usage.* + new_bytes - old_bytes;
+                const change: UserAgentStorage.Change = .{ .key = op.key, .old_value = old_copy, .new_value = op.value, .url = op.url, .storage_key = area.key };
+                shared.tellOthers(self.own, &change);
+            },
+            .remove => {
+                const old = map.get(op.key) orelse continue;
+                // Told before the removal frees the old value; the lock
+                // keeps the order invisible.
+                const change: UserAgentStorage.Change = .{ .key = op.key, .old_value = old, .new_value = null, .url = op.url, .storage_key = area.key };
+                shared.tellOthers(self.own, &change);
+                usage.* -= itemBytes(op.key, old);
+                _ = map.delete(op.key);
+            },
+            .clear => {
+                if (map.count() == 0) continue;
+                map.clear();
+                usage.* = 0;
+                const change: UserAgentStorage.Change = .{ .key = null, .old_value = null, .new_value = null, .url = op.url, .storage_key = area.key };
+                shared.tellOthers(self.own, &change);
+            },
+        };
+        return applied;
     }
 };
 

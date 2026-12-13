@@ -92,24 +92,17 @@ pub const Storage = struct {
     /// Quota limit in bytes (default: 5 MiB)
     quota: u64,
 
-    /// The Profile's shared area `map` is this Browser's cached copy of
-    /// (GH #413, lane conc1 #413-5): writes go there first, under its lock -
-    /// its quota and old value - and then to `map`; reads are `map`'s alone.
-    /// Null: `map` is all there is (a Browser with no Profile, session
-    /// storage).
-    shared_map: ?storage_standard.StorageProxyMap = null,
-    /// The cached area `map` reads, and the Browser's set of them, which
-    /// this Storage holds a reference in until its `deinit`.
+    /// A Browser of a Profile (GH #413, lane conc1 #413-5, #413-5b): `map`
+    /// is its cached copy of the Profile's shared area, whose writes the
+    /// area's record keeps until its checkpoint (storage.cached_area). Null
+    /// `cached`: `map` is all there is (a Browser with no Profile, session
+    /// storage). This Storage holds a reference in the area until its
+    /// `deinit`.
     cached: ?*storage_standard.CachedArea = null,
     cached_areas: ?*storage_standard.CachedAreas = null,
     /// The storage key of the Window this Storage is for (OWNED), kept from
     /// the getter so a write's broadcast parses none (GH #413, #413-5b).
     storage_key: ?storage_standard.StorageKey = null,
-    /// This Browser's hearer of the Profile's shared storage (its
-    /// dom.storage_events.Relay's), kept from the getter: a write tells
-    /// every other hearer with no scope lookup (#413-5b). BORROWED: the
-    /// Relay lives as long as its Browser.
-    own_hearer: ?*const storage_standard.UserAgentStorage.Hearer = null,
 
     const Self = @This();
 
@@ -526,21 +519,20 @@ pub fn getLocalStorage(
 
 /// localStorage for a Browser of a Profile (GH #413, lane conc1 #413-5):
 /// a Storage over the Browser's cached copy of the Profile's shared area
-/// (`areas`, its own; storage.cached_area), its writes made to the shared
-/// area first (`shared_map`). HTML 12.2.3's steps as `getLocalStorage`'s.
+/// (`areas`, its own; storage.cached_area), its writes reaching the shared
+/// area at the area's checkpoint (#413-5b). HTML 12.2.3's steps as
+/// `getLocalStorage`'s: "obtain a storage key" failing is a SecurityError.
 pub fn getLocalStorageCached(
     allocator: std.mem.Allocator,
     user_agent_storage: *storage_standard.UserAgentStorage,
     areas: *storage_standard.CachedAreas,
     key: storage_standard.StorageKey,
 ) StorageError!Storage {
-    const shared_map = (storage_standard.obtainLocalStorageBottleMap(user_agent_storage, key, .localStorage) catch return error.OutOfMemory) orelse return error.SecurityError;
     const area = (areas.acquire(user_agent_storage, key) catch return error.OutOfMemory) orelse return error.SecurityError;
     errdefer areas.release(area);
     var key_copy = key.clone(allocator) catch return error.OutOfMemory;
     errdefer key_copy.deinit();
     var storage = try Storage.init(allocator, area.proxy(areas.allocator), .local, key.origin);
-    storage.shared_map = shared_map;
     storage.cached = area;
     storage.cached_areas = areas;
     storage.storage_key = key_copy;

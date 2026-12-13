@@ -2310,9 +2310,6 @@ fn localStorageOf(instance: *runtime.Instance) anyerror!*runtime.Instance {
             else => error.InvalidStateError,
         };
     };
-    // Its Browser's hearer of the Profile's storage, kept: a write tells
-    // the other Browsers with no scope lookup (GH #413, #413-5b).
-    if (user_agent_storage.shared) backend.own_hearer = @import("dom").storage_events.ownHearerOf(instance.ctx);
 
     // Create the WebIDL Storage instance wrapping the backend, which the
     // Window owns, not the Storage instance.
