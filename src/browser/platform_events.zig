@@ -259,6 +259,13 @@ pub const PlatformEvents = struct {
         // The workers, each through its own sink. (A Browser that never
         // made a worker has no registry.)
         const scope = self.scope orelse return;
+        // The cached copies of the Profile's shared localStorage areas no
+        // Storage object uses (storage.CachedAreas, GH #413 #413-5): dropped
+        // on the window's thread, which alone touches them; each reloads on
+        // its next use. Blink bounds its cache only by size
+        // (StorageController::ClearAreasIfNeeded); this step stands on the
+        // integrator's [ruling conc1-68].
+        if (dom.browser_state.existingCachedAreasIn(scope) != null) _ = held.post(.{ .run = evictStorageCaches, .drop = dropNothing, .data = scope, .source = .internal });
         if (scope.existing(html.WorkerRegistry)) |registry| _ = registry.collectUnderPressure();
     }
 
@@ -283,6 +290,13 @@ pub const PlatformEvents = struct {
         // has not passed: memory returned seconds ago is not asked for
         // again.
         _ = loop.memory_gate.release(.pressure);
+    }
+
+    /// The window loop's task for a critical event: drop the unused cached
+    /// storage areas (`postCritical`).
+    fn evictStorageCaches(data: ?*anyopaque) void {
+        const scope: *runtime.BrowserScope = @ptrCast(@alignCast(data.?));
+        if (dom.browser_state.existingCachedAreasIn(scope)) |areas| _ = areas.evictUnused();
     }
 
     fn dropNothing(_: ?*anyopaque) void {}
