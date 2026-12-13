@@ -300,6 +300,13 @@ pub const EventLoop = struct {
     /// which outlives the loop.
     heap: ?*runtime.heap.Engine = null,
 
+    /// The Browser's published cached localStorage areas (its scope's
+    /// `storage_checkpoint`, BORROWED with the scope, which outlives the
+    /// loop), checkpointed at the end of each task (`endOfTask`; GH #413,
+    /// lane conc1 #413-5b, [ruling conc1-71]). Null for a loop with no
+    /// Browser (a test's).
+    storage_checkpoint: ?*const std.atomic.Value(?*anyopaque) = null,
+
     /// When the heap's next empty span is old enough to decommit (the
     /// engine's ms clock), or null: none is aging.
     heap_decommit_due_ms: ?u32 = null,
@@ -1371,6 +1378,13 @@ pub const EventLoop = struct {
     /// it (allocator-hardening design 3.5).
     fn endOfTask(self: *Self) void {
         self.checkpoint();
+        // The task's localStorage writes reach the Profile's shared areas
+        // now, after its microtask checkpoint: Firefox's stable state, where
+        // CycleCollectedJSContext::AfterProcessTask runs LSSnapshot::Run
+        // (xpcom/base/CycleCollectedJSContext.cpp; GH #413, #413-5b,
+        // [rulings conc1-71, conc1-72]). One load, no call, while the
+        // Browser has no cached areas.
+        if (self.storage_checkpoint) |slot| if (slot.load(.acquire)) |areas| dom.storage_checkpoint.flush(areas);
         if (self.heap) |h| h.purge();
     }
 

@@ -144,6 +144,17 @@ pub const BrowserScope = struct {
     /// cleared on the window thread; read by any thread of the Browser (a
     /// worker's dispatch tests it too), hence atomic.
     performance_monitor: std.atomic.Value(?*anyopaque) = .init(null),
+    /// The Browser's cached localStorage areas (storage.CachedAreas) from
+    /// its first use of a Profile's localStorage, else null: the window
+    /// event loop loads it after each task's microtask checkpoint and
+    /// checkpoints the areas' records when it is set (dom.
+    /// storage_checkpoint; GH #413, lane conc1 #413-5b, [ruling conc1-71]) -
+    /// one load and no call for a Browser that has none. Stored (release) by
+    /// dom.browser_state.cachedAreasOf on the window thread when it makes
+    /// them; cleared (release) by Browser.deinit after the last checkpoint
+    /// and before the scope frees them, so no load (acquire) sees a freed
+    /// pointer.
+    storage_checkpoint: std.atomic.Value(?*anyopaque) = .init(null),
     /// The scope of the Profile this Browser shares with others, or null:
     /// its profile-owned supplements (`ScopeOwner.profile`) are then its
     /// own, as every supplement was before lane conc1. Set once, by

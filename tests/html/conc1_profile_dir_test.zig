@@ -86,10 +86,23 @@ fn openPage(host: *BrowserHost) !void {
     return openPageAt(host, page_url);
 }
 
+/// One more command on `host`, so its previous command's task has ended:
+/// BrowserHost.call returns as its command returns, before the task's end -
+/// its microtask checkpoint, then the localStorage checkpoint that hands its
+/// writes to the Profile's shared areas and the other Browsers (GH #413,
+/// lane conc1 #413-5b). Every later command, on any Browser, comes after
+/// that end.
+fn settle(host: *BrowserHost) !void {
+    var job: Job = .{};
+    try host.call(&job, Job.run);
+    if (job.failure) |err| return err;
+}
+
 fn truthy(host: *BrowserHost, source: []const u8) !bool {
     var job: Job = .{ .source = source };
     try host.call(&job, Job.run);
     if (job.failure) |err| return err;
+    try settle(host);
     return job.result;
 }
 

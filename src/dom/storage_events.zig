@@ -12,7 +12,9 @@
 //!
 //! The changing Browser fires at its own Windows as before (the Storage
 //! implementation's broadcast) and tells every other Browser of the Profile
-//! (`tellOthers`), through the storage's hearers: each Browser's `Relay`
+//! when its cached area's record is checkpointed (storage.cached_area, GH
+//! #413 #413-5b: at the end of the task, in the shared area's apply order),
+//! through the storage's hearers: each Browser's `Relay`
 //! copies the change and posts it to its own Browser's task sink; there, on
 //! the Browser's window thread, `fire` - the Storage implementation's step,
 //! installed at process start (no other code names the implementation) -
@@ -41,13 +43,16 @@ pub const Change = struct {
     new_value: ?[]u8 = null,
     url: []u8 = &.{},
     storage_key: storage.StorageKey,
+    /// No storage event: the receiving Browser's cached copy of the area
+    /// reloads (UserAgentStorage.Change.reload; GH #413, #413-5b).
+    reload: bool = false,
 
     fn create(allocator: Allocator, from: *const UserAgentStorage.Change) !*Change {
         const self = try allocator.create(Change);
         errdefer allocator.destroy(self);
         var storage_key = try from.storage_key.clone(allocator);
         errdefer storage_key.deinit();
-        self.* = .{ .allocator = allocator, .storage_key = storage_key };
+        self.* = .{ .allocator = allocator, .storage_key = storage_key, .reload = from.reload };
         errdefer self.freeParts();
         if (from.key) |v| self.key = try allocator.dupe(u8, v);
         if (from.old_value) |v| self.old_value = try allocator.dupe(u8, v);
@@ -162,11 +167,11 @@ const Posted = struct {
     }
 };
 
-/// Tell every other Browser of `realm`'s Profile of `change` to a shared
-/// area: the Storage implementation's, after it fired at its own Browser's
-/// Windows. Nothing for a Browser that hears no shared storage.
-pub fn tellOthers(realm: runtime.Context, user_agent_storage: *UserAgentStorage, change: *const UserAgentStorage.Change) void {
-    const scope = realm.browserScope() orelse return;
-    const relay = scope.existing(Relay);
-    user_agent_storage.tell(if (relay) |r| &r.hearer else null, change);
+/// `realm`'s Browser's own hearer of its Profile's shared storage (its
+/// Relay's), or null: its cached areas' (storage.CachedAreas.bind), whose
+/// checkpoints tell every hearer but it (GH #413, #413-5b).
+pub fn ownHearerOf(realm: runtime.Context) ?*const UserAgentStorage.Hearer {
+    const scope = realm.browserScope() orelse return null;
+    const relay = scope.existing(Relay) orelse return null;
+    return &relay.hearer;
 }
