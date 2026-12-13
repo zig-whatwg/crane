@@ -107,6 +107,13 @@ test "an array that grows without bound crashes its Browser the same way" {
     try runawayBeside("data:text/html,<title>runaway</title><script>const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });</script>");
 }
 
+test "a runaway that holds its Browser's thread for longer than an evaluation waits still crashes it, and only the crash ends the bystander's watch" {
+    // A's thread is busy for 2.5 s before the heap fills: every evaluation
+    // of A times out meanwhile, as one did when a ThreadSanitizer build on a
+    // loaded host slowed the plain runaway (Linux verify, 3ce9b5272).
+    try runawayBeside("data:text/html,<title>runaway</title><script>const until = Date.now() + 2500; while (Date.now() < until) {} const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });</script>");
+}
+
 test "a dedicated worker that exhausts its heap is killed alone: its page and its Browser run on" {
     // [ruling oom418-1] R2: HTML "kill a worker" for the worker (Node's
     // model), never its owner's Browser or the process. The worker gets the
