@@ -336,3 +336,58 @@ test "entries whose records nothing else holds any more never pin more than the 
     std.debug.print("\nCPROP1 pinned after 24 large parents: {d} bytes, live {d}, own {d}\n", .{ pinned, store.live, store.ownBytes() });
     try testing.expect(pinned + store.ownBytes() <= StoreCache.max_bytes);
 }
+
+test "a store whose entries never serve keeps first sightings out, and keeps them again once lookups hit" {
+    var store = StoreCache.init(testing.allocator);
+    defer store.deinit();
+    var rule = try block("--d: calc(var(--i) * 2); --e: var(--d)");
+    defer rule.deinit();
+    const blocks: []const cascade_mod.Matched = &.{.{ .block = &rule, .source = .{ .origin = .author } }};
+    var buffer: [32]u8 = undefined;
+    // Churn: each child under a parent whose custom property is its own,
+    // both gone before the next - every entry dies unserved.
+    var i: usize = 0;
+    while (i < StoreCache.evidence + 8) : (i += 1) {
+        var pb = try block(try std.fmt.bufPrint(&buffer, "--i: {d}px", .{i}));
+        defer pb.deinit();
+        const parent = try rootStyle(&pb);
+        const c = try child(&store, 1, parent, blocks);
+        c.destroy();
+        parent.destroy();
+    }
+    try testing.expect(store.second_sighting);
+    const added = store.added;
+    const skipped = store.skipped;
+    // A first sighting now gets no entry.
+    var lone_block = try block("--i: 99999px");
+    defer lone_block.deinit();
+    const lone = try rootStyle(&lone_block);
+    const l = try child(&store, 1, lone, blocks);
+    l.destroy();
+    lone.destroy();
+    try testing.expectEqual(added, store.added);
+    try testing.expectEqual(skipped + 1, store.skipped);
+    // Keys repeat again: one parent, its children looked up again and
+    // again - the second sighting gets the entry, the rest hit, and a window
+    // of hits turns the rule off.
+    var kept_block = try block("--i: 7px");
+    defer kept_block.deinit();
+    const kept = try rootStyle(&kept_block);
+    defer kept.destroy();
+    var n: usize = 0;
+    while (n < StoreCache.lookup_window + 8) : (n += 1) {
+        const c = try child(&store, 1, kept, blocks);
+        try testing.expectEqualStrings("calc(7px * 2)", value(c, "--d"));
+        c.destroy();
+    }
+    try testing.expect(!store.second_sighting);
+    // And a first sighting gets its entry again.
+    var fresh_block = try block("--i: 31px");
+    defer fresh_block.deinit();
+    const fresh = try rootStyle(&fresh_block);
+    defer fresh.destroy();
+    const before = store.added;
+    const f = try child(&store, 1, fresh, blocks);
+    f.destroy();
+    try testing.expectEqual(before + 1, store.added);
+}
