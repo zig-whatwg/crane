@@ -1188,10 +1188,18 @@ pub const StyleEngine = struct {
 
     /// Whether an added or removed sheet's rules reach no style beyond what
     /// its selectors name: no global rule - or, in a shadow tree (`faces`),
-    /// @font-face alone, its faces noted for the face set's check.
+    /// @font-face, its faces noted for the face set's check, and @keyframes.
     fn localRules(self: *StyleEngine, sheet: *const ActiveSheet, faces: ?*FaceDelta, side: FaceDelta.Side) bool {
         const contents = sheet.contents;
-        if (contents.property_rules.items.len != 0 or contents.keyframes_rules.items.len != 0 or contents.other_global_rules) return false;
+        // A shadow tree's @keyframes (`faces` is a shadow tree's) reach only
+        // the animation-names declared in that tree, in a tree inside it
+        // and in its :host and ::slotted() rules - findKeyframes looks a
+        // name up from the declaring tree outward through the hosts - which
+        // is what invalidateShadowScope invalidates; a held keyframes rule
+        // is keyed on the rules epoch this rebuild moves (GitHub #427,
+        // [ruling walk2-4]). The document's own reach every tree's.
+        const global_keyframes = faces == null and contents.keyframes_rules.items.len != 0;
+        if (contents.property_rules.items.len != 0 or global_keyframes or contents.other_global_rules) return false;
         if (contents.font_rules.items.len == 0) return true;
         const delta = faces orelse return false;
         for (contents.font_rules.items) |entry| {
