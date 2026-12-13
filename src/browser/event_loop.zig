@@ -1428,7 +1428,41 @@ pub const EventLoop = struct {
     /// The checkpoint after a timer's task (NativeTimerManager.AfterEach).
     fn checkpointAfterTimer(context: *anyopaque) void {
         const self: *Self = @ptrCast(@alignCast(context));
-        self.endOfTask();
+        self.afterTimerTask(checkpointAfterTask);
+    }
+
+    /// The end of a timer callback's task, and the task boundary after it.
+    /// Each timer callback is a task of its own (HTML 8.6, the timer
+    /// initialization steps queue a global task on the timer task source for
+    /// each expiry; 8.1.7.3 runs one task per iteration), so the boundary
+    /// after one is where the
+    /// event loop's urgent work runs, as drainTasks runs it between the
+    /// page's queued tasks: the browser's own commands other threads post
+    /// urgent (TaskSink.postUrgent: a navigation, Target.closeTarget's
+    /// close) and the steps in parallel (`runBetweenTasks`). The order per
+    /// callback: its microtask checkpoint, then its storage checkpoint (both
+    /// `after`, endOfTask), then runBetweenTasks. A check that the agent was
+    /// stopped as crashed (GH #418) goes between the two, after `after` and
+    /// before runBetweenTasks.
+    ///
+    /// Before, the timer step fired every due timer back to back, and urgent
+    /// work waited for the batch: a closed tab's busy timers ran on for 0.75
+    /// to 13 s ahead of its close, and every other tab of the Browser waited
+    /// with them (GH #417). Chromium's renderer scheduler chooses its next
+    /// task at every task boundary, from the highest-priority queue first,
+    /// and while an urgent message is pending it puts the IPC queue above
+    /// the page's tasks, timers included (third_party/blink/renderer/
+    /// platform/scheduler/main_thread/main_thread_scheduler_impl.cc,
+    /// should_prioritize_ipc_tasks; the mechanism TaskSink.postUrgent
+    /// cites; BSD-3, the design, not the code). The check is one length and
+    /// two atomic loads (`betweenTasksWaiting`).
+    fn afterTimerTask(self: *Self, after: AfterTask) void {
+        after(self);
+        // (GH #418's crashed-agent check goes here.)
+        if (self.betweenTasksWaiting()) {
+            @branchHint(.unlikely);
+            _ = self.runBetweenTasks(after);
+        }
     }
 
     /// After a timer's task and its end: whether the poll stops, the task's
@@ -2976,6 +3010,33 @@ test "an urgent post runs at the next task boundary, ahead of the page's queued 
     try testing.expect(loop.taskSink().hasPosted());
     try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
     try testing.expectEqualStrings("aUbcX", log.items);
+}
+
+test "a timer callback's task boundary runs the urgent posts before the next due timer's callback" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    const timers = try TimerManager.init(testing.allocator);
+    defer timers.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    // Two timers due in one poll; the first one's callback posts urgent work
+    // (as Target.closeTarget posts its close, GH #417).
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    var a: Ordered = .{ .log = &log, .name = 'a', .posts_urgent = &urgent, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = timers.setTimeout(0, &Ordered.run, &a);
+    _ = timers.setTimeout(0, &Ordered.run, &b);
+    const Hook = struct {
+        fn run(context: *anyopaque) void {
+            const self: *EventLoop = @ptrCast(@alignCast(context));
+            self.afterTimerTask(noCheckpoint);
+        }
+    };
+    try testing.expect(timers.pollEach(.{ .context = &loop, .run = Hook.run }));
+    // Each timer callback is a task (HTML 8.1.7.3): the urgent post runs at
+    // the boundary after a's, before b's.
+    try testing.expectEqualStrings("aUb", log.items);
+    try testing.expect(!loop.taskSink().hasUrgent());
 }
 
 test "an in-parallel step or an urgent post with no task queued runs at the drain, and is work waiting until then" {
