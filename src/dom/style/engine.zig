@@ -903,6 +903,7 @@ pub const StyleEngine = struct {
     fn moveGeneration(self: *StyleEngine, cause: update_counts.GenerationCause) void {
         self.generation +%= 1;
         const rare = self.rare orelse return;
+        rare.animations.generation_causes.insert(cause);
         if (rare.animations.trace) update_counts.traceGeneration(@intFromPtr(self), cause);
     }
 
@@ -4743,6 +4744,7 @@ fn recalculate(document: *runtime.Instance, caller: update_counts.Caller) void {
         defer endClassLookups(lookups);
         const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
         defer script_timing.endStyleOrLayoutWork(style_work);
+        rare.animations.counts.recordMarked(caller);
         const traced: ?i64 = if (rare.animations.trace) monotonicNs() else null;
         defer if (traced) |start| update_counts.traceUpdate(document, caller, false, .empty, @intCast(monotonicNs() - start));
         // Marks it could not finish walking may be gone: the next update
@@ -4773,6 +4775,7 @@ fn recalculate(document: *runtime.Instance, caller: update_counts.Caller) void {
     rare.invalidation.pending = false;
     defer {
         const ns: u64 = @intCast(@max(0, monotonicNs() - started));
+        rare.animations.counts.recordFull(caller, causes, ns);
         if (rare.animations.trace) update_counts.traceUpdate(document, caller, true, causes, ns);
     }
     rare.animations.updated_volatile = updateSubtree(engine.allocator, root) catch return;
