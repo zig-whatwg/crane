@@ -347,6 +347,45 @@ pub const StoreCache = struct {
         self.evictions +%= 1;
     }
 
+    /// The references this cache holds on `record` (tests and measurement).
+    pub fn holds(self: *const StoreCache, record: *const CustomProperties) u32 {
+        var n: u32 = 0;
+        for (self.slots[0..self.used]) |*e| if (e.in_use) {
+            for ([_]?*CustomProperties{ e.parent_custom, e.parent_own, e.custom, e.custom_own }) |held| {
+                if (held == record) n += 1;
+            }
+        };
+        return n;
+    }
+
+    /// The bytes of the records nothing but this cache keeps alive - entries
+    /// whose parent no element holds any more, waiting for least-recently-
+    /// used order to evict them (measurement: GH #426's pinned figure). Each
+    /// such record counted once: its header and entries.
+    pub fn pinnedBytes(self: *const StoreCache) usize {
+        var total: usize = 0;
+        for (self.slots[0..self.used], 0..) |*e, at| if (e.in_use) {
+            for ([_]?*CustomProperties{ e.parent_custom, e.parent_own, e.custom, e.custom_own }, 0..) |held, which| {
+                const record = held orelse continue;
+                if (record.refs != self.holds(record)) continue;
+                if (self.seenBefore(record, at, which)) continue;
+                total += @sizeOf(CustomProperties) + record.entries.len * @sizeOf(CustomProperties.Entry);
+            }
+        };
+        return total;
+    }
+
+    /// Whether `record` is held at an earlier place than slot `at`'s
+    /// `which`-th record.
+    fn seenBefore(self: *const StoreCache, record: *const CustomProperties, at: usize, which: usize) bool {
+        for (self.slots[0 .. at + 1], 0..) |*e, i| if (e.in_use) {
+            const places = [_]?*CustomProperties{ e.parent_custom, e.parent_own, e.custom, e.custom_own };
+            const end = if (i == at) which else places.len;
+            for (places[0..end]) |held| if (held == record) return true;
+        };
+        return false;
+    }
+
     fn releaseEntry(self: *StoreCache, e: *Entry) void {
         if (e.parent_custom) |r| r.release();
         if (e.parent_own) |r| r.release();

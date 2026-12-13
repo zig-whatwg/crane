@@ -723,6 +723,39 @@ pub const CandidateIndex = struct {
 /// The cascade and the computed-value step for one element. The style is
 /// the caller's (`destroy`). Matched blocks must remain stable for this call.
 pub fn cascade(ctx: Context, matched: []const Matched) Allocator.Error!*ComputedStyle {
+    return cascadeReporting(ctx, matched, null);
+}
+
+/// What a cascade tells the Debug check of a store hit about its custom
+/// properties (storeCheck).
+const CustomReport = struct {
+    /// Every custom property it resolved read only what the store cache keys.
+    shareable: bool = false,
+};
+
+/// Where a cascade may look its custom property records up in the store
+/// cache (custom_store_cache.zig), and under which key hash; null where no
+/// entry can stand for it: no cache handed, no parent, the root, a highlight
+/// pseudo-element (whose inheritance is its own, Pseudo 4 §3.5), a cascade
+/// recording no dependencies (no tracked providers: nothing would tell it an
+/// element-specific read), or a custom declaration in a block of the
+/// element's own (a style attribute's, compared by content elsewhere: on the
+/// saved nytimes.com copy 46 of 53 such contents were distinct per walk, so
+/// entries for them would serve nothing).
+const StoreKey = struct {
+    use: custom_store_cache.StoreCache.Use,
+    hash: u64,
+
+    fn of(ctx: Context, matched: []const Matched) ?StoreKey {
+        const use = ctx.custom_store orelse return null;
+        const parent = ctx.parent orelse return null;
+        if (ctx.is_root or ctx.highlight or ctx.dependencies == null) return null;
+        for (matched) |*m| if (m.block.custom_count != 0 and m.source.per_element) return null;
+        return .{ .use = use, .hash = custom_store_cache.StoreCache.keyHash(parent, ctx.registered, matched) };
+    }
+};
+
+fn cascadeReporting(ctx: Context, matched: []const Matched, report: ?*CustomReport) Allocator.Error!*ComputedStyle {
     const allocator = ctx.allocator;
     var candidates = try collectCandidates(allocator, matched, if (ctx.highlight) &highlight_settable else appliesTo(ctx.pseudo));
     defer candidates.deinit(allocator);
@@ -732,18 +765,32 @@ pub fn cascade(ctx: Context, matched: []const Matched) Allocator.Error!*Computed
     else
         try allocator.alloc(usize, candidates.items.len);
     defer if (links.len > stack_links.len) allocator.free(links);
-    // Custom properties: only when a matched block declares one.
+    // Custom properties: only when a matched block declares one - from the
+    // store cache when an element with the same inputs resolved them already
+    // (GH #426), else collected here.
     var custom_candidates: std.ArrayList(CustomCandidate) = .empty;
     defer custom_candidates.deinit(allocator);
+    var declares_custom = false;
     for (matched) |*m| if (m.block.custom_count != 0) {
-        custom_candidates = try collectCustomCandidates(allocator, matched);
+        declares_custom = true;
         break;
     };
+    const store_key: ?StoreKey = if (declares_custom) StoreKey.of(ctx, matched) else null;
+    const stored: ?custom_store_cache.StoreCache.Found = if (store_key) |k|
+        k.use.cache.find(k.use.generation, k.hash, ctx.parent.?, ctx.registered, matched)
+    else
+        null;
+    if (declares_custom and stored == null) custom_candidates = try collectCustomCandidates(allocator, matched);
     var builder: Builder = .{
         .ctx = ctx,
         .candidates = candidates.items,
         .index = CandidateIndex.init(candidates.items, links),
         .custom_candidates = custom_candidates.items,
+        .custom_stored = stored != null,
+        // A miss the store may keep, or a Debug check asking: what the
+        // custom properties read is tracked (a tracked provider's record()
+        // is what sees an element-specific read).
+        .custom_tracking = ctx.dependencies != null and stored == null and (store_key != null or report != null),
     };
     defer builder.deinit();
     if (ctx.dependencies != null) builder.track();
@@ -760,9 +807,71 @@ pub fn cascade(ctx: Context, matched: []const Matched) Allocator.Error!*Computed
         r.retain();
         style.registered = r;
     }
+    // A hit: the records are the element's before any longhand is computed
+    // - writing-mode, font-size and color may substitute one
+    // (customValueCallback reads them) - and the read of the parent's
+    // non-inherited records the entry's resolution made is the element's too.
+    if (stored) |found| {
+        if (found.custom) |r| {
+            r.retain();
+            style.custom = r;
+        }
+        if (found.custom_own) |r| {
+            r.retain();
+            style.custom_own = r;
+        }
+        if (found.parent_non_inherited) builder.record("parent_non_inherited");
+    }
     try builder.run();
-    if (ctx.custom_store) |use| use.cache.resolved +%= @intCast(builder.custom_states.items.len);
+    if (report) |r| r.shareable = builder.custom_tracking and builder.custom_shareable;
+    if (store_key) |k| if (stored == null) {
+        const cache = k.use.cache;
+        cache.resolved +%= @intCast(builder.custom_states.items.len);
+        cache.restated +%= builder.custom_restated;
+        if (builder.custom_shareable) cache.add(k.use.generation, k.hash, ctx.parent.?, ctx.registered, matched, style.custom, style.custom_own, builder.custom_parent_non_inherited);
+    };
+    if (comptime builtin.mode == .debug) if (stored != null) storeCheck(ctx, matched, style);
     return style;
+}
+
+/// Debug builds (the unit tests, the bug-finding WPT runner): a store hit
+/// checked against the cascade it skipped - run in full, without the store -
+/// by what readers see, not through the equality or the key the store relies
+/// on (lesson testing-a-self-check-that-compares-through-the-predicate-it-
+/// checks-proves-nothing-about-it): every longhand (as computed and as
+/// serialized), the header flags, every custom property's name, text and
+/// taint, field by field, and that the full cascade's custom properties read
+/// nothing of the element's own. A difference is a wrong computed value:
+/// stop there (the matched-properties cache's selfCheck, engine.zig).
+fn storeCheck(ctx: Context, matched: []const Matched, style: *const ComputedStyle) void {
+    var full = ctx;
+    full.custom_store = null;
+    var dependencies: Dependencies = .{};
+    full.dependencies = &dependencies;
+    var report: CustomReport = .{};
+    const fresh = cascadeReporting(full, matched, &report) catch return;
+    defer fresh.destroy();
+    if (!report.shareable) std.debug.panic("custom-property store hit for a resolution whose custom properties read the element's own inputs", .{});
+    if (style.firstDifference(fresh)) |l| std.debug.panic("custom-property store hit differs from the cascade in {s}", .{@tagName(l)});
+    if (style.firstObservableDifference(fresh, ctx.allocator) catch return) |l| std.debug.panic("custom-property store hit differs from the cascade in {s} (serialized)", .{@tagName(l)});
+    if (style.used_color_scheme != fresh.used_color_scheme or style.box_context != fresh.box_context or
+        style.flags.subgrid_ineligible != fresh.flags.subgrid_ineligible or style.flags.in_base_appearance != fresh.flags.in_base_appearance or
+        style.flags.forced_colors_active != fresh.flags.forced_colors_active or style.flags.in_forced_colors_mode != fresh.flags.in_forced_colors_mode or
+        style.flags.forced_color != fresh.flags.forced_color or style.registered != fresh.registered)
+        std.debug.panic("custom-property store hit differs from the cascade in its header flags", .{});
+    const names = style.customNames(ctx.allocator) catch return;
+    defer ctx.allocator.free(names);
+    const fresh_names = fresh.customNames(ctx.allocator) catch return;
+    defer ctx.allocator.free(fresh_names);
+    if (names.len != fresh_names.len) std.debug.panic("custom-property store hit lists {d} custom properties, the cascade {d}", .{ names.len, fresh_names.len });
+    for (names, fresh_names) |name, other| {
+        if (!std.mem.eql(u8, name, other)) std.debug.panic("custom-property store hit lists custom property {s} where the cascade lists {s}", .{ name, other });
+        const a = style.customValue(name).?;
+        const b = fresh.customValue(other).?;
+        if (!std.mem.eql(u8, a.bytes, b.bytes) or a.taint.len != b.taint.len) std.debug.panic("custom-property store hit differs from the cascade in custom property {s}", .{name});
+        for (a.taint, b.taint) |x, y| if (x.start != y.start or x.end != y.end or x.kind != y.kind)
+            std.debug.panic("custom-property store hit differs from the cascade in custom property {s}'s taint", .{name});
+    }
 }
 
 /// How Builder.run defaults a longhand that no declaration touches (an
@@ -884,6 +993,27 @@ const Builder = struct {
     appearance_state: enum { unresolved, resolving, done } = .unresolved,
     /// The providers `track` replaced with recording wrappers.
     original: Original = .{},
+    /// GH #426: this cascade took its custom property records from the store
+    /// cache (custom_store_cache.zig). No custom state was made, and var()
+    /// reads the style's records (customValueCallback).
+    custom_stored: bool = false,
+    /// Whether what the custom properties read is tracked: a miss the store
+    /// may keep, or the Debug check of a hit (cascade, storeCheck).
+    custom_tracking: bool = false,
+    /// While tracking: every custom property resolved so far read only what
+    /// the store keys - the parent's records, the registrations and the
+    /// custom declarations - an allowlist, cleared by any candidate or read
+    /// outside it (noteCustomCandidate, record, the callbacks below).
+    custom_shareable: bool = true,
+    /// Custom properties being resolved (resolveCustomGuarded): a read made
+    /// while one is is that custom property's.
+    custom_depth: u32 = 0,
+    /// A custom property took an `inherits: false` property's value from the
+    /// parent (its custom_own, in the store's key): a hit records it too.
+    custom_parent_non_inherited: bool = false,
+    /// Names given no state because their strongest declaration restates
+    /// the parent's value (collectCustomStates).
+    custom_restated: u32 = 0,
 
     const Original = struct {
         content_attributes: ?@import("generated_content.zig").AttributeLookup = null,
@@ -913,6 +1043,41 @@ const Builder = struct {
 
     fn record(self: *const Builder, comptime field: []const u8) void {
         if (self.ctx.dependencies) |deps| @field(deps, field) = true;
+        // A read while a custom property resolves is that property's: the
+        // store cache keeps no resolution that read the element's own
+        // inputs. The providers hand their context as a const pointer; the
+        // Builder itself lives on cascade()'s stack, writable.
+        if (self.custom_depth > 0) {
+            const builder = @constCast(self);
+            if (comptime std.mem.eql(u8, field, "parent_non_inherited")) {
+                builder.custom_parent_non_inherited = true;
+            } else builder.custom_shareable = false;
+        }
+    }
+
+    /// The store cache's allowlist for a custom property candidate the
+    /// cascade visits: a CSS-wide keyword, a plain text, or a value whose
+    /// only substitution functions are var() and env() (env() reads the
+    /// document's environment, whose changes move the generation the store
+    /// is keyed with), and no syntax registered for the name (a typed value
+    /// computes against the element's font size, color scheme, siblings and
+    /// containers). Everything else - attr(), if(), random-item(),
+    /// -internal-auto-base(), any function added later - is the element's.
+    fn noteCustomCandidate(self: *Builder, c: CustomCandidate, name: []const u8) void {
+        if (!self.custom_tracking) return;
+        const allowed: std.EnumSet(substitution.Id) = .initMany(&.{ .@"var", .env });
+        const ok = switch (c.decl.value) {
+            .css_wide => true,
+            .text => self.typedRegistration(name) == null,
+            .pending => |pending| pending.functions.subsetOf(allowed) and self.typedRegistration(name) == null,
+        };
+        if (!ok) self.custom_shareable = false;
+    }
+
+    /// A callback that reads the element's own context (its font size, the
+    /// media values, its base appearance) during a custom property.
+    fn noteElementRead(self: *Builder) void {
+        if (self.custom_depth > 0) self.custom_shareable = false;
     }
 
     /// font-size-adjust's metrics provider, recording a from-font read.
@@ -993,17 +1158,49 @@ const Builder = struct {
     /// The custom property states, one per name with candidates, before any
     /// longhand: each resolves when a var() first reaches it.
     fn collectCustomStates(self: *Builder) Allocator.Error!void {
+        const parent_record: ?*custom_mod.CustomProperties = if (self.ctx.parent) |p| p.custom else null;
         var first: usize = 0;
         while (first < self.custom_candidates.len) {
             const name = self.custom_candidates[first].decl.name;
             var end = first + 1;
             while (end < self.custom_candidates.len and std.mem.eql(u8, self.custom_candidates[end].decl.name.bytes, name.bytes)) end += 1;
+            if (parent_record) |r| if (self.restatesInherited(r, self.custom_candidates[first])) {
+                self.custom_restated += 1;
+                first = end;
+                continue;
+            };
             try self.custom_states.append(self.ctx.allocator, .{ .name = name, .first = first, .end = end });
             first = end;
         }
     }
 
+    /// GH #426 (1e): whether the name's strongest declaration is a plain
+    /// text that IS the value the parent's record holds for it - the very
+    /// object, which the parent took from the same declaration - for an
+    /// unregistered or untyped inherited property. That declaration wins
+    /// (nothing stronger can exclude it) and computes to itself, so the
+    /// element's value is the parent's, which is what var() and
+    /// resolveCustomProperties read for a name with no state: making one
+    /// would change nothing. Ladybird's declared_custom_properties leaves out
+    /// "each value the parent already holds by identity" (custom_properties.rs,
+    /// BSD-2-Clause, design only); Blink's HashTrieNode::Set: "It was a no-op,
+    /// so no change needed" (core/style/style_variables.h, BSD).
+    fn restatesInherited(self: *const Builder, parent_record: *const custom_mod.CustomProperties, strongest: CustomCandidate) bool {
+        const text = switch (strongest.decl.value) {
+            .text => |t| t,
+            else => return false,
+        };
+        const name = strongest.decl.name.bytes;
+        if (self.registration(name)) |reg| if (!reg.inherits or !reg.syntax.universal) return false;
+        return switch (parent_record.lookup(name)) {
+            .value => |v| v == text,
+            else => false,
+        };
+    }
+
     fn resolveCustomProperties(self: *Builder) Allocator.Error!void {
+        // A store hit set the records already.
+        if (self.custom_stored) return;
         const parent_record: ?*custom_mod.CustomProperties = if (self.ctx.parent) |p| p.custom else null;
         if (self.custom_candidates.len == 0) {
             // No declaration: the inherited map, shared (no copy), and no
@@ -1334,6 +1531,8 @@ const Builder = struct {
     }
 
     fn resolveCustomGuarded(self: *Builder, i: usize) Allocator.Error!void {
+        self.custom_depth += 1;
+        defer self.custom_depth -= 1;
         self.custom_states.items[i].status = .resolving;
         const name = self.custom_states.items[i].name.bytes;
         const at = try self.guard(.property, name);
@@ -1365,6 +1564,7 @@ const Builder = struct {
         while (position < state.end) : (position += 1) {
             const c = self.custom_candidates[position];
             if (excluded.excludesSource(c.source, c.decl.important)) continue;
+            self.noteCustomCandidate(c, name);
             var note: @import("math_values.zig").UnavailableNote = .{};
             const outer = self.ctx.container;
             defer self.ctx.container = outer;
@@ -1464,6 +1664,12 @@ const Builder = struct {
     /// value. A reference to one being resolved is a cycle.
     fn customValueCallback(context: *anyopaque, name: []const u8) substitution.Error!?substitution.Computed {
         const self: *Builder = @ptrCast(@alignCast(context));
+        // A store hit: the records are the element's computed values, every
+        // custom property resolved.
+        if (self.custom_stored) {
+            const value = self.style.customValueIn(name, self.ctx.registered) orelse return null;
+            return value.computed();
+        }
         if (self.findCustom(name)) |i| {
             switch (self.custom_states.items[i].status) {
                 .done => {},
@@ -1544,6 +1750,7 @@ const Builder = struct {
 
     fn numericValueCallback(context: *anyopaque, operand: []const u8) substitution.Error!?substitution.Flagged(substitution.Numeric) {
         const self: *Builder = @ptrCast(@alignCast(context));
+        self.noteElementRead();
         var arena = std.heap.ArenaAllocator.init(self.ctx.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -1557,6 +1764,7 @@ const Builder = struct {
 
     fn mediaCallback(context: *anyopaque, query_text: []const u8) substitution.Error!bool {
         const self: *Builder = @ptrCast(@alignCast(context));
+        self.noteElementRead();
         const media = self.ctx.media_values orelse &@import("media_queries.zig").MediaValues{};
         return @import("media_queries.zig").MediaQueryList.evaluateTest(self.ctx.allocator, query_text, media);
     }
@@ -1570,6 +1778,7 @@ const Builder = struct {
     /// function inside another; html.css has none).
     fn baseAppearanceCallback(context: *anyopaque) substitution.Error!bool {
         const self: *Builder = @ptrCast(@alignCast(context));
+        self.noteElementRead();
         // An `appearance` whose own value asks: Blink's DetectCycle, the
         // substitution fails (invalid at computed-value time).
         if (self.appearance_state == .resolving) return error.Invalid;
