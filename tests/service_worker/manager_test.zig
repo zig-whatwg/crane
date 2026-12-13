@@ -44,8 +44,13 @@ const TestEndpoint = struct {
     }
 
     fn heard(self: *const TestEndpoint, line: []const u8) bool {
-        for (self.log.items) |item| if (std.mem.eql(u8, item, line)) return true;
-        return false;
+        return self.indexOf(line) != null;
+    }
+
+    /// Where `line` was first heard, or null.
+    fn indexOf(self: *const TestEndpoint, line: []const u8) ?usize {
+        for (self.log.items, 0..) |item, i| if (std.mem.eql(u8, item, line)) return i;
+        return null;
     }
 
     /// Run what reaches the sink, as the realm's loop would, until `line`
@@ -256,8 +261,12 @@ test "an install event that never settles times out: the worker is redundant and
         .client = .{ .environment = environment, .promise = 2 },
         .referrer = "https://example.com/page.html",
     });
-    try page.drainUntil(sink, "installing null", 10_000);
-    try testing.expect(page.heard("state redundant"));
+    // Install step 12: the installing slot is cleared before the worker's
+    // statechange to redundant is posted (registry.zig installFinish, GH
+    // #419): drain to the later of the two and check their order.
+    try page.drainUntil(sink, "state redundant", 10_000);
+    const cleared = page.indexOf("installing null") orelse return error.TestUnexpectedResult;
+    try testing.expect(cleared < page.indexOf("state redundant").?);
     // Install step 12.4 finished the job: the unregister ran, and found
     // nothing (step 12.3 removed the registration).
     try page.drainUntil(sink, "resolve_boolean", 10_000);
