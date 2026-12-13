@@ -37,11 +37,12 @@ const element_data = @import("../element_data.zig");
 
 pub const Filter = infra.AncestorBloomFilter;
 
-const Kind = enum(u8) { tag = 't', id = 'i', class = 'c' };
+pub const Kind = enum(u8) { tag = 't', id = 'i', class = 'c' };
 
 /// A name's hash for `kind`, ASCII-lowercased (FNV-1a over the kind's byte
-/// and the name).
-fn hashOf(kind: Kind, name: []const u8) u32 {
+/// and the name). Public for the tests that check what a walk's filter
+/// holds (tests/html/load119_ancestor_filter_walk_test.zig).
+pub fn hashOf(kind: Kind, name: []const u8) u32 {
     var h: u32 = 2166136261;
     h ^= @backingInt(kind);
     h *%= 16777619;

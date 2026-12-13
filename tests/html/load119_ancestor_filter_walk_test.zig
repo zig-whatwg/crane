@@ -17,6 +17,7 @@ const builtin = @import("builtin");
 const testing = std.testing;
 const runtime = @import("runtime");
 const dom = @import("dom");
+const interfaces = @import("interfaces");
 const helpers = @import("edges_node_holders_helpers.zig");
 
 fn rejections(page: helpers.Page) !usize {
@@ -150,4 +151,144 @@ fn rejectedPositionalRuleReadsNoPosition() !void {
 
 test "a positional rule the walk's ancestor filter rejects reads no position: a prepend resolves the new first item and the old one, not their siblings" {
     try helpers.onFreshThread(rejectedPositionalRuleReadsNoPosition);
+}
+
+// [ruling load119-40]: two false negatives. (1) The filter's 8-bit counters
+// saturated at 255 on add and were decremented on remove, so a slot that
+// had seen more than 255 adds went back to 0 while a matching ancestor was
+// still on the stack. Stylo keeps a saturated counter at its maximum until
+// the filter is cleared (servo/components/selectors/bloom.rs,
+// BloomStorageU8::adjust_slot; read for the design, MPL 2.0, no code
+// taken). (2) An allocation failure while the walk built its stack left a
+// stack that looked complete and was not.
+
+const Filter = dom.style.ancestor_filter.Filter;
+const Walk = dom.style.ancestor_filter.Walk;
+const hashOf = dom.style.ancestor_filter.hashOf;
+
+test "a counter that saw more than 255 adds stays set while its first hash is still on the stack" {
+    var filter = Filter.init();
+    const x: u32 = 0x00a5c3d7;
+    filter.add(x);
+    for (0..300) |_| filter.add(x);
+    for (0..300) |_| filter.remove(x);
+    try testing.expect(filter.mightContain(x));
+    // Forced collisions: 300 different hashes in both of x's slots.
+    var collided = Filter.init();
+    collided.add(x);
+    const slot1 = x & 0xfff;
+    const slot2 = (x >> 12) & 0xfff;
+    for (0..300) |i| {
+        const other: u32 = @intCast(slot1 | (slot2 << 12) | ((i + 1) << 24));
+        collided.add(other);
+    }
+    for (0..300) |i| {
+        const other: u32 = @intCast(slot1 | (slot2 << 12) | ((i + 1) << 24));
+        collided.remove(other);
+    }
+    try testing.expect(collided.mightContain(x));
+}
+
+/// A page whose `.target` sits under one `.x` after `inner`, a subtree that
+/// pushed and popped more than 255 `x` hashes, and a transition (so a
+/// geometry read runs the update walk).
+fn targetAfter(inner: []const u8) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    var buffer: [256]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&buffer, "globalThis.inner = {s};", .{inner}));
+    try page.run(
+        \\document.head.innerHTML = '<style>.target { color: rgb(1, 2, 3); transition: opacity 0.2s } .x .target { color: rgb(9, 9, 9) }</style>';
+        \\document.body.innerHTML = '<div class="x" id="outer">' + globalThis.inner + '<span class="target" id="t">t</span></div>';
+        \\document.body.clientHeight;
+        \\document.documentElement.style.setProperty('--walk', '1');
+        \\document.body.clientHeight;
+        \\const color = getComputedStyle(document.getElementById('t')).color;
+        \\if (color !== 'rgb(9, 9, 9)') throw new Error('.x .target after the subtree: ' + color);
+    );
+}
+
+fn afterDeepNesting() !void {
+    // 300 nested `div.x` before the target: more than 255 adds of x's hash
+    // (and of div's) on the stack at once, then 300 removes.
+    try targetAfter("'<div class=\"x\">'.repeat(300) + '</div>'.repeat(300)");
+}
+
+test "a .x .target rule still matches a target under the outer .x after more than 255 nested .x" {
+    try helpers.onFreshThread(afterDeepNesting);
+}
+
+fn afterDuplicateTokens() !void {
+    // One element whose class names x 300 times.
+    try targetAfter("'<div class=\"' + 'x '.repeat(300) + '\"></div>'");
+}
+
+test "a .x .target rule still matches after an element whose class repeats x more than 255 times" {
+    try helpers.onFreshThread(afterDuplicateTokens);
+}
+
+/// The elements of `root`'s subtree in tree order.
+fn elementsInOrder(root: *dom.NodeBase, out: *std.ArrayList(*dom.NodeBase)) !void {
+    if (root.node_type == dom.NodeBase.ELEMENT_NODE) try out.append(testing.allocator, root);
+    var child = root.firstChild();
+    while (child) |c| : (child = c.next_sibling) try elementsInOrder(c, out);
+}
+
+/// Whether `filter` holds every hash of every element above `node`.
+fn holdsAncestors(filter: *const Filter, node: *dom.NodeBase) bool {
+    var at = node.parent_node;
+    while (at) |a| : (at = a.parent_node) {
+        if (a.node_type != dom.NodeBase.ELEMENT_NODE) break;
+        const instance = a.registeredInstance() orelse continue;
+        const data = dom.element_data.of(instance) orelse continue;
+        if (!filter.mightContain(hashOf(.tag, data.localName()))) return false;
+        if (data.idValue().len != 0 and !filter.mightContain(hashOf(.id, data.idValue()))) return false;
+        var classes = std.mem.tokenizeAny(u8, data.classValue(), " \t\n\x0c\r");
+        while (classes.next()) |class| if (!filter.mightContain(hashOf(.class, class))) return false;
+    }
+    return true;
+}
+
+/// Walks `root`'s subtree as the update walk does, its allocations failing
+/// at each index in turn: every filter `enter` hands out holds every
+/// ancestor of its element.
+fn sweepFailures(root: *dom.NodeBase) !void {
+    var nodes: std.ArrayList(*dom.NodeBase) = .empty;
+    defer nodes.deinit(testing.allocator);
+    try elementsInOrder(root, &nodes);
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
+        var walk: Walk = .{ .allocator = failing.allocator() };
+        defer walk.deinit();
+        for (nodes.items) |node| {
+            if (walk.enter(node)) |filter| {
+                if (!holdsAncestors(filter, node)) {
+                    std.debug.print("allocation {d} failing: a filter misses an ancestor of a <{s}>\n", .{ fail_index, dom.element_data.of(node.registeredInstance().?).?.localName() });
+                    return error.FalseNegative;
+                }
+            }
+            walk.push(node);
+        }
+        if (!failing.has_induced_failure) break;
+    }
+}
+
+fn allocationFailures() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.body.innerHTML = '<div id="a" class="p k"><div class="q"><span id="s" class="r">x</span><b class="t">y</b></div><i class="u">z</i></div><p class="w"><em>e</em></p>';
+    );
+    const document = page.browser.current_context.?.document_instance.?;
+    const document_node = dom.instance_bridge.getNodeBase(document).?;
+    // From the document element down.
+    try sweepFailures(document_node.firstChild().?);
+    // From below it: the walk first pushes the start's ancestors.
+    const q = (try interfaces.Document.call_querySelector(document, runtime.DOMString.initInterned(".q"))).?;
+    try sweepFailures(dom.instance_bridge.getNodeBase(q).?);
+}
+
+test "an allocation failure at any point of the walk never hands out a filter that misses an ancestor, from the root or from below it" {
+    try helpers.onFreshThread(allocationFailures);
 }
