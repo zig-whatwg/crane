@@ -452,6 +452,10 @@ pub const Encoder = struct {
 /// it emits. On espn.com a 300 KB style sheet's decode took about 100 ms of
 /// the main thread before DOMContentLoaded through the units alone.
 fn utf8DecodeToUtf8(self: *Decoder, input: []const u8, output: []u8, is_last: bool) streaming.DecodeToUtf8Result {
+    // Under three bytes of room the decoder's own steps make no progress
+    // (decodeToUtf8Fallback reserves a BMP scalar's three bytes first): the
+    // same answer here.
+    if (output.len < 3) return self.decodeToUtf8Fallback(input, output, is_last);
     if (!utf8Idle(self)) {
         // A sequence split across chunks: at most three more bytes finish
         // or fail it.
@@ -1378,8 +1382,9 @@ test "Encoding.supportsDirectUtf8Decode" {
     try std.testing.expect(IBM866.supportsDirectUtf8Decode());
     try std.testing.expect(KOI8_R.supportsDirectUtf8Decode());
 
-    // UTF-8 doesn't need native decodeToUtf8 (it's already UTF-8)
-    try std.testing.expect(!UTF_8.supportsDirectUtf8Decode());
+    // UTF-8 copies its valid runs through (utf8DecodeToUtf8, [ruling
+    // load119-33]).
+    try std.testing.expect(UTF_8.supportsDirectUtf8Decode());
 }
 
 test "decodeToUtf8 direct - GB18030 ASCII passthrough" {
