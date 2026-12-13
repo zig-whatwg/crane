@@ -147,6 +147,19 @@ pub fn profileAllocatorOf(realm: runtime.Context) ?std.mem.Allocator {
     return profile.allocator;
 }
 
+/// What `realm`'s Browser makes and frees of its Profile's state through:
+/// the Browser's cache of the Profile's heap (BrowserScope.profileMemory;
+/// GH #413, lane conc1, [ruling conc1-58]) - lock-free on the Browser's
+/// thread, the shared path on any other - else the Profile heap's own
+/// allocator (`profileAllocatorOf`). Either is the Profile's memory: what
+/// it makes may be kept, and freed, anywhere in the Profile. Null with no
+/// Profile, as `profileAllocatorOf`.
+pub fn profileMemoryOf(realm: runtime.Context) ?std.mem.Allocator {
+    const scope = realm.browser_scope orelse return null;
+    const profile = scope.profile orelse return null;
+    return scope.profileMemory() orelse profile.allocator;
+}
+
 /// `realm`'s Browser's blob URL store if it made one; never makes one (a
 /// revoke, or an environment's end, in a Browser that never made a blob URL
 /// has nothing to remove).
