@@ -45,9 +45,23 @@
 //! architecture-a-cache-keyed-by-address-must-exclude-objects-their-owner-
 //! rewrites-in-place). Released:
 //! 1. every entry when the generation moves (`enter`);
-//! 2. the least recently used one when the cache is at `max_entries`, or its
-//!    own bytes at `max_bytes`;
-//! 3. everything with the matched-properties cache that owns it (`deinit`).
+//! 2. an entry whose key parent record no element holds any more - only
+//!    caches (CustomProperties.cache_holds: this store's entries and the
+//!    matched-properties cache's kept styles) and the entry's own result's
+//!    parent link: no element can present that record as a parent again, so
+//!    the entry can serve nothing, and an unchanged entry's result is that
+//!    very record. Each `add` first evicts such entries from the old end
+//!    (`sweep`). A root custom property changed by script makes a new root
+//!    record every style update; kept until least-recently-used order reached
+//!    them, the dead entries held one root record each (style.custom-shared-
+//!    3000: ~1 MB);
+//! 3. the least recently used one when the cache is at `max_entries`, or at
+//!    `max_bytes` counting its own bytes and the records it PINS - those no
+//!    element and no other cache holds, chains and owned values included
+//!    (`recount`, exact, run every `recount_every(live)` adds and whenever
+//!    the last count was near the cap): what the store alone keeps alive is
+//!    held to the cap whatever pattern the sweep misses;
+//! 4. everything with the matched-properties cache that owns it (`deinit`).
 //!
 //! One per Document's style engine, used on its Browser's window-agent thread
 //! only, as the records it holds are (custom_properties.zig).
@@ -83,6 +97,16 @@ pub const StoreCache = struct {
     /// The bytes of the key copies the entries own (the slots and the index
     /// are counted by `ownBytes`).
     block_bytes: usize = 0,
+    /// The bytes of the records only this store keeps alive, at the last
+    /// `recount`; adds since then.
+    pinned_bytes: usize = 0,
+    adds_since_count: u32 = 0,
+    /// `recount`'s scratch, kept between counts (no allocation once grown):
+    /// the records the entries reach, each one's index, and what each takes
+    /// from the store and from pinned children.
+    count_records: std.ArrayList(*CustomProperties) = .empty,
+    count_index: std.AutoArrayHashMapUnmanaged(*CustomProperties, u32) = .empty,
+    count_inside: std.ArrayList(u32) = .empty,
     /// Counters for tests and measurement: lookups made, answered, entries
     /// added and evicted, and the custom properties the misses resolved and
     /// skipped as restating their parent's value (cascade.zig).
@@ -90,6 +114,8 @@ pub const StoreCache = struct {
     hits: u32 = 0,
     added: u32 = 0,
     evictions: u32 = 0,
+    /// Entries evicted because their key parent was dead (`sweep`).
+    dead_evictions: u32 = 0,
     resolved: u32 = 0,
     restated: u32 = 0,
 
@@ -99,6 +125,16 @@ pub const StoreCache = struct {
     pub const max_entries = 512;
     pub const max_bytes = 64 * 1024;
     const first_slots = 8;
+    /// Dead entries one `add` evicts at most from the old end.
+    const sweep_limit = 16;
+    /// Within this many bytes of the cap, every add recounts what it pins.
+    const recount_margin = 8 * 1024;
+
+    /// Adds between two exact counts of the pinned bytes: a quarter of the
+    /// live entries, at least 8 - O(1) a lookup on average.
+    fn recountEvery(live: u16) u32 {
+        return @max(8, @as(u32, live) / 4);
+    }
 
     /// What a cascade is handed: the cache, and the generation its keys are
     /// valid for (the matched-properties cache's).
@@ -144,6 +180,9 @@ pub const StoreCache = struct {
         self.clear();
         self.allocator.free(self.slots);
         self.index.deinit(self.allocator);
+        self.count_records.deinit(self.allocator);
+        self.count_index.deinit(self.allocator);
+        self.count_inside.deinit(self.allocator);
         self.slots = &.{};
         self.index = .empty;
         self.used = 0;
@@ -158,6 +197,8 @@ pub const StoreCache = struct {
         self.live = 0;
         self.newest = none;
         self.oldest = none;
+        self.pinned_bytes = 0;
+        self.adds_since_count = 0;
     }
 
     fn enter(self: *StoreCache, generation: u64) void {
@@ -166,11 +207,15 @@ pub const StoreCache = struct {
         self.generation = generation;
     }
 
-    /// The cache's own bytes: its slots, its index and its key copies (the
-    /// records it holds are counted by their other holders).
+    /// The cache's own bytes: its slots, its index and its key copies.
     pub fn ownBytes(self: *const StoreCache) usize {
         const index_bytes = self.index.capacity() * (@sizeOf(u64) + @sizeOf(u16) + @sizeOf(u32));
         return self.slots.len * @sizeOf(Entry) + index_bytes + self.block_bytes;
+    }
+
+    /// What the cap holds to: its own bytes and the records it pins.
+    pub fn bytes(self: *const StoreCache) usize {
+        return self.ownBytes() + self.pinned_bytes;
     }
 
     /// The key hash of the custom-declaring blocks of `matched` under
@@ -235,10 +280,11 @@ pub const StoreCache = struct {
     /// kept.
     pub fn add(self: *StoreCache, generation: u64, hash: u64, parent: *const ComputedStyle, registered: ?*Snapshot, matched: []const Matched, custom: ?*CustomProperties, custom_own: ?*CustomProperties, parent_non_inherited: bool) void {
         self.enter(generation);
+        self.sweep();
         var count: usize = 0;
         for (matched) |*m| count += @intFromBool(m.block.custom_count != 0);
         const need = count * @sizeOf(Matched);
-        while (self.oldest != none and (self.live >= max_entries or self.ownBytes() + need > max_bytes)) self.evict(self.oldest);
+        while (self.oldest != none and (self.live >= max_entries or self.bytes() + need > max_bytes)) self.evict(self.oldest);
         const at = self.takeSlot() orelse return;
         const blocks = self.allocator.alloc(Matched, count) catch {
             self.putSlot(at);
@@ -256,11 +302,11 @@ pub const StoreCache = struct {
         };
         const chain = if (gop.found_existing) gop.value_ptr.* else none;
         gop.value_ptr.* = at;
-        if (parent.custom) |r| r.retain();
-        if (parent.custom_own) |r| r.retain();
+        hold(parent.custom);
+        hold(parent.custom_own);
         if (registered) |r| r.retain();
-        if (custom) |r| r.retain();
-        if (custom_own) |r| r.retain();
+        hold(custom);
+        hold(custom_own);
         self.slots[at] = .{
             .hash = hash,
             .parent_custom = parent.custom,
@@ -277,6 +323,119 @@ pub const StoreCache = struct {
         self.live += 1;
         self.linkNewest(at);
         self.added +%= 1;
+        self.adds_since_count += 1;
+        if (self.adds_since_count >= recountEvery(self.live) or self.bytes() + recount_margin > max_bytes) self.enforce();
+    }
+
+    /// Recount what the store pins and evict the least recently used entries
+    /// while its bytes are past the cap: a quarter of the live entries at a
+    /// time, then count again (the evicted entries' records may be pinned by
+    /// the ones left).
+    fn enforce(self: *StoreCache) void {
+        self.recount() catch {
+            // No room to count: keep nothing that might pin.
+            self.clear();
+            return;
+        };
+        while (self.bytes() > max_bytes and self.oldest != none) {
+            var batch = @max(1, self.live / 4);
+            while (batch > 0 and self.oldest != none) : (batch -= 1) self.evict(self.oldest);
+            self.recount() catch {
+                self.clear();
+                return;
+            };
+        }
+    }
+
+    /// The bytes of the records only this store keeps alive: a record is
+    /// pinned when every reference on it is an entry's or a pinned child
+    /// record's parent link - counted from the deepest records up (a child
+    /// is always deeper than its parent: CustomProperties.ancestors), each
+    /// record once, with the values only it holds (byteSize).
+    fn recount(self: *StoreCache) Allocator.Error!void {
+        self.adds_since_count = 0;
+        self.count_records.clearRetainingCapacity();
+        self.count_index.clearRetainingCapacity();
+        self.count_inside.clearRetainingCapacity();
+        for (self.slots[0..self.used]) |*e| if (e.in_use) {
+            for ([_]?*CustomProperties{ e.parent_custom, e.parent_own, e.custom, e.custom_own }) |held| {
+                const first = held orelse continue;
+                var it: ?*CustomProperties = first;
+                var direct = true;
+                while (it) |r| : (it = r.parent) {
+                    const gop = try self.count_index.getOrPut(self.allocator, r);
+                    if (!gop.found_existing) {
+                        gop.value_ptr.* = @intCast(self.count_records.items.len);
+                        try self.count_records.append(self.allocator, r);
+                        try self.count_inside.append(self.allocator, 0);
+                    } else if (!direct) break;
+                    if (direct) self.count_inside.items[gop.value_ptr.*] += 1;
+                    direct = false;
+                }
+            }
+        };
+        std.mem.sortUnstable(*CustomProperties, self.count_records.items, {}, struct {
+            fn deeper(_: void, a: *CustomProperties, b: *CustomProperties) bool {
+                return a.ancestors > b.ancestors;
+            }
+        }.deeper);
+        var total: usize = 0;
+        for (self.count_records.items) |r| {
+            const inside = self.count_inside.items[self.count_index.get(r).?];
+            if (r.refs != inside) continue;
+            total += r.byteSize();
+            if (r.parent) |p| if (self.count_index.get(p)) |at| {
+                self.count_inside.items[at] += 1;
+            };
+        }
+        self.pinned_bytes = total;
+    }
+
+    /// Hold `record` for an entry: one reference, noted as a cache's.
+    fn hold(record: ?*CustomProperties) void {
+        const r = record orelse return;
+        r.retain();
+        CustomProperties.noteCacheHold(r);
+    }
+
+    /// `hold` undone.
+    fn unhold(record: ?*CustomProperties) void {
+        const r = record orelse return;
+        CustomProperties.noteCacheRelease(r);
+        r.release();
+    }
+
+    /// Whether no element holds `parent` any more: every reference on it is
+    /// a cache's or a parent link from one of `results` that no element holds
+    /// either (an entry's changed result chains to its key parent).
+    fn deadParent(parent: ?*const CustomProperties, results: [2]?*const CustomProperties) bool {
+        const p = parent orelse return false;
+        if (!p.cacheHoldsExact()) return false;
+        var inside: u32 = p.cache_holds;
+        for (results) |result| {
+            const r = result orelse continue;
+            if (r == p or r.parent != p) continue;
+            if (r.cacheHoldsExact() and r.refs == r.cache_holds) inside += 1;
+        }
+        return p.refs == inside;
+    }
+
+    /// Whether `e` can serve no lookup again: its key's parent record (or
+    /// own record) is held by no element, so no element is a parent with it,
+    /// and none can become one.
+    fn dead(e: *const Entry) bool {
+        const results: [2]?*const CustomProperties = .{ e.custom, e.custom_own };
+        return deadParent(e.parent_custom, results) or deadParent(e.parent_own, results);
+    }
+
+    /// Evict dead entries from the old end - where entries no lookup touches
+    /// drift - at most `sweep_limit` of them.
+    fn sweep(self: *StoreCache) void {
+        var n: usize = 0;
+        while (n < sweep_limit and self.oldest != none and dead(&self.slots[self.oldest])) : (n += 1) {
+            self.evict(self.oldest);
+            self.dead_evictions +%= 1;
+        }
     }
 
     /// A free slot (growing the slots x4 up to `max_entries`), or null out
@@ -359,11 +518,11 @@ pub const StoreCache = struct {
     }
 
     fn releaseEntry(self: *StoreCache, e: *Entry) void {
-        if (e.parent_custom) |r| r.release();
-        if (e.parent_own) |r| r.release();
+        unhold(e.parent_custom);
+        unhold(e.parent_own);
         if (e.registered) |r| r.release();
-        if (e.custom) |r| r.release();
-        if (e.custom_own) |r| r.release();
+        unhold(e.custom);
+        unhold(e.custom_own);
         self.block_bytes -= e.blocks.len * @sizeOf(Matched);
         self.allocator.free(e.blocks);
         e.* = .{};

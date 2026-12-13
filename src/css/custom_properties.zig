@@ -225,6 +225,14 @@ pub const CustomProperties = struct {
     parent: ?*CustomProperties = null,
     /// The number of records `parent` chains through.
     ancestors: u8 = 0,
+    /// GH #426: the references caches hold on this record - the custom-
+    /// property store's entries and the matched-properties cache's kept
+    /// styles - each one also in `refs` (noteCacheHold). A record whose
+    /// `refs` equals it (links from records only caches hold aside) is held
+    /// by no element: none can present it as a parent again, so a store
+    /// entry keyed by it is dead (custom_store_cache.zig). Saturating: at
+    /// its maximum it stays there, and the store never takes it for dead.
+    cache_holds: u16 = 0,
     /// This record's own values, sorted by name (code units).
     entries: []Entry,
     /// The entries' name hashes (Text.hash) in hash order, then each one's
@@ -239,6 +247,41 @@ pub const CustomProperties = struct {
         name: *Text,
         value: ?*Text,
     };
+
+    comptime {
+        // `cache_holds` sits in the padding after `refs` and `ancestors`: a
+        // record stays 64 bytes on 64-bit targets.
+        if (@sizeOf(usize) == 8 and @sizeOf(CustomProperties) != 64) @compileError("CustomProperties grew past 64 bytes");
+    }
+
+    /// What this record alone keeps alive: its header, its entries and
+    /// index, and the value texts nothing else holds (a value shared with a
+    /// declaration or another record lives on without it).
+    pub fn byteSize(self: *const CustomProperties) usize {
+        var total = @sizeOf(CustomProperties) + self.entries.len * @sizeOf(Entry) + self.index.len * @sizeOf(u32);
+        for (self.entries) |e| if (e.value) |v| if (v.refs == 1) {
+            total += @sizeOf(Text) + v.bytes.len + v.taint.len * @sizeOf(substitution.TaintRange);
+        };
+        return total;
+    }
+
+    /// A cache took one of `record`'s references (it took the reference
+    /// itself too).
+    pub fn noteCacheHold(record: ?*CustomProperties) void {
+        const r = record orelse return;
+        if (r.cache_holds != std.math.maxInt(u16)) r.cache_holds += 1;
+    }
+
+    /// A cache is about to release one of `record`'s references.
+    pub fn noteCacheRelease(record: ?*CustomProperties) void {
+        const r = record orelse return;
+        if (r.cache_holds != std.math.maxInt(u16)) r.cache_holds -= 1;
+    }
+
+    /// Whether `cache_holds` is exact (it has never saturated).
+    pub fn cacheHoldsExact(self: *const CustomProperties) bool {
+        return self.cache_holds != std.math.maxInt(u16);
+    }
 
     /// WebKit Style::CustomPropertyData's limits.
     pub const max_ancestors = 4;
