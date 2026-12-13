@@ -1114,6 +1114,7 @@ pub const StyleEngine = struct {
         // its fonts change, core/css/style_engine.cc).
         var net = faces.net(self.allocator) catch return false;
         defer net.deinit(self.allocator);
+        if (net.count() != 0 and !rare.face_counts_valid) countActiveFaces(rare, self.allocator, old);
         if (!faceSetStays(rare, &net)) return false;
         const document_node = instance_bridge.getNodeBase(document) orelse return false;
         if (changed.items.len != 0 and !invalidation.invalidateRuleSubjects(self.allocator, document_node, changed.items)) return false;
@@ -1137,6 +1138,19 @@ pub const StyleEngine = struct {
     /// while its record still has them (a sheet edited since was rebuilt).
     fn sheetDiff(self: *StyleEngine, old: []const ActiveSheet, new: []const ActiveSheet, changed: *std.ArrayList(*const Contents), faces: ?*FaceDelta) bool {
         const document_tree = faces == null;
+        // In the document tree the sheets in both builds keep their order,
+        // and none is listed twice (adoptedStyleSheets may list one sheet
+        // more than once): otherwise the cascade order of rules no added or
+        // removed sheet holds changed.
+        if (document_tree) {
+            if (hasDuplicateSheet(old) or hasDuplicateSheet(new)) return false;
+            var last: ?usize = null;
+            for (new) |*after| {
+                const index = sheetIndex(old, after.record) orelse continue;
+                if (last) |previous_index| if (index < previous_index) return false;
+                last = index;
+            }
+        }
         for (old) |*before| {
             const after = sheetIn(new, before.record) orelse {
                 if (before.record.contents_version != before.contents_version) return false;
@@ -1176,12 +1190,29 @@ pub const StyleEngine = struct {
     /// The document's face set counted again from `active` (Rare.face_counts),
     /// after a build that moved the generation.
     fn recountFaces(self: *StyleEngine, active: *const Active) void {
-        const rare = self.ensureRare() catch return;
-        clearFaceCounts(&rare.face_counts, self.allocator);
+        // Never made for it: a document whose style state stays small (the
+        // Rare state unmade) is counted when a scoped build first asks.
+        const rare = self.rare orelse return;
+        countActiveFaces(rare, self.allocator, active);
+    }
+
+    /// `active`'s faces counted into `rare.face_counts`, which they replace.
+    fn countActiveFaces(rare: *Rare, allocator: Allocator, active: *const Active) void {
+        clearFaceCounts(&rare.face_counts, allocator);
         rare.face_counts_valid = false;
-        countFaces(&rare.face_counts, self.allocator, active.sheets.items) catch return;
-        for (active.scopes.items) |*scope| countFaces(&rare.face_counts, self.allocator, scope.sheets.items) catch return;
+        countFaces(&rare.face_counts, allocator, active.sheets.items) catch return;
+        for (active.scopes.items) |*scope| countFaces(&rare.face_counts, allocator, scope.sheets.items) catch return;
         rare.face_counts_valid = true;
+    }
+
+    fn sheetIndex(sheets: []const ActiveSheet, record: *SheetRecord) ?usize {
+        for (sheets, 0..) |*s, i| if (s.record == record) return i;
+        return null;
+    }
+
+    fn hasDuplicateSheet(sheets: []const ActiveSheet) bool {
+        for (sheets, 0..) |*a, i| for (sheets[i + 1 ..]) |*b| if (a.record == b.record) return true;
+        return false;
     }
 
     fn sheetIn(sheets: []const ActiveSheet, record: *SheetRecord) ?*const ActiveSheet {

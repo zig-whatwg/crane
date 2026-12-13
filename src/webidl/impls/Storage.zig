@@ -114,7 +114,7 @@ pub fn call_removeItem(instance: *runtime.Instance, key: runtime.DOMString) anye
         // Steps 1-4 under the shared area's lock (lane conc1 B3): another
         // Browser's write cannot come between the read and the removal.
         const old_value = blk: {
-            shared.lock();
+            shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
             defer shared.unlock();
             const old = try allocator.dupe(u8, internal.storage.getItem(key.asSlice()) orelse return);
             internal.storage.removeItem(key.asSlice());
@@ -139,7 +139,7 @@ pub fn call_clear(instance: *runtime.Instance) anyerror!void {
     const internal = state.own._internal orelse return error.InvalidState;
     if (internal.storage.map.shared) |shared| {
         {
-            shared.lock();
+            shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
             defer shared.unlock();
             if (internal.storage.length() == 0) return;
             internal.storage.clear();
@@ -272,7 +272,9 @@ pub fn call_setItem(instance: *runtime.Instance, key: runtime.DOMString, value: 
 fn setShared(instance: *runtime.Instance, internal: *InternalState, shared: *storage_standard.UserAgentStorage, key: []const u8, value: []const u8) anyerror!void {
     const allocator = internal.allocator;
     const old_value: ?[]u8 = blk: {
-        shared.lock();
+        // The values this write makes and frees: this Browser's cache of the
+        // Profile's heap, lock-free here (GH #413).
+        shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
         defer shared.unlock();
         const old: ?[]u8 = if (internal.storage.getItem(key)) |v| try allocator.dupe(u8, v) else null;
         errdefer if (old) |v| allocator.free(v);

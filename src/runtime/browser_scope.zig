@@ -150,6 +150,20 @@ pub const BrowserScope = struct {
     /// Browser.init, before the scope's first supplement; the Profile
     /// outlives this scope.
     profile: ?*BrowserScope = null,
+    /// This Browser's cache of its Profile's heap (GH #413, lane conc1,
+    /// [ruling conc1-58]): attached by Browser.init on the Browser's thread
+    /// when its Profile's memory is a general heap, detached by
+    /// Browser.deinit before it lets the Profile go. What the Browser's
+    /// thread makes and frees of the Profile's state - a cookie it stores or
+    /// reads, a localStorage value it writes, a message it posts - goes
+    /// through it with no lock, as Chrome's allocator serves each thread
+    /// from a cache in front of a shared partition (PartitionAlloc
+    /// ThreadCache, partition_alloc/thread_cache.h). A call through its
+    /// allocator on another thread, or after the detach, takes the Profile
+    /// engine's shared path (heap.general agentFree: the cache is not the
+    /// calling thread's), so a block it made may be kept anywhere in the
+    /// Profile. Null: no Profile, or a Profile on the host's allocator.
+    profile_cache: ?*heap_engine.AgentCache = null,
     /// Protects `supplements` and the making of tables. Never held across a
     /// supplement's own steps beyond its `init`.
     mutex: std.Io.Mutex = .init,
@@ -713,6 +727,14 @@ pub const BrowserScope = struct {
     /// heap (heap.general.engineOf: a block made through one agent's may be
     /// freed through another's, each free routed by its address); else the
     /// same allocator object.
+    /// The allocator of this Browser's cache of its Profile's heap
+    /// (`profile_cache`), or null without one: what the Browser's thread
+    /// passes, by value, to the Profile state it works on (GH #413).
+    pub fn profileMemory(self: *const BrowserScope) ?Allocator {
+        const cache = self.profile_cache orelse return null;
+        return cache.allocator();
+    }
+
     pub fn isGeneralAllocator(self: *const BrowserScope, allocator: Allocator) bool {
         if (self.general) {
             const engine = heap_engine.general.engineOf(allocator) orelse return false;

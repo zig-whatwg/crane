@@ -75,7 +75,10 @@ const browser_state = @import("browser_state.zig");
 /// Browser's Profile's heap when the Browser shares one, else the realm's
 /// own - a Browser with no Profile is byte for byte as before.
 pub fn allocatorFor(realm: runtime.Context) Allocator {
-    return browser_state.profileAllocatorOf(realm) orelse realm.allocator;
+    // The realm's Browser's cache of the Profile's heap (GH #413, route A of
+    // [ruling conc1-56]): its posts and deliveries on its own thread take no
+    // lock; still the Profile's memory, which `sameMemory` compares by engine.
+    return browser_state.profileMemoryOf(realm) orelse realm.allocator;
 }
 
 /// Whether memory of `a` and of `b` is one heap's - any general allocator

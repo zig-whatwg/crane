@@ -213,3 +213,39 @@ fn fontFaceSheetsInShadowTrees() !void {
 test "a shadow tree's @font-face sheet that adds no face to the document's face set resolves that tree; a new face resolves every style" {
     try helpers.onFreshThread(fontFaceSheetsInShadowTrees);
 }
+
+fn documentSheetOrderChanges() !void {
+    const page = try openPage();
+    defer page.close();
+    // Two sheets whose rules conflict: their order decides, and a reorder,
+    // or a sheet adopted twice, reaches every style it can.
+    try page.run(
+        \\globalThis.s1 = document.createElement('style'); s1.textContent = '.title { color: rgb(1, 1, 1) }';
+        \\globalThis.s2 = document.createElement('style'); s2.textContent = '.title { color: rgb(2, 2, 2) }';
+        \\document.head.append(s1, s2);
+        \\$('card9').clientHeight;
+        \\const t = $('card3').querySelector('.title');
+        \\if (colorOf(t) !== 'rgb(2, 2, 2)') throw new Error('s2 last: ' + colorOf(t));
+        \\document.head.insertBefore(s2, s1);
+        \\$('card9').clientHeight;
+        \\if (colorOf(t) !== 'rgb(1, 1, 1)') throw new Error('s1 last after the reorder: ' + colorOf(t));
+        \\const a = new CSSStyleSheet(); a.replaceSync('.title { color: rgb(3, 3, 3) }');
+        \\const b = new CSSStyleSheet(); b.replaceSync('.title { color: rgb(4, 4, 4) }');
+        \\document.adoptedStyleSheets = [a, b];
+        \\$('card9').clientHeight;
+        \\if (colorOf(t) !== 'rgb(4, 4, 4)') throw new Error('b last: ' + colorOf(t));
+        \\document.adoptedStyleSheets = [a, b, a];
+        \\$('card9').clientHeight;
+        \\if (colorOf(t) !== 'rgb(3, 3, 3)') throw new Error('a adopted again last: ' + colorOf(t));
+        \\document.adoptedStyleSheets = [b, a];
+        \\$('card9').clientHeight;
+        \\if (colorOf(t) !== 'rgb(3, 3, 3)') throw new Error('a last after the reorder: ' + colorOf(t));
+        \\document.adoptedStyleSheets = [a, b];
+        \\$('card9').clientHeight;
+        \\if (colorOf(t) !== 'rgb(4, 4, 4)') throw new Error('b last again: ' + colorOf(t));
+    );
+}
+
+test "a reorder of document sheets, and a sheet adopted twice, change the cascade of every style they reach" {
+    try helpers.onFreshThread(documentSheetOrderChanges);
+}
