@@ -1373,10 +1373,35 @@ pub const EventLoop = struct {
         self.afterTimerTask(checkpointAfterTask);
     }
 
-    /// The end of a timer callback's task: `after` (endOfTask: its microtask
-    /// checkpoint, then its storage checkpoint).
+    /// The end of a timer callback's task, and the task boundary after it.
+    /// Each timer callback is a task of its own (HTML 8.6, the timer
+    /// initialization steps queue a global task on the timer task source for
+    /// each expiry; 8.1.7.3 runs one task per iteration), so the boundary
+    /// after one is where the
+    /// event loop's urgent work runs, as drainTasks runs it between the
+    /// page's queued tasks: the browser's own commands other threads post
+    /// urgent (TaskSink.postUrgent: a navigation, Target.closeTarget's
+    /// close) and the steps in parallel (`runBetweenTasks`). The order per
+    /// callback: its microtask checkpoint, then its storage checkpoint (both
+    /// `after`, endOfTask), then runBetweenTasks.
+    ///
+    /// Before, the timer step fired every due timer back to back, and urgent
+    /// work waited for the batch: a closed tab's busy timers ran on for 0.75
+    /// to 13 s ahead of its close, and every other tab of the Browser waited
+    /// with them (GH #417). Chromium's renderer scheduler chooses its next
+    /// task at every task boundary, from the highest-priority queue first,
+    /// and while an urgent message is pending it puts the IPC queue above
+    /// the page's tasks, timers included (third_party/blink/renderer/
+    /// platform/scheduler/main_thread/main_thread_scheduler_impl.cc,
+    /// should_prioritize_ipc_tasks; the mechanism TaskSink.postUrgent
+    /// cites; BSD-3, the design, not the code). The check is one length and
+    /// two atomic loads (`betweenTasksWaiting`).
     fn afterTimerTask(self: *Self, after: AfterTask) void {
         after(self);
+        if (self.betweenTasksWaiting()) {
+            @branchHint(.unlikely);
+            _ = self.runBetweenTasks(after);
+        }
     }
 
     /// Run the tasks queued so far, each followed by a microtask checkpoint
