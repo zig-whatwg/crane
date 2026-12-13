@@ -91,6 +91,11 @@ pub const RetrieveOptions = struct {
     partition_key: ?PartitionKey = null,
     /// Filter by cookie name (null for all)
     name: ?[]const u8 = null,
+    /// What the copies and their list are made with - the caller frees
+    /// them with it: the calling Browser's cache of the jar's heap when the
+    /// jar is its Profile's (dom.browser_state.profileMemoryOf; GH #413,
+    /// lane conc1), lock-free on its thread. Null: the jar's own allocator.
+    memory: ?std.mem.Allocator = null,
 };
 
 /// Cookie Jar - manages a collection of cookies
@@ -137,6 +142,16 @@ pub const CookieJar = struct {
     /// deadlock on it.
     held: bool = false,
 
+    /// The memory of the thread holding the jar (`lockFor`): what a call
+    /// under that hold makes and frees - a cookie it stores, a change it
+    /// keeps for the hooks - on that thread. A Profile's jar is many
+    /// Browsers', and each passes its own cache of the Profile's heap, which
+    /// takes no lock on its thread (GH #413, lane conc1, [ruling conc1-58]);
+    /// a cookie made with it may be freed anywhere, through the shared path.
+    /// Set only while held, read only under the hold (`heldMemory`), cleared
+    /// by `unlock`. Null: the jar's own allocator.
+    memory: ?std.mem.Allocator = null,
+
     /// Changes raised while locked: each cookie OWNED (a clone), handed to
     /// the hook by `unlock` after releasing the lock.
     pending: std.ArrayListUnmanaged(PendingChange) = .empty,
@@ -168,14 +183,33 @@ pub const CookieJar = struct {
         self.held = true;
     }
 
+    /// `lock`, the holder's `memory` (null: the jar's own) made what the
+    /// calls under this hold make and free (`memory`, GH #413).
+    pub fn lockFor(self: *Self, memory: ?std.mem.Allocator) void {
+        self.lock();
+        self.memory = memory;
+    }
+
+    /// The memory of the call under way: the holder's (`lockFor`) while the
+    /// jar is held, else the jar's own. `memory` is never set unheld.
+    fn heldMemory(self: *const Self) std.mem.Allocator {
+        const memory = self.memory orelse return self.allocator;
+        invariant.assert(self.held, @src());
+        return memory;
+    }
+
     /// Release the jar, then tell the change hook what changed while it was
     /// held - outside the lock, each cookie borrowed for its call.
     pub fn unlock(self: *Self) void {
         var pending = self.pending;
         self.pending = .empty;
+        // The pending list is the holder's memory, as each of its cookies
+        // is (`notify`): freed below, on this thread, with it.
+        const memory = self.heldMemory();
+        self.memory = null;
         self.held = false;
         std.Io.Threaded.mutexUnlock(&self.mutex);
-        defer pending.deinit(self.allocator);
+        defer pending.deinit(memory);
         for (pending.items) |*change| {
             defer change.cookie.deinit();
             self.tell(change.change_type, &change.cookie);
@@ -252,8 +286,9 @@ pub const CookieJar = struct {
         if (!self.held) return self.tell(change_type, cookie);
         // Locked: the hook hears it at `unlock`, about a copy - the cookie
         // may be gone from the store by then. Out of memory, it hears nothing.
-        var copy = cookie.clone(self.allocator) catch return;
-        self.pending.append(self.allocator, .{ .change_type = change_type, .cookie = copy }) catch copy.deinit();
+        const memory = self.heldMemory();
+        var copy = cookie.clone(memory) catch return;
+        self.pending.append(memory, .{ .change_type = change_type, .cookie = copy }) catch copy.deinit();
     }
 
     /// Free all resources. Nothing is written to the profile here: the
@@ -313,7 +348,9 @@ pub const CookieJar = struct {
                 self.notify(.deleted, &cookie);
             }
         } else {
-            var owned_cookie = try cookie.clone(self.allocator);
+            // The holder's memory (`lockFor`): a Profile's cookie made with a
+            // Browser's cache, which frees it anywhere it is replaced.
+            var owned_cookie = try cookie.clone(self.heldMemory());
             errdefer owned_cookie.deinit();
             if (old) |index| {
                 // RFC 6265bis 5.7 step 23: preserve creation-time. Keep
@@ -409,10 +446,12 @@ pub const CookieJar = struct {
     /// (layered cookies "Retrieve Cookies"), sorted, their last-access-time
     /// updated. The list and its cookies are the caller's.
     pub fn retrieve(self: *Self, options: RetrieveOptions) !std.ArrayListUnmanaged(Cookie) {
+        // The caller's memory for the copies and the list (`options.memory`).
+        const memory = options.memory orelse self.allocator;
         var result: std.ArrayListUnmanaged(Cookie) = .empty;
         errdefer {
             for (result.items) |*c| c.deinit();
-            result.deinit(self.allocator);
+            result.deinit(memory);
         }
 
         // An expired cookie is no longer in the store.
@@ -424,9 +463,9 @@ pub const CookieJar = struct {
                 // 4. Set the last-access-time of each cookie to now.
                 cookie.touch();
                 if (self.persistence) |persistence| persistence.recordAccess(cookie);
-                var cloned = try cookie.clone(self.allocator);
+                var cloned = try cookie.clone(memory);
                 errdefer cloned.deinit();
-                try result.append(self.allocator, cloned);
+                try result.append(memory, cloned);
             }
         }
 

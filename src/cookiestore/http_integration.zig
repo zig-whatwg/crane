@@ -239,6 +239,11 @@ pub const StoreOptions = struct {
     /// the cookie keeps what it has (`unset` and -1 for a parsed one; a
     /// DevTools client's own, src/devtools/cookies.zig).
     source: ?CookieSource = null,
+    /// What the store makes and frees on the caller's thread: its Browser's
+    /// cache of the jar's heap when the jar is its Profile's
+    /// (dom.browser_state.profileMemoryOf; GH #413, lane conc1), else null,
+    /// the jar's own allocator (CookieJar.lockFor).
+    memory: ?std.mem.Allocator = null,
 };
 
 /// The URL a cookie arrives from, as Chromium records it on the cookie
@@ -413,7 +418,7 @@ pub fn parseAndStoreCookie(allocator: std.mem.Allocator, jar: *CookieJar, input:
     defer parsed.deinit();
     // 3. Store it - its checks and the store under one hold of the jar: a
     // worker's fetch stores on the worker's thread.
-    jar.lock();
+    jar.lockFor(options.memory);
     defer jar.unlock();
     return storeCookie(allocator, jar, &parsed, options);
 }
@@ -465,9 +470,10 @@ pub fn generateCookieHeader(
     };
     defer {
         for (cookies.items) |*c| c.deinit();
-        // retrieve allocates the list with the jar's allocator; only the
-        // returned serialized/query result uses this caller's allocator.
-        cookies.deinit(jar.allocator);
+        // retrieve makes the list with `options.memory`, else the jar's
+        // allocator; only the returned serialized/query result uses this
+        // caller's allocator.
+        cookies.deinit(options.memory orelse jar.allocator);
     }
     return serializeCookies(allocator, cookies.items);
 }

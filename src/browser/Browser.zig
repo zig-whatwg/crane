@@ -491,6 +491,19 @@ pub const Browser = struct {
             const window_cache = try (try scope.heapEngine()).attachAgent();
             scope.useGeneralAllocator(window_cache.allocator());
         };
+        // Its cache of its Profile's heap (GH #413, lane conc1, [ruling
+        // conc1-58]), on this thread, when the Profile's memory is a general
+        // heap: the Profile's state this Browser's thread works on is made
+        // and freed through it with no lock. Detached in `deinit`, before the
+        // Profile is let go; a call through it after that takes the shared
+        // path, so nothing stored depends on this Browser living.
+        if (config.profile) |profile| if (profile.scope.general) if (runtime.heap.general.engineOf(profile.scope.allocator)) |profile_engine| {
+            scope.profile_cache = try profile_engine.attachAgent();
+        };
+        errdefer if (scope.profile_cache) |cache| {
+            cache.engine.detachAgent(cache);
+            scope.profile_cache = null;
+        };
         const memory = scope.allocator;
 
         const agent_host = try memory.create(@import("html").agent_host.AgentHost);
@@ -837,10 +850,15 @@ pub const Browser = struct {
         // The host's allocator made the scope and this record; everything
         // else of the Browser is its heap's, ended with the scope.
         const host_allocator = self.scope.host_allocator;
+        // Its cache of the Profile's heap outlives the scope's end, whose
+        // supplements free what they hold of the Profile through it; it goes
+        // before the Profile does (GH #413, [ruling conc1-58]).
+        const profile_cache = self.scope.profile_cache;
         self.known_tabs.deinit(self.allocator);
         @import("html").platform_state.destroy(self.scope);
         self.scope.deinit();
         host_allocator.destroy(self.scope);
+        if (profile_cache) |cache| cache.engine.detachAgent(cache);
         // Its Profile, last: the scope's listeners heard the Profile's jar
         // until the scope ended. Another Browser may keep it alive.
         const profile = self.config.profile;

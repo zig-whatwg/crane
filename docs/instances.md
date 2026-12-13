@@ -263,6 +263,18 @@ and a page's message to a worker are the manager's memory. A Browser with no Pro
 of its own, as before. The repl console, crane and MCP make the default Profile by one rule
 (`browser_cli.defaultProfile`: a renderer limit above 1, the default).
 
+Each Browser of a Profile has a **cache of the Profile's heap** (GH #413, `BrowserScope.profile_cache`):
+attached by `Browser.init` on its thread after its window cache, detached by `Browser.deinit` after its
+scope ended and before it lets the Profile go. What its thread makes and frees of the Profile's state
+goes through it with no lock - the cookies document.cookie stores and reads (`CookieJar.lockFor`,
+`RetrieveOptions.memory`), a shared localStorage area's values (`UserAgentStorage.lockFor`), its message
+channels (`port_channels.allocatorFor`) - as Chrome's allocator serves each thread from a cache in front
+of a shared partition (PartitionAlloc's ThreadCache). The memory passed is a value
+(`dom.browser_state.profileMemoryOf`), never a thread-local, and set on a lock only while it is held. A
+block one Browser's cache made may be kept and freed anywhere: a call through a cache on another thread,
+or after it detached, takes the Profile engine's shared path (`heap.general` agentFree), and a detached
+cache stays in the engine's metadata until the engine ends, so a stale value is never a dangling one.
+
 A **renderer** is a Browser on a thread of its own, made with a Profile. A DevTools browser context
 (lane conc1 B2) is one or more renderers sharing its id and its Profile (`src/devtools/targets.zig`
 Context: the first renderer keeps the context's own state). `Target.createTarget` places its tab with
