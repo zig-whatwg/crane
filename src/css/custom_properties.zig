@@ -21,6 +21,8 @@
 //! Spec: https://drafts.csswg.org/css-variables-1/#defining-variables
 //! Spec: https://drafts.csswg.org/css-variables-1/#serializing-custom-props
 const std = @import("std");
+const builtin = @import("builtin");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const values = @import("style_values.zig");
 const substitution = @import("substitution.zig");
@@ -224,6 +226,12 @@ pub const CustomProperties = struct {
     /// each entry retained. The parent is referenced or flattened per the
     /// WebKit policy in the file comment.
     pub fn create(allocator: Allocator, parent: ?*CustomProperties, changes: []const Entry) Allocator.Error!*CustomProperties {
+        // Debug: `changes` are sorted by name and unique - the order
+        // `merge`, `find` and `names` read - so a caller that breaks it
+        // fails here, not in a later lookup.
+        if (comptime builtin.mode == .debug) if (changes.len > 1) {
+            for (changes[0 .. changes.len - 1], changes[1..]) |a, b| invariant.assert(lessThan(a.name.bytes, b.name.bytes), @src());
+        };
         const self = try allocator.create(CustomProperties);
         errdefer allocator.destroy(self);
         var base: ?*CustomProperties = parent;
@@ -356,30 +364,44 @@ pub const CustomProperties = struct {
     /// Q3: getComputedStyle lists them after the longhands; guaranteed-
     /// invalid ones are not listed). Borrowed names, valid while the record
     /// is retained; the slice is the caller's.
+    ///
+    /// One merge of the chain's entry lists, each sorted by name: at every
+    /// step the least name any list has next, its entry taken from the
+    /// nearest record that sets it (the value `lookup` finds), and every
+    /// list moved past it. O(names x records), at most 5 records (the file
+    /// comment) - GitHub #424: a search of the names already met for each
+    /// entry made a list of 529 names about 140,000 compares.
     pub fn names(self: *const CustomProperties, allocator: Allocator) Allocator.Error![]const []const u8 {
-        var out: std.ArrayList([]const u8) = .empty;
-        errdefer out.deinit(allocator);
-        var seen: std.ArrayList([]const u8) = .empty;
-        defer seen.deinit(allocator);
+        var lists: [max_ancestors + 1][]const Entry = undefined;
+        var at: [max_ancestors + 1]usize = @splat(0);
+        var depth: usize = 0;
+        var total: usize = 0;
         var record: ?*const CustomProperties = self;
         while (record) |r| : (record = r.parent) {
-            for (r.entries) |e| {
-                if (contains(seen.items, e.name.bytes)) continue;
-                try seen.append(allocator, e.name.bytes);
-                if (e.value != null) try out.append(allocator, e.name.bytes);
-            }
+            // `create` keeps a chain at most max_ancestors records above
+            // its first.
+            invariant.assert(depth < lists.len, @src());
+            lists[depth] = r.entries;
+            depth += 1;
+            total += r.entries.len;
         }
-        std.mem.sort([]const u8, out.items, {}, struct {
-            fn lt(_: void, a: []const u8, b: []const u8) bool {
-                return lessThan(a, b);
+        var out: std.ArrayList([]const u8) = try .initCapacity(allocator, total);
+        errdefer out.deinit(allocator);
+        while (true) {
+            // The least next name; on a tie the nearer record's entry.
+            var least: ?*const Entry = null;
+            for (lists[0..depth], at[0..depth]) |list, i| {
+                if (i == list.len) continue;
+                if (least == null or lessThan(list[i].name.bytes, least.?.name.bytes)) least = &list[i];
             }
-        }.lt);
+            const entry = least orelse break;
+            const name = entry.name.bytes;
+            for (lists[0..depth], at[0..depth]) |list, *i| {
+                if (i.* < list.len and std.mem.eql(u8, list[i.*].name.bytes, name)) i.* += 1;
+            }
+            if (entry.value != null) out.appendAssumeCapacity(name);
+        }
         return out.toOwnedSlice(allocator);
-    }
-
-    fn contains(list: []const []const u8, name: []const u8) bool {
-        for (list) |n| if (std.mem.eql(u8, n, name)) return true;
-        return false;
     }
 };
 
