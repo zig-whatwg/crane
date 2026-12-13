@@ -402,3 +402,41 @@ test "CachedAreas: one task's writes coalesce while no other Browser hears - non
     // The writer's own Browser is never told.
     try testing.expectEqualStrings("", own.log.items);
 }
+
+test "CachedAreas: a Browser that starts hearing mid-task - the coalesced part is flushed first, with a reload notice, then every later op is kept and told in order with the shared area's old value" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    try setShared(&shared, key_a, "k", "0");
+    var own: Heard = .{};
+    var areas = boundAreas(&shared, &own);
+    defer own.end(&shared);
+    defer areas.deinit();
+    const area = (try areas.acquire(&shared, key_a)).?;
+    defer areas.release(area);
+
+    try areas.set(area, areas.modeFor(area), "k", "1", test_quota, "u1");
+    // A second Browser of the Profile starts: it hears from now.
+    var other: Heard = .{};
+    other.listen(&shared);
+    defer other.end(&shared);
+    // The next op sees it: the coalesced part goes to the shared area first,
+    // and the newcomer, whose copy may predate it, reloads - no event for
+    // writes made before it heard.
+    const mode = areas.modeFor(area);
+    try testing.expectEqual(Mode.ordered, mode);
+    try expectShared(&shared, key_a, "k", "1");
+    try testing.expectEqualStrings("reload;", other.log.items);
+    try areas.set(area, mode, "k", "2", test_quota, "u2");
+    try areas.set(area, areas.modeFor(area), "n", "x", test_quota, "u2");
+    try areas.remove(area, areas.modeFor(area), "n", "u2");
+    try areas.clear(area, areas.modeFor(area), "u2");
+    // Ordered ops wait for the checkpoint too.
+    try expectShared(&shared, key_a, "k", "1");
+    try testing.expectEqual(@as(usize, 4), area.recordLen());
+
+    areas.checkpoint(area);
+    try testing.expectEqualStrings("reload;k:1>2;n:->x;n:x>-;*:->-;", other.log.items);
+    try testing.expectEqualStrings("", own.log.items);
+    try expectShared(&shared, key_a, "k", null);
+    try testing.expectEqual(@as(usize, 0), area.map.count());
+}
