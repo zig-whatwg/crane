@@ -122,10 +122,13 @@ fn compoundAllowsFilter(compound: *const selector.CompoundSelector) bool {
 /// leaves them (Blink's SelectorFilter::PushParent and PopParent).
 pub const Walk = struct {
     allocator: std.mem.Allocator,
-    /// Made at the first `filterFor` (`ready`): an update that matches no
-    /// candidate with ancestor hashes clears no 4 KB.
-    filter: Filter = undefined,
-    ready: bool = false,
+    /// Allocated at the first `filterFor`: an update that matches no
+    /// candidate with ancestor hashes makes no 4 KB. Never inline: a safe
+    /// build fills an undefined field's bytes at every construction, and
+    /// the frame holding 4 KB needs a stack probe (the Linux shadow pair's
+    /// geometry-read-text-3000 and same-class-3000 rows: fastMemset and
+    /// zig_probe_stack, [ruling load119-42]).
+    filter: ?*Filter = null,
     /// The elements whose names are in the filter, outermost first: a chain
     /// from the document element down, each the parent of the next.
     stack: std.ArrayList(Entry) = .empty,
@@ -145,6 +148,7 @@ pub const Walk = struct {
     const Entry = struct { node: *NodeBase, first_hash: usize };
 
     pub fn deinit(self: *Walk) void {
+        if (self.filter) |filter| self.allocator.destroy(filter);
         self.stack.deinit(self.allocator);
         self.hashes.deinit(self.allocator);
         self.chain.deinit(self.allocator);
@@ -165,16 +169,21 @@ pub const Walk = struct {
     pub fn filterFor(self: *Walk, node: *NodeBase) ?*const Filter {
         if (self.off) return null;
         const parent = node.parent_node orelse return null;
-        if (!self.ready) {
-            self.filter = .init();
-            self.ready = true;
-        }
+        const filter = self.filter orelse made: {
+            const made = self.allocator.create(Filter) catch {
+                self.off = true;
+                return null;
+            };
+            made.* = .init();
+            self.filter = made;
+            break :made made;
+        };
         const len = self.stack.items.len;
         if (len != 0) {
             const top = self.stack.items[len - 1].node;
             if (top == parent) {
                 if (builtin.mode == .debug) self.checkChain(parent);
-                return &self.filter;
+                return filter;
             }
             // Tree order's usual step: down to a child of the last parent.
             if (parent.node_type == NodeBase.ELEMENT_NODE and parent.parent_node == top) {
@@ -183,9 +192,9 @@ pub const Walk = struct {
                     return null;
                 };
                 if (builtin.mode == .debug) self.checkChain(parent);
-                return &self.filter;
+                return filter;
             }
-        } else if (parent.node_type == NodeBase.DOCUMENT_NODE) return &self.filter;
+        } else if (parent.node_type == NodeBase.DOCUMENT_NODE) return filter;
         return self.resync(node);
     }
 
@@ -219,7 +228,7 @@ pub const Walk = struct {
                 return null;
             };
         }
-        return &self.filter;
+        return self.filter.?;
     }
 
     /// Debug builds: the stack is exactly `parent` and its element
@@ -252,14 +261,14 @@ pub const Walk = struct {
             var classes = std.mem.tokenizeAny(u8, data.classValue(), " \t\n\x0c\r");
             while (classes.next()) |class| try self.hashes.append(self.allocator, hashOf(.class, class));
         };
-        for (self.hashes.items[first..]) |hash| self.filter.add(hash);
+        for (self.hashes.items[first..]) |hash| self.filter.?.add(hash);
         self.stack.appendAssumeCapacity(.{ .node = node, .first_hash = first });
         if (builtin.mode == .debug) self.pushes += 1;
     }
 
     fn pop(self: *Walk) void {
         const entry = self.stack.pop().?;
-        for (self.hashes.items[entry.first_hash..]) |hash| self.filter.remove(hash);
+        for (self.hashes.items[entry.first_hash..]) |hash| self.filter.?.remove(hash);
         self.hashes.shrinkRetainingCapacity(entry.first_hash);
     }
 };
