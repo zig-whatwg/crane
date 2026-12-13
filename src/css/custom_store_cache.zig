@@ -63,6 +63,18 @@
 //!    held to the cap whatever pattern the sweep misses;
 //! 4. everything with the matched-properties cache that owns it (`deinit`).
 //!
+//! Admission (lesson architecture-a-caches-admission-rule-follows-what-its-
+//! entries-did-not-how-many-there-are). Every resolution is kept as it comes
+//! until evicted entries show that keys do not repeat: of the last
+//! `evidence` entries evicted, fewer than one in `served_share` answered a
+//! lookup (each child under a parent whose custom property is its own, new
+//! every update: style.custom-unique-3000 added and evicted 1,500 entries an
+//! update and served none). From then a key gets an entry on its second
+//! sighting (`admits`: a tag table, the matched-properties cache's
+//! doorkeeper); and as soon as lookups hit again - one in `hit_share` of the
+//! last `lookup_window` - every resolution is kept as it comes again. A new
+//! generation starts over.
+//!
 //! One per Document's style engine, used on its Browser's window-agent thread
 //! only, as the records it holds are (custom_properties.zig).
 const std = @import("std");
@@ -101,6 +113,16 @@ pub const StoreCache = struct {
     /// `recount`; adds since then.
     pinned_bytes: usize = 0,
     adds_since_count: u32 = 0,
+    /// The admission rule (file comment): on, a key is kept from its second
+    /// sighting; `seen` holds one tag per slot while it is on.
+    second_sighting: bool = false,
+    seen: ?*[seen_slots]u32 = null,
+    /// Its evidence: entries evicted since the last weighing and how many of
+    /// them served; lookups and hits since the last window.
+    window_evicted: u32 = 0,
+    window_served: u32 = 0,
+    window_lookups: u32 = 0,
+    window_hits: u32 = 0,
     /// `recount`'s scratch, kept between counts (no allocation once grown):
     /// the records the entries reach, each one's index, and what each takes
     /// from the store and from pinned children.
@@ -116,6 +138,8 @@ pub const StoreCache = struct {
     evictions: u32 = 0,
     /// Entries evicted because their key parent was dead (`sweep`).
     dead_evictions: u32 = 0,
+    /// Misses given no entry: first sightings under the admission rule.
+    skipped: u32 = 0,
     resolved: u32 = 0,
     restated: u32 = 0,
 
@@ -129,6 +153,14 @@ pub const StoreCache = struct {
     const sweep_limit = 16;
     /// Within this many bytes of the cap, every add recounts what it pins.
     const recount_margin = 8 * 1024;
+    /// The admission rule's tuning (file comment): tags kept, evicted entries
+    /// weighed at once and the share of them that must have served, lookups
+    /// per window and the share of them that hit to turn it off.
+    pub const seen_slots = 256;
+    pub const evidence = 64;
+    pub const served_share = 8;
+    pub const lookup_window = 256;
+    pub const hit_share = 4;
 
     /// Adds between two exact counts of the pinned bytes: a quarter of the
     /// live entries, at least 8 - O(1) a lookup on average.
@@ -162,6 +194,8 @@ pub const StoreCache = struct {
         /// value from the parent (`inherit`): a hit records it too.
         parent_non_inherited: bool = false,
         in_use: bool = false,
+        /// The entry answered a lookup (what the admission rule weighs).
+        served: bool = false,
     };
 
     /// The records a hit hands out, borrowed: the caller retains what it
@@ -199,6 +233,74 @@ pub const StoreCache = struct {
         self.oldest = none;
         self.pinned_bytes = 0;
         self.adds_since_count = 0;
+        self.keepFirstSightings();
+    }
+
+    /// Every resolution kept as it comes (how the cache starts), the
+    /// evidence started over.
+    fn keepFirstSightings(self: *StoreCache) void {
+        self.second_sighting = false;
+        if (self.seen) |seen| self.allocator.destroy(seen);
+        self.seen = null;
+        self.window_evicted = 0;
+        self.window_served = 0;
+        self.window_lookups = 0;
+        self.window_hits = 0;
+    }
+
+    /// Whether a miss's key gets an entry: always, unless the rule is on;
+    /// then at its second sighting - the first leaves the key's tag in its
+    /// slot (direct-mapped by the hash's low bits; the tag its high 32 bits,
+    /// never 0). A tag another key overwrote, or one that collides, delays
+    /// or admits an entry and nothing else. Out of memory for the table: no
+    /// entry.
+    fn admits(self: *StoreCache, hash: u64) bool {
+        if (!self.second_sighting) return true;
+        const seen = self.seen orelse made: {
+            const table = self.allocator.create([seen_slots]u32) catch return false;
+            table.* = @splat(0);
+            self.seen = table;
+            break :made table;
+        };
+        const slot = &seen[@as(usize, @truncate(hash % seen_slots))];
+        const tag = @as(u32, @truncate(hash >> 32)) | 1;
+        if (slot.* == tag) return true;
+        slot.* = tag;
+        return false;
+    }
+
+    /// A lookup's outcome, for the rule: while it is on, a window in which
+    /// one lookup in `hit_share` hits turns it off.
+    fn noteLookup(self: *StoreCache, hit: bool) void {
+        if (!self.second_sighting) return;
+        self.window_lookups += 1;
+        self.window_hits += @intFromBool(hit);
+        if (self.window_lookups < lookup_window) return;
+        if (self.window_hits * hit_share >= self.window_lookups) {
+            self.keepFirstSightings();
+        } else {
+            self.window_lookups = 0;
+            self.window_hits = 0;
+        }
+    }
+
+    /// An evicted entry, for the rule: while it is off, `evidence` evicted
+    /// entries of which fewer than one in `served_share` served turn it on.
+    fn noteEvicted(self: *StoreCache, served: bool) void {
+        if (self.second_sighting) return;
+        self.window_evicted += 1;
+        self.window_served += @intFromBool(served);
+        if (self.window_evicted < evidence) return;
+        if (self.window_served * served_share < self.window_evicted) self.second_sighting = true;
+        self.window_evicted = 0;
+        self.window_served = 0;
+    }
+
+    /// A cascade handed this cache under `generation`: a moved generation
+    /// releases every entry now, not at the next lookup (a sheet removed
+    /// leaves no custom declaration to look up).
+    pub fn noteGeneration(self: *StoreCache, generation: u64) void {
+        self.enter(generation);
     }
 
     fn enter(self: *StoreCache, generation: u64) void {
@@ -210,7 +312,8 @@ pub const StoreCache = struct {
     /// The cache's own bytes: its slots, its index and its key copies.
     pub fn ownBytes(self: *const StoreCache) usize {
         const index_bytes = self.index.capacity() * (@sizeOf(u64) + @sizeOf(u16) + @sizeOf(u32));
-        return self.slots.len * @sizeOf(Entry) + index_bytes + self.block_bytes;
+        const seen_bytes: usize = if (self.seen != null) @sizeOf([seen_slots]u32) else 0;
+        return self.slots.len * @sizeOf(Entry) + index_bytes + self.block_bytes + seen_bytes;
     }
 
     /// What the cap holds to: its own bytes and the records it pins.
@@ -264,14 +367,20 @@ pub const StoreCache = struct {
     pub fn find(self: *StoreCache, generation: u64, hash: u64, parent: *const ComputedStyle, registered: ?*const Snapshot, matched: []const Matched) ?Found {
         self.enter(generation);
         self.lookups +%= 1;
-        var at = self.index.get(hash) orelse return null;
+        var at = self.index.get(hash) orelse {
+            self.noteLookup(false);
+            return null;
+        };
         while (at != none) : (at = self.slots[at].chain) {
             const e = &self.slots[at];
             if (!matches(e, parent, registered, matched)) continue;
             self.touch(at);
             self.hits +%= 1;
+            e.served = true;
+            self.noteLookup(true);
             return .{ .custom = e.custom, .custom_own = e.custom_own, .parent_non_inherited = e.parent_non_inherited };
         }
+        self.noteLookup(false);
         return null;
     }
 
@@ -281,6 +390,10 @@ pub const StoreCache = struct {
     pub fn add(self: *StoreCache, generation: u64, hash: u64, parent: *const ComputedStyle, registered: ?*Snapshot, matched: []const Matched, custom: ?*CustomProperties, custom_own: ?*CustomProperties, parent_non_inherited: bool) void {
         self.enter(generation);
         self.sweep();
+        if (!self.admits(hash)) {
+            self.skipped +%= 1;
+            return;
+        }
         var count: usize = 0;
         for (matched) |*m| count += @intFromBool(m.block.custom_count != 0);
         const need = count * @sizeOf(Matched);
@@ -501,9 +614,11 @@ pub const StoreCache = struct {
             while (self.slots[prev].chain != at) prev = self.slots[prev].chain;
             self.slots[prev].chain = e.chain;
         }
+        const served = e.served;
         self.releaseEntry(e);
         self.putSlot(at);
         self.evictions +%= 1;
+        self.noteEvicted(served);
     }
 
     /// The references this cache holds on `record` (tests and measurement).

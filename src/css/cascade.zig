@@ -779,6 +779,7 @@ fn cascadeReporting(ctx: Context, matched: []const Matched, report: ?*CustomRepo
         declares_custom = true;
         break;
     };
+    if (ctx.custom_store) |use| use.cache.noteGeneration(use.generation);
     const store_key: ?StoreKey = if (declares_custom) StoreKey.of(ctx, matched) else null;
     const stored: ?custom_store_cache.StoreCache.Found = if (store_key) |k|
         k.use.cache.find(k.use.generation, k.hash, ctx.parent.?, ctx.registered, matched)
