@@ -494,3 +494,75 @@ fn spinWithNoTask() !void {
 test "a spin that runs no task: another Browser reads nothing of the writes made outside a task until the loop turns, and reads them during the spin, whose first turn checkpoints" {
     try onFreshThread(spinWithNoTask);
 }
+
+const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 });
+
+/// One Browser's writes, run on its own thread while another's run.
+const Writer = struct {
+    host: *BrowserHost,
+    source: []const u8,
+    failure: ?anyerror = null,
+
+    fn run(self: *Writer) void {
+        self.failure = if (truthy(self.host, self.source)) |ok| (if (ok) null else error.ScriptAnsweredFalse) else |err| err;
+    }
+};
+
+fn startWith(allocator: std.mem.Allocator, profile: *Profile) !*BrowserHost {
+    return BrowserHost.start(allocator, .{ .snapshot_path = "", .profile = profile });
+}
+
+test "two Browsers writing one key from their own threads converge, and a third hears every change in the shared area's order, each with its old and new value" {
+    // Each Browser its own leak-checking allocator: a shared one's lock
+    // would make the threads take turns (tests/AGENTS.md).
+    var gpa_profile: LeakChecked = .init;
+    defer testing.expect(gpa_profile.deinit() == .ok) catch @panic("leak (profile)");
+    var gpa_a: LeakChecked = .init;
+    defer testing.expect(gpa_a.deinit() == .ok) catch @panic("leak (a)");
+    var gpa_b: LeakChecked = .init;
+    defer testing.expect(gpa_b.deinit() == .ok) catch @panic("leak (b)");
+    var gpa_c: LeakChecked = .init;
+    defer testing.expect(gpa_c.deinit() == .ok) catch @panic("leak (c)");
+    const profile = try Profile.create(gpa_profile.allocator(), .{});
+    defer profile.release();
+    const a = try startWith(gpa_a.allocator(), profile);
+    defer a.stop();
+    const b = try startWith(gpa_b.allocator(), profile);
+    defer b.stop();
+    const c = try startWith(gpa_c.allocator(), profile);
+    defer c.stop();
+    try openPage(a);
+    try openPage(b);
+    try openPage(c);
+    try expectOn(c,
+        \\globalThis.heard = [];
+        \\addEventListener('storage', e => { if (e.key === 'K') heard.push((e.oldValue ?? '-') + '>' + (e.newValue ?? '-')); });
+        \\localStorage.getItem('K') === null
+    );
+
+    // Two other Browsers hear each writer: every op is kept, in order.
+    var writer_a: Writer = .{ .host = a, .source = "for (let i = 0; i < 200; i++) localStorage.setItem('K', 'a' + i); localStorage.getItem('K') === 'a199'" };
+    var writer_b: Writer = .{ .host = b, .source = "for (let i = 0; i < 200; i++) localStorage.setItem('K', 'b' + i); localStorage.getItem('K') === 'b199'" };
+    const thread_a = try std.Thread.spawn(.{}, Writer.run, .{&writer_a});
+    const thread_b = try std.Thread.spawn(.{}, Writer.run, .{&writer_b});
+    thread_a.join();
+    thread_b.join();
+    if (writer_a.failure) |err| return err;
+    if (writer_b.failure) |err| return err;
+
+    // Every change, each old value the new value of the one before it: one
+    // order, the shared area's, whichever writer's checkpoint came first.
+    try waitOn(c, "heard.length === 400");
+    try expectOn(c,
+        \\heard[0].startsWith('->') && heard.every((change, i) => i === 0 || change.split('>')[0] === heard[i - 1].split('>')[1])
+        \\  && heard[399].split('>')[1] === localStorage.getItem('K')
+        \\  && (localStorage.getItem('K') === 'a199' || localStorage.getItem('K') === 'b199')
+    );
+    // Every copy converges on the shared area's last value.
+    const final_on_c = if (try truthy(c, "localStorage.getItem('K') === 'a199'")) "'a199'" else "'b199'";
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(testing.allocator);
+    try source.print(testing.allocator, "localStorage.getItem('K') === {s} && localStorage.length === 1", .{final_on_c});
+    try waitOn(a, source.items);
+    try waitOn(b, source.items);
+}
