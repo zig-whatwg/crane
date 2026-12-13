@@ -444,3 +444,39 @@ fn sharedFilterAcrossSubtrees() !void {
 test "one update's shared ancestor filter holds each marked root's ancestors - deeper, shallower, across a shadow boundary, after a move" {
     try helpers.onFreshThread(sharedFilterAcrossSubtrees);
 }
+
+/// Two marked roots in one update, one just under the filter's threshold
+/// (engine filtered_subtree_nodes: 64 nodes) and one just over: 31 and 32
+/// children of an element and a text node each, with the root, 63 and 65
+/// nodes. The one under is matched unfiltered, the one over through the
+/// filter; their elements' styles are the same (Debug builds match every
+/// rejected candidate too).
+fn thresholdSidesAgree() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\window.mql = matchMedia('all');
+        \\document.head.innerHTML = '<style>.w { transition: opacity 0.2s } .k { color: rgb(1, 1, 1) } .a i { margin-left: 1px } .zz i { margin-left: 9px } .a .w > i:nth-child(2n) { margin-right: 2px }</style>';
+        \\document.body.innerHTML = '<div class="a"><div class="w" id="under">' + '<i>x</i>'.repeat(31) + '</div><div class="w" id="over">' + '<i>x</i>'.repeat(32) + '</div></div>';
+        \\document.body.clientHeight;
+    );
+    const before = if (builtin.mode == .debug) try rejections(page) else 0;
+    try page.run(
+        \\document.getElementById('under').classList.add('k');
+        \\document.getElementById('over').classList.add('k');
+        \\document.body.clientHeight;
+        \\const read = (id) => Array.from(document.getElementById(id).children).map((e) => { const s = getComputedStyle(e); return s.color + ' ' + s.marginLeft + ' ' + s.marginRight; });
+        \\const under = read('under');
+        \\const over = read('over');
+        \\for (let i = 0; i < under.length; i++) if (under[i] !== over[i]) throw new Error('child ' + i + ': under ' + under[i] + ', over ' + over[i]);
+        \\if (under[1] !== 'rgb(1, 1, 1) 1px 2px') throw new Error('child 1: ' + under[1]);
+        \\if (over[31] !== 'rgb(1, 1, 1) 1px 2px') throw new Error('over child 31: ' + over[31]);
+    );
+    // The subtree over the threshold went through the filter: `.zz i` was
+    // rejected for its 32 children.
+    if (builtin.mode == .debug) try testing.expect((try rejections(page)) - before >= 32);
+}
+
+test "a marked subtree just under the filter's threshold and one just over it give their elements the same styles" {
+    try helpers.onFreshThread(thresholdSidesAgree);
+}

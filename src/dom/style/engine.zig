@@ -4974,13 +4974,17 @@ fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_fi
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
     defer nodes.deinit();
     // In tree order: the ancestor filter follows the walk down and up - for
-    // a subtree large enough to repay it. The filter's fixed cost (its 4 KB
-    // made, the root's ancestors pushed) is about what matching a dozen
-    // elements' rejectable candidates costs: an update of one card's
-    // subtree, 300 times a second, read +3% instructions with it
-    // (perf_bench style.geometry-read-toggle-300 on the Linux shadow pair,
-    // [ruling load119-42]), while a whole-document walk saves most of its
-    // matching (the saved espn.com copy: 78 to 14 ms a walk).
+    // a subtree large enough to repay it ([ruling load119-42]). Its fixed
+    // cost per update is the 4 KB made and zeroed and the root's ancestors
+    // pushed: perf_bench's style.geometry-read-toggle-300 re-walks one
+    // card's subtree (12 elements, about 25 nodes) 2,600 times a launch and
+    // read +11.9 M instructions with the filter on the Linux shadow pair -
+    // about 4,600 an update. A rejected candidate saves one failed ancestor
+    // match, a few hundred instructions (the saved espn.com copy: 361,201
+    // rejections took a walk from 78 to 14 ms), and a page's elements
+    // reject a handful each, so the filter breaks even somewhere around 10
+    // to 25 elements; 64 nodes (about 30 elements with their text) is on
+    // the safe side of that. Matching gives the same result either way.
     const filtered = nodes.items().len >= filtered_subtree_nodes;
     var walk: UpdateWalk = .{ .allocator = allocator, .filter = if (filtered) filter else null };
     defer walk.deinit();
