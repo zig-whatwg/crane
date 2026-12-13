@@ -390,11 +390,14 @@ test "the section's exact text" {
         \\### Issues closed
         \\#208, #409, #411, #414
         \\
-        \\### Merged
+        \\<details><summary>Merged changes (4)</summary>
+        \\
         \\- The default renderer limit is Chrome's figure, so a default context's tabs load side by side in a Profile (Fixes #208)
         \\- Twelve element types keep their state inside the State (Fixes #411, Refs #409)
         \\- A forced read sets Walk.resolved only when it moved the element's serial (Refs #119)
         \\- Tooling and tests: 1 change
+        \\
+        \\</details>
         \\
         \\**Full diff:** https://github.com/zig-whatwg/crane/compare/fabb7ae6e...83955295f
         \\
@@ -412,7 +415,7 @@ test "no issues and no commits say None" {
     facts.issues_closed = &.{};
     const text = try changes.section(a, "zig-whatwg/crane", facts);
     try testing.expect(std.mem.indexOf(u8, text, "### Issues closed\nNone.\n") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "### Merged\nNone.\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "<details>") == null);
 }
 
 test "a written summary goes above Issues closed" {
@@ -517,7 +520,7 @@ test "the request names the model and carries a system and a user message" {
     const user = messages[1].object.get("content").?.string;
     // The facts: an issue with its title, a cleaned line, a commit's body,
     // and the style example; tooling commits are left out.
-    try testing.expect(std.mem.indexOf(u8, user, "#208 Tabs of a Profile load side by side") != null);
+    try testing.expect(std.mem.indexOf(u8, user, "#208 [closed in this window] Tabs of a Profile load side by side") != null);
     try testing.expect(std.mem.indexOf(u8, user, "- The default renderer limit is Chrome's figure") != null);
     try testing.expect(std.mem.indexOf(u8, user, "Closes #411") != null);
     try testing.expect(std.mem.indexOf(u8, user, "**Old** (#1)") != null);
@@ -632,4 +635,61 @@ test "the request never carries a key and the shape has no auth fields" {
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, request, .{});
     const user = parsed.object.get("messages").?.array.items[1].object.get("content").?.string;
     try testing.expectEqualStrings("facts with \"quotes\" and\nnewlines", user);
+}
+
+test "the prompt says titles are the problem as filed, gives each issue's state and orders the commits" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var facts = try sampleFacts(a);
+    const extra = [_]changes.Commit{.{ .sha = "c", .subject = "Merge lane/x 1234567 (Refs #119): later work", .body = "Refs #120\n" }};
+    facts.commits = try std.mem.concat(a, changes.Commit, &.{ facts.commits, &extra });
+    const issues = try changes.parseIssues(a, gh_issues);
+    const text = try prose.buildFacts(a, facts, issues, null);
+    try testing.expect(std.mem.indexOf(u8, text, "AS FILED") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "#208 [closed in this window] Tabs of a Profile") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "#120 [still open] open") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "#119 [still open] Real pages restyle too much") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "OLDEST FIRST: a later commit supersedes an earlier one") != null);
+    try testing.expect(std.mem.indexOf(u8, prose.system_prompt, "never describe a problem as current when a later commit") != null);
+    try testing.expect(std.mem.indexOf(u8, prose.system_prompt, "Every number you write") != null);
+}
+
+test "a number the facts do not carry drops the prose; the facts' own numbers pass" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // sampleFacts' commit bodies carry no numbers; the facts text has the
+    // subjects' own ("13.2.7" appears in none of them).
+    var made_up: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Tabs** (#208): load 1.43x faster than before.\n")} };
+    const dropped = try outcomeFor(a, &made_up);
+    try testing.expect(dropped == .dropped);
+    try testing.expect(std.mem.indexOf(u8, dropped.dropped, "number") != null);
+
+    var facts = try sampleFacts(a);
+    const bodied = [_]changes.Commit{.{ .sha = "d", .subject = "Merge lane/y 1234567 (Refs #119): nytimes.com load", .body = "DOMContentLoaded to load 3.4 s to 1.8 s median (Chrome 3.7 s); tabs take 1.12-1.43x one load.\n" }};
+    facts.commits = try std.mem.concat(a, changes.Commit, &.{ facts.commits, &bodied });
+    const issues = try changes.parseIssues(a, gh_issues);
+    var ok: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Real pages load sooner** (#119): 3.4 s to 1.8 s (Chrome 3.7 s); tabs take 1.12-1.43x one load.\n")} };
+    try testing.expect(prose.generate(a, ok.transport(), facts, issues, null) == .prose);
+    // The unit counts: 3.4 ms is not 3.4 s.
+    var wrong_unit: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Real pages load sooner** (#119): 3.4 ms to 1.8 s.\n")} };
+    try testing.expect(prose.generate(a, wrong_unit.transport(), facts, issues, null) == .dropped);
+}
+
+test "sub-bullets: one level deep, at most six under one item" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const six = "### Faster\n- **A** (#208): text:\n  - one\n  - two\n  - three\n  - four\n  - five\n  - six\n";
+    var m6: Mock = .{ .answers = &.{try completion(a, six)} };
+    try testing.expect((try outcomeFor(a, &m6)) == .prose);
+    var m7: Mock = .{ .answers = &.{try completion(a, six ++ "  - seven\n")} };
+    const seven = try outcomeFor(a, &m7);
+    try testing.expect(seven == .dropped);
+    var deep: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **A** (#208): text:\n  - one\n      - deeper\n")} };
+    try testing.expect((try outcomeFor(a, &deep)) == .dropped);
+    // The count restarts at the next item.
+    var two: Mock = .{ .answers = &.{try completion(a, six ++ "- **B** (#208): text:\n  - one\n")} };
+    try testing.expect((try outcomeFor(a, &two)) == .prose);
 }

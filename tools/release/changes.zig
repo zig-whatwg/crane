@@ -601,24 +601,21 @@ pub fn section(a: Allocator, repo_slug: []const u8, facts: Facts) ![]u8 {
         }
         try out.appendSlice(a, "\n");
     }
-    try out.appendSlice(a, "\n### Merged\n");
+    // The raw lines stay one click away.
     var tooling: usize = 0;
     var other: usize = 0;
-    var lines: usize = 0;
+    var details: std.ArrayList(u8) = .empty;
     for (facts.commits) |commit| {
         const cleaned = try cleanSubject(a, commit.subject);
         switch (cleaned.kind) {
-            .line, .refs_only => {
-                try out.print(a, "- {s}\n", .{cleaned.text});
-                lines += 1;
-            },
+            .line, .refs_only => try details.print(a, "- {s}\n", .{cleaned.text}),
             .tooling => tooling += 1,
             .other => other += 1,
         }
     }
-    if (tooling > 0) try out.print(a, "- Tooling and tests: {d} {s}\n", .{ tooling, plural(tooling) });
-    if (other > 0) try out.print(a, "- Other: {d} {s}\n", .{ other, plural(other) });
-    if (lines + tooling + other == 0) try out.appendSlice(a, "None.\n");
+    if (tooling > 0) try details.print(a, "- Tooling and tests: {d} {s}\n", .{ tooling, plural(tooling) });
+    if (other > 0) try details.print(a, "- Other: {d} {s}\n", .{ other, plural(other) });
+    if (facts.commits.len > 0) try out.print(a, "\n<details><summary>Merged changes ({d})</summary>\n\n{s}\n</details>\n", .{ facts.commits.len, details.items });
     try out.print(a, "\n**Full diff:** https://github.com/{s}/compare/{s}...{s}\n\n", .{ repo_slug, short(facts.prev_sha), short(facts.this_sha) });
     return out.toOwnedSlice(a);
 }

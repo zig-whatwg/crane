@@ -35,7 +35,7 @@ pub const headings = [_][]const u8{ "### New", "### Faster", "### Correctness", 
 const max_body_bytes = 1500;
 const max_input_bytes = 60 * 1024;
 
-const system_prompt =
+pub const system_prompt =
     \\You write the "what changed" part of the public release notes of Crane, a headless web browser engine, for the nightly build between two commits. Readers are users of the engine, not its developers.
     \\
     \\Output only markdown in exactly this form, omitting a heading that has no items:
@@ -46,6 +46,8 @@ const system_prompt =
     \\Under a heading, one bullet per change: "- **Bold lead** (#123, #124): one or two plain sentences on what a user sees." Put the issue numbers of the issues the change closes or advances in parentheses after the lead, and say "in progress" beside a number the change only advances ("Refs"). Group related commits into one bullet.
     \\
     \\Rules, all hard: use only issue numbers that appear in the facts. Never name internal things: no branch or lane names, no ruling or queue ids, no host names, no file paths on a machine, no mention of "the user", "main", "integrator" or "ruling". Name browsers and specs freely. Write no heading other than the four, no preamble, no closing remark. Leave out tooling, tests, gates and documentation changes. Match the style of the example if one is given.
+    \\
+    \\Describe what is true at this nightly's commit. An issue's title is the problem as it was filed, not the state now: never describe a problem as current when a later commit in the window addresses it. The commits are listed oldest first, and a later commit supersedes an earlier one. Every number you write (with its unit or x) must appear verbatim in the facts; if the facts do not give a number, leave it out. A bullet may have sub-bullets, one level deep and at most six.
 ;
 
 // ---- the request ------------------------------------------------------
@@ -64,22 +66,47 @@ fn jsonString(out: *std.ArrayList(u8), a: Allocator, s: []const u8) !void {
     try out.append(a, '"');
 }
 
+fn titleOf(issues: []const changes.Issue, n: u32) []const u8 {
+    for (issues) |issue| if (issue.number == n) return issue.title;
+    return "";
+}
+
 /// The facts as the user message: the issues closed with their titles, each
 /// merged line cleaned for publication with the commit's message body
 /// beneath it, and the previous section as a style example.
 pub fn buildFacts(a: Allocator, facts: changes.Facts, issues: []const changes.Issue, style: ?[]const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
-    try out.print(a, "Window: {s} to the commit {s}.\n\nIssues closed in the window:\n", .{ facts.prev_tag, facts.this_sha[0..@min(facts.this_sha.len, 9)] });
-    if (facts.issues_closed.len == 0) try out.appendSlice(a, "(none)\n");
+    try out.print(a, "Window: {s} to the commit {s}.\n\nIssues, with their state at this nightly. A title is the problem AS FILED, not the current state:\n", .{ facts.prev_tag, facts.this_sha[0..@min(facts.this_sha.len, 9)] });
+    if (facts.issues_closed.len == 0) try out.appendSlice(a, "(none closed)\n");
     for (facts.issues_closed) |n| {
-        var title: []const u8 = "";
-        for (issues) |issue| if (issue.number == n) {
-            title = issue.title;
-        };
-        try out.print(a, "#{d} {s}\n", .{ n, title });
+        try out.print(a, "#{d} [closed in this window] {s}\n", .{ n, titleOf(issues, n) });
     }
-    try out.appendSlice(a, "\nMerged changes, oldest first (a public line, then the commit's message):\n");
+    // The issues the commits mention that stayed open (or closed earlier).
+    var mentioned: std.ArrayList(u32) = .empty;
+    for (facts.commits) |commit| {
+        try numbersIn(a, commit.subject, &mentioned);
+        try numbersIn(a, commit.body, &mentioned);
+    }
+    std.mem.sort(u32, mentioned.items, {}, struct {
+        fn lessThan(_: void, x: u32, y: u32) bool {
+            return x < y;
+        }
+    }.lessThan);
+    var last: u32 = 0;
+    for (mentioned.items) |n| {
+        if (n == last) continue;
+        last = n;
+        var is_closed_now = false;
+        for (facts.issues_closed) |k| if (k == n) {
+            is_closed_now = true;
+        };
+        if (is_closed_now) continue;
+        for (issues) |issue| if (issue.number == n) {
+            try out.print(a, "#{d} [{s}] {s}\n", .{ n, if (issue.closed_at != null) "closed earlier" else "still open", issue.title });
+        };
+    }
+    try out.appendSlice(a, "\nMerged changes, OLDEST FIRST: a later commit supersedes an earlier one (a public line, then the commit's message):\n");
     for (facts.commits) |commit| {
         if (out.items.len > max_input_bytes) break;
         const cleaned = try changes.cleanSubject(a, commit.subject);
@@ -129,9 +156,15 @@ pub fn parseResponse(a: Allocator, json: []const u8) ParseError![]const u8 {
 
 // ---- the guards -------------------------------------------------------
 
-/// Why a text is not published: null when it is fine.
-pub fn reject(prose: []const u8, allowed: []const u32) ?[]const u8 {
+/// A bullet's sub-bullets at most.
+pub const max_sub_bullets = 6;
+
+/// Why a text is not published: null when it is fine. `facts` is the text the
+/// model was given: every number of the prose must be in it.
+pub fn reject(a: Allocator, prose: []const u8, allowed: []const u32, facts: []const u8) ?[]const u8 {
     var seen_heading = false;
+    var in_bullet = false;
+    var subs: usize = 0;
     var lines = std.mem.splitScalar(u8, prose, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, " \t\r");
@@ -143,13 +176,26 @@ pub fn reject(prose: []const u8, allowed: []const u32) ?[]const u8 {
             };
             if (!ok) return "a heading other than New, Faster, Correctness or Fixes";
             seen_heading = true;
+            in_bullet = false;
             continue;
         }
         if (!seen_heading) return "text before the first heading";
-        if (line[0] != '-' and line[0] != ' ') return "a line that is neither a bullet nor its continuation";
+        if (line[0] == '-') {
+            in_bullet = true;
+            subs = 0;
+            continue;
+        }
+        if (line[0] != ' ' or !in_bullet) return "a line that is neither a bullet nor its continuation";
+        const indent = line.len - std.mem.trimStart(u8, line, " ").len;
+        if (indent > 4) return "a sub-bullet nested deeper than one level";
+        if (std.mem.startsWith(u8, line[indent..], "- ")) {
+            subs += 1;
+            if (subs > max_sub_bullets) return "more than six sub-bullets under one item";
+        }
     }
     if (!seen_heading) return "no heading";
     if (changes.leaks(prose)) return "an internal name (the forbidden-token filter)";
+    if (unknownNumber(prose, facts)) |q| return std.fmt.allocPrint(a, "a number that is not in the facts: '{s}{s}'", .{ q.number, q.unit }) catch "a number that is not in the facts";
     var i: usize = 0;
     while (i < prose.len) : (i += 1) {
         if (prose[i] != '#' or i + 1 >= prose.len or !std.ascii.isDigit(prose[i + 1])) continue;
@@ -162,6 +208,51 @@ pub fn reject(prose: []const u8, allowed: []const u32) ?[]const u8 {
         };
         if (!known) return "an issue number that is not in the facts";
         i = end;
+    }
+    return null;
+}
+
+/// One number of a text with its unit: digits (and dots), then the unit
+/// that follows it - a '%', or a word of at most three letters (x, s, ms,
+/// MB), directly or after one space.
+const Quantity = struct { number: []const u8, unit: []const u8 };
+
+fn nextQuantity(text: []const u8, from: *usize) ?Quantity {
+    var i = from.*;
+    while (i < text.len and !std.ascii.isDigit(text[i])) i += 1;
+    if (i >= text.len) return null;
+    const start = i;
+    while (i < text.len and (std.ascii.isDigit(text[i]) or (text[i] == '.' and i + 1 < text.len and std.ascii.isDigit(text[i + 1])))) i += 1;
+    const number = text[start..i];
+    var j = i;
+    if (j < text.len and text[j] == ' ') j += 1;
+    const unit_start = j;
+    if (j < text.len and text[j] == '%') {
+        j += 1;
+    } else {
+        while (j < text.len and std.ascii.isAlphabetic(text[j])) j += 1;
+        if (j - unit_start > 3) j = unit_start;
+    }
+    from.* = i;
+    return .{ .number = number, .unit = text[unit_start..j] };
+}
+
+/// A prose number (or its unit) that the facts do not carry verbatim. Issue
+/// numbers (#N) are the other guard's; digits glued to a '#' are skipped.
+fn unknownNumber(prose: []const u8, facts: []const u8) ?Quantity {
+    var at: usize = 0;
+    while (nextQuantity(prose, &at)) |q| {
+        const begin = at - q.number.len;
+        if (begin > 0 and prose[begin - 1] == '#') continue;
+        var found = false;
+        var from: usize = 0;
+        while (nextQuantity(facts, &from)) |f| {
+            if (std.mem.eql(u8, f.number, q.number) and std.mem.eql(u8, f.unit, q.unit)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return q;
     }
     return null;
 }
@@ -220,7 +311,7 @@ pub fn generate(a: Allocator, transport: Transport, facts: changes.Facts, issues
             };
             continue;
         };
-        if (reject(content, allowed.items)) |why| return .{ .dropped = why };
+        if (reject(a, content, allowed.items, plain)) |why| return .{ .dropped = why };
         return .{ .prose = content };
     }
     return .{ .dropped = reason };
