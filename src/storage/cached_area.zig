@@ -512,3 +512,38 @@ test "CachedAreas: two writers - each is refused over the quota counting the oth
     try testing.expectEqualStrings(comptime "b:->" ++ filled('y', 39) ++ ";", own_a.log.items);
     try testing.expectEqualStrings(comptime "a:->" ++ filled('x', 59) ++ ";", own_b.log.items);
 }
+
+test "CachedAreas: an op over the quota at apply - a copy that had not heard another writer's removal - is dropped, told to nobody, and the writer's copy reloads" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    try setShared(&shared, key_a, "K", filled('k', 49));
+    var own_a: Heard = .{};
+    var areas_a = boundAreas(&shared, &own_a);
+    defer own_a.end(&shared);
+    defer areas_a.deinit();
+    var own_b: Heard = .{};
+    var areas_b = boundAreas(&shared, &own_b);
+    defer own_b.end(&shared);
+    defer areas_b.deinit();
+    const a = (try areas_a.acquire(&shared, key_a)).?;
+    defer areas_a.release(a);
+    const b = (try areas_b.acquire(&shared, key_a)).?;
+    defer areas_b.release(b);
+
+    // B removes K and fills 70 bytes: stored at its checkpoint.
+    try areas_b.remove(b, areas_b.modeFor(b), "K", "ub");
+    try areas_b.set(b, areas_b.modeFor(b), "F", filled('f', 69), test_quota, "ub");
+    areas_b.checkpoint(b);
+    // A has not heard it (its notice would refresh the copy): by its copy,
+    // replacing K grows the area by 5 bytes; by the shared area, by 55.
+    try areas_a.set(a, areas_a.modeFor(a), "K", filled('k', 54), test_quota, "ua");
+    own_b.log.clearRetainingCapacity();
+    areas_a.checkpoint(a);
+    // Chrome's StorageAreaImpl::Put refuses a growing write over the quota;
+    // the writer's copy reloads from the shared area.
+    try expectShared(&shared, key_a, "K", null);
+    try testing.expectEqualStrings("", own_b.log.items);
+    try testing.expect(a.map.get("K") == null);
+    try testing.expectEqualStrings(filled('f', 69), a.map.get("F").?);
+    try testing.expectEqual(@as(usize, 1), a.map.count());
+}
