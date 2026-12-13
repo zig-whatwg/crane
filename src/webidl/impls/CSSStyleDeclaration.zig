@@ -290,18 +290,12 @@ fn changed(internal: *InternalState) !void {
 /// step 5's conditions fail).
 fn heldStyleOf(internal: *InternalState) !?dom.style.HeldStyle {
     const extra = internal.extra orelse return null;
-    if (extra.no_object) return null;
-    const element = extra.computed_element.get() orelse return null;
-    if (!try dom.style.hasComputedStyle(element)) return null;
-    return dom.style.computedStyle(element, extra.pseudo);
-}
-
-/// `heldStyleOf` for a read of the declarations' names: with no style
-/// (the element left the document, or never had one) the kept custom names
-/// are let go - their records belong to a style the element no longer has.
-fn listedStyleOf(internal: *InternalState) !?dom.style.HeldStyle {
-    if (try heldStyleOf(internal)) |held| return held;
-    if (internal.extra) |extra| extra.custom_names.clear(internal.allocator);
+    if (!extra.no_object) if (extra.computed_element.get()) |element| {
+        if (try dom.style.hasComputedStyle(element)) return dom.style.computedStyle(element, extra.pseudo);
+    };
+    // No style (the element left the document, or never had one): the kept
+    // custom names go, with the references on a style it no longer has.
+    extra.custom_names.clear(internal.allocator);
     return null;
 }
 
@@ -369,7 +363,7 @@ pub fn set_cssText(instance: *runtime.Instance, value: typedefs.CSSOMString) any
 pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
     const internal = getInternal(instance) orelse return 0;
     if (internal.kind == .computed) {
-        const style_hold = (try listedStyleOf(internal)) orelse return 0;
+        const style_hold = (try heldStyleOf(internal)) orelse return 0;
         defer style_hold.release();
         const names = try customNamesOf(internal, style_hold.style);
         return @intCast(properties.Longhand.count + names.len);
@@ -396,7 +390,7 @@ pub fn get_parentRule(instance: *runtime.Instance) anyerror!?*runtime.Instance {
 pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!typedefs.CSSOMString {
     const internal = getInternal(instance) orelse return runtime.DOMString.initEmpty();
     if (internal.kind == .computed) {
-        const style_hold = (try listedStyleOf(internal)) orelse return runtime.DOMString.initEmpty();
+        const style_hold = (try heldStyleOf(internal)) orelse return runtime.DOMString.initEmpty();
         defer style_hold.release();
         if (index < properties.Longhand.count) return runtime.DOMString.initInterned(properties.lexicographic[index].name());
         // The custom properties follow, in code-point order.
