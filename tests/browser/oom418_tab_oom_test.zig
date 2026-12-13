@@ -224,8 +224,9 @@ test "a crashed Browser's localStorage writes of its crashing task are lost, its
 }
 
 // ---------------------------------------------------------------------------
-// The storage test's leads (escalated 2026-12-13): each one injected, so its
-// run is the same every time.
+// After the kill nothing of the crashed Browser runs, and nothing of its
+// crashing task's localStorage reaches its Profile (the storage test's flake,
+// escalated 2026-12-13): each path injected, so each run is the same.
 // ---------------------------------------------------------------------------
 
 /// The storage key of `StorageJob.page_url`'s documents (origin and top-level
@@ -233,11 +234,15 @@ test "a crashed Browser's localStorage writes of its crashing task are lost, its
 /// a wrong key cannot pass for a write that is missing.
 const page_key = storage.StorageKey.initBorrowed("http://127.0.0.1", "http://127.0.0.1", false);
 
+fn sharedStorageOf(profile: *browser_mod.Profile) !*storage.UserAgentStorage {
+    return profile.scope.existing(storage.UserAgentStorage) orelse error.NoSharedStorage;
+}
+
 /// `name`'s value in `profile`'s shared localStorage area of the page's key,
 /// read under the area's lock - what a Browser that loads the area now
 /// reads, no Browser's cached copy between - is `expected` (null: absent).
 fn expectShared(profile: *browser_mod.Profile, name: []const u8, expected: ?[]const u8) !void {
-    const shared = profile.scope.existing(storage.UserAgentStorage) orelse return error.NoSharedStorage;
+    const shared = try sharedStorageOf(profile);
     var map = std.StringHashMap([]u8).init(testing.allocator);
     defer {
         var it = map.iterator();
@@ -249,6 +254,17 @@ fn expectShared(profile: *browser_mod.Profile, name: []const u8, expected: ?[]co
     }
     if (!try storage.standard.copyLocalArea(shared, page_key, &map, testing.allocator)) return error.NoStorageKey;
     try testing.expectEqualStrings(expected orelse "(absent)", map.get(name) orelse "(absent)");
+}
+
+/// The page key's shared bottle's committed bytes - what it stores and what
+/// every Browser has reserved in it - which a write past its Browser's
+/// reservation is checked against (storage.CachedAreas.reserve).
+fn committedBytes(profile: *browser_mod.Profile) !u64 {
+    const shared = try sharedStorageOf(profile);
+    shared.lock();
+    defer shared.unlock();
+    const bottle = (try shared.localBottleLocked(page_key)) orelse return error.NoStorageKey;
+    return bottle.estimateUsage() + bottle.reserved;
 }
 
 /// Run `body` on a thread of its own: a test that makes a Browser on its own
@@ -294,7 +310,7 @@ fn writeAndEnd(b: *Browser, source: []const u8) !void {
 /// bound.
 const runaway_source = "const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });";
 
-/// A task that runs `source` on its Browser's page.
+/// A task (or a timer's callback) that runs `source` on its Browser's page.
 const ScriptTask = struct {
     browser: *Browser,
     source: []const u8,
@@ -307,18 +323,30 @@ const ScriptTask = struct {
     }
 };
 
+/// A task (or a timer's callback) that records that it ran.
+const Recorder = struct {
+    ran: bool = false,
+
+    fn run(data: ?*anyopaque) void {
+        const self: *Recorder = @ptrCast(@alignCast(data.?));
+        self.ran = true;
+    }
+};
+
 fn dropNothing(_: ?*anyopaque) void {}
 
-/// The task whose script kills the agent and what `then` posts after it,
-/// posted together by a task of the loop's own queue: only a drain
-/// (EventLoop.runOnceBlocking step 2) runs a queued task, and step 3b takes
-/// what was posted meanwhile as one batch (EventLoop.runPostedWith) - so
-/// they run in one batch, in that order, whatever the timing.
+/// The task whose script kills the agent and `then` after it, posted by a
+/// task of the loop's own queue: only a drain (EventLoop.runOnceBlocking
+/// step 2) runs a queued task, and step 3b takes what was posted meanwhile
+/// as one batch (EventLoop.runPostedWith) - so they run in one batch, in
+/// that order, whatever the timing. `urgent`: posted urgent instead
+/// (TaskSink.postUrgent), which the drain takes at the boundary after its
+/// last task and runs between tasks, in order (EventLoop.runBetweenTasks).
 const PostedTogether = struct {
     browser: *Browser,
     killer: *ScriptTask,
-    then: *const fn (self: *PostedTogether) void,
-    ran_after: bool = false,
+    then: union(enum) { recorder: *Recorder, critical_pressure },
+    urgent: bool = false,
 
     fn queue(self: *PostedTogether) void {
         self.browser.event_loop.?.eventLoop().queueTask(.{ .callback = run, .context = self, .source = .internal });
@@ -326,31 +354,29 @@ const PostedTogether = struct {
 
     fn run(data: ?*anyopaque) void {
         const self: *PostedTogether = @ptrCast(@alignCast(data.?));
+        self.post(ScriptTask.run, self.killer);
+        switch (self.then) {
+            .recorder => |recorder| self.post(Recorder.run, recorder),
+            // A critical memory-pressure event from the Browser's platform:
+            // its PlatformEvents posts the collection (a full GC), the
+            // release, and the eviction of the cached storage areas no
+            // Storage object uses.
+            .critical_pressure => {
+                const events = browser_mod.platform_events.of(self.browser.scope) orelse return;
+                const sink = events.eventSink();
+                const event: platform.PlatformEvent = .{ .kind = .memory_pressure, .memory_pressure = .critical };
+                sink.post(sink.context, &event);
+            },
+        }
+    }
+
+    fn post(self: *PostedTogether, task: *const fn (?*anyopaque) void, data: *anyopaque) void {
         const sink = self.browser.event_loop.?.taskSink();
-        _ = sink.post(.{ .run = ScriptTask.run, .drop = dropNothing, .data = self.killer, .source = .internal });
-        self.then(self);
-    }
-
-    /// `then`: a task that records that it ran.
-    fn postRecorder(self: *PostedTogether) void {
-        const sink = self.browser.event_loop.?.taskSink();
-        _ = sink.post(.{ .run = record, .drop = dropNothing, .data = self, .source = .internal });
-    }
-
-    fn record(data: ?*anyopaque) void {
-        const self: *PostedTogether = @ptrCast(@alignCast(data.?));
-        self.ran_after = true;
-    }
-
-    /// `then`: a critical memory-pressure event from the Browser's platform,
-    /// whose PlatformEvents posts its tasks to the loop's sink - the
-    /// collection (a full GC), the release, and the eviction of the cached
-    /// storage areas no Storage object uses.
-    fn postCriticalPressure(self: *PostedTogether) void {
-        const events = browser_mod.platform_events.of(self.browser.scope) orelse return;
-        const sink = events.eventSink();
-        const event: platform.PlatformEvent = .{ .kind = .memory_pressure, .memory_pressure = .critical };
-        sink.post(sink.context, &event);
+        if (self.urgent) {
+            _ = sink.postUrgent(.{ .run = task, .drop = dropNothing, .data = data, .source = .internal });
+        } else {
+            _ = sink.post(.{ .run = task, .drop = dropNothing, .data = data, .source = .internal });
+        }
     }
 };
 
@@ -363,21 +389,52 @@ fn turnUntilCrashed(b: *Browser) !void {
     }
 }
 
-fn leadB() !void {
+fn afterTheKill(urgent: bool) !void {
     const b = try openDirect(null);
     defer b.deinit();
     var killer: ScriptTask = .{ .browser = b, .source = runaway_source };
-    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = PostedTogether.postRecorder };
+    var recorder: Recorder = .{};
+    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = .{ .recorder = &recorder }, .urgent = urgent };
     together.queue();
     try turnUntilCrashed(b);
-    try testing.expect(!together.ran_after);
+    try testing.expect(!recorder.ran);
 }
 
-test "lead b: a task posted with the one whose script reaches the memory limit, after it, never runs" {
-    try onFreshThread(leadB);
+fn postedAfterTheKill() !void {
+    try afterTheKill(false);
 }
 
-fn leadA() !void {
+test "a task posted in one batch with the one whose script reaches the memory limit, after it, never runs: the crashed Browser's loop runs nothing more" {
+    try onFreshThread(postedAfterTheKill);
+}
+
+fn urgentAfterTheKill() !void {
+    try afterTheKill(true);
+}
+
+test "an urgent command queued behind the one whose script reaches the memory limit never runs" {
+    try onFreshThread(urgentAfterTheKill);
+}
+
+fn timerAfterTheKill() !void {
+    const b = try openDirect(null);
+    defer b.deinit();
+    const timers = b.event_loop.?.timer_manager orelse return error.NoTimers;
+    var killer: ScriptTask = .{ .browser = b, .source = runaway_source };
+    var recorder: Recorder = .{};
+    // Both due at the loop's next poll (EventLoop.runOnceBlocking step 4),
+    // the killer first: its deadline is no later and its id smaller.
+    if (timers.setTimeout(0, ScriptTask.run, &killer) == 0) return error.TimerNotArmed;
+    if (timers.setTimeout(0, Recorder.run, &recorder) == 0) return error.TimerNotArmed;
+    try turnUntilCrashed(b);
+    try testing.expect(!recorder.ran);
+}
+
+test "a timer due with the one whose callback reaches the memory limit never fires" {
+    try onFreshThread(timerAfterTheKill);
+}
+
+fn pressureAfterTheKill() !void {
     const profile = try browser_mod.Profile.create(testing.allocator, .{});
     defer profile.release();
     const b = try openDirect(profile);
@@ -385,19 +442,20 @@ fn leadA() !void {
     try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
     try expectShared(profile, "kept", "1");
     var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', '1'); " ++ runaway_source };
-    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = PostedTogether.postCriticalPressure };
+    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = .critical_pressure };
     together.queue();
     try turnUntilCrashed(b);
-    // After the kill and the pressure event's tasks, before the end.
+    // After the kill and whatever the pressure event's tasks did, before the
+    // end.
     try expectShared(profile, "kept", "1");
     try expectShared(profile, "lost", null);
 }
 
-test "lead a: a critical memory-pressure event right after the kill - its GC, then its eviction of unused cached areas - writes none of the killed task's localStorage" {
-    try onFreshThread(leadA);
+test "a critical memory-pressure event right after the kill - its GC, then its eviction of unused cached areas - writes none of the killed task's localStorage" {
+    try onFreshThread(pressureAfterTheKill);
 }
 
-fn leadD() !void {
+fn crashedEnd() !void {
     const profile = try browser_mod.Profile.create(testing.allocator, .{});
     defer profile.release();
     const b = try openDirect(profile);
@@ -419,6 +477,30 @@ fn leadD() !void {
     try expectShared(profile, "lost", null);
 }
 
-test "lead d: a crashed Browser's end writes none of its crashing task's localStorage - read after the end, the Profile's area holds the earlier task's write alone" {
-    try onFreshThread(leadD);
+test "a crashed Browser's end writes none of its crashing task's localStorage: read after the end, the Profile's area holds the earlier task's write alone" {
+    try onFreshThread(crashedEnd);
+}
+
+fn crashedReservations() !void {
+    const profile = try browser_mod.Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const b = try openDirect(profile);
+    var ended = false;
+    defer if (!ended) b.deinit();
+    try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
+    try expectShared(profile, "kept", "1");
+    const before = try committedBytes(profile);
+    // The crashing task: a write, which reserves room in the shared bottle,
+    // then its runaway.
+    var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', 'x'.repeat(1000)); " ++ runaway_source };
+    b.event_loop.?.eventLoop().queueTask(.{ .callback = ScriptTask.run, .context = &killer, .source = .internal });
+    try turnUntilCrashed(b);
+    try testing.expectEqual(before, try committedBytes(profile));
+    ended = true;
+    b.deinit();
+    try testing.expectEqual(before, try committedBytes(profile));
+}
+
+test "a crashed Browser's localStorage reservations go back to its Profile's bottle: what the bottle holds and has reserved is as before the crashing task, after the kill and after the end" {
+    try onFreshThread(crashedReservations);
 }
