@@ -550,6 +550,11 @@ pub const Contents = struct {
     html_only: bool = false,
     /// Some style rule is inside an @starting-style rule (RuleData.starting).
     starting_rules: bool = false,
+    /// A global at-rule the sheet keeps no list of - @font-feature-values,
+    /// @counter-style, @font-palette-values, @view-transition, @position-try,
+    /// @page: a change of this sheet reaches every style
+    /// (StyleEngine.scopedRebuild, [ruling load119-26]).
+    other_global_rules: bool = false,
     buckets: Buckets,
     /// A sheet parsed on its own (`parse`: the UA sheet) owns its tree.
     owned_tree: ?std.ArrayList(*Rule) = null,
@@ -907,13 +912,13 @@ const Compiler = struct {
             .property => try self.contents.property_rules.append(self.contents.allocator, .{ .rule = rule, .condition = condition }),
             // Fonts 4 §6.9: feature maps contribute no element selector.
             // Fonts4 §9.2: palette descriptors contribute no selector.
-            .page, .margin, .font_feature_values, .counter_style, .font_palette_values => {},
+            .page, .margin, .font_feature_values, .counter_style, .font_palette_values => self.contents.other_global_rules = true,
             // View Transitions 2 §8.3: read for cross-document transitions,
             // which no navigation here starts; it styles nothing.
-            .view_transition => {},
+            .view_transition => self.contents.other_global_rules = true,
             // Anchor Position 1 §6.5 applies these only while trying a
             // geometry-dependent fallback; they are not author rules.
-            .position_try => {},
+            .position_try => self.contents.other_global_rules = true,
             // CSS Animations 1 §3: a @keyframes rule, for the style engine's
             // animation-name lookup (lane anim1 C2); its keyframe blocks are
             // read from the rule tree when an animation is made from it.

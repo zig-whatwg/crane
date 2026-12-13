@@ -338,6 +338,15 @@ pub const Features = struct {
     /// The same for the anchors of :has() in an ancestor position
     /// (`has_outer.ancestor`).
     has_subjects: Subjects = .{},
+    /// Every rule's subject, when `collect_rule_subjects` asks for it: a
+    /// document sheet's added or removed rules as one set
+    /// (`invalidateRuleSubjects`, Blink's StyleEngine::
+    /// InvalidateForRuleSetChanges).
+    rule_subjects: Subjects = .{},
+    collect_rule_subjects: bool = false,
+    /// Some selector has a ::part(): it styles elements of a shadow tree
+    /// that carry none of its subject compound's names.
+    uses_part: bool = false,
     /// The same for the forward and backward positional pseudo-classes
     /// (:nth-child(), :nth-of-type(), :first-of-type and their kin) in an
     /// ancestor position: what a child-list change under a parent whose
@@ -472,6 +481,7 @@ pub const Features = struct {
         while (sets.next()) |set| set.keys.deinit(self.allocator);
         self.descendant_sets.deinit(self.allocator);
         self.has_subjects.keys.deinit(self.allocator);
+        self.rule_subjects.keys.deinit(self.allocator);
         self.positional_subjects.keys.deinit(self.allocator);
         self.first_child_subjects.keys.deinit(self.allocator);
         self.last_child_subjects.keys.deinit(self.allocator);
@@ -484,6 +494,7 @@ pub const Features = struct {
     pub fn addContents(self: *Features, contents: *const sheet_mod.Contents) Allocator.Error!void {
         for (contents.rules.items) |*rule| {
             self.subject = try self.subjectOf(&rule.complex.compound);
+            if (self.collect_rule_subjects) try self.addSubject(&self.rule_subjects);
             try self.addComplex(rule.complex, .self, .plain);
         }
         self.subject = .whole;
@@ -723,7 +734,10 @@ pub const Features = struct {
                 .Host => |maybe| if (maybe) |list| try self.addList(list, .ancestor, ctx),
                 else => {},
             },
-            .PseudoElement => |pseudo| if (pseudo.argument) |list| try self.addList(list, relation, ctx),
+            .PseudoElement => |pseudo| {
+                if (pseudo.part_names.len != 0 or std.mem.eql(u8, pseudo.name, "part")) self.uses_part = true;
+                if (pseudo.argument) |list| try self.addList(list, relation, ctx);
+            },
             .Type => |type_selector| if (ctx == .has) try self.noteHasTag(type_selector.lower_name),
             .Universal, .NamespaceURI => {},
         };
@@ -1783,6 +1797,83 @@ fn readEngine(node: *NodeBase) ?*engine_mod.StyleEngine {
 fn detachedChangeHandled(node: *NodeBase) void {
     const engine = readEngine(node) orelse return;
     handled(engine);
+}
+
+/// A document sheet's rules were added or removed (StyleEngine.ensureActive,
+/// `sheets` the added and the removed ones, no global rule among them):
+/// the elements of the document tree that carry one of those rules'
+/// subject features, each as a subject - its pseudo-elements with it, its
+/// children following through its serial - as Blink's StyleEngine::
+/// InvalidateForRuleSetChanges schedules the changed rule sets' invalidation
+/// sets on the document (core/css/style_engine.cc; read for the design).
+/// The document tree only: its sheets' selectors match nothing in a shadow
+/// tree but through ::part(), which reaches elements that carry none of the
+/// subject's names. False when the rules reach what a subject cannot name -
+/// a subject that names nothing (`*`, a pseudo-class alone), ::part(), an
+/// unresolved `&`, an @scope - or a mark cannot be made: every cached style
+/// is keyed again.
+pub fn invalidateRuleSubjects(allocator: Allocator, document: *NodeBase, sheets: []const *const sheet_mod.Contents) bool {
+    var features: Features = .{ .allocator = allocator, .collect_rule_subjects = true };
+    defer features.deinit();
+    for (sheets) |contents| {
+        if (contents.scopes.items.len != 0) return false;
+        features.addContents(contents) catch return false;
+    }
+    if (features.opaque_selector or features.uses_part or features.rule_subjects.whole) return false;
+    if (features.rule_subjects.keys.count() == 0) return true;
+    const sets = [_]*const Subjects{&features.rule_subjects};
+    const probe: Probe = .of(&sets);
+    var at: ?*NodeBase = document.firstChild();
+    while (at) |node| : (at = nextInLightTree(node, document)) {
+        if (node.node_type != NodeBase.ELEMENT_NODE) continue;
+        if (!probe.carriedBy(node)) continue;
+        if (!invalidate(node, !node.is_shadow_host)) return false;
+    }
+    return true;
+}
+
+/// The node after `node` in `root`'s light subtree, in tree order.
+fn nextInLightTree(node: *NodeBase, root: *NodeBase) ?*NodeBase {
+    if (node.firstChild()) |child| return child;
+    var up: *NodeBase = node;
+    while (up != root) {
+        if (up.next_sibling) |next| return next;
+        up = up.parent_node orelse return null;
+    }
+    return null;
+}
+
+/// The sheets of the shadow tree whose root is `root` changed
+/// (StyleEngine.ensureActive, no global rule among them): every element of
+/// that tree and of the shadow trees under it - a sheet's rules match
+/// there, and through ::part() in the trees under it - its host (:host
+/// rules), and the host's children (::slotted() rules), as Blink's
+/// StyleEngine::UpdateActiveStyleSheetsInShadow applies the changed rule
+/// sets to that tree scope alone (core/css/style_engine.cc; read for the
+/// design). False when a mark cannot be made: every cached style is keyed
+/// again.
+pub fn invalidateShadowScope(root: *NodeBase) bool {
+    const host = shadowHostOf(root) orelse return false;
+    if (!host.is_connected) return true;
+    if (!invalidate(host, false)) return false;
+    var child = host.firstChild();
+    while (child) |c| : (child = c.next_sibling) {
+        if (c.node_type == NodeBase.ELEMENT_NODE and !invalidate(c, !c.is_shadow_host)) return false;
+    }
+    return invalidateTree(root);
+}
+
+/// Every element under `root`, and under each shadow root a host among them
+/// has, invalidated with its subtree.
+fn invalidateTree(root: *NodeBase) bool {
+    var child = root.firstChild();
+    while (child) |c| : (child = c.next_sibling) {
+        if (c.node_type != NodeBase.ELEMENT_NODE) continue;
+        if (!invalidate(c, false)) return false;
+        if (c.is_shadow_host) if (@import("../tree_helpers.zig").shadowRootForHost(c)) |shadow| if (!invalidateTree(shadow)) return false;
+        if (!invalidateTree(c)) return false;
+    }
+    return true;
 }
 
 /// HTML elements a child-list change must leave to the whole document when

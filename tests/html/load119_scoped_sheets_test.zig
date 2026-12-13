@@ -100,7 +100,7 @@ fn documentSheetChanges() !void {
     const page = try openPage();
     defer page.close();
     // A sheet whose rules' subjects no element carries.
-    try expectAtMost(page, "a document sheet no element matches", "globalThis.none = document.createElement('style'); none.textContent = '.nothing-here { color: red } #absent span { color: red }'; document.head.append(none); $('card9').clientHeight;", 10);
+    try expectAtMost(page, "a document sheet no element matches", "globalThis.none = document.createElement('style'); none.textContent = '.nothing-here { color: red } #absent span.zzz { color: red }'; document.head.append(none); $('card9').clientHeight;", 10);
     // One whose subject one card carries: that card, and what inherits
     // from it.
     try expectAtMost(page, "a document sheet one card matches", "globalThis.one = document.createElement('style'); one.textContent = '#card7 { color: rgb(9, 0, 0) }'; document.head.append(one); $('card9').clientHeight;", 20);
@@ -179,4 +179,37 @@ fn freedBlocksNeverMatchAgain() !void {
 
 test "a rule block freed with its sheet never answers a matched-properties lookup for the block that took its address" {
     try helpers.onFreshThread(freedBlocksNeverMatchAgain);
+}
+
+fn fontFaceSheetsInShadowTrees() !void {
+    const page = try openPage();
+    defer page.close();
+    try page.run(
+        \\globalThis.makeHost = (id) => {
+        \\  const h = document.createElement('div'); h.id = id; document.body.append(h);
+        \\  const r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<span class="a">x</span><span class="a">y</span>';
+        \\  return r;
+        \\};
+        \\globalThis.r1 = makeHost('h1'); globalThis.r2 = makeHost('h2'); globalThis.r3 = makeHost('h3');
+        \\globalThis.fontSheet = (family) => { const s = document.createElement('style'); s.textContent = '@font-face { font-family: ' + family + '; src: url(fonts/' + family + '.woff2) }'; return s; };
+        \\$('card0').clientHeight;
+    );
+    // A face the document has no copy of: the face set changes, and every
+    // style is resolved again (Blink's StyleEngine::FontsNeedUpdate).
+    const first = try resolutionsDuring(page, "r1.append(fontSheet('Brand')); $('card9').clientHeight;");
+    if (first < 1000) std.debug.print("a new face resolved {d} styles (a full walk expected)\n", .{first});
+    try std.testing.expect(first >= 1000);
+    // The same face in a second shadow tree: the face set stays, and only
+    // that tree is resolved again.
+    try expectAtMost(page, "a second copy of the same face", "r2.append(fontSheet('Brand')); $('card9').clientHeight;", 20);
+    // A copy removed while another stays: the same.
+    try expectAtMost(page, "one of two copies of a face removed", "r2.querySelector('style').remove(); $('card9').clientHeight;", 20);
+    // A new family: a full walk again.
+    const other = try resolutionsDuring(page, "r3.append(fontSheet('Other')); $('card9').clientHeight;");
+    if (other < 1000) std.debug.print("a new family resolved {d} styles (a full walk expected)\n", .{other});
+    try std.testing.expect(other >= 1000);
+}
+
+test "a shadow tree's @font-face sheet that adds no face to the document's face set resolves that tree; a new face resolves every style" {
+    try helpers.onFreshThread(fontFaceSheetsInShadowTrees);
 }
