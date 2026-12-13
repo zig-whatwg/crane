@@ -99,7 +99,33 @@ pub const AgentHost = struct {
     window_agents: std.AutoHashMapUnmanaged(u64, *WindowAgent) = .empty,
     /// Its window agents come and go with the sites a long crawl visits.
     window_agents_guard: @import("infra").tombstones.TombstoneGuard = .{},
+    /// HTML 8.1.4.5 "Killing scripts": the agent's script reached its memory
+    /// limit and the engine killed the agent (engine.HostHooks.
+    /// scriptExceededMemoryLimit, whose implementations - the Browser's and
+    /// the worker host's - call `noteMemoryLimitExceeded`; GH #418). Set once, on the agent's thread, from inside the engine's
+    /// collection; read by the agent's loops - the Browser's (it crashes:
+    /// every document of the agent goes) and a worker's (it is killed) -
+    /// after each task and checkpoint and before every wait. An atomic, so
+    /// the Browser's host may read it from its own thread.
+    memory_limit_exceeded: std.atomic.Value(bool) = .init(false),
     allocator: std.mem.Allocator,
+
+    /// What engine.HostHooks.scriptExceededMemoryLimit records for every
+    /// agent a Browser or worker host makes (their hooks' `host` is the
+    /// AgentHost: dom.agent_hosts.agentOptions): the flag, and nothing else -
+    /// the hook is called from inside the engine's collection, where no
+    /// script, realm, protocol operation or wait is allowed. The agent's own
+    /// loop acts on it when the killed script has unwound back to it, on
+    /// this same thread.
+    pub fn noteMemoryLimitExceeded(self: *AgentHost) void {
+        self.memory_limit_exceeded.store(true, .release);
+    }
+
+    /// Whether the agent's script reached its memory limit and the agent is
+    /// killed (`memory_limit_exceeded`).
+    pub fn memoryLimitExceeded(self: *const AgentHost) bool {
+        return self.memory_limit_exceeded.load(.acquire);
+    }
 
     pub fn init(allocator: std.mem.Allocator) AgentHost {
         return .{

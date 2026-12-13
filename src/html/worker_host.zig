@@ -3520,7 +3520,31 @@ const worker_hooks: engine.HostHooks = .{
     // WebAssembly Web API 2: compileStreaming and instantiateStreaming
     // ([Exposed=(Window,Worker)]), as a window agent's.
     .compilePotentialWebAssemblyResponse = if (webassembly_streaming.supported) webassembly_streaming.compilePotentialWebAssemblyResponse else null,
+    // HTML 8.1.4.5: the worker's script reached its memory limit - the
+    // worker is killed, never its owner or the process (GH #418).
+    .scriptExceededMemoryLimit = if (engine.capabilities.memory_limit != .unsupported) scriptExceededMemoryLimit else null,
 };
+
+/// engine.HostHooks.scriptExceededMemoryLimit for a worker agent: HTML "kill
+/// a worker" - the user agent may run it "at any time" - for a worker whose
+/// script reached its memory limit ([ruling oom418-1] R2, Node's model:
+/// v24.12.0 src/node_worker.cc Worker::NearHeapLimit ends only that worker;
+/// in Chrome the whole renderer process, its owner's tabs with it, ends).
+/// Record and post only, from inside the engine's collection on the worker's
+/// thread: step 1, the closing flag (WorkerLink.requestClose - an atomic,
+/// no wait), noted on the agent's host too. Step 3 is the engine's own (the
+/// script is terminated, for good). The worker's loop sees the flag as the
+/// script unwinds into it - every wait of that loop checks it first - and
+/// step 2 discards the worker's tasks as its thread ends (WorkerThread step
+/// a). Step 4, emptying the owner side's port message queue, is the owner's
+/// terminate() alone: a killed worker's messages already posted may still
+/// arrive.
+fn scriptExceededMemoryLimit(host: ?*anyopaque, _: *engine.Agent) void {
+    const agent_host: *html_core.agent_host.AgentHost = @ptrCast(@alignCast(host orelse return));
+    agent_host.noteMemoryLimitExceeded();
+    const worker: *WorkerHost = @alignCast(@fieldParentPtr("agent_host", agent_host));
+    _ = worker.link.requestClose();
+}
 
 /// A worker's module evaluation promise, waiting to settle. Its host is
 /// read only while it still runs the realm (`forScope`): its reactions run in

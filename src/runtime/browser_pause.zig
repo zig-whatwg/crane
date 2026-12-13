@@ -65,6 +65,14 @@ pub const BrowserPause = struct {
     /// The host is stopping the Browser: a CPU throttle's debt
     /// (`pauseUntilDeadline`) ends now. Any thread sets it.
     throttle_interrupted: std.atomic.Value(bool) = .init(false),
+    /// The Browser's window agent was killed at its memory limit (its
+    /// AgentHost's memory_limit_exceeded, which Browser.init points this at;
+    /// GH #418): a pause that runs session messages - the debugger's, a
+    /// throttle's - ends after the message whose script reached the limit,
+    /// and waits no more. A debugger pause ends as if quit, so V8 resumes
+    /// the paused script into the agent's termination and it unwinds; the
+    /// Browser's loop then sees the crash. Null: no such flag.
+    agent_killed: ?*const std.atomic.Value(bool) = null,
 
     pub fn init(allocator: Allocator) BrowserPause {
         return .{ .allocator = allocator };
@@ -110,6 +118,12 @@ pub const BrowserPause = struct {
         return self.depth > 0;
     }
 
+    /// Whether the Browser's agent was killed (`agent_killed`).
+    fn agentKilled(self: *const BrowserPause) bool {
+        const flag = self.agent_killed orelse return false;
+        return flag.load(.acquire);
+    }
+
     /// The Browser's thread: block until `goal` is met. `.debugger` runs each
     /// session message posted meanwhile, in order, as it comes; `.dialog`
     /// leaves them queued. Nothing else of the thread runs.
@@ -134,9 +148,13 @@ pub const BrowserPause = struct {
                     // started (and Long Animation Frames' script entry
                     // points with it). A dialog pause runs no message.
                     message.run(message.data);
+                    if (self.agentKilled()) return;
                     continue;
                 }
             }
+            // The agent was killed - a message's script reached its memory
+            // limit: the pause ends rather than waits (`agent_killed`).
+            if (self.agentKilled()) return;
             if (self.isClosed()) return;
             futexIo().futexWaitTimeout(u32, &self.wake.raw, seen, .none) catch {};
         }
@@ -174,9 +192,12 @@ pub const BrowserPause = struct {
             if (now >= deadline_ns) return;
             if (self.takeMessage()) |message| {
                 message.run(message.data);
+                if (self.agentKilled()) return;
                 after_message.run(after_message.context);
                 continue;
             }
+            // The agent was killed: the debt ends with it (`agent_killed`).
+            if (self.agentKilled()) return;
             if (self.isClosed()) return;
             const left_ms: i64 = @intCast(@max((deadline_ns - now) / std.time.ns_per_ms, 1));
             futexIo().futexWaitTimeout(u32, &self.wake.raw, seen, .{ .duration = .{ .raw = .fromMilliseconds(left_ms), .clock = .awake } }) catch {};

@@ -175,6 +175,16 @@ pub const EventLoop = struct {
     fetches: ?*AgentFetches = null,
     /// The fetches whose network wakes this loop's sink (`wireFetches`).
     wired_fetches: ?*AgentFetches = null,
+    /// HTML 8.1.4.5: the agent's script reached its memory limit and the
+    /// engine killed it (the host's AgentHost.memory_limit_exceeded, set by
+    /// HostHooks.scriptExceededMemoryLimit; GH #418). Once it is set the
+    /// loop runs nothing more - no task, timer, engine task or rendering
+    /// step - and waits for nothing: read after every task and checkpoint
+    /// and before every wait (`agentKilled`), so a killed script that unwinds
+    /// into a turn ends the turn at once and the host's spin sees the crash
+    /// (Browser.crashed). What is still queued goes with the loop's end,
+    /// dropped. Null for a loop whose host keeps no such flag.
+    memory_limit_exceeded: ?*const std.atomic.Value(bool) = null,
 
     /// The documents the back/forward cache holds, each with the tasks that
     /// wait for it (`suspendDocument`), in the order they were suspended.
@@ -813,6 +823,8 @@ pub const EventLoop = struct {
     pub fn runOnceBlocking(self: *Self, max_wait_ms: u64) bool {
         // Don't process tasks or timers when frozen (bfcache support)
         if (self.frozen) return false;
+        // Nor for a killed agent: its Browser has crashed (`agentKilled`).
+        if (self.agentKilled()) return false;
 
         // Prevent reentrancy
         if (self.in_run_once) return false;
@@ -847,6 +859,9 @@ pub const EventLoop = struct {
         // other threads posted, taken into the queue now.
         self.takePosted();
         if (self.runQueuedTasks()) did_work = true;
+        // A task's script reached the agent's memory limit: the turn ends
+        // here, waiting for nothing (`agentKilled`).
+        if (self.agentKilled()) return true;
         // Step 2a: a refresh moment the drain passed has its rendering
         // opportunity now, its task queued where the drain marked the moment
         // (`render_mark`, this turn's), not when the frame clock's timer of
@@ -857,6 +872,7 @@ pub const EventLoop = struct {
         // batch, each followed by a microtask checkpoint, since it may have
         // settled a promise - d8's ProcessMessages does the same).
         if (engine.runEngineTasks(self.agent)) did_work = true;
+        if (self.agentKilled()) return true;
 
         // Step 2b': the collected trees the agent queued for teardown -
         // between tasks, never inside script (runtime.gc.DeferredTeardown).
@@ -939,6 +955,9 @@ pub const EventLoop = struct {
         // message ahead of a setTimeout(0) (one batch: what these post waits
         // for the next turn).
         if (self.runPosted()) did_work = true;
+        // Before step 4's wait: a posted task's script may have reached the
+        // agent's memory limit (`agentKilled`).
+        if (self.agentKilled()) return true;
 
         // Step 4: wait for a timer, a post or I/O, and run the timer
         // callbacks - each a task, followed by a microtask checkpoint (HTML
@@ -1047,6 +1066,9 @@ pub const EventLoop = struct {
             self.noteWork(start, turn_now);
         }
 
+        // A timer's script reached the agent's memory limit: nothing more
+        // (`agentKilled`).
+        if (self.agentKilled()) return true;
         // Step 5: the microtasks the timer callbacks queued.
         self.endOfTask();
 
@@ -1331,6 +1353,13 @@ pub const EventLoop = struct {
         return !queue.isEmpty() or queue.finalizersWaiting();
     }
 
+    /// Whether the loop's agent is killed - its script reached its memory
+    /// limit (`memory_limit_exceeded`): one load, at every task boundary.
+    pub inline fn agentKilled(self: *const Self) bool {
+        const flag = self.memory_limit_exceeded orelse return false;
+        return flag.load(.acquire);
+    }
+
     /// HTML "perform a microtask checkpoint", the agent's.
     fn checkpoint(self: *Self) void {
         engine.performMicrotaskCheckpoint(self.agent) catch {};
@@ -1462,6 +1491,14 @@ pub const EventLoop = struct {
         }
         var progressed = false;
         while (self.drain_read < end or self.input_read < input_end) {
+            // A task's script reached the agent's memory limit: the drain
+            // ends at this boundary, and what it has not read stays queued -
+            // moved down below with what was queued meanwhile - for the
+            // loop's end to drop (`agentKilled`).
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                break;
+            }
             // What runs between tasks, first: at every boundary, the steps
             // in parallel and the urgent posts that came meanwhile
             // (`between_tasks`).
@@ -1549,7 +1586,7 @@ pub const EventLoop = struct {
             }
         }
         // And at the boundary after the last task (or with none queued).
-        if (self.betweenTasksWaiting()) {
+        if (!self.agentKilled() and self.betweenTasksWaiting()) {
             if (self.runBetweenTasks(after)) progressed = true;
         }
         // The tasks queued during the drain follow the waiting ones.
