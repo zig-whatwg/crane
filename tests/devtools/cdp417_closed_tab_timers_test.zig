@@ -13,9 +13,15 @@
 //! renderer process ends when the tab was alone in it (RenderFrameDevTools
 //! AgentHost::RenderProcessExited), and a frame that shares one is detached.
 //!
-//! The page logs "s N" when callback N starts and "e N" when it ends. The
-//! close stops the callback running when it comes (#130), so that one has an
-//! "s" and no "e". Nothing of the tab may start after it.
+//! The page logs "s N" when callback N starts. The closeTarget answer and the
+//! console events share the connection's FIFO (outbound.zig: per-session
+//! production order, the devtools thread and the Browser's pushing into one
+//! queue), so an "s" that comes after the answer is a callback that started
+//! after the close was posted. With the close at the next task boundary, at
+//! most one can: the one a boundary that looked just before the post let
+//! start (the callback running when the close comes ends there, or is
+//! stopped by #130's abort). Before this, the rest of the turn's due timers
+//! started after it.
 
 const std = @import("std");
 const testing = std.testing;
@@ -32,7 +38,7 @@ const wait_ms: i64 = 30_000;
 
 /// 20 intervals, each callback busy for 150 ms: the thread is always in one
 /// of them, and each poll of the timers finds several due.
-const storm_url = "data:text/html,<title>storm</title><script>let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { const id = ++n; console.log('s', id); const t = performance.now(); while (performance.now() - t < 150) {} console.log('e', id); }, 50);</script>";
+const storm_url = "data:text/html,<title>storm</title><script>let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { console.log('s', ++n); const t = performance.now(); while (performance.now() - t < 150) {} }, 50);</script>";
 
 fn receiveWithin(client: *cdp.Client, ms: i64) !?[]u8 {
     const deadline = platform.monotonicMillis() + ms;
@@ -50,12 +56,10 @@ fn receiveWithin(client: *cdp.Client, ms: i64) !?[]u8 {
 
 /// What one close showed, from the closing tab's console messages.
 const Outcome = struct {
-    /// The callback the close stopped (an "s" with no "e"), if one was running.
-    stopped: ?i64 = null,
-    /// Callbacks that started after the stopped one.
+    /// Callbacks that started before the closeTarget answer came.
+    started_before: u32 = 0,
+    /// Callbacks that started after it.
     started_after: u32 = 0,
-    /// Callbacks seen in all.
-    started: u32 = 0,
 };
 
 fn closeOnce(allocator: std.mem.Allocator, client: *cdp.Client) !Outcome {
@@ -78,24 +82,27 @@ fn closeOnce(allocator: std.mem.Allocator, client: *cdp.Client) !Outcome {
     const enabled = try client.call("Runtime.enable", "{}", session);
     enabled.deinit();
 
-    // Starts and ends, by callback number, in arrival order.
-    var starts: std.ArrayList(i64) = .empty;
-    defer starts.deinit(allocator);
-    var ended: std.AutoHashMapUnmanaged(i64, void) = .empty;
-    defer ended.deinit(allocator);
+    var outcome: Outcome = .{};
+    var seen_starts: u32 = 0;
     var closed = false;
+    // Messages that came before the closeTarget answer and are still queued
+    // when it returns (cdp.Client.call keeps them, in order).
+    var before_answer: usize = 0;
     const deadline = platform.monotonicMillis() + wait_ms;
     while (platform.monotonicMillis() < deadline) {
         // A few callbacks first: the storm runs.
-        if (!closed and ended.count() >= 4) {
+        if (!closed and seen_starts >= 4) {
             var close_buffer: [96]u8 = undefined;
             const close = try std.fmt.bufPrint(&close_buffer, "{{\"targetId\":\"{s}\"}}", .{id});
             const answer = try client.call("Target.closeTarget", close, "");
             answer.deinit();
             closed = true;
+            before_answer = client.queued.items.len;
         }
         const text = (try receiveWithin(client, 1000)) orelse continue;
         defer allocator.free(text);
+        const after_answer = closed and before_answer == 0;
+        if (before_answer > 0) before_answer -= 1;
         const parsed = std.json.parseFromSlice(std.json.Value, allocator, text, .{}) catch continue;
         defer parsed.deinit();
         const method = cdp.stringAt(parsed.value, "method") orelse continue;
@@ -106,26 +113,14 @@ fn closeOnce(allocator: std.mem.Allocator, client: *cdp.Client) !Outcome {
         if (!std.mem.eql(u8, method, "Runtime.consoleAPICalled")) continue;
         if (!std.mem.eql(u8, cdp.stringAt(parsed.value, "sessionId") orelse "", session)) continue;
         const args = (cdp.at(parsed.value, "params.args") orelse continue).array.items;
-        if (args.len < 2) continue;
-        const kind = cdp.stringAt(args[0], "value") orelse continue;
-        const number: i64 = switch (cdp.at(args[1], "value") orelse continue) {
-            .integer => |v| v,
-            .float => |v| @intFromFloat(v),
-            else => continue,
-        };
-        if (std.mem.eql(u8, kind, "s")) try starts.append(allocator, number) else try ended.put(allocator, number, {});
+        if (args.len < 1 or !std.mem.eql(u8, cdp.stringAt(args[0], "value") orelse "", "s")) continue;
+        seen_starts += 1;
+        if (after_answer) outcome.started_after += 1 else outcome.started_before += 1;
     } else return error.NoDetachInTime;
-
-    var outcome: Outcome = .{ .started = @intCast(starts.items.len) };
-    for (starts.items) |number| {
-        if (outcome.stopped != null) {
-            outcome.started_after += 1;
-        } else if (!ended.contains(number)) outcome.stopped = number;
-    }
     return outcome;
 }
 
-test "Target.closeTarget of a tab whose timers keep the thread busy: no callback of it starts after the one the close stopped" {
+test "Target.closeTarget of a tab whose timers keep the thread busy: at most one callback of it starts after the close is answered" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
@@ -140,17 +135,9 @@ test "Target.closeTarget of a tab whose timers keep the thread busy: no callback
     defer client.close();
     try testing.expectEqual(@as(u16, 101), client.upgrade_status);
 
-    // The close lands inside a callback nearly always (the thread is always
-    // in one); a close that lands between two is tried again.
-    var tries: usize = 0;
-    while (tries < 4) : (tries += 1) {
-        const outcome = try closeOnce(allocator, client);
-        if (outcome.stopped == null) continue;
-        if (outcome.started_after != 0) {
-            std.debug.print("callback {d} was stopped by the close; {d} more of the closed tab's callbacks started after it ({d} in all)\n", .{ outcome.stopped.?, outcome.started_after, outcome.started });
-        }
-        try testing.expectEqual(@as(u32, 0), outcome.started_after);
-        return;
+    const outcome = try closeOnce(allocator, client);
+    if (outcome.started_after > 1) {
+        std.debug.print("{d} of the closed tab's callbacks started after the closeTarget answer ({d} before it)\n", .{ outcome.started_after, outcome.started_before });
     }
-    return error.NoCloseInsideACallback;
+    try testing.expect(outcome.started_after <= 1);
 }
