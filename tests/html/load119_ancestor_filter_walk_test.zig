@@ -249,9 +249,63 @@ fn holdsAncestors(filter: *const Filter, node: *dom.NodeBase) bool {
     return true;
 }
 
+/// An allocator whose allocation number `fail_at` fails, and only that one:
+/// std.testing.FailingAllocator fails every allocation from its index on,
+/// so the walk never sees an allocation succeed after one failed - the
+/// state in which it pushed onto a stack that missed ancestors.
+const FailOnce = struct {
+    child: std.mem.Allocator,
+    fail_at: usize,
+    index: usize = 0,
+    failed: bool = false,
+
+    fn allocator(self: *FailOnce) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        defer self.index += 1;
+        if (self.index == self.fail_at) {
+            self.failed = true;
+            return null;
+        }
+        return self.child.rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        return self.child.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        return self.child.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *FailOnce = @ptrCast(@alignCast(ctx));
+        self.child.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+/// Walks `nodes` as the update walk does: every filter `enter` hands out
+/// holds every ancestor of its element.
+fn walkChecked(walk: *Walk, nodes: []const *dom.NodeBase, fail_index: usize) !void {
+    for (nodes) |node| {
+        if (walk.enter(node)) |filter| {
+            if (!holdsAncestors(filter, node)) {
+                std.debug.print("allocation {d} failing: a filter misses an ancestor of a <{s}>\n", .{ fail_index, dom.element_data.of(node.registeredInstance().?).?.localName() });
+                return error.FalseNegative;
+            }
+        }
+        walk.push(node);
+    }
+}
+
 /// Walks `root`'s subtree as the update walk does, its allocations failing
-/// at each index in turn: every filter `enter` hands out holds every
-/// ancestor of its element.
+/// at each index in turn - from that index on (FailingAllocator), and at
+/// that index alone (FailOnce).
 fn sweepFailures(root: *dom.NodeBase) !void {
     var nodes: std.ArrayList(*dom.NodeBase) = .empty;
     defer nodes.deinit(testing.allocator);
@@ -261,16 +315,16 @@ fn sweepFailures(root: *dom.NodeBase) !void {
         var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
         var walk: Walk = .{ .allocator = failing.allocator() };
         defer walk.deinit();
-        for (nodes.items) |node| {
-            if (walk.enter(node)) |filter| {
-                if (!holdsAncestors(filter, node)) {
-                    std.debug.print("allocation {d} failing: a filter misses an ancestor of a <{s}>\n", .{ fail_index, dom.element_data.of(node.registeredInstance().?).?.localName() });
-                    return error.FalseNegative;
-                }
-            }
-            walk.push(node);
-        }
+        try walkChecked(&walk, nodes.items, fail_index);
         if (!failing.has_induced_failure) break;
+    }
+    fail_index = 0;
+    while (true) : (fail_index += 1) {
+        var once: FailOnce = .{ .child = testing.allocator, .fail_at = fail_index };
+        var walk: Walk = .{ .allocator = once.allocator() };
+        defer walk.deinit();
+        try walkChecked(&walk, nodes.items, fail_index);
+        if (!once.failed) break;
     }
 }
 
