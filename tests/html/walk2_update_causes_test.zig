@@ -167,3 +167,71 @@ fn renderingUpdateCountsAsRendering() !void {
 test "the rendering update's step 16 counts its full update as the rendering caller's" {
     try helpers.onFreshThread(renderingUpdateCountsAsRendering);
 }
+
+fn sheetContentsChangeIsOneFullUpdate() !void {
+    const page = try openPage();
+    defer page.close();
+    try page.run("document.getElementById('probe').clientHeight;");
+    // A rule inserted into the document's sheet: its contents change, and
+    // the next read brings the active sheets up to date before it reads the
+    // inputs - one full update, its cause the sheet - rather than a marked
+    // update whose first resolution rebuilt them and moved the generation
+    // under the walk (the nytimes.com census: census3-4134da95e).
+    const inserted = try readAfter(page, "document.styleSheets[0].insertRule('#probe { color: rgb(2, 2, 2) }', 1);");
+    try testing.expectEqual(@as(u32, 1), inserted.full);
+    try testing.expectEqual(@as(u32, 0), inserted.marked);
+    try testing.expectEqual(@as(u32, 1), inserted.cause(.sheets_rebuilt));
+    // Nothing is left for the next read.
+    const after = try readAfter(page, "if (getComputedStyle(document.getElementById('probe')).color !== 'rgb(2, 2, 2)') throw new Error('probe: ' + getComputedStyle(document.getElementById('probe')).color);");
+    try testing.expectEqual(@as(u32, 0), after.full);
+    try testing.expectEqual(@as(u32, 0), after.marked);
+}
+
+test "a change to a document sheet's rules makes the next read one full update, not a marked one the rebuild turns full" {
+    try helpers.onFreshThread(sheetContentsChangeIsOneFullUpdate);
+}
+
+fn generationOf(page: helpers.Page) !u64 {
+    const engine = dom.style.engine.engineOf(documentOf(page)) orelse return error.NoStyleEngine;
+    return engine.generation;
+}
+
+fn inactiveSheetChangeMovesNoGeneration() !void {
+    const page = try openPage();
+    defer page.close();
+    // A second sheet, disabled: outside the active set.
+    try page.run(
+        \\const off = document.createElement('style');
+        \\off.textContent = '.none { color: rgb(3, 3, 3) }';
+        \\document.head.append(off);
+        \\off.sheet.disabled = true;
+        \\document.getElementById('probe').clientHeight;
+    );
+    const generation = try generationOf(page);
+    // A rule inserted into it changes no style: the rebuild before the read
+    // finds the same active sheets, and moves no generation.
+    const changed = try readAfter(page, "document.styleSheets[1].insertRule('#probe { color: rgb(4, 4, 4) }', 0);");
+    try testing.expectEqual(@as(u32, 0), changed.full);
+    try testing.expectEqual(generation, try generationOf(page));
+}
+
+test "a change to a sheet outside the active set moves no style generation" {
+    try helpers.onFreshThread(inactiveSheetChangeMovesNoGeneration);
+}
+
+fn manyRuleChangesOneRebuild() !void {
+    const page = try openPage();
+    defer page.close();
+    try page.run("document.getElementById('probe').clientHeight;");
+    const generation = try generationOf(page);
+    // Fifty rules inserted in one task, then one read: one rebuild, one full
+    // update.
+    const step = try readAfter(page, "for (let i = 0; i < 50; i++) document.styleSheets[0].insertRule('.walk2r' + i + ' { color: rgb(' + i + ', 0, 0) }', 0);");
+    try testing.expectEqual(@as(u32, 1), step.full);
+    try testing.expectEqual(@as(u32, 0), step.marked);
+    try testing.expectEqual(generation + 1, try generationOf(page));
+}
+
+test "fifty rule insertions in one task, then one read, rebuild the active sheets once" {
+    try helpers.onFreshThread(manyRuleChangesOneRebuild);
+}
