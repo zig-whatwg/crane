@@ -64,3 +64,172 @@ fn manyRowsResolveOnce() !void {
 test "200 rows that each run the cascade, under one rule giving every element 180 custom properties, resolve them once, not once per row" {
     try helpers.onFreshThread(manyRowsResolveOnce);
 }
+
+fn rowsPage(page: helpers.Page, css_text: []const u8, row_count: usize, row_attributes: []const u8) !void {
+    var buffer: [4096]u8 = undefined;
+    const script = try std.fmt.bufPrint(&buffer,
+        \\document.head.insertAdjacentHTML('beforeend', '<style>' + {f} + '</style>');
+        \\document.body.innerHTML = '<div id="list"></div>';
+        \\{{
+        \\  const list = document.getElementById('list');
+        \\  for (let i = 0; i < {d}; i++) {{
+        \\    const e = document.createElement('div');
+        \\    e.className = 'row';
+        \\    const attrs = {f}.replace(/N/g, String(i));
+        \\    for (const pair of attrs.split('|')) if (pair) e.setAttribute(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
+        \\    list.append(e);
+        \\  }}
+        \\}}
+    , .{ std.json.fmt(css_text, .{}), row_count, std.json.fmt(row_attributes, .{}) });
+    try page.run(script);
+}
+
+fn typedRowsComputeTheirOwn() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // A registered <length> computes against each row's own font size: rows
+    // with different font sizes never share a record (a hit would hand the
+    // second row the first one's px).
+    try page.run("CSS.registerProperty({ name: '--len', syntax: '<length>', inherits: true, initialValue: '0px' });");
+    try rowsPage(page, ".row { --len: 2em; --plain: p; padding-left: var(--len); }", 10, "style=font-size: 1Npx; margin-left: Npx");
+    try page.run(
+        \\const rows = [...document.getElementById('list').children];
+        \\const got = rows.map((e) => getComputedStyle(e).getPropertyValue('--len') + '|' + getComputedStyle(e).paddingLeft);
+        \\const want = rows.map((e, i) => (2 * (10 + i)) + 'px|' + (2 * (10 + i)) + 'px');
+        \\if (got.join() !== want.join()) throw new Error(got.join() + ' vs ' + want.join());
+    );
+    const store = try storeOf(page);
+    try testing.expectEqual(@as(u32, 0), store.added);
+}
+
+test "rows whose registered <length> custom property computes against their own font size never share a record" {
+    try helpers.onFreshThread(typedRowsComputeTheirOwn);
+}
+
+fn attrRowsComputeTheirOwn() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // attr() reads the element's attribute: every row its own value.
+    try rowsPage(page, ".row { --a: attr(data-v); --b: plain; }", 10, "data-v=vN|style=margin-left: Npx");
+    try page.run(
+        \\const rows = [...document.getElementById('list').children];
+        \\const got = rows.map((e) => getComputedStyle(e).getPropertyValue('--a'));
+        \\const bad = got.filter((g, i) => !g.includes('v' + i));
+        \\if (bad.length) throw new Error(got.join());
+    );
+    const store = try storeOf(page);
+    try testing.expectEqual(@as(u32, 0), store.added);
+}
+
+test "rows whose custom property reads attr() never share a record" {
+    try helpers.onFreshThread(attrRowsComputeTheirOwn);
+}
+
+fn ownBlocksComputeTheirOwn() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // A style attribute's custom declarations are the element's own: never
+    // looked up, and a rewrite in place is read again.
+    try rowsPage(page, ".row { --d: calc(var(--i) * 2); }", 8, "style=--i: N");
+    try page.run(
+        \\const rows = [...document.getElementById('list').children];
+        \\const read = () => rows.map((e) => getComputedStyle(e).getPropertyValue('--d')).join();
+        \\const want = rows.map((e, i) => 'calc(' + i + ' * 2)').join();
+        \\if (read() !== want) throw new Error(read());
+        \\rows[3].setAttribute('style', '--i: 99');
+        \\const after = read();
+        \\if (after !== want.replace('calc(3 * 2)', 'calc(99 * 2)')) throw new Error(after);
+    );
+}
+
+test "rows whose custom properties come from their own style attributes compute their own, also after a rewrite in place" {
+    try helpers.onFreshThread(ownBlocksComputeTheirOwn);
+}
+
+fn ruleRewriteInPlace() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // A CSSOM write to the rule rewrites its block at the same address; the
+    // rules epoch it moves clears the store before any lookup.
+    try rowsPage(page, ".row { --w: 3px; --x: calc(var(--w) + 1px); padding-left: var(--x); }", 20, "style=margin-left: Npx");
+    try page.run(
+        \\const rows = [...document.getElementById('list').children];
+        \\const pads = () => rows.map((e) => getComputedStyle(e).getPropertyValue('--x')).join();
+        \\if (pads() !== rows.map(() => 'calc(3px + 1px)').join()) throw new Error(pads());
+        \\const sheet = document.styleSheets[document.styleSheets.length - 1];
+        \\sheet.cssRules[0].style.setProperty('--w', '7px');
+        \\if (pads() !== rows.map(() => 'calc(7px + 1px)').join()) throw new Error('after: ' + pads());
+    );
+    const store = try storeOf(page);
+    try testing.expect(store.hits >= 19);
+}
+
+test "a CSSOM write to the rule declaring the custom properties is read by every row" {
+    try helpers.onFreshThread(ruleRewriteInPlace);
+}
+
+fn nonInheritedInherit() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // `inherit` of an inherits: false property reads the parent's own
+    // record: a hit records that read too, so a change of the parent's value
+    // reaches every row.
+    try page.run("CSS.registerProperty({ name: '--n', syntax: '*', inherits: false, initialValue: 'init' });");
+    try rowsPage(page, "#list { --n: P; } .row { --n: inherit; --m: 1; }", 10, "style=margin-left: Npx");
+    try page.run(
+        \\const list = document.getElementById('list');
+        \\const rows = [...list.children];
+        \\const read = () => rows.map((e) => getComputedStyle(e).getPropertyValue('--n').trim()).join();
+        \\if (read() !== rows.map(() => 'P').join()) throw new Error(read());
+        \\list.style.setProperty('--n', 'Q');
+        \\if (read() !== rows.map(() => 'Q').join()) throw new Error('after: ' + read());
+    );
+    const store = try storeOf(page);
+    try testing.expect(store.hits >= 9);
+}
+
+test "rows that inherit an inherits: false property from their parent follow the parent's change" {
+    try helpers.onFreshThread(nonInheritedInherit);
+}
+
+fn freedParentsNeverAnswer() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // Containers with records of their own come and go: an entry holds its
+    // parent's record, so a later container never takes a freed one's
+    // address and an entry made under it.
+    try page.run(
+        \\document.head.insertAdjacentHTML('beforeend', '<style>.k { --d: calc(var(--c) * 2); }</style>');
+        \\for (let i = 0; i < 60; i++) {
+        \\  const box = document.createElement('div');
+        \\  box.setAttribute('style', '--c: ' + i);
+        \\  box.innerHTML = '<span class="k"></span><span class="k"></span>';
+        \\  document.body.append(box);
+        \\  const got = [...box.children].map((e) => getComputedStyle(e).getPropertyValue('--d')).join();
+        \\  if (got !== 'calc(' + i + ' * 2),calc(' + i + ' * 2)') throw new Error(i + ': ' + got);
+        \\  box.remove();
+        \\  if (i % 10 === 9) TestUtils.gc();
+        \\}
+    );
+}
+
+test "a record whose holders are gone is never reused under an entry: containers with their own values come and go" {
+    try helpers.onFreshThread(freedParentsNeverAnswer);
+}
+
+fn registrationChange() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try rowsPage(page, ".row { --own: 1px; padding-left: var(--later, 3px); }", 10, "style=margin-left: Npx");
+    try page.run(
+        \\const rows = [...document.getElementById('list').children];
+        \\const read = () => rows.map((e) => getComputedStyle(e).paddingLeft).join();
+        \\if (read() !== rows.map(() => '3px').join()) throw new Error(read());
+        \\CSS.registerProperty({ name: '--later', syntax: '<length>', inherits: true, initialValue: '7px' });
+        \\if (read() !== rows.map(() => '7px').join()) throw new Error('after: ' + read());
+    );
+}
+
+test "a registration made after the rows resolved is read by every row" {
+    try helpers.onFreshThread(registrationChange);
+}
