@@ -174,10 +174,12 @@ fn storageCall(host: *BrowserHost, job: *StorageJob) !void {
     if (job.failure) |err| return err;
 }
 
-test "a crashed Browser's localStorage writes of its crashing task are lost, its earlier tasks' kept, as a crashed renderer's (no storage checkpoint for a killed agent)" {
-    // [ruling oom418-4]: a task's end runs its storage checkpoint after its
-    // microtask checkpoint (conc1 #413-5b), and never a killed agent's; the
-    // crashed Browser's end writes nothing either.
+test "a crashed Browser's localStorage writes - its earlier tasks' and its crashing task's before the kill - reach its Profile and the other Browsers, as the browsers keep a dead renderer's writes" {
+    // [ruling oom418-18]: the killed task's end runs its storage checkpoint
+    // (Zig only), which applies its writes to the Profile's area and tells
+    // the other Browsers while A still hears; Chrome's and Safari's web
+    // processes send each write at the call, so a renderer that dies after
+    // it does not undo it (EventLoop.endOfTask).
     const profile = try browser_mod.Profile.create(testing.allocator, .{});
     defer profile.release();
     const a = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .js_memory_limit = memory_limit });
@@ -192,46 +194,33 @@ test "a crashed Browser's localStorage writes of its crashing task are lost, its
     // A task that ends: its write reaches the Profile's area.
     var kept: StorageJob = .{ .source = "localStorage.setItem('kept', '1'); true" };
     try storageCall(a, &kept);
-    var settle: StorageJob = .{};
-    try storageCall(a, &settle);
-    // The crashing task: its write is made, then its script runs away.
-    var lost: StorageJob = .{ .source = "localStorage.setItem('lost', '1'); const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });" };
-    a.call(&lost, StorageJob.run) catch {};
+    // The crashing task: its write, then its runaway.
+    var crashing: StorageJob = .{ .source = before_and_runaway };
+    a.call(&crashing, StorageJob.run) catch {};
     const start = platform.monotonicNow().ns;
     while (a.crashReason() == null) {
         if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
         std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
     }
-    // The crashed Browser's whole end - its scope, and the cached areas with
-    // it - before the read: that end writes nothing either. (Read at once,
-    // the end raced the read, and the areas' teardown applied the crashing
-    // task's write in the runs where it came first: a Linux verify run's
-    // alone launch.)
+    // As soon as the crash is seen: the killed task's end applied the write
+    // and told B before A's thread left its loop.
+    try expectStored(profile, b);
+    // And after the crashed Browser's whole end, which takes nothing back.
     a.stop();
     a_stopped = true;
-    var read_kept: StorageJob = .{ .source = "localStorage.getItem('kept') === '1'" };
-    try storageCall(b, &read_kept);
-    try testing.expect(read_kept.result);
-    var read_lost: StorageJob = .{ .source = "localStorage.getItem('lost') === null" };
-    try storageCall(b, &read_lost);
-    try testing.expect(read_lost.result);
-    // B read its own cached copy of the area, which it loaded for the
-    // storage event of A's 'kept' (the event's storageArea); the Profile's
-    // area itself - what a Browser that loads it now reads - must hold the
-    // same.
-    try expectShared(profile, "kept", "1");
-    try expectShared(profile, "lost", null);
+    try expectStored(profile, b);
 }
 
 // ---------------------------------------------------------------------------
-// After the kill nothing of the crashed Browser runs, and nothing of its
-// crashing task's localStorage reaches its Profile (the storage test's flake,
-// escalated 2026-12-13): each path injected, so each run is the same.
+// After the kill nothing more of the crashed Browser runs, and what its
+// script wrote before the kill reaches its Profile and the other Browsers,
+// whichever step of its loop the kill ended (the storage test's flake,
+// escalated 2026-12-13: each path made deterministic).
 // ---------------------------------------------------------------------------
 
 /// The storage key of `StorageJob.page_url`'s documents (origin and top-level
-/// site http://127.0.0.1). Every test that reads 'lost' reads 'kept' too, so
-/// a wrong key cannot pass for a write that is missing.
+/// site http://127.0.0.1). Every read below reads 'kept' too, so a wrong key
+/// fails at once.
 const page_key = storage.StorageKey.initBorrowed("http://127.0.0.1", "http://127.0.0.1", false);
 
 fn sharedStorageOf(profile: *browser_mod.Profile) !*storage.UserAgentStorage {
@@ -256,15 +245,27 @@ fn expectShared(profile: *browser_mod.Profile, name: []const u8, expected: ?[]co
     try testing.expectEqualStrings(expected orelse "(absent)", map.get(name) orelse "(absent)");
 }
 
-/// The page key's shared bottle's committed bytes - what it stores and what
-/// every Browser has reserved in it - which a write past its Browser's
-/// reservation is checked against (storage.CachedAreas.reserve).
-fn committedBytes(profile: *browser_mod.Profile) !u64 {
+/// A's earlier task's write ('kept') and its crashing task's write before
+/// the kill ('before') are in the Profile's area, and B reads both - from
+/// its own cached copy, which A's checkpoint told, or from the area itself.
+fn expectStored(profile: *browser_mod.Profile, b: *BrowserHost) !void {
+    try expectShared(profile, "kept", "1");
+    try expectShared(profile, "before", "1");
+    var read: StorageJob = .{ .source = "localStorage.getItem('kept') === '1' && localStorage.getItem('before') === '1'" };
+    try storageCall(b, &read);
+    try testing.expect(read.result);
+}
+
+/// What the page key's shared bottle stores and what every Browser has
+/// reserved in it (storage.CachedAreas.reserve), in bytes.
+const BottleBytes = struct { stored: u64, reserved: u64 };
+
+fn bottleBytes(profile: *browser_mod.Profile) !BottleBytes {
     const shared = try sharedStorageOf(profile);
     shared.lock();
     defer shared.unlock();
     const bottle = (try shared.localBottleLocked(page_key)) orelse return error.NoStorageKey;
-    return bottle.estimateUsage() + bottle.reserved;
+    return .{ .stored = bottle.estimateUsage(), .reserved = bottle.reserved };
 }
 
 /// Run `body` on a thread of its own: a test that makes a Browser on its own
@@ -309,6 +310,8 @@ fn writeAndEnd(b: *Browser, source: []const u8) !void {
 /// A page's script that reaches the memory limit: its array grows without
 /// bound.
 const runaway_source = "const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });";
+/// The crashing task's script: a write before its kill, then the runaway.
+const before_and_runaway = "localStorage.setItem('before', '1'); " ++ runaway_source;
 
 /// A task (or a timer's callback) that runs `source` on its Browser's page.
 const ScriptTask = struct {
@@ -389,22 +392,62 @@ fn turnUntilCrashed(b: *Browser) !void {
     }
 }
 
+/// The Profile two Browsers share: A, driven on this thread with the memory
+/// limit (`openDirect`), and B, a bystander on its own thread
+/// (BrowserHost), each with its page open, and A's 'kept' written by a task
+/// that ended - which B heard.
+const Pair = struct {
+    profile: *browser_mod.Profile,
+    a: *Browser,
+    a_ended: bool = false,
+    b: *BrowserHost,
+
+    fn open() !Pair {
+        const profile = try browser_mod.Profile.create(testing.allocator, .{});
+        errdefer profile.release();
+        const b = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
+        errdefer b.stop();
+        var open_b: StorageJob = .{ .html = "<!doctype html><body></body>" };
+        try storageCall(b, &open_b);
+        const a = try openDirect(profile);
+        errdefer a.deinit();
+        try writeAndEnd(a, "localStorage.setItem('kept', '1'); true");
+        return .{ .profile = profile, .a = a, .b = b };
+    }
+
+    fn close(self: *Pair) void {
+        if (!self.a_ended) self.a.deinit();
+        self.b.stop();
+        self.profile.release();
+    }
+
+    /// After the kill, then after A's whole end: what A wrote before the
+    /// kill is stored, and B reads it.
+    fn expectStoredAfterKill(self: *Pair) !void {
+        try expectStored(self.profile, self.b);
+        self.a_ended = true;
+        self.a.deinit();
+        try expectStored(self.profile, self.b);
+    }
+};
+
 fn afterTheKill(urgent: bool) !void {
-    const b = try openDirect(null);
-    defer b.deinit();
-    var killer: ScriptTask = .{ .browser = b, .source = runaway_source };
+    var pair = try Pair.open();
+    defer pair.close();
+    var killer: ScriptTask = .{ .browser = pair.a, .source = before_and_runaway };
     var recorder: Recorder = .{};
-    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = .{ .recorder = &recorder }, .urgent = urgent };
+    var together: PostedTogether = .{ .browser = pair.a, .killer = &killer, .then = .{ .recorder = &recorder }, .urgent = urgent };
     together.queue();
-    try turnUntilCrashed(b);
+    try turnUntilCrashed(pair.a);
     try testing.expect(!recorder.ran);
+    try pair.expectStoredAfterKill();
 }
 
 fn postedAfterTheKill() !void {
     try afterTheKill(false);
 }
 
-test "a task posted in one batch with the one whose script reaches the memory limit, after it, never runs: the crashed Browser's loop runs nothing more" {
+test "a task posted in one batch with the one whose script reaches the memory limit never runs after it; the killer's write before the kill is stored and told" {
     try onFreshThread(postedAfterTheKill);
 }
 
@@ -412,95 +455,78 @@ fn urgentAfterTheKill() !void {
     try afterTheKill(true);
 }
 
-test "an urgent command queued behind the one whose script reaches the memory limit never runs" {
+test "an urgent command queued behind the one whose script reaches the memory limit never runs; the killer's write before the kill is stored and told" {
     try onFreshThread(urgentAfterTheKill);
 }
 
 fn timerAfterTheKill() !void {
-    const b = try openDirect(null);
-    defer b.deinit();
-    const timers = b.event_loop.?.timer_manager orelse return error.NoTimers;
-    var killer: ScriptTask = .{ .browser = b, .source = runaway_source };
+    var pair = try Pair.open();
+    defer pair.close();
+    const timers = pair.a.event_loop.?.timer_manager orelse return error.NoTimers;
+    var killer: ScriptTask = .{ .browser = pair.a, .source = before_and_runaway };
     var recorder: Recorder = .{};
     // Both due at the loop's next poll (EventLoop.runOnceBlocking step 4),
     // the killer first: its deadline is no later and its id smaller.
     if (timers.setTimeout(0, ScriptTask.run, &killer) == 0) return error.TimerNotArmed;
     if (timers.setTimeout(0, Recorder.run, &recorder) == 0) return error.TimerNotArmed;
-    try turnUntilCrashed(b);
+    try turnUntilCrashed(pair.a);
     try testing.expect(!recorder.ran);
+    try pair.expectStoredAfterKill();
 }
 
-test "a timer due with the one whose callback reaches the memory limit never fires" {
+test "a timer due with the one whose callback reaches the memory limit never fires; the killer's write before the kill is stored and told" {
     try onFreshThread(timerAfterTheKill);
 }
 
 fn pressureAfterTheKill() !void {
-    const profile = try browser_mod.Profile.create(testing.allocator, .{});
-    defer profile.release();
-    const b = try openDirect(profile);
-    defer b.deinit();
-    try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
-    try expectShared(profile, "kept", "1");
-    var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', '1'); " ++ runaway_source };
-    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = .critical_pressure };
+    var pair = try Pair.open();
+    defer pair.close();
+    var killer: ScriptTask = .{ .browser = pair.a, .source = before_and_runaway };
+    var together: PostedTogether = .{ .browser = pair.a, .killer = &killer, .then = .critical_pressure };
     together.queue();
-    try turnUntilCrashed(b);
-    // After the kill and whatever the pressure event's tasks did, before the
-    // end.
-    try expectShared(profile, "kept", "1");
-    try expectShared(profile, "lost", null);
+    try turnUntilCrashed(pair.a);
+    try pair.expectStoredAfterKill();
 }
 
-test "a critical memory-pressure event right after the kill - its GC, then its eviction of unused cached areas - writes none of the killed task's localStorage" {
+test "a critical memory-pressure event right behind the kill - a GC, an eviction of unused cached areas - changes nothing of what the killer wrote before the kill" {
     try onFreshThread(pressureAfterTheKill);
 }
 
-fn crashedEnd() !void {
-    const profile = try browser_mod.Profile.create(testing.allocator, .{});
-    defer profile.release();
-    const b = try openDirect(profile);
-    var ended = false;
-    defer if (!ended) b.deinit();
-    try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
-    // The crashing task, from the loop's own queue: its write, then its
-    // runaway.
-    var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', '1'); " ++ runaway_source };
-    b.event_loop.?.eventLoop().queueTask(.{ .callback = ScriptTask.run, .context = &killer, .source = .internal });
-    try turnUntilCrashed(b);
-    // Before the end: the task's end wrote nothing.
-    try expectShared(profile, "kept", "1");
-    try expectShared(profile, "lost", null);
-    ended = true;
-    b.deinit();
-    // After it.
-    try expectShared(profile, "kept", "1");
-    try expectShared(profile, "lost", null);
+fn queuedKiller() !void {
+    var pair = try Pair.open();
+    defer pair.close();
+    var killer: ScriptTask = .{ .browser = pair.a, .source = before_and_runaway };
+    pair.a.event_loop.?.eventLoop().queueTask(.{ .callback = ScriptTask.run, .context = &killer, .source = .internal });
+    try turnUntilCrashed(pair.a);
+    try pair.expectStoredAfterKill();
 }
 
-test "a crashed Browser's end writes none of its crashing task's localStorage: read after the end, the Profile's area holds the earlier task's write alone" {
-    try onFreshThread(crashedEnd);
+test "a crashing task from the loop's own queue: its write before the kill is stored and told at its end, and the crashed Browser's end takes nothing back" {
+    try onFreshThread(queuedKiller);
 }
 
 fn crashedReservations() !void {
+    // One Browser of the Profile: its record coalesces and its reservations
+    // take slack (storage.cached_area.slack_bytes), the most a crash could
+    // leave reserved.
     const profile = try browser_mod.Profile.create(testing.allocator, .{});
     defer profile.release();
-    const b = try openDirect(profile);
+    const a = try openDirect(profile);
     var ended = false;
-    defer if (!ended) b.deinit();
-    try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
-    try expectShared(profile, "kept", "1");
-    const before = try committedBytes(profile);
-    // The crashing task: a write, which reserves room in the shared bottle,
-    // then its runaway.
-    var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', 'x'.repeat(1000)); " ++ runaway_source };
-    b.event_loop.?.eventLoop().queueTask(.{ .callback = ScriptTask.run, .context = &killer, .source = .internal });
-    try turnUntilCrashed(b);
-    try testing.expectEqual(before, try committedBytes(profile));
+    defer if (!ended) a.deinit();
+    try writeAndEnd(a, "localStorage.setItem('kept', '1'); true");
+    const before = try bottleBytes(profile);
+    try testing.expectEqual(@as(u64, 0), before.reserved);
+    var killer: ScriptTask = .{ .browser = a, .source = "localStorage.setItem('before', 'x'.repeat(1000)); " ++ runaway_source };
+    a.event_loop.?.eventLoop().queueTask(.{ .callback = ScriptTask.run, .context = &killer, .source = .internal });
+    try turnUntilCrashed(a);
+    const stored: BottleBytes = .{ .stored = before.stored + "before".len + 1000, .reserved = 0 };
+    try testing.expectEqual(stored, try bottleBytes(profile));
     ended = true;
-    b.deinit();
-    try testing.expectEqual(before, try committedBytes(profile));
+    a.deinit();
+    try testing.expectEqual(stored, try bottleBytes(profile));
 }
 
-test "a crashed Browser's localStorage reservations go back to its Profile's bottle: what the bottle holds and has reserved is as before the crashing task, after the kill and after the end" {
+test "a crashed Browser leaves nothing reserved in its Profile's bottle: the killer's write is stored, its reservation given back, after the kill and after the end" {
     try onFreshThread(crashedReservations);
 }
