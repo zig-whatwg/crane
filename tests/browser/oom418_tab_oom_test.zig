@@ -55,14 +55,15 @@ fn bystanderStep(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.
     try testing.expectEqualStrings(expected, result.json);
 }
 
-/// Whether A still answers script: false once its Browser has ended.
+/// Whether A answers script within a second: false once its Browser has
+/// ended - and while its thread is busy for longer, which is no crash.
 fn answers(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId) bool {
     const result = host.evaluate(allocator, tab, "1 + 1", .{}, 1_000) catch return false;
     result.deinit(allocator);
     return true;
 }
 
-/// A runs `page`; B runs alongside until A no longer answers, and after.
+/// A runs `page`; B runs alongside until A has crashed, and after.
 fn runawayBeside(comptime page: []const u8) !void {
     var gpa_a: LeakChecked = .init;
     defer testing.expect(gpa_a.deinit() == .ok) catch @panic("leak in the crashed Browser");
@@ -86,15 +87,20 @@ fn runawayBeside(comptime page: []const u8) !void {
     // script runs away while it parses).
     if (a.navigate(alloc_a, tab_a, page, .{ .wait = .none, .timeout_ms = 1_000 })) |url| alloc_a.free(url) else |_| {}
 
+    // B steps until A has crashed. The crash is A's host's word for it
+    // (crashReason), never an evaluation that timed out: A's thread is busy
+    // in the runaway, which can outlast an evaluation's second - a
+    // ThreadSanitizer build on a loaded host did (Linux verify, 3ce9b5272).
     var n: usize = 1;
     const start = platform.monotonicNow().ns;
-    while (answers(a, alloc_a, other_tab_a)) : (n += 1) {
+    while (a.crashReason() == null) : (n += 1) {
         if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
         try bystanderStep(b, alloc_b, tab_b, n);
     }
     // A has ended - both its tabs - and says why; B goes on.
-    try testing.expect(!answers(a, alloc_a, tab_a));
     try testing.expectEqual(@as(?Browser.CrashReason, .out_of_memory), a.crashReason());
+    try testing.expect(!answers(a, alloc_a, tab_a));
+    try testing.expect(!answers(a, alloc_a, other_tab_a));
     try testing.expectEqual(@as(?Browser.CrashReason, null), b.crashReason());
     for (0..5) |i| try bystanderStep(b, alloc_b, tab_b, n + i);
 }
