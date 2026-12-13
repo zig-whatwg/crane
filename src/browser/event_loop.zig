@@ -1008,9 +1008,9 @@ pub const EventLoop = struct {
         // ran at once (tests/html/rep2_window_wake_test.zig).
         const wait_cap_ms = if (did_work or !self.sleeps_when_idle) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
-            // After each timer's task, its end (the microtask checkpoint,
-            // then the storage checkpoint), then whether its script killed
-            // the agent: the timers still due never fire (GH #418).
+            // After each timer's task, its end and its task boundary
+            // (`afterTimerTask`), then whether its script killed the agent:
+            // the timers still due never fire (GH #418).
             const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer, .stop = killedAfterTimer };
             var start = self.nowNs();
             // Anything already due fires now, rather than after a wait. A
@@ -1458,7 +1458,12 @@ pub const EventLoop = struct {
     /// two atomic loads (`betweenTasksWaiting`).
     fn afterTimerTask(self: *Self, after: AfterTask) void {
         after(self);
-        // (GH #418's crashed-agent check goes here.)
+        // The callback's script killed the agent: no urgent work runs after
+        // it, and the poll stops (`killedAfterTimer`; GH #418).
+        if (self.agentKilled()) {
+            @branchHint(.unlikely);
+            return;
+        }
         if (self.betweenTasksWaiting()) {
             @branchHint(.unlikely);
             _ = self.runBetweenTasks(after);
@@ -3037,6 +3042,100 @@ test "a timer callback's task boundary runs the urgent posts before the next due
     // the boundary after a's, before b's.
     try testing.expectEqualStrings("aUb", log.items);
     try testing.expect(!loop.taskSink().hasUrgent());
+}
+
+/// An `Ordered` task whose script reaches the agent's memory limit: it runs,
+/// then the agent is killed (HostHooks.scriptExceededMemoryLimit sets the
+/// flag the loop reads; GH #418).
+const Killer = struct {
+    ordered: Ordered,
+    killed: *std.atomic.Value(bool),
+
+    fn run(data: ?*anyopaque) void {
+        const self: *Killer = @ptrCast(@alignCast(data.?));
+        Ordered.run(&self.ordered);
+        self.killed.store(true, .release);
+    }
+
+    fn drop(data: ?*anyopaque) void {
+        const self: *Killer = @ptrCast(@alignCast(data.?));
+        Ordered.drop(&self.ordered);
+    }
+
+    fn posted(self: *Killer) runtime.CrossThreadTask {
+        return .{ .run = &run, .drop = &drop, .data = self, .source = .internal };
+    }
+};
+
+test "a posted batch drops its rest once a task in it kills the agent: none of it runs after the kill" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    loop.memory_limit_exceeded = &killed;
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    var c: Ordered = .{ .log = &log, .name = 'c' };
+    _ = loop.taskSink().post(a.posted());
+    _ = loop.taskSink().post(b.posted());
+    _ = loop.taskSink().post(c.posted());
+    try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
+    try testing.expectEqualStrings("a", log.items);
+    // Taken from the sink, the rest are dropped there, each freeing what it
+    // carries.
+    try testing.expect(b.dropped and c.dropped);
+    try testing.expect(!a.ordered.dropped);
+}
+
+test "the steps between tasks stop once one of them kills the agent: the urgent posts behind it stay for the loop's end to drop" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    loop.memory_limit_exceeded = &killed;
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = loop.taskSink().postUrgent(a.posted());
+    _ = loop.taskSink().postUrgent(b.posted());
+    try testing.expect(loop.runBetweenTasks(noCheckpoint));
+    try testing.expectEqualStrings("a", log.items);
+    try testing.expect(!b.dropped);
+    try testing.expectEqual(@as(usize, 1), loop.between_tasks.items.len);
+    // A killed loop runs none of them again.
+    try testing.expect(!loop.runBetweenTasks(noCheckpoint));
+    try testing.expectEqualStrings("a", log.items);
+}
+
+test "a timer callback that kills the agent ends the poll: no urgent post runs at its boundary, and no other due timer fires" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    loop.memory_limit_exceeded = &killed;
+    const timers = try TimerManager.init(testing.allocator);
+    defer timers.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    // The first due timer's callback posts urgent work, then its script
+    // reaches the memory limit.
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a', .posts_urgent = &urgent, .loop = &loop }, .killed = &killed };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = timers.setTimeout(0, &Killer.run, &a);
+    _ = timers.setTimeout(0, &Ordered.run, &b);
+    const Hook = struct {
+        fn run(context: *anyopaque) void {
+            const self: *EventLoop = @ptrCast(@alignCast(context));
+            self.afterTimerTask(noCheckpoint);
+        }
+    };
+    try testing.expect(timers.pollEach(.{ .context = &loop, .run = Hook.run, .stop = EventLoop.killedAfterTimer }));
+    try testing.expectEqualStrings("a", log.items);
+    // The urgent post stays in the sink, for the loop's end to drop; b stays
+    // armed, for the timers' end.
+    try testing.expect(loop.taskSink().hasUrgent());
+    try testing.expectEqual(@as(usize, 1), timers.getActiveTimerCount());
 }
 
 test "an in-parallel step or an urgent post with no task queued runs at the drain, and is work waiting until then" {
