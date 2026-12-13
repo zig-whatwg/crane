@@ -547,3 +547,42 @@ test "CachedAreas: an op over the quota at apply - a copy that had not heard ano
     try testing.expectEqualStrings(filled('f', 69), a.map.get("F").?);
     try testing.expectEqual(@as(usize, 1), a.map.count());
 }
+
+test "CachedAreas: an unreferenced area whose record is pending is flushed before it is dropped - on memory pressure and on a miss past the limit" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    var own: Heard = .{};
+    var areas = boundAreas(&shared, &own);
+    defer own.end(&shared);
+    defer areas.deinit();
+
+    const area = (try areas.acquire(&shared, key_a)).?;
+    try areas.set(area, areas.modeFor(area), "k", "pressure", test_quota, "u");
+    areas.release(area);
+    try testing.expectEqual(@as(usize, 1), areas.evictUnused());
+    try expectShared(&shared, key_a, "k", "pressure");
+
+    areas.limit = 1;
+    const again = (try areas.acquire(&shared, key_a)).?;
+    try areas.set(again, areas.modeFor(again), "k", "limit", test_quota, "u");
+    areas.release(again);
+    const other = (try areas.acquire(&shared, key_b)).?;
+    defer areas.release(other);
+    try testing.expectEqual(@as(usize, 1), areas.count());
+    try expectShared(&shared, key_a, "k", "limit");
+}
+
+test "CachedAreas: a Browser's areas apply what is still pending when they end (Browser teardown)" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    var own: Heard = .{};
+    var areas = boundAreas(&shared, &own);
+    defer own.end(&shared);
+    {
+        defer areas.deinit();
+        const area = (try areas.acquire(&shared, key_a)).?;
+        defer areas.release(area);
+        try areas.set(area, areas.modeFor(area), "k", "last", test_quota, "u");
+    }
+    try expectShared(&shared, key_a, "k", "last");
+}
