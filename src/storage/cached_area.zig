@@ -305,3 +305,100 @@ test "CachedAreas: refresh re-reads a key's current shared value, removes a key 
     // A key no area of the Browser holds: nothing to do.
     try areas.refresh(&shared, key_b, "k");
 }
+
+// ============================================================================
+// #413-5b: the write record and its checkpoint ([rulings conc1-69, -70, -72])
+// ============================================================================
+
+/// A hearer that keeps what it is told, as text: "key:old>new;" per change
+/// ("*" a clear's key, "-" no value), "reload;" for a reload notice.
+const Heard = struct {
+    hearer: UserAgentStorage.Hearer = .{ .context = undefined, .changed = &changed },
+    log: std.ArrayList(u8) = .empty,
+
+    fn listen(self: *Heard, shared: *UserAgentStorage) void {
+        self.hearer.context = self;
+        shared.hear(&self.hearer);
+    }
+
+    fn end(self: *Heard, shared: *UserAgentStorage) void {
+        shared.stopHearing(&self.hearer);
+        self.log.deinit(testing.allocator);
+    }
+
+    fn changed(context: *anyopaque, change: *const UserAgentStorage.Change) void {
+        const self: *Heard = @ptrCast(@alignCast(context));
+        if (change.reload) {
+            self.log.appendSlice(testing.allocator, "reload;") catch {};
+            return;
+        }
+        self.log.print(testing.allocator, "{s}:{s}>{s};", .{ change.key orelse "*", change.old_value orelse "-", change.new_value orelse "-" }) catch {};
+    }
+};
+
+/// `name`'s value in `key`'s shared area now, read under its lock, against
+/// `expected` (null: absent).
+fn expectShared(shared: *UserAgentStorage, key: StorageKey, name: []const u8, expected: ?[]const u8) !void {
+    var map = std.StringHashMap([]u8).init(testing.allocator);
+    defer {
+        var it = map.iterator();
+        while (it.next()) |entry| {
+            testing.allocator.free(entry.key_ptr.*);
+            testing.allocator.free(entry.value_ptr.*);
+        }
+        map.deinit();
+    }
+    _ = try standard.copyLocalArea(shared, key, &map, testing.allocator);
+    const value = map.get(name);
+    if (expected) |want| {
+        try testing.expect(value != null);
+        try testing.expectEqualStrings(want, value.?);
+    } else try testing.expect(value == null);
+}
+
+/// The quota the record tests write against: small, so a byte is seen.
+const test_quota: u64 = 100;
+
+/// A Browser's cached areas as a Browser of `shared`'s Profile binds them:
+/// `own` its hearer, hearing from now.
+fn boundAreas(shared: *UserAgentStorage, own: *Heard) CachedAreas {
+    own.listen(shared);
+    var areas = CachedAreas.init(testing.allocator);
+    areas.bind(shared, null, &own.hearer);
+    return areas;
+}
+
+test "CachedAreas: one task's writes coalesce while no other Browser hears - none in the shared area until the checkpoint, then one write per key" {
+    var shared = sharedStorage();
+    defer shared.deinit();
+    try setShared(&shared, key_a, "gone", "x");
+    var own: Heard = .{};
+    var areas = boundAreas(&shared, &own);
+    defer own.end(&shared);
+    defer areas.deinit();
+    const area = (try areas.acquire(&shared, key_a)).?;
+    defer areas.release(area);
+
+    try testing.expectEqual(Mode.coalesced, areas.modeFor(area));
+    try areas.set(area, .coalesced, "k", "1", test_quota, "u");
+    try areas.set(area, .coalesced, "k", "2", test_quota, "u");
+    try areas.set(area, .coalesced, "j", "x", test_quota, "u");
+    try areas.remove(area, .coalesced, "gone", "u");
+    // The writing Browser reads its writes at once.
+    try testing.expectEqualStrings("2", area.map.get("k").?);
+    try testing.expect(area.map.get("gone") == null);
+    // The shared area has none of them yet.
+    try expectShared(&shared, key_a, "k", null);
+    try expectShared(&shared, key_a, "gone", "x");
+    // One entry per key written: k, j and gone.
+    try testing.expectEqual(@as(usize, 3), area.recordLen());
+    try testing.expect(area.pending());
+
+    areas.checkpoint(area);
+    try testing.expect(!area.pending());
+    try expectShared(&shared, key_a, "k", "2");
+    try expectShared(&shared, key_a, "j", "x");
+    try expectShared(&shared, key_a, "gone", null);
+    // The writer's own Browser is never told.
+    try testing.expectEqualStrings("", own.log.items);
+}
