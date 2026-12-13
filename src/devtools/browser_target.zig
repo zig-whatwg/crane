@@ -445,6 +445,15 @@ pub const TargetDomain = struct {
         // between, a server's stop included (GH #199: posted later, from
         // CreatedTab, it could come after the context's uninstall).
         const page = if (target.type == .tab) (target.partner orelse target) else target;
+        // A crashed tab (GH #418): its renderer is gone, so nothing is left
+        // to close on a Browser thread - the target goes now, its sessions'
+        // detachedFromTarget and the discoverers' targetDestroyed, as Chrome
+        // closes a crashed tab's target (tmp/oom418-probe
+        // result-chrome-attach.txt: {success: true}, then those events).
+        if (page.crashed) {
+            server.removeTarget(page, true);
+            return .{ .success = true };
+        }
         if (page.pending != null) {
             // Read before the cancel: it removes (frees) the target.
             const side = page.context.side;

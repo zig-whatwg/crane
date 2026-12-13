@@ -689,7 +689,9 @@ pub const Server = struct {
         var tabs: std.ArrayList(u32) = .empty;
         defer tabs.deinit(self.allocator);
         for (self.contexts.items) |c| {
-            if (c.disposed or c.group() != context) continue;
+            // A crashed renderer takes no tab (GH #418), as Chrome places a
+            // new tab in a live process.
+            if (c.disposed or c.crashed or c.group() != context) continue;
             var count: u32 = 0;
             for (self.target_list.items) |t| {
                 if (t.context == c and t.type == .page) count += 1;
@@ -1208,6 +1210,11 @@ pub const Server = struct {
     }
 
     fn attachPage(self: *Server, session: *targets.Session, target: *targets.Target) void {
+        // A crashed tab has no Browser to attach on: the session has no page
+        // half, and its commands are answered "Target crashed"
+        // (`handleMessage`) - Chrome attaches a session to a crashed tab
+        // all the same (probe result-chrome-attach.txt).
+        if (target.crashed) return;
         const page = PageSession.allocate(self.allocator, session.link, target.tab, target.id) catch return;
         // Its tab not made yet: the attach waits with the target's queue.
         if (target.pending) |pending| {
@@ -1710,6 +1717,26 @@ pub const Server = struct {
             _ = worker_session.MessageTask.post(half, raw);
             return;
         }
+        // A crashed tab (GH #418): its renderer is gone. Inspector.enable is
+        // answered and tells the crash again, as Chrome's InspectorHandler::
+        // Enable does for a frame that is not live (probe result-chrome-
+        // attach.txt: {} and Inspector.targetCrashed on a session attached
+        // after the crash). Every other command is answered -32000 "Target
+        // crashed" at once ([ruling oom418-1] R3): Chrome holds them until a
+        // reload brings a new renderer and answers them "Target crashed"
+        // then (DevToolsSession::ClearPendingMessages with did_crash), and
+        // Crane has no reload after a crash yet - holding them would hang the
+        // client for good. This switches to Chrome's behaviour when reload
+        // after a crash lands.
+        if (session.kind == .page) if (session.target) |t| if (t.crashed) {
+            if (std.mem.eql(u8, command.method, protocol.Inspector.enable.method)) {
+                const reply: dispatch.Reply(protocol.Inspector.enable) = .{ .link = session.link.retain(), .id = command.id };
+                reply.ok(.{});
+                session.emit(protocol.Inspector.targetCrashed, .{});
+                return;
+            }
+            return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
+        };
         // Page.handleJavaScriptDialog: answered here, by completing the
         // dialog the Browser thread waits in - Chrome's browser process
         // answers it (content/browser/devtools/protocol/page_handler.cc
@@ -1856,6 +1883,7 @@ pub const Server = struct {
             .dialog_closed => |e| if (self.pageTargetOf(context, e.tab)) |t| {
                 t.dialog = null;
             },
+            .crashed => self.rendererCrashed(context),
             .run_if_waiting => |e| if (self.pageTargetOf(context, e.tab)) |t| {
                 for (self.sessions.items) |s| {
                     if (s.target == t and std.mem.eql(u8, s.id.slice(), std.mem.sliceTo(&e.session_id, 0)) and s.waiting) {
@@ -1865,6 +1893,36 @@ pub const Server = struct {
                     }
                 }
             },
+        }
+    }
+
+    /// The renderer `context` crashed (GH #418: its Browser's window agent
+    /// was killed at its memory limit, and its thread ended it): each of its
+    /// page targets is marked crashed, and - Chrome's order
+    /// (content/browser/devtools/render_frame_devtools_agent_host.cc
+    /// RenderFrameDevToolsAgentHost::RenderProcessExited, Chromium
+    /// 461c62b66d, BSD-3: the design, not the code) - every session on it
+    /// hears Inspector.targetCrashed (InspectorHandler::TargetCrashed: sent
+    /// with or without Inspector.enable), then the discoverers hear
+    /// Target.targetCrashed (TargetHandler::DevToolsAgentHostCrashed) with
+    /// the status a POSIX renderer's OOM crash has, "crashed", and its
+    /// errorCode, 5 - both as Chrome 157.0.8103.51 on macOS sends them for a
+    /// page that exhausts its heap (tmp/oom418-probe result-chrome-promise.txt,
+    /// [ruling oom418-1] R4). The targets stay listed, attached, until
+    /// closed; no detach and no targetDestroyed follow (the same probe).
+    fn rendererCrashed(self: *Server, context: *targets.Context) void {
+        if (context.crashed) return;
+        context.crashed = true;
+        for (self.target_list.items) |t| {
+            if (t.context != context or t.type != .page or t.crashed) continue;
+            t.crashed = true;
+            for (self.sessions.items) |s| {
+                if (s.target == t) s.emit(protocol.Inspector.targetCrashed, .{});
+            }
+            for (self.sessions.items) |s| {
+                const filter = s.discover orelse continue;
+                if (filter.matches(t.type)) s.emit(protocol.Target.targetCrashed, .{ .targetId = t.id.slice(), .status = "crashed", .errorCode = 5 });
+            }
         }
     }
 
