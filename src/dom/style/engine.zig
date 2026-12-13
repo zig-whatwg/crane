@@ -1783,10 +1783,14 @@ fn singletonKey(document: *runtime.Instance) [5]u64 {
 
 /// What resolving one lineage shares.
 const Resolution = struct {
-    /// The update walk's ancestor filter for the element being resolved
-    /// (ancestor_filter.Walk): a candidate it rules out is not matched.
-    /// Null for every other resolution, whose candidates are all matched.
-    ancestor_filter: ?*const ancestor_filter.Filter = null,
+    /// The update walk's ancestor filter (ancestor_filter.Walk) for
+    /// `ancestor_node`, the element being resolved: a candidate it rules out
+    /// is not matched. Asked for only when a candidate has ancestor hashes
+    /// (matchContents), so a resolution that matches none costs the walk
+    /// nothing ([ruling load119-42]). Null for every other resolution,
+    /// whose candidates are all matched.
+    ancestor_walk: ?*ancestor_filter.Walk = null,
+    ancestor_node: ?*NodeBase = null,
     allocator: Allocator,
     document: *runtime.Instance,
     engine: *StyleEngine,
@@ -2029,7 +2033,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
 /// resolvedStyle, with the update walk's ancestor filter for `element`
 /// itself (UpdateWalk.update): the lineage above it, resolved here when its
 /// caches are stale, is matched unfiltered.
-fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, filter: ?*const ancestor_filter.Filter) Error!?*const ComputedStyle {
+fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk) Error!?*const ComputedStyle {
     const node = instance_bridge.getNodeBase(element) orelse return null;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
@@ -2122,7 +2126,8 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, filter: ?*co
         // the lineage's first entry (index 0; the root is the last): only
         // that element's candidates, and its pseudo-elements' after the
         // loop, are filtered.
-        res.ancestor_filter = if (i == 0) filter else null;
+        res.ancestor_walk = if (i == 0) walk else null;
+        res.ancestor_node = entry.node;
         // H-R3-ENGINE-KEY: the element's own animation component, and its
         // parent's style serial (an animated parent resolves alone).
         const animated = animation_reader.component(e, null);
@@ -4355,6 +4360,10 @@ fn matchContents(res: *Resolution, matcher: *selector_matching.StyleMatcher, ele
             return m.matches(args.element, args.complex, args.pseudo);
         }
     };
+    // The walk's ancestor filter, asked for at the first candidate with
+    // ancestor hashes.
+    var filter: ?*const ancestor_filter.Filter = null;
+    var filter_asked = false;
     for (res.candidates.items) |index| {
         const rule = &contents.rules.items[index];
         // The walk's ancestor filter: a hash of the rule's ancestor
@@ -4362,7 +4371,11 @@ fn matchContents(res: *Resolution, matcher: *selector_matching.StyleMatcher, ele
         // SelectorFilter::FastRejectSelector). Debug builds match every
         // rejected candidate too: a rejection of a matching rule is a wrong
         // style, and panics there.
-        if (res.ancestor_filter) |filter| if (rule.ancestor_hashes.len != 0 and rule.ancestor_hashes.rejectedBy(filter)) {
+        if (rule.ancestor_hashes.len != 0) if (res.ancestor_walk) |walk| if (!filter_asked) {
+            filter_asked = true;
+            filter = walk.filterFor(res.ancestor_node.?);
+        };
+        if (filter) |f| if (rule.ancestor_hashes.len != 0 and rule.ancestor_hashes.rejectedBy(f)) {
             if (builtin.mode == .debug) {
                 if (res.engine.rare) |rare| rare.ancestor_filter_rejections += 1;
                 var check = matcher.*;
@@ -5006,9 +5019,7 @@ const UpdateWalk = struct {
         if (builtin.mode == .debug) countWalkVisit(element);
         // Walked: no mark of the invalidation's is left on it.
         if (element_style.existingOf(element)) |state| state.walk = .{};
-        const filter = if (self.filter) |walk| walk.enter(node) else null;
-        defer if (self.filter) |walk| walk.push(node);
-        _ = resolvedStyleIn(element, null, filter) catch return false;
+        _ = resolvedStyleIn(element, null, self.filter) catch return false;
         if (self.generated == null) self.generated = generatedPseudoRules(node);
         const state = element_style.existingOf(element) orelse return false;
         const any_volatile = if (state.cached) |cached| cached.@"volatile" else false;
@@ -5034,7 +5045,7 @@ const UpdateWalk = struct {
         // starting-style.html, Chrome 157 1/1).
         if (selectKind(element) == .drop_down) try addPseudo(allocator, &self.names, "picker");
         try addViewTransitionPseudos(allocator, &self.names, node);
-        for (self.names.items) |n| _ = resolvedStyleIn(element, n, filter) catch continue;
+        for (self.names.items) |n| _ = resolvedStyleIn(element, n, self.filter) catch continue;
         return any_volatile;
     }
 };

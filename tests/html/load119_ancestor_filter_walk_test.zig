@@ -284,17 +284,19 @@ const FailOnce = struct {
     }
 };
 
-/// Walks `nodes` as the update walk does: every filter `enter` hands out
-/// holds every ancestor of its element.
-fn walkChecked(walk: *Walk, nodes: []const *dom.NodeBase, fail_index: usize) !void {
-    for (nodes) |node| {
-        if (walk.enter(node)) |filter| {
+/// Asks `walk` for the filter of every `stride`th node of `nodes`, in tree
+/// order, as the update walk does for the elements it matches candidates
+/// with ancestor hashes for: every filter it hands out holds every ancestor
+/// of its element.
+fn walkChecked(walk: *Walk, nodes: []const *dom.NodeBase, fail_index: usize, stride: usize) !void {
+    for (nodes, 0..) |node, i| {
+        if (i % stride != 0) continue;
+        if (walk.filterFor(node)) |filter| {
             if (!holdsAncestors(filter, node)) {
-                std.debug.print("allocation {d} failing: a filter misses an ancestor of a <{s}>\n", .{ fail_index, dom.element_data.of(node.registeredInstance().?).?.localName() });
+                std.debug.print("allocation {d} failing (every {d}th): a filter misses an ancestor of a <{s}>\n", .{ fail_index, stride, dom.element_data.of(node.registeredInstance().?).?.localName() });
                 return error.FalseNegative;
             }
         }
-        walk.push(node);
     }
 }
 
@@ -305,21 +307,23 @@ fn sweepFailures(root: *dom.NodeBase) !void {
     var nodes: std.ArrayList(*dom.NodeBase) = .empty;
     defer nodes.deinit(testing.allocator);
     try elementsInOrder(root, &nodes);
-    var fail_index: usize = 0;
-    while (true) : (fail_index += 1) {
-        var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
-        var walk: Walk = .{ .allocator = failing.allocator() };
-        defer walk.deinit();
-        try walkChecked(&walk, nodes.items, fail_index);
-        if (!failing.has_induced_failure) break;
-    }
-    fail_index = 0;
-    while (true) : (fail_index += 1) {
-        var once: FailOnce = .{ .child = testing.allocator, .fail_at = fail_index };
-        var walk: Walk = .{ .allocator = once.allocator() };
-        defer walk.deinit();
-        try walkChecked(&walk, nodes.items, fail_index);
-        if (!once.failed) break;
+    for ([_]usize{ 1, 2, 3 }) |stride| {
+        var fail_index: usize = 0;
+        while (true) : (fail_index += 1) {
+            var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
+            var walk: Walk = .{ .allocator = failing.allocator() };
+            defer walk.deinit();
+            try walkChecked(&walk, nodes.items, fail_index, stride);
+            if (!failing.has_induced_failure) break;
+        }
+        fail_index = 0;
+        while (true) : (fail_index += 1) {
+            var once: FailOnce = .{ .child = testing.allocator, .fail_at = fail_index };
+            var walk: Walk = .{ .allocator = once.allocator() };
+            defer walk.deinit();
+            try walkChecked(&walk, nodes.items, fail_index, stride);
+            if (!once.failed) break;
+        }
     }
 }
 
@@ -362,7 +366,7 @@ fn markedSubtreesShareTheFilter() !void {
     // toggle marks the 100 titles, each a marked root with a link inside.
     try page.run(
         \\window.mql = matchMedia('all');
-        \\document.head.innerHTML = '<style>.card { transition: opacity 0.2s } .section.zone .title { color: rgb(0, 120, 0) }</style>';
+        \\document.head.innerHTML = '<style>.card { transition: opacity 0.2s } .section.zone .title { color: rgb(0, 120, 0) } .card a { margin-left: 1px }</style>';
         \\let html = '<div id="host"><div class="section">';
         \\for (let i = 0; i < 100; i++) html += '<div class="card"><h3 class="title"><a href="#a' + i + '">t' + i + '</a></h3><p class="meta">m</p></div>';
         \\document.body.innerHTML = html + '</div></div>';
@@ -373,11 +377,14 @@ fn markedSubtreesShareTheFilter() !void {
         \\document.querySelector('.section').classList.add('zone');
         \\document.body.clientHeight;
         \\if (getComputedStyle(document.querySelectorAll('.title')[57]).color !== 'rgb(0, 120, 0)') throw new Error('title 57');
+        \\const link = document.querySelectorAll('.title a')[57];
+        \\if (getComputedStyle(link).color !== 'rgb(0, 120, 0)' || getComputedStyle(link).marginLeft !== '1px') throw new Error('title 57 link: ' + getComputedStyle(link).color + ' ' + getComputedStyle(link).marginLeft);
     );
     const pushes = (try filterPushes(page)) - before;
-    // Shared: the first title's 5 ancestors, then per title its card, the
-    // title and its link - about 300. One filter per title pushed each
-    // title's whole chain: 7 a title, 700.
+    // Shared, and asked for each link `.card a` is a candidate for: the
+    // first link's 6 ancestors, then per link its card and title - about
+    // 200. One filter per title pushed each title's whole chain: 7 a
+    // title, 700.
     if (pushes > 400) std.debug.print("100 marked titles: the ancestor filters pushed {d} elements\n", .{pushes});
     try testing.expect(pushes > 0);
     try testing.expect(pushes <= 400);
