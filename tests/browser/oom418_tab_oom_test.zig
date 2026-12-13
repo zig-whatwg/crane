@@ -25,6 +25,7 @@ const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
 const platform = @import("platform");
+const storage = @import("storage");
 
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 });
 
@@ -214,4 +215,210 @@ test "a crashed Browser's localStorage writes of its crashing task are lost, its
     var read_lost: StorageJob = .{ .source = "localStorage.getItem('lost') === null" };
     try storageCall(b, &read_lost);
     try testing.expect(read_lost.result);
+    // B read its own cached copy of the area, which it loaded for the
+    // storage event of A's 'kept' (the event's storageArea); the Profile's
+    // area itself - what a Browser that loads it now reads - must hold the
+    // same.
+    try expectShared(profile, "kept", "1");
+    try expectShared(profile, "lost", null);
+}
+
+// ---------------------------------------------------------------------------
+// The storage test's leads (escalated 2026-12-13): each one injected, so its
+// run is the same every time.
+// ---------------------------------------------------------------------------
+
+/// The storage key of `StorageJob.page_url`'s documents (origin and top-level
+/// site http://127.0.0.1). Every test that reads 'lost' reads 'kept' too, so
+/// a wrong key cannot pass for a write that is missing.
+const page_key = storage.StorageKey.initBorrowed("http://127.0.0.1", "http://127.0.0.1", false);
+
+/// `name`'s value in `profile`'s shared localStorage area of the page's key,
+/// read under the area's lock - what a Browser that loads the area now
+/// reads, no Browser's cached copy between - is `expected` (null: absent).
+fn expectShared(profile: *browser_mod.Profile, name: []const u8, expected: ?[]const u8) !void {
+    const shared = profile.scope.existing(storage.UserAgentStorage) orelse return error.NoSharedStorage;
+    var map = std.StringHashMap([]u8).init(testing.allocator);
+    defer {
+        var it = map.iterator();
+        while (it.next()) |entry| {
+            testing.allocator.free(entry.key_ptr.*);
+            testing.allocator.free(entry.value_ptr.*);
+        }
+        map.deinit();
+    }
+    if (!try storage.standard.copyLocalArea(shared, page_key, &map, testing.allocator)) return error.NoStorageKey;
+    try testing.expectEqualStrings(expected orelse "(absent)", map.get(name) orelse "(absent)");
+}
+
+/// Run `body` on a thread of its own: a test that makes a Browser on its own
+/// thread, with no BrowserHost, starts it there (tests/AGENTS.md: a test
+/// that needs a fresh per-thread state).
+fn onFreshThread(comptime body: fn () anyerror!void) !void {
+    const Run = struct {
+        failure: ?anyerror = null,
+        fn thread(self: *@This()) void {
+            body() catch |err| {
+                self.failure = err;
+            };
+        }
+    };
+    var run: Run = .{};
+    const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
+    thread.join();
+    if (run.failure) |err| return err;
+}
+
+/// A Browser this thread drives - the test turns its loop - with A's memory
+/// limit, its page made on `StorageJob.page_url`.
+fn openDirect(profile: ?*browser_mod.Profile) !*Browser {
+    const b = try Browser.init(testing.allocator, .{ .snapshot_path = "", .profile = profile, .js_memory_limit = memory_limit });
+    errdefer b.deinit();
+    try b.navigateWithOptions(StorageJob.page_url, .window, .{ .skip_load = true });
+    const page = b.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = StorageJob.page_url });
+    return b;
+}
+
+/// `source` on `b`'s page, outside a task, then the end of a task: one turn
+/// of the loop, whose first step it is (EventLoop.runOnceBlocking step 1) -
+/// its localStorage writes reach the Profile's area there.
+fn writeAndEnd(b: *Browser, source: []const u8) !void {
+    const page = b.current_context orelse return error.NoPage;
+    const text = try page.evaluateScriptToString(source, testing.allocator);
+    testing.allocator.free(text);
+    _ = try b.runEventLoopBlocking(10);
+}
+
+/// A page's script that reaches the memory limit: its array grows without
+/// bound.
+const runaway_source = "const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });";
+
+/// A task that runs `source` on its Browser's page.
+const ScriptTask = struct {
+    browser: *Browser,
+    source: []const u8,
+
+    fn run(data: ?*anyopaque) void {
+        const self: *ScriptTask = @ptrCast(@alignCast(data.?));
+        const page = self.browser.current_context orelse return;
+        const text = page.evaluateScriptToString(self.source, testing.allocator) catch return;
+        testing.allocator.free(text);
+    }
+};
+
+fn dropNothing(_: ?*anyopaque) void {}
+
+/// The task whose script kills the agent and what `then` posts after it,
+/// posted together by a task of the loop's own queue: only a drain
+/// (EventLoop.runOnceBlocking step 2) runs a queued task, and step 3b takes
+/// what was posted meanwhile as one batch (EventLoop.runPostedWith) - so
+/// they run in one batch, in that order, whatever the timing.
+const PostedTogether = struct {
+    browser: *Browser,
+    killer: *ScriptTask,
+    then: *const fn (self: *PostedTogether) void,
+    ran_after: bool = false,
+
+    fn queue(self: *PostedTogether) void {
+        self.browser.event_loop.?.eventLoop().queueTask(.{ .callback = run, .context = self, .source = .internal });
+    }
+
+    fn run(data: ?*anyopaque) void {
+        const self: *PostedTogether = @ptrCast(@alignCast(data.?));
+        const sink = self.browser.event_loop.?.taskSink();
+        _ = sink.post(.{ .run = ScriptTask.run, .drop = dropNothing, .data = self.killer, .source = .internal });
+        self.then(self);
+    }
+
+    /// `then`: a task that records that it ran.
+    fn postRecorder(self: *PostedTogether) void {
+        const sink = self.browser.event_loop.?.taskSink();
+        _ = sink.post(.{ .run = record, .drop = dropNothing, .data = self, .source = .internal });
+    }
+
+    fn record(data: ?*anyopaque) void {
+        const self: *PostedTogether = @ptrCast(@alignCast(data.?));
+        self.ran_after = true;
+    }
+
+    /// `then`: a critical memory-pressure event from the Browser's platform,
+    /// whose PlatformEvents posts its tasks to the loop's sink - the
+    /// collection (a full GC), the release, and the eviction of the cached
+    /// storage areas no Storage object uses.
+    fn postCriticalPressure(self: *PostedTogether) void {
+        const events = browser_mod.platform_events.of(self.browser.scope) orelse return;
+        const sink = events.eventSink();
+        const event: platform.PlatformEvent = .{ .kind = .memory_pressure, .memory_pressure = .critical };
+        sink.post(sink.context, &event);
+    }
+};
+
+/// Turn `b`'s loop until its agent is killed (Browser.crashed).
+fn turnUntilCrashed(b: *Browser) !void {
+    const start = platform.monotonicNow().ns;
+    while (b.crashed() == null) {
+        if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
+        _ = try b.runEventLoopBlocking(50);
+    }
+}
+
+fn leadB() !void {
+    const b = try openDirect(null);
+    defer b.deinit();
+    var killer: ScriptTask = .{ .browser = b, .source = runaway_source };
+    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = PostedTogether.postRecorder };
+    together.queue();
+    try turnUntilCrashed(b);
+    try testing.expect(!together.ran_after);
+}
+
+test "lead b: a task posted with the one whose script reaches the memory limit, after it, never runs" {
+    try onFreshThread(leadB);
+}
+
+fn leadA() !void {
+    const profile = try browser_mod.Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const b = try openDirect(profile);
+    defer b.deinit();
+    try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
+    try expectShared(profile, "kept", "1");
+    var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', '1'); " ++ runaway_source };
+    var together: PostedTogether = .{ .browser = b, .killer = &killer, .then = PostedTogether.postCriticalPressure };
+    together.queue();
+    try turnUntilCrashed(b);
+    // After the kill and the pressure event's tasks, before the end.
+    try expectShared(profile, "kept", "1");
+    try expectShared(profile, "lost", null);
+}
+
+test "lead a: a critical memory-pressure event right after the kill - its GC, then its eviction of unused cached areas - writes none of the killed task's localStorage" {
+    try onFreshThread(leadA);
+}
+
+fn leadD() !void {
+    const profile = try browser_mod.Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const b = try openDirect(profile);
+    var ended = false;
+    defer if (!ended) b.deinit();
+    try writeAndEnd(b, "localStorage.setItem('kept', '1'); true");
+    // The crashing task, from the loop's own queue: its write, then its
+    // runaway.
+    var killer: ScriptTask = .{ .browser = b, .source = "localStorage.setItem('lost', '1'); " ++ runaway_source };
+    b.event_loop.?.eventLoop().queueTask(.{ .callback = ScriptTask.run, .context = &killer, .source = .internal });
+    try turnUntilCrashed(b);
+    // Before the end: the task's end wrote nothing.
+    try expectShared(profile, "kept", "1");
+    try expectShared(profile, "lost", null);
+    ended = true;
+    b.deinit();
+    // After it.
+    try expectShared(profile, "kept", "1");
+    try expectShared(profile, "lost", null);
+}
+
+test "lead d: a crashed Browser's end writes none of its crashing task's localStorage - read after the end, the Profile's area holds the earlier task's write alone" {
+    try onFreshThread(leadD);
 }
