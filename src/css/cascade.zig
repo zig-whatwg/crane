@@ -655,8 +655,12 @@ fn collectCustomCandidates(allocator: Allocator, matched: []const Matched) Alloc
         var it = m.block.customs();
         while (it.next()) |d| try candidates.append(allocator, .{ .decl = d, .priority = priority(m.source, d.important), .source = &m.source });
     }
+    // By (name hash, name): equal names together, most compares settled by
+    // an integer (GH #426); resolveCustomProperties puts its changes back in
+    // code-point order for the records.
     std.mem.sortUnstable(CustomCandidate, candidates.items, {}, struct {
         fn lessThan(_: void, a: CustomCandidate, b: CustomCandidate) bool {
+            if (a.decl.name.hash != b.decl.name.hash) return a.decl.name.hash < b.decl.name.hash;
             switch (std.mem.order(u8, a.decl.name.bytes, b.decl.name.bytes)) {
                 .lt => return true,
                 .gt => return false,
@@ -1163,7 +1167,7 @@ const Builder = struct {
         while (first < self.custom_candidates.len) {
             const name = self.custom_candidates[first].decl.name;
             var end = first + 1;
-            while (end < self.custom_candidates.len and std.mem.eql(u8, self.custom_candidates[end].decl.name.bytes, name.bytes)) end += 1;
+            while (end < self.custom_candidates.len and sameName(self.custom_candidates[end].decl.name, name)) end += 1;
             if (parent_record) |r| if (self.restatesInherited(r, self.custom_candidates[first])) {
                 self.custom_restated += 1;
                 first = end;
@@ -1192,10 +1196,19 @@ const Builder = struct {
         };
         const name = strongest.decl.name.bytes;
         if (self.registration(name)) |reg| if (!reg.inherits or !reg.syntax.universal) return false;
-        return switch (parent_record.lookup(name)) {
+        return switch (parent_record.lookupHashed(name, strongest.decl.name.hash)) {
             .value => |v| v == text,
             else => false,
         };
+    }
+
+    fn sameName(a: *const custom_mod.Text, b: *const custom_mod.Text) bool {
+        return a == b or (a.hash == b.hash and std.mem.eql(u8, a.bytes, b.bytes));
+    }
+
+    /// Code-point order, which a record's entries keep (CustomProperties.create).
+    fn byName(_: void, a: custom_mod.CustomProperties.Entry, b: custom_mod.CustomProperties.Entry) bool {
+        return std.mem.order(u8, a.name.bytes, b.name.bytes) == .lt;
     }
 
     fn resolveCustomProperties(self: *Builder) Allocator.Error!void {
@@ -1229,13 +1242,17 @@ const Builder = struct {
                 if (!sameText(state.value, reg.?.initial)) try own.append(allocator, .{ .name = state.name, .value = state.value });
                 continue;
             }
-            const inherited: ?*custom_mod.Text = if (parent_record) |r| switch (r.lookup(state.name.bytes)) {
+            const inherited: ?*custom_mod.Text = if (parent_record) |r| switch (r.lookupHashed(state.name.bytes, state.name.hash)) {
                 .value => |v| v,
                 .invalid => null,
                 .absent => if (reg) |g| g.initial else null,
             } else if (reg) |g| g.initial else null;
             if (!sameText(state.value, inherited)) try changes.append(allocator, .{ .name = state.name, .value = state.value });
         }
+        // The states are in hash order (collectCustomCandidates); a record's
+        // entries are in code-point order.
+        std.mem.sortUnstable(custom_mod.CustomProperties.Entry, own.items, {}, byName);
+        std.mem.sortUnstable(custom_mod.CustomProperties.Entry, changes.items, {}, byName);
         if (own.items.len != 0) self.style.custom_own = try custom_mod.CustomProperties.create(allocator, null, own.items);
         if (changes.items.len == 0) {
             if (parent_record) |r| {
@@ -1422,12 +1439,18 @@ const Builder = struct {
         return text;
     }
 
+    /// The state of `name`, by (hash, name): the order collectCustomCandidates
+    /// sorts the candidates in.
     fn findCustom(self: *const Builder, name: []const u8) ?usize {
+        if (self.custom_states.items.len == 0) return null;
+        const hash = custom_mod.nameHash(name);
         var lo: usize = 0;
         var hi = self.custom_states.items.len;
         while (lo < hi) {
             const mid = lo + (hi - lo) / 2;
-            switch (std.mem.order(u8, self.custom_states.items[mid].name.bytes, name)) {
+            const at = self.custom_states.items[mid].name;
+            const order: std.math.Order = if (at.hash != hash) std.math.order(at.hash, hash) else std.mem.order(u8, at.bytes, name);
+            switch (order) {
                 .eq => return mid,
                 .lt => lo = mid + 1,
                 .gt => hi = mid,
