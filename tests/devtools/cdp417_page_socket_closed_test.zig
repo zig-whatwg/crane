@@ -17,11 +17,13 @@
 //! answered. DevToolsHttpHandler's DevToolsAgentHostClientImpl::
 //! AgentHostClosed sends that event and closes the connection
 //! (ServerWrapper::Close; content/browser/devtools/devtools_http_handler.cc,
-//! BSD-3). Chrome sends Inspector.detached {reason: "Render process gone."}
-//! first, from RenderFrameDevToolsAgentHost::RenderProcessExited: its tab's
-//! renderer process ends. No renderer ends when a Crane tab closes (a
-//! renderer is a Browser on a thread of its own, which keeps running), so
-//! that one has no counterpart here.
+//! BSD-3). When the tab was alone in its renderer process, Chrome sends
+//! Inspector.detached {reason: "Render process gone."} first, from
+//! RenderFrameDevToolsAgentHost::RenderProcessExited, as that process ends;
+//! a same-origin popup that shares its opener's process gets target_closed
+//! alone (probe2.mjs -> result-chrome-2.txt E). No renderer ends when a
+//! Crane tab closes (a renderer is a Browser on a thread of its own, which
+//! keeps running), so that event has no counterpart here.
 
 const std = @import("std");
 const testing = std.testing;
@@ -97,6 +99,30 @@ const Fixture = struct {
         defer version.deinit();
         try testing.expectEqualStrings("Crane/0.1", cdp.stringAt(version.value, "result.product").?);
     }
+
+    /// Keep the Browser's thread busy for `ms` in the first tab, so that a
+    /// tab Target.createTarget reserves now is not made yet: its target is
+    /// pending, and Target.closeTarget removes it at once, inside the
+    /// command (Server.cancelPendingTab). The busy evaluate's answer comes
+    /// later; the client keeps it queued.
+    fn holdBrowserThread(self: *Fixture, ms: u32) !void {
+        const list = try self.browser.call("Target.getTargets", "{}", "");
+        defer list.deinit();
+        const infos = cdp.at(list.value, "result.targetInfos").?.array.items;
+        const first = for (infos) |info| {
+            if (std.mem.eql(u8, cdp.stringAt(info, "type").?, "page")) break cdp.stringAt(info, "targetId").?;
+        } else return error.NoFirstTab;
+        var params_buffer: [128]u8 = undefined;
+        const params = try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{first});
+        const attached = try self.browser.call("Target.attachToTarget", params, "");
+        defer attached.deinit();
+        const session = cdp.stringAt(attached.value, "result.sessionId").?;
+        var message_buffer: [256]u8 = undefined;
+        const message = try std.fmt.bufPrint(&message_buffer, "{{\"id\":7000,\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"const t = Date.now(); while (Date.now() - t < {d}) {{}}\"}},\"sessionId\":\"{s}\"}}", .{ ms, session });
+        try self.browser.sendText(message);
+        // The evaluate reaches the Browser's thread before the tab's making.
+        platform.sleepThread(100 * std.time.ns_per_ms);
+    }
 };
 
 /// What came on a socket within a wait.
@@ -131,13 +157,13 @@ fn receiveWithin(client: *cdp.Client, ms: i64) !Arrival {
     }
 }
 
-/// The page socket hears Inspector.detached {reason: target_closed}, then
-/// the TCP end - Chrome's order (result-chrome-1.txt) - each within the
-/// wait. `answers_allowed`: answers to commands sent before the close may
-/// come first (a command the close overtook is dropped, never answered
-/// after the event).
-fn expectDetachedThenEnd(client: *cdp.Client, allocator: std.mem.Allocator) !void {
-    var saw_detached = false;
+/// The page socket hears Inspector.detached with each of `reasons`, in
+/// order, then the TCP end - Chrome's order (result-chrome-1.txt, -3.txt) -
+/// each within the wait. Answers to commands sent before the close may come
+/// first; none comes after the first event (a command the close overtook is
+/// dropped, never answered).
+fn expectDetachedThenEnd(client: *cdp.Client, allocator: std.mem.Allocator, reasons: []const []const u8) !void {
+    var seen: usize = 0;
     while (true) {
         switch (try receiveWithin(client, wait_ms)) {
             .message => |text| {
@@ -145,34 +171,45 @@ fn expectDetachedThenEnd(client: *cdp.Client, allocator: std.mem.Allocator) !voi
                 const parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
                 defer parsed.deinit();
                 const method = cdp.stringAt(parsed.value, "method") orelse {
-                    // An answer: only before the event.
-                    if (saw_detached) {
+                    // An answer: only before the first event.
+                    if (seen > 0) {
                         std.debug.print("an answer after Inspector.detached: {s}\n", .{text});
                         return error.AnswerAfterDetached;
                     }
                     continue;
                 };
                 if (!std.mem.eql(u8, method, "Inspector.detached")) {
-                    if (saw_detached) return error.EventAfterDetached;
+                    if (seen > 0) return error.EventAfterDetached;
                     continue;
                 }
-                try testing.expectEqualStrings("target_closed", cdp.stringAt(parsed.value, "params.reason").?);
-                if (saw_detached) return error.DetachedTwice;
-                saw_detached = true;
+                if (seen == reasons.len) return error.DetachedTooOften;
+                try testing.expectEqualStrings(reasons[seen], cdp.stringAt(parsed.value, "params.reason").?);
+                seen += 1;
             },
             .end => {
-                if (!saw_detached) return error.EndedWithoutDetached;
+                if (seen != reasons.len) {
+                    std.debug.print("the page socket ended after {d} of {d} Inspector.detached\n", .{ seen, reasons.len });
+                    return error.EndedEarly;
+                }
                 return;
             },
             // Chrome sends none: ServerWrapper::Close ends the TCP connection.
             .close_frame => return error.CloseFrame,
             .nothing => {
-                std.debug.print("the page socket: {s} in {d} ms\n", .{ if (saw_detached) "no end after Inspector.detached" else "no Inspector.detached", wait_ms });
+                std.debug.print("the page socket: {d} of {d} Inspector.detached and no end in {d} ms\n", .{ seen, reasons.len, wait_ms });
                 return error.NothingInTime;
             },
         }
     }
 }
+
+/// A tab's close ends no renderer (a Crane renderer outlives its last tab):
+/// target_closed alone, as Chrome's popup that shares its opener's process
+/// (result-chrome-2.txt E).
+const tab_closed = [_][]const u8{"target_closed"};
+/// A renderer that ends - a disposed context's Browser - is gone first, as
+/// Chrome's (result-chrome-3.txt G).
+const renderer_gone = [_][]const u8{ "Render process gone.", "target_closed" };
 
 test "a /devtools/page/<id> socket hears Inspector.detached (target_closed) and is closed when Target.closeTarget closes its target" {
     var gpa: LeakChecked = .init;
@@ -191,28 +228,109 @@ test "a /devtools/page/<id> socket hears Inspector.detached (target_closed) and 
     try testing.expectEqual(@as(i64, 2), cdp.at(two.value, "result.result.value").?.integer);
 
     try fx.closeTarget(id);
-    try expectDetachedThenEnd(page, allocator);
+    try expectDetachedThenEnd(page, allocator, &tab_closed);
     try fx.expectAlive();
 }
 
-test "Target.closeTarget sent on the page socket itself: answered, then Inspector.detached (target_closed) and the end" {
+test "Target.closeTarget sent on the page socket itself, its tab not made yet: answered, then Inspector.detached (target_closed) and the end" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     var fx = try Fixture.start(allocator);
     defer fx.stop();
 
+    // The tab is not made yet when the close comes: the command removes
+    // its own target, and with it the session it runs on.
+    try fx.holdBrowserThread(1500);
     var id_buffer: [32]u8 = undefined;
     const id = try fx.createTarget(&id_buffer);
     const page = try fx.openPage(allocator, id);
     defer page.close();
     var params_buffer: [96]u8 = undefined;
     const params = try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{id});
-    // The Target domain answers on every session (Chrome: result-chrome-1.txt B).
+    // The Target domain answers on every session; the answer comes before
+    // Inspector.detached (Chrome: result-chrome-1.txt B).
     const closed = try page.call("Target.closeTarget", params, "");
     defer closed.deinit();
     try testing.expect(cdp.at(closed.value, "result.success").?.bool);
-    try expectDetachedThenEnd(page, allocator);
+    try expectDetachedThenEnd(page, allocator, &tab_closed);
+    try fx.expectAlive();
+}
+
+test "a flat session's own Target.closeTarget and Target.detachFromTarget end it after their answers" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    var fx = try Fixture.start(allocator);
+    defer fx.stop();
+
+    // closeTarget of its own tab, not made yet: the command frees the
+    // session it runs on (Server.cancelPendingTab -> removeTarget ->
+    // detach), and is answered.
+    try fx.holdBrowserThread(1500);
+    var id_buffer: [32]u8 = undefined;
+    const id = try fx.createTarget(&id_buffer);
+    var params_buffer: [128]u8 = undefined;
+    const attach = try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{id});
+    const attached = try fx.browser.call("Target.attachToTarget", attach, "");
+    defer attached.deinit();
+    var session_buffer: [32]u8 = undefined;
+    const session = session_buffer[0..cdp.stringAt(attached.value, "result.sessionId").?.len];
+    @memcpy(session, cdp.stringAt(attached.value, "result.sessionId").?);
+    var close_buffer: [96]u8 = undefined;
+    const close = try std.fmt.bufPrint(&close_buffer, "{{\"targetId\":\"{s}\"}}", .{id});
+    const closed = try fx.browser.call("Target.closeTarget", close, session);
+    defer closed.deinit();
+    try testing.expect(cdp.at(closed.value, "result.success").?.bool);
+    const detached = try fx.browser.waitEvent("Target.detachedFromTarget");
+    defer detached.deinit();
+    try testing.expectEqualStrings(session, cdp.stringAt(detached.value, "params.sessionId").?);
+    try fx.expectAlive();
+
+    // detachFromTarget of itself, its tab made.
+    const other = try fx.createTarget(&id_buffer);
+    const attach_other = try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{other});
+    const attached_other = try fx.browser.call("Target.attachToTarget", attach_other, "");
+    defer attached_other.deinit();
+    const other_session = cdp.stringAt(attached_other.value, "result.sessionId").?;
+    const ready = try fx.browser.call("Runtime.evaluate", "{\"expression\":\"0\"}", other_session);
+    ready.deinit();
+    var detach_buffer: [96]u8 = undefined;
+    const detach = try std.fmt.bufPrint(&detach_buffer, "{{\"sessionId\":\"{s}\"}}", .{other_session});
+    const self_detached = try fx.browser.call("Target.detachFromTarget", detach, other_session);
+    defer self_detached.deinit();
+    try testing.expect(cdp.at(self_detached.value, "error") == null);
+    try fx.expectAlive();
+    try fx.closeTarget(other);
+    try fx.expectAlive();
+}
+
+test "Target.disposeBrowserContext ends the context's renderer: its tab's page socket hears Render process gone., then target_closed, then the end" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    var fx = try Fixture.start(allocator);
+    defer fx.stop();
+
+    const made = try fx.browser.call("Target.createBrowserContext", "{}", "");
+    defer made.deinit();
+    const context_id = cdp.stringAt(made.value, "result.browserContextId").?;
+    var params_buffer: [160]u8 = undefined;
+    const create = try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"about:blank\",\"browserContextId\":\"{s}\"}}", .{context_id});
+    const created = try fx.browser.call("Target.createTarget", create, "");
+    defer created.deinit();
+    const id = cdp.stringAt(created.value, "result.targetId").?;
+    const page = try fx.openPage(allocator, id);
+    defer page.close();
+    const ready = try page.call("Runtime.evaluate", "{\"expression\":\"0\"}", "");
+    ready.deinit();
+
+    var dispose_buffer: [96]u8 = undefined;
+    const dispose = try std.fmt.bufPrint(&dispose_buffer, "{{\"browserContextId\":\"{s}\"}}", .{context_id});
+    const disposed = try fx.browser.call("Target.disposeBrowserContext", dispose, "");
+    defer disposed.deinit();
+    try testing.expect(cdp.at(disposed.value, "error") == null);
+    try expectDetachedThenEnd(page, allocator, &renderer_gone);
     try fx.expectAlive();
 }
 
@@ -248,9 +366,11 @@ test "a command on a page socket at 0-1000 ms after its target closed is never d
         // A write after the server closed its end may fail: that is the
         // point - nothing on that socket is dispatched any more.
         page.sendText(commands[round % commands.len]) catch {};
-        // Whatever comes is the event and the end, never an answer to the
-        // late command (Chrome answers none: result-chrome-1.txt C).
-        try expectDetachedThenEnd(page, allocator);
+        // The event and the end. A late command the devtools thread took
+        // before the target went may be answered before the event (a
+        // Target.* one, answered there); none is answered after it, and
+        // none reaches the freed session (Chrome: result-chrome-1.txt C).
+        try expectDetachedThenEnd(page, allocator, &tab_closed);
         try fx.expectAlive();
     }
 }
@@ -304,7 +424,7 @@ test "page sockets a client keeps open over 120 closed targets: the server's des
         };
         try fx.closeTarget(id);
         // The server ends its side; the client's side stays open.
-        try expectDetachedThenEnd(page, allocator);
+        try expectDetachedThenEnd(page, allocator, &tab_closed);
     }
     // The server holds none of them: its connection threads are the
     // browser socket's, and the only new descriptors are the client's.
