@@ -173,19 +173,14 @@ test "a counter that saw more than 255 adds stays set while its first hash is st
     for (0..300) |_| filter.add(x);
     for (0..300) |_| filter.remove(x);
     try testing.expect(filter.mightContain(x));
-    // Forced collisions: 300 different hashes in both of x's slots.
+    // Forced collisions: x and 255 other hashes in both of x's slots (they
+    // differ in the top byte, which no slot reads) - 256 adds to each.
     var collided = Filter.init();
     collided.add(x);
     const slot1 = x & 0xfff;
     const slot2 = (x >> 12) & 0xfff;
-    for (0..300) |i| {
-        const other: u32 = @intCast(slot1 | (slot2 << 12) | ((i + 1) << 24));
-        collided.add(other);
-    }
-    for (0..300) |i| {
-        const other: u32 = @intCast(slot1 | (slot2 << 12) | ((i + 1) << 24));
-        collided.remove(other);
-    }
+    for (1..256) |top| collided.add(slot1 | (slot2 << 12) | (@as(u32, @intCast(top)) << 24));
+    for (1..256) |top| collided.remove(slot1 | (slot2 << 12) | (@as(u32, @intCast(top)) << 24));
     try testing.expect(collided.mightContain(x));
 }
 
