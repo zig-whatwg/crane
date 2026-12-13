@@ -4811,6 +4811,12 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     try collectMarked(allocator, root, true, &subtrees);
     var walk: UpdateWalk = .{ .allocator = allocator };
     defer walk.deinit();
+    // One ancestor filter for every subtree this update walks: a root next
+    // to the last pushes only the ancestors they do not share, not its
+    // whole chain and a fresh 4 KB filter ([ruling load119-42]).
+    var filter: ancestor_filter.Walk = .{ .allocator = allocator };
+    defer filter.deinit();
+    defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
     var any_volatile = false;
     var i: usize = 0;
     while (i < subtrees.items.len) : (i += 1) {
@@ -4838,7 +4844,7 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
             try collectMarked(allocator, node, false, &subtrees);
             continue;
         }
-        if (try updateSubtree(allocator, node)) any_volatile = true;
+        if (try updateSubtreeWith(allocator, node, &filter)) any_volatile = true;
         // Bounded: past it the rest resolve when read, or at the next full
         // update.
         if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
@@ -4938,13 +4944,20 @@ fn shadowIncludingInclusiveAncestor(ancestor: *NodeBase, node: *NodeBase) bool {
 /// `root` (and the pseudo-element styles each has cached). Returns whether
 /// any resolved style is volatile.
 fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
-    var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
-    defer nodes.deinit();
-    // In tree order: the ancestor filter follows the walk down and up.
     var filter: ancestor_filter.Walk = .{ .allocator = allocator };
     defer filter.deinit();
     defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
-    var walk: UpdateWalk = .{ .allocator = allocator, .filter = &filter };
+    return updateSubtreeWith(allocator, root, &filter);
+}
+
+/// updateSubtree with the ancestor filter of the update it is part of:
+/// one update's subtrees share one, which re-syncs to each subtree's root
+/// (ancestor_filter.Walk.enter; [ruling load119-42]).
+fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_filter.Walk) !bool {
+    var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
+    defer nodes.deinit();
+    // In tree order: the ancestor filter follows the walk down and up.
+    var walk: UpdateWalk = .{ .allocator = allocator, .filter = filter };
     defer walk.deinit();
     var any_volatile = false;
     for (nodes.items()) |node| {
