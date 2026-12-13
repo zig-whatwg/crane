@@ -15,6 +15,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
+const runtime = @import("runtime");
 const dom = @import("dom");
 const helpers = @import("edges_node_holders_helpers.zig");
 
@@ -25,14 +26,15 @@ fn rejections(page: helpers.Page) !usize {
     return rare.ancestor_filter_rejections;
 }
 
-/// 200 `.item` elements, one of them inside a `.zz`, and a rule for
-/// `.zz .item` that only that one matches.
+/// 200 `.item` elements, one of them inside a `.zz`, a rule for `.zz .item`
+/// that only that one matches, and a transition (so a geometry read runs
+/// the update walk, not only the read element's lineage).
 fn openItems() !helpers.Page {
     const page = try helpers.Page.open();
     errdefer page.close();
     try page.run(
         \\window.mql = matchMedia('all');
-        \\document.head.innerHTML = '<style>.item { color: rgb(1, 2, 3) } .zz .item { color: rgb(9, 9, 9) } .zz .item::before { content: "z" }</style>';
+        \\document.head.innerHTML = '<style>.item { color: rgb(1, 2, 3); transition: opacity 0.2s } .zz .item { color: rgb(9, 9, 9) } .zz .item::before { content: "z" }</style>';
         \\let html = '<div class="zz"><p><span class="item" id="inside">in</span></p></div>';
         \\for (let i = 0; i < 199; i++) html += '<div><span class="item">i' + i + '</span></div>';
         \\document.body.innerHTML = html;
@@ -90,4 +92,62 @@ fn movedIntoAncestorMatches() !void {
 
 test "an element moved under an ancestor, or whose parent gains the class, matches that ancestor's rule after the walk" {
     try helpers.onFreshThread(movedIntoAncestorMatches);
+}
+
+/// How many styles `source`, the event loop's turns until it is idle, and a
+/// geometry read resolved (the realm's style serial counter).
+fn resolutionsDuring(page: helpers.Page, source: []const u8) !u64 {
+    const realm = page.browser.current_context.?.document_instance.?.ctx;
+    const before = dom.animations.effect_stack.nextStyleSerial(realm);
+    if (before == 0) return error.NoStyleSerialCounter;
+    try page.run(source);
+    try page.settle();
+    try page.run("document.body.clientHeight;");
+    const after = dom.animations.effect_stack.nextStyleSerial(realm);
+    return after - before - 1;
+}
+
+fn rejectedPositionalRuleReadsNoPosition() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    // `.list > li:nth-child(2n)` names an ancestor no item has (the list's
+    // id is "list", its class nothing): the walk's filter rejects it for
+    // every item before :nth-child is evaluated, so no item records that
+    // it read its position - as Blink's SelectorFilter rejects a rule
+    // before SelectorChecker sets ChildrenAffectedByForwardPositionalRules
+    // (element_rule_collector.cc, selector_checker.cc; read for the
+    // design). Before the filter engaged, every item read it, and a
+    // prepend resolved all 300 again (stylerecalc1_forced_read_test).
+    try page.run(
+        \\document.head.innerHTML = '<style>.list > li:nth-child(2n) { color: rgb(0, 128, 0) } #list > li:first-child { color: rgb(1, 2, 3) } li { transition: opacity 0.2s }</style>';
+        \\let items = '';
+        \\for (let i = 0; i < 300; i++) items += '<li id="item' + i + '"><a><b>x</b></a><p>y</p></li>';
+        \\const list = document.createElement('ul');
+        \\list.id = 'list';
+        \\list.innerHTML = items;
+        \\document.body.append(list);
+        \\document.body.clientHeight;
+        \\document.documentElement.style.setProperty('--walk', '1');
+        \\document.body.clientHeight;
+    );
+    // A new first item: it and its subtree, and the old first item's
+    // (:first-child no longer matches it) - not the other 299.
+    const count = try resolutionsDuring(page, "const li = document.createElement('li'); li.id = 'new'; li.innerHTML = '<a><b>n</b></a>'; document.getElementById('list').prepend(li);");
+    if (count > 20) std.debug.print("a prepend under a rejected positional rule resolved {d} styles\n", .{count});
+    try testing.expect(count <= 20);
+    try page.run(
+        \\if (getComputedStyle(document.getElementById('new')).color !== 'rgb(1, 2, 3)') throw new Error('new: ' + getComputedStyle(document.getElementById('new')).color);
+        \\if (getComputedStyle(document.getElementById('item0')).color === 'rgb(1, 2, 3)') throw new Error('item0 is still first');
+        \\if (getComputedStyle(document.getElementById('item1')).color === 'rgb(0, 128, 0)') throw new Error('item1 matched .list');
+        \\// The list gains the class: the rule's ancestor is there, every
+        \\// second item matches it.
+        \\document.getElementById('list').className = 'list';
+        \\document.body.clientHeight;
+        \\if (getComputedStyle(document.getElementById('item0')).color !== 'rgb(0, 128, 0)') throw new Error('item0 (second child) under .list: ' + getComputedStyle(document.getElementById('item0')).color);
+        \\if (getComputedStyle(document.getElementById('item1')).color === 'rgb(0, 128, 0)') throw new Error('item1 (third child) under .list');
+    );
+}
+
+test "a positional rule the walk's ancestor filter rejects reads no position: a prepend resolves the new first item and the old one, not their siblings" {
+    try helpers.onFreshThread(rejectedPositionalRuleReadsNoPosition);
 }
