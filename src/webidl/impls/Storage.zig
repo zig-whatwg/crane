@@ -93,12 +93,8 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        shared.lock();
-        defer shared.unlock();
-        return @intCast(internal.storage.length());
-    }
-
+    // A Browser of a Profile reads its own copy of the shared area (GH
+    // #413, lane conc1 #413-5): no lock, as with no Profile.
     return @intCast(internal.storage.length());
 }
 
@@ -110,17 +106,26 @@ pub fn call_removeItem(instance: *runtime.Instance, key: runtime.DOMString) anye
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
     const allocator = internal.allocator;
-    if (internal.storage.map.shared) |shared| {
-        // Steps 1-4 under the shared area's lock (lane conc1 B3): another
-        // Browser's write cannot come between the read and the removal.
+    if (internal.storage.shared_map) |shared_map| {
+        // Steps 1-4 on the Profile's shared area, under its lock (lane conc1
+        // B3): another Browser's write cannot come between the read and the
+        // removal; "this's map" is the shared area's. Then the Browser's own
+        // copy (GH #413, #413-5), read at once by its documents.
+        const shared = shared_map.shared.?;
         const old_value = blk: {
             shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
             defer shared.unlock();
-            const old = try allocator.dupe(u8, internal.storage.getItem(key.asSlice()) orelse return);
-            internal.storage.removeItem(key.asSlice());
+            const old = try allocator.dupe(u8, shared_map.get(key.asSlice()) orelse {
+                // Gone from the shared area already (another Browser's
+                // removal whose notice has not run yet): the copy follows.
+                _ = internal.storage.map.delete(key.asSlice());
+                return;
+            });
+            _ = shared_map.delete(key.asSlice());
             break :blk old;
         };
         defer allocator.free(old_value);
+        _ = internal.storage.map.delete(key.asSlice());
         broadcast(instance, key.asSlice(), old_value, null);
         return;
     }
@@ -137,13 +142,18 @@ pub fn call_removeItem(instance: *runtime.Instance, key: runtime.DOMString) anye
 pub fn call_clear(instance: *runtime.Instance) anyerror!void {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        {
+    if (internal.storage.shared_map) |shared_map| {
+        // The shared area under its lock, then the Browser's copy (#413-5).
+        const shared = shared_map.shared.?;
+        const was_empty = empty: {
             shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
             defer shared.unlock();
-            if (internal.storage.length() == 0) return;
-            internal.storage.clear();
-        }
+            if (shared_map.count() == 0) break :empty true;
+            shared_map.clear();
+            break :empty false;
+        };
+        internal.storage.map.clear();
+        if (was_empty) return;
         broadcast(instance, null, null, null);
         return;
     }
@@ -158,14 +168,6 @@ pub fn call_clear(instance: *runtime.Instance) anyerror!void {
 pub fn call_key(instance: *runtime.Instance, index: u32) anyerror!?runtime.DOMString {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        // Copied under the lock: another Browser's write frees the map's.
-        shared.lock();
-        defer shared.unlock();
-        const shared_key = internal.storage.key(@intCast(index)) orelse return null;
-        return try runtime.DOMString.initDupe(instance.ctx.allocator, shared_key);
-    }
-
     const key_name = internal.storage.key(@intCast(index)) orelse return null;
     return runtime.DOMString.initInterned(key_name);
 }
@@ -179,11 +181,7 @@ pub fn call_key(instance: *runtime.Instance, index: u32) anyerror!?runtime.DOMSt
 pub fn getSupportedPropertyNames(instance: *runtime.Instance, allocator: std.mem.Allocator) ![]runtime.DOMString {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return &.{};
-    const keys = if (internal.storage.map.shared) |shared| blk: {
-        shared.lock();
-        defer shared.unlock();
-        break :blk try internal.storage.keys(allocator);
-    } else try internal.storage.keys(allocator);
+    const keys = try internal.storage.keys(allocator);
     // An empty map answers a static empty slice: nothing to free.
     if (keys.len == 0) return &.{};
     errdefer WebStorage.freeKeys(allocator, keys);
@@ -206,11 +204,6 @@ pub fn getSupportedPropertyNames(instance: *runtime.Instance, allocator: std.mem
 pub fn isSupportedPropertyName(instance: *runtime.Instance, name: runtime.DOMString) anyerror!bool {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return false;
-    if (internal.storage.map.shared) |shared| {
-        shared.lock();
-        defer shared.unlock();
-        return internal.storage.getItem(name.asSlice()) != null;
-    }
     return internal.storage.getItem(name.asSlice()) != null;
 }
 
@@ -219,14 +212,8 @@ pub fn isSupportedPropertyName(instance: *runtime.Instance, name: runtime.DOMStr
 pub fn call_getItem(instance: *runtime.Instance, key: runtime.DOMString) anyerror!?runtime.DOMString {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        // Copied under the lock: another Browser's write frees the map's.
-        shared.lock();
-        defer shared.unlock();
-        const shared_value = internal.storage.getItem(key.asSlice()) orelse return null;
-        return try runtime.DOMString.initDupe(instance.ctx.allocator, shared_value);
-    }
-
+    // A Browser of a Profile reads its own copy (#413-5): borrowed, as with
+    // no Profile - only this thread writes the copy.
     const value = internal.storage.getItem(key.asSlice()) orelse return null;
     return runtime.DOMString.initInterned(value);
 }
@@ -244,7 +231,7 @@ pub fn call_setItem(instance: *runtime.Instance, key: runtime.DOMString, value: 
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
     const allocator = internal.allocator;
-    if (internal.storage.map.shared) |shared| return setShared(instance, internal, shared, key.asSlice(), value.asSlice());
+    if (internal.storage.shared_map) |shared_map| return setShared(instance, internal, shared_map, key.asSlice(), value.asSlice());
 
     const old_value: ?[]u8 = if (internal.storage.getItem(key.asSlice())) |v| try allocator.dupe(u8, v) else null;
     defer if (old_value) |v| allocator.free(v);
@@ -269,21 +256,24 @@ pub fn call_setItem(instance: *runtime.Instance, key: runtime.DOMString, value: 
 /// area's lock, so another Browser's setItem comes wholly before or after
 /// this one (the quota is the shared map's, whoever wrote it); step 7, the
 /// broadcast, after it.
-fn setShared(instance: *runtime.Instance, internal: *InternalState, shared: *storage_standard.UserAgentStorage, key: []const u8, value: []const u8) anyerror!void {
+fn setShared(instance: *runtime.Instance, internal: *InternalState, shared_map: storage_standard.StorageProxyMap, key: []const u8, value: []const u8) anyerror!void {
     const allocator = internal.allocator;
+    const shared = shared_map.shared.?;
     const old_value: ?[]u8 = blk: {
         // The values this write makes and frees: this Browser's cache of the
         // Profile's heap, lock-free here (GH #413).
         shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
         defer shared.unlock();
-        const old: ?[]u8 = if (internal.storage.getItem(key)) |v| try allocator.dupe(u8, v) else null;
+        const old: ?[]u8 = if (shared_map.get(key)) |v| try allocator.dupe(u8, v) else null;
         errdefer if (old) |v| allocator.free(v);
         // Step 3.2: nothing changes, and nothing is broadcast.
         if (old) |v| if (std.mem.eql(u8, v, value)) {
             allocator.free(v);
             return;
         };
-        internal.storage.setItem(key, value) catch |err| return switch (err) {
+        // Steps 4-6 on the shared area: its quota, whoever filled it.
+        var area = WebStorage.initBorrowed(allocator, shared_map, .local, internal.storage.origin);
+        area.setItem(key, value) catch |err| return switch (err) {
             WebStorageError.QuotaExceededError => error.QuotaExceededError,
             WebStorageError.SecurityError => error.SecurityError,
             WebStorageError.OutOfMemory => error.OutOfMemory,
@@ -292,6 +282,9 @@ fn setShared(instance: *runtime.Instance, internal: *InternalState, shared: *sto
         break :blk old;
     };
     defer if (old_value) |v| allocator.free(v);
+    // The Browser's own copy (GH #413, #413-5): what the shared area now
+    // holds, read at once by its documents.
+    try internal.storage.map.set(key, value);
     broadcast(instance, key, old_value, value);
 }
 
@@ -370,9 +363,9 @@ fn broadcast(storage: *runtime.Instance, key: ?[]const u8, old_value: ?[]const u
     // its own window thread (`fireRemote`). Session storage is a tab's,
     // never shared.
     if (kind == .local) {
-        if (internal.storage.map.shared) |shared| {
+        if (internal.storage.shared_map) |shared_map| {
             const change: storage_standard.UserAgentStorage.Change = .{ .key = key, .old_value = old_value, .new_value = new_value, .url = url, .storage_key = storage_key };
-            dom.storage_events.tellOthers(window.ctx, shared, &change);
+            dom.storage_events.tellOthers(window.ctx, shared_map.shared.?, &change);
         }
     }
 }
@@ -390,6 +383,17 @@ pub fn installHooks() void {
 /// (`queueStorageEvent`), as for this Browser's own changes. On the
 /// Browser's window thread; `change` BORROWED.
 fn fireRemote(scope: *runtime.BrowserScope, change: *const dom.storage_events.Change) void {
+    // First this Browser's copy of the area, if it holds one (GH #413, lane
+    // conc1 #413-5): the key's CURRENT value in the shared area read again
+    // (every entry for a clear), so the copy converges on the shared area
+    // whatever this Browser wrote since; the notices arrive in the shared
+    // area's order (dom.storage_events: one FIFO sink). Out of memory, the
+    // copy keeps what it had until the next notice.
+    if (dom.browser_state.existingCachedAreasIn(scope)) |areas| {
+        if (scope.of(storage_standard.UserAgentStorage)) |shared| {
+            areas.refresh(shared, change.storage_key, change.key) catch {};
+        } else |_| {}
+    }
     const navigables = dom.browser_state.existingNavigablesIn(scope) orelse return;
     for (navigables.contexts()) |context| {
         if (context.orphaned or context.is_closed) continue;

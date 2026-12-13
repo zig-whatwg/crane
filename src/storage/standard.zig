@@ -1150,6 +1150,54 @@ pub fn obtainLocalStorageBottleMap(
     return obtainStorageBottleMap(user_agent_storage, key, identifier);
 }
 
+/// `key`'s local storage area in `user_agent_storage` - a Profile's,
+/// shared - copied into `into` (keys and values made with `memory`), under
+/// its lock: a Browser's cached area loading (storage.cached_area; GH #413).
+/// False when "obtain a storage key" fails for `key`.
+pub fn copyLocalArea(user_agent_storage: *UserAgentStorage, key: StorageKey, into: *std.StringHashMap([]u8), memory: std.mem.Allocator) !bool {
+    user_agent_storage.lock();
+    defer user_agent_storage.unlock();
+    const shelf = try user_agent_storage.obtainLocalShelfLocked(key) orelse return false;
+    const map = (try bottleMapOf(user_agent_storage.allocator, shelf, .localStorage)) orelse return false;
+    try into.ensureUnusedCapacity(map.backing_map.count());
+    var it = map.backing_map.iterator();
+    while (it.next()) |entry| {
+        const name = try memory.dupe(u8, entry.key_ptr.*);
+        errdefer memory.free(name);
+        const value = try memory.dupe(u8, entry.value_ptr.*);
+        into.putAssumeCapacity(name, value);
+    }
+    return true;
+}
+
+/// `name`'s current value in `key`'s shared local storage area copied into
+/// `into` (made with `memory`, what it replaces freed), or `name` removed
+/// from `into` when the area no longer has it, under the area's lock: a
+/// Browser's cached area hearing another Browser's change (GH #413).
+pub fn copyLocalKey(user_agent_storage: *UserAgentStorage, key: StorageKey, name: []const u8, into: *std.StringHashMap([]u8), memory: std.mem.Allocator) !void {
+    user_agent_storage.lock();
+    defer user_agent_storage.unlock();
+    const shelf = try user_agent_storage.obtainLocalShelfLocked(key) orelse return;
+    const map = (try bottleMapOf(user_agent_storage.allocator, shelf, .localStorage)) orelse return;
+    const current = map.backing_map.get(name) orelse {
+        if (into.fetchRemove(name)) |old| {
+            memory.free(old.key);
+            memory.free(old.value);
+        }
+        return;
+    };
+    const value = try memory.dupe(u8, current);
+    errdefer memory.free(value);
+    if (into.getEntry(name)) |entry| {
+        memory.free(entry.value_ptr.*);
+        entry.value_ptr.* = value;
+        return;
+    }
+    const copied = try memory.dupe(u8, name);
+    errdefer memory.free(copied);
+    try into.put(copied, value);
+}
+
 /// Obtain a session storage bottle map: `key`'s, in `shed` - the storage
 /// shed of a top-level traversable (`initTraversableStorageShed`), its tab's.
 /// Null when "obtain a storage key" fails for `key`. On the Browser's window

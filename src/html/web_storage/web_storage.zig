@@ -92,6 +92,17 @@ pub const Storage = struct {
     /// Quota limit in bytes (default: 5 MiB)
     quota: u64,
 
+    /// The Profile's shared area `map` is this Browser's cached copy of
+    /// (GH #413, lane conc1 #413-5): writes go there first, under its lock -
+    /// its quota and old value - and then to `map`; reads are `map`'s alone.
+    /// Null: `map` is all there is (a Browser with no Profile, session
+    /// storage).
+    shared_map: ?storage_standard.StorageProxyMap = null,
+    /// The cached area `map` reads, and the Browser's set of them, which
+    /// this Storage holds a reference in until its `deinit`.
+    cached: ?*storage_standard.CachedArea = null,
+    cached_areas: ?*storage_standard.CachedAreas = null,
+
     const Self = @This();
 
     /// Default quota per storage type (5 MiB per spec)
@@ -139,6 +150,8 @@ pub const Storage = struct {
         if (self.origin_owned) {
             self.allocator.free(self.origin);
         }
+        if (self.cached) |area| self.cached_areas.?.release(area);
+        self.cached = null;
     }
 
     /// Set the event broadcaster for cross-window notifications
@@ -495,6 +508,26 @@ pub fn getLocalStorage(
 
     // Step 4-5: Create and return Storage object
     return Storage.init(allocator, proxy_map, .local, key.origin);
+}
+
+/// localStorage for a Browser of a Profile (GH #413, lane conc1 #413-5):
+/// a Storage over the Browser's cached copy of the Profile's shared area
+/// (`areas`, its own; storage.cached_area), its writes made to the shared
+/// area first (`shared_map`). HTML 12.2.3's steps as `getLocalStorage`'s.
+pub fn getLocalStorageCached(
+    allocator: std.mem.Allocator,
+    user_agent_storage: *storage_standard.UserAgentStorage,
+    areas: *storage_standard.CachedAreas,
+    key: storage_standard.StorageKey,
+) StorageError!Storage {
+    const shared_map = (storage_standard.obtainLocalStorageBottleMap(user_agent_storage, key, .localStorage) catch return error.OutOfMemory) orelse return error.SecurityError;
+    const area = (areas.acquire(user_agent_storage, key) catch return error.OutOfMemory) orelse return error.SecurityError;
+    errdefer areas.release(area);
+    var storage = try Storage.init(allocator, area.proxy(areas.allocator), .local, key.origin);
+    storage.shared_map = shared_map;
+    storage.cached = area;
+    storage.cached_areas = areas;
+    return storage;
 }
 
 /// Get sessionStorage for a storage key, in a top-level traversable's

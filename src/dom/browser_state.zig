@@ -99,6 +99,19 @@ pub fn userAgentStorageOf(realm: runtime.Context) ?*storage.UserAgentStorage {
     return scope.of(storage.UserAgentStorage) catch null;
 }
 
+/// `realm`'s Browser's cached copies of its Profile's shared localStorage
+/// areas (storage.CachedAreas, the Browser's own; GH #413, lane conc1
+/// #413-5): made on first use. Null for a realm no Browser made.
+pub fn cachedAreasOf(realm: runtime.Context) ?*storage.CachedAreas {
+    const scope = realm.browser_scope orelse return null;
+    return scope.of(storage.CachedAreas) catch null;
+}
+
+/// `scope`'s cached areas if the Browser made them; never makes them.
+pub fn existingCachedAreasIn(scope: *runtime.BrowserScope) ?*storage.CachedAreas {
+    return scope.existing(storage.CachedAreas);
+}
+
 /// The tab `realm` belongs to (runtime.TabScope.ofRealm): a Window realm's,
 /// its frames' and an isolated world's; null for a worker's, or a realm no
 /// Browser tab made.
