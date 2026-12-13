@@ -106,6 +106,7 @@ const selector = @import("selector");
 const NodeBase = @import("../node_base.zig").NodeBase;
 const instance_bridge = @import("../instance_bridge.zig");
 const element_data = @import("../element_data.zig");
+const slot_helpers = @import("../slot_helpers.zig");
 const refcount = @import("../refcount.zig");
 const element_style = @import("element_style.zig");
 const hooks = @import("hooks.zig");
@@ -1017,9 +1018,11 @@ fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]c
     // AdjustDirectionalityIfNeededAfterChildAttributeChanged).
     if (is(local_name, "dir")) return .{ .pseudo = .{ .dir = true }, .subtree = true, .auto_dir_ancestor = true };
     // The slot a light child is assigned to, or a slot's name: the
-    // assignment (Blink HTMLSlotElement / Element::SlotAttributeChanged ->
-    // slot assignment recalc).
-    if (is(local_name, "slot")) return .{ .document = true };
+    // assignment (Blink Element::SlotAttributeChanged and HTMLSlotElement's
+    // name -> slot assignment recalc), whose change reaches the nodes it
+    // moves (slotAssignmentChanged); beyond it, only the selectors naming
+    // the attribute.
+    if (is(local_name, "slot")) return .{};
     if (svg) {
         // An SVG a's link (Blink SVGAElement::SvgAttributeChanged ->
         // PseudoStateChanged(kPseudoLink)).
@@ -1027,7 +1030,7 @@ fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]c
         return .{};
     }
     if (!html) return .{};
-    if (is(tag, "slot") and is(local_name, "name")) return .{ .document = true };
+    if (is(tag, "slot") and is(local_name, "name")) return .{};
     // The computed heading levels of the element's shadow-including
     // descendant headings, which add every HTML ancestor's headingoffset up
     // to the first with headingreset (HTML "get an element's computed
@@ -1787,9 +1790,6 @@ fn detachedChangeHandled(node: *NodeBase) void {
 /// reaches a style through a path that is not a selector's tree read, and
 /// that path notifies the style of nothing today.
 const DocumentWide = enum {
-    /// A slot: assigning slottables (slot version, ::slotted(), a dir=auto
-    /// slot's direction).
-    slot,
     /// A form control or form-associated custom element, a form, a
     /// fieldset or its legend, an option, an optgroup or a datalist: form
     /// and fieldset :valid/:invalid, :default (the first submit button),
@@ -1807,13 +1807,49 @@ const DocumentWide = enum {
     root,
 };
 
+/// DOM "assign slottables" changed `slot`'s assigned nodes from `old` to
+/// `new` (engine.slotAssignmentChanged, before the assignment's step 3):
+/// each node in one list and not the other moves in the flat tree - its
+/// inherited values are another slot's, or none, and the ::slotted() rules
+/// it matches are another tree's - so it is invalidated as a subject, its
+/// children following through its serial when its style changes; and the
+/// slot. Blink's SlotAssignment::RecalcAssignment calls
+/// Node::FlatTreeParentChanged on each slottable whose assigned slot
+/// changed, which sets its style recalc (core/dom/slot_assignment.cc,
+/// core/dom/node.cc; read for the design), and leaves the rest of the
+/// document alone. A slot inserted into or removed from a shadow tree
+/// reaches styles only through the assignment it changes, which comes here
+/// (DOM "assign slottables for a tree"), so it is no DocumentWide element;
+/// and a shadow host's light child inserted or removed is a child-list
+/// change like any other (childListInvalidation), its slot's part coming
+/// here (DOM insert's "assign a slot", remove's "assign slottables").
+/// False when the change cannot be handled here: every cached style is
+/// keyed again (StyleEngine.moveSlotVersion).
+pub fn slotAssignmentChanged(slot: *NodeBase, old: []const slot_helpers.NodeRef, new: []const slot_helpers.NodeRef) bool {
+    _ = styledDocument(slot) orelse return false;
+    if (!invalidate(slot, !slot.is_shadow_host)) return false;
+    for ([_][]const slot_helpers.NodeRef{ old, new }, [_][]const slot_helpers.NodeRef{ new, old }) |list, other| {
+        for (list) |ref| {
+            const node = ref.get() orelse continue;
+            if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) continue;
+            if (listHolds(other, node)) continue;
+            if (!invalidate(node, !node.is_shadow_host)) return false;
+        }
+    }
+    return true;
+}
+
+fn listHolds(list: []const slot_helpers.NodeRef, node: *NodeBase) bool {
+    for (list) |ref| if (ref.is(node)) return true;
+    return false;
+}
+
 fn documentWideElement(element: *runtime.Instance) ?DocumentWide {
     const data = element_data.of(element) orelse return null;
     const ns = data.namespaceSlice() orelse return null;
     if (!std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return null;
     const name = data.localName();
     const table = .{
-        .{ "slot", DocumentWide.slot },
         .{ "form", DocumentWide.form },
         .{ "button", DocumentWide.form },
         .{ "fieldset", DocumentWide.form },
@@ -1857,7 +1893,7 @@ fn insertionReachesDocument(features: *const Features, element: *runtime.Instanc
     return switch (kind) {
         .form => features.reads_form_aggregate or std.mem.eql(u8, name, "legend"),
         .document_metadata => if (std.mem.eql(u8, name, "meta")) metaReachesDocument(data) else true,
-        .slot, .root => true,
+        .root => true,
     };
 }
 
@@ -1910,10 +1946,12 @@ fn subtreeIsDocumentWide(features: *const Features, root: *NodeBase) bool {
 /// - an element with any other dir attribute stops the walk, its text
 /// leaving the auto ancestors above it), and a textarea (its value while
 /// clean: :placeholder-shown, :valid). Null when nothing above reads the
-/// text; `.document_wide` when the change is left to the whole document: an
-/// element inside a shadow host's light tree (a dir=auto slot reads the
-/// text of what is assigned to it), or one inside a select (its button and
-/// options).
+/// text; `.document_wide` when the change is left to the whole document: a
+/// shadow host's light tree whose text a dir=auto slot reads (HTML "auto
+/// directionality" of a slot reads what is assigned to it), or one inside a
+/// select (its button and options). A host's light tree that no dir=auto
+/// slot reads is like any other: what it assigns to slots reaches styles
+/// through the assignment (slotAssignmentChanged).
 const TextReaders = union(enum) {
     none,
     element: *NodeBase,
@@ -1927,14 +1965,17 @@ fn textReaders(parent: *NodeBase) TextReaders {
     while (at) |node| : (at = node.parent_node) {
         if (node.node_type != NodeBase.ELEMENT_NODE) break;
         // Its light children are assigned to slots: a dir=auto slot reads
-        // their text.
-        if (node.is_shadow_host) return .document_wide;
+        // the text of what is assigned to it. Changed among the children
+        // themselves, any such slot of its shadow tree may.
+        if (node.is_shadow_host and node == parent and hasAutoDirectionSlot(node)) return .document_wide;
         const element = node.registeredInstance() orelse return .document_wide;
         const data = element_data.of(element) orelse return .document_wide;
         const html = if (data.namespaceSlice()) |ns| std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml") else false;
         const name = data.localName();
         if (html and std.mem.eql(u8, name, "select")) return .document_wide;
-        if (node.parent_node) |above| if (above.is_shadow_host) return .document_wide;
+        // A host's light child: its text is read by the slot it is assigned
+        // to when that slot's direction is auto.
+        if (node.parent_node) |above| if (above.is_shadow_host) if (slot_helpers.slottable(node)) |s| if (s.state.assignedSlot()) |slot| if (autoDirection(slot)) return .document_wide;
         if (node == parent and html and std.mem.eql(u8, name, "textarea")) found = .{ .element = node };
         if (!direction_settled) {
             if (data.findAttribute(null, "dir")) |dir| {
@@ -1947,6 +1988,44 @@ fn textReaders(parent: *NodeBase) TextReaders {
         }
     }
     return found;
+}
+
+/// Whether `node` is an element whose dir attribute is in the auto state.
+fn autoDirection(node: *NodeBase) bool {
+    const element = node.registeredInstance() orelse return true;
+    const data = element_data.of(element) orelse return true;
+    const dir = data.findAttribute(null, "dir") orelse return false;
+    return std.ascii.eqlIgnoreCase(dir.value, "auto");
+}
+
+/// Whether the shadow tree of the host `host` holds an HTML slot whose
+/// direction is auto (its own tree only: a nested host's slots read that
+/// host's light children).
+fn hasAutoDirectionSlot(host: *NodeBase) bool {
+    const root = @import("../tree_helpers.zig").shadowRootForHost(host) orelse return false;
+    var at: ?*NodeBase = root.firstChild();
+    while (at) |node| {
+        if (node.node_type == NodeBase.ELEMENT_NODE) if (node.registeredInstance()) |element| if (element_data.of(element)) |data| {
+            const html = if (data.namespaceSlice()) |ns| std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml") else false;
+            if (html and std.mem.eql(u8, data.localName(), "slot") and autoDirection(node)) return true;
+        };
+        if (node.firstChild()) |child| {
+            at = child;
+            continue;
+        }
+        var up: *NodeBase = node;
+        at = null;
+        while (true) {
+            if (up.next_sibling) |next| {
+                at = next;
+                break;
+            }
+            const parent = up.parent_node orelse break;
+            if (parent == root) break;
+            up = parent;
+        }
+    }
+    return false;
 }
 
 fn isElementOrText(node: *NodeBase) bool {
@@ -2237,8 +2316,6 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     const shadow_root = parent.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE and shadowHostOf(parent) != null;
     if (parent.node_type != NodeBase.ELEMENT_NODE and !shadow_root) return false;
     if (inUseShadowTree(parent)) return false;
-    // a shadow host's light children are assigned to slots;
-    if (parent.is_shadow_host) return false;
     const parent_element = parent.registeredInstance() orelse return false;
     // a slot's children are its fallback content, shown or not by its
     // assignment; a select's, an optgroup's, an option's or a datalist's
