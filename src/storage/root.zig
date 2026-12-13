@@ -101,6 +101,9 @@ pub const getBucketFileSystem = standard.getBucketFileSystem;
 /// The user agent's storage shed and bucket file systems: one per Browser, a
 /// supplement of its scope (docs/instances.md).
 pub const UserAgentStorage = standard.UserAgentStorage;
+/// A Browser's cached copies of its Profile's shared localStorage areas
+/// (GH #413, lane conc1 #413-5).
+pub const cached_area = @import("cached_area.zig");
 /// A traversable navigable's storage shed (session storage), which its tab
 /// holds: on its Browser's window thread.
 pub const initTraversableStorageShed = standard.initTraversableStorageShed;
@@ -150,4 +153,5 @@ test {
     _ = indexeddb;
     _ = profile;
     _ = sequence;
+    _ = cached_area;
 }
