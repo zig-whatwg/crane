@@ -1142,7 +1142,14 @@ pub const Server = struct {
     /// it - so a tab's close ends none and sends target_closed alone; the
     /// Browsers a context's disposal stops (disposeRenderer, a context the
     /// server made) are renderers that end, and their targets' connections
-    /// hear "Render process gone." first.
+    /// hear "Render process gone." first. A crashed target's do not (GH
+    /// #418): its renderer ended at the crash, which RenderProcessExited
+    /// told as Inspector.targetCrashed (its crash branch, InspectorHandler::
+    /// TargetCrashed, sends no "Render process gone."), and nothing exits
+    /// again when the target closes or its context goes - Chrome 157 sends a
+    /// crashed tab's page socket target_closed alone on Target.closeTarget
+    /// and on Target.disposeBrowserContext (tmp/oom418-probe/probe3.mjs ->
+    /// result-chrome-closed.txt I, J).
     ///
     /// Before this the connection stayed open, pointing at the session freed
     /// next: its next message was dispatched on freed memory (the devtools
@@ -1151,7 +1158,7 @@ pub const Server = struct {
     fn endTargetConnection(self: *Server, session: *targets.Session) void {
         const connection = self.connectionById(session.connection_id) orelse return;
         if (connection.implicit_session != session) return;
-        const renderer_gone = if (self.ending_renderer) |renderer| (if (session.target) |t| t.context == renderer else false) else false;
+        const renderer_gone = if (self.ending_renderer) |renderer| (if (session.target) |t| t.context == renderer and !t.crashed else false) else false;
         // Its own command ended its target: after that command's answer.
         if (session == self.running) {
             self.running_ends_connection = renderer_gone;
