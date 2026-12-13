@@ -1021,7 +1021,10 @@ fn changesInner(c: *Context, this_tag: []const u8, this_sha: []const u8, history
     if (c.env.get("OPENROUTER_API_KEY")) |key| {
         var curl: CurlTransport = .{ .c = c, .key = key };
         switch (changes.prose.generate(a, .{ .ctx = &curl, .post = CurlTransport.post }, facts, issues, changes.previousProse(info.body))) {
-            .prose => |text| facts.prose = text,
+            .prose => |text| {
+                facts.prose = text;
+                c.log.line("changes: written summary accepted ({s}, {d} bytes)", .{ changes.prose.model, text.len });
+            },
             .dropped => |why| c.log.line("changes: no written summary ({s}); the section carries its facts alone", .{why}),
         }
     } else c.log.line("changes: no OPENROUTER_API_KEY: the section carries its facts alone", .{});
