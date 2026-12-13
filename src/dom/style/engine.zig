@@ -351,6 +351,11 @@ pub const StyleEngine = struct {
         /// (matchContents) while this Rare exists. A test reads it
         /// (tests/html/load119_ancestor_filter_walk_test.zig).
         ancestor_filter_rejections: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-42]): the elements
+        /// the update walks' ancestor filters pushed while this Rare
+        /// exists. A test reads it
+        /// (tests/html/load119_ancestor_filter_walk_test.zig).
+        ancestor_filter_pushes: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -4938,6 +4943,7 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
     // In tree order: the ancestor filter follows the walk down and up.
     var filter: ancestor_filter.Walk = .{ .allocator = allocator };
     defer filter.deinit();
+    defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
     var walk: UpdateWalk = .{ .allocator = allocator, .filter = &filter };
     defer walk.deinit();
     var any_volatile = false;
@@ -4946,6 +4952,17 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
         if (try walk.update(node)) any_volatile = true;
     }
     return any_volatile;
+}
+
+/// Debug builds: `pushes` elements an update's ancestor filter pushed,
+/// counted on the document's engine (Rare.ancestor_filter_pushes) when that
+/// has its Rare state.
+fn countFilterPushes(node: *NodeBase, pushes: usize) void {
+    const instance = node.registeredInstance() orelse return;
+    const document = if (node.node_type == NodeBase.DOCUMENT_NODE) instance else (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
+    const engine = hooks.engineOf(document) orelse return;
+    const rare = engine.rare orelse return;
+    rare.ancestor_filter_pushes += pushes;
 }
 
 /// One update's per-element step (updateSubtree, updateInvalidated).

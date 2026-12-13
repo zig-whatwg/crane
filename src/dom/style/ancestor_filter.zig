@@ -29,6 +29,7 @@
 //! - the walk holds ancestors of document-tree elements only; an element
 //!   in a shadow tree, and every read outside the walk, uses no filter.
 const std = @import("std");
+const builtin = @import("builtin");
 const selector = @import("selector");
 const infra = @import("infra");
 const runtime = @import("runtime");
@@ -131,6 +132,9 @@ pub const Walk = struct {
     /// rule that matches. Every later element is resolved unfiltered
     /// ([ruling load119-40]).
     off: bool = false,
+    /// Debug builds: the elements pushed, which the update adds to its
+    /// document's count (engine Rare.ancestor_filter_pushes).
+    pushes: if (builtin.mode == .debug) usize else void = if (builtin.mode == .debug) 0 else {},
 
     const Entry = struct { node: *NodeBase, first_hash: usize };
 
@@ -195,6 +199,7 @@ pub const Walk = struct {
         };
         for (self.hashes.items[first..]) |hash| self.filter.add(hash);
         self.stack.appendAssumeCapacity(.{ .node = node, .first_hash = first });
+        if (builtin.mode == .debug) self.pushes += 1;
     }
 
     fn pop(self: *Walk) void {
