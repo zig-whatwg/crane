@@ -239,6 +239,20 @@ pub const BrowserHost = struct {
         return true;
     }
 
+    /// `post`, urgent: the command runs at the loop's next task boundary -
+    /// after the task running now and its microtask checkpoint, between two
+    /// timer callbacks too - ahead of every task the pages have queued
+    /// (TaskSink.postUrgent). For the browser's own commands that end a
+    /// tab's work: DevTools' Target.closeTarget closes the tab there, so
+    /// none of its queued tasks or due timers runs first, as Chrome's close
+    /// ends a tab's frame work at once (GH #417). A command that must follow
+    /// an ordinary one (a close behind the making of its tab) uses `post`.
+    /// Exactly one of `run` and `drop` runs; false when the Browser has
+    /// ended (`drop` already ran).
+    pub fn postUrgent(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
+        return self.postUrgentCommand(ctx, run, drop);
+    }
+
     /// `post`, urgent: a command with no pause to order it among session
     /// messages.
     fn postUrgentCommand(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
