@@ -368,7 +368,7 @@ pub const StoreCache = struct {
         self.enter(generation);
         self.lookups +%= 1;
         var at = self.index.get(hash) orelse {
-            self.noteLookup(false);
+            self.noteMiss();
             return null;
         };
         while (at != none) : (at = self.slots[at].chain) {
@@ -380,8 +380,16 @@ pub const StoreCache = struct {
             self.noteLookup(true);
             return .{ .custom = e.custom, .custom_own = e.custom_own, .parent_non_inherited = e.parent_non_inherited };
         }
-        self.noteLookup(false);
+        self.noteMiss();
         return null;
+    }
+
+    /// A miss: the rule's evidence, and dead entries swept at the old end -
+    /// a miss under the rule may add nothing, and dead entries must not wait
+    /// for the next add.
+    fn noteMiss(self: *StoreCache) void {
+        self.noteLookup(false);
+        self.sweep();
     }
 
     /// Keep what a resolution with these inputs made: `custom` and
