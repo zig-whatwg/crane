@@ -102,6 +102,14 @@ pub const Storage = struct {
     /// this Storage holds a reference in until its `deinit`.
     cached: ?*storage_standard.CachedArea = null,
     cached_areas: ?*storage_standard.CachedAreas = null,
+    /// The storage key of the Window this Storage is for (OWNED), kept from
+    /// the getter so a write's broadcast parses none (GH #413, #413-5b).
+    storage_key: ?storage_standard.StorageKey = null,
+    /// This Browser's hearer of the Profile's shared storage (its
+    /// dom.storage_events.Relay's), kept from the getter: a write tells
+    /// every other hearer with no scope lookup (#413-5b). BORROWED: the
+    /// Relay lives as long as its Browser.
+    own_hearer: ?*const storage_standard.UserAgentStorage.Hearer = null,
 
     const Self = @This();
 
@@ -152,6 +160,8 @@ pub const Storage = struct {
         }
         if (self.cached) |area| self.cached_areas.?.release(area);
         self.cached = null;
+        if (self.storage_key) |*key| key.deinit();
+        self.storage_key = null;
     }
 
     /// Set the event broadcaster for cross-window notifications
@@ -507,7 +517,11 @@ pub fn getLocalStorage(
     const proxy_map = proxy_map_result orelse return error.SecurityError;
 
     // Step 4-5: Create and return Storage object
-    return Storage.init(allocator, proxy_map, .local, key.origin);
+    var key_copy = key.clone(allocator) catch return error.OutOfMemory;
+    errdefer key_copy.deinit();
+    var storage = try Storage.init(allocator, proxy_map, .local, key.origin);
+    storage.storage_key = key_copy;
+    return storage;
 }
 
 /// localStorage for a Browser of a Profile (GH #413, lane conc1 #413-5):
@@ -523,10 +537,13 @@ pub fn getLocalStorageCached(
     const shared_map = (storage_standard.obtainLocalStorageBottleMap(user_agent_storage, key, .localStorage) catch return error.OutOfMemory) orelse return error.SecurityError;
     const area = (areas.acquire(user_agent_storage, key) catch return error.OutOfMemory) orelse return error.SecurityError;
     errdefer areas.release(area);
+    var key_copy = key.clone(allocator) catch return error.OutOfMemory;
+    errdefer key_copy.deinit();
     var storage = try Storage.init(allocator, area.proxy(areas.allocator), .local, key.origin);
     storage.shared_map = shared_map;
     storage.cached = area;
     storage.cached_areas = areas;
+    storage.storage_key = key_copy;
     return storage;
 }
 
@@ -551,7 +568,11 @@ pub fn getSessionStorage(
     const proxy_map = proxy_map_result orelse return error.SecurityError;
 
     // The Storage object reports the origin, not the key.
-    return Storage.init(allocator, proxy_map, .session, key.origin);
+    var key_copy = key.clone(allocator) catch return error.OutOfMemory;
+    errdefer key_copy.deinit();
+    var storage = try Storage.init(allocator, proxy_map, .session, key.origin);
+    storage.storage_key = key_copy;
+    return storage;
 }
 
 /// Storage "legacy-clone a traversable storage shed", steps 1.1-1.3: the

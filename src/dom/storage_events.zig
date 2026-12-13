@@ -170,3 +170,21 @@ pub fn tellOthers(realm: runtime.Context, user_agent_storage: *UserAgentStorage,
     const relay = scope.existing(Relay);
     user_agent_storage.tell(if (relay) |r| &r.hearer else null, change);
 }
+
+/// `realm`'s Browser's own hearer of its Profile's shared storage (its
+/// Relay's), or null: kept by a Storage object from its getter, so a write
+/// tells the others with no scope lookup (GH #413, #413-5b).
+pub fn ownHearerOf(realm: runtime.Context) ?*const UserAgentStorage.Hearer {
+    const scope = realm.browserScope() orelse return null;
+    const relay = scope.existing(Relay) orelse return null;
+    return &relay.hearer;
+}
+
+/// `tellOthers` from a Browser whose hearer is `own`: nothing when no other
+/// Browser hears the storage - one atomic load (UserAgentStorage
+/// hearersCount; #413-5b).
+pub fn tellOthersFrom(user_agent_storage: *UserAgentStorage, own: ?*const UserAgentStorage.Hearer, change: *const UserAgentStorage.Change) void {
+    const hearers = user_agent_storage.hearersCount();
+    if (hearers == 0 or (hearers == 1 and own != null)) return;
+    user_agent_storage.tell(own, change);
+}

@@ -334,9 +334,10 @@ fn broadcast(storage: *runtime.Instance, key: ?[]const u8, old_value: ?[]const u
     const document = interfaces.Window.get_document(window) catch return;
     const url = interfaces.Document.get_URL(document) catch return;
     defer document.ctx.allocator.free(url);
-    // The storage key whose area changed. An opaque origin has no storage:
-    // its getters threw before any change.
-    const storage_key = (dom.global_settings.storageKeyOf(window) catch return) orelse return;
+    // The storage key whose area changed - the one the getter kept (GH #413,
+    // #413-5b: no parse per write). An opaque origin has no storage: its
+    // getters threw before any change.
+    const storage_key = internal.storage.storage_key orelse ((dom.global_settings.storageKeyOf(window) catch return) orelse return);
     const source_context = dom.browser_state.browsingContextOf(window);
     // The windows of this storage's Browser: its storage shed is theirs, and
     // no other Browser's window hears of a change to it.
@@ -365,7 +366,7 @@ fn broadcast(storage: *runtime.Instance, key: ?[]const u8, old_value: ?[]const u
     if (kind == .local) {
         if (internal.storage.shared_map) |shared_map| {
             const change: storage_standard.UserAgentStorage.Change = .{ .key = key, .old_value = old_value, .new_value = new_value, .url = url, .storage_key = storage_key };
-            dom.storage_events.tellOthers(window.ctx, shared_map.shared.?, &change);
+            dom.storage_events.tellOthersFrom(shared_map.shared.?, internal.storage.own_hearer, &change);
         }
     }
 }

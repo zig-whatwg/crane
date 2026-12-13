@@ -375,24 +375,22 @@ pub const StorageProxyMap = struct {
         return self.allocator;
     }
 
-    /// Set a value in the map
+    /// Set a value in the map. A key already there keeps its entry and its
+    /// copy, and only the value is replaced: HTML setItem step 3.3 does not
+    /// reorder an existing key, and the replace makes one allocation (GH
+    /// #413, #413-5b trim).
     pub fn set(self: Self, key: []const u8, value: []const u8) !void {
         if (self.area) |area| area.recordKey(key);
         const memory = self.writeMemory();
-        // Remove the old entry if it exists: its key copy too - the put below
-        // stores a new one (freeing only the value leaked a key per overwrite).
-        if (self.backing_map.fetchRemove(key)) |old| {
-            memory.free(old.key);
-            memory.free(old.value);
-        }
-
-        // Copy key and value
-        const key_copy = try memory.dupe(u8, key);
-        errdefer memory.free(key_copy);
-
         const value_copy = try memory.dupe(u8, value);
         errdefer memory.free(value_copy);
-
+        if (self.backing_map.getEntry(key)) |entry| {
+            memory.free(entry.value_ptr.*);
+            entry.value_ptr.* = value_copy;
+            return;
+        }
+        const key_copy = try memory.dupe(u8, key);
+        errdefer memory.free(key_copy);
         try self.backing_map.put(key_copy, value_copy);
     }
 
@@ -785,6 +783,10 @@ pub const UserAgentStorage = struct {
     pub const scope_owner = .profile;
 
     allocator: std.mem.Allocator,
+    /// The maps' lock (`lock`, `lockFor`). LOCK ORDER: this `mutex`, then
+    /// `hearers_mutex` - a checkpoint tells the other Browsers while it
+    /// holds the maps (storage.cached_area; GH #413 #413-5b); nothing takes
+    /// `hearers_mutex` and then this one.
     mutex: std.Io.Mutex = .init,
     /// Whether `mutex` is held (`lock`, `unlock`): `memory`'s Debug check.
     held: bool = false,
@@ -808,7 +810,13 @@ pub const UserAgentStorage = struct {
     /// Browser's of the Profile). Guarded by `hearers_mutex`, never held
     /// across a hook.
     hearers: ?*Hearer = null,
+    /// LOCK ORDER: `mutex`, then this one (above); `hear`, `stopHearing`
+    /// and `tell` take it alone, and no hook runs while it is held.
     hearers_mutex: std.Io.Mutex = .init,
+    /// How many hearers `hearers` holds, read without its lock
+    /// (`hearersCount`): a writer alone in its Profile tells nobody (GH #413,
+    /// #413-5b).
+    hearers_count: std.atomic.Value(u32) = .init(0),
     /// The user agent's storage shed: local storage, a shelf per storage
     /// key. (Session storage is not the user agent's: each traversable
     /// navigable holds a shed of its own - `initTraversableStorageShed`.)
@@ -922,6 +930,12 @@ pub const UserAgentStorage = struct {
         defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
         hearer.next = self.hearers;
         self.hearers = hearer;
+        _ = self.hearers_count.fetchAdd(1, .acq_rel);
+    }
+
+    /// How many Browsers hear this storage's changes now (one atomic load).
+    pub fn hearersCount(self: *const UserAgentStorage) u32 {
+        return self.hearers_count.load(.acquire);
     }
 
     /// `hearer` hears nothing more: once this returns, no call to its hook
@@ -934,6 +948,7 @@ pub const UserAgentStorage = struct {
             while (link.*) |current| : (link = &current.next) {
                 if (current == hearer) {
                     link.* = current.next;
+                    _ = self.hearers_count.fetchSub(1, .acq_rel);
                     break;
                 }
             }
