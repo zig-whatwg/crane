@@ -61,7 +61,10 @@ const no_hooks: engine.HostHooks = .{};
 const Bystander = struct {
     stop: std.atomic.Value(bool) = .init(false),
     started: std.atomic.Value(bool) = .init(false),
-    runs: u32 = 0,
+    /// Its thread has returned (`failure` is set by then).
+    done: std.atomic.Value(bool) = .init(false),
+    runs: std.atomic.Value(u32) = .init(0),
+    /// Read only after the thread is joined.
     failure: ?anyerror = null,
 
     fn run(self: *Bystander) void {
@@ -69,6 +72,7 @@ const Bystander = struct {
             self.failure = err;
         };
         self.started.store(true, .release);
+        self.done.store(true, .release);
     }
 
     fn steps(self: *Bystander) !void {
@@ -83,7 +87,7 @@ const Bystander = struct {
             const got = try engine.evaluateClassicScriptToString(realm, .{ .utf8 = "Promise.resolve().then(() => 0); [1, 2, 3].map((x) => x * 2).join()" }, "bystander.js", null, std.testing.allocator, .{ .report = report });
             defer std.testing.allocator.free(got);
             if (!std.mem.eql(u8, got, "2,4,6")) return error.BystanderScriptGaveAnotherValue;
-            self.runs += 1;
+            _ = self.runs.fetchAdd(1, .acq_rel);
             self.started.store(true, .release);
             if (self.stop.load(.acquire)) break;
         }
@@ -117,17 +121,22 @@ fn withRunaway(comptime body: fn (*engine.Agent, runtime.Context, *Heard) anyerr
     if (engine.capabilities.memory_limit == .unsupported) return error.SkipZigTest;
     var bystander: Bystander = .{};
     const bystander_thread = try std.Thread.spawn(.{ .stack_size = 16 * mb }, Bystander.run, .{&bystander});
-    defer bystander_thread.join();
-    defer bystander.stop.store(true, .release);
+    var joined = false;
+    defer if (!joined) {
+        bystander.stop.store(true, .release);
+        bystander_thread.join();
+    };
     while (!bystander.started.load(.acquire)) std.Thread.yield() catch {};
     var result: anyerror!void = {};
     const thread = try std.Thread.spawn(.{ .stack_size = 16 * mb }, Run.thread, .{&result});
     thread.join();
-    const runs_at_end = bystander.runs;
+    const runs_at_end = bystander.runs.load(.acquire);
     try result;
     // The bystander ran on after the agent under test had ended.
-    while (bystander.runs < runs_at_end + 10 and bystander.failure == null) std.Thread.yield() catch {};
+    while (bystander.runs.load(.acquire) < runs_at_end + 10 and !bystander.done.load(.acquire)) std.Thread.yield() catch {};
     bystander.stop.store(true, .release);
+    bystander_thread.join();
+    joined = true;
     if (bystander.failure) |err| return err;
 }
 
