@@ -185,6 +185,10 @@ pub const EventLoop = struct {
     /// (Browser.crashed). What is still queued goes with the loop's end,
     /// dropped. Null for a loop whose host keeps no such flag.
     memory_limit_exceeded: ?*const std.atomic.Value(bool) = null,
+    /// A timer callback's script killed the agent, as `afterTimerTask`'s
+    /// check found: the timer poll running now stops (`killedAfterTimer`
+    /// reads it, so a callback costs one load of the flag; GH #418).
+    timer_poll_stopped: bool = false,
 
     /// The documents the back/forward cache holds, each with the tasks that
     /// wait for it (`suspendDocument`), in the order they were suspended.
@@ -1459,9 +1463,11 @@ pub const EventLoop = struct {
     fn afterTimerTask(self: *Self, after: AfterTask) void {
         after(self);
         // The callback's script killed the agent: no urgent work runs after
-        // it, and the poll stops (`killedAfterTimer`; GH #418).
+        // it, and the poll stops (`killedAfterTimer` reads what this check
+        // found; GH #418).
         if (self.agentKilled()) {
             @branchHint(.unlikely);
+            self.timer_poll_stopped = true;
             return;
         }
         if (self.betweenTasksWaiting()) {
@@ -1470,12 +1476,13 @@ pub const EventLoop = struct {
         }
     }
 
-    /// After a timer's task and its end: whether the poll stops, the task's
-    /// script having killed the agent (NativeTimerManager.AfterEach.stop;
-    /// `agentKilled`).
+    /// After a timer's task and its boundary: whether the poll stops, the
+    /// task's script having killed the agent - what `afterTimerTask`'s check
+    /// of the flag found, read again from no atomic (NativeTimerManager.
+    /// AfterEach.stop).
     fn killedAfterTimer(context: *anyopaque) bool {
         const self: *Self = @ptrCast(@alignCast(context));
-        return self.agentKilled();
+        return self.timer_poll_stopped;
     }
 
     /// Run the tasks queued so far, each followed by a microtask checkpoint
