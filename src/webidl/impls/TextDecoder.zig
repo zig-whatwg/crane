@@ -471,12 +471,16 @@ fn serializeUtf8Output(
 
     var start_idx: usize = 0;
 
-    if (needs_bom_check and utf8_output.len >= 3) {
-        // Set BOM seen to true
+    // Encoding "serialize I/O queue" step 2.2: with ignore BOM and BOM seen
+    // unset, the first item settles BOM seen, and is dropped only when it is
+    // U+FEFF. The decoders emit whole scalars, so this output's first scalar
+    // is that item whatever its length - a 1- or 2-byte one settles it too
+    // (GitHub #119, [ruling load119-36]); an empty output, a stream holding
+    // a partial sequence, returned above with BOM seen unsettled.
+    if (needs_bom_check) {
         internal.bom_seen = true;
-
-        // Check for UTF-8 BOM (EF BB BF = U+FEFF)
-        if (utf8_output[0] == 0xEF and utf8_output[1] == 0xBB and utf8_output[2] == 0xBF) {
+        // U+FEFF in UTF-8 (EF BB BF).
+        if (utf8_output.len >= 3 and utf8_output[0] == 0xEF and utf8_output[1] == 0xBB and utf8_output[2] == 0xBF) {
             start_idx = 3;
         }
     }
