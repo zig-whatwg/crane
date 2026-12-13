@@ -346,6 +346,11 @@ pub const StyleEngine = struct {
         /// step-16 update has walked (`UpdateWalk.update`) while this Rare
         /// exists. A test reads it (tests/html/load119_kept_serial_read_test.zig).
         update_walk_visits: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-34] (iv)): the
+        /// candidate rules the update walk's ancestor filter rejected
+        /// (matchContents) while this Rare exists. A test reads it
+        /// (tests/html/load119_ancestor_filter_walk_test.zig).
+        ancestor_filter_rejections: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -4350,6 +4355,7 @@ fn matchContents(res: *Resolution, matcher: *selector_matching.StyleMatcher, ele
         // style, and panics there.
         if (res.ancestor_filter) |filter| if (rule.ancestor_hashes.len != 0 and rule.ancestor_hashes.rejectedBy(filter)) {
             if (builtin.mode == .debug) {
+                if (res.engine.rare) |rare| rare.ancestor_filter_rejections += 1;
                 var check = matcher.*;
                 check.matcher.state_reads = null;
                 if (check.matches(element, rule.complex, pseudo)) @panic("the ancestor filter rejected a rule that matches");
