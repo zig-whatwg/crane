@@ -3481,9 +3481,13 @@ fn creatorCookieJar(realm: runtime.Context) ?*CookieJar {
 // import() in a worker - the agent's host hooks
 // ============================================================================
 
+/// The scope supplement that carries a Browser's
+/// BrowserConfig.js_memory_limit to its worker agents (agent_memory_limit.zig;
+/// GH #418): Browser.init writes it.
+pub const AgentMemoryLimit = @import("agent_memory_limit.zig").AgentMemoryLimit;
+
 /// The memory limit a worker agent made in `scope` gets: its Browser's
-/// BrowserConfig.js_memory_limit (html.agent_memory_limit; GH #418), or null
-/// for the engine's own ceiling.
+/// BrowserConfig.js_memory_limit, or null for the engine's own ceiling.
 fn workerMemoryLimit(scope: ?*runtime.BrowserScope) ?usize {
     return @import("agent_memory_limit.zig").forWorkersOf(scope orelse return null);
 }

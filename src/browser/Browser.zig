@@ -521,9 +521,9 @@ pub const Browser = struct {
             memory.destroy(agent_host);
         }
         // The memory limit of every worker agent the Browser starts, read as
-        // each is made (html.agent_memory_limit; GH #418); its window
+        // each is made (html.worker_host.AgentMemoryLimit; GH #418); its window
         // agent's is given below.
-        if (config.js_memory_limit) |bytes| (try scope.of(@import("html").agent_memory_limit.AgentMemoryLimit)).bytes = bytes;
+        if (config.js_memory_limit) |bytes| (try scope.of(@import("html").worker_host.AgentMemoryLimit)).bytes = bytes;
         // The agent's host and host state: the Browser's AgentHost.
         const agent = engine.createAgent(@import("dom").agent_hosts.agentOptions(agent_host, .{
             .can_block = false,
