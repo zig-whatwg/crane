@@ -1370,7 +1370,13 @@ pub const EventLoop = struct {
     /// The checkpoint after a timer's task (NativeTimerManager.AfterEach).
     fn checkpointAfterTimer(context: *anyopaque) void {
         const self: *Self = @ptrCast(@alignCast(context));
-        self.endOfTask();
+        self.afterTimerTask(checkpointAfterTask);
+    }
+
+    /// The end of a timer callback's task: `after` (endOfTask: its microtask
+    /// checkpoint, then its storage checkpoint).
+    fn afterTimerTask(self: *Self, after: AfterTask) void {
+        after(self);
     }
 
     /// Run the tasks queued so far, each followed by a microtask checkpoint
@@ -2890,6 +2896,33 @@ test "an urgent post runs at the next task boundary, ahead of the page's queued 
     try testing.expect(loop.taskSink().hasPosted());
     try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
     try testing.expectEqualStrings("aUbcX", log.items);
+}
+
+test "a timer callback's task boundary runs the urgent posts before the next due timer's callback" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    const timers = try TimerManager.init(testing.allocator);
+    defer timers.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    // Two timers due in one poll; the first one's callback posts urgent work
+    // (as Target.closeTarget posts its close, GH #417).
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    var a: Ordered = .{ .log = &log, .name = 'a', .posts_urgent = &urgent, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = timers.setTimeout(0, &Ordered.run, &a);
+    _ = timers.setTimeout(0, &Ordered.run, &b);
+    const Hook = struct {
+        fn run(context: *anyopaque) void {
+            const self: *EventLoop = @ptrCast(@alignCast(context));
+            self.afterTimerTask(noCheckpoint);
+        }
+    };
+    try testing.expect(timers.pollEach(.{ .context = &loop, .run = Hook.run }));
+    // Each timer callback is a task (HTML 8.1.7.3): the urgent post runs at
+    // the boundary after a's, before b's.
+    try testing.expectEqualStrings("aUb", log.items);
+    try testing.expect(!loop.taskSink().hasUrgent());
 }
 
 test "an in-parallel step or an urgent post with no task queued runs at the drain, and is work waiting until then" {
