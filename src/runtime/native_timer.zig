@@ -471,6 +471,11 @@ pub const NativeTimerManager = struct {
     pub const AfterEach = struct {
         context: *anyopaque,
         run: *const fn (context: *anyopaque) void,
+        /// Asked after `run`: whether the poll fires no more timers - the
+        /// callback's script reached its agent's memory limit, and nothing
+        /// of the agent runs again (GH #418). The timers still due stay
+        /// armed, for the manager's end to drop. Null: the poll goes on.
+        stop: ?*const fn (context: *anyopaque) bool = null,
     };
 
     /// Fire every timer whose deadline has passed. Returns whether any callback ran.
@@ -509,7 +514,10 @@ pub const NativeTimerManager = struct {
             invoked = true;
             self.callback_invoked = true;
             cb(data);
-            if (after_each) |hook| hook.run(hook.context);
+            if (after_each) |hook| {
+                hook.run(hook.context);
+                if (hook.stop) |stop| if (stop(hook.context)) break;
+            }
         }
 
         self.callback_invoked = invoked;

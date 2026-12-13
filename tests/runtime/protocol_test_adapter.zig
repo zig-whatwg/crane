@@ -51,6 +51,8 @@ pub const capabilities: engine.Capabilities = .{
     // Node wrapper reachability (the wrapper redesign's P5): the engine-less test adapter has no collector.
     .wrapper_tracing = .unsupported,
     .inspector_protocol = .unsupported,
+    // No engine, no heap.
+    .memory_limit = .unsupported,
 };
 
 /// No engine behind it.
