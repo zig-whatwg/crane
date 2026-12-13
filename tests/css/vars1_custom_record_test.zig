@@ -117,9 +117,10 @@ test "a small non-root parent is copied, a large one referenced, chains capped a
 test "names: valid values only, overridden once, in code-point order" {
     var root_changes: Changes = .{ .allocator = testing.allocator };
     defer root_changes.deinit();
+    // A record's changes are sorted by name (code units): --Z before --b.
+    try root_changes.add("--Z", "z");
     try root_changes.add("--b", "1");
     try root_changes.add("--gone", "x");
-    try root_changes.add("--Z", "z");
     const root = try Record.create(testing.allocator, null, root_changes.items.items);
     defer root.release();
     var child_changes: Changes = .{ .allocator = testing.allocator };

@@ -21,6 +21,7 @@
 //! Spec: https://drafts.csswg.org/css-variables-1/#defining-variables
 //! Spec: https://drafts.csswg.org/css-variables-1/#serializing-custom-props
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const values = @import("style_values.zig");
@@ -225,6 +226,12 @@ pub const CustomProperties = struct {
     /// each entry retained. The parent is referenced or flattened per the
     /// WebKit policy in the file comment.
     pub fn create(allocator: Allocator, parent: ?*CustomProperties, changes: []const Entry) Allocator.Error!*CustomProperties {
+        // Debug: `changes` are sorted by name and unique - the order
+        // `merge`, `find` and `names` read - so a caller that breaks it
+        // fails here, not in a later lookup.
+        if (comptime builtin.mode == .debug) if (changes.len > 1) {
+            for (changes[0 .. changes.len - 1], changes[1..]) |a, b| invariant.assert(lessThan(a.name.bytes, b.name.bytes), @src());
+        };
         const self = try allocator.create(CustomProperties);
         errdefer allocator.destroy(self);
         var base: ?*CustomProperties = parent;
