@@ -1305,6 +1305,41 @@ test "StorageProxyMap - setting a key again frees the copies it replaces" {
     try std.testing.expectEqual(@as(usize, 1), proxy.count());
 }
 
+test "StorageProxyMap - setting a key again keeps the key's copy and replaces only the value (no reorder: HTML setItem step 3.3)" {
+    // GH #413 (#413-5b trim): a replace allocates the new value alone.
+    var counting = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var bottle = StorageBottle.init(counting.allocator(), FIVE_MEBIBYTES);
+    defer bottle.deinit();
+    var proxy = bottle.createProxyMap();
+    try proxy.set("key", "first");
+    const key_ptr = proxy.backing_map.getKey("key").?.ptr;
+    const before = counting.allocations;
+    try proxy.set("key", "second");
+    try std.testing.expectEqual(before + 1, counting.allocations);
+    try std.testing.expectEqual(key_ptr, proxy.backing_map.getKey("key").?.ptr);
+    try std.testing.expectEqualStrings("second", proxy.get("key").?);
+    try std.testing.expectEqual(@as(usize, 1), proxy.count());
+}
+
+test "UserAgentStorage - hearersCount counts the hearers from hear to stopHearing (GH #413)" {
+    var storage = UserAgentStorage.init(std.testing.allocator);
+    defer storage.deinit();
+    const Noop = struct {
+        fn changed(_: *anyopaque, _: *const UserAgentStorage.Change) void {}
+    };
+    var context: u8 = 0;
+    var first: UserAgentStorage.Hearer = .{ .context = &context, .changed = &Noop.changed };
+    var second: UserAgentStorage.Hearer = .{ .context = &context, .changed = &Noop.changed };
+    try std.testing.expectEqual(@as(u32, 0), storage.hearersCount());
+    storage.hear(&first);
+    storage.hear(&second);
+    try std.testing.expectEqual(@as(u32, 2), storage.hearersCount());
+    storage.stopHearing(&first);
+    try std.testing.expectEqual(@as(u32, 1), storage.hearersCount());
+    storage.stopHearing(&second);
+    try std.testing.expectEqual(@as(u32, 0), storage.hearersCount());
+}
+
 test "StorageBucket - init with bottles" {
     const allocator = std.testing.allocator;
 
