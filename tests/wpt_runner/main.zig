@@ -1720,6 +1720,10 @@ pub fn main(init: std.process.Init) !void {
     // both, or the tail of a run - including its summary - is lost.
     const code = run(init) catch |err| {
         flushOutput();
+        // A file's page crashed its Browser (GH #418; wpt_browser.
+        // ensureNotCrashed): `run`'s defers have ended it; the child exits
+        // with the code its supervisor journals as the renderer's crash.
+        if (err == error.RendererCrashed) std.process.exit(renderer_crashed_exit_code);
         return err;
     };
     flushOutput();
@@ -2348,6 +2352,12 @@ const capabilities = "shared-queue stop-file resume files-per-runner handle-base
 /// The exit status of a run its `--stop-file` stopped with files left: what
 /// finished is journalled, and `--resume` runs the rest.
 const stopped_exit_code: u8 = 3;
+/// A child whose file's page crashed its Browser - the page's script reached
+/// its memory limit (GH #418) - exits with this; its supervisor journals the
+/// file CRASH, "process terminated: renderer crashed: out of memory", and
+/// restarts the child, as wptrunner restarts a browser whose renderer
+/// crashed.
+const renderer_crashed_exit_code: u8 = 86;
 
 /// Starts one child of the shared queue (work_queue.Launcher) and waits for
 /// it, under the stall watchdog: this same binary over the run's worklist,
@@ -2407,7 +2417,10 @@ const QueueLauncher = struct {
 
         if (watchdog.killedChild()) return .{ .how = .hung };
         switch (term) {
-            .exited => |code| if (code == 0) return .{ .how = .clean },
+            .exited => |code| {
+                if (code == 0) return .{ .how = .clean };
+                if (code == renderer_crashed_exit_code) return work_queue.Exit.crashed("{s}", .{"renderer crashed: out of memory"});
+            },
             else => {},
         }
         // Abnormal exit - a signal, or a nonzero status (an error that
