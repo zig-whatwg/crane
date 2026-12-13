@@ -25,7 +25,7 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const engine = @import("engine");
-const storage = @import("storage");
+const UserAgentStorage = @import("dom").browser_state.UserAgentStorage;
 
 const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
@@ -118,7 +118,7 @@ test "a Profile Browser reads localStorage from its own copy: getItem completes 
     try openPage(host);
     try expectOn(host, "localStorage.setItem('k', 'v'); localStorage.getItem('k') === 'v'");
 
-    const shared = try profile.scope.of(storage.UserAgentStorage);
+    const shared = try profile.scope.of(UserAgentStorage);
     shared.lock();
     var held = true;
     defer if (held) shared.unlock();
