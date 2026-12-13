@@ -1840,11 +1840,49 @@ pub const Registry = struct {
         const worker = op.worker;
         // 12. If installFailed:
         if (op.failed) {
-            // 12.1. Update Worker State (installing worker, redundant).
+            // 12.1-12.2. Update Worker State (installing worker, redundant)
+            // and Update Registration State (installing, null) - the
+            // attribute's task posted first, the spec's two steps the other
+            // way round, as Clear Registration step 4 does for the active
+            // worker. Chrome, Firefox and Safari all show the registration's
+            // installing as null to the statechange's reactions:
+            // - Chrome: ServiceWorkerRegisterJob::CompleteInternal calls
+            //   registration()->UnsetVersion(new_version()) (its
+            //   OnVersionAttributesChanged to the page) before
+            //   new_version()->Doom() (REDUNDANT), both over the container's
+            //   associated pipe (content/browser/service_worker/
+            //   service_worker_register_job.cc, service_worker_registration.cc;
+            //   chromium/chromium 5ba98ccb4e, read 2026-12-13);
+            // - Safari: SWServerJobQueue::didFinishInstall, on failure,
+            //   updateRegistrationState(Installing, nullptr) before
+            //   updateWorkerState(worker, Redundant), each a task of the
+            //   page's DOM manipulation task source in that order (WebCore/
+            //   workers/service/server/SWServerJobQueue.cpp,
+            //   ServiceWorkerContainer.cpp; WebKit/WebKit e08e36c156);
+            // - Firefox: the content side's
+            //   ServiceWorkerRegistration::UpdateStateInternal sets the slots
+            //   first and fires each statechange from a scope exit after them
+            //   ("all state changes are actually applied before dispatching
+            //   any statechange events"; dom/serviceworkers/
+            //   ServiceWorkerRegistration.cpp, mozilla-firefox/firefox
+            //   4a6d5e67e2).
+            // All three pass register-same-scope-different-script-url.https.html
+            // "Register then register new script that does not install",
+            // which reads installing in the redundant statechange's promise
+            // reaction (wpt.fyi 2026-12-13: Chrome 159 and Firefox 162 at
+            // 3d7a5a5ccb, Safari 27.2 at 5cb9e79244). Golden rule 2: no newer
+            // spec, the browsers agree. In the spec's order the attribute's
+            // task could run after a task the statechange's reactions queued
+            // (a 0 ms timer): the realm's loop takes what the job thread has
+            // posted at a step of its turn, which may fall between the two
+            // posts (GH #419).
+            // The worker is held across the steps: the slot's reference
+            // goes before its state is posted.
+            worker.refs += 1;
+            defer self.releaseWorker(worker);
             if (registration.installing == worker) {
-                self.updateWorkerState(worker, .redundant);
-                // 12.2. Update Registration State (installing, null).
                 self.updateRegistrationState(registration, .installing, null);
+                self.updateWorkerState(worker, .redundant);
             }
             // 12.3. If newestWorker was null, remove the registration.
             if (op.newest_worker_was_null and registration.in_map) self.removeFromMap(registration);

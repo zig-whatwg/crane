@@ -308,6 +308,10 @@ pub fn show(allocator: Allocator, window: *runtime.Instance, kind: Kind, message
         }
     };
     var waiting: Waiting = .{ .pending = pending, .serial = serial };
+    // The Browser's localStorage writes reach its Profile's shared areas
+    // before the pause: no task ends while it lasts (GH #413, lane conc1
+    // #413-5b, [ruling conc1-72]).
+    dom.storage_checkpoint.flushRealm(realm);
     pause.pauseUntil(.{ .context = &waiting, .met = Waiting.met }, .dialog);
     // Answered by a host while the platform's dialog still shows: the
     // platform is asked to take it down (protocol section 4's
@@ -488,6 +492,8 @@ pub fn printingSteps(document: *runtime.Instance) void {
                         reply.refs.store(2, .monotonic);
                         const requester = p.requester();
                         platform.printDocument(browser, &requester, .{ .context = reply, .deliver = PrintReply.deliver, .drop = PrintReply.drop });
+                        // As `show`'s pause: the localStorage checkpoint first.
+                        dom.storage_checkpoint.flushRealm(window.ctx);
                         pause.pauseUntil(.{ .context = reply, .met = PrintReply.met }, .dialog);
                         reply.release();
                     }

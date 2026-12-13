@@ -587,6 +587,9 @@ pub const Browser = struct {
         event_loop.heap = scope.existingHeapEngine();
         // The pause a CPU throttle's debt is paid in (EventLoop.throttleAfterWork).
         event_loop.pause = scope.of(runtime.BrowserPause) catch null;
+        // The cached localStorage areas the end of each task checkpoints,
+        // once the Browser makes them (GH #413, lane conc1 #413-5b).
+        event_loop.storage_checkpoint = &scope.storage_checkpoint;
         // Platform events become this loop's tasks from now on
         // (platform_events.zig); a Browser that fails to start lets go.
         if (@import("platform_events.zig").of(scope)) |platform_events| {
@@ -758,6 +761,14 @@ pub const Browser = struct {
         // The page's fetches still in flight release what they hold - a
         // promise, and through it the realm - while the isolate lives.
         _ = self.agent_host.fetches.sweep();
+
+        // No script of this Browser runs from here: its localStorage writes
+        // still in its cached areas' records reach the Profile's shared
+        // areas now, told to the other Browsers while this one's Relay still
+        // hears, and the scope's slot is cleared before the scope frees the
+        // areas (dom.storage_checkpoint; GH #413, lane conc1 #413-5b,
+        // [ruling conc1-71]).
+        @import("dom").storage_checkpoint.finish(self.scope);
 
         // What the profile's stores still have pending is written now
         // (profile_stores.zig; Chromium LocalStorageImpl::ShutDown), while

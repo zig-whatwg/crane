@@ -186,6 +186,9 @@ pub const browser_object_lists = @import("browser_object_lists.zig");
 pub const cookie_change_listeners = @import("cookie_change_listeners.zig");
 /// The storage event across the Browsers of a Profile (lane conc1 B3).
 pub const storage_events = @import("storage_events.zig");
+/// Where a Browser's localStorage writes reach its Profile's shared areas:
+/// the end of each task and the points script stops mid-task (GH #413).
+pub const storage_checkpoint = @import("storage_checkpoint.zig");
 /// A Browser's developer console: where its realms' console output and
 /// unhandled exceptions and rejections go when its host shows one.
 pub const developer_console = @import("developer_console.zig");
