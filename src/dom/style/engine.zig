@@ -3906,9 +3906,17 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     var lower_buffer: [64]u8 = undefined;
     const local = data.localName();
     const local_lower = if (local.len <= lower_buffer.len) std.ascii.lowerString(lower_buffer[0..local.len], local) else local;
+    // Its attribute names, lowercased, for the attribute buckets: a name
+    // already lowercase as it is, another copied lowercased. An element
+    // with more names than the storage, or an uppercase name longer than
+    // its buffer, makes every attribute rule a candidate
+    // (ElementKeys.all_attribute_names) - never one rule fewer (GitHub
+    // #425: the 33rd name and every name over 48 bytes were skipped, and
+    // a rule keyed on them never matched).
     var names_storage: [32][]const u8 = undefined;
     var name_buffers: [32][48]u8 = undefined;
     var name_count: usize = 0;
+    var all_attribute_names = true;
     const background_eligible = pseudo == null and is_html and resource_loading.hasBackgroundHint(local);
     var background: ?[]const u8 = null;
     // HTML 15.3.4: an HTML font element's color, face and size hints.
@@ -3925,10 +3933,23 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
             if (background_eligible and std.mem.eql(u8, entry.local_name, "background")) background = entry.value;
             if (std.mem.eql(u8, entry.local_name, "href")) has_href = true;
         }
-        if (entry.namespace_uri != null or name_count == names_storage.len) continue;
+        if (entry.namespace_uri != null or !all_attribute_names) continue;
+        if (name_count == names_storage.len) {
+            all_attribute_names = false;
+            continue;
+        }
         const n = entry.local_name;
-        if (n.len > 48) continue;
-        names_storage[name_count] = std.ascii.lowerString(name_buffers[name_count][0..n.len], n);
+        const lower = for (n) |c| {
+            if (std.ascii.isUpper(c)) break false;
+        } else true;
+        if (lower) {
+            names_storage[name_count] = n;
+        } else if (n.len <= name_buffers[name_count].len) {
+            names_storage[name_count] = std.ascii.lowerString(name_buffers[name_count][0..n.len], n);
+        } else {
+            all_attribute_names = false;
+            continue;
+        }
         name_count += 1;
     }
     const is_root = pseudo == null and node.parent_node != null and node.parent_node.?.node_type == NodeBase.DOCUMENT_NODE;
@@ -3946,6 +3967,7 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         .classes = class_tokens,
         .local_name_lower = local_lower,
         .attribute_names = names_storage[0..name_count],
+        .all_attribute_names = all_attribute_names,
         .is_focused = pseudo == null and res.isFocused(element, node),
         .is_root = is_root,
         .is_link = is_link,

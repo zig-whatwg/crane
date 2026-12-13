@@ -635,9 +635,7 @@ pub const Contents = struct {
                     try element.collectClasses(&self.class, out, allocator);
                 }
                 if (self.tag.get(element.local_name_lower)) |list| try out.appendSlice(allocator, list.items);
-                for (element.attribute_names) |name| {
-                    if (self.attribute.get(name)) |list| try out.appendSlice(allocator, list.items);
-                }
+                try element.collectAttributes(&self.attribute, out, allocator);
             }
         };
 
@@ -773,9 +771,7 @@ pub const Contents = struct {
             try element.collectClasses(&self.buckets.class, out, allocator);
         }
         if (self.buckets.tag.get(element.local_name_lower)) |list| try out.appendSlice(allocator, list.items);
-        for (element.attribute_names) |name| {
-            if (self.buckets.attribute.get(name)) |list| try out.appendSlice(allocator, list.items);
-        }
+        try element.collectAttributes(&self.buckets.attribute, out, allocator);
     }
 };
 
@@ -786,6 +782,12 @@ pub const ElementKeys = struct {
     local_name_lower: []const u8,
     /// Lowercased attribute local names.
     attribute_names: []const []const u8,
+    /// False when `attribute_names` is not all of them (an element with
+    /// more names than style resolution collects, or a name it cannot
+    /// lowercase in its buffer): every rule filed under an attribute name
+    /// is then a candidate (GitHub #425).
+    all_attribute_names: bool = true,
+
     is_focused: bool = false,
     is_root: bool = false,
     is_link: bool = false,
@@ -834,6 +836,7 @@ pub const ElementKeys = struct {
                 return false;
             },
             .attribute => {
+                if (!self.all_attribute_names) return true;
                 for (self.attribute_names) |name| if (std.mem.eql(u8, name, key.value)) return true;
                 return false;
             },
@@ -841,6 +844,18 @@ pub const ElementKeys = struct {
         }
     }
 
+    /// Append the rules `attributes` files under the element's attribute
+    /// names - all of them when the element's list is not complete.
+    fn collectAttributes(self: ElementKeys, attributes: *const std.StringHashMapUnmanaged(std.ArrayList(u32)), out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
+        if (!self.all_attribute_names) {
+            var it = attributes.valueIterator();
+            while (it.next()) |list| try out.appendSlice(allocator, list.items);
+            return;
+        }
+        for (self.attribute_names) |name| {
+            if (attributes.get(name)) |list| try out.appendSlice(allocator, list.items);
+        }
+    }
     /// Append the rules `classes` files under each of the element's class
     /// tokens - its token list, or `class_name` split here.
     fn collectClasses(self: ElementKeys, classes: *const std.StringHashMapUnmanaged(std.ArrayList(u32)), out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
