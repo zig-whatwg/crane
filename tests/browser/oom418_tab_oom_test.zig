@@ -91,8 +91,10 @@ fn runawayBeside(comptime page: []const u8) !void {
         if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
         try bystanderStep(b, alloc_b, tab_b, n);
     }
-    // A has ended - both its tabs; B goes on.
+    // A has ended - both its tabs - and says why; B goes on.
     try testing.expect(!answers(a, alloc_a, tab_a));
+    try testing.expectEqual(@as(?Browser.CrashReason, .out_of_memory), a.crashReason());
+    try testing.expectEqual(@as(?Browser.CrashReason, null), b.crashReason());
     for (0..5) |i| try bystanderStep(b, alloc_b, tab_b, n + i);
 }
 
@@ -102,4 +104,35 @@ test "a promise chain that exhausts its Browser's heap crashes that Browser, nev
 
 test "an array that grows without bound crashes its Browser the same way" {
     try runawayBeside("data:text/html,<title>runaway</title><script>const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });</script>");
+}
+
+test "a dedicated worker that exhausts its heap is killed alone: its page and its Browser run on" {
+    // [ruling oom418-1] R2: HTML "kill a worker" for the worker (Node's
+    // model), never its owner's Browser or the process. The worker gets the
+    // Browser's memory limit (BrowserConfig.js_memory_limit), as every
+    // isolate of a Chrome renderer gets --js-flags'.
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{ .js_memory_limit = memory_limit });
+    defer host.stop();
+    const tab = try firstTab(host, allocator);
+    const started = try host.evaluate(allocator, tab,
+        \\globalThis.w = new Worker(URL.createObjectURL(new Blob(["postMessage('up'); const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });"])));
+        \\globalThis.up = new Promise((resolve) => { w.onmessage = (e) => resolve(e.data); });
+        \\up
+    , .{ .await_promise = true }, 10_000);
+    defer started.deinit(allocator);
+    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"up\"}", started.json);
+    // The worker runs away on its own thread; the page answers throughout,
+    // and its Browser never crashes.
+    const deadline = platform.monotonicNow().ns + 3 * std.time.ns_per_s;
+    var n: u32 = 0;
+    while (platform.monotonicNow().ns < deadline) : (n += 1) {
+        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, 5_000);
+        defer result.deinit(allocator);
+        try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"2,4,6\"}", result.json);
+        try testing.expectEqual(@as(?Browser.CrashReason, null), host.crashReason());
+    }
+    try testing.expect(n > 0);
 }
