@@ -111,9 +111,6 @@ fn windowAgentExceededMemoryLimit(hook_host: ?*anyopaque, _: *engine.Agent) void
     agent_host.noteMemoryLimitExceeded();
 }
 
-/// Why a Browser crashed (`Browser.crashed`).
-pub const CrashReason = host_events.CrashReason;
-
 /// Browser configuration options
 /// BrowserConfig.general_memory's choices.
 pub const GeneralMemory = enum { crane, host };
@@ -253,6 +250,8 @@ pub const Browser = struct {
     /// What a host attached to the Browser's developer console receives
     /// (`attachDeveloperConsole`).
     pub const developer_console = @import("dom").developer_console;
+    /// Why a Browser crashed (`crashed`).
+    pub const CrashReason = host_events.CrashReason;
 
     allocator: std.mem.Allocator,
     /// The page's agent (engine.createAgent) - lives for the entire browser

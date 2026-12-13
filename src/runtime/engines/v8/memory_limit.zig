@@ -43,6 +43,14 @@
 //!   RunMicrotasks with execution terminating) - the runaway chain is
 //!   never restarted inside the teardown.
 //!
+//! One case it cannot reach: script the debugger runs while it has the agent
+//! paused (Runtime.evaluate inside the pause's nested loop). V8 postpones
+//! every interrupt for as long as a pause lasts (15.7.112.43 src/debug/
+//! debug.h DebugScope: a PostponeInterruptsScope member), the termination
+//! with them, so such a script runs on past every raise and V8 ends the
+//! process - as Chrome's renderer would end. Any other runaway, a debugged
+//! agent's included, is killed.
+//!
 //! The flag lives on the agent's record (`AgentRecord.memory_limit`): the
 //! callback's data is the record, never a global. The callback runs on the
 //! agent's own thread, inside the collection that found the limit, with the
