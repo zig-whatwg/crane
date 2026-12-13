@@ -362,13 +362,16 @@ fn markedSubtreesShareTheFilter() !void {
     if (builtin.mode != .debug) return error.SkipZigTest;
     const page = try helpers.Page.open();
     defer page.close();
-    // 100 cards in one section (perf_bench's ancestorToggle shape): the
-    // toggle marks the 100 titles, each a marked root with a link inside.
+    // 20 cards in one section (perf_bench's ancestorToggle shape): the
+    // toggle marks the 20 titles, each a marked root with 40 links inside -
+    // a subtree large enough for the filter (engine filtered_subtree_nodes).
     try page.run(
         \\window.mql = matchMedia('all');
         \\document.head.innerHTML = '<style>.card { transition: opacity 0.2s } .section.zone .title { color: rgb(0, 120, 0) } .card a { margin-left: 1px }</style>';
+        \\let links = '';
+        \\for (let j = 0; j < 40; j++) links += '<a href="#a' + j + '">t' + j + '</a>';
         \\let html = '<div id="host"><div class="section">';
-        \\for (let i = 0; i < 100; i++) html += '<div class="card"><h3 class="title"><a href="#a' + i + '">t' + i + '</a></h3><p class="meta">m</p></div>';
+        \\for (let i = 0; i < 20; i++) html += '<div class="card"><h3 class="title">' + links + '</h3><p class="meta">m</p></div>';
         \\document.body.innerHTML = html + '</div></div>';
         \\document.body.clientHeight;
     );
@@ -376,18 +379,18 @@ fn markedSubtreesShareTheFilter() !void {
     try page.run(
         \\document.querySelector('.section').classList.add('zone');
         \\document.body.clientHeight;
-        \\if (getComputedStyle(document.querySelectorAll('.title')[57]).color !== 'rgb(0, 120, 0)') throw new Error('title 57');
-        \\const link = document.querySelectorAll('.title a')[57];
-        \\if (getComputedStyle(link).marginLeft !== '1px') throw new Error('title 57 link: ' + getComputedStyle(link).marginLeft);
+        \\if (getComputedStyle(document.querySelectorAll('.title')[17]).color !== 'rgb(0, 120, 0)') throw new Error('title 17');
+        \\const link = document.querySelectorAll('.title a')[17 * 40 + 9];
+        \\if (getComputedStyle(link).marginLeft !== '1px') throw new Error('title 17 link 9: ' + getComputedStyle(link).marginLeft);
     );
     const pushes = (try filterPushes(page)) - before;
     // Shared, and asked for each link `.card a` is a candidate for: the
-    // first link's 6 ancestors, then per link its card and title - about
-    // 200. One filter per title pushed each title's whole chain: 7 a
-    // title, 700.
-    if (pushes > 400) std.debug.print("100 marked titles: the ancestor filters pushed {d} elements\n", .{pushes});
+    // first title's 6 ancestors, then per title its card and the title -
+    // about 46. One filter per title pushed each title's whole chain and
+    // every link: 46 a title, 920.
+    if (pushes > 100) std.debug.print("20 marked titles of 40 links: the ancestor filters pushed {d} elements\n", .{pushes});
     try testing.expect(pushes > 0);
-    try testing.expect(pushes <= 400);
+    try testing.expect(pushes <= 100);
 }
 
 test "an update's marked subtrees share one ancestor filter, pushing only the ancestors the last one did not share" {
@@ -404,13 +407,15 @@ fn sharedFilterAcrossSubtrees() !void {
     defer page.close();
     try page.run(
         \\document.head.innerHTML = '<style>.w { transition: opacity 0.2s } .k { color: rgb(1, 1, 1) } .a .leaf { margin-left: 1px } .b .leaf { margin-left: 2px } .c .leaf { margin-left: 3px }</style>';
+        \\// 40 fillers in each root: a subtree large enough for the filter.
+        \\const fill = '<i>f</i>'.repeat(40);
         \\document.body.innerHTML =
-        \\  '<div class="a"><div><div><div class="w" id="w1"><b class="leaf" id="l1">1</b></div></div></div></div>' +
-        \\  '<div class="b"><div class="w" id="w2"><b class="leaf" id="l2">2</b></div></div>' +
-        \\  '<div class="c"><section><div><div><div class="w" id="w3"><b class="leaf" id="l3">3</b></div></div></div></section></div>' +
-        \\  '<div class="a" id="host"><div class="w" id="w5"><b class="leaf" id="l5">5</b></div></div>';
+        \\  '<div class="a"><div><div><div class="w" id="w1"><b class="leaf" id="l1">1</b>' + fill + '</div></div></div></div>' +
+        \\  '<div class="b"><div class="w" id="w2"><b class="leaf" id="l2">2</b>' + fill + '</div></div>' +
+        \\  '<div class="c"><section><div><div><div class="w" id="w3"><b class="leaf" id="l3">3</b>' + fill + '</div></div></div></section></div>' +
+        \\  '<div class="a" id="host"><div class="w" id="w5"><b class="leaf" id="l5">5</b>' + fill + '</div></div>';
         \\const root = document.getElementById('host').attachShadow({ mode: 'open' });
-        \\root.innerHTML = '<style>.leaf { margin-left: 4px } .k { color: rgb(4, 4, 4) }</style><div class="w" id="w4"><b class="leaf" id="l4">4</b></div><slot></slot>';
+        \\root.innerHTML = '<style>.leaf { margin-left: 4px } .k { color: rgb(4, 4, 4) }</style><div class="w" id="w4"><b class="leaf" id="l4">4</b>' + fill + '</div><slot></slot>';
         \\globalThis.shadowLeaf = root.getElementById('l4');
         \\globalThis.shadowWrap = root.getElementById('w4');
         \\document.body.clientHeight;

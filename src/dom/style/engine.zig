@@ -4973,8 +4973,16 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
 fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_filter.Walk) !bool {
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
     defer nodes.deinit();
-    // In tree order: the ancestor filter follows the walk down and up.
-    var walk: UpdateWalk = .{ .allocator = allocator, .filter = filter };
+    // In tree order: the ancestor filter follows the walk down and up - for
+    // a subtree large enough to repay it. The filter's fixed cost (its 4 KB
+    // made, the root's ancestors pushed) is about what matching a dozen
+    // elements' rejectable candidates costs: an update of one card's
+    // subtree, 300 times a second, read +3% instructions with it
+    // (perf_bench style.geometry-read-toggle-300 on the Linux shadow pair,
+    // [ruling load119-42]), while a whole-document walk saves most of its
+    // matching (the saved espn.com copy: 78 to 14 ms a walk).
+    const filtered = nodes.items().len >= filtered_subtree_nodes;
+    var walk: UpdateWalk = .{ .allocator = allocator, .filter = if (filtered) filter else null };
     defer walk.deinit();
     var any_volatile = false;
     for (nodes.items()) |node| {
@@ -4983,6 +4991,10 @@ fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_fi
     }
     return any_volatile;
 }
+
+/// The nodes (elements and others) a subtree walk needs before it uses the
+/// ancestor filter (`updateSubtreeWith`).
+const filtered_subtree_nodes = 64;
 
 /// Debug builds: `pushes` elements an update's ancestor filter pushed,
 /// counted on the document's engine (Rare.ancestor_filter_pushes) when that
