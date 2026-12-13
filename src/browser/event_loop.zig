@@ -1384,11 +1384,14 @@ pub const EventLoop = struct {
         // (xpcom/base/CycleCollectedJSContext.cpp; GH #413, #413-5b,
         // [rulings conc1-71, conc1-72]). One load, no call, while the
         // Browser has no cached areas.
-        // Never a killed agent's (`agentKilled`; GH #418, [ruling oom418-4]):
-        // the order at a task's end is its microtask checkpoint (none for a
+        // Never a killed agent's (`agentKilled`; GH #418, [rulings oom418-4,
+        // oom418-12]): a crashed renderer's writes are lost, as Chrome's. The
+        // order at a task's end is its microtask checkpoint (none for a
         // killed agent), then this storage checkpoint, then the crashed
-        // check - and a crashed renderer's writes are lost, as Chrome's.
-        if (!self.agentKilled()) if (self.storage_checkpoint) |slot| if (slot.load(.acquire)) |areas| dom.storage_checkpoint.flush(areas);
+        // check. The kill is read only once the Browser has cached areas to
+        // flush, so a task of a Browser without them pays nothing more than
+        // the slot's load.
+        if (self.storage_checkpoint) |slot| if (slot.load(.acquire)) |areas| if (!self.agentKilled()) dom.storage_checkpoint.flush(areas);
         if (self.heap) |h| h.purge();
     }
 
