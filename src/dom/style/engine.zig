@@ -85,6 +85,8 @@ const smil_animations = @import("../smil/document_animations.zig");
 pub const available_images = @import("available_images.zig");
 const matched_properties_cache = @import("matched_properties_cache.zig");
 const invalidation = @import("invalidation.zig");
+/// Why each full-document style update ran (GitHub #427).
+pub const update_counts = @import("update_counts.zig");
 
 const ComputedStyle = css.computed_style.ComputedStyle;
 const MediaValues = css.media_queries.MediaValues;
@@ -532,7 +534,7 @@ pub const StyleEngine = struct {
             // No room for the version: the generation, in every cached
             // style's key too, moves instead, so every style - the slotted
             // ones included - is resolved again.
-            self.generation +%= 1;
+            self.moveGeneration(.slot_fallback);
             return;
         };
         rare.slot_version +%= 1;
@@ -636,7 +638,7 @@ pub const StyleEngine = struct {
         std.debug.assert(hooks.engineOf(document) == self);
         const registry = try self.ensurePropertyRegistry();
         try registry.register(options, definition);
-        self.generation +%= 1;
+        self.moveGeneration(.registered_property);
         if (self.resourceState()) |resources| resources.invalidate();
     }
 
@@ -890,7 +892,18 @@ pub const StyleEngine = struct {
     /// its next read - the generation each one's key carries moves, as a
     /// media change makes it move; no sheet is rebuilt.
     pub fn environmentChanged(self: *StyleEngine) void {
+        self.moveGeneration(.environment);
+    }
+
+    /// Every cached style of the document is keyed again: the generation
+    /// each one's key carries moves - the one place it does - and, when the
+    /// document has its rare state, `cause` is recorded for the next full
+    /// update's count (GitHub #427, update_counts.zig; a test pins this as
+    /// the only move).
+    fn moveGeneration(self: *StyleEngine, cause: update_counts.GenerationCause) void {
         self.generation +%= 1;
+        const rare = self.rare orelse return;
+        if (rare.animations.trace) update_counts.traceGeneration(@intFromPtr(self), cause);
     }
 
     /// env() values are PULLED like media values: each style read compares
@@ -902,7 +915,7 @@ pub const StyleEngine = struct {
         const seen: u64 = if (self.rare) |r| r.environment_revision else 0;
         if (revision == seen) return;
         (try self.ensureRare()).environment_revision = revision;
-        self.environmentChanged();
+        self.moveGeneration(.environment);
     }
 
     /// Selectors 4 section 9: top-layer membership changes ancestor state
@@ -913,7 +926,7 @@ pub const StyleEngine = struct {
         const seen: u64 = if (self.rare) |r| r.top_layer_revision else 0;
         if (revision == seen) return;
         (try self.ensureRare()).top_layer_revision = revision;
-        self.environmentChanged();
+        self.moveGeneration(.top_layer);
     }
 
     /// Selectors 4 9.4: :focus-visible reads the user agent's heuristic - the
@@ -931,7 +944,7 @@ pub const StyleEngine = struct {
         const seen: u64 = if (self.rare) |r| r.focus_visible_revision else 0;
         if (revision == seen) return;
         (try self.ensureRare()).focus_visible_revision = revision;
-        self.environmentChanged();
+        self.moveGeneration(.focus_visible);
     }
 
     /// Fullscreen 5.2's user-agent rules (ua_sheet's fullscreen sheet) are
@@ -968,7 +981,7 @@ pub const StyleEngine = struct {
     /// (dom.smil.document_animations): no DOM mutation moved the tree
     /// version, so every cached style is keyed again on the generation.
     pub fn animatedOverrideStyleChanged(self: *StyleEngine) void {
-        self.generation +%= 1;
+        self.moveGeneration(.svg_animation);
     }
 
     /// An element's dynamic pseudo-class state changed without a DOM tree
@@ -984,7 +997,7 @@ pub const StyleEngine = struct {
     /// if the document declares CSS transitions or animations.
     pub fn notifyDynamicStateChanged(self: *StyleEngine, document: *runtime.Instance) void {
         if (self.active == null) return;
-        self.generation +%= 1;
+        self.moveGeneration(.dynamic_state);
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
@@ -1029,7 +1042,7 @@ pub const StyleEngine = struct {
             base.documentBits().styles_read = true;
         };
         if (!scoped) {
-            self.generation +%= 1;
+            self.moveGeneration(.sheets_rebuilt);
             self.recountFaces(&self.active.?);
         }
         // The net for sheets that join without addOwner (adopted and
@@ -1053,6 +1066,9 @@ pub const StyleEngine = struct {
         const rare = self.ensureRare() catch return;
         if (rare.animations.declares) return;
         rare.animations.declares = true;
+        // From here its style updates run (`recalculate`): its Browser's
+        // trace switch, read once (update_counts.UpdateTrace).
+        rare.animations.trace = update_counts.traceEnabled(document);
         @import("../update_the_rendering.zig").watchStyle(document);
     }
 
@@ -2035,7 +2051,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         engine.page_color_schemes_dirty = false;
         if (!found.eql(engine.page_color_schemes)) {
             engine.page_color_schemes = found;
-            engine.generation +%= 1;
+            engine.moveGeneration(.color_schemes);
         }
     }
     const singletons = singletonState(document);
@@ -4452,6 +4468,15 @@ pub const AnimationGate = struct {
     /// it met a volatile style (resolved again on every read).
     updated: ?Inputs = null,
     updated_volatile: bool = false,
+    /// GitHub #427: the document's non-clean updates, by caller, and its
+    /// full ones by what moved (update_counts.zig).
+    counts: update_counts.Counts = .{},
+    /// What moved the generation since the last full update
+    /// (StyleEngine.moveGeneration).
+    generation_causes: update_counts.GenerationCauses = .empty,
+    /// Its Browser traces its style updates (update_counts.UpdateTrace),
+    /// as read when the gate opened.
+    trace: bool = false,
 
     const Inputs = struct {
         key: Key,
@@ -4507,7 +4532,7 @@ pub fn updateStyleForRead(element: *runtime.Instance) void {
 }
 
 fn recalculateForRead(context: ?*anyopaque) void {
-    recalculateStyles(@ptrCast(@alignCast(context orelse return)));
+    recalculate(@ptrCast(@alignCast(context orelse return)), .forced_read);
 }
 
 /// Whether `document` declares CSS transitions or CSS animations: its
@@ -4682,6 +4707,13 @@ pub fn dynamicStateChanged(element: *runtime.Instance) void {
 /// Style::TreeResolver) / ChildNeedsStyleRecalc (Blink Element::RecalcStyle).
 /// Run in the document's realm (dom.update_the_rendering).
 pub fn recalculateStyles(document: *runtime.Instance) void {
+    recalculate(document, .rendering);
+}
+
+/// `recalculateStyles` for `caller`, which the counts and the trace name
+/// (GitHub #427, update_counts.zig): the rendering update's step 16, or a
+/// read a script forced (`updateStyleForRead`).
+fn recalculate(document: *runtime.Instance, caller: update_counts.Caller) void {
     const engine = hooks.engineOf(document) orelse return;
     if (!engine.declaresAnimations()) return;
     const rare = engine.rare orelse return;
@@ -4711,6 +4743,8 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
         defer endClassLookups(lookups);
         const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
         defer script_timing.endStyleOrLayoutWork(style_work);
+        const traced: ?i64 = if (rare.animations.trace) monotonicNs() else null;
+        defer if (traced) |start| update_counts.traceUpdate(document, caller, false, .empty, @intCast(monotonicNs() - start));
         // Marks it could not finish walking may be gone: the next update
         // resolves everything.
         const any_volatile = updateInvalidated(engine.allocator, root) catch {
@@ -4720,6 +4754,11 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
         if (any_volatile) rare.animations.updated_volatile = true;
         return;
     };
+    // GitHub #427: what moved since the last full update - every input, the
+    // generation by the sites that moved it.
+    const causes = fullUpdateCauses(&rare.animations, inputs);
+    rare.animations.generation_causes = .empty;
+    const started = monotonicNs();
     // Long Animation Frames §3.2.3: begin and end style recalculation of
     // document around the recalculation itself - the rendering update's
     // (step 16.2.1, a style period "record rendering time" counts) or a read
@@ -4732,9 +4771,55 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     defer script_timing.endStyleOrLayoutWork(style_work);
     // Every mark is passed (updateSubtree clears them).
     rare.invalidation.pending = false;
+    defer {
+        const ns: u64 = @intCast(@max(0, monotonicNs() - started));
+        if (rare.animations.trace) update_counts.traceUpdate(document, caller, true, causes, ns);
+    }
     rare.animations.updated_volatile = updateSubtree(engine.allocator, root) catch return;
     // The update itself may move nothing it is keyed on; record what it saw.
     rare.animations.updated = inputs;
+}
+
+/// The monotonic clock (ns): the full updates' time (update_counts.Counts).
+fn monotonicNs() i64 {
+    return @intCast(@import("platform").monotonicNow().ns);
+}
+
+/// Why a full update runs (GitHub #427): each input of `gate.updated` that
+/// `now` moved - the generation by what moved it (`moveGeneration`), and
+/// `generation_other` when nothing recorded a cause - or `first` when no
+/// update had run, and `volatile_style` when the last met a volatile style.
+fn fullUpdateCauses(gate: *const AnimationGate, now: AnimationGate.Inputs) update_counts.Causes {
+    var causes: update_counts.Causes = .empty;
+    const updated = gate.updated orelse {
+        causes.insert(.first);
+        return causes;
+    };
+    if (gate.updated_volatile) causes.insert(.volatile_style);
+    if (updated.key.tree_version != now.key.tree_version) causes.insert(.tree);
+    if (updated.key.slot_version != now.key.slot_version) causes.insert(.slot);
+    for (updated.key.singletons, now.key.singletons, 0..) |was, is, index| {
+        if (was != is) causes.insert(update_counts.Cause.ofSingleton(index));
+    }
+    if (updated.sheets_version != now.sheets_version) causes.insert(.sheets);
+    if (updated.key.generation != now.key.generation) {
+        var it = gate.generation_causes.iterator();
+        var any = false;
+        while (it.next()) |cause| {
+            causes.insert(update_counts.Cause.ofGeneration(cause));
+            any = true;
+        }
+        if (!any) causes.insert(.generation_other);
+    }
+    return causes;
+}
+
+/// GitHub #427: `document`'s style update counts (update_counts.Counts),
+/// or null while it has no rare style state.
+pub fn styleUpdateCounts(document: *runtime.Instance) ?update_counts.Counts {
+    const engine = hooks.engineOf(document) orelse return null;
+    const rare = engine.rare orelse return null;
+    return rare.animations.counts;
 }
 
 /// A style update of `document` keeps its class-name look-ups (GitHub
@@ -5116,7 +5201,7 @@ pub fn setViewTransitionSheet(document: *runtime.Instance, text: ?[]const u8) Er
     const made: ?*Contents = if (text) |t| try Contents.parse(engine.allocator, t, .{ .user_agent = true }) else null;
     if (rare.view_transition_sheet) |old| old.destroy();
     rare.view_transition_sheet = made;
-    engine.generation +%= 1;
+    engine.moveGeneration(.view_transition);
 }
 
 /// Whether `document`'s style engine matches Fullscreen 5.2's user-agent
