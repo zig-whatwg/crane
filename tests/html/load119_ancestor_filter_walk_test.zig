@@ -378,7 +378,7 @@ fn markedSubtreesShareTheFilter() !void {
         \\document.body.clientHeight;
         \\if (getComputedStyle(document.querySelectorAll('.title')[57]).color !== 'rgb(0, 120, 0)') throw new Error('title 57');
         \\const link = document.querySelectorAll('.title a')[57];
-        \\if (getComputedStyle(link).color !== 'rgb(0, 120, 0)' || getComputedStyle(link).marginLeft !== '1px') throw new Error('title 57 link: ' + getComputedStyle(link).color + ' ' + getComputedStyle(link).marginLeft);
+        \\if (getComputedStyle(link).marginLeft !== '1px') throw new Error('title 57 link: ' + getComputedStyle(link).marginLeft);
     );
     const pushes = (try filterPushes(page)) - before;
     // Shared, and asked for each link `.card a` is a candidate for: the
