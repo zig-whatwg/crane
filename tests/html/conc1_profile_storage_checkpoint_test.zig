@@ -212,3 +212,33 @@ test "one task's localStorage writes reach the shared area when the task ends: a
     }
     return error.InterleavingNeverArranged;
 }
+
+test "a Browser started during another's task, its copy loaded before that task ended, converges on the task's coalesced writes with no storage event" {
+    var attempt: usize = 0;
+    while (attempt < 3) : (attempt += 1) {
+        var mid = try MidTask.init("true");
+        defer mid.deinit();
+        // The reader loads its copy mid-task and listens from then on.
+        const seen = try mid.run(busyTask(
+            \\localStorage.setItem('r1', 'one');
+            \\localStorage.setItem('r1', 'two');
+            \\localStorage.setItem('r2', 'x');
+        , "true"),
+            \\globalThis.events = [];
+            \\addEventListener('storage', e => events.push(e.key));
+            \\localStorage.getItem('r1') === null && localStorage.length === 0
+        ) orelse continue;
+        try testing.expect(seen);
+        const reader = mid.reader.?;
+        // The writer's checkpoint met a hearer that came after its writes:
+        // the reader's copy reloads...
+        try waitOn(reader, "localStorage.getItem('r1') === 'two' && localStorage.getItem('r2') === 'x' && localStorage.length === 2");
+        // ...and no event fires for writes made before it heard (a storage
+        // event a notice queued would have run by the second look).
+        std.Io.sleep(testing.io, .fromMilliseconds(100), .awake) catch {};
+        try expectOn(reader, "events.length === 0");
+        try expectOn(reader, "events.length === 0");
+        return;
+    }
+    return error.InterleavingNeverArranged;
+}
