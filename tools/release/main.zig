@@ -7,6 +7,7 @@
 //! are Zig").
 //!
 //!     crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<t>,...]
+//!     crane_release changes <nightly tag> [--repo=<git dir>]
 //!     crane_release nightly-hold
 //!     crane_release nightly-end
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
@@ -111,6 +112,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const linkage = @import("release_linkage");
 const notes_text = @import("release_notes");
+const changes = @import("release_changes");
 const phases = @import("release_phases");
 const package = @import("release_package");
 const pool_slot = @import("release_pool_slot");
@@ -295,6 +297,7 @@ const SlotLog = struct {
 
 const usage =
     \\usage: crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<target>,...]
+    \\       crane_release changes <nightly tag> [--repo=<git dir>]
     \\       crane_release nightly-hold
     \\       crane_release nightly-end
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
@@ -358,6 +361,10 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         };
     }
+    if (std.mem.eql(u8, command, "changes")) return changesCommand(&c, args[2..]) catch |err| {
+        log.line("changes: FAILED: {t}", .{err});
+        return 1;
+    };
     if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
     if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
@@ -610,9 +617,12 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     var built_buffer: [40]u8 = undefined;
     const built_at = window_common.easternTime(&built_buffer, nowSeconds(io), true);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = try notes_text.releaseNotes(c.arena, tag, short_sha, full_sha, entries.items, built_at) });
+    // The "Changes since" facts and their written summary; without them
+    // (no earlier nightly, GitHub or git failing) the notes are as before.
+    const since = changesFor(c, tag, full_sha, null);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = try notes_text.releaseNotesWith(c.arena, tag, short_sha, full_sha, entries.items, built_at, if (since) |s| s.section else null) });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "SHA256SUMS.txt" }), .data = lib_sums.items });
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "NOTES.md" }), .data = try notes_text.libraryNotes(c.arena, lib_tag, short_sha, full_sha, lib_entries.items, built_at) });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "NOTES.md" }), .data = try notes_text.libraryNotesWith(c.arena, lib_tag, short_sha, full_sha, lib_entries.items, built_at, if (since) |s| s.pointer else null) });
 
     // The debug information goes to Sentry (a dry run uploads too: debug
     // files are keyed by their IDs) and to server1's 90-day archive before
@@ -938,6 +948,135 @@ fn tonightTag(c: *Context) ![]const u8 {
     const md = yd.calculateMonthDay();
     var tag_buffer: [32]u8 = undefined;
     return c.arena.dupe(u8, try retention.nightlyTag(&tag_buffer, yd.year, md.month.numeric(), md.day_index + 1));
+}
+
+/// The notes' "Changes since" text for tonight's nightly (lane notes1): the
+/// section for the program's release and the one-line pointer for the
+/// library's.
+const ChangesText = struct { section: []const u8, pointer: []const u8 };
+
+/// `changesInner`, but a failure of any kind (GitHub, git, the writer) is
+/// logged and answers null: the notes publish without the section, and the
+/// release is never failed by it.
+fn changesFor(c: *Context, this_tag: []const u8, this_sha: []const u8, history: ?[]const u8) ?ChangesText {
+    return changesInner(c, this_tag, this_sha, history) catch |err| {
+        c.log.line("changes: no \"Changes since\" section ({t}); the notes publish without it", .{err});
+        return null;
+    };
+}
+
+fn isFullSha(s: []const u8) bool {
+    if (s.len != 40) return false;
+    for (s) |ch| if (!std.ascii.isHex(ch)) return false;
+    return true;
+}
+
+fn changesInner(c: *Context, this_tag: []const u8, this_sha: []const u8, history: ?[]const u8) !?ChangesText {
+    const a = c.arena;
+    const listed = try c.capture(null, &.{ c.gh, "release", "list", "--repo", repo_slug, "--limit", "100", "--json", "tagName" });
+    const Release = struct { tagName: []const u8 };
+    const releases = try std.json.parseFromSliceLeaky([]const Release, a, listed, .{ .ignore_unknown_fields = true });
+    var tags: std.ArrayList([]const u8) = .empty;
+    for (releases) |r| try tags.append(a, r.tagName);
+    const prev_tag = changes.previousNightly(tags.items, this_tag) orelse {
+        c.log.line("changes: no nightly before {s}: the notes carry no \"Changes since\" section", .{this_tag});
+        return null;
+    };
+    const info_json = try c.capture(null, &.{ c.gh, "release", "view", prev_tag, "--repo", repo_slug, "--json", "targetCommitish,createdAt,body" });
+    const Info = struct { targetCommitish: []const u8, createdAt: []const u8, body: []const u8 = "" };
+    const info = try std.json.parseFromSliceLeaky(Info, a, info_json, .{ .ignore_unknown_fields = true });
+    if (!isFullSha(info.targetCommitish) or !isFullSha(this_sha)) return error.NotACommit;
+
+    // The window's history: a bare, blob-less clone kept beside the assets,
+    // as far back as the previous nightly's day (the nightly's own checkout
+    // is one commit deep).
+    const dir = history orelse dir: {
+        const path = try std.fs.path.join(a, &.{ c.paths.assets, "changes-history" });
+        if (Io.Dir.cwd().access(c.io, try std.fs.path.join(a, &.{ path, "HEAD" }), .{})) |_| {} else |_| {
+            try c.exec(null, &.{ "git", "init", "--bare", "--quiet", path });
+            try c.exec(path, &.{ "git", "remote", "add", "origin", repo_url });
+        }
+        const since = try changes.formatIso(a, try changes.parseIso(info.createdAt) - 3 * 86400);
+        try c.exec(path, &.{ "git", "fetch", "--quiet", "--filter=blob:none", try std.fmt.allocPrint(a, "--shallow-since={s}", .{since}), "origin", this_sha });
+        break :dir path;
+    };
+    const prev_time = try changes.parseIso(try c.capture(null, &.{ "git", "-C", dir, "log", "-1", "--format=%cI", info.targetCommitish }));
+    const this_time = try changes.parseIso(try c.capture(null, &.{ "git", "-C", dir, "log", "-1", "--format=%cI", this_sha }));
+    const range = try std.fmt.allocPrint(a, "{s}..{s}", .{ info.targetCommitish, this_sha });
+    const raw_log = try c.capture(null, &.{ "git", "-C", dir, "log", "--first-parent", "--reverse", changes.log_format, range });
+    const commits = try changes.parseLog(a, raw_log);
+    const issues_json = try c.capture(null, &.{ c.gh, "issue", "list", "--repo", repo_slug, "--state", "all", "--limit", "5000", "--json", "number,closedAt,title" });
+    const issues = try changes.parseIssues(a, issues_json);
+    var facts: changes.Facts = .{
+        .prev_tag = prev_tag,
+        .prev_sha = info.targetCommitish,
+        .this_sha = this_sha,
+        .commits = commits,
+        .issues_closed = try changes.issuesClosed(a, commits, issues, prev_time, this_time),
+        .prs = try changes.prsReferenced(a, commits),
+    };
+    c.log.line("changes: {s} -> {s}: {d} first-parent commits, {d} issues closed", .{ prev_tag, this_tag, commits.len, facts.issues_closed.len });
+
+    // The written summary: facts alone when there is no key or any guard fails.
+    if (c.env.get("OPENROUTER_API_KEY")) |key| {
+        var curl: CurlTransport = .{ .c = c, .key = key };
+        switch (changes.prose.generate(a, .{ .ctx = &curl, .post = CurlTransport.post }, facts, issues, changes.previousProse(info.body))) {
+            .prose => |text| facts.prose = text,
+            .dropped => |why| c.log.line("changes: no written summary ({s}); the section carries its facts alone", .{why}),
+        }
+    } else c.log.line("changes: no OPENROUTER_API_KEY: the section carries its facts alone", .{});
+    return .{
+        .section = try changes.section(a, repo_slug, facts),
+        .pointer = try changes.libraryPointer(a, repo_slug, prev_tag, this_tag),
+    };
+}
+
+/// One OpenRouter call through curl (already a tool of this release's
+/// pipeline). The key reaches curl only through a mode-600 config file that
+/// is deleted straight after: never a command line, never the log.
+const CurlTransport = struct {
+    c: *Context,
+    key: []const u8,
+
+    fn post(ctx: *anyopaque, a: Allocator, body: []const u8) anyerror![]const u8 {
+        const self: *CurlTransport = @ptrCast(@alignCast(ctx));
+        const c = self.c;
+        for (self.key) |ch| if (ch < 0x21 or ch > 0x7e or ch == '"' or ch == '\\') return error.BadKey;
+        const cfg = try std.fs.path.join(a, &.{ c.paths.assets, "prose-curl.cfg" });
+        const req = try std.fs.path.join(a, &.{ c.paths.assets, "prose-request.json" });
+        defer Io.Dir.cwd().deleteFile(c.io, cfg) catch {};
+        defer Io.Dir.cwd().deleteFile(c.io, req) catch {};
+        try Io.Dir.cwd().writeFile(c.io, .{ .sub_path = cfg, .data = "" });
+        try c.exec(null, &.{ "chmod", "600", cfg });
+        const config = try std.fmt.allocPrint(a, "url = \"{s}\"\nheader = \"Authorization: Bearer {s}\"\nheader = \"Content-Type: application/json\"\n", .{ changes.prose.endpoint, self.key });
+        try Io.Dir.cwd().writeFile(c.io, .{ .sub_path = cfg, .data = config });
+        try Io.Dir.cwd().writeFile(c.io, .{ .sub_path = req, .data = body });
+        const timeout = try std.fmt.allocPrint(a, "{d}", .{changes.prose.timeout_seconds});
+        return c.capture(null, &.{ "curl", "-sS", "--fail", "--max-time", timeout, "--config", cfg, "--data-binary", try std.fmt.allocPrint(a, "@{s}", .{req}) });
+    }
+};
+
+/// `crane_release changes <this nightly tag> [--repo=<git dir>]`: the
+/// section the nightly would put in that release's notes, printed (the
+/// dry run of the notes; nothing is published or edited). The window runs
+/// from the nightly before it to that release's commit.
+fn changesCommand(c: *Context, args: []const []const u8) !u8 {
+    var tag: ?[]const u8 = null;
+    var history: ?[]const u8 = null;
+    for (args) |arg| {
+        if (std.mem.startsWith(u8, arg, "--repo=")) history = arg["--repo=".len..] else if (!std.mem.startsWith(u8, arg, "-")) tag = arg else {
+            c.log.line("crane_release: changes: {s}: unknown argument", .{arg});
+            return 2;
+        }
+    }
+    const this_tag = tag orelse {
+        c.log.line("usage: crane_release changes <nightly tag> [--repo=<git dir>]", .{});
+        return 2;
+    };
+    const sha = try c.capture(null, &.{ c.gh, "release", "view", this_tag, "--repo", repo_slug, "--json", "targetCommitish", "-q", ".targetCommitish" });
+    const text = changesFor(c, this_tag, sha, history) orelse return 1;
+    try Io.File.stdout().writeStreamingAll(c.io, text.section);
+    return 0;
 }
 
 /// Which window queues this run holds: this host's (server1, the Linux
