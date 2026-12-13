@@ -136,3 +136,71 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
     }
     try testing.expect(n > 0);
 }
+
+/// Script on a Browser's own thread (`BrowserHost.call`), its page made on an
+/// http origin first when `html` is given (conc1_profile_storage_checkpoint_
+/// test's shape): `source`'s completion value as a boolean.
+const StorageJob = struct {
+    source: []const u8 = "true",
+    html: ?[]const u8 = null,
+    result: bool = false,
+    failure: ?anyerror = null,
+
+    const page_url = "http://127.0.0.1/page.html";
+
+    fn run(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *StorageJob = @ptrCast(@alignCast(ctx.?));
+        self.steps(b) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn steps(self: *StorageJob, b: *Browser) !void {
+        if (self.html) |html| {
+            try b.navigateWithOptions(page_url, .window, .{ .skip_load = true });
+            const page = b.current_context orelse return error.NoPage;
+            try page.loadHTML(html, .{ .base_url = page_url });
+        }
+        const held = try b.evaluateScript(self.source);
+        defer held.release();
+        const realm = b.getRealm() orelse return error.NoRealm;
+        self.result = @import("engine").toBoolean(realm, held.borrow());
+    }
+};
+
+fn storageCall(host: *BrowserHost, job: *StorageJob) !void {
+    try host.call(job, StorageJob.run);
+    if (job.failure) |err| return err;
+}
+
+test "a crashed Browser's localStorage writes of its crashing task are lost, its earlier tasks' kept, as a crashed renderer's (no storage checkpoint for a killed agent)" {
+    // [ruling oom418-4]: a task's end runs its storage checkpoint after its
+    // microtask checkpoint (conc1 #413-5b), and never a killed agent's; the
+    // crashed Browser's end writes nothing either.
+    const profile = try browser_mod.Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const a = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .js_memory_limit = memory_limit });
+    defer a.stop();
+    const b = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
+    defer b.stop();
+    var open_a: StorageJob = .{ .html = "<!doctype html><body></body>" };
+    try storageCall(a, &open_a);
+    var open_b: StorageJob = .{ .html = "<!doctype html><body></body>" };
+    try storageCall(b, &open_b);
+    // A task that ends: its write reaches the Profile's area.
+    var kept: StorageJob = .{ .source = "localStorage.setItem('kept', '1'); true" };
+    try storageCall(a, &kept);
+    var settle: StorageJob = .{};
+    try storageCall(a, &settle);
+    // The crashing task: its write is made, then its script runs away.
+    var lost: StorageJob = .{ .source = "localStorage.setItem('lost', '1'); const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });" };
+    a.call(&lost, StorageJob.run) catch {};
+    const start = platform.monotonicNow().ns;
+    while (a.crashReason() == null) {
+        if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
+        std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
+    }
+    var read: StorageJob = .{ .source = "localStorage.getItem('kept') === '1' && localStorage.getItem('lost') === null" };
+    try storageCall(b, &read);
+    try testing.expect(read.result);
+}

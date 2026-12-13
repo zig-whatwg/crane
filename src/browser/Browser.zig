@@ -750,6 +750,13 @@ pub const Browser = struct {
     /// What the profile's stores have pending is written first
     /// (profile_stores.flush).
     pub fn deinit(self: *Browser) void {
+        // A crashed Browser's localStorage writes not yet checkpointed - the
+        // crashing task's - are lost with it, as a crashed renderer's writes
+        // never reach Chrome's browser process: the scope's slot is cleared
+        // first, so neither a document's unload (dom.storage_checkpoint.
+        // flushRealm) nor the end's checkpoint below writes them (GH #418,
+        // [ruling oom418-4]).
+        if (self.crashed() != null) self.scope.storage_checkpoint.store(null, .release);
         // Every worker thread of this Browser ends first - terminated, then
         // joined - before the page's teardown and before the runtime's
         // allocators go: the slab and arena every platform object comes from
