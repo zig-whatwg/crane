@@ -1544,7 +1544,9 @@ test "maxUtf8LengthForInput - ISO-2022-JP uses 3x" {
 }
 
 // [ruling load119-33]: the UTF-8 to UTF-8 path against the decoder's own
-// steps (decode_to_utf8_fn null), byte for byte, over every chunking.
+// steps (decode_to_utf8_fn null), byte for byte, over every chunking. The
+// output holds at least six bytes: decodeToUtf8Fallback needs that much to
+// make progress on a supplementary scalar, on either path.
 fn decodeAllForTest(encoding: *const Encoding, input: []const u8, chunk: usize, out_size: usize, out: *std.ArrayList(u8)) !void {
     const allocator = std.testing.allocator;
     var decoder = encoding.newDecoder();
@@ -1589,7 +1591,7 @@ test "the UTF-8 to UTF-8 path emits what the decoder's own steps emit, for every
     }
     for (cases.items) |input| {
         for ([_]usize{ 1, 2, 3, 4, 7, 64, 4096 }) |chunk| {
-            for ([_]usize{ 4, 5, 64 }) |out_size| {
+            for ([_]usize{ 6, 7, 64 }) |out_size| {
                 var fast_out: std.ArrayList(u8) = .empty;
                 defer fast_out.deinit(allocator);
                 var slow_out: std.ArrayList(u8) = .empty;
