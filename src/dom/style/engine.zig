@@ -4625,6 +4625,16 @@ pub fn animationsSheetChanged(record: *SheetRecord) void {
     else
         root.constructorDocument() orelse return;
     const engine = hooks.engineOf(document) orelse return;
+    // The active sheets are brought up to date before the next style update
+    // reads its inputs (recalculateStyles' check of the sheets version), as
+    // for a sheet joining or leaving: Blink's CSSStyleSheet::DidMutate marks
+    // its tree scope dirty (StyleEngine::SetNeedsActiveStyleUpdate) and
+    // Document::UpdateStyleAndLayoutTree runs StyleEngine::UpdateActiveStyle
+    // before it recalculates (core/css/style_engine.cc; LGPL, read for the
+    // idea). Before, the update read inputs the change had not moved, took
+    // the marked branch, and its first resolution rebuilt the sheets and
+    // moved the generation under the walk (GitHub #427, [ruling walk2-5]).
+    engine.sheets_version +%= 1;
     if (engine.declaresAnimations()) {
         @import("../update_the_rendering.zig").requestFrame(document);
         return;
