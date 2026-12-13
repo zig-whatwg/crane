@@ -1643,7 +1643,11 @@ held-files.md:
 - a Mac time row over the bar with the Mac's instructions within is a METHOD GAP: listed, every one, for main
   and the user, never a disagreement ([ruling linperf1-1] point 5). The daily full run on chat3 is the net
   under it;
-- memory is not compared.
+- memory is not compared;
+- both outs are read whole: `shadow-pair.sh` copies every `journal.jsonl` of the Mac out's `default/` and
+  `second/`, `more/` (an adaptive pass's launches past the third) included - a copy of the first journal alone
+  reads every row on three launches and reports a disagreement the Mac window's own verdict never made (oom418,
+  2026-12-13; lesson testing-a-comparison-of-two-runs-reads-every-journal-of-a-pass-not-the-first.md).
 Main switches lane cost checks to Linux when ten pairs or more show no disagreement that a macOS-only cause
 or a two-level row does not explain.
 
