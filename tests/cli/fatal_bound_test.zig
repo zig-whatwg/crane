@@ -44,6 +44,49 @@ const Ending = struct {
     ran_ms: u64,
     /// The test killed it at `bound_ms`.
     killed: bool,
+    /// At the bound, on Linux: the child's state and wchan from /proc. A
+    /// child the kernel holds in an uninterruptible wait (state D: the ext4
+    /// journal held the deadline's write for up to 3.2 s on a loaded host,
+    /// GH #457) cannot end sooner, even by the test's SIGKILL; this names
+    /// such a hold when a run passes the bound.
+    at_bound: KernelState = .{},
+};
+
+const KernelState = struct {
+    bytes: [160]u8 = undefined,
+    len: usize = 0,
+
+    fn text(k: *const KernelState) []const u8 {
+        return k.bytes[0..k.len];
+    }
+
+    /// `state <c>, wchan <symbol>` for `pid`, or nothing off Linux or when
+    /// /proc cannot be read.
+    fn of(pid: std.posix.pid_t) KernelState {
+        var k: KernelState = .{};
+        if (comptime builtin.os.tag != .linux) return k;
+        var stat_bytes: [512]u8 = undefined;
+        const stat = readProc(pid, "stat", &stat_bytes);
+        // The state is the field after the command's closing parenthesis.
+        const close = std.mem.lastIndexOfScalar(u8, stat, ')') orelse return k;
+        if (close + 2 >= stat.len) return k;
+        var wchan_bytes: [96]u8 = undefined;
+        const wchan = readProc(pid, "wchan", &wchan_bytes);
+        var w: std.Io.Writer = .fixed(&k.bytes);
+        w.print("state {c}, wchan {s}", .{ stat[close + 2], if (wchan.len > 0) wchan else "?" }) catch {};
+        k.len = w.end;
+        return k;
+    }
+
+    fn readProc(pid: std.posix.pid_t, name: []const u8, out: []u8) []const u8 {
+        var path_bytes: [64]u8 = undefined;
+        const path = std.fmt.bufPrintZ(&path_bytes, "/proc/{d}/{s}", .{ pid, name }) catch return "";
+        const fd = std.c.open(path, .{ .ACCMODE = .RDONLY });
+        if (fd < 0) return "";
+        defer _ = std.c.close(fd);
+        const n = std.c.read(fd, out.ptr, out.len);
+        return if (n > 0) out[0..@intCast(n)] else "";
+    }
 };
 
 /// Runs the fixture in `mode` (stdout and stderr to `out_path`) and waits
@@ -79,11 +122,24 @@ fn runBoundedTo(mode: []const u8, extra: []const []const u8, stdout: std.process
             return .{ .signal = null, .exit_code = if (std.c.W.IFEXITED(s)) std.c.W.EXITSTATUS(s) else 255, .ran_ms = ran_ms, .killed = false };
         }
         if (ran_ms >= bound_ms) {
+            const at_bound: KernelState = .of(pid);
             std.posix.kill(pid, .KILL) catch {};
             _ = child.wait(testing.io) catch {};
-            return .{ .signal = null, .exit_code = null, .ran_ms = ran_ms, .killed = true };
+            return .{ .signal = null, .exit_code = null, .ran_ms = ran_ms, .killed = true, .at_bound = at_bound };
         }
         try testing.io.sleep(.fromMilliseconds(20), .awake);
+    }
+}
+
+test "at the bound the test reads a process's kernel state from /proc on Linux, and nothing elsewhere" {
+    const k: KernelState = .of(std.c.getpid());
+    if (comptime builtin.os.tag == .linux) {
+        errdefer std.debug.print("\nread: '{s}'\n", .{k.text()});
+        try testing.expect(std.mem.startsWith(u8, k.text(), "state "));
+        try testing.expect(std.ascii.isUpper(k.text()["state ".len]));
+        try testing.expect(std.mem.startsWith(u8, k.text()["state X".len..], ", wchan "));
+    } else {
+        try testing.expectEqual(@as(usize, 0), k.len);
     }
 }
 
@@ -95,7 +151,7 @@ fn expectEnded(e: Ending, mode: []const u8, out_path: []const u8) !void {
     if (!e.killed) return;
     const text = std.Io.Dir.cwd().readFileAlloc(testing.io, out_path, testing.allocator, .limited(1 << 20)) catch "";
     defer if (text.len > 0) testing.allocator.free(text);
-    std.debug.print("\n{s}: the fixture was still alive after {d} ms and was killed: its fatal path did not end. Its output:\n{s}\n", .{ mode, e.ran_ms, text });
+    std.debug.print("\n{s}: the fixture was still alive after {d} ms and was killed: its fatal path did not end. At the bound: {s}. Its output:\n{s}\n", .{ mode, e.ran_ms, if (e.at_bound.len > 0) e.at_bound.text() else "(no /proc here)", text });
     return error.FatalPathDidNotEnd;
 }
 
