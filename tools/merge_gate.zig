@@ -117,8 +117,9 @@
 //! names a tree the integrator built from main and up to two ready lanes'
 //! tips. The macOS native gate, macOS plain verify (naming every member's
 //! changed tests) and the release smoke, run once at that tree, count for
-//! each member when git shows the tree is main plus exactly its members,
-//! their files and WPT areas disjoint (`checkTrain`): the tree that merges.
+//! each member when git shows the tree is main plus exactly its members
+//! (docs aside: no gate reads them), their files and WPT areas disjoint
+//! (`checkTrain`): the tree that merges.
 //! Every other kind of evidence is the member's own, at its tip.
 //!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
@@ -3864,7 +3865,10 @@ pub fn writeVerifyPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []con
 // else (every path that differs between main and the train is a member's,
 // and none of a member's paths differs between its tip and the train); the
 // members' files are disjoint, and their WPT areas (each one's A/B plan from
-// the A/B map at the merge base, `abAreasOverlap`); a pair at most. A run
+// the A/B map at the merge base, `abAreasOverlap`); a pair at most. Docs
+// (`isDocsPath`) are no gate's, and no part of those file checks: the merge
+// commits add the members' lessons index lines, and two members may each
+// change a section of one AGENTS.md. A run
 // stands from a train only at exactly its tree, and only for the kinds
 // `inTrainScope` names.
 
@@ -4024,30 +4028,42 @@ pub fn checkTrain(c: *Context, t: Train, file: []const u8, lane: []const u8, pol
         out.problem = try std.fmt.allocPrint(a, "{s} is not an ancestor of the train tree: main moved after the train was built, so the train is not the tree that merges (rebuild it on main and run its gates again)", .{c.main_ref});
         return out;
     }
-    // The members' files are disjoint.
+    // The members' files are disjoint. Docs are no gate's (`isDocsPath`:
+    // every kind of evidence stands across them), so two members may share
+    // one - an AGENTS.md section each - and the merge commits may add their
+    // own: the integrator writes each member's lessons index line in its
+    // merge commit (10 of main's last 12 merges did, 2026-12-14).
     var owner: std.StringHashMapUnmanaged([]const u8) = .empty;
     var member_paths: std.ArrayList([]const []const u8) = .empty;
     for (t.members, tips.items) |m, tip| {
         const paths = try sortedPaths(a, try c.laneSet(tip));
         try member_paths.append(a, paths);
         for (paths) |p| {
+            try out.paths.put(a, p, {});
+            if (isDocsPath(p)) continue;
             const gop = try owner.getOrPut(a, p);
             if (gop.found_existing) {
                 out.problem = try std.fmt.allocPrint(a, "{s} is changed by both {s} and {s}: a train's members change disjoint files", .{ p, gop.value_ptr.*, m.lane });
                 return out;
             }
             gop.value_ptr.* = m.lane;
-            try out.paths.put(a, p, {});
         }
     }
-    // The train is main plus its members, and nothing else.
-    for (try c.git.names(a, c.main_ref, tree, null)) |p| if (!owner.contains(p)) {
-        out.problem = try std.fmt.allocPrint(a, "{s} differs between main and the train tree, and no member changes it: the train is not main plus its members", .{p});
-        return out;
-    };
+    // The train is main plus its members, and nothing else but docs.
+    var docs_added: usize = 0;
+    for (try c.git.names(a, c.main_ref, tree, null)) |p| {
+        if (isDocsPath(p)) {
+            if (!out.paths.contains(p)) docs_added += 1;
+            continue;
+        }
+        if (!owner.contains(p)) {
+            out.problem = try std.fmt.allocPrint(a, "{s} differs between main and the train tree, and no member changes it: the train is not main plus its members", .{p});
+            return out;
+        }
+    }
     for (t.members, tips.items) |m, tip| {
         const set = try c.laneSet(tip);
-        for (try c.git.names(a, tip, tree, null)) |p| if (set.contains(p)) {
+        for (try c.git.names(a, tip, tree, null)) |p| if (set.contains(p) and !isDocsPath(p)) {
             out.problem = try std.fmt.allocPrint(a, "{s}, a file {s} changes, differs between its tip and the train tree (main changed it too, or the train's merge did): merge main into {s} and rebuild the train", .{ p, m.lane, m.lane });
             return out;
         };
@@ -4079,7 +4095,7 @@ pub fn checkTrain(c: *Context, t: Train, file: []const u8, lane: []const u8, pol
         };
     }
     out.how = try std.fmt.allocPrint(a, "the train {s} (members {s}): the tree that merges", .{ tree[0..10], members_text.items });
-    out.detail = try std.fmt.allocPrint(a, "{s} plus its members, their files disjoint; {s}", .{ c.main_ref, areas });
+    out.detail = try std.fmt.allocPrint(a, "{s} plus its members, their files disjoint (docs, which no gate reads, aside: {d} docs path(s) no member changes, as the lessons index lines the merge commits add); {s}", .{ c.main_ref, docs_added, areas });
     return out;
 }
 
