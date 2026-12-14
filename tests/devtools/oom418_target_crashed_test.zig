@@ -379,8 +379,14 @@ test "a page that exhausts its heap in a session message the CPU throttle's paus
     try recordThrottle(f.host, &record);
     (try send(f.client, "Emulation.setCPUThrottlingRate", "{\"rate\":1000}", session_a)).deinit();
     // The runaway goes to a pause that waits, so its post must wake the
-    // pause: the pause's first wait, then the message.
-    while (record.count(.wait) == 0) platform.sleepThread(std.time.ns_per_ms);
+    // pause: the pause's first wait, then the message. A give-up limit, not
+    // an assertion on time: a throttle that never pays its debt in a pause
+    // fails here with its cause instead of hanging the batch.
+    const give_up = platform.monotonicMillis() + 20_000;
+    while (record.count(.wait) == 0) {
+        if (platform.monotonicMillis() > give_up) return error.ThrottlePauseNeverWaited;
+        platform.sleepThread(std.time.ns_per_ms);
+    }
     try f.sendEvaluate(session_a, runaway_array);
     const crashed = try f.client.waitEventOn("Inspector.targetCrashed", session_a);
     crashed.deinit();

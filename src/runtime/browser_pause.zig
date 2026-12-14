@@ -376,10 +376,21 @@ test "a session message posted while a throttle's pause waits wakes it, and one 
             const self: *@This() = @ptrCast(@alignCast(context));
             self.afters += 1;
         }
-        /// Posts once the pause has begun to wait, so the post must wake it.
+        /// Posts once the pause has begun to wait, so the post must wake it;
+        /// gives up, posting nothing, if the pause ends first (the asserts
+        /// below then say how it ended).
         fn post(self: *@This()) void {
-            while (self.record.count(.wait) == 0) platform.sleepThread(std.time.ns_per_ms);
+            while (self.record.count(.wait) == 0) {
+                if (self.ended()) return;
+                platform.sleepThread(std.time.ns_per_ms);
+            }
             _ = self.pause.postMessage(.{ .run = kill, .drop = drop, .data = self.killed, .source = .internal });
+        }
+        fn ended(self: *const @This()) bool {
+            inline for (.{ .deadline, .interrupted, .killed_by_message, .killed, .closed }) |how| {
+                if (self.record.count(how) > 0) return true;
+            }
+            return false;
         }
     };
     var poster: Poster = .{ .pause = &pause, .record = &record, .killed = &killed };
