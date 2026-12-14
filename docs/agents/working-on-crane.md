@@ -114,14 +114,14 @@ merge_gate never counts a run of these kinds from a train.
 
 **Who qualifies:**
 - merge_gate refuses the lane for nothing but the macOS native gate, macOS plain verify and the smoke.
-- The members' files are disjoint: no path is changed by both.
+- The members' files are disjoint: no path is changed by both. Docs are the exception, because no gate reads them (merge_gate's `isDocsPath`). Two members may each change a section of one AGENTS.md, and the integrator resolves that while building the train.
 - Their WPT areas are disjoint. Run `merge_gate --ab-plan --tip=<tip>` for each: a `--full` plan meets every other plan, and the two plans' `--dirs` must not nest. merge_gate reads the same A/B map at the merge base.
 - Main has changed none of a member's files since that member last merged main. If it has, that member merges main first.
 - At most two members: start with pairs (`train_max_members`). More only by main's ruling, once pairs run clean.
 
 **The integrator's procedure:**
 1. Pick a pair that qualifies, and note each tip.
-2. Build the train tree in the integrate worktree. Each member keeps its own merge commit and message, `Fixes #N` included. The merges are clean because the files are disjoint; a conflict means the pair does not qualify.
+2. Build the train tree in the integrate worktree. Each member keeps its own merge commit and message, `Fixes #N` included, and its lessons index line goes into its merge commit as usual, BEFORE the train's jobs run. The jobs must run on the tree that merges, and merge_gate lets docs differ from main only in the train tree itself. The merges are clean because the code files are disjoint; a conflict outside docs means the pair does not qualify.
    ```
    cd /Users/bcardarella/projects/crane/.claude/worktrees/integrate
    git merge -q --ff-only main
