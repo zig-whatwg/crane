@@ -2818,6 +2818,66 @@ test "a pair's two consoles are built on one host" {
 }
 
 // ---------------------------------------------------------------------------
+// Lane build435 (GH #435, [rulings build435-1..3]): a console is built once
+// per machine type and timed as a byte copy on a sibling with the same
+// toolchain.
+
+test "a byte copy is timed on the host it was copied to: BUILD_INFO names copied_to=<that host> and the build's toolchain=" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Console = .{ .dir = "/b/tip-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 built_on=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=chat from=chat3 copied_at=2026-12-14T02:10:00Z" };
+    // Timed where it was built, and where it was copied to.
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "chat3"));
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "chat"));
+    // Not on a host it was never copied to; copied_to names a host by its whole name (chat is not chat3).
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat2")).?, "built on chat3, timed on chat2") != null);
+    c.build_info = "host=chat built_on=chat toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=chat3 from=chat";
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "chat3"));
+    c.build_info = "host=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=chat33 from=chat3";
+    try testing.expect((try consoleHostProblem(a, c, "chat")) != null);
+    try testing.expect((try consoleHostProblem(a, c, "chat3")) == null);
+    // A copy with no toolchain= is refused: a freeze from before GH #435 cannot say what built it (main, 12-13).
+    c.build_info = "host=chat3 v8=15.7.112.43 commit=1111111aa\ncopied_to=chat from=chat3";
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "toolchain=") != null);
+    // Not copied: the message names the way a copy is made.
+    c.build_info = "host=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa";
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "crane-pool.sh copy") != null);
+    // The group window's check is the same function; an instruction verdict is unchanged.
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, c, "chat3", .full));
+}
+
+test "a pair's consoles from two hosts are one build environment when both name the same toolchain=; a missing or another toolchain is two" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa" };
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat toolchain=0123456789abcdef v8=15.7.112.43 commit=2222222bb\ncopied_to=chat3 from=chat" };
+    // chat and chat3 with one toolchain: one build environment.
+    try testing.expectEqual(@as(?[]const u8, null), try pairProblem(a, tip, base, false));
+    // Another toolchain (chat2's SDK 27.0, 2026-12-13): two.
+    tip.build_info = "host=chat2 toolchain=fedcba9876543210 v8=15.7.112.43 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, false)).?, "two toolchains") != null);
+    // Either side without toolchain=, across hosts: refused as before.
+    tip.build_info = "host=chat v8=15.7.112.43 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, false)).?, "two hosts") != null);
+    var old_base = base;
+    old_base.build_info = "host=chat3 v8=15.7.112.43 commit=1111111aa";
+    tip.build_info = "host=chat toolchain=0123456789abcdef v8=15.7.112.43 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, old_base, false)).?, "two hosts") != null);
+    // One host, two toolchains (a toolchain update between the base's freeze and the tip's): two build environments.
+    tip.build_info = "host=chat3 toolchain=fedcba9876543210 v8=15.7.112.43 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, false)).?, "two toolchains") != null);
+    // One host, one side from before GH #435: as before.
+    tip.build_info = "host=chat3 v8=15.7.112.43 commit=2222222bb";
+    try testing.expectEqual(@as(?[]const u8, null), try pairProblem(a, tip, base, false));
+    // A base-vs-base pair of one commit built on two hosts with one toolchain.
+    var rebuilt = base;
+    rebuilt.build_info = "host=chat toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa";
+    try testing.expectEqual(@as(?[]const u8, null), try pairProblem(a, rebuilt, base, true));
+}
+
+// ---------------------------------------------------------------------------
 // Lane costfast1: adaptive launches, Linux cost pairs, the WINDOW lines.
 
 test "a console's modes: apple_m1 for macOS, x86_64 (Linux's -Dcpu=baseline) for Linux, never native, never another model" {
