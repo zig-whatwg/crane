@@ -58,14 +58,26 @@ pub const BrowserHost = struct {
     sink: ?*runtime.TaskSink = null,
     /// The Browser's scope and its pause (runtime.BrowserPause), set before
     /// `started`: what other threads reach of the Browser without its thread
-    /// - a paused thread's session messages, an open dialog's answer.
+    /// - a paused thread's session messages, an open dialog's answer. Read
+    /// by other threads only under `end_lock`, and cleared under it on the
+    /// Browser's thread before the Browser - and they with it - ends: a
+    /// Browser that crashed ends on its own thread while other threads may
+    /// still post to it (GH #418), not only after `stop`.
     scope: ?*runtime.BrowserScope = null,
     pause: ?*runtime.BrowserPause = null,
+    /// Guards other threads' use of `scope` and `pause` against the
+    /// Browser's end. A leaf, but for the pause's own lock taken under it.
+    end_lock: std.Io.Mutex = .init,
     start_error: ?anyerror = null,
     started: Signal = .{},
     /// Set by the stop command, on the Browser's thread: the loop stops
     /// after the turn that ran it.
     stop_requested: bool = false,
+    /// The Browser crashed (Browser.crashed; GH #418): its thread told the
+    /// listeners and ended it, and every command since is dropped
+    /// (error.BrowserGone). Written once on the Browser's thread before its
+    /// end; any thread reads it (`crashReason`). 0: it has not.
+    crash: std.atomic.Value(u8) = .init(0),
     /// The readiness waits of `navigate` and `reload` callers, checked
     /// between the loop's turns (the spin's goal). Browser-thread only.
     readiness_waits: std.ArrayListUnmanaged(*ReadinessWait) = .empty,
@@ -124,7 +136,11 @@ pub const BrowserHost = struct {
     pub fn stop(self: *BrowserHost) void {
         invariant.assert(!self.isBrowserThread(), @src());
         // A CPU throttle's debt being paid ends now (EventLoop.throttleAfterWork).
-        if (self.pause) |p| p.interruptThrottle();
+        {
+            self.lockEnd();
+            defer self.unlockEnd();
+            if (self.pause) |p| p.interruptThrottle();
+        }
         // A script that never returns would hold the stop command forever:
         // whatever runs now is stopped (GH #130).
         self.abortAnyScript();
@@ -177,6 +193,15 @@ pub const BrowserHost = struct {
     /// dialog. Exactly one of `run` and `drop` runs; false when the Browser
     /// has ended (`drop` already ran).
     pub fn postSessionMessage(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
+        if (self.isBrowserThread()) return self.postSessionMessageLocked(ctx, run, drop);
+        self.lockEnd();
+        defer self.unlockEnd();
+        return self.postSessionMessageLocked(ctx, run, drop);
+    }
+
+    /// `postSessionMessage` with `pause` stable: on the Browser's thread, or
+    /// under `end_lock`.
+    fn postSessionMessageLocked(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
         const pause = self.pause orelse return self.post(ctx, run, drop);
         const sink = self.sink orelse {
             drop(ctx);
@@ -214,6 +239,14 @@ pub const BrowserHost = struct {
     /// (navigation_client.mojom). Exactly one of `run` and `drop` runs;
     /// false when the Browser has ended (`drop` already ran).
     pub fn postSessionMessageUrgent(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
+        if (self.isBrowserThread()) return self.postSessionMessageUrgentLocked(ctx, run, drop);
+        self.lockEnd();
+        defer self.unlockEnd();
+        return self.postSessionMessageUrgentLocked(ctx, run, drop);
+    }
+
+    /// `postSessionMessageUrgent` with `pause` stable (`postSessionMessageLocked`).
+    fn postSessionMessageUrgentLocked(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
         const pause = self.pause orelse return self.postUrgentCommand(ctx, run, drop);
         const sink = self.sink orelse {
             drop(ctx);
@@ -237,6 +270,20 @@ pub const BrowserHost = struct {
         }
         _ = sink.postUrgent(.{ .run = UrgentTurn.run, .drop = UrgentTurn.drop, .data = turn, .source = .internal });
         return true;
+    }
+
+    /// `post`, urgent: the command runs at the loop's next task boundary -
+    /// after the task running now and its microtask checkpoint, between two
+    /// timer callbacks too - ahead of every task the pages have queued
+    /// (TaskSink.postUrgent). For the browser's own commands that end a
+    /// tab's work: DevTools' Target.closeTarget closes the tab there, so
+    /// none of its queued tasks or due timers runs first, as Chrome's close
+    /// ends a tab's frame work at once (GH #417). A command that must follow
+    /// an ordinary one (a close behind the making of its tab) uses `post`.
+    /// Exactly one of `run` and `drop` runs; false when the Browser has
+    /// ended (`drop` already ran).
+    pub fn postUrgent(self: *BrowserHost, ctx: ?*anyopaque, run: *const fn (ctx: ?*anyopaque, b: *Browser) void, drop: *const fn (ctx: ?*anyopaque) void) bool {
+        return self.postUrgentCommand(ctx, run, drop);
     }
 
     /// `post`, urgent: a command with no pause to order it among session
@@ -290,6 +337,8 @@ pub const BrowserHost = struct {
     /// (WebDriver's Accept and Dismiss Alert, CDP's
     /// Page.handleJavaScriptDialog).
     pub fn answerUserPrompt(self: *BrowserHost, tab: Browser.TabId, accept: bool, prompt_text: []const u8) bool {
+        self.lockEnd();
+        defer self.unlockEnd();
         const scope = self.scope orelse return false;
         const pending = @import("html").simple_dialogs.pendingOf(scope) orelse return false;
         return pending.answerForTab(tab, accept, prompt_text);
@@ -298,6 +347,8 @@ pub const BrowserHost = struct {
     /// The simple dialog open now, copied into `allocator` (WebDriver's Get
     /// Alert Text, its unhandled prompt behaviour), or null. Any thread.
     pub fn userPromptOf(self: *BrowserHost, allocator: std.mem.Allocator) !?@import("html").simple_dialogs.Info {
+        self.lockEnd();
+        defer self.unlockEnd();
         const scope = self.scope orelse return null;
         const pending = @import("html").simple_dialogs.pendingOf(scope) orelse return null;
         return pending.snapshot(allocator);
@@ -680,7 +731,18 @@ pub const BrowserHost = struct {
     fn goalMet(context: *anyopaque) bool {
         const self: *BrowserHost = @ptrCast(@alignCast(context));
         if (self.readiness_waits.items.len > 0) self.checkReadinessWaits();
+        // A crashed Browser's loop runs nothing more: its end is next.
+        if (self.browser_ptr) |b| if (b.crashed() != null) return true;
         return self.stop_requested;
+    }
+
+    /// Why the Browser crashed (Browser.crashed), once its thread has seen
+    /// it - from then on its tabs are gone and every command fails with
+    /// error.BrowserGone - or null. Any thread.
+    pub fn crashReason(self: *const BrowserHost) ?Browser.CrashReason {
+        const raw = self.crash.load(.acquire);
+        if (raw == 0) return null;
+        return @fromBackingInt(@intCast(raw - 1));
     }
 
     fn checkReadinessWaits(self: *BrowserHost) void {
@@ -758,17 +820,37 @@ pub const BrowserHost = struct {
         // tasks, timers, the network, posted commands, microtask checkpoints
         // - until the stop command. A turn blocks in the loop's own wait
         // (TaskSink.waitForWork), which a posted command wakes.
-        while (!self.stop_requested) {
+        while (!self.stop_requested and b.crashed() == null) {
             _ = b.spinEventLoopUntil(.{ .context = self, .met = goalMet }, std.math.maxInt(u32)) catch |err| {
+                if (err == error.RendererCrashed) break;
                 log.err("the Browser's loop stopped: {}", .{err});
                 break;
             };
+        }
+        // A crash (GH #418): the Browser's window agent was killed at its
+        // memory limit, and every tab of it is gone with it - as a Chrome
+        // renderer process's crash takes the tabs it ran. Its listeners hear
+        // it while its tabs are still listed (CDP: Inspector.targetCrashed,
+        // Target.targetCrashed); then the Browser ends below, as at a stop:
+        // no script of it runs, everything it held is freed, and the
+        // commands still queued or posted later are dropped (BrowserGone).
+        if (b.crashed()) |reason| {
+            self.crash.store(@as(u8, @backingInt(reason)) + 1, .release);
+            _ = b.announceCrash();
         }
         // The Browser's end: the readiness waits told, every tab closed, its
         // loop's inbox closed - commands still queued dropped (their callers
         // told) - on this thread.
         self.endReadinessWaits();
         b.removeListener(.{ .context = self, .on_event = hostEvent });
+        // Other threads reach the scope and the pause no more: they end with
+        // the Browser below (`end_lock`).
+        {
+            self.lockEnd();
+            defer self.unlockEnd();
+            self.scope = null;
+            self.pause = null;
+        }
         self.browser_ptr = null;
         // No abort reaches the agent from now on: it goes with the Browser.
         self.script_abort.retire();
@@ -809,6 +891,14 @@ pub const BrowserHost = struct {
     fn requestAbort(self: *BrowserHost, tab: Browser.TabId) void {
         const sink = self.sink orelse return;
         self.script_abort.requestTab(tab, sink);
+    }
+
+    fn lockEnd(self: *BrowserHost) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.end_lock);
+    }
+
+    fn unlockEnd(self: *BrowserHost) void {
+        std.Io.Threaded.mutexUnlock(&self.end_lock);
     }
 
     fn stopTask(data: ?*anyopaque) void {

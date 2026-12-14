@@ -107,6 +107,10 @@ const CallbackRealm = struct {
     /// back/forward cache keeps (`.inactive`) is the cached-realm lesson's,
     /// for its phase C.
     fn runnable(self: CallbackRealm) bool {
+        // [memory_limit] Nor in a killed agent - its script reached its
+        // memory limit (memory_limit.zig; GH #418): nothing is called,
+        // thrown or reported, as for a realm whose Document is gone.
+        if (protocol_agents.memoryLimitExceeded(self.scope.isolate)) return false;
         const realm = self.realm orelse return true;
         if (protocol_realms.isDetached(realm)) return false;
         // Only a frame's realm stays attached after its document is
