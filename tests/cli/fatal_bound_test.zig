@@ -85,7 +85,7 @@ const KernelState = struct {
 
     fn readProc(pid: std.posix.pid_t, name: []const u8, out: []u8) []const u8 {
         var path_bytes: [64]u8 = undefined;
-        const path = std.fmt.bufPrintZ(&path_bytes, "/proc/{d}/{s}", .{ pid, name }) catch return "";
+        const path = std.mem.printSentinel(&path_bytes, "/proc/{d}/{s}", .{ pid, name }, 0) catch return "";
         const fd = std.c.open(path, .{ .ACCMODE = .RDONLY });
         if (fd < 0) return "";
         defer _ = std.c.close(fd);
