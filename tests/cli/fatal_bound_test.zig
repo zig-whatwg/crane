@@ -18,7 +18,9 @@
 //! the handler then ends the process with that signal. After the crash log
 //! entry and the opt-in report, which come first, it arms a deadline: any
 //! other hang (a lock another thread holds, a slow symbolization) ends with
-//! SIGALRM.
+//! SIGALRM. The deadline first writes the report's first line, which the path
+//! kept before it armed it (GH #433), so a hang or stall before the report's
+//! first write still leaves the cause on stderr.
 //!
 //! Each test runs the fixture (tests/cli/crash_fixture.zig) as a child and
 //! waits for it with a bound. A child still alive at the bound is killed,
