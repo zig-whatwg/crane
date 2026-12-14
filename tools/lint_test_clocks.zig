@@ -27,6 +27,9 @@
 //!   `time.timestamp(`, and std.Io.Clock's `.now(` on `Clock`, `awake`,
 //!   `boot`, `real`, `cpu_process` and `cpu_thread` (CPU time is load's
 //!   too);
+//!   An alias counts where it is made: a reading function named without a
+//!   call (`const now = clock.monotonicMillis;`), a clock type bound to a
+//!   name (`const T = std.Io.Timestamp;`);
 //! - `js-clock`: `performance.now()` and `Date.now()` inside a string
 //!   literal - a script a test runs.
 //!
@@ -138,6 +141,10 @@ const qualified_reads = [_][2][]const u8{
     .{ "cpu_thread", "now" },
 };
 
+/// The types whose `now`, `fromNow` or `start` reads the host clock: a name
+/// bound to one is an alias of its reads.
+const clock_types = [_][]const u8{ "Timestamp", "Instant", "Timer", "Clock" };
+
 /// A script's reads of its clock.
 const js_reads = [_][]const u8{ "performance.now()", "Date.now()" };
 
@@ -204,9 +211,19 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8, scope: Scope) !std.Arr
             continue;
         }
         if (tag != .identifier or t == 0 or tree.tokenTag(t - 1) != .period) continue;
-        if (t + 1 >= token_count or tree.tokenTag(t + 1) != .l_paren) continue;
+        if (t + 1 >= token_count) continue;
         const name = tree.tokenSlice(t);
-        const counted = isOneOf(name, &host_reads) or blk: {
+        const next = tree.tokenTag(t + 1);
+        // An alias reads the clock wherever it is called, so the alias is
+        // what counts: a reading function named without a call
+        // (`const now = clock.monotonicMillis;`), or a clock type bound to a
+        // name (`const T = std.Io.Timestamp;`) - never a field's or a
+        // parameter's type, which a `,` or `)` follows.
+        if (next != .l_paren) {
+            const alias = isOneOf(name, &host_reads) or (next == .semicolon and isOneOf(name, &clock_types));
+            if (!alias) continue;
+        }
+        const counted = next != .l_paren or isOneOf(name, &host_reads) or blk: {
             if (t < 2 or tree.tokenTag(t - 2) != .identifier) break :blk false;
             const receiver = tree.tokenSlice(t - 2);
             for (qualified_reads) |pair| {
@@ -560,6 +577,21 @@ test "every spelling of a host clock read counts: std.Io timestamps, timers, lib
         .{ .line = 8, .column = 15, .kind = .host_clock },
         .{ .line = 9, .column = 33, .kind = .host_clock },
         .{ .line = 10, .column = 19, .kind = .host_clock },
+    });
+}
+
+test "an alias of a reading function or a clock type counts: the alias is what reads" {
+    try expectScan(
+        \\const now = clock.monotonicMillis;
+        \\const Stamp = std.Io.Timestamp;
+        \\const started: std.Io.Timestamp = undefined;
+        \\fn f(t: std.Io.Timestamp, s: Stamp) void {
+        \\    _ = .{ t, s, now() };
+        \\}
+        \\
+    , .whole, &.{
+        .{ .line = 1, .column = 19, .kind = .host_clock },
+        .{ .line = 2, .column = 22, .kind = .host_clock },
     });
 }
 
