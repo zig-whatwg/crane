@@ -49,10 +49,12 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
+const engine = @import("engine");
 const platform = @import("platform");
 const cdp = @import("cdp_client.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
+const Browser = browser_mod.Browser;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
 /// How long any one wait lasts at most.
@@ -95,15 +97,74 @@ fn classify(allocator: std.mem.Allocator, text: []const u8, session: []const u8)
     return if (std.mem.eql(u8, cdp.stringAt(args[0], "value") orelse "", "s")) .start else .other;
 }
 
-/// Open `url` in a new tab, close it as its fifth callback starts, and return
-/// the milliseconds from the closeTarget answer to its session's detach.
-fn closeDuringCallback(url: []const u8) !i64 {
+/// When the close is asked for.
+const When = enum {
+    /// As the fifth callback starts: wherever the loop's interrupt checks
+    /// happen to fall then.
+    on_fifth_start,
+    /// While a callback is held before it runs (`Hold`), so the abort is
+    /// pending when its script begins: the interrupt runs at the callback's
+    /// entry and the termination at the loop's first check after it - the
+    /// early case of GH #441, made certain.
+    held_before_a_callback,
+};
+
+/// Holds the Browser's thread where a callback invocation begins, once
+/// armed: the agent's deferred teardown queue calls `at` as each one begins
+/// (runtime.gc.TeardownProbe.on_callback, test builds only).
+const Hold = struct {
+    armed: std.atomic.Value(bool) = .init(false),
+    holding: std.atomic.Value(bool) = .init(false),
+    released: std.atomic.Value(bool) = .init(false),
+
+    fn at(context: ?*anyopaque) void {
+        const self: *Hold = @ptrCast(@alignCast(context.?));
+        if (!self.armed.swap(false, .acq_rel)) return;
+        self.holding.store(true, .release);
+        const deadline = platform.monotonicMillis() + wait_ms;
+        while (!self.released.load(.acquire) and platform.monotonicMillis() < deadline) std.atomic.spinLoopHint();
+    }
+
+    /// On the Browser's thread (BrowserHost.call): `at` is the agent's hook.
+    fn install(context: ?*anyopaque, b: *Browser) void {
+        const agent = b.agent orelse return;
+        const queue = engine.deferredTeardownOf(agent) orelse return;
+        queue.probe.on_callback = .{ .context = context, .call = at };
+    }
+};
+
+/// What a close during a callback showed.
+const Closed = struct {
+    /// From the closeTarget answer to the closed session's detach.
+    ms: i64,
+    /// The binding entries the agent made between the abort being asked
+    /// inside the interrupt and the end of the script it was asked in
+    /// (runtime.gc.TeardownProbe.entries_after_abort): null when none ended.
+    entries_after_abort: ?u64,
+};
+
+/// On the Browser's thread (BrowserHost.call): the last interrupt's abort's
+/// count into `context`, a ?u64.
+fn readEntriesAfterAbort(context: ?*anyopaque, b: *Browser) void {
+    const out: *?u64 = @ptrCast(@alignCast(context.?));
+    const agent = b.agent orelse return;
+    const queue = engine.deferredTeardownOf(agent) orelse return;
+    out.* = queue.probe.entries_after_abort;
+}
+
+/// Open `url` in a new tab and close it during one of its callbacks, `when`.
+fn closeDuringCallback(url: []const u8, when: When) !Closed {
+    var hold: Hold = .{};
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     _ = try host.createTab(.{});
+    // Released however the test ends, so the Browser's thread never waits on
+    // it past here.
+    defer hold.released.store(true, .release);
+    try host.call(&hold, Hold.install);
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer server.stop();
     var path_buffer: [96]u8 = undefined;
@@ -132,40 +193,66 @@ fn closeDuringCallback(url: []const u8) !i64 {
     var starts: u32 = 0;
     // When the closeTarget answer came (null: not sent yet).
     var answered_at: ?i64 = null;
-    const deadline = platform.monotonicMillis() + wait_ms;
-    while (platform.monotonicMillis() < deadline) {
-        if (answered_at == null and starts >= 5) {
-            var close_buffer: [96]u8 = undefined;
-            const close = try std.fmt.bufPrint(&close_buffer, "{{\"targetId\":\"{s}\"}}", .{id});
-            const answer = try client.call("Target.closeTarget", close, "");
-            answer.deinit();
-            answered_at = platform.monotonicMillis();
+    const ms: i64 = wait: {
+        const deadline = platform.monotonicMillis() + wait_ms;
+        while (platform.monotonicMillis() < deadline) {
+            if (answered_at == null) {
+                const close_now = switch (when) {
+                    .on_fifth_start => starts >= 5,
+                    .held_before_a_callback => hold.holding.load(.acquire),
+                };
+                if (close_now) {
+                    var close_buffer: [96]u8 = undefined;
+                    const close = try std.fmt.bufPrint(&close_buffer, "{{\"targetId\":\"{s}\"}}", .{id});
+                    const answer = try client.call("Target.closeTarget", close, "");
+                    answer.deinit();
+                    answered_at = platform.monotonicMillis();
+                    // The abort is asked (closeTarget answers after asking
+                    // it): the held callback may run.
+                    hold.released.store(true, .release);
+                }
+            }
+            const text = (try receiveWithin(client, 10)) orelse continue;
+            defer allocator.free(text);
+            switch (classify(allocator, text, session)) {
+                .start => {
+                    starts += 1;
+                    // The fourth callback runs: hold the next one before it
+                    // starts.
+                    if (when == .held_before_a_callback and starts == 4) hold.armed.store(true, .release);
+                },
+                .detached => {
+                    const at = answered_at orelse return error.DetachedBeforeTheClose;
+                    break :wait platform.monotonicMillis() - at;
+                },
+                .other => {},
+            }
         }
-        const text = (try receiveWithin(client, 1000)) orelse continue;
-        defer allocator.free(text);
-        switch (classify(allocator, text, session)) {
-            .start => starts += 1,
-            .detached => {
-                const at = answered_at orelse return error.DetachedBeforeTheClose;
-                return platform.monotonicMillis() - at;
-            },
-            .other => {},
-        }
-    }
-    return error.NoDetachInTime;
+        return error.NoDetachInTime;
+    };
+    var entries: ?u64 = null;
+    try host.call(&entries, readEntriesAfterAbort);
+    return .{ .ms = ms, .entries_after_abort = entries };
 }
 
 test "closeTarget of a tab whose timer callback loops on a native call: its script stops at V8's second interrupt check, and the close lands by the next task boundary" {
-    const ms = try closeDuringCallback(native_call_loop_url);
-    if (ms < 20) std.debug.print("the close came {d} ms after its answer: the abort reached the native-call loop at once (has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429)\n", .{ms});
-    try testing.expect(ms >= 20);
+    const closed = try closeDuringCallback(native_call_loop_url, .on_fifth_start);
+    if (closed.ms < 20) std.debug.print("the close came {d} ms after its answer: the abort reached the native-call loop at once (has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429)\n", .{closed.ms});
+    try testing.expect(closed.ms >= 20);
     // The callback has 150 ms to run: whether or not the termination came
     // first, the close runs at the boundary after it.
-    try testing.expect(ms <= 1000);
+    try testing.expect(closed.ms <= 1000);
+}
+
+test "closeTarget asked while a native-call loop's callback is held before it runs: its script stops at the check after the one that asked it" {
+    const closed = try closeDuringCallback(native_call_loop_url, .held_before_a_callback);
+    if (closed.ms < 20) std.debug.print("the close came {d} ms after its answer (binding entries after the abort was asked: {?d})\n", .{ closed.ms, closed.entries_after_abort });
+    try testing.expect(closed.ms >= 20);
+    try testing.expect(closed.ms <= 1000);
 }
 
 test "closeTarget of a tab whose timer callback loops through a JS function: its script stops at once" {
-    const ms = try closeDuringCallback(js_call_loop_url);
-    if (ms > 50) std.debug.print("the close came {d} ms after its answer: the abort did not stop the callback at a function entry\n", .{ms});
-    try testing.expect(ms <= 50);
+    const closed = try closeDuringCallback(js_call_loop_url, .on_fifth_start);
+    if (closed.ms > 50) std.debug.print("the close came {d} ms after its answer: the abort did not stop the callback at a function entry\n", .{closed.ms});
+    try testing.expect(closed.ms <= 50);
 }

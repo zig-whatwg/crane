@@ -2182,6 +2182,23 @@ pub fn abortInterruptedScript(agent: *Agent) void {
         ffi.v8_Isolate_AddCallCompletedCallback(isolate, endInterruptedAbort);
     }
     ffi.v8_Isolate_TerminateExecution(isolate);
+    probeInterruptedAbort(isolate, .asked);
+}
+
+/// A test build's note on the agent's queue (runtime.gc.TeardownProbe) that an
+/// interrupt's abort was asked, or that the script it was asked in is over:
+/// how many binding entries that script made in between - more than none
+/// while V8 delivers a termination asked for inside an interrupt at the next
+/// check, not the one running the interrupt. Nothing in any other build.
+inline fn probeInterruptedAbort(isolate: *ffi.Isolate, comptime what: enum { asked, ended }) void {
+    if (comptime @import("builtin").is_test) {
+        const storage = isolate_templates.getTemplateStorage(isolate) orelse return;
+        const queue = storage.deferred_teardown orelse return;
+        switch (what) {
+            .asked => queue.probe.abortAsked(),
+            .ended => queue.probe.abortEnded(),
+        }
+    }
 }
 
 /// HTML "clean up after running script" emptied the agent's execution
@@ -2197,6 +2214,7 @@ pub fn abortInterruptedScript(agent: *Agent) void {
 pub fn endInterruptedAbortAtCleanUp(record: *AgentRecord, isolate: *ffi.Isolate) void {
     if (record.interrupted_abort != .call) return;
     record.interrupted_abort = .none;
+    probeInterruptedAbort(isolate, .ended);
     ffi.v8_Isolate_RemoveCallCompletedCallback(isolate, endInterruptedAbort);
     // [memory_limit] A killed agent's termination is never withdrawn.
     if (record.memory_limit.isExceeded()) return;
@@ -2233,6 +2251,7 @@ fn endInterruptedAbort(isolate: *ffi.Isolate) callconv(.c) void {
     if (record) |r| {
         if (r.interrupted_abort != .call) return;
         r.interrupted_abort = .none;
+        probeInterruptedAbort(isolate, .ended);
         // [memory_limit] A killed agent's termination is never withdrawn.
         if (r.memory_limit.isExceeded()) return;
     }
@@ -2259,6 +2278,7 @@ fn endInterruptedAbortAfterCheckpoint(isolate: *ffi.Isolate, data: ?*anyopaque) 
     }
     if (record) |r| {
         r.interrupted_abort = .none;
+        probeInterruptedAbort(isolate, .ended);
         // [memory_limit] A killed agent's termination is never withdrawn.
         if (r.memory_limit.isExceeded()) return;
     }

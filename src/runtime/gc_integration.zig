@@ -342,7 +342,7 @@ pub const DeferredTeardown = struct {
     freed_total: usize = 0,
     /// Of `freed_total`, the nodes `runFreshTrees` freed inside callbacks.
     freed_in_callbacks: usize = 0,
-
+    probe: TeardownProbe = .{}, // a test build's counts and hook; no byte in any other
     /// Nodes a slice frees at most.
     pub const slice_budget: usize = 512;
     /// THE IN-TASK BOUND IN BYTES (lane mem1, follow-up A): past
@@ -802,10 +802,10 @@ pub const DeferredTeardown = struct {
         while (at) |root| : (at = root.next) root.trace(root, tracer);
     }
 
-    /// A DOM algorithm begins on the agent's stack (the adapter's binding
-    /// entries and callback invocations; `algorithm_depth`).
+    /// A DOM algorithm begins on the agent's stack: a binding entry (`algorithm_depth`).
     pub fn enterAlgorithm(self: *DeferredTeardown) void {
         self.algorithm_depth += 1;
+        if (comptime builtin.is_test) self.probe.binding_entries += 1;
     }
 
     /// A binding returns to script: the outermost one runs what is owed;
@@ -840,9 +840,9 @@ pub const DeferredTeardown = struct {
         self.algorithm_depth -|= 1;
     }
 
-    /// A native algorithm calls script (`enterAlgorithm` for a callback
-    /// invocation): the clock ticks, and this invocation is the innermost.
+    /// A native algorithm calls script (`enterAlgorithm` for a callback invocation): the clock ticks, and this invocation is the innermost.
     pub fn enterCallback(self: *DeferredTeardown, entry: Entry) OuterCallback {
+        if (comptime builtin.is_test) if (self.probe.on_callback) |hook| hook.call(hook.context);
         self.algorithm_depth += 1;
         const outer: OuterCallback = .{
             .active = self.callback.active,
@@ -1679,4 +1679,54 @@ pub fn TypedFinalizer(comptime T: type) type {
             self.cleanup_fn(instance);
         }
     };
+}
+
+const builtin = @import("builtin");
+
+/// What a test build counts on an agent's queue, and the hook it calls - nothing
+/// outside one, as TaskSink's and the timer manager's probes (task_sink.zig,
+/// native_timer.zig `Probe`). Its subject is how far a script ran after an
+/// interrupt's abort was asked in it (engine.abortInterruptedScript): V8 delivers
+/// a termination asked for inside an interrupt only at the NEXT interrupt check,
+/// so the script runs on to that check - however near or far its tier puts it -
+/// and a test pins that by the binding entries made in between, not by a time
+/// (tests/devtools/cdp429_abort_interpreted_loop_test.zig, GH #429 and #441).
+/// Written and read on the agent's thread only.
+pub const TeardownProbe = if (builtin.is_test) struct {
+    /// Binding entries (`enterAlgorithm`): every call from script into a
+    /// platform object - an operation, an attribute, a constructor.
+    binding_entries: u64 = 0,
+    /// `binding_entries` when the adapter last asked an interrupt's abort
+    /// (`abortAsked`); null once that abort ended, or before any.
+    abort_asked_at: ?u64 = null,
+    /// The binding entries the agent made between the last interrupt's abort
+    /// being asked and its end (`abortEnded`) - the end of the script it was
+    /// asked in, whether the termination reached that script first or the
+    /// script returned and the abort was withdrawn. Null until one ended.
+    entries_after_abort: ?u64 = null,
+    /// Called as each callback invocation begins (`enterCallback`), before its
+    /// script runs: a test holds the agent's thread there.
+    on_callback: ?CallbackHook = null,
+
+    pub const CallbackHook = struct {
+        context: ?*anyopaque,
+        call: *const fn (context: ?*anyopaque) void,
+    };
+
+    /// The adapter asked the running script's abort inside an interrupt.
+    pub fn abortAsked(self: *@This()) void {
+        self.abort_asked_at = self.binding_entries;
+    }
+
+    /// The script the abort was asked in is over: the abort ended with it.
+    pub fn abortEnded(self: *@This()) void {
+        const asked_at = self.abort_asked_at orelse return;
+        self.entries_after_abort = self.binding_entries - asked_at;
+        self.abort_asked_at = null;
+    }
+} else struct {};
+
+comptime {
+    // No byte of a queue outside a test build.
+    if (!builtin.is_test) std.debug.assert(@sizeOf(TeardownProbe) == 0);
 }
