@@ -45,10 +45,14 @@ const counters = @import("perf_counters");
 const perf_event = counters.perf_event;
 const proc = counters.proc;
 
-/// How much more a ThreadSanitizer build retires than a plain Debug one for
-/// the same work: each load and store is a call into the TSan runtime.
-/// `budget` multiplies by it in a -Dsanitize-thread build.
-pub const tsan_factor: u64 = 8;
+/// How much more a ThreadSanitizer build may retire than a plain Debug one
+/// for the same work: each load and store of Crane's own code is a call into
+/// the TSan runtime. Measured on the pool (lane count1, 2026-12-14): the
+/// memory storage backend 18x on Linux and 10x on macOS, the event loop's
+/// idle wait 12x and 7x, a finalizer look 6x and 3x, a regular expression
+/// in V8 (uninstrumented, a prebuilt) 1x. `budget` multiplies by it in a
+/// -Dsanitize-thread build.
+pub const tsan_factor: u64 = 25;
 
 /// An absolute bound, written for the plain Debug build: the same bound in a
 /// -Dsanitize-thread build, scaled by `tsan_factor`.
