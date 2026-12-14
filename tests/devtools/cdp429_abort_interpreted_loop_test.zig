@@ -67,7 +67,9 @@
 //! every call from script into a platform object, the loop's
 //! performance.now() among them, between engine.abortInterruptedScript and
 //! the end of that script). A V8 change that delivered a termination asked
-//! for inside an interrupt at the same check would leave none, and fail both:
+//! for inside an interrupt at the same check would leave none, and fail both
+//! (the held test in every run; the fifth-start test in every run whose
+//! request comes before the callback's last check, which is nearly all):
 //! then the abort is immediate here too, and these tests and #429 are
 //! updated. The JavaScript-call test pins the other side by the same count:
 //! a check comes at every call of `now`, so the termination lands within a
@@ -272,14 +274,20 @@ fn closeDuringCallback(url: []const u8, when: When) !Closed {
 }
 
 /// The native-call tests' checks: the script ran on past the check that
-/// asked its abort, and the close came by the task boundary after it.
-fn expectStoppedAtALaterCheck(closed: Closed) !void {
-    const entries = closed.entries_after_abort orelse {
+/// asked its abort, and the close came by the task boundary after it. On
+/// the fifth start the request may also land after the callback's last
+/// check - the next is a budget period away, past its end - so no abort is
+/// asked in it and the close comes at the task boundary, #429's other
+/// outcome: that run shows nothing of the asking check. The held callback's
+/// abort is pending at its entry, so it is always asked there.
+fn expectStoppedAtALaterCheck(closed: Closed, when: When) !void {
+    if (closed.entries_after_abort) |entries| {
+        if (entries == 0) std.debug.print("the script made no binding entry after its abort was asked (the close came {d} ms after its answer): has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429\n", .{closed.ms});
+        try testing.expect(entries >= 1);
+    } else if (when == .held_before_a_callback) {
         std.debug.print("no interrupt's abort ended: the close came {d} ms after its answer without stopping a script\n", .{closed.ms});
         return error.NoAbortEnded;
-    };
-    if (entries == 0) std.debug.print("the script made no binding entry after its abort was asked (the close came {d} ms after its answer): has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429\n", .{closed.ms});
-    try testing.expect(entries >= 1);
+    }
     // The callback has 150 ms to run: whether or not the termination came
     // first, the close runs at the boundary after it.
     if (closed.ms > 1000) std.debug.print("the close came {d} ms after its answer\n", .{closed.ms});
@@ -287,11 +295,11 @@ fn expectStoppedAtALaterCheck(closed: Closed) !void {
 }
 
 test "closeTarget of a tab whose timer callback loops on a native call: its script stops at V8's second interrupt check, and the close lands by the next task boundary" {
-    try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .on_fifth_start));
+    try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .on_fifth_start), .on_fifth_start);
 }
 
 test "closeTarget asked while a native-call loop's callback is held before it runs: its script stops at the check after the one that asked it" {
-    try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .held_before_a_callback));
+    try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .held_before_a_callback), .held_before_a_callback);
 }
 
 /// The most binding entries the JavaScript-call loop may make between its
