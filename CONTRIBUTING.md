@@ -38,11 +38,8 @@ cd url
 # Run code generation
 zig build codegen
 
-# Run tests
+# Run tests (the benchmarks among them: they count instructions, not time)
 zig build test
-
-# Run benchmarks (if available)
-zig build bench
 ```
 
 ## Development Workflow

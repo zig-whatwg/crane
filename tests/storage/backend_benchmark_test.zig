@@ -106,7 +106,7 @@ test "benchmark: Memory backend write performance" {
         .allocator = allocator,
     };
 
-    const per_write = try instruction_count.perCall(10_000, 3, benchMemoryWrite, .{ctx});
+    const per_write = try instruction_count.perCall(500, 3, benchMemoryWrite, .{ctx});
     try expectAtMost("Memory write", per_write, bound(1_000_000, 12_000_000));
 }
 
@@ -133,7 +133,7 @@ test "benchmark: Memory backend read performance" {
         .allocator = allocator,
     };
 
-    const per_read = try instruction_count.perCall(10_000, 3, benchMemoryRead, .{ctx});
+    const per_read = try instruction_count.perCall(500, 3, benchMemoryRead, .{ctx});
     try expectAtMost("Memory read", per_read, bound(500_000, 6_500_000));
 }
 
@@ -160,7 +160,7 @@ test "benchmark: Memory backend exists performance" {
         .allocator = allocator,
     };
 
-    const per_exists = try instruction_count.perCall(10_000, 3, benchMemoryExists, .{ctx});
+    const per_exists = try instruction_count.perCall(500, 3, benchMemoryExists, .{ctx});
     try expectAtMost("Memory exists", per_exists, bound(40_000, 60_000));
 }
 
@@ -177,7 +177,7 @@ test "benchmark: Memory backend transaction overhead" {
     try backend.open("bench_db", .{});
     defer backend.close();
 
-    const per_transaction = try instruction_count.perCall(100, 3, oneTransaction, .{backend});
+    const per_transaction = try instruction_count.perCall(50, 3, oneTransaction, .{backend});
     try expectAtMost("Memory transaction (begin+write+commit)", per_transaction, bound(3_500_000, 40_000_000));
 }
 
@@ -213,7 +213,7 @@ test "benchmark: Memory backend batch write" {
 
     // The memory backend overwrites the same keys each batch, so the work
     // per batch is identical.
-    const per_batch = try instruction_count.perCall(20, 3, oneBatch, .{ backend, &key_slices, value });
+    const per_batch = try instruction_count.perCall(5, 3, oneBatch, .{ backend, &key_slices, value });
     try expectAtMost("Memory batch of 100 writes (per write)", per_batch / batch_size, bound(2_000_000, 25_000_000));
 }
 
@@ -246,7 +246,7 @@ test "benchmark: Memory backend cursor scan" {
     try backend.commit(txn_setup);
 
     // A scan of the 100 items, the transaction's begin and end included.
-    const per_scan = try instruction_count.perCall(100, 3, oneScan, .{ backend, allocator });
+    const per_scan = try instruction_count.perCall(5, 3, oneScan, .{ backend, allocator });
     try expectAtMost("Memory cursor scan of 100 items", per_scan, bound(150_000_000, 2_000_000_000));
 }
 

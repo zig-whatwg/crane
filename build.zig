@@ -370,9 +370,6 @@ const StateChecks = test_suites.StateChecks;
 /// The per-suite table, by the name `addSuiteRun` is given. A suite not
 /// listed gets `SuiteConfig{}`.
 const suite_configs = [_]struct { name: []const u8, config: SuiteConfig }{
-    // Wall-clock measurements: one process, index order, nothing beside them.
-    .{ .name = "tests-benchmarks", .config = .{ .batch = 0, .jobs = 1, .shuffle = false } },
-    .{ .name = "tests-intl_bench", .config = .{ .batch = 0, .jobs = 1, .shuffle = false } },
     // Suites that start the engine or a Browser: a process per test. (The
     // engine adapter's own test directory: its row is its build file's,
     // `facts.tests`.)
@@ -4505,47 +4502,13 @@ pub fn build(b: *std.Build) void {
         }
     }
 
-    // Benchmark tests (requires the engine + browser)
-    //
-    // Wired to a dedicated `bench` step and deliberately kept OUT of
-    // `zig build test`. These are wall-clock measurements, not correctness
-    // tests: a timing threshold in the correctness suite goes red on machine
-    // load rather than on a defect, and a gate that fails for reasons unrelated
-    // to the change trains people to ignore red.
-    //
-    // This was not hypothetical. `context_creation_bench_test.zig:262` asserted
-    // navigate+eval < 15ms while its strictly cheaper navigate-only sibling was
-    // measured at ~24ms and had its own threshold raised to 30ms three hours
-    // later (f34d490341, then 69cd1a159 on 2025-12-23). It was unsatisfiable on
-    // any machine from that moment and stayed red for nine months.
-    //
-    // Run deliberately, on an idle machine: `zig build bench`.
-    // Mirrors the existing `intl-bench` step.
-    const bench_step = b.step("bench", "Run browser performance benchmarks (wall-clock; run on an idle machine)");
-    {
-        const benchmark_imports = [_]std.Build.Module.Import{
-            .{ .name = "clock", .module = clock_mod },
-            .{ .name = "host", .module = host_mod },
-            .{ .name = "browser", .module = browser_mod },
-            .{ .name = "runtime", .module = runtime_mod },
-        };
-        addTestFilesFromDir(b, bench_step, "tests/benchmarks", target, &benchmark_imports, true, test_selection) catch |err| {
-            std.debug.print("Warning: Failed to add benchmark test files: {}\n", .{err});
-        };
-
-        // Intl's wall-clock benchmarks (avg-ns thresholds) belong here for the same
-        // reason: in `zig build test` they went red under build load, not on a defect
-        // (2026-09-30: three DateTimeFormat/NumberFormat thresholds failed a lane's gate
-        // while three test builds shared the machine).
-        const intl_bench_imports = [_]std.Build.Module.Import{
-            .{ .name = "clock", .module = clock_mod },
-            .{ .name = "host", .module = host_mod },
-            .{ .name = "intl", .module = intl_mod },
-        };
-        addTestFilesFromDir(b, bench_step, "tests/intl_bench", target, &intl_bench_imports, false, test_selection) catch |err| {
-            std.debug.print("Warning: Failed to add intl benchmark test files: {}\n", .{err});
-        };
-    }
+    // The benchmarks that were a `bench` step of their own while they timed
+    // their work - a wall-clock threshold in `zig build test` went red on
+    // machine load, not on a defect - count it in retired instructions now
+    // (tests/support/instruction_count.zig; lane count1, [ruling count1-2]):
+    // tests/browser/context_creation_bench_test.zig and
+    // tests/intl/intl_benchmark_test.zig run in `zig build test`, in suites
+    // that were built anyway.
 
     // ========================================================================
     // BROWSER TEST - Standalone browser initialization test

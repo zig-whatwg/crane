@@ -96,7 +96,7 @@ test "context creation benchmark: Context.init() work (per-navigation)" {
     });
     defer browser.deinit();
     // A navigation to about:blank makes a new context and ends the old one.
-    const per_navigation = try instruction_count.perCall(10, 3, navigateBlank, .{browser});
+    const per_navigation = try instruction_count.perCall(2, 3, navigateBlank, .{browser});
     try expectAtMost("Context creation (navigate)", per_navigation, 255_000_000, 300_000_000);
 }
 
@@ -111,7 +111,7 @@ test "context creation benchmark: Rapid context switching" {
     });
     defer browser.deinit();
     // A WPT file's shape: a new context, a script run in it.
-    const per_switch = try instruction_count.perCall(20, 3, navigateAndEvaluate, .{browser});
+    const per_switch = try instruction_count.perCall(2, 3, navigateAndEvaluate, .{browser});
     try expectAtMost("Rapid context switch (navigate + eval)", per_switch, 255_000_000, 300_000_000);
 }
 

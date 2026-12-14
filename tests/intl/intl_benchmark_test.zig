@@ -23,7 +23,7 @@
 //! ## Running Benchmarks
 //!
 //! ```bash
-//! zig build test -j2 -Dtest-filter='benchmark_test.test.intl benchmark*'
+//! zig build test -j2 -Dtest-filter='intl_benchmark_test*'
 //! ```
 
 const std = @import("std");
@@ -100,17 +100,17 @@ fn benchLocaleResolutionNormalize(_: void) void {
 }
 
 test "intl benchmark: locale resolution - exact match" {
-    const result = try runBenchmark("Locale resolution (exact)", 10000, {}, benchLocaleResolutionExact);
+    const result = try runBenchmark("Locale resolution (exact)", 500, {}, benchLocaleResolutionExact);
     try result.expectAtMost(2_500, 2_500);
 }
 
 test "intl benchmark: locale resolution - fallback" {
-    const result = try runBenchmark("Locale resolution (fallback)", 10000, {}, benchLocaleResolutionFallback);
+    const result = try runBenchmark("Locale resolution (fallback)", 500, {}, benchLocaleResolutionFallback);
     try result.expectAtMost(85_000, 145_000);
 }
 
 test "intl benchmark: locale resolution - normalize" {
-    const result = try runBenchmark("Locale resolution (normalize)", 10000, {}, benchLocaleResolutionNormalize);
+    const result = try runBenchmark("Locale resolution (normalize)", 500, {}, benchLocaleResolutionNormalize);
     try result.expectAtMost(85_000, 145_000);
 }
 
@@ -378,7 +378,7 @@ test "intl benchmark: DateTimeFormat - short date" {
         .buf = &buf,
     };
 
-    const result = try runBenchmark("DateTimeFormat (short)", 10000, ctx, benchDateTimeFormatShort);
+    const result = try runBenchmark("DateTimeFormat (short)", 500, ctx, benchDateTimeFormatShort);
     try result.expectAtMost(160_000, 135_000);
 }
 
@@ -392,7 +392,7 @@ test "intl benchmark: DateTimeFormat - full date" {
         .buf = &buf,
     };
 
-    const result = try runBenchmark("DateTimeFormat (full)", 10000, ctx, benchDateTimeFormatFull);
+    const result = try runBenchmark("DateTimeFormat (full)", 500, ctx, benchDateTimeFormatFull);
 
     // Full format is slower, allow more time
     try result.expectAtMost(165_000, 140_000);
@@ -408,7 +408,7 @@ test "intl benchmark: DateTimeFormat - combined date+time" {
         .buf = &buf,
     };
 
-    const result = try runBenchmark("DateTimeFormat (date+time)", 10000, ctx, benchDateTimeFormatCombined);
+    const result = try runBenchmark("DateTimeFormat (date+time)", 500, ctx, benchDateTimeFormatCombined);
 
     // Combined is most complex
     try result.expectAtMost(320_000, 270_000);
@@ -496,7 +496,7 @@ test "intl benchmark: NumberFormat - decimal" {
         .buf = &buf,
     };
 
-    const result = try runBenchmark("NumberFormat (decimal)", 10000, ctx, benchNumberFormatDecimal);
+    const result = try runBenchmark("NumberFormat (decimal)", 500, ctx, benchNumberFormatDecimal);
     try result.expectAtMost(17_000, 21_000);
 }
 
@@ -530,7 +530,7 @@ test "intl benchmark: Collator - compare short strings" {
         .b = "banana",
     };
 
-    const result = try runBenchmark("Collator compare (short)", 100000, ctx, benchCollatorCompare);
+    const result = try runBenchmark("Collator compare (short)", 5_000, ctx, benchCollatorCompare);
     try result.expectAtMost(1_200, 1_400);
 }
 
@@ -540,7 +540,7 @@ test "intl benchmark: Collator - compare long strings" {
         .b = "The quick brown fox jumps over the lazy cat",
     };
 
-    const result = try runBenchmark("Collator compare (long)", 100000, ctx, benchCollatorCompare);
+    const result = try runBenchmark("Collator compare (long)", 5_000, ctx, benchCollatorCompare);
 
     // Longer strings take more time
     try result.expectAtMost(10_000, 14_000);
@@ -561,7 +561,7 @@ fn benchLocaleDataAccess(_: void) void {
 }
 
 test "intl benchmark: Object creation simulation" {
-    const result = try runBenchmark("Object creation (locale data access)", 10000, {}, benchLocaleDataAccess);
+    const result = try runBenchmark("Object creation (locale data access)", 500, {}, benchLocaleDataAccess);
     try result.expectAtMost(85_000, 145_000);
 }
 
@@ -580,7 +580,7 @@ fn benchMultiLocaleAccess(_: void) void {
 }
 
 test "intl benchmark: Multi-locale access" {
-    const result = try runBenchmark("Multi-locale access (6 locales)", 10000, {}, benchMultiLocaleAccess);
+    const result = try runBenchmark("Multi-locale access (6 locales)", 500, {}, benchMultiLocaleAccess);
 
     // 6 locale accesses should still be fast
     try result.expectAtMost(125_000, 130_000);
