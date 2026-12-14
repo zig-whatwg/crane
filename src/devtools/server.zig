@@ -1354,12 +1354,18 @@ pub const Server = struct {
     /// crash ends it - nothing more of a dead renderer reaches the client -
     /// while the session's own link goes on (`rendererCrashed`).
     fn pageHalf(self: *Server, session: *targets.Session, target: *targets.Target) Allocator.Error!*PageSession {
-        const link = try outbound.SessionLink.create(self.allocator, session.link.outbound, session.link.sessionId());
+        const link = try self.halfLink(session);
         // PageSession.allocate takes its own reference.
         defer link.release();
+        return PageSession.allocate(self.allocator, link, target.tab, target.id);
+    }
+
+    /// A page half's link on `session`'s connection (`pageHalf`). OWNED.
+    fn halfLink(self: *Server, session: *targets.Session) Allocator.Error!*outbound.SessionLink {
+        const link = try outbound.SessionLink.create(self.allocator, session.link.outbound, session.link.sessionId());
         link.is_local = session.link.is_local;
         link.tracks = true;
-        return PageSession.allocate(self.allocator, link, target.tab, target.id);
+        return link;
     }
 
     /// Detach `session`: its Browser-thread half goes, detachedFromTarget
@@ -2263,15 +2269,25 @@ pub const Server = struct {
         target.crashed = false;
         target.pending = pending;
         // Every session's page half attaches to the new tab, in the order the
-        // sessions attached. The old half ended with the crashed Browser,
-        // whose thread is done with it (reviveRenderer waited for its end,
-        // now or when another tab of it was reloaded).
-        // TODO(crash420 B2): the old half's state goes over to the new one.
+        // sessions attached. A session attached when the tab crashed goes on
+        // in its old half, ended with the crashed Browser - whose thread is
+        // done with it (reviveRenderer waited for its end, now or when
+        // another tab of it was reloaded) - with what it carried of its
+        // state (PageSession.carried: applied as it attaches); one attached
+        // since gets a new half.
         for (self.sessions.items) |s| {
             if (s.target != target) continue;
-            if (s.page) |old| old.discard();
+            const half = if (s.page) |old| blk: {
+                const link = self.halfLink(s) catch {
+                    old.discard();
+                    s.page = null;
+                    continue;
+                };
+                defer link.release();
+                old.renew(link);
+                break :blk old;
+            } else self.pageHalf(s, target) catch continue;
             s.page = null;
-            const half = self.pageHalf(s, target) catch continue;
             pending.queueAttach(self.allocator, s) catch {
                 half.discard();
                 continue;

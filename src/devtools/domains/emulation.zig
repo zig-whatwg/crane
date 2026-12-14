@@ -12,6 +12,7 @@
 //! it, and `sessionEnded` clears only those.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const dom = @import("dom");
 const browser_mod = @import("browser");
 const PageSession = @import("../page_session.zig").PageSession;
@@ -416,4 +417,85 @@ pub fn setGeolocationOverride(session: *PageSession, params: E.setGeolocationOve
     } else .position_unavailable;
     @import("html").geolocation.setEmulatedPositionData(bc, owner(session), override);
     return .{};
+}
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// EmulationHandler's and InspectorEmulationAgent's state a crashed tab's
+/// reload restores: the device metrics (set before the crash or while
+/// crashed: EmulationHandler answers those itself), the focus emulation and
+/// CPU throttling, and the tab's overrides this session set - media and the
+/// forced colors theme, touch points, the user agent, geolocation - read off
+/// the crashed tab, set on the new one. Chrome 157 keeps every one of them
+/// (wpt-results/lanes/crash420/evidence/probe/result2-chrome-state.txt).
+pub const Carry = struct {
+    device: ?E.setDeviceMetricsOverride.Params = null,
+    focus_emulated: bool = false,
+    cpu_throttling_rate: f64 = 1.0,
+    media: ?host_overrides.Media = null,
+    forced_colors_theme: host_overrides.ForcedColorsModeAutomationTheme = .none,
+    max_touch_points: ?i32 = null,
+    has_user_agent: bool = false,
+    /// OWNED (the session's allocator), with `platform` and
+    /// `accept_language`.
+    user_agent: ?[]u8 = null,
+    platform: ?[]u8 = null,
+    accept_language: ?[]u8 = null,
+    geolocation: ?host_overrides.GeolocationOverride = null,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    const s = &session.states.Emulation;
+    carry.* = .{
+        .device = if (s.device_emulation_enabled) s.device_emulation_params else null,
+        .focus_emulated = s.focus_emulated,
+        .cpu_throttling_rate = s.cpu_throttling_rate,
+    };
+    const bc = tabOf(session) orelse return;
+    const o = owner(session);
+    const overrides = &bc.getTop().host_overrides;
+    if (overrides.media_owner == o) carry.media = overrides.media;
+    if (overrides.emulated_forced_colors_theme_owner == o) carry.forced_colors_theme = overrides.emulated_forced_colors_theme;
+    if (overrides.touch_owner == o) carry.max_touch_points = overrides.max_touch_points;
+    if (overrides.geolocation_owner == o) carry.geolocation = overrides.geolocation;
+    if (overrides.user_agent_owner == o) {
+        carry.has_user_agent = true;
+        carry.user_agent = if (overrides.user_agent) |v| session.allocator.dupe(u8, v) catch null else null;
+        carry.platform = if (overrides.platform) |v| session.allocator.dupe(u8, v) catch null else null;
+        carry.accept_language = if (overrides.accept_language) |v| session.allocator.dupe(u8, v) catch null else null;
+    }
+}
+
+/// Each override set again, as this session's, on the tab of the new
+/// Browser.
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    if (carry.device) |params| _ = setDeviceMetricsOverride(session, params) catch {};
+    const bc = tabOf(session) orelse return;
+    const o = owner(session);
+    const overrides = &bc.getTop().host_overrides;
+    if (carry.media != null or carry.forced_colors_theme != .none) {
+        overrides.setMedia(o, carry.media);
+        overrides.setEmulatedForcedColorsTheme(o, carry.forced_colors_theme);
+        mediaChanged(bc);
+    }
+    if (carry.max_touch_points) |points| overrides.setMaxTouchPoints(o, points);
+    if (carry.has_user_agent) overrides.setUserAgent(bc.allocator, o, carry.user_agent, carry.platform, carry.accept_language) catch {};
+    if (carry.geolocation) |g| @import("html").geolocation.setEmulatedPositionData(bc, o, g);
+    if (carry.focus_emulated) {
+        session.states.Emulation.focus_emulated = true;
+        @import("html").focus.setFocusEmulation(bc, true);
+    }
+    if (carry.cpu_throttling_rate > 1.0) if (session.browser) |browser| {
+        session.states.Emulation.cpu_throttling_rate = carry.cpu_throttling_rate;
+        if (browser.event_loop) |loop| loop.setCpuThrottlingRate(carry.cpu_throttling_rate);
+    };
+}
+
+pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
+    if (carry.user_agent) |v| allocator.free(v);
+    if (carry.platform) |v| allocator.free(v);
+    if (carry.accept_language) |v| allocator.free(v);
+    carry.* = .{};
 }

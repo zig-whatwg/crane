@@ -28,6 +28,41 @@ pub const Handlers = struct {
     pub const WebAuthn = @import("webauthn.zig");
 };
 
+/// What a page session keeps of its state across its renderer's crash (GH
+/// #420), one field per domain that declares a `Carry`: Chrome keeps a
+/// DevTools session's state in the browser process (its browser-side
+/// handlers, and the renderer's state cookie, devtools_session.cc
+/// session_state_cookie_) and a crashed tab's reload restores it on the new
+/// renderer (each agent's Restore()). Each domain's `carryOut(session,
+/// *Carry)` fills its field on the crashed Browser's thread, before the
+/// session's end - whatever of it lives in the Browser (an override on the
+/// tab, a subscription's settings) copied into the session's memory - and
+/// its `carryIn(session, *Carry)` re-applies it on the new Browser, once the
+/// session attached there; `freeCarry(allocator, *Carry)` frees what is
+/// left. Plain data only: nothing of the crashed Browser's heap.
+pub const Carried = struct {
+    Page: CarryOf(Handlers.Page) = .{},
+    Runtime: CarryOf(Handlers.Runtime) = .{},
+    DOM: CarryOf(Handlers.DOM) = .{},
+    CSS: CarryOf(Handlers.CSS) = .{},
+    Emulation: CarryOf(Handlers.Emulation) = .{},
+    Log: CarryOf(Handlers.Log) = .{},
+    Inspector: CarryOf(Handlers.Inspector) = .{},
+    Performance: CarryOf(Handlers.Performance) = .{},
+    Audits: CarryOf(Handlers.Audits) = .{},
+    Network: CarryOf(Handlers.Network) = .{},
+    Fetch: CarryOf(Handlers.Fetch) = .{},
+    Security: CarryOf(Handlers.Security) = .{},
+    Accessibility: CarryOf(Handlers.Accessibility) = .{},
+    WebAuthn: CarryOf(Handlers.WebAuthn) = .{},
+};
+
+fn CarryOf(comptime H: type) type {
+    // hasdecl: H is one of `Handlers`' modules; a domain that keeps
+    // something across a crash declares `pub const Carry`.
+    return if (@hasDecl(H, "Carry")) H.Carry else struct {};
+}
+
 /// One field per domain: `session.states.Page`.
 pub const States = struct {
     Page: Handlers.Page.State = .{},

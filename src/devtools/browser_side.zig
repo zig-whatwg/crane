@@ -301,6 +301,10 @@ pub const BrowserSide = struct {
                 // devtools thread takes them to wait for the tab's reload
                 // (Server.rendererCrashed; GH #420): every half's link ends
                 // before the crash is posted.
+                // Each session's state as it is now, kept to restore on the
+                // tab's new Browser (PageSession.carryOut) - before anything
+                // of it ends.
+                for (self.sessions.items) |s| s.carryOut();
                 for (self.sessions.items) |s| s.link.end();
                 self.sink.post(self.sink.context, self, .crashed);
                 self.endWithCrashedBrowser();

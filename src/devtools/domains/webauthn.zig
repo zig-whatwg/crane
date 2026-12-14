@@ -367,3 +367,21 @@ pub fn setCredentialProperties(session: *PageSession, params: W.setCredentialPro
     }
     return .{};
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// WebAuthnHandler's state: its virtual environment enabled.
+/// TODO(crash420 B2): the environment's authenticators and their
+/// credentials, which Chrome keeps in the browser across the crash, need a
+/// copy of the tab's credentials.virtual.TabState (src/credentials).
+pub const Carry = struct { enabled: bool = false };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.WebAuthn.enabled;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    if (carry.enabled) _ = enable(session, .{}) catch {};
+}

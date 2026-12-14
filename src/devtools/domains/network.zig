@@ -8,6 +8,7 @@
 //! NetworkResourcesData) for getResponseBody and getRequestPostData.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const dom = @import("dom");
 const interfaces = @import("interfaces");
@@ -492,3 +493,75 @@ const platform = @import("platform");
 const cookies = @import("../cookies.zig");
 const json_rpc = @import("../json_rpc.zig");
 const dispatch_mod = @import("../dispatch.zig");
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// NetworkHandler's and InspectorNetworkAgent's state a crashed tab's reload
+/// restores: enabled with its limits, the cache bypass, the extra headers
+/// and conditions rules (the browser's), and the tab's offline state when
+/// this session set it. Kept bodies are the crashed renderer's: gone.
+pub const Carry = struct {
+    enabled: bool = false,
+    cache_disabled: bool = false,
+    max_post_data_size: u64 = 0,
+    max_total: u64 = network_resources.default_total_buffer_size,
+    max_resource: u64 = network_resources.default_resource_buffer_size,
+    /// OWNED: moved from the state.
+    extra_headers: []host_overrides.ExtraHeader = &.{},
+    rules: host_overrides.HostOverrides = .{},
+    offline: bool = false,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    const s = &session.states.Network;
+    carry.* = .{
+        .enabled = s.enabled,
+        .cache_disabled = s.cache_disabled,
+        .max_post_data_size = s.max_post_data_size,
+        .extra_headers = s.extra_headers,
+        .rules = s.rules,
+    };
+    if (s.resources) |r| {
+        carry.max_total = r.max_total;
+        carry.max_resource = r.max_resource;
+    }
+    s.extra_headers = &.{};
+    s.rules = .{};
+    if (frames.navigable(session, session.tab)) |bc| {
+        carry.offline = bc.host_overrides.network_state_owner == @intFromPtr(session) and bc.host_overrides.network_state_offline;
+    }
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    const s = &session.states.Network;
+    s.cache_disabled = carry.cache_disabled;
+    s.max_post_data_size = carry.max_post_data_size;
+    freeHeaders(session);
+    s.extra_headers = carry.extra_headers;
+    carry.extra_headers = &.{};
+    s.rules.freeNetworkConditions(session.allocator);
+    s.rules = carry.rules;
+    carry.rules = .{};
+    if (carry.enabled) {
+        if (s.resources == null) s.resources = NetworkResources.init(session.allocator);
+        s.resources.?.setLimits(carry.max_total, carry.max_resource);
+        s.enabled = true;
+        if (s.extra_headers.len > 0) applyHeaders(session) catch {};
+        if (s.rules.network_rules.len > 0) applyRules(session) catch {};
+    }
+    if (carry.offline) if (frames.navigable(session, session.tab)) |bc| {
+        _ = bc.host_overrides.setNetworkStateOffline(@intFromPtr(session), true);
+    };
+}
+
+pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
+    for (carry.extra_headers) |h| {
+        allocator.free(h.name);
+        allocator.free(h.value);
+    }
+    if (carry.extra_headers.len > 0) allocator.free(carry.extra_headers);
+    carry.rules.freeNetworkConditions(allocator);
+    carry.* = .{};
+}
