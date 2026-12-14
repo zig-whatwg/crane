@@ -27,7 +27,9 @@ These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it
   Never on the Mac. A run anywhere else is a dry run: its numbers are not results.
   **A lane's cost pair may also run on chat3.local** (the user, 2026-12-02: "allow"; lane
   chat3cal1): lane cost windows run on chat.local or chat3.local (`perf_bench window`'s
-  `timing_hosts`), each pair's two consoles built on the host that times it; the published
+  `timing_hosts`), each pair's two consoles from one build environment - built on the host that
+  times it, or a byte copy of a sibling's build with the same toolchain ("Built once per machine
+  type"); the published
   rounds and every browser comparison stay on chat.local. chat3's A/A (two files of one console,
   wpt-results/lanes/chat3cal1/evidence/aa2-d186db350/) read mean |tip/base - 1| time .0081,
   memory-pass steady .0018 and peak .0010, against chat.local's own A/A (lane tools3,
@@ -679,11 +681,116 @@ different pool hosts also differ in code, because each targets its host's CPU. O
 dom.getter-loop was +12.6% for a tip console built on chat2 and -0.6% for the same tip built on
 chat.local; main built on chat2 was +0.6%
 (docs/lessons/testing-a-frozen-console-is-one-builds-layout.md). So:
-- every console of a timed comparison is built on the host that times it, in one build session,
-  with the one pinned `-Dcpu` the published rounds use ("The CPU target");
+- every console of a timed comparison comes from ONE build environment, with the one pinned `-Dcpu`
+  the published rounds use ("The CPU target"): built on the host that times it, or built on a sibling
+  with the same toolchain and copied there byte for byte ("Built once per machine type", below);
 - a surprising micro-row change is first re-checked with a second build, both sides rebuilt on the
   timing host, and with instructions retired (page minus a 0-iteration control) - only a change
   that survives both is chased.
+
+### Built once per machine type
+
+**The user's approval** (2026-12-13, "yes", to main's proposal of build-once-and-copy in place of a
+central network drive; lane build435, GitHub #435, [rulings build435-1..5]): a change's release
+console, WPT runners and perf_bench are built ONCE per machine type - on one Linux server, on one Mac
+- and copied byte for byte to the siblings that time or run them.
+
+**Why a copy stands for a build.** The rule "built on the host that times it" came from lane perf2's
+case (lesson testing-a-frozen-console-is-one-builds-layout.md): its tip was built natively on chat2
+(M2, Xcode's SDK 27.0, ld-27037.1), its base natively on chat.local (M4 Pro, the 27.2 Command Line
+Tools, ld-27106.1), and dom.getter-loop read +12.6% at equal instructions. What made the two layouts
+differ was the CPU target (fixed since: `-Dcpu=apple_m1`, `-Dcpu=baseline`, native refused) and the
+toolchain. Where the bytes were timed made no difference. A copy is the same bytes, so:
+- **a pair is one build environment**: BUILD_INFO's `toolchain=<16 hex>` (`perf_bench toolchain`,
+  tools/perf_bench/toolchain.zig) is the SHA-256 of Zig's version and executable, the target Zig
+  resolves on the build host (`zig env`'s `.target`: the OS version a native build is for, the glibc),
+  the V8 archive root's tree digest, and on macOS the SDK and ld64 versions. `pairProblem` takes two
+  consoles from two hosts when both name the same `toolchain=`, and refuses two toolchains on one host
+  or two; a console without `toolchain=` pairs only with its own host's, as before;
+- **a copy is timed where it was copied**: `consoleHostProblem` takes a console built on X on host Y
+  when its BUILD_INFO names `copied_to=Y` and a `toolchain=`, and `checkConsole` hashes every file
+  against SHA256SUMS on Y before anything runs; a copy without `toolchain=` (a freeze from before) is
+  refused;
+- **the harness is portable too**: perf_bench rides in every console dir, and build.zig built it for
+  the build graph's host - chat3's was apple_m5 code that chat.local's apple_m4 lacks (lesson
+  workflow-a-host-target-tool-in-a-frozen-dir-binds-the-dir-to-its-build-hosts-cpu.md). Since this
+  lane it takes the build's target, and BUILD_INFO's `tools_cpu=` says which CPU it is for.
+
+On 2026-12-13 chat.local and chat3 had one toolchain (macOS 27.2.1, the Command Line Tools' SDK 27.2,
+ld-27106.1, one Zig and one V8 by sha256) and chat2 another (macOS 27.0.1, Xcode's SDK 27.0,
+ld-27037.1); server1 and server2 had one (Ubuntu 26.04.1, glibc 2.43, one Zig, one V8, one CPU).
+Measured (lane build435, wpt-results/lanes/build435/proof/): two hosts' builds of one commit in one
+mirror path are ONE program but not one file. server2's and server1's builds of 28dbce22e
+(`-Dcpu=baseline`) differ in whole-file sha256 for repl, wpt_runner and perf_bench, while every section
+with the alloc flag and the program headers are byte-identical (repl and wpt_runner 28 of 28, perf_bench
+25 of 25); what differs is never loaded: the debug sections, and .symtab/.strtab holding the same strings
+in another order. Two chat.local builds of one console source read the same on Mach-O: every section
+byte-identical, the load commands identical but LC_UUID, the load-time data in __LINKEDIT (rebase, bind,
+weak and lazy bind, export, function starts, data in code) identical; the symbol table the same set, and
+only the debug map's N_OSO entries (each object file's cache path and mtime) and the code signature differ
+([ruling build435-9]; lesson testing-two-hosts-builds-of-one-commit-match-in-loaded-bytes-not-in-sha256.md).
+So a rebuild on the sibling is the same program, and only a copy is the same file.
+
+**The freeze** (every console freeze: a lane's, costbase.sh's, daily-cost.sh's): BUILD_INFO names
+`host=` and `built_on=` (the build host's LocalHostName, or `hostname -s`), `commit=`, `v8=`, and the
+line `perf_bench toolchain --v8-dir=jsengines/v8/<the root the build links>` prints (`toolchain=
+zig_sha= v8_files= target= sdk= ld= v8_root= tools_cpu=`). SHA256SUMS never lists BUILD_INFO: a copy
+appends to it.
+
+**The copy**: `tmp/remote/crane-pool.sh copy <mirror> <frozen dir> <host>[,<host>...] [--from <host>]
+[--replace]`, or `crane-remote.sh --copy=<dir> --copy-to=<hosts>` after a job that exits 0. Host to
+host through the source's ssh, into `<dir>.tmp` on each destination: SHA256SUMS are checked there;
+when BUILD_INFO names `toolchain=`, the dir's own perf_bench runs `toolchain` there and must give the
+same fingerprint (the copy is then what a build there makes); a line `copied_to=<host> from=<host>
+copied_at=<UTC> sha256=ok toolchain_here=<fingerprint>` is appended to BUILD_INFO; the dir moves into
+place. Refused: another OS; no SHA256SUMS, sums that do not hold at the source, or sums that list
+BUILD_INFO; a native or unsaid CPU target (repl.modes, or BUILD_INFO's `target_cpu=` for a runner's
+dir); a perf_bench not built for the portable model (`tools_cpu=`) to a host with another CPU; a
+destination closed for a timed window; another dir of the same name there (`--replace` overwrites it).
+Its dry self-test is a section of `crane-pool.sh selftest`.
+
+**A change that touches no console byte: `--same-console`** ([ruling build435-7]). A diff that changes
+only the harness - tools/perf_bench, or how build.zig builds perf_bench - leaves the console's bytes as
+they were, and `perf_bench window` refuses such a pair ("the tip and the base are one binary: the pair
+compares nothing"). With `--same-console` a two-commit pair whose console bytes are one runs: every file
+either SHA256SUMS lists, perf_bench aside, must be listed by both with one sha256 (the repl, repl.modes,
+a snapshot; whole files), the commits must differ (one commit is `--same-commit`'s pair), and the host
+and toolchain rules hold. The tip's perf_bench drives both sides, so the window measures the harness;
+WINDOW says `same_console=1`. A lane uses it only when its identity lines show the console bytes one:
+the tip's and the base's repl, repl.modes and snapshot built in one mirror on one host, their sha256
+quoted - which happens only when the diff leaves build.zig alone (the tip's compile is then a cache hit of
+the base's). An edit to build.zig recompiles everything, and the two consoles are one program but never
+one file (lesson testing-two-hosts-builds-of-one-commit-match-in-loaded-bytes-not-in-sha256.md); such a
+lane ([ruling build435-11]) times two `--same-commit` A/As instead - the tip's harness over two copies of
+the tip console, the base's harness over two copies of the base console - proves the consoles one program
+by their loaded bytes, and compares each row's instructions across the two windows, with a `cost-base`
+ruling for the first window's base. An instrument change also runs the base's harness over the same
+bytes and compares each row's instructions under the two harnesses.
+
+**Where to build**:
+- Linux: server2 builds (server1 takes no lane builds); the tip console and the A/B runners go to
+  server1 by `crane-pool.sh copy` (or `--copy-to=server1`), never rebuilt there. The cost store:
+  `costbase.sh ensure server1` copies server2's.
+- macOS: the tip console is built ONCE, on chat.local or chat3 (one toolchain), and copied to the other
+  when the memory window goes there. chat3's cost store is the daily run's freeze; chat.local's is a
+  copy of it (`costbase.sh ensure chat.local`, once the daily freeze names `toolchain=`; until then it
+  is built there). A chat2 build pairs only with a chat2 build.
+- The release smoke stays a job that builds the console as published and runs it (merge_gate reads
+  that job's log); a freeze in the same job is the one that is copied.
+
+**Before** (the 30 newest lanes' evidence and the cost stores' build logs, 194 crane-remote jobs, 12-10 10:56
+AM to 12-13 8:47 PM ET): Linux already built each change once - server2 builds, server1 takes copies - with 0
+same-tree builds on two Linux hosts and 3 rebuilds in another server2 mirror (74 build-min). The duplicates were
+the Macs': 9 jobs rebuilt a tree's console on another Mac (428 build-min, 387 min of slot wait) and 4 in another
+mirror of one Mac (148 min) - chat.local's cost store built again after chat3's, base consoles rebuilt per lane,
+pairs built on both Macs. A Mac release console with perf_bench took 22-43 min (median 32.5) and waited for a
+slot a median 10 min (mean 43, worst 223 on chat3); a Linux one 13-30 min (median 18).
+
+**After** (lane build435's proof, 12-13/14): a copy replaces each of those rebuilds. server2 to server1 moved a
+335 MB console dir in 65 s (the servers talk over Wi-Fi, about 5.5 MB/s), its SHA256SUMS and toolchain checked on
+server1; chat.local to chat3 moved a 118 MB console in 23 s, its toolchain fingerprint (fdd3fac971c07e6b) the same
+on both Macs. Against a 13-43 minute build and its slot wait, the 13 Mac rebuilds of the before figure (576 build-
+min, 404 min of wait) become about 13 copies of under half a minute each where the two Macs share a toolchain.
 
 ## A lane's cost pair
 
@@ -734,7 +841,9 @@ would be read as this window's; `--out-exists=move-aside` renames it with a stam
 that does not match its SHA256SUMS, is not the ReleaseSafe release build for `apple_m1`, or
 whose BUILD_INFO does not name the commit given or the host that times it (`host=`, written by
 `scutil --get LocalHostName`: a timed console is built on its timing host, and a pair's two consoles
-on one host - lane chat3cal1, 2026-12-02), two sides that are one binary or one commit
+on one host - lane chat3cal1, 2026-12-02 - or, since lane build435, a byte copy whose BUILD_INFO names
+`copied_to=` this host and `toolchain=`, and a pair from two hosts that name one `toolchain=`: "Built
+once per machine type"), two sides that are one binary or one commit
 (`--same-commit` allows that pair: a base-vs-base pair, one commit against itself, whose rows are
 the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are refused), a mirror whose
 `tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason; keep the
@@ -1570,7 +1679,7 @@ drained Mac: it runs as a `job` beside the builds.
 - **no quiet gate**: the log says the load at each pass's start instead;
 - **consoles built on either server** and timed as byte copies on the other: BUILD_INFO's `host=` names
   server1 or server2, the window checks every file against SHA256SUMS on the timing host, and the pair's two
-  consoles name one build host (`pairProblem`). Two builds are two layouts, which moves time; a byte copy is
+  consoles name one build host or one `toolchain=` (`pairProblem`, "Built once per machine type"). Two builds are two layouts, which moves time; a byte copy is
   the same layout, and a count is what is judged;
 - **D and C only** (`--steps=D,C`): memory verdicts stay on the Macs until the Linux memory pass is
   calibrated; **seven launches a side** by default (`--launches=full`, as approved);
@@ -1621,15 +1730,18 @@ in the code (`Options.linux_verdicts`) for the tests and for a spot check.
 
 ```bash
 # 1. the tip's console, on server2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
-#    repl, repl.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) commit=<sha40> v8=<ver>
-crane-remote.sh --os linux <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
+#    repl, repl.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) built_on=$(hostname -s)
+#    commit=<sha40> v8=<ver> and the line `./zig-out/bin/perf_bench toolchain --v8-dir=jsengines/v8/<root>` prints;
+#    --copy-to=server1 copies it there when the job passes ("Built once per machine type")
+crane-remote.sh --os linux --copy=<bins>/tip-<sha> --copy-to=server1 <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
 # 2. the base: the cost base of the day's Linux store (built once on server2, copied to server1)
 tmp/remote/costbase.sh ensure server2        # and `ensure server1` when the job goes there
 # 3. the server a job starts on first: a job waits only for a running window, and when both servers are free it
 #    goes to server1 (no lane builds there; its A/A read .0029 against server2's .0047 beside the builds, near the
 #    .005 limit - the integrator, 2026-12-10)
 tmp/remote/crane-pool.sh cost-host --os linux --job
-# 4. on server1, the tip console copied byte for byte from server2 (scp between the servers, sha256sum -c there)
+# 4. on server1, the tip console is the byte copy step 1 made (or: crane-pool.sh copy <wN-l> <bins>/tip-<sha> server1):
+#    SHA256SUMS checked there, copied_to=server1 in its BUILD_INFO
 # 5. the job: the whole suite or the row map's --only, D and C, seven launches a side
 crane-pool.sh queue <server> <mirror> job --est 60 --note '...' \
   '<bins>/tip-<sha>/perf_bench window --verdict=instructions --tip=<bins>/tip-<sha> --tip-commit=<sha> \

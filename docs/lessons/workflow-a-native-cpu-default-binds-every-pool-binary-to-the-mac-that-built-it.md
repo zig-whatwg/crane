@@ -13,4 +13,6 @@
 3. tmp/remote/zig-shim-selftest.sh pins the rules with a fake zig.
 4. The rollout recompiles each macOS mirror once (a CPU change changes every cache key). It went to one host at a time - chat2, then chat3, then chat.local - each followed by a real build, with the mirrors named to the integrator beforehand so the lanes could be warned.
 
+**Status** (2026-12-13, lane build435, GH #435, [ruling build435-1]): the Linux decision is made. The shim adds `-Dcpu=baseline` on Linux as it adds `-Dcpu=apple_m1` on macOS, because a change is now built once per machine type and copied to the sibling server, and baseline is the Linux release console's CPU, which WPT runs in production. The shim also does not reach every binary: a tool built for the build graph's host (perf_bench, until build435's build.zig line) stays native whatever `-Dcpu` says (workflow-a-host-target-tool-in-a-frozen-dir-binds-the-dir-to-its-build-hosts-cpu.md).
+
 **Takeaway**: **In a pool that moves binaries between machines, the default CPU target is the oldest machine's, and native is something a command asks for by name.**

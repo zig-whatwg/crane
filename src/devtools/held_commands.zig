@@ -532,6 +532,48 @@ const decoded_in_browser = setOf(&.{
     "WebMCP.enable",
 });
 
+/// What Chrome's browser process answers, at once, for a command of a page
+/// whose renderer crashed (GH #420) - its handlers' answers with no renderer
+/// behind them, measured over raw CDP on Chrome 157.0.8103.51 (wpt-results/
+/// lanes/crash420/evidence/probe/result-chrome-flat-reload-browser.txt and
+/// result-chrome-{flat,page}-reload.txt). Only the commands a page domain
+/// here implements (and Page.crash, whose browser handler refuses a crashed
+/// target before the renderer would see it), and only those whose answer
+/// needs no state of the page
+/// (TODO(crash420 B2): the rest - history, cookies, emulation, Fetch,
+/// Security, screencast, WebAuthn - from the session state the crash
+/// leaves). A command the browser hands to the renderer is not here: it
+/// waits for the tab's reload (`answeredInBrowser` false).
+pub const CrashedAnswer = union(enum) {
+    /// `{}`.
+    empty,
+    /// A result: its JSON object's text.
+    result: []const u8,
+    failure: struct { code: i32, message: []const u8 },
+    /// Never answered - not even after the reload: Chrome's InputHandler
+    /// keeps the callback for a widget that is gone (result-chrome-flat-
+    /// reload-browser.txt, Input.insertText "NONE"). A detach drops it.
+    never,
+};
+
+pub fn crashedAnswer(method: []const u8) ?CrashedAnswer {
+    return crashed_answers.get(method);
+}
+
+const crashed_answers = std.StaticStringMap(CrashedAnswer).initComptime(.{
+    // PageHandler::Crash: "if (web_contents->IsCrashed()) return
+    // Response::ServerError(...)" before it lets the command through
+    // (content/browser/devtools/protocol/page_handler.cc).
+    .{ "Page.crash", CrashedAnswer{ .failure = .{ .code = -32000, .message = "The target has already crashed" } } },
+    .{ "Inspector.disable", CrashedAnswer.empty },
+    .{ "Input.dispatchKeyEvent", CrashedAnswer.empty },
+    .{ "Input.dispatchMouseEvent", CrashedAnswer{ .failure = .{ .code = -32603, .message = "Internal error" } } },
+    .{ "Input.insertText", CrashedAnswer.never },
+    .{ "Network.canEmulateNetworkConditions", CrashedAnswer{ .result = "{\"result\":true}" } },
+    .{ "Page.bringToFront", CrashedAnswer.empty },
+    .{ "Page.captureScreenshot", CrashedAnswer{ .failure = .{ .code = -32603, .message = "Internal error" } } },
+});
+
 fn setOf(comptime names: []const []const u8) std.StaticStringMap(void) {
     @setEvalBranchQuota(names.len * 2000);
     comptime var pairs: [names.len]struct { []const u8, void } = undefined;
@@ -669,4 +711,10 @@ test "a navigable whose navigations are all kExecutionOnly holds in that mode; o
     try testing.expectEqual(@as(?Mode, .execution_only), record.modeOf(5));
     try record.begin(testing.allocator, 5, 2);
     try testing.expectEqual(@as(?Mode, .all), record.modeOf(5));
+}
+
+test "a crashed page's browser answers: each one Chrome's browser gives at once is a command it answers itself, or Page.crash, which its handler refuses for a crashed target" {
+    for (crashed_answers.keys()) |method| try testing.expect(answeredInBrowser(method) or std.mem.eql(u8, method, "Page.crash"));
+    try testing.expect(crashedAnswer("Runtime.evaluate") == null);
+    try testing.expectEqual(CrashedAnswer.never, crashedAnswer("Input.insertText").?);
 }
