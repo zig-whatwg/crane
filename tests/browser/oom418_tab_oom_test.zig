@@ -152,12 +152,11 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
     try testing.expect(n > 0);
 }
 
-/// Script on a Browser's own thread (`BrowserHost.call`), its page made on an
-/// http origin first when `html` is given (conc1_profile_storage_checkpoint_
-/// test's shape): `source`'s completion value as a boolean.
+/// Script on a Browser's own thread (`BrowserHost.call`), in the page
+/// `openPage` made on an http origin: `source`'s completion value as a
+/// boolean.
 const StorageJob = struct {
     source: []const u8 = "true",
-    html: ?[]const u8 = null,
     result: bool = false,
     failure: ?anyerror = null,
 
@@ -171,11 +170,6 @@ const StorageJob = struct {
     }
 
     fn steps(self: *StorageJob, b: *Browser) !void {
-        if (self.html) |html| {
-            try b.navigateWithOptions(page_url, .window, .{ .skip_load = true });
-            const page = b.current_context orelse return error.NoPage;
-            try page.loadHTML(html, .{ .base_url = page_url });
-        }
         const page = b.current_context orelse return error.NoPage;
         const text = try page.evaluateScriptToString(self.source, testing.allocator);
         defer testing.allocator.free(text);
@@ -189,13 +183,122 @@ fn storageCall(host: *BrowserHost, job: *StorageJob) !void {
 }
 
 /// `host`'s Browser shows a page at `StorageJob.page_url`, made from an empty
-/// document. `hold`: the adversary of the test that proves it waits
+/// document, once this returns: its document committed and its load event
+/// ran. `hold`: the adversary of the test that proves it waits
 /// (`CommitHold`), null everywhere else.
+///
+/// The command (`PageOpen.start`) only starts the page's navigation: its job
+/// runs inside a task of the Browser's loop, where Context.loadHTML does not
+/// spin the loop ("A load asked for from inside a task of the page's loop ...
+/// only starts the navigation: its tasks run after the one that asked",
+/// Context.loadByNavigating), and the commit is a later step. A command
+/// posted before that step runs ran in the initial about:blank document,
+/// whose opaque origin has no storage key, so its localStorage threw
+/// SecurityError (HTML 12.2.3 step 3) - GH #442, on a loaded host. So the
+/// command's job listens to the Browser's navigation milestones
+/// (host_events `navigation`), and this thread waits on the futex the page's
+/// load sets - no sleep, the deadline a failure guard only - then takes the
+/// listener off with one more command, after which every later command runs
+/// in the page.
 fn openPage(host: *BrowserHost, hold: ?*CommitHold) !void {
-    _ = hold;
-    var open: StorageJob = .{ .html = "<!doctype html><body></body>" };
-    try storageCall(host, &open);
+    var open: PageOpen = .{};
+    try host.call(&open, PageOpen.start);
+    defer if (open.listening) host.call(&open, PageOpen.stop) catch {};
+    if (open.failure) |err| return err;
+    if (hold) |adversary| {
+        adversary.opener_waiting.store(1, .release);
+        testing.io.futexWake(u32, &adversary.opener_waiting.raw, std.math.maxInt(u32));
+    }
+    try open.waitForLoad();
 }
+
+/// `openPage`'s command and its listener. The listener runs on the Browser's
+/// thread; `state` is the futex word the test thread waits on.
+const PageOpen = struct {
+    /// The fresh traversable the command made (Browser thread).
+    navigable: u64 = 0,
+    /// The listener is on the Browser's list: `stop` takes it off.
+    listening: bool = false,
+    failure: ?anyerror = null,
+    /// The document the page's navigation committed at `StorageJob.page_url`,
+    /// and its slab generation (the Browser's thread only).
+    committed: ?*anyopaque = null,
+    committed_generation: u64 = 0,
+    state: std.atomic.Value(u32) = .init(loading),
+
+    const loading: u32 = 0;
+    const loaded: u32 = 1;
+    /// The navigation ended without the page: aborted, or an error page.
+    const not_shown: u32 = 2;
+
+    /// The most a page's load may take: a guard only.
+    const load_guard_ms: u64 = 30_000;
+
+    fn listener(self: *PageOpen) host_events.Listener {
+        return .{ .context = self, .on_event = onEvent };
+    }
+
+    fn start(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *PageOpen = @ptrCast(@alignCast(ctx.?));
+        self.startSteps(b) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn startSteps(self: *PageOpen, b: *Browser) !void {
+        try b.navigateWithOptions(StorageJob.page_url, .window, .{ .skip_load = true });
+        const page = b.current_context orelse return error.NoPage;
+        const traversable = page.browsing_context orelse return error.NoPage;
+        self.navigable = traversable.id;
+        try b.addListener(self.listener());
+        self.listening = true;
+        try page.loadHTML("<!doctype html><body></body>", .{ .base_url = StorageJob.page_url });
+    }
+
+    fn stop(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *PageOpen = @ptrCast(@alignCast(ctx.?));
+        b.removeListener(self.listener());
+    }
+
+    fn onEvent(context: *anyopaque, event: *const host_events.Event) void {
+        const self: *PageOpen = @ptrCast(@alignCast(context));
+        const milestone = switch (event.*) {
+            .navigation => |milestone| milestone,
+            else => return,
+        };
+        if (milestone.navigable_id != self.navigable) return;
+        switch (milestone.event) {
+            .committed => |committed| {
+                // The traversable's initial about:blank, made with it.
+                if (committed.kind == .initialization) return;
+                if (committed.error_page or !std.mem.eql(u8, committed.url, StorageJob.page_url)) return self.finish(not_shown);
+                self.committed = committed.document.document;
+                self.committed_generation = committed.document.generation;
+            },
+            .load => |load| if (self.committed) |document| {
+                if (document == load.document.document and self.committed_generation == load.document.generation) self.finish(loaded);
+            },
+            .aborted => self.finish(not_shown),
+            else => {},
+        }
+    }
+
+    fn finish(self: *PageOpen, state: u32) void {
+        self.state.store(state, .release);
+        testing.io.futexWake(u32, &self.state.raw, std.math.maxInt(u32));
+    }
+
+    /// Until the page's load, woken by `finish`.
+    fn waitForLoad(self: *PageOpen) !void {
+        const deadline = platform.monotonicNow().ns + load_guard_ms * std.time.ns_per_ms;
+        while (self.state.load(.acquire) == loading) {
+            if (platform.monotonicNow().ns >= deadline) return error.PageNotLoaded;
+            const slice: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } };
+            testing.io.futexWaitTimeout(u32, &self.state.raw, loading, slice) catch {};
+        }
+        if (self.state.load(.acquire) != loaded) return error.PageNotShown;
+    }
+};
 
 /// A Browser thread that gets to its page's commit late, made deterministic
 /// (GH #442): a listener of the Browser's navigation milestones (host_events
