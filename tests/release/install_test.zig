@@ -17,6 +17,30 @@ const testing = std.testing;
 const Io = std.Io;
 const package = @import("release_package");
 const fixtures = @import("release_fixtures");
+const give_up = @import("give_up");
+
+/// How long an installer run on a terminal may take before the test calls it
+/// a hang: the installer is waited for line by line and to its exit, and
+/// this only turns a hang into a failure, far past any host stall (GH #452:
+/// under a full Linux run the fixture's download reached 100% and the next
+/// line came more than 30 s later, on a host whose disk was held in fsync).
+/// The launcher's per-test limit (300 s) stays the outer one.
+const terminal_give_up_ms = 120_000;
+
+/// Waits for the installer's terminal to have output or end - for as long
+/// as the run's give-up limit allows; error.TerminalTimedOut, with the
+/// screen so far, once it passes.
+fn waitForOutput(fd: std.c.fd_t, deadline: *const give_up.Deadline, step: usize, screen: []const u8) !void {
+    while (true) {
+        var fds = [_]std.c.pollfd{.{ .fd = fd, .events = std.c.POLL.IN, .revents = 0 }};
+        // Each second, a look at the give-up limit: no wait here is a bound.
+        if (std.c.poll(&fds, 1, 1_000) > 0) return;
+        deadline.check("the installer's next screen line or its exit") catch {
+            std.debug.print("terminal timed out at step {d}; the screen:\n{s}\n", .{ step, screen });
+            return error.TerminalTimedOut;
+        };
+    }
+}
 
 const Machine = struct {
     s: []const u8,
@@ -351,9 +375,9 @@ const Fixture = struct {
         var out: std.ArrayList(u8) = .empty;
         var chunk: [4096]u8 = undefined;
         var asked = false;
+        const deadline: give_up.Deadline = .start(terminal_give_up_ms);
         while (true) {
-            var fds = [_]std.c.pollfd{.{ .fd = out_fd, .events = std.c.POLL.IN, .revents = 0 }};
-            if (std.c.poll(&fds, 1, 30_000) <= 0) return error.TerminalTimedOut;
+            try waitForOutput(out_fd, &deadline, 0, out.items);
             const n = std.c.read(out_fd, &chunk, chunk.len);
             if (n <= 0) break;
             try out.appendSlice(f.a, chunk[0..@intCast(n)]);
@@ -435,12 +459,9 @@ const Fixture = struct {
         var chunk: [4096]u8 = undefined;
         var step: usize = 0;
         var from: usize = 0;
+        const deadline: give_up.Deadline = .start(terminal_give_up_ms);
         while (true) {
-            var fds = [_]std.c.pollfd{.{ .fd = out_fd, .events = std.c.POLL.IN, .revents = 0 }};
-            if (std.c.poll(&fds, 1, 30_000) <= 0) {
-                std.debug.print("terminal timed out at step {d}; the screen:\n{s}\n", .{ step, out.items });
-                return error.TerminalTimedOut;
-            }
+            try waitForOutput(out_fd, &deadline, step, out.items);
             const n = std.c.read(out_fd, &chunk, chunk.len);
             if (n <= 0) break;
             try out.appendSlice(f.a, chunk[0..@intCast(n)]);
