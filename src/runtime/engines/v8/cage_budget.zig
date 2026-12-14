@@ -55,14 +55,18 @@
 //!   is the asker.
 //! A grant comes back at the agent's end, and - while the budget is SHORT -
 //! after a full collection that leaves the ceiling over eight times the live
-//! heap, lowered to four times it. Short is a demand, not a ratio: an ask or
-//! an admission the budget could not answer in full sets it, and a give that
-//! leaves a quarter of the budget free clears it - with a 75% ratio, four
-//! Browsers' starts put the process under pressure at once, every later full
-//! collection lowered their ceilings, and the seven-site mix asked 16 times
-//! (lane oom422's four-Browser measurement, 57e9c7b3c). An idle agent
+//! heap, lowered to four times it. Short is a passing demand, not a state of
+//! the budget: an ask, an admission or a young step the budget could not
+//! answer in full sets it, and the next ceiling given back clears it. (With
+//! a 75%-granted rule, four Browsers' starts put the process under pressure
+//! at once, every later full collection lowered their ceilings, and the
+//! seven-site mix asked 16 times; with "short until a quarter is free" the
+//! starts kept it set and every collection reclaimed: lane oom422's
+//! four-Browser measurements, 57e9c7b3c and c96e7362d.) An idle agent
 //! collects only when asked, so an ask or an admission the budget cannot
-//! answer also NUDGES the other agents: V8's moderate memory-pressure
+//! answer also NUDGES the other agents (a young step does not: it is small,
+//! and the overdraft holds it until a busy agent's own collection
+//! reclaims): V8's moderate memory-pressure
 //! notice, which V8 takes from any thread and answers on the agent's own
 //! with an incremental collection (memory_limit.zig, protocol_agents.zig
 //! nudgeAgents). An ask, inside a collection, cannot wait for the answer;
@@ -219,8 +223,9 @@ pub const Budget = struct {
     nudges: std.atomic.Value(usize) = .init(0),
     /// Moves at every give, for an admission's futex wait.
     changes: std.atomic.Value(u32) = .init(0),
-    /// An ask or an admission got less than it wanted, and no give has left
-    /// a quarter of the budget free since: full collections reclaim.
+    /// An ask, an admission or a young generation's step got less than it
+    /// wanted, and no ceiling has been given back since (`reclaimed`): full
+    /// collections reclaim.
     short: std.atomic.Value(bool) = .init(false),
     /// Test builds: agents checked in the middle of their end, and how many
     /// of them a nudge would still have reached (memory_limit.uninstall).
@@ -245,7 +250,17 @@ pub const Budget = struct {
         return self.takeUpTo(bytes, bytes) == bytes;
     }
 
-    /// Mark the budget short: an ask or an admission got less than it wanted.
+    /// A ceiling was given back - a reclaim or an agent's end: the shortage
+    /// that asked for it is answered, and full collections stop reclaiming
+    /// until the next one. (A young generation that shrinks gives back too,
+    /// but answers nothing: `give` alone.)
+    pub fn reclaimed(self: *Budget, bytes: usize) void {
+        self.give(bytes);
+        self.short.store(false, .monotonic);
+    }
+
+    /// Mark the budget short: an ask, an admission or a young generation's
+    /// step got less than it wanted.
     pub fn markShort(self: *Budget) void {
         self.short.store(true, .monotonic);
     }
@@ -285,9 +300,7 @@ pub const Budget = struct {
     /// Give `bytes` back, and wake an admission waiting for them.
     pub fn give(self: *Budget, bytes: usize) void {
         if (bytes == 0) return;
-        const granted = self.granted.fetchSub(bytes, .acq_rel) - bytes;
-        const capacity = self.capacity.load(.monotonic);
-        if (capacity -| granted >= capacity / 4) self.short.store(false, .monotonic);
+        _ = self.granted.fetchSub(bytes, .acq_rel);
         _ = self.changes.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.changes.raw, std.math.maxInt(u32));
     }

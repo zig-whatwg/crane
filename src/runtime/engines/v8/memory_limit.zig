@@ -171,7 +171,7 @@ pub fn grantAtStart(memory_limit: ?usize) ?Grant {
 
 /// [cage budget] Give back a grant no agent took (createAgent failed).
 pub fn giveBack(grant: Grant) void {
-    cage_budget.process().give(grant.old + grant.young);
+    cage_budget.process().reclaimed(grant.old + grant.young);
 }
 
 /// Install the callback on `isolate`, with `data` (the agent's record, from
@@ -188,7 +188,7 @@ pub fn install(isolate: *ffi.Isolate, state: *State, data: *anyopaque, comptime 
     ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
     state.young_max = heap_size_limit -| grant.old;
     // The young generation as V8 made it: the start's charge was the build's.
-    _ = chargeYoung(state, isolate, ffi.v8_Isolate_YoungSemispace(isolate), true);
+    _ = chargeYoung(state, ffi.v8_Isolate_YoungSemispace(isolate), true);
     ffi.v8_Isolate_AddNearHeapLimitCallback(isolate, Callback(agentOf).call, data);
     ffi.v8_Isolate_AddCollectionEpilogue(isolate, Callback(agentOf).afterCollection, data);
     state.installed = true;
@@ -208,7 +208,7 @@ pub fn uninstall(isolate: *ffi.Isolate, state: *State, comptime agentOf: fn (*an
     state.installed = false;
     ffi.v8_Isolate_RemoveCollectionEpilogue(isolate, Callback(agentOf).afterCollection, state.data);
     ffi.v8_Isolate_RemoveNearHeapLimitCallback(isolate, Callback(agentOf).call, 0);
-    cage_budget.process().give(state.old_ceiling + state.young_charge);
+    cage_budget.process().reclaimed(state.old_ceiling + state.young_charge);
     state.old_ceiling = 0;
     state.young_charge = 0;
 }
@@ -219,7 +219,7 @@ pub fn uninstall(isolate: *ffi.Isolate, state: *State, comptime agentOf: fn (*an
 /// agent's start, whose charge was the build's estimate). Whether the charge
 /// was taken; false - the budget cannot hold the agent's next step, and the
 /// agent is the asker.
-fn chargeYoung(state: *State, isolate: *ffi.Isolate, semispace: usize, force: bool) bool {
+fn chargeYoung(state: *State, semispace: usize, force: bool) bool {
     const budget = cage_budget.process();
     const young = cage_budget.youngCharge(cage_budget.semispacePages(semispace), state.young_max);
     if (young > state.young_charge) {
@@ -227,10 +227,11 @@ fn chargeYoung(state: *State, isolate: *ffi.Isolate, semispace: usize, force: bo
         if (force) {
             _ = budget.granted.fetchAdd(more, .acq_rel);
         } else if (!budget.take(more)) {
-            // Short: the others are nudged, and the step comes out of the
-            // overdraft meanwhile; past that too, this agent is the asker.
+            // Short: the next full collection of an agent whose ceiling is
+            // far over its live heap gives back, and the step comes out of
+            // the overdraft meanwhile; past that too, this agent is the
+            // asker. No nudge: a young step is small and frequent.
             budget.markShort();
-            if (protocol_agents.nudgeAgents(isolate)) _ = budget.nudges.fetchAdd(1, .monotonic);
             if (budget.takeOverdrawn(more, more) != more) return false;
         }
     } else budget.give(state.young_charge - young);
@@ -322,7 +323,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             const agent = agentOf(data.?);
             const state = agent.state;
             if (!state.installed or state.isExceeded()) return;
-            if (!chargeYoung(state, isolate, ffi.v8_Isolate_YoungSemispace(isolate), false)) {
+            if (!chargeYoung(state, ffi.v8_Isolate_YoungSemispace(isolate), false)) {
                 kill(agent, state.old_ceiling, state.old_ceiling);
                 return;
             }
@@ -338,7 +339,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
             const lowered = heap_size_limit -| state.young_max;
             if (lowered >= state.old_ceiling) return;
-            budget.give(state.old_ceiling - lowered);
+            budget.reclaimed(state.old_ceiling - lowered);
             state.old_ceiling = lowered;
         }
     };
