@@ -789,25 +789,27 @@ pub const JarTask = struct {
     }
 };
 
-/// A crashed tab's Page.reload on its new renderer (GH #420): the tab was
-/// made again with the crashed tab's session history and its current entry
-/// reloaded (B3: Browser.CreateTabOptions.restore; or, with no history kept,
-/// at the crashed tab's URL), held before its fetch, and after the attaches
-/// of its sessions (session messages before this one) it is let go and the
-/// reload answered {} on the reloading session, if it stays - Chrome answers
-/// a crashed frame's reload in the browser (content/browser/devtools/
-/// protocol/page_handler.cc PageHandler::Reload: sendSuccess after
-/// NavigationController::Reload).
+/// A crashed tab's Page.reload on its new renderer (GH #420): after the
+/// attaches of its sessions (session messages before this one), the tab -
+/// made again with the crashed tab's session history (B3,
+/// Browser.CreateTabOptions.restore) - reloads its current entry, or - made
+/// again at the crashed tab's URL when no history was kept, held before its
+/// fetch - is let go; then the reload is answered {} on the reloading
+/// session, if it stays - Chrome answers a crashed frame's reload in the
+/// browser (content/browser/devtools/protocol/page_handler.cc
+/// PageHandler::Reload: sendSuccess after NavigationController::Reload).
 pub const ReviveReloadTask = struct {
     tab: host_bridge.TabId,
     /// Null when the reloading session went before the tab was made.
     session: ?*PageSession,
     id: i64,
+    /// The tab took the crashed tab's history: it is reloaded here.
+    reload: bool,
     allocator: Allocator,
 
-    pub fn post(side: *BrowserSide, tab: host_bridge.TabId, session: ?*PageSession, id: i64) !void {
+    pub fn post(side: *BrowserSide, tab: host_bridge.TabId, session: ?*PageSession, id: i64, reload: bool) !void {
         const task = try side.allocator.create(ReviveReloadTask);
-        task.* = .{ .tab = tab, .session = session, .id = id, .allocator = side.allocator };
+        task.* = .{ .tab = tab, .session = session, .id = id, .reload = reload, .allocator = side.allocator };
         if (!host_bridge.postSessionMessage(side.host, task, run, drop)) return error.BrowserGone;
     }
 
@@ -815,6 +817,21 @@ pub const ReviveReloadTask = struct {
         const task: *ReviveReloadTask = @ptrCast(@alignCast(context.?));
         defer task.allocator.destroy(task);
         host_bridge.releaseTab(browser, task.tab);
+        // The reload of the restored current entry, as Page.reload reloads
+        // a live tab (domains/page.zig `reload`) - after the attaches, so
+        // its sessions hear its request and events (a reload's population
+        // is never held before its fetch: HTMLIFrameElement
+        // startFetchUnlessHeld). Its navigation type is "reload", Chrome's
+        // for Page.reload of a crashed tab: performance navigation type
+        // reload, navigation.activation "reload", the entry's transition
+        // "reload" (wpt-results/lanes/crash420/evidence/probe/
+        // result2-chrome-history.txt, result2-chrome-keys.txt) - where
+        // HTML's "apply the history step" 12.8.1 would say back_forward for
+        // an entry with no document: the spec does not model a renderer
+        // crash, and Chrome is CDP's only implementer ([ruling
+        // crash420-7]). The entry's document state starts afresh
+        // (joint_history RestoreCurrent.afresh, result2-chrome-keys.txt).
+        if (task.reload) browser.reloadTraversable(task.tab) catch {};
         // The session's detach, if it came, runs after this (one channel).
         const session = task.session orelse return;
         if (!session.attached) return;

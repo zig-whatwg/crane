@@ -429,7 +429,7 @@ pub const TargetDomain = struct {
         };
         const url = if (params.url.len == 0) "about:blank" else params.url;
         const tab = host_bridge.reserveTabId();
-        CreateTabTask.post(server, context, url, params.background orelse false, server.wouldWait(context), tab, null, .wait) catch |err| switch (err) {
+        CreateTabTask.post(server, context, url, params.background orelse false, server.wouldWait(context), tab, null, .kept) catch |err| switch (err) {
             error.OutOfMemory => return err,
             error.BrowserGone => return session.fail("Failed to open a new tab"),
         };
@@ -706,15 +706,17 @@ pub const RuntimeDomain = struct {
 /// Devtools thread: post the making of tab `tab` (its id reserved, or a
 /// crashed tab's own: GH #420) to `context`'s Browser, as createTarget does.
 pub fn makeTab(server: *Server, context: *targets.Context, url: ?[]const u8, background: bool, hold: bool, tab: host_bridge.TabId) error{ OutOfMemory, BrowserGone }!void {
-    return CreateTabTask.post(server, context, url orelse "about:blank", background, hold, tab, null, .wait);
+    return CreateTabTask.post(server, context, url orelse "about:blank", background, hold, tab, null, .kept);
 }
 
 /// `makeTab` for a crashed tab revived with its saved session history
 /// (GH #420 B3): `history` (OWNED, taken - freed here whatever happens) is
-/// restored in place of the tab's initial entry, then `then` runs
-/// (Browser.CreateTabOptions.restore).
-pub fn reviveTab(server: *Server, context: *targets.Context, history: host_bridge.Browser.SavedHistory, then: host_bridge.Browser.RestoreThen, hold: bool, tab: host_bridge.TabId) error{ OutOfMemory, BrowserGone }!void {
-    return CreateTabTask.post(server, context, "about:blank", false, hold, tab, history, then);
+/// restored in place of the tab's initial entry, its current entry as
+/// `current` says (Browser.CreateTabOptions.restore); the tab waits for
+/// what revives it - the reload (browser_side.ReviveReloadTask), or the
+/// queued navigation or traversal.
+pub fn reviveTab(server: *Server, context: *targets.Context, history: host_bridge.Browser.SavedHistory, current: host_bridge.Browser.RestoreCurrent, tab: host_bridge.TabId) error{ OutOfMemory, BrowserGone }!void {
+    return CreateTabTask.post(server, context, "about:blank", false, false, tab, history, current);
 }
 
 const CreateTabTask = struct {
@@ -725,12 +727,12 @@ const CreateTabTask = struct {
     hold: bool,
     /// The id its tab takes (host_bridge.reserveTabId).
     tab: host_bridge.TabId,
-    /// A revived tab's saved session history (OWNED) and what it does
-    /// first (`reviveTab`).
+    /// A revived tab's saved session history (OWNED) and what its current
+    /// entry keeps (`reviveTab`).
     history: ?host_bridge.Browser.SavedHistory,
-    then: host_bridge.Browser.RestoreThen,
+    current: host_bridge.Browser.RestoreCurrent,
 
-    fn post(server: *Server, context: *targets.Context, url: []const u8, background: bool, hold: bool, tab: host_bridge.TabId, history: ?host_bridge.Browser.SavedHistory, then: host_bridge.Browser.RestoreThen) error{ OutOfMemory, BrowserGone }!void {
+    fn post(server: *Server, context: *targets.Context, url: []const u8, background: bool, hold: bool, tab: host_bridge.TabId, history: ?host_bridge.Browser.SavedHistory, current: host_bridge.Browser.RestoreCurrent) error{ OutOfMemory, BrowserGone }!void {
         const side = context.side;
         var owned_history = history;
         const task = side.allocator.create(CreateTabTask) catch |err| {
@@ -742,7 +744,7 @@ const CreateTabTask = struct {
             if (owned_history) |*h| h.deinit(side.allocator);
             return err;
         };
-        task.* = .{ .server = server, .side = side.retain(), .url = copy, .background = background, .hold = hold, .tab = tab, .history = owned_history, .then = then };
+        task.* = .{ .server = server, .side = side.retain(), .url = copy, .background = background, .hold = hold, .tab = tab, .history = owned_history, .current = current };
         // Refused, the post has run `drop` - the task freed, the side let
         // go - already: nothing more to undo here. (An errdefer freed the
         // task a second time: createTarget in a context whose one renderer
@@ -764,10 +766,10 @@ const CreateTabTask = struct {
         // one.
         const restore: ?*const host_bridge.Browser.SavedHistory = if (task.history) |*h| h else null;
         if (side.uninstalled) {
-            _ = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .reserved_id = task.tab, .restore = restore, .restore_then = task.then }) catch {};
+            _ = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .reserved_id = task.tab, .restore = restore, .restore_current = task.current }) catch {};
             return;
         }
-        const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold, .reserved_id = task.tab, .restore = restore, .restore_then = task.then });
+        const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold, .reserved_id = task.tab, .restore = restore, .restore_current = task.current });
         // The tab's host event (tab_created) reached the devtools thread's
         // inbox inside createTab: what follows goes after it.
         _ = task.server.postTask(CreatedTab, .{ .side = side, .tab = task.tab, .made = result catch null });

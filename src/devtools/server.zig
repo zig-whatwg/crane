@@ -998,7 +998,7 @@ pub const Server = struct {
             if (q.revive) |id| {
                 const page = if (q.session) |session| session.page else null;
                 if (page) |p| _ = p.link.expect(id);
-                browser_side.ReviveReloadTask.post(side, target.tab, page, id) catch {
+                browser_side.ReviveReloadTask.post(side, target.tab, page, id, q.revive_reloads) catch {
                     if (page) |p| p.link.answered(id);
                     if (q.session) |session| dispatch.sendError(session.link, id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
                 };
@@ -2498,19 +2498,19 @@ pub const Server = struct {
             s.page = half;
         }
         const reload = std.mem.eql(u8, command.method, protocol.Page.reload.method);
-        const queued = if (reload) pending.queueRevive(self.allocator, session, command.id) else pending.queueMessage(self.allocator, session, raw);
+        const queued = if (reload) pending.queueRevive(self.allocator, session, command.id, history != null) else pending.queueMessage(self.allocator, session, raw);
         queued catch dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
         // The tab, with the crashed tab's session history - which Chrome's
         // NavigationController keeps past its renderer
         // (result2-chrome-history.txt, -keys.txt, -navnav.txt,
-        // -navhistory.txt) - in place of its initial entry: a reload
-        // reloads its current entry, held before its fetch until the
-        // attaches have run (the revive lets it go); a navigation or a
-        // traversal is the queued command's own, as Page.navigate and
-        // Page.navigateToHistoryEntry run it on a live tab. With no history
-        // kept, a reload loads the crashed tab's URL anew.
+        // -navhistory.txt) - in place of its initial entry, navigating
+        // nowhere until its sessions have attached: then the revive
+        // reloads its current entry (ReviveReloadTask), or the queued
+        // Page.navigate or Page.navigateToHistoryEntry runs as on a live
+        // tab. With no history kept, a reload loads the crashed tab's URL
+        // anew, held before its fetch until the revive lets it go.
         const made = if (history) |h|
-            browser_target.reviveTab(self, context, h, if (reload) .reload else .wait, reload, target.tab)
+            browser_target.reviveTab(self, context, h, if (reload) .afresh else .kept, target.tab)
         else
             browser_target.makeTab(self, context, if (reload) target.url else null, false, reload, target.tab);
         made catch {

@@ -1688,22 +1688,16 @@ pub const Browser = struct {
         /// A session history the tab takes in place of its initial entry
         /// (`SavedHistory`, borrowed): a tab revived after its renderer
         /// crashed (GH #420), whose entries Chrome's NavigationController
-        /// kept. `url` is then not navigated to: the tab does what
-        /// `restore_then` says, or waits for the host's navigation or
-        /// traversal.
+        /// kept. `url` is then not navigated to: the tab waits for the
+        /// host's reload, navigation or traversal.
         restore: ?*const SavedHistory = null,
-        restore_then: RestoreThen = .wait,
+        /// What the restored current entry keeps (`RestoreCurrent`):
+        /// `afresh` for the tab the host reloads next (Page.reload of a
+        /// crashed tab).
+        restore_current: RestoreCurrent = .kept,
     };
 
-    /// What a tab made with `CreateTabOptions.restore` does first.
-    pub const RestoreThen = enum {
-        /// Nothing: the host navigates or traverses it.
-        wait,
-        /// Reload its current entry, as Chrome's Page.reload of a crashed
-        /// tab does - its document state afresh (joint_history
-        /// RestoreCurrent.afresh), its navigation a reload.
-        reload,
-    };
+    pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
 
     /// Open a tab: HTML "create a fresh top-level traversable" - "create a
     /// new top-level traversable" with a null opener, so a browsing context
@@ -1764,7 +1758,7 @@ pub const Browser = struct {
         // its fetch (N3), until `releaseTab`.
         if (options.hold_first_navigation) try self.paused_tabs.append(self.allocator, id);
         if (options.restore) |saved| {
-            try self.restoreHistory(bc, saved, options.restore_then);
+            try self.restoreHistory(bc, saved, options.restore_current);
             return id;
         }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
@@ -1774,24 +1768,16 @@ pub const Browser = struct {
 
     /// `CreateTabOptions.restore` for the new tab `bc`: its initial entry
     /// gives way to the saved history, and its initial about:blank document
-    /// - which it shows until a navigation, the reload or a traversal
+    /// - which it shows until the host's reload, navigation or traversal
     /// replaces it - is no longer "initial about:blank", so a navigation
     /// from it pushes after the restored current entry (Chrome 157,
     /// wpt-results/lanes/crash420/evidence/probe/result2-chrome-navnav.txt;
-    /// [ruling crash420-8]). Then the reload, when asked: a reload of the
-    /// restored current entry - Chrome's navigation type for Page.reload
-    /// of a crashed tab ("reload": performance navigation type reload,
-    /// navigation.activation "reload", the entry's transition "reload";
-    /// result2-chrome-history.txt, result2-chrome-keys.txt), where HTML's
-    /// "apply the history step" 12.8.1 would say back_forward for an entry
-    /// with no document; the spec does not model a renderer crash and
-    /// Chrome is CDP's only implementer ([ruling crash420-7]). A held tab's
-    /// reload parks before its fetch until `releaseTab`.
-    fn restoreHistory(self: *Browser, bc: *html_mod.BrowsingContext, saved: *const SavedHistory, then: RestoreThen) !void {
+    /// [ruling crash420-8]).
+    fn restoreHistory(self: *Browser, bc: *html_mod.BrowsingContext, saved: *const SavedHistory, current: RestoreCurrent) !void {
+        _ = self;
         const history = try bc.ensureHistoryEntries(&historyDocumentInfo);
-        try history.restore(bc.id, saved, if (then == .reload) .afresh else .kept);
+        try history.restore(bc.id, saved, current);
         if (bc.getActiveDocument()) |document| @import("dom").document_lifecycle.clearInitialAboutBlank(@ptrCast(@alignCast(document)));
-        if (then == .reload) try self.reloadTraversable(bc.id);
     }
 
     pub const CloseTabOptions = struct {
