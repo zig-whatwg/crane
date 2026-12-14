@@ -396,7 +396,13 @@ pub fn clearGeolocationOverride(session: *PageSession, params: E.clearGeolocatio
 /// (e.g. `{}`) emulates POSITION_UNAVAILABLE.
 pub fn setGeolocationOverride(session: *PageSession, params: E.setGeolocationOverride.Params) !E.setGeolocationOverride.Result {
     const bc = tabOf(session) orelse return session.fail("Target is not a page");
-    const override: host_overrides.GeolocationOverride = if (params.latitude != null and params.longitude != null and params.accuracy != null) blk: {
+    @import("html").geolocation.setEmulatedPositionData(bc, owner(session), geolocationOf(params));
+    return .{};
+}
+
+/// The emulated position data `params` give (setGeolocationOverride).
+fn geolocationOf(params: E.setGeolocationOverride.Params) host_overrides.GeolocationOverride {
+    return if (params.latitude != null and params.longitude != null and params.accuracy != null) blk: {
         const lat = params.latitude.?;
         const lon = params.longitude.?;
         const acc = params.accuracy.?;
@@ -415,8 +421,6 @@ pub fn setGeolocationOverride(session: *PageSession, params: E.setGeolocationOve
             .speed = params.speed,
         } };
     } else .position_unavailable;
-    @import("html").geolocation.setEmulatedPositionData(bc, owner(session), override);
-    return .{};
 }
 
 // ============================================================================
@@ -498,4 +502,36 @@ pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
     if (carry.platform) |v| allocator.free(v);
     if (carry.accept_language) |v| allocator.free(v);
     carry.* = .{};
+}
+
+/// A refusal of a command a crashed tab's browser answers (GH #420).
+pub const Refusal = struct { code: @import("../json_rpc.zig").Code, message: []const u8 };
+
+/// A crashed tab's Emulation.setDeviceMetricsOverride: checked as the
+/// handler checks it, then kept for the tab's new Browser - EmulationHandler
+/// answers Success for a crashed renderer (content/browser/devtools/
+/// protocol/emulation_handler.cc SetDeviceMetricsOverride: "Unless the
+/// renderer has crashed"), and the reload applies it (result2-chrome-
+/// state.txt: innerWidth 777). Null: kept.
+pub fn keepDeviceMetrics(carry: *Carry, params: E.setDeviceMetricsOverride.Params) ?Refusal {
+    const max_size = 10_000_000;
+    if (params.width < 0 or params.height < 0 or params.width > max_size or params.height > max_size) return .{ .code = .invalid_params, .message = "Width and height values must be positive, not greater than 10000000" };
+    const screen_width = params.screenWidth orelse 0;
+    const screen_height = params.screenHeight orelse 0;
+    if (screen_width < 0 or screen_height < 0 or screen_width > max_size or screen_height > max_size) return .{ .code = .invalid_params, .message = "Screen width and height values must be positive, not greater than 10000000" };
+    if (params.deviceScaleFactor < 0) return .{ .code = .invalid_params, .message = "deviceScaleFactor must be non-negative" };
+    if (params.screenOrientation) |given| if (given.angle < 0 or given.angle >= 360) return .{ .code = .invalid_params, .message = "Screen orientation angle must be non-negative, less than 360" };
+    carry.device = emulationParamsOf(params);
+    return null;
+}
+
+/// A crashed tab's Emulation.clearDeviceMetricsOverride: nothing kept.
+pub fn keepNoDeviceMetrics(carry: *Carry) void {
+    carry.device = null;
+}
+
+/// A crashed tab's Emulation.setGeolocationOverride / clear: kept for the
+/// tab's new Browser.
+pub fn keepGeolocation(carry: *Carry, params: ?E.setGeolocationOverride.Params) void {
+    carry.geolocation = if (params) |p| geolocationOf(p) else null;
 }

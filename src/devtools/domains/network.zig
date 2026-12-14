@@ -411,7 +411,7 @@ pub fn clearBrowserCookies(session: *PageSession, _: N.clearBrowserCookies.Param
 /// rather than as the generated types: Chrome takes a sameSite or priority
 /// string it does not know as the default (cookies.Param).
 pub fn dispatchRaw(session: *PageSession, method: []const u8, raw: []const u8) bool {
-    const which: enum { set_cookie, set_cookies } = if (std.mem.eql(u8, method, N.setCookie.method))
+    const which: SetWhich = if (std.mem.eql(u8, method, N.setCookie.method))
         .set_cookie
     else if (std.mem.eql(u8, method, N.setCookies.method))
         .set_cookies
@@ -435,55 +435,132 @@ pub fn dispatchRaw(session: *PageSession, method: []const u8, raw: []const u8) b
         dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Internal error", null);
         return true;
     };
+    setCookies(session.link, jar, which, &command, arena);
+    return true;
+}
+
+const SetWhich = enum { set_cookie, set_cookies };
+
+/// Network.setCookie / setCookies on `jar`, answered on `link`.
+fn setCookies(link: *SessionLink, jar: *cookiestore.CookieJar, which: SetWhich, command: *const json_rpc.Command, arena: Allocator) void {
     const now_ms = @divFloor(platform.wallNow().ns_since_epoch, std.time.ns_per_ms);
     switch (which) {
         .set_cookie => {
             const param = std.json.parseFromValueLeaky(cookies.Param, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
-                dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
-                return true;
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return;
             };
             if (!param.decoded()) {
-                dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", null);
-                return true;
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", null);
+                return;
             }
-            const outcome = cookies.make(arena, param, @intCast(now_ms)) catch |err| return internalError(session, command.id, err);
+            const outcome = cookies.make(arena, param, @intCast(now_ms)) catch |err| return internalError(link, command.id, err);
             var made = switch (outcome) {
                 .made => |m| m,
                 .refused => |refusal| {
-                    dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), refusal.message(), null);
-                    return true;
+                    dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), refusal.message(), null);
+                    return;
                 },
             };
             // NetworkHandler::SetCookie's success: whether the store took it.
-            const stored = cookies.store(arena, jar, &made) catch |err| return internalError(session, command.id, err);
-            const reply: dispatch_mod.Reply(N.setCookie) = .{ .link = session.link.retain(), .id = command.id };
+            const stored = cookies.store(arena, jar, &made) catch |err| return internalError(link, command.id, err);
+            const reply: dispatch_mod.Reply(N.setCookie) = .{ .link = link.retain(), .id = command.id };
             reply.ok(.{ .success = stored });
         },
         .set_cookies => {
             const Params = struct { cookies: []const cookies.Param };
             const params = std.json.parseFromValueLeaky(Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
-                dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
-                return true;
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return;
             };
             for (params.cookies) |param| if (!param.decoded()) {
-                dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", null);
-                return true;
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", null);
+                return;
             };
-            const accepted = cookies.setAll(arena, jar, params.cookies, @intCast(now_ms)) catch |err| return internalError(session, command.id, err);
+            const accepted = cookies.setAll(arena, jar, params.cookies, @intCast(now_ms)) catch |err| return internalError(link, command.id, err);
             if (!accepted) {
-                dispatch_mod.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid cookie fields", null);
-                return true;
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid cookie fields", null);
+                return;
             }
-            const reply: dispatch_mod.Reply(N.setCookies) = .{ .link = session.link.retain(), .id = command.id };
+            const reply: dispatch_mod.Reply(N.setCookies) = .{ .link = link.retain(), .id = command.id };
             reply.ok(.{});
         },
     }
-    return true;
 }
 
-fn internalError(session: *PageSession, id: i64, err: anyerror) bool {
+fn internalError(link: *SessionLink, id: i64, err: anyerror) void {
     const message: []const u8 = if (err == error.OutOfMemory) "Out of memory" else @errorName(err);
-    dispatch_mod.sendError(session.link, id, @backingInt(json_rpc.Code.internal_error), message, null);
+    dispatch_mod.sendError(link, id, @backingInt(json_rpc.Code.internal_error), message, null);
+}
+
+/// A crashed tab's cookie commands (GH #420), answered on the devtools
+/// thread from the cookies its crash kept (browser_side.CrashKeep.jar), as
+/// Chrome's NetworkHandler answers them from the browser context while the
+/// renderer is gone (wpt-results/lanes/crash420/evidence/probe/
+/// result2-chrome-state.txt): getCookies with no URLs has no frame to read
+/// them from - none. False for any other method.
+pub fn answerWithJar(link: *SessionLink, jar: *cookiestore.CookieJar, method: []const u8, raw: []const u8, allocator: Allocator) bool {
+    const Which = enum { get_all, get, delete, clear, set_cookie, set_cookies };
+    const which: Which = if (std.mem.eql(u8, method, N.getAllCookies.method)) .get_all else if (std.mem.eql(u8, method, N.getCookies.method)) .get else if (std.mem.eql(u8, method, N.deleteCookies.method)) .delete else if (std.mem.eql(u8, method, N.clearBrowserCookies.method)) .clear else if (std.mem.eql(u8, method, N.setCookie.method)) .set_cookie else if (std.mem.eql(u8, method, N.setCookies.method)) .set_cookies else return false;
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const parsed = json_rpc.parse(arena, raw) catch {
+        dispatch_mod.sendError(link, null, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
+        return true;
+    };
+    const command = switch (parsed) {
+        .failure => |f| {
+            dispatch_mod.sendError(link, f.id, @backingInt(f.code), f.message, null);
+            return true;
+        },
+        .command => |c| c,
+    };
+    switch (which) {
+        .set_cookie => setCookies(link, jar, .set_cookie, &command, arena),
+        .set_cookies => setCookies(link, jar, .set_cookies, &command, arena),
+        .get_all => {
+            const listed = cookies.all(arena, jar) catch |err| return blk: {
+                internalError(link, command.id, err);
+                break :blk true;
+            };
+            const reply: dispatch_mod.Reply(N.getAllCookies) = .{ .link = link.retain(), .id = command.id };
+            reply.ok(.{ .cookies = listed });
+        },
+        .get => {
+            const params = std.json.parseFromValueLeaky(N.getCookies.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            };
+            const listed = cookies.forUrls(arena, jar, params.urls orelse &.{}, null) catch |err| return blk: {
+                internalError(link, command.id, err);
+                break :blk true;
+            };
+            const reply: dispatch_mod.Reply(N.getCookies) = .{ .link = link.retain(), .id = command.id };
+            reply.ok(.{ .cookies = listed });
+        },
+        .delete => {
+            const params = std.json.parseFromValueLeaky(N.deleteCookies.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            };
+            const refused = cookies.delete(arena, jar, params) catch |err| return blk: {
+                internalError(link, command.id, err);
+                break :blk true;
+            };
+            if (refused) |refusal| {
+                dispatch_mod.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), refusal.message(), null);
+                return true;
+            }
+            const reply: dispatch_mod.Reply(N.deleteCookies) = .{ .link = link.retain(), .id = command.id };
+            reply.ok(.{});
+        },
+        .clear => {
+            cookies.clear(jar);
+            const reply: dispatch_mod.Reply(N.clearBrowserCookies) = .{ .link = link.retain(), .id = command.id };
+            reply.ok(.{});
+        },
+    }
     return true;
 }
 
@@ -493,6 +570,7 @@ const platform = @import("platform");
 const cookies = @import("../cookies.zig");
 const json_rpc = @import("../json_rpc.zig");
 const dispatch_mod = @import("../dispatch.zig");
+const SessionLink = @import("../outbound.zig").SessionLink;
 
 // ============================================================================
 // Across a renderer's crash (GH #420; page_domains.Carried)

@@ -44,6 +44,9 @@ const PageSession = @import("page_session.zig").PageSession;
 const fetch_interception = @import("fetch_interception.zig");
 const held_commands = @import("held_commands.zig");
 const page_domains = @import("domains/page_domains.zig");
+const fetch_domain = @import("domains/fetch.zig");
+const emulation_domain = @import("domains/emulation.zig");
+const network_domain = @import("domains/network.zig");
 const worker_relay = @import("worker_relay.zig");
 const worker_session = @import("worker_session.zig");
 const BrowserSide = browser_side.BrowserSide;
@@ -844,6 +847,7 @@ pub const Server = struct {
         // that names the side holds it until it has run (GH #199).
         context.side.release();
         context.door.release();
+        if (context.crash_jar_owned) if (context.crash_jar) |jar| browser_side.CrashKeep.freeJar(self.allocator, jar);
         if (context.download_path) |p| self.allocator.free(p);
         if (context.proxy_server) |p| self.allocator.free(p);
         if (context.proxy_bypass) |p| self.allocator.free(p);
@@ -1203,6 +1207,7 @@ pub const Server = struct {
     }
 
     fn freeTarget(self: *Server, target: *targets.Target) void {
+        if (target.crash_tab) |kept| browser_side.CrashKeep.freeTab(self.allocator, kept);
         if (target.relay) |relay| relay.release();
         if (target.pending) |pending| pending.destroy(self.allocator);
         self.allocator.free(target.url);
@@ -1330,7 +1335,18 @@ pub const Server = struct {
         // answered or wait as Chrome's (`handleCrashed`) - Chrome attaches a
         // session to a crashed tab all the same (probe result-chrome-
         // attach.txt).
-        if (target.crashed) return;
+        if (target.crashed) {
+            // Its own state from now on is kept for the reload (GH #420): a
+            // half, not attached, with nothing carried yet.
+            const page = self.pageHalf(session, target) catch return;
+            page.carried = self.allocator.create(page_domains.Carried) catch {
+                page.discard();
+                return;
+            };
+            page.carried.?.* = .{};
+            session.page = page;
+            return;
+        }
         const page = self.pageHalf(session, target) catch return;
         // Its tab not made yet: the attach waits with the target's queue.
         if (target.pending) |pending| {
@@ -2043,8 +2059,8 @@ pub const Server = struct {
     }
 
     fn handleTargetEvent(self: *Server, side: *BrowserSide, event: browser_side.TargetEvent) void {
-        const context = self.contextOfSide(side) orelse return;
-        if (context.disposed) return;
+        const context = self.contextOfSide(side) orelse return dropEvent(event);
+        if (context.disposed) return dropEvent(event);
         switch (event) {
             .tab_created => |e| self.addTab(context, e.tab, e.opener, e.opened_by_page, false),
             .tab_destroyed => |e| if (self.pageTargetOf(context, e.tab)) |t| self.removeTarget(t, true),
@@ -2087,7 +2103,7 @@ pub const Server = struct {
             .dialog_closed => |e| if (self.pageTargetOf(context, e.tab)) |t| {
                 t.dialog = null;
             },
-            .crashed => self.rendererCrashed(context),
+            .crashed => |keep| self.rendererCrashed(context, keep),
             .run_if_waiting => |e| if (self.pageTargetOf(context, e.tab)) |t| {
                 for (self.sessions.items) |s| {
                     if (s.target == t and std.mem.eql(u8, s.id.slice(), std.mem.sliceTo(&e.session_id, 0)) and s.waiting) {
@@ -2097,6 +2113,14 @@ pub const Server = struct {
                     }
                 }
             },
+        }
+    }
+
+    /// An event no context takes: what it carries goes.
+    fn dropEvent(event: browser_side.TargetEvent) void {
+        switch (event) {
+            .crashed => |keep| if (keep) |k| k.destroy(),
+            else => {},
         }
     }
 
@@ -2122,12 +2146,25 @@ pub const Server = struct {
     /// `crash_held` (GH #420): its page half's link ended before the
     /// Browser's thread posted the crash (browser_side.zig), so the ids it
     /// still awaits are final.
-    fn rendererCrashed(self: *Server, context: *targets.Context) void {
+    fn rendererCrashed(self: *Server, context: *targets.Context, keep: ?*browser_side.CrashKeep) void {
+        defer if (keep) |k| k.destroy();
         if (context.crashed) return;
         context.crashed = true;
+        // What the browser keeps of the renderer (GH #420): the cookies on
+        // the renderer's record, each tab's history and window on its target.
+        if (keep) |k| {
+            context.crash_jar = k.jar;
+            context.crash_jar_owned = k.jar_owned;
+            k.jar = null;
+            k.jar_owned = false;
+        }
         for (self.target_list.items) |t| {
             if (t.context != context or t.type != .page or t.crashed) continue;
             t.crashed = true;
+            if (keep) |k| if (k.tabOf(t.tab)) |kept| {
+                t.crash_tab = kept.*;
+                kept.entries = &.{};
+            };
             // A tab not made yet (Target.createTarget): it never will be on
             // this renderer. What its sessions queued for it waits like the
             // rest; their halves were never posted.
@@ -2210,10 +2247,11 @@ pub const Server = struct {
                 dispatch.sendNotFound(session.link, command);
                 return true;
             }
-            // TODO(crash420 B2): answered from the session state the crash
-            // leaves (history, cookies, emulation, Fetch, Security,
-            // screencast, WebAuthn - result-chrome-flat-reload-browser.txt);
-            // until then, "Target crashed" at once.
+            // What the browser keeps (result2-chrome-state.txt, -history.txt,
+            // -window.txt; result-chrome-flat-reload-browser.txt).
+            if (self.answerFromKept(session, target, command, raw)) return true;
+            // TODO(crash420 B2): WebAuthn's environment, and a valid
+            // navigateToHistoryEntry (B3); until then, "Target crashed".
             dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
             return true;
         }
@@ -2226,6 +2264,134 @@ pub const Server = struct {
             dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
         };
         return true;
+    }
+
+    /// A crashed tab's command that Chrome's browser answers from what it
+    /// keeps of the tab (GH #420): the session's state the crash carried
+    /// (PageSession.carried - applied by the reload), the tab's history and
+    /// the renderer's cookies (browser_side.CrashKeep). True when answered.
+    fn answerFromKept(self: *Server, session: *targets.Session, target: *targets.Target, command: *const json_rpc.Command, raw: []const u8) bool {
+        const method = command.method;
+        const link = session.link;
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        // The renderer's cookies, the browser context's.
+        if (target.context.crash_jar) |jar| {
+            if (network_domain.answerWithJar(link, jar, method, raw, self.allocator)) return true;
+        } else if (std.mem.startsWith(u8, method, "Network.") and std.mem.endsWith(u8, method, "ookies")) {
+            dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.internal_error), "Internal error", null);
+            return true;
+        }
+        const E = protocol.Emulation;
+        const Pg = protocol.Page;
+        const empty = struct {
+            fn ok(l: *outbound.SessionLink, id: i64) void {
+                const reply: dispatch.Reply(protocol.Inspector.disable) = .{ .link = l.retain(), .id = id };
+                reply.okRaw("{}");
+            }
+        };
+        // Page.close: the crashed tab closes (result2-chrome-window.txt:
+        // {}, then its detach and targetDestroyed).
+        if (std.mem.eql(u8, method, Pg.close.method)) {
+            empty.ok(link, command.id);
+            self.removeTarget(target, true);
+            return true;
+        }
+        // The tab's history as the crashed Browser had it.
+        if (std.mem.eql(u8, method, Pg.getNavigationHistory.method) or std.mem.eql(u8, method, Pg.resetNavigationHistory.method) or std.mem.eql(u8, method, Pg.navigateToHistoryEntry.method)) {
+            const kept = if (target.crash_tab) |*k| k else return false;
+            if (std.mem.eql(u8, method, Pg.getNavigationHistory.method)) {
+                const entries = arena.alloc(Pg.NavigationEntry, kept.entries.len) catch return false;
+                for (kept.entries, entries) |e, *out| out.* = .{ .id = @intCast(e.id), .url = e.url, .userTypedURL = e.user_typed_url, .title = e.title, .transitionType = switch (e.transition) {
+                    .link => .link,
+                    .typed => .typed,
+                    .auto_toplevel => .auto_toplevel,
+                    .form_submit => .form_submit,
+                    .reload => .reload,
+                } };
+                const reply: dispatch.Reply(Pg.getNavigationHistory) = .{ .link = link.retain(), .id = command.id };
+                reply.ok(.{ .currentIndex = @intCast(kept.current), .entries = entries });
+                return true;
+            }
+            if (std.mem.eql(u8, method, Pg.resetNavigationHistory.method)) {
+                // NavigationController::PruneAllButLastCommitted.
+                for (kept.entries, 0..) |e, i| if (i != kept.current) browser_side.CrashKeep.freeEntryOf(self.allocator, e);
+                if (kept.entries.len > 0) {
+                    kept.entries[0] = kept.entries[kept.current];
+                    kept.entries = self.allocator.realloc(kept.entries, 1) catch kept.entries[0..1];
+                    kept.current = 0;
+                }
+                empty.ok(link, command.id);
+                return true;
+            }
+            const params = std.json.parseFromValueLeaky(Pg.navigateToHistoryEntry.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch return false;
+            for (kept.entries) |e| if (@as(i64, @intCast(e.id)) == params.entryId) return false;
+            dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "No entry with passed id", null);
+            return true;
+        }
+        // The rest is the session's own state, kept on its page half.
+        const page = session.page orelse return false;
+        const carried = page.carried orelse return false;
+        if (std.mem.eql(u8, method, E.setDeviceMetricsOverride.method)) {
+            const params = std.json.parseFromValueLeaky(E.setDeviceMetricsOverride.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            };
+            if (emulation_domain.keepDeviceMetrics(&carried.Emulation, params)) |refusal| {
+                dispatch.sendError(link, command.id, @backingInt(refusal.code), refusal.message, null);
+                return true;
+            }
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, E.clearDeviceMetricsOverride.method)) {
+            emulation_domain.keepNoDeviceMetrics(&carried.Emulation);
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, E.setGeolocationOverride.method) or std.mem.eql(u8, method, E.clearGeolocationOverride.method)) {
+            const params = if (std.mem.eql(u8, method, E.setGeolocationOverride.method)) std.json.parseFromValueLeaky(E.setGeolocationOverride.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            } else null;
+            emulation_domain.keepGeolocation(&carried.Emulation, params);
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, protocol.Security.setIgnoreCertificateErrors.method)) {
+            const params = std.json.parseFromValueLeaky(protocol.Security.setIgnoreCertificateErrors.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            };
+            carried.Security.ignore = params.ignore;
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, protocol.Fetch.enable.method) or std.mem.eql(u8, method, protocol.Fetch.disable.method)) {
+            const enabling = std.mem.eql(u8, method, protocol.Fetch.enable.method);
+            const patterns: ?[]fetch_domain.Pattern = if (enabling) blk: {
+                const params = std.json.parseFromValueLeaky(protocol.Fetch.enable.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                    dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                    return true;
+                };
+                if (fetch_domain.refusesEnable(params)) |message| {
+                    dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), message, null);
+                    return true;
+                }
+                break :blk fetch_domain.parsePatterns(self.allocator, params.patterns) catch return false;
+            } else null;
+            fetch_domain.freeCarry(self.allocator, &carried.Fetch);
+            if (patterns) |p| carried.Fetch = .{ .patterns = p, .handle_auth = handleAuthOf(arena, command) };
+            empty.ok(link, command.id);
+            return true;
+        }
+        return false;
+    }
+
+    fn handleAuthOf(arena: Allocator, command: *const json_rpc.Command) bool {
+        const params = std.json.parseFromValueLeaky(protocol.Fetch.enable.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch return false;
+        return params.handleAuthRequests orelse false;
     }
 
     /// Page.reload or Page.navigate on a crashed tab (GH #420): its tab is
@@ -2268,6 +2434,9 @@ pub const Server = struct {
         }
         target.crashed = false;
         target.pending = pending;
+        // TODO(crash420 B3): the kept history restored into the new tab.
+        if (target.crash_tab) |kept| browser_side.CrashKeep.freeTab(self.allocator, kept);
+        target.crash_tab = null;
         // Every session's page half attaches to the new tab, in the order the
         // sessions attached. A session attached when the tab crashed goes on
         // in its old half, ended with the crashed Browser - whose thread is
@@ -2369,6 +2538,14 @@ pub const Server = struct {
         if (old_owned) old_host.stop();
         old_side.release();
         browser_side.InstallTask.post(side) catch |err| log.warn("devtools: the revived Browser did not take the remote end's listener: {t}", .{err});
+        // The crashed Browser's own cookies go on in the new one, as Chrome's
+        // stay in its browser context across a renderer's crash (a Profile's
+        // jar is the new Browser's already).
+        const jar = context.crash_jar;
+        const jar_owned = context.crash_jar_owned;
+        context.crash_jar = null;
+        context.crash_jar_owned = false;
+        if (jar_owned) if (jar) |kept| browser_side.JarTask.post(side, kept);
         if (self.insecure_certs) |ignore| @import("domains/security.zig").InsecureCertsTask.post(side, ignore);
         self.updatePopupHolds();
         self.updateWorkerHolds();

@@ -92,6 +92,11 @@ fn emptyWithAuth(params: F.enable.Params) bool {
 
 const empty_with_auth = "Can't specify empty patterns with handleAuth set";
 
+/// FetchHandler::Enable's refusal of `params`, if it refuses them.
+pub fn refusesEnable(params: F.enable.Params) ?[]const u8 {
+    return if (emptyWithAuth(params)) empty_with_auth else null;
+}
+
 /// FetchHandler::Enable (ToInterceptionPatterns): no patterns is "*" at
 /// the request stage; an empty list with handleAuthRequests is refused.
 pub fn enable(session: *PageSession, params: F.enable.Params) !F.enable.Result {

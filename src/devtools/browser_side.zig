@@ -175,9 +175,28 @@ pub const CrashKeep = struct {
                 continue;
             };
             c.deinit();
-            jar.store(copy) catch {};
+            jar.store(copy) catch {
+                var lost = copy;
+                lost.deinit();
+            };
         }
         return jar;
+    }
+
+    pub fn freeEntryOf(allocator: Allocator, e: host_bridge.Browser.NavigationHistoryEntry) void {
+        freeEntry(allocator, e);
+    }
+
+    /// Free a tab's kept history (taken from a keep: `tabOf`).
+    pub fn freeTab(allocator: Allocator, tab: Tab) void {
+        for (tab.entries) |e| freeEntry(allocator, e);
+        allocator.free(tab.entries);
+    }
+
+    /// Free a kept jar this keep owned (taken from it).
+    pub fn freeJar(allocator: Allocator, jar: *cookiestore.CookieJar) void {
+        jar.deinit();
+        allocator.destroy(jar);
     }
 
     pub fn tabOf(self: *CrashKeep, tab: host_bridge.TabId) ?*Tab {
@@ -718,6 +737,48 @@ pub const MessageTask = struct {
     fn drop(context: ?*anyopaque) void {
         const task: *MessageTask = @ptrCast(@alignCast(context.?));
         task.allocator.free(task.raw);
+        task.allocator.destroy(task);
+    }
+};
+
+/// The cookies a crashed Browser had of its own (CrashKeep.jar, OWNED by the
+/// task) stored into the Browser that replaces it (GH #420).
+pub const JarTask = struct {
+    jar: *cookiestore.CookieJar,
+    allocator: Allocator,
+
+    pub fn post(side: *BrowserSide, jar: *cookiestore.CookieJar) void {
+        const task = side.allocator.create(JarTask) catch return CrashKeep.freeJar(side.allocator, jar);
+        task.* = .{ .jar = jar, .allocator = side.allocator };
+        _ = side.host.post(task, run, drop);
+    }
+
+    fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
+        const task: *JarTask = @ptrCast(@alignCast(context.?));
+        defer drop(context);
+        task.jar.lock();
+        var cookies = task.jar.snapshot() catch {
+            task.jar.unlock();
+            return;
+        };
+        task.jar.unlock();
+        defer cookies.deinit(task.jar.allocator);
+        const into = browser.cookie_jar;
+        into.lock();
+        defer into.unlock();
+        for (cookies.items) |*c| {
+            defer c.deinit();
+            const copy = c.clone(into.allocator) catch continue;
+            into.store(copy) catch {
+                var lost = copy;
+                lost.deinit();
+            };
+        }
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const task: *JarTask = @ptrCast(@alignCast(context.?));
+        CrashKeep.freeJar(task.allocator, task.jar);
         task.allocator.destroy(task);
     }
 };
