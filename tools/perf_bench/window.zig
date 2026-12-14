@@ -502,7 +502,7 @@ pub fn checkConsole(arena: Allocator, io: Io, dir: []const u8, commit: []const u
     const v8 = v8Of(info) orelse return bad(arena, "{s}/BUILD_INFO names no v8=<version>", .{dir});
     const repl_path = try std.fs.path.join(arena, &.{ dir, "repl" });
     if (!(fileContains(arena, io, repl_path, v8) catch false)) return bad(arena, "{s} does not hold the string {s}: not that V8", .{ repl_path, v8 });
-    return .{ .ok = .{ .dir = dir, .commit = commit, .repl_sha256 = repl_sha, .optimize = optimize, .target_cpu = target_cpu, .v8 = v8, .build_info = std.mem.trim(u8, info, " \t\r\n"), .os = targetOs(target_cpu).? } };
+    return .{ .ok = .{ .dir = dir, .commit = commit, .repl_sha256 = repl_sha, .optimize = optimize, .target_cpu = target_cpu, .v8 = v8, .build_info = std.mem.trim(u8, info, " \t\r\n"), .os = targetOs(target_cpu).?, .files = sums } };
 }
 
 /// Whether the file at `path` holds `needle` (read in pieces that overlap
@@ -538,9 +538,42 @@ pub const PairOptions = struct {
     same_console: bool = false,
 };
 
-/// `pairProblem` with the window's pairing options.
+/// `pairProblem` with the window's pairing options. `--same-console`
+/// (lane build435, [ruling build435-7]): two commits whose console bytes are
+/// one - every file of the two SHA256SUMS but the harness (perf_bench) listed
+/// on both sides with one sha256, the repl, repl.modes and a snapshot - which a
+/// change that touches no console byte makes (an instrument-only change: its
+/// diff touches tools/perf_bench or the build of perf_bench alone). The pair
+/// then measures the harness, which drives both sides; any console byte that
+/// differs is refused, and one commit is `--same-commit`'s pair.
 pub fn pairCheck(arena: Allocator, tip: Console, base: Console, o: PairOptions) !?[]const u8 {
-    return pairProblem(arena, tip, base, o.same_commit);
+    if (!o.same_console) return pairProblem(arena, tip, base, o.same_commit);
+    if (o.same_commit) return "--same-console and --same-commit name two kinds of pair; give one";
+    if (sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "--same-console, but the tip and the base are one commit ({s}): that is --same-commit's pair", .{tip.commit});
+    if (try sameConsoleProblem(arena, tip, base)) |p| return p;
+    // The host and toolchain rules hold as for any pair; only the "one
+    // binary" refusal is what this pair is for.
+    var t = tip;
+    t.repl_sha256 = "same-console: the tip's repl";
+    return pairProblem(arena, t, base, false);
+}
+
+/// Why `tip` and `base` are not one console's bytes, or null: every file
+/// either SHA256SUMS lists, the harness (perf_bench) aside, must be listed by
+/// both with one sha256 ([ruling build435-7] guard (a): whole files, never a
+/// part of one).
+pub fn sameConsoleProblem(arena: Allocator, tip: Console, base: Console) Allocator.Error!?[]const u8 {
+    const sides = [_]struct { Console, Console, []const u8 }{ .{ tip, base, "the base" }, .{ base, tip, "the tip" } };
+    for (sides) |side| for (side[0].files) |f| {
+        if (std.mem.eql(u8, f.file, "perf_bench")) continue;
+        for (side[1].files) |g| {
+            if (!std.mem.eql(u8, g.file, f.file)) continue;
+            if (!std.mem.eql(u8, g.sha256, f.sha256)) return try std.fmt.allocPrint(arena, "--same-console, but {s} differs: {s} {s} against {s} {s} - a pair whose console bytes differ measures the console, not the harness", .{ f.file, side[0].dir, f.sha256, side[1].dir, g.sha256 });
+            break;
+        } else return try std.fmt.allocPrint(arena, "--same-console, but {s} lists {s} and {s} does not: one console's bytes are the same files on both sides", .{ side[0].dir, f.file, side[2] });
+    };
+    if (!std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) return try std.fmt.allocPrint(arena, "--same-console, but the repl differs: {s} against {s}", .{ tip.repl_sha256, base.repl_sha256 });
+    return null;
 }
 
 pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: bool) !?[]const u8 {
@@ -1060,7 +1093,8 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
             w.say("check: --any-host: {s}", .{p});
         }
         if (opts.verdict == .full) if (try copyNote(arena, base.?, host_name)) |n| w.say("{s}", .{n});
-        if (try pairProblem(arena, tip, base.?, opts.same_commit)) |p| return input(&w, "{s}", .{p});
+        if (try pairCheck(arena, tip, base.?, .{ .same_commit = opts.same_commit, .same_console = opts.same_console })) |p| return input(&w, "{s}", .{p});
+        if (opts.same_console) w.say("check: --same-console: the tip ({s}) and the base ({s}) are ONE console's bytes (repl {s}): this pair measures the harness - the tip's perf_bench drives both - never the console", .{ tip.commit, base.?.commit, tip.repl_sha256 });
         if (opts.verdict == .instructions) if (hostOf(tip.build_info)) |built| if (!std.mem.eql(u8, built, host_name))
             w.say("check: both consoles were built on {s} and are timed on {s}: byte copies of that build (their SHA256SUMS hold here)", .{ built, host_name });
         if (opts.same_commit) {
@@ -1419,6 +1453,7 @@ pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) A
     const move_aside = if (std.mem.eql(u8, out_exists, "move-aside")) true else if (std.mem.eql(u8, out_exists, "refuse")) false else return bad(arena, "--out-exists={s}: refuse or move-aside", .{out_exists});
     const alone = get(k, v, "alone") != null;
     if (alone and get(k, v, "base") != null) return bad(arena, "--alone and --base: one or the other", .{});
+    if (get(k, v, "same-console") != null and get(k, v, "same-commit") != null) return bad(arena, "--same-console and --same-commit name two kinds of pair; give one", .{});
     if (!alone and get(k, v, "base") == null) return bad(arena, "--base=<console dir> --base-commit=<sha> is required (or --alone: the tip by itself, no verdict)", .{});
     inline for (.{ "tip", "tip-commit", "out" }) |need| {
         if (get(k, v, need) == null) return bad(arena, "--" ++ need ++ " is required", .{});
@@ -1471,6 +1506,7 @@ pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) A
         .check_timeout_s = check_timeout_s,
         .any_host = get(k, v, "any-host") != null,
         .same_commit = get(k, v, "same-commit") != null,
+        .same_console = get(k, v, "same-console") != null,
         .dry_run = get(k, v, "dry-run") != null,
         .adaptive = adaptive,
         .verdict = verdict,
@@ -1541,6 +1577,7 @@ pub fn optionsProblem(arena: Allocator, head: Options, m: Options) Allocator.Err
     if (head.runs != m.runs or head.memory_runs != m.memory_runs) return try std.fmt.allocPrint(arena, "its runs ({d} + {d}) differ from the head's ({d} + {d})", .{ m.runs, m.memory_runs, head.runs, head.memory_runs });
     if (head.round != m.round) return "its --round differs from the head's";
     if (!std.mem.eql(u8, head.suite_path, m.suite_path) or !std.mem.eql(u8, head.root, m.root)) return "its --suite or --root differs from the head's";
+    if (head.same_console != m.same_console) return "--same-console on one side only";
     if (!std.mem.eql(u8, head.only orelse "", m.only orelse "")) return try std.fmt.allocPrint(arena, "its --only ({s}) differs from the head's ({s}): v1 shares a window only over the same pages", .{ m.only orelse "every page", head.only orelse "every page" });
     if (head.same_commit != m.same_commit) return "--same-commit on one side only";
     if (head.adaptive != m.adaptive) return "its --launches differ from the head's";
@@ -1611,7 +1648,7 @@ pub fn memberProblem(arena: Allocator, io: Io, head: Member, head_hash: [64]u8, 
         .ok => |c| c,
         .problem => |p| return p,
     };
-    if (try pairProblem(arena, tip, base, m.opts.same_commit)) |p| return p;
+    if (try pairCheck(arena, tip, base, .{ .same_commit = m.opts.same_commit, .same_console = m.opts.same_console })) |p| return p;
     // The base names the host it was built on, so the tip must name it too
     // (`pairProblem` compares the two; the window checks the base's).
     if (hostOf(base.build_info)) |bh| if (hostOf(tip.build_info) == null)
@@ -1764,7 +1801,7 @@ pub fn tipArgsLine(arena: Allocator, args: ?[]const u8) Allocator.Error![]const 
 /// (lane nearbar1: a window without this line has no second read).
 pub fn windowTail(arena: Allocator, opts: Options, workloads: []const []const u8, os: TimingOs) Allocator.Error![]const u8 {
     const launches = if (opts.adaptive) try std.fmt.allocPrint(arena, "adaptive {d}", .{cost.start_launches}) else "full";
-    return std.fmt.allocPrint(arena, "launches={s}\nworkloads={s}\nos={t}\nsecond_read=near-bar, full launches\n{s}", .{ launches, try std.mem.join(arena, ",", workloads), os, if (opts.verdict == .instructions) "verdict=instructions\n" else "" });
+    return std.fmt.allocPrint(arena, "launches={s}\nworkloads={s}\nos={t}\nsecond_read=near-bar, full launches\n{s}{s}", .{ launches, try std.mem.join(arena, ",", workloads), os, if (opts.verdict == .instructions) "verdict=instructions\n" else "", if (opts.same_console) "same_console=1\n" else "" });
 }
 
 /// The rows a cost report puts over the bar and leaves uncleared, as

@@ -44,7 +44,7 @@
 //!                  [--steps=D,M,C (or with P)] [--runs=7] [--memory-runs=9] [--round=10]
 //!                  [--suite=...] [--root=...] [--only=<text>] [--stop-file=<f> ...]
 //!                  [--load-max=3] [--quiet-wait-s=3600] [--max-timeouts=3]
-//!                  [--check-timeout-s=60] [--any-host] [--same-commit] [--dry-run]
+//!                  [--check-timeout-s=60] [--any-host] [--same-commit | --same-console] [--dry-run]
 //!       a lane's cost window, whole: the consoles and the mirror checked,
 //!       perf_bench check, the default pass, the memory pass, the pressure
 //!       pass where the verdict needs one (on demand, or every page with
