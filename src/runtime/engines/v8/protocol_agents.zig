@@ -800,6 +800,51 @@ pub fn drainDeferredTeardown(agent: *Agent) void {
     queue.drainAll();
 }
 
+// The test build's hooks for tests outside the adapter, which may not name
+// V8 (lint-engine): the runner V8 took for an agent's engine, a task posted
+// to it from any thread - as the engine posts one from another thread - and
+// the agent's next queued engine deadline
+// (tests/browser/oom422_window_agent_wake_test.zig, GH #469). C symbols, so
+// a test of the Browser - which reaches no adapter module - can call them.
+// Comptime-gated: TestHooks is a plain decl named only in the test branch
+// below, so a build that is not a test never analyzes it and interns no type
+// for it (docs/lessons/testing-a-test-only-type-in-a-release-build-renumbers-
+// zigs-generic-names.md).
+comptime {
+    if (@import("builtin").is_test) {
+        @export(&TestHooks.engineTaskRunner, .{ .name = "crane_test_engine_task_runner" });
+        @export(&TestHooks.releaseEngineTaskRunner, .{ .name = "crane_test_release_engine_task_runner" });
+        @export(&TestHooks.postEngineTask, .{ .name = "crane_test_post_engine_task" });
+        @export(&TestHooks.nextEngineTaskDelay, .{ .name = "crane_test_next_engine_task_delay" });
+    }
+}
+
+const TestHooks = struct {
+    fn dropNothing(_: ?*anyopaque) callconv(.c) void {}
+
+    /// The runner V8 asked for at `agent`'s start, retained for the caller
+    /// (null: none). On the agent's thread: the lookup is foreground-only
+    /// (v8_wrapper.cpp CranePlatform::GetForegroundTaskRunner).
+    fn engineTaskRunner(agent: *anyopaque) callconv(.c) ?*anyopaque {
+        return @ptrCast(ffi.v8_test_ForegroundTaskRunner(@ptrCast(@alignCast(agent))));
+    }
+
+    fn releaseEngineTaskRunner(runner: *anyopaque) callconv(.c) void {
+        ffi.v8_test_TaskRunner_Release(@ptrCast(@alignCast(runner)));
+    }
+
+    /// Post `run(data)` to `runner` from any thread.
+    fn postEngineTask(runner: *anyopaque, run: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) callconv(.c) void {
+        ffi.v8_test_TaskRunner_Post(@ptrCast(@alignCast(runner)), run, dropNothing, data, 0);
+    }
+
+    /// `agent`'s next queued engine deadline in nanoseconds, in `out`;
+    /// false when none is queued. On the agent's thread.
+    fn nextEngineTaskDelay(agent: *anyopaque, out: *u64) callconv(.c) bool {
+        return ffi.v8_Isolate_NextForegroundTaskDelay(@ptrCast(@alignCast(agent)), out);
+    }
+};
+
 fn engineWakeTask(_: ?*anyopaque) void {}
 fn wakeEngineLoop(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));

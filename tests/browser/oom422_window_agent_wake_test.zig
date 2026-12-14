@@ -27,13 +27,14 @@ const BrowserHost = browser_mod.BrowserHost;
 const platform = @import("platform");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
-/// The engine adapter's test hooks (v8_wrapper.cpp): the foreground task
-/// runner V8 asked for at the isolate's start, a task posted to it from any
-/// thread, and the isolate's next queued engine deadline.
-extern fn v8_test_ForegroundTaskRunner(isolate: *anyopaque) ?*anyopaque;
-extern fn v8_test_TaskRunner_Release(runner: *anyopaque) void;
-extern fn v8_test_TaskRunner_Post(runner: *anyopaque, run: *const fn (?*anyopaque) callconv(.c) void, drop: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque, delay_seconds: f64) void;
-extern fn v8_Isolate_NextForegroundTaskDelay(isolate: *anyopaque, nanoseconds: *u64) bool;
+/// The engine adapter's test-build hooks (protocol_agents.zig TestHooks):
+/// the runner V8 asked for at the agent's start (taken on the agent's
+/// thread), a task posted to it from any thread - as the engine posts one
+/// from another thread - and the agent's next queued engine deadline.
+extern fn crane_test_engine_task_runner(agent: *anyopaque) ?*anyopaque;
+extern fn crane_test_release_engine_task_runner(runner: *anyopaque) void;
+extern fn crane_test_post_engine_task(runner: *anyopaque, run: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;
+extern fn crane_test_next_engine_task_delay(agent: *anyopaque, nanoseconds: *u64) bool;
 
 const ms = std.time.ns_per_ms;
 /// How long the event may take to come, at most: the give-up.
@@ -71,8 +72,8 @@ const AgentView = struct {
         const agent = b.getAgent() orelse return;
         self.thread = std.Thread.getCurrentId();
         var ns: u64 = 0;
-        self.next_ns = if (v8_Isolate_NextForegroundTaskDelay(@ptrCast(agent), &ns)) ns else null;
-        if (self.take_runner) self.runner = v8_test_ForegroundTaskRunner(@ptrCast(agent));
+        self.next_ns = if (crane_test_next_engine_task_delay(@ptrCast(agent), &ns)) ns else null;
+        if (self.take_runner) self.runner = crane_test_engine_task_runner(@ptrCast(agent));
     }
 };
 
@@ -119,8 +120,6 @@ const Probe = struct {
         self.thread.store(@intCast(std.Thread.getCurrentId()), .release);
         self.ran.store(true, .release);
     }
-
-    fn drop(_: ?*anyopaque) callconv(.c) void {}
 };
 
 /// Wait for `flag` with only a give-up.
@@ -143,12 +142,12 @@ test "an idle Browser runs a task another thread posts for its window agent's en
 
     const taken = try view(host, true);
     const runner = taken.runner orelse return error.NoRunner;
-    defer v8_test_TaskRunner_Release(runner);
+    defer crane_test_release_engine_task_runner(runner);
     try waitQuiet(host);
 
     // From this thread - not the Browser's - with nothing else to wake it.
     var probe: Probe = .{};
-    v8_test_TaskRunner_Post(runner, Probe.run, Probe.drop, &probe, 0);
+    crane_test_post_engine_task(runner, Probe.run, &probe);
     if (!waitFor(&probe.ran)) {
         std.debug.print("the task posted for the idle Browser's engine had not run after {d} ms\n", .{give_up_ms});
         return error.PostedTaskNeverRan;
