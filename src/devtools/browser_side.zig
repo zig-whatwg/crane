@@ -790,14 +790,14 @@ pub const JarTask = struct {
 };
 
 /// A crashed tab's Page.reload on its new renderer (GH #420): the tab was
-/// made again at the crashed tab's URL, held at its first navigation, and
-/// after the attaches of its sessions (session messages before this one) it
-/// is let go and the reload answered {} on the reloading session, if it
-/// stays - Chrome answers a crashed frame's reload in the browser
-/// (content/browser/devtools/protocol/page_handler.cc PageHandler::Reload:
-/// sendSuccess after NavigationController::Reload).
-/// TODO(crash420 B3): the crashed tab's history restored into the new tab
-/// and its current entry reloaded through Page.reload's own path.
+/// made again with the crashed tab's session history and its current entry
+/// reloaded (B3: Browser.CreateTabOptions.restore; or, with no history kept,
+/// at the crashed tab's URL), held before its fetch, and after the attaches
+/// of its sessions (session messages before this one) it is let go and the
+/// reload answered {} on the reloading session, if it stays - Chrome answers
+/// a crashed frame's reload in the browser (content/browser/devtools/
+/// protocol/page_handler.cc PageHandler::Reload: sendSuccess after
+/// NavigationController::Reload).
 pub const ReviveReloadTask = struct {
     tab: host_bridge.TabId,
     /// Null when the reloading session went before the tab was made.
