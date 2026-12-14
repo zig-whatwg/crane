@@ -94,7 +94,8 @@ const is_testing = std.mem.eql(u8, platform.name, "testing");
 /// run that would block, never a quit-when-idle one
 /// (base/test/task_environment.cc, MockTimeDomain::MaybeFastForwardToWakeUp:
 /// "if (quit_when_idle_requested) { return false; }") - and the timer stays
-/// unfired; a turn that may wait moves the clock to the timer and fires it.
+/// unfired; a turn that may wait moves the clock to the timer, which fires
+/// in the turns after it.
 fn virtualClockStandsForANonBlockingTurn() !void {
     const b = try Browser.init(testing.allocator, .{ .snapshot_path = "", .platform = .{ .virtual_clock = true } });
     defer b.deinit();
@@ -109,11 +110,18 @@ fn virtualClockStandsForANonBlockingTurn() !void {
     const still = try page.evaluateScriptToString("String(performance.now() - t0) + ' ' + fired", testing.allocator);
     defer testing.allocator.free(still);
     try testing.expectEqualStrings("0 false", still);
-    // A turn that may wait: the clock moves to the timer, which fires.
+    // A turn that may wait: the clock moves to the timer's due time.
     _ = loop.runOnceBlocking(10);
-    const moved = try page.evaluateScriptToString("String(performance.now() - t0) + ' ' + fired", testing.allocator);
+    const moved = try page.evaluateScriptToString("String(performance.now() - t0)", testing.allocator);
     defer testing.allocator.free(moved);
-    try testing.expectEqualStrings("5000 true", moved);
+    try testing.expectEqualStrings("5000", moved);
+    // The timer is due: the loop's next turns fire it, and nothing moves
+    // the clock further (no wake-up is left). The bound is a guard: the
+    // loop ends at once when its work is done.
+    _ = try b.runEventLoopBlocking(1_000);
+    const fired = try page.evaluateScriptToString("String(performance.now() - t0) + ' ' + fired", testing.allocator);
+    defer testing.allocator.free(fired);
+    try testing.expectEqualStrings("5000 true", fired);
 }
 
 test "a non-blocking turn never moves a virtual clock; a turn that may wait moves it to the due timer" {

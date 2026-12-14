@@ -70,12 +70,17 @@ fn standBetweenFrames(browser: *browser_mod.Browser) !void {
 }
 
 /// Turn `browser`'s loop until `done` is true in its page, `max_turns` at
-/// most (a virtual clock moves to each wake-up as the loop idles).
+/// most. Each is a turn that MAY wait (1 ms), so a virtual clock advances to
+/// the loop's next wake-up as the loop idles - and the turn then waits for
+/// nothing - as Chromium's MOCK_TIME advances only in a run that may block
+/// (base/test/task_environment.cc, MockTimeDomain::MaybeFastForwardToWakeUp).
+/// A non-blocking turn (0) never moves a virtual clock (EventLoop.
+/// runOnceBlocking step 3a; GH #444, [ruling flk444-3]).
 fn turnUntil(browser: *browser_mod.Browser, done: []const u8, max_turns: usize) !void {
     const loop = browser.event_loop orelse return error.NoEventLoop;
     for (0..max_turns) |_| {
         if (try truthy(browser, done)) return;
-        _ = loop.runOnceBlocking(0);
+        _ = loop.runOnceBlocking(1);
     }
 }
 
