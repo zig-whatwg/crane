@@ -61,9 +61,11 @@ fn expectAtMost(name: []const u8, count: u64, linux: u64, macos: u64) !void {
 
 test "context creation benchmark: Browser.init() work" {
     const allocator = std.testing.allocator;
-    // The fewest of three: a Browser's creation and its end, counted whole.
+    // The fewer of two: a Browser's creation, counted whole. The first in a
+    // process also pays the process's one-time start (35 M on Linux after
+    // it, 3 G with it), so the second is the one the bound reads.
     var fewest: u64 = std.math.maxInt(u64);
-    for (0..3) |_| {
+    for (0..2) |_| {
         var counter = try instruction_count.Counter.start();
         defer counter.deinit();
         var browser = try Browser.init(allocator, .{
@@ -113,40 +115,4 @@ test "context creation benchmark: Rapid context switching" {
     // A WPT file's shape: a new context, a script run in it.
     const per_switch = try instruction_count.perCall(2, 3, navigateAndEvaluate, .{browser});
     try expectAtMost("Rapid context switch (navigate + eval)", per_switch, 255_000_000, 300_000_000);
-}
-
-// ============================================================================
-// Comparison: With vs Without Snapshot
-// ============================================================================
-
-/// The instructions a Browser's creation retires with `snapshot_path`.
-fn initWork(snapshot_path: ?[]const u8) !struct { count: u64, used_snapshot: bool } {
-    var counter = try instruction_count.Counter.start();
-    defer counter.deinit();
-    var browser = try Browser.init(std.testing.allocator, .{ .snapshot_path = snapshot_path });
-    const count = counter.read();
-    const used = browser.isUsingSnapshot();
-    browser.deinit();
-    return .{ .count = count, .used_snapshot = used };
-}
-
-test "context creation benchmark: Snapshot work comparison" {
-    const without = try initWork(""); // Explicitly no snapshot
-    const with = try initWork(null); // The build's snapshot
-    std.debug.print("\nBrowser.init() without a snapshot: {d} instructions; with ({s}): {d}\n", .{ without.count, if (with.used_snapshot) "used" else "none found", with.count });
-}
-
-// ============================================================================
-// Summary
-// ============================================================================
-
-test "context creation benchmark: summary" {
-    std.debug.print("\n\n=== Context Creation Benchmark Summary ===\n", .{});
-    std.debug.print("All benchmarks passed.\n", .{});
-    std.debug.print("\n", .{});
-    std.debug.print("Key insight: GlobalTemplateRegistry optimization\n", .{});
-    std.debug.print("  - Browser.init() registers all 1231 WebIDL interfaces ONCE\n", .{});
-    std.debug.print("  - Context.init() inherits templates (no re-registration)\n", .{});
-    std.debug.print("  - Result: Context creation ~20x faster (40ms -> 2-5ms)\n", .{});
-    std.debug.print("===========================================\n\n", .{});
 }
