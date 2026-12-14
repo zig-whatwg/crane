@@ -1524,6 +1524,11 @@ pub const WrapperCache = struct {
     /// (`releasePendingActivity`): an owner that released what it did not
     /// keep. Zero when every owner balances its keeps.
     unmatched_releases: usize = 0,
+    /// Tests that make an unmatched release on purpose, to pin that one is
+    /// still reported: that many are counted in `unmatched_releases` without
+    /// the error log, which would fail the test (tests/v8/
+    /// wrap456_collected_realm_keep_test.zig). Zero outside such a test.
+    unmatched_expected_for_test: u32 = 0,
 
     /// Edges `traceChild` drew from an owner script had not seen yet
     /// (protocol_tracing.zig): each child's wrapper held strongly here until
@@ -1678,6 +1683,10 @@ pub const WrapperCache = struct {
     /// A release of pending activity found no keep to end.
     fn unmatchedRelease(self: *Self, instance: *runtime.Instance) void {
         self.unmatched_releases += 1;
+        if (self.unmatched_expected_for_test != 0) {
+            self.unmatched_expected_for_test -= 1;
+            return;
+        }
         if (builtin.mode == std.builtin.OptimizeMode.Debug) log.err("releasePlatformObject on {s} {*} with no keepPlatformObjectAlive left to end: an owner released what it did not keep", .{ instance.vtable.name, instance });
     }
 
