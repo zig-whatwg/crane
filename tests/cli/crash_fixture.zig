@@ -23,6 +23,39 @@ pub const debug = struct {
 // process-wide: set once by main before the mode's crash, read by the handler.
 var tool_path = false;
 
+/// A fatal path whose host stalls before its report's first write (GH #433):
+/// the `*-stalled-report` modes make the debug Io's lockStderr - which Zig
+/// std's segfault handler and panic and Crane's own banner each take before
+/// they write anything - sleep three seconds first, past the fixture's
+/// deadline (one second for the CLI's path, two for the tools'), as a loaded
+/// host can stall that window (a page fault, a write waiting on the disk).
+/// Only the stall is the fixture's: the handlers run unchanged.
+// process-wide: set once by main before the mode's crash, read by the debug Io's lockStderr.
+var stall_before_report = false;
+
+const base_debug_io = std.Io.Threaded.global_single_threaded.io();
+const stalling_debug_vtable: std.Io.VTable = vtable: {
+    var vtable = base_debug_io.vtable.*;
+    vtable.lockStderr = stallingLockStderr;
+    break :vtable vtable;
+};
+/// std's debug Io (std.Options.debug_io: the one std.debug.lockStderr
+/// takes), with the stall above in front of its lockStderr.
+pub const std_options_debug_io: std.Io = .{ .userdata = base_debug_io.userdata, .vtable = &stalling_debug_vtable };
+
+fn stallingLockStderr(userdata: ?*anyopaque, terminal_mode: ?std.Io.Terminal.Mode) std.Io.Cancelable!std.Io.LockedStderr {
+    if (stall_before_report) stallSeconds(3);
+    return base_debug_io.vtable.lockStderr(userdata, terminal_mode);
+}
+
+/// Sleeps `seconds` of wall time, through any signal that interrupts it
+/// (nanosleep: async-signal-safe, as the fault handler it runs in needs).
+fn stallSeconds(seconds: u32) void {
+    var request: std.c.timespec = .{ .sec = seconds, .nsec = 0 };
+    var remaining: std.c.timespec = undefined;
+    while (std.c.nanosleep(&request, &remaining) != 0) request = remaining;
+}
+
 fn segfaultHandler(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
     if (tool_path) toolSegfault(addr, name, opt_ctx);
     crash_handler.handleSegfault(addr, name, opt_ctx);
@@ -191,5 +224,16 @@ pub fn main(init: std.process.Init) !void {
         triggerFaultWithBadFrame();
     } else if (std.mem.eql(u8, args[1], "hang-stderr") or std.mem.eql(u8, args[1], "tool-hang-stderr")) {
         faultWhileStderrIsHeld();
+    } else if (std.mem.eql(u8, args[1], "fault-stalled-report") or std.mem.eql(u8, args[1], "tool-fault-stalled-report")) {
+        stall_before_report = true;
+        triggerNullRead();
+    } else if (std.mem.eql(u8, args[1], "panic-stalled-report")) {
+        stall_before_report = true;
+        triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "tool-panic-stalled-report")) {
+        // The pool tools' panic (their `pub const panic` is
+        // FullPanic(BoundedStdHandler(n).panic)), called as FullPanic calls it.
+        stall_before_report = true;
+        crash_handler.BoundedStdHandler(2).panic("intentional tool panic", null);
     }
 }
