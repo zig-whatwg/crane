@@ -758,8 +758,14 @@ a snapshot; whole files), the commits must differ (one commit is `--same-commit`
 and toolchain rules hold. The tip's perf_bench drives both sides, so the window measures the harness;
 WINDOW says `same_console=1`. A lane uses it only when its identity lines show the console bytes one:
 the tip's and the base's repl, repl.modes and snapshot built in one mirror on one host, their sha256
-quoted. An instrument change also runs the base's harness over the same bytes (`--same-commit`, two
-copies of one console) and compares each row's instructions under the two harnesses.
+quoted - which happens only when the diff leaves build.zig alone (the tip's compile is then a cache hit of
+the base's). An edit to build.zig recompiles everything, and the two consoles are one program but never
+one file (lesson testing-two-hosts-builds-of-one-commit-match-in-loaded-bytes-not-in-sha256.md); such a
+lane ([ruling build435-11]) times two `--same-commit` A/As instead - the tip's harness over two copies of
+the tip console, the base's harness over two copies of the base console - proves the consoles one program
+by their loaded bytes, and compares each row's instructions across the two windows, with a `cost-base`
+ruling for the first window's base. An instrument change also runs the base's harness over the same
+bytes and compares each row's instructions under the two harnesses.
 
 **Where to build**:
 - Linux: server2 builds (server1 takes no lane builds); the tip console and the A/B runners go to
