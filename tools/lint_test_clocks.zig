@@ -20,10 +20,13 @@
 //!   calls `monotonicMillis`, `monotonicNanos`, `monotonicSeconds`,
 //!   `realMonotonicNs`, `wallMillis`, `wallNanos`, `wallSeconds`,
 //!   `nanoTimestamp`, `milliTimestamp`, `microTimestamp`, `untilNow`,
-//!   `unsafeCurrentTime`, `clock_gettime`, `mach_absolute_time` after a `.`;
-//!   `platform.monotonicNow(` (the host's; a Browser clock's
-//!   `.monotonicNow()` is controlled and not counted); `Timestamp.now(`,
-//!   `Timestamp.fromNow(`, `Instant.now(` and `Timer.start(`;
+//!   `unsafeCurrentTime`, `clock_gettime`, `mach_absolute_time`,
+//!   `getrusage` after a `.`; `platform.monotonicNow(` (the host's; a
+//!   Browser clock's `.monotonicNow()` is controlled and not counted);
+//!   `Timestamp.now(`, `Timestamp.fromNow(`, `Instant.now(`, `Timer.start(`,
+//!   `time.timestamp(`, and std.Io.Clock's `.now(` on `Clock`, `awake`,
+//!   `boot`, `real`, `cpu_process` and `cpu_thread` (CPU time is load's
+//!   too);
 //! - `js-clock`: `performance.now()` and `Date.now()` inside a string
 //!   literal - a script a test runs.
 //!
@@ -113,7 +116,7 @@ const host_reads = [_][]const u8{
     "monotonicMillis", "monotonicNanos",     "monotonicSeconds", "realMonotonicNs",
     "wallMillis",      "wallNanos",          "wallSeconds",      "nanoTimestamp",
     "milliTimestamp",  "microTimestamp",     "untilNow",         "unsafeCurrentTime",
-    "clock_gettime",   "mach_absolute_time",
+    "clock_gettime",   "mach_absolute_time", "getrusage",
 };
 
 /// `<receiver>.<name>(` pairs that read the host clock.
@@ -123,6 +126,16 @@ const qualified_reads = [_][2][]const u8{
     .{ "Timestamp", "fromNow" },
     .{ "Instant", "now" },
     .{ "Timer", "start" },
+    .{ "time", "timestamp" },
+    // std.Io.Clock's own reads: `std.Io.Clock.awake.now(io)`, a thread's CPU
+    // time (`cpu_thread`) - load moves CPU time too, through caches, the
+    // core's frequency and an SMT sibling.
+    .{ "Clock", "now" },
+    .{ "awake", "now" },
+    .{ "boot", "now" },
+    .{ "real", "now" },
+    .{ "cpu_process", "now" },
+    .{ "cpu_thread", "now" },
 };
 
 /// A script's reads of its clock.
@@ -532,6 +545,8 @@ test "every spelling of a host clock read counts: std.Io timestamps, timers, lib
         \\    _ = std.c.clock_gettime(.MONOTONIC, &ts);
         \\    _ = clock.wallMillis();
         \\    _ = clock.monotonicNanos();
+        \\    _ = std.Io.Clock.cpu_thread.now(io);
+        \\    _ = std.posix.getrusage(0);
         \\    _ = t;
         \\}
         \\
@@ -543,6 +558,8 @@ test "every spelling of a host clock read counts: std.Io timestamps, timers, lib
         .{ .line = 6, .column = 15, .kind = .host_clock },
         .{ .line = 7, .column = 15, .kind = .host_clock },
         .{ .line = 8, .column = 15, .kind = .host_clock },
+        .{ .line = 9, .column = 33, .kind = .host_clock },
+        .{ .line = 10, .column = 19, .kind = .host_clock },
     });
 }
 
