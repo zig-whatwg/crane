@@ -23987,6 +23987,10 @@ class CraneInspectorSession final : public v8_inspector::V8Inspector::Channel {
 public:
     using Send = void (*)(void* host, const uint8_t* utf8, size_t length);
 
+    /// `state` and `state_length` default to no saved state, so the existing
+    /// call (v8_InspectorSession_New, engine.inspectorConnect) is unchanged:
+    /// it still connects with an empty StringView, as before GH #420; only
+    /// v8_InspectorSession_NewWithState passes a state ([ruling crash420-6]).
     CraneInspectorSession(CraneInspector* owner, int group, Send send, void* host,
                           const uint8_t* state = nullptr, size_t state_length = 0)
         : owner_(owner), group_(group), send_(send), host_(host) {
