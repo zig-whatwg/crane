@@ -2823,6 +2823,7 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
     var ignored: std.ArrayList([]const u8) = .empty;
     var bad: std.ArrayList([]const u8) = .empty;
     var rulings: []Ruling = &.{};
+    var trains: std.ArrayList(TrainFile) = .empty;
     var dirs: std.StringArrayHashMapUnmanaged(void) = .empty;
     const text_of = struct {
         fn f(list: []const EvidenceFile, path: []const u8) ?[]const u8 {
@@ -2841,6 +2842,10 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
         const dir = std.fs.path.dirname(f.path) orelse ".";
         if (mem.eql(u8, f.path, "rulings.txt")) {
             rulings = try parseRulings(arena, f.text, &bad);
+            continue;
+        }
+        if (mem.eql(u8, base, "train.txt")) {
+            try trains.append(arena, .{ .path = f.path, .parsed = try parseTrain(arena, f.text) });
             continue;
         }
         if (dirs.contains(dir)) {
@@ -2912,7 +2917,7 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
         try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: no crane-remote header, not a wpt_ab or perf_bench window output", .{f.path}));
     }
     try abs.appendSlice(arena, window_abs.items);
-    return .{ .items = items.items, .abs = abs.items, .costs = costs.items, .rulings = rulings, .ignored = ignored.items, .bad_rulings = bad.items };
+    return .{ .items = items.items, .abs = abs.items, .costs = costs.items, .rulings = rulings, .ignored = ignored.items, .bad_rulings = bad.items, .trains = trains.items };
 }
 
 /// Why evidence at `tree` does not count for the tip, or null when it does
@@ -2938,6 +2943,34 @@ pub const Context = struct {
     issues: ?Issues = null,
     /// The tip's files (cached): where a FLAKY test's file is found.
     tip_files: ?[]const []const u8 = null,
+    /// The merge trains in the evidence, as each stands for this lane
+    /// (`checkTrain`, lane gate2).
+    trains: []const TrainStanding = &.{},
+
+    /// The train whose tree is `tree` - one that stands, if any does - or
+    /// null. The tip itself is never a train's tree: evidence there is the
+    /// lane's own.
+    fn trainAt(c: *Context, tree: []const u8) ?*const TrainStanding {
+        if (mem.eql(u8, tree, c.tip)) return null;
+        var found: ?*const TrainStanding = null;
+        for (c.trains) |*t| if (mem.eql(u8, t.tree, tree)) {
+            if (t.problem == null) return t;
+            if (found == null) found = t;
+        };
+        return found;
+    }
+
+    /// Whether run `it` stands for the tip: from a train when it ran at a
+    /// train's tree (lane gate2), else by `standing`.
+    fn standingOf(c: *Context, it: Item) !Standing {
+        if (c.trainAt(it.tree)) |t| {
+            const short = t.tree[0..@min(10, t.tree.len)];
+            if (!inTrainScope(it.kind, it.os)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at the train tree {s}: a train stands for a member's macOS native gate, macOS plain test-verify and release smoke only; {s} on {s} is the lane's own, at its tip", .{ short, kindName(it.kind), if (it.os) |o| @tagName(o) else "an unknown OS" }), .how = "" };
+            if (t.problem) |p| return .{ .problem = try std.fmt.allocPrint(c.arena, "at the train tree {s} ({s}): {s}", .{ short, t.file, p }), .how = "" };
+            return .{ .problem = null, .how = t.how };
+        }
+        return c.standing(it.tree, reachOf(it.kind));
+    }
 
     fn tipFiles(c: *Context) ![]const []const u8 {
         if (c.tip_files) |f| return f;
@@ -2985,6 +3018,9 @@ pub const Context = struct {
             if (files.len == 0) return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: no file of the tip is the test's, so whether the branch changes it cannot be told", .{ what, r.id }) };
             for (files) |p| if (c.lane_at_tip.contains(p))
                 return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: the branch changes {s}, the test's file: the flake may be the branch's", .{ what, r.id, p }) };
+            // A train's run: no member may change it either (lane gate2).
+            if (c.trainAt(it.tree)) |t| if (t.problem == null) for (files) |p| if (t.paths.contains(p))
+                return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: the train changes {s} (a member's file), the test's file: the flake may be the train's", .{ what, r.id, p }) };
             const t = mem.trim(u8, src, " ");
             try lines.append(c.arena, try std.fmt.allocPrint(c.arena, "{s} {s} {s} cleared by [ruling {s}]: issue #{d} open; seen at main {s}; {s} unchanged by the branch; {s}; {s}", .{ f.kind.word(), f.suite, f.name, r.id, k.issue, commit[0..10], try mem.join(c.arena, ", ", files), f.shown, t[0..@min(t.len, 240)] }));
         }
@@ -3786,8 +3822,37 @@ pub fn writeVerifyPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []con
 
 // ---------------------------------------------------------------------------
 // The merge train (the user's decision of 2026-12-14 2:23 PM ET, "1 yes";
-// lane gate2, [ruling gate2-1]).
+// lane gate2, [ruling gate2-1]). When several lanes are ready, the
+// integrator merges their tips onto main in one tree - the train - and runs
+// the macOS native gate (test, test-browser, the wpt-runner build), macOS
+// plain test-verify (-Dverify-files naming every member's changed tests:
+// main's addition to the decision) and the release smoke ONCE there. That
+// evidence counts for every member, because the train's tree is exactly the
+// tree that merges: main fast-forwards to it. Each member's Linux gates,
+// verify under ThreadSanitizer, check-cross-links, A/B and cost pair stay
+// its own, at its own tip. Start with pairs (`train_max_members`); a red
+// train is split and re-run (docs/agents/working-on-crane.md, "The merge
+// train").
+//
+// merge_gate learns of a train from a `train.txt` in the member's evidence
+// (the integrator copies the train's directory - train.txt and the train's
+// crane-remote logs - into each member's evidence):
+//
+//   train <the train tree's full commit id>
+//   member <lane> <its tip's full commit id>     (one line per member)
+//
+// and believes it only as far as git shows it (`checkTrain`): the lane is a
+// member with exactly this tip; every member's tip is in the train tree;
+// main is an ancestor of the train tree (main moved past it: the train is
+// not the tree that merges); the train is main plus its members and nothing
+// else (every path that differs between main and the train is a member's,
+// and none of a member's paths differs between its tip and the train); the
+// members' files are disjoint, and their WPT areas (each one's A/B plan from
+// the A/B map at the merge base, `abAreasOverlap`); a pair at most. A run
+// stands from a train only at exactly its tree, and only for the kinds
+// `inTrainScope` names.
 
+/// "Start with pairs" (the user, 2026-12-14). Raising it is main's ruling.
 pub const train_max_members = 2;
 
 pub const TrainMember = struct { lane: []const u8, tip: []const u8 };
@@ -3800,20 +3865,206 @@ pub const Train = struct {
 pub const ParsedTrain = union(enum) { ok: Train, bad: []const u8 };
 
 pub fn parseTrain(arena: Allocator, text: []const u8) !ParsedTrain {
-    _ = arena;
-    _ = text;
-    return .{ .bad = "stub" };
+    var tree: ?[]const u8 = null;
+    var members: std.ArrayList(TrainMember) = .empty;
+    var lines = mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (lines.next()) |raw| {
+        n += 1;
+        const l = mem.trim(u8, raw, " \t\r");
+        if (l.len == 0 or l[0] == '#') continue;
+        var words = mem.tokenizeAny(u8, l, " \t");
+        const keyword = words.next().?;
+        var rest: [2][]const u8 = .{ "", "" };
+        var count: usize = 0;
+        while (words.next()) |w| {
+            if (count < rest.len) rest[count] = w;
+            count += 1;
+        }
+        if (mem.eql(u8, keyword, "train")) {
+            if (count != 1 or !isFullSha(rest[0])) return .{ .bad = try std.fmt.allocPrint(arena, "line {d}: `train <tree>` takes the train tree's full commit id: {s}", .{ n, l }) };
+            if (tree != null) return .{ .bad = try std.fmt.allocPrint(arena, "line {d}: a second `train` line", .{n}) };
+            tree = rest[0];
+        } else if (mem.eql(u8, keyword, "member")) {
+            if (count != 2 or !isFullSha(rest[1])) return .{ .bad = try std.fmt.allocPrint(arena, "line {d}: `member <lane> <tip>` takes the lane and its tip's full commit id: {s}", .{ n, l }) };
+            for (members.items) |m| if (mem.eql(u8, m.lane, rest[0]))
+                return .{ .bad = try std.fmt.allocPrint(arena, "line {d}: {s} is a member twice", .{ n, rest[0] }) };
+            try members.append(arena, .{ .lane = rest[0], .tip = rest[1] });
+        } else return .{ .bad = try std.fmt.allocPrint(arena, "line {d}: neither `train <tree>` nor `member <lane> <tip>`: {s}", .{ n, l }) };
+    }
+    const t = tree orelse return .{ .bad = "no `train <tree>` line" };
+    if (members.items.len == 0) return .{ .bad = "no `member <lane> <tip>` line" };
+    return .{ .ok = .{ .tree = t, .members = members.items } };
 }
 
 pub const TrainFile = struct { path: []const u8, parsed: ParsedTrain };
 
+/// Whether a run of `kind` on `os` may stand from a train: the macOS native
+/// gate, macOS plain test-verify and the release smoke ([ruling gate2-1]).
+pub fn inTrainScope(kind: NativeKind, os: ?Os) bool {
+    const o = os orelse return false;
+    if (o != .macos) return false;
+    return switch (kind) {
+        .test_all, .test_browser, .wpt_runner, .verify_plain, .smoke => true,
+        .verify_tsan, .cross_links => false,
+    };
+}
+
+/// Whether two WPT areas meet: the same directory or file, or one under the
+/// other ("dom" takes "dom/nodes", not "domparsing").
+fn areasMeet(x: []const u8, y: []const u8) bool {
+    const a = mem.trim(u8, x, "/");
+    const b = mem.trim(u8, y, "/");
+    return mem.eql(u8, a, b) or ab_dirs.under(a, b) or ab_dirs.under(b, a);
+}
+
+/// Why two members' A/B plans (`deriveAb`) share a WPT area, or null: a
+/// WIDE plan meets every plan that needs an A/B; else a directory or a
+/// changed Crane test of one meets one of the other's. A plan that needs no
+/// A/B, or the sample alone, has no area of its own.
 pub fn abAreasOverlap(arena: Allocator, a_lane: []const u8, a: ab_dirs.Plan, b_lane: []const u8, b: ab_dirs.Plan) !?[]const u8 {
-    _ = arena;
-    _ = a_lane;
-    _ = a;
-    _ = b_lane;
-    _ = b;
+    if (!a.required() or !b.required()) return null;
+    if (a.wide) return try std.fmt.allocPrint(arena, "{s}'s A/B is the whole worklist (a WIDE path)", .{a_lane});
+    if (b.wide) return try std.fmt.allocPrint(arena, "{s}'s A/B is the whole worklist (a WIDE path)", .{b_lane});
+    for ([_][]const []const u8{ a.dirs, a.crane }) |xs| for (xs) |x| {
+        for ([_][]const []const u8{ b.dirs, b.crane }) |ys| for (ys) |y| {
+            if (areasMeet(x, y)) return try std.fmt.allocPrint(arena, "{s}'s {s} and {s}'s {s}", .{ a_lane, x, b_lane, y });
+        };
+    };
     return null;
+}
+
+/// A train as it stands for the lane being gated (`checkTrain`).
+pub const TrainStanding = struct {
+    file: []const u8,
+    /// The train tree, resolved (as written when it is no commit here).
+    tree: []const u8,
+    /// Null: it stands; else why it counts for no gate of the lane.
+    problem: ?[]const u8,
+    /// How a run at its tree stands (the OK lines).
+    how: []const u8 = "",
+    /// What git showed it is (the NOTE line).
+    detail: []const u8 = "",
+    /// Every member's changed paths: a FLAKY's test file is checked
+    /// against them, not the lane's alone.
+    paths: PathSet = .empty,
+};
+
+/// `set`'s paths, sorted: a report names the same path on every machine.
+fn sortedPaths(arena: Allocator, set: PathSet) ![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    var it = set.keyIterator();
+    while (it.next()) |k| try list.append(arena, k.*);
+    mem.sort([]const u8, list.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return list.items;
+}
+
+/// Train `t` (from `file`) checked against git for `lane` at the context's
+/// tip.
+pub fn checkTrain(c: *Context, t: Train, file: []const u8, lane: []const u8, policy: CostPolicy) !TrainStanding {
+    const a = c.arena;
+    var out: TrainStanding = .{ .file = file, .tree = t.tree, .problem = null };
+    var members_text: std.ArrayList(u8) = .empty;
+    for (t.members, 0..) |m, k| try members_text.print(a, "{s}{s} {s}", .{ if (k > 0) ", " else "", m.lane, m.tip[0..@min(10, m.tip.len)] });
+    const tree = (try c.git.resolve(a, t.tree)) orelse {
+        out.problem = try std.fmt.allocPrint(a, "names {s}, which is no commit here", .{t.tree});
+        return out;
+    };
+    out.tree = tree;
+    if (t.members.len > train_max_members) {
+        out.problem = try std.fmt.allocPrint(a, "{d} members: a train holds at most {d} (\"start with pairs\", the user's decision of 2026-12-14; [ruling gate2-1])", .{ t.members.len, train_max_members });
+        return out;
+    }
+    const me = for (t.members) |m| {
+        if (mem.eql(u8, m.lane, lane)) break m;
+    } else {
+        out.problem = try std.fmt.allocPrint(a, "{s} is not a member (members: {s})", .{ lane, members_text.items });
+        return out;
+    };
+    const my_tip = (try c.git.resolve(a, me.tip)) orelse me.tip;
+    if (!mem.eql(u8, my_tip, c.tip)) {
+        out.problem = try std.fmt.allocPrint(a, "its member line names {s} for {s}, not the tip {s}: the train merges that tip, not this one", .{ me.tip[0..@min(10, me.tip.len)], lane, c.tip[0..10] });
+        return out;
+    }
+    // Each member's tip is in the train tree.
+    var tips: std.ArrayList([]const u8) = .empty;
+    for (t.members) |m| {
+        const tip = (try c.git.resolve(a, m.tip)) orelse {
+            out.problem = try std.fmt.allocPrint(a, "{s}'s tip {s} is no commit here", .{ m.lane, m.tip[0..10] });
+            return out;
+        };
+        if (!try c.git.isAncestor(a, tip, tree)) {
+            out.problem = try std.fmt.allocPrint(a, "{s}'s tip {s} is not in the train tree", .{ m.lane, tip[0..10] });
+            return out;
+        }
+        try tips.append(a, tip);
+    }
+    // Main has not moved past it: main fast-forwards to the train tree.
+    if (!try c.git.isAncestor(a, c.main_ref, tree)) {
+        out.problem = try std.fmt.allocPrint(a, "{s} is not an ancestor of the train tree: main moved after the train was built, so the train is not the tree that merges (rebuild it on main and run its gates again)", .{c.main_ref});
+        return out;
+    }
+    // The members' files are disjoint.
+    var owner: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var member_paths: std.ArrayList([]const []const u8) = .empty;
+    for (t.members, tips.items) |m, tip| {
+        const paths = try sortedPaths(a, try c.laneSet(tip));
+        try member_paths.append(a, paths);
+        for (paths) |p| {
+            const gop = try owner.getOrPut(a, p);
+            if (gop.found_existing) {
+                out.problem = try std.fmt.allocPrint(a, "{s} is changed by both {s} and {s}: a train's members change disjoint files", .{ p, gop.value_ptr.*, m.lane });
+                return out;
+            }
+            gop.value_ptr.* = m.lane;
+            try out.paths.put(a, p, {});
+        }
+    }
+    // The train is main plus its members, and nothing else.
+    for (try c.git.names(a, c.main_ref, tree, null)) |p| if (!owner.contains(p)) {
+        out.problem = try std.fmt.allocPrint(a, "{s} differs between main and the train tree, and no member changes it: the train is not main plus its members", .{p});
+        return out;
+    };
+    for (t.members, tips.items) |m, tip| {
+        const set = try c.laneSet(tip);
+        for (try c.git.names(a, tip, tree, null)) |p| if (set.contains(p)) {
+            out.problem = try std.fmt.allocPrint(a, "{s}, a file {s} changes, differs between its tip and the train tree (main changed it too, or the train's merge did): merge main into {s} and rebuild the train", .{ p, m.lane, m.lane });
+            return out;
+        };
+    }
+    // Their WPT areas are disjoint.
+    var areas: []const u8 = "their WPT areas disjoint";
+    if (policy.ab_dirs == null) areas = "no A/B map at the merge base: WPT areas not compared" else {
+        var plans: std.ArrayList(ab_dirs.Plan) = .empty;
+        for (t.members, tips.items, member_paths.items) |m, tip, paths| {
+            const base = (try c.git.mergeBase(a, tip, c.main_ref)) orelse {
+                out.problem = try std.fmt.allocPrint(a, "{s}'s tip {s} has no merge base with {s}", .{ m.lane, tip[0..10], c.main_ref });
+                return out;
+            };
+            switch (try deriveAb(a, c.git, base, tip, paths, policy)) {
+                .unmapped => {},
+                .bad => |why| {
+                    out.problem = try std.fmt.allocPrint(a, "{s}'s WPT areas cannot be read: {s}", .{ m.lane, why });
+                    return out;
+                },
+                .none => |p| try plans.append(a, p),
+                .need => |n| try plans.append(a, n.plan),
+            }
+        }
+        if (plans.items.len == t.members.len) for (plans.items, 0..) |p, i| for (plans.items[i + 1 ..], i + 1..) |q, j| {
+            if (try abAreasOverlap(a, t.members[i].lane, p, t.members[j].lane, q)) |why| {
+                out.problem = try std.fmt.allocPrint(a, "the members' WPT areas overlap: {s}", .{why});
+                return out;
+            }
+        };
+    }
+    out.how = try std.fmt.allocPrint(a, "the train {s} (members {s}): the tree that merges", .{ tree[0..10], members_text.items });
+    out.detail = try std.fmt.allocPrint(a, "{s} plus its members, their files disjoint; {s}", .{ c.main_ref, areas });
+    return out;
 }
 
 pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, policy: CostPolicy) !Report {
@@ -3843,6 +4094,22 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         r.used = true;
         try report.refused("ruling {s}: rulings.txt:{d}: evidence-stands never covers a test file or a gate data file: {s} needs its own run", .{ r.id, r.line_no, key.path });
     }
+
+    // 0. Merge trains (lane gate2, [ruling gate2-1]): each train.txt,
+    // believed only as far as git shows it.
+    var train_list: std.ArrayList(TrainStanding) = .empty;
+    for (ev.trains) |tf| switch (tf.parsed) {
+        .bad => |why| try report.refused("train file {s}: {s}", .{ tf.path, why }),
+        .ok => |t| {
+            const ts = try checkTrain(&ctx, t, tf.path, opts.lane, policy);
+            const short = ts.tree[0..@min(10, ts.tree.len)];
+            if (ts.problem) |p| {
+                try report.note("train {s} ({s}): counts for no gate of {s}: {s}", .{ short, tf.path, opts.lane, p });
+            } else try report.note("train {s} ({s}): {s}; stands for {s}'s macOS native gate, its macOS plain test-verify and the release smoke ({s})", .{ short, tf.path, ts.how, opts.lane, ts.detail });
+            try train_list.append(arena, ts);
+        },
+    };
+    ctx.trains = train_list.items;
 
     // 1. Native gates and the smoke, per OS.
     const Need = struct { kind: NativeKind, os: ?Os };
@@ -3904,7 +4171,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                     } else false;
                     if (!covered) break :blk try std.fmt.allocPrint(arena, "its -Dverify-files does not name {s}", .{t});
                 };
-                const st = try ctx.standing(cand.tree, reachOf(cand.kind));
+                const st = try ctx.standingOf(cand);
                 if (st.problem) |p| break :blk p;
                 runs += 1;
                 const newer = if (gate) |g| cand.stamp > g.stamp or (cand.stamp == g.stamp and mem.eql(u8, cand.file, g.file) and cand.order > g.order) else true;
