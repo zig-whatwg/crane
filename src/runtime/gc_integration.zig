@@ -342,7 +342,7 @@ pub const DeferredTeardown = struct {
     freed_total: usize = 0,
     /// Of `freed_total`, the nodes `runFreshTrees` freed inside callbacks.
     freed_in_callbacks: usize = 0,
-    probe: TeardownProbe = .{}, // a test build's counts and hook; no byte in any other
+    probe: if (builtin.is_test) TeardownProbe else void = if (builtin.is_test) .{} else {}, // a test build's counts and hook (TeardownProbe); void in any other
     /// Nodes a slice frees at most.
     pub const slice_budget: usize = 512;
     /// THE IN-TASK BOUND IN BYTES (lane mem1, follow-up A): past
@@ -1683,16 +1683,22 @@ pub fn TypedFinalizer(comptime T: type) type {
 
 const builtin = @import("builtin");
 
-/// What a test build counts on an agent's queue, and the hook it calls - nothing
-/// outside one, as TaskSink's and the timer manager's probes (task_sink.zig,
-/// native_timer.zig `Probe`). Its subject is how far a script ran after an
+/// What a test build counts on an agent's queue, and the hook it calls: the
+/// queue's `probe`, whose type is `void` outside a test build, so it holds no
+/// byte and costs no instruction there, as TaskSink's and the timer manager's
+/// probes (task_sink.zig, native_timer.zig `Probe`). Its type is chosen in the
+/// field itself and this struct is named nowhere else outside a test build, so
+/// a release build analyzes nothing more than before it - the same loaded
+/// bytes ([ruling flk441-1]; a conditional type made `struct {}` per build,
+/// and that new type alone renumbered every generic instance's name in the
+/// invariant messages). Its subject is how far a script ran after an
 /// interrupt's abort was asked in it (engine.abortInterruptedScript): V8 delivers
 /// a termination asked for inside an interrupt only at the NEXT interrupt check,
 /// so the script runs on to that check - however near or far its tier puts it -
 /// and a test pins that by the binding entries made in between, not by a time
 /// (tests/devtools/cdp429_abort_interpreted_loop_test.zig, GH #429 and #441).
 /// Written and read on the agent's thread only.
-pub const TeardownProbe = if (builtin.is_test) struct {
+pub const TeardownProbe = struct {
     /// Binding entries (`enterAlgorithm`): every call from script into a
     /// platform object - an operation, an attribute, a constructor.
     binding_entries: u64 = 0,
@@ -1724,9 +1730,9 @@ pub const TeardownProbe = if (builtin.is_test) struct {
         self.entries_after_abort = self.binding_entries - asked_at;
         self.abort_asked_at = null;
     }
-} else struct {};
+};
 
 comptime {
     // No byte of a queue outside a test build.
-    if (!builtin.is_test) std.debug.assert(@sizeOf(TeardownProbe) == 0);
+    if (!builtin.is_test) std.debug.assert(@sizeOf(@FieldType(DeferredTeardown, "probe")) == 0);
 }
