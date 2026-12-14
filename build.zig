@@ -913,6 +913,95 @@ fn checkNoEnvironmentCopies(b: *std.Build, check: *std.Build.Step) void {
     }
 }
 
+/// Fail `check` for each compile one of whose modules is built for a target
+/// other than the compile's own (GitHub #458). Zig builds every module of a
+/// compilation in one program, and the self-hosted x86_64 backend keeps the
+/// stack aligned for the code it emits: a module built for a baseline CPU
+/// keeps its frames 16-byte aligned, and a caller of std built for the
+/// native CPU then reaches an AVX store to a 32-byte stack slot on a 16-byte
+/// boundary - a General protection fault (the codegen tool, a host program,
+/// imported the build target's modules: under -Dcpu=baseline its check
+/// crashed in std.mem.containsAtLeastScalar). A program built for the host
+/// imports modules built for the host. Walks what the top-level steps reach;
+/// a module that names no target takes its compile's.
+fn checkOneTargetPerCompile(b: *std.Build, check: *std.Build.Step) void {
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    var stack: std.ArrayList(*std.Build.Step) = .empty;
+    for (b.top_level_steps.values()) |top| stack.append(b.allocator, &top.step) catch @panic("OOM");
+    while (stack.pop()) |step| {
+        if ((seen.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        if (step.cast(std.Build.Step.Compile)) |compile| if (compile.root_module.resolved_target) |own| {
+            var modules: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
+            var pending: std.ArrayList(*std.Build.Module) = .empty;
+            pending.appendSlice(b.allocator, compile.root_module.import_table.values()) catch @panic("OOM");
+            while (pending.pop()) |module| {
+                if ((modules.getOrPut(b.allocator, module) catch @panic("OOM")).found_existing) continue;
+                if (module.resolved_target) |theirs| if (!sameTarget(b, own, theirs)) check.dependOn(&b.addFail(b.fmt(
+                    "'{s}' is built for {s} but imports {s}, built for {s}: one program builds every module for its own target (GitHub #458; a host program imports modules built for b.graph.host)",
+                    .{ compile.name, targetName(b, own), moduleRootName(b, module), targetName(b, theirs) },
+                )).step);
+                pending.appendSlice(b.allocator, module.import_table.values()) catch @panic("OOM");
+            }
+        };
+        for (step.dependencies.items) |dependency| stack.append(b.allocator, dependency) catch @panic("OOM");
+    }
+}
+
+/// `module` as a program built for the host imports it (GitHub #458): the
+/// module itself when it is built for the host already or names no target
+/// (then it takes its importer's), else a copy built for the host whose
+/// imports are copied the same way - one copy per module (`copies`, which a
+/// cycle of imports reaches again). Only a module of Zig code is copied - it
+/// may link the C library, which each compile takes for its own target; one
+/// that compiles C or links anything else belongs to its target, and the
+/// configuration fails, naming it.
+fn forHost(b: *std.Build, copies: *std.AutoHashMapUnmanaged(*std.Build.Module, *std.Build.Module), module: *std.Build.Module) *std.Build.Module {
+    const target = module.resolved_target orelse return module;
+    if (sameTarget(b, target, b.graph.host)) return module;
+    if (copies.get(module)) |copy| return copy;
+    if (module.link_objects.items.len != 0 or module.include_dirs.items.len != 0 or module.c_macros.items.len != 0 or
+        module.lib_paths.items.len != 0 or module.frameworks.count() != 0 or module.link_libcpp == true)
+        std.debug.panic("build.zig forHost: {s} compiles or links more than Zig code, so a host program cannot import a copy of it (GitHub #458)", .{moduleRootName(b, module)});
+    const copy = b.createModule(.{
+        .root_source_file = module.root_source_file,
+        .target = b.graph.host,
+        .optimize = module.optimize,
+        .link_libc = module.link_libc,
+        .single_threaded = module.single_threaded,
+        .strip = module.strip,
+        .unwind_tables = module.unwind_tables,
+        .dwarf_format = module.dwarf_format,
+        .code_model = module.code_model,
+        .stack_protector = module.stack_protector,
+        .stack_check = module.stack_check,
+        .sanitize_c = module.sanitize_c,
+        .sanitize_thread = module.sanitize_thread,
+        .fuzz = module.fuzz,
+        .valgrind = module.valgrind,
+        .pic = module.pic,
+        .red_zone = module.red_zone,
+        .omit_frame_pointer = module.omit_frame_pointer,
+        .error_tracing = module.error_tracing,
+        .no_builtin = module.no_builtin,
+    });
+    copies.put(b.allocator, module, copy) catch @panic("OOM");
+    var imports = module.import_table.iterator();
+    while (imports.next()) |entry| copy.addImport(entry.key_ptr.*, forHost(b, copies, entry.value_ptr.*));
+    return copy;
+}
+
+/// Whether two resolved targets build the same machine code: the same
+/// triple (architecture, operating system and its versions, ABI), CPU model
+/// and CPU features.
+fn sameTarget(b: *std.Build, x: std.Build.ResolvedTarget, y: std.Build.ResolvedTarget) bool {
+    return std.mem.eql(u8, targetName(b, x), targetName(b, y)) and x.result.cpu.features.eql(y.result.cpu.features);
+}
+
+/// A target as a report names it: Zig's triple and the CPU model.
+fn targetName(b: *std.Build, target: std.Build.ResolvedTarget) []const u8 {
+    return b.fmt("{s} ({s})", .{ target.result.zigTriple(b.allocator) catch @panic("OOM"), target.result.cpu.model.name });
+}
+
 /// Whether `run` runs an executable the engine was linked into - its
 /// producer (`addRunArtifact`) or an artifact on its command line (the test
 /// launcher runs a test executable that way) - by the build's own record of
@@ -2114,10 +2203,21 @@ fn addAloneCheck(
     const exe = makeTestExe(builder, empty, name, target, modules, runs_engine, launch, engine_link);
     const config = suiteConfig(launch.engine, dir_name);
     _ = useCraneTestRunner(builder, exe, launch.engine, name, config.state_checks, config.standalone_runtime, &.{}, false, launch.log_level);
-    // Linked: a compile whose binary nothing asks for never reaches the
-    // linker (-fno-emit-bin).
-    _ = exe.getEmittedBin();
+    linkCheck(exe);
     check.dependOn(&exe.step);
+}
+
+/// A link check's executable (`addAloneCheck`, and tests/cli/mcp_flags_test.zig
+/// alone): LINKED - a compile whose binary nothing asks for runs with
+/// -fno-emit-bin and never reaches the linker - and never run, so built
+/// without debug information (GitHub #445). Stripping changes no symbol the
+/// link resolves, so a check fails exactly where it failed before; what it
+/// drops is what nobody reads: a gate's 16 link checks wrote 2.9 GB on the
+/// pool's build host (each 196 MB, 140 MB stripped), every gate after a src/
+/// change.
+fn linkCheck(exe: *std.Build.Step.Compile) void {
+    exe.root_module.strip = true;
+    _ = exe.getEmittedBin();
 }
 
 /// A test executable rooted at `root`, with `modules`, the shared fixtures'
@@ -2589,10 +2689,11 @@ pub fn build(b: *std.Build) void {
     const sanitize_thread_option = b.option(bool, "sanitize-thread", "Build every test executable with ThreadSanitizer (Crane's own modules; not the C libraries, the engine's prebuilt archives or the engine adapter's own C++) and run it so a race crashes its test (TSAN_OPTIONS=halt_on_error=1)") orelse false;
     // How the test executables and the snapshot generator link the engine:
     // the same engine as the products, linked as into a thread-sanitized
-    // artifact under -Dsanitize-thread. Never the production artifacts' way
-    // (wpt_runner, repl, gc_bench: checkLinkedC holds every C library they
-    // link to their modes).
-    const tests_engine_link: engine_build.Link = .{ .engine = &engine, .request = .{ .thread_sanitized = sanitize_thread_option } };
+    // artifact under -Dsanitize-thread, and as one of many artifacts of one
+    // configuration, whose engine sources are compiled once (GitHub #445).
+    // Never the production artifacts' way (wpt_runner, repl, gc_bench:
+    // checkLinkedC holds every C library they link to their modes).
+    const tests_engine_link: engine_build.Link = .{ .engine = &engine, .request = .{ .thread_sanitized = sanitize_thread_option, .one_of_many = true } };
 
     // ========================================================================
     // BUILD OPTIONS
@@ -5008,6 +5109,12 @@ pub fn build(b: *std.Build) void {
     // WEBIDL TOOLS
     // ========================================================================
 
+    // The WebIDL tools run on the HOST, so they import the graph's modules
+    // built for the host (`forHost`, GitHub #458): built for `target` they
+    // made one program of two CPUs, and under -Dcpu=baseline the codegen
+    // check crashed (check-one-target holds it).
+    var host_copies: std.AutoHashMapUnmanaged(*std.Build.Module, *std.Build.Module) = .empty;
+
     // Codegen tool
     const codegen_exe = b.addExecutable(.{
         .name = "codegen",
@@ -5019,9 +5126,9 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "codegen", .module = codegen_mod },
-                .{ .name = "webidl", .module = webidl_mod },
-                .{ .name = "infra", .module = infra_mod },
+                .{ .name = "codegen", .module = forHost(b, &host_copies, codegen_mod) },
+                .{ .name = "webidl", .module = forHost(b, &host_copies, webidl_mod) },
+                .{ .name = "infra", .module = forHost(b, &host_copies, infra_mod) },
             },
         }),
     });
@@ -5097,8 +5204,8 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "codegen", .module = codegen_mod },
-                .{ .name = "webidl", .module = webidl_mod },
+                .{ .name = "codegen", .module = forHost(b, &host_copies, codegen_mod) },
+                .{ .name = "webidl", .module = forHost(b, &host_copies, webidl_mod) },
             },
         }),
     });
@@ -5658,7 +5765,7 @@ pub fn build(b: *std.Build) void {
             // for runs with -fno-emit-bin and never reaches the linker - the
             // first form of this check passed with the fix removed for that
             // reason alone.
-            _ = alone.getEmittedBin();
+            linkCheck(alone);
             test_selection.alone_check.?.dependOn(&alone.step);
         }
     }
@@ -7968,6 +8075,25 @@ pub fn build(b: *std.Build) void {
     // No Run step replays the configure-time environment from a cached
     // configuration (checkNoEnvironmentCopies): part of check-configure-cache.
     checkNoEnvironmentCopies(b, configure_environment_step);
+
+    // Every compile builds all its modules for its own target (GitHub #458),
+    // checked in this configuration and - part of the whole test run - in
+    // one whose target is not the host's: a native configuration's target IS
+    // the host's, which hides a host program that imports the target's
+    // modules, so the check also configures this build under -Dcpu=baseline,
+    // as the release builds are made (configures only; nothing is built).
+    const one_target_step = b.step("check-one-target", "Check that every program builds all its modules for its own target - a host tool never imports the build target's modules (configures only; nothing is built)");
+    checkOneTargetPerCompile(b, one_target_step);
+    if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) {
+        const baseline_check = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "check-one-target", "-Dcpu=baseline", b.fmt("-Dengine={t}", .{engine.name}) });
+        baseline_check.setName("check-one-target under -Dcpu=baseline");
+        baseline_check.addArg("--cache-dir");
+        baseline_check.addDirectoryArg2(std.Build.LazyPath.cache_root, .{ .make_absolute = true });
+        baseline_check.setCwd(b.path("."));
+        baseline_check.has_side_effects = true;
+        test_step.dependOn(one_target_step);
+        test_step.dependOn(&baseline_check.step);
+    }
 
     // The kit's system library: whatever is built, its WebSocket check
     // runs with it, as the configure-time warning it replaces did - but for
