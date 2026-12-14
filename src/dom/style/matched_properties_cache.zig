@@ -211,6 +211,10 @@ pub const MatchedPropertiesCache = struct {
     /// The content keys of own-block resolutions that were given no entry
     /// (`admits`), one tag per slot; held only while `second_sighting`.
     seen: ?*[seen_slots]u32 = null,
+    /// GH #426: the custom-property records cascades resolved, by what they
+    /// read (css/custom_store_cache.zig), handed to every cascade of this
+    /// cache's miss path with the generation its lookups carry.
+    custom_store: css.custom_store_cache.StoreCache,
 
     /// Tuning values, not spec facts: chosen to match the sizes the cited
     /// engines publish for their own caches (Blink's
@@ -270,19 +274,22 @@ pub const MatchedPropertiesCache = struct {
 
     pub fn create(allocator: Allocator) Allocator.Error!*MatchedPropertiesCache {
         const self = try allocator.create(MatchedPropertiesCache);
-        self.* = .{ .allocator = allocator };
+        self.* = .{ .allocator = allocator, .custom_store = .init(allocator) };
         return self;
     }
 
     pub fn destroy(self: *MatchedPropertiesCache) void {
+        self.custom_store.deinit();
         self.clear();
         self.buckets.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
     fn release(self: *MatchedPropertiesCache, entry: Entry) void {
+        noteHeldStyle(entry.holder, .release);
         entry.holder.destroy();
         if (entry.hit) |hit| {
+            noteHeldStyle(hit.parent, .release);
             hit.parent.destroy();
             for (hit.own) |*block| block.deinit();
             self.allocator.free(hit.own);
@@ -471,7 +478,10 @@ pub const MatchedPropertiesCache = struct {
     fn makeEntry(self: *MatchedPropertiesCache, lookup: Lookup, parent_non_inherited: ?bool, style: *const ComputedStyle) Allocator.Error!Entry {
         const holder = try style.clone(self.allocator);
         errdefer holder.destroy();
-        const non_inherited = parent_non_inherited orelse return .{ .holder = holder, .last_used = self.tick() };
+        const non_inherited = parent_non_inherited orelse {
+            noteHeldStyle(holder, .hold);
+            return .{ .holder = holder, .last_used = self.tick() };
+        };
         const hit = try self.allocator.create(Correspondence);
         errdefer self.allocator.destroy(hit);
         const matched = try self.allocator.dupe(Matched, lookup.matched);
@@ -495,7 +505,20 @@ pub const MatchedPropertiesCache = struct {
             .inputs = lookup.inputs,
             .parent_non_inherited = non_inherited,
         };
+        noteHeldStyle(holder, .hold);
+        noteHeldStyle(hit.parent, .hold);
         return .{ .holder = holder, .last_used = self.tick(), .hit = hit };
+    }
+
+    /// GH #426: the custom property records a kept style holds are a cache's
+    /// references (CustomProperties.cache_holds), so the custom-property
+    /// store can tell a record no element holds any more from one that only
+    /// caches keep alive.
+    fn noteHeldStyle(style: *const ComputedStyle, comptime what: enum { hold, release }) void {
+        for ([_]?*css.custom_properties.CustomProperties{ style.custom, style.custom_own }) |record| switch (what) {
+            .hold => css.custom_properties.CustomProperties.noteCacheHold(record),
+            .release => css.custom_properties.CustomProperties.noteCacheRelease(record),
+        };
     }
 
     /// Keep the `prune_target` most recently used entries (as Blink's
