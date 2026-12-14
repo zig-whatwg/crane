@@ -1,0 +1,105 @@
+crane-remote: load119-ms placed on chat2.local (build slot 1; waited 1s; est 165 min from own history)
+rsync(94764): warning: crane-work/load119-ms//./jsengines: not empty, cannot delete
+crane-remote: job pid 94950 on chat2.local; its output: /Users/bcardarella/crane-work/load119-ms/tmp/crane-remote-94909.log (printed when it ends)
+crane-remote: tree 95e9fad59cb3750f3cd2147a5c7b2ed9849b153b clean
+crane-remote: host chat2.local os macos mirror load119-ms job 20261214T054913-57263-6950 at 12:49 AM ET 2026-12-14
+crane-remote: command: zig build wpt-runner -j2 --summary line; zig build test -j2 -Dlaunch-seed=random --summary line; zig build test-browser -j2 --summary line; zig build test-verify -j2 -Dverify-files=tests/html/load119_sheet_checks_test.zig,tests/html/load119_is_bucket_walk_test.zig,tests/html/load119_attribute_bucket_test.zig,tests/dom/load119_is_bucket_test.zig,tests/html/load119_same_host_load_test.zig --summary line; zig build test-verify -j2 -Dverify-files=tests/html/load119_sheet_checks_test.zig,tests/html/load119_is_bucket_walk_test.zig,tests/html/load119_attribute_bucket_test.zig,tests/dom/load119_is_bucket_test.zig,tests/html/load119_same_host_load_test.zig -Dsanitize-thread --summary line
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+Build Summary: 153/153 steps succeeded
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+engine boundary: 0 references in 0 files, none above the baseline.
+[build443 fixture: 380 lines of the job's output cut here]
+test_launcher: tests-release: seed 0x3325e73de2edd43c, batch 10: PASS 164 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 38.6 s, child CPU 22.1 s, 17 processes, peak child RSS 41 MB
+failed command: cd . && /Users/bcardarella/crane-caches/load119-ms/o/ee4911bcaa11dabbd9e8a343b889da00/test_launcher /Users/bcardarella/crane-caches/load119-ms/o/5f687bee73f38e5376877ddb70c5ba0c/tests-release --name=tests-release --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-release.jsonl --timings=tmp/test-launch/tests-release.jsonl --cache-dir=/Users/bcardarella/crane-caches/load119-ms --seed=0x49290011 --listen=-
+
+test
++- test tests-css 1886 pass, 1 skip, 1 fail (1888 total)
+test_launcher: tests-css: seed 0xc45fd0d8ad363cc1, batch 10: PASS 1886 SKIP 1 FAIL 0 ORDER-DEPENDENT 1 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 96.2 s, child CPU 552.8 s, 192 processes, peak child RSS 165 MB
+  replay: test_launcher /Users/bcardarella/crane-caches/load119-ms/o/92b4c6e0e4f96643821850c1ee3516fe/tests-css --seed=0xc45fd0d8ad363cc1 --batch=10
+error: 'cprop1_store_cache_test.test.a store whose entries never serve keeps first sightings out, and keeps them again once lookups hit' failed:
+       ORDER-DEPENDENT cprop1_store_cache_test.test.a store whose entries never serve keeps first sightings out, and keeps them again once lookups hit (first run: fail, batch 180 position 7, seed 0xc45fd0d8ad363cc1; alone: pass pass; after the tests before it in its process (from position 0): fail)
+       expected 64, found 65
+       the test failed: error.TestExpectedEqual
+       /Users/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/testing.zig:93:17: 0x10082a917 in expectEqualInner__func_2673 (tests-css)
+                       return error.TestExpectedEqual;
+                       ^
+       /Users/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/testing.zig:57:5: 0x100bfdad7 in expectEqual (tests-css)
+           return expectEqualInner(T, expected, actual);
+           ^
+       /Users/bcardarella/crane-work/load119-ms/tests/css/cprop1_store_cache_test.zig:368:5: 0x100bfdb63 in test.a store whose entries never serve keeps first sightings out, and keeps them again once lookups hit (tests-css)
+           try testing.expectEqual(added, store.added);
+           ^
+       /Users/bcardarella/crane-caches/load119-ms/o/3bbb62becc6d1e8fd14459461a015f94/runner.zig:365:5: 0x1003b468b in runOne (tests-css)
+           return result;
+           ^
+failed command: cd . && /Users/bcardarella/crane-caches/load119-ms/o/ee4911bcaa11dabbd9e8a343b889da00/test_launcher /Users/bcardarella/crane-caches/load119-ms/o/92b4c6e0e4f96643821850c1ee3516fe/tests-css --name=tests-css --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-css.jsonl --timings=tmp/test-launch/tests-css.jsonl --cache-dir=/Users/bcardarella/crane-caches/load119-ms --seed=0x49290011 --listen=-
+
+[build443 fixture: 262 lines of the job's output cut here]
+global state: 226 variables, none above the baseline (224).
+  by kind: TL 2 G 194 C++G 26 C++TL 4
+  by class: ? 2 C 4 D 8 H 159 I/engine 10 P-const 2 P-res 41
+  by rule: H by type 157, process-wide 63, per-thread 6, unmarked 0, misplaced 0
+global state: the shipped CLI tools (4 files outside src/, not inventoried): 11 variables, each reviewed.
+[build443 fixture: 345 lines of the job's output cut here]
+Build Summary: 1285/1287 steps succeeded (1 failed); 20367/20433 tests passed (65 skipped, 1 failed)
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+test-browser
++- test lib-exports stderr
+test_launcher: lib-exports: seed 0x7d86f693774f30e5, batch 1: PASS 7 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.3 s, child CPU 0.8 s, 7 processes, peak child RSS 68 MB
+failed command: cd . && /Users/bcardarella/crane-caches/load119-ms/o/ee4911bcaa11dabbd9e8a343b889da00/test_launcher /Users/bcardarella/crane-caches/load119-ms/o/20f2665b2b1a51d92995c4f0d1b5224b/test --name=lib-exports --batch=1 --launch-seed=digest --timeout=300 --out=tmp/test-launch/lib-exports.jsonl --timings=tmp/test-launch/lib-exports.jsonl --cache-dir=/Users/bcardarella/crane-caches/load119-ms --seed=0x82992e9a --listen=-
+
+test-browser
++- test crane-api stderr
+test_launcher: crane-api: seed 0xad30afe39cdea82e, batch 1: PASS 3 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.4 s, child CPU 0.5 s, 3 processes, peak child RSS 75 MB
+failed command: cd . && /Users/bcardarella/crane-caches/load119-ms/o/ee4911bcaa11dabbd9e8a343b889da00/test_launcher /Users/bcardarella/crane-caches/load119-ms/o/a6b6a4f0e465c1cf9fe0050e55807754/test --name=crane-api --batch=1 --launch-seed=digest --timeout=300 --out=tmp/test-launch/crane-api.jsonl --timings=tmp/test-launch/crane-api.jsonl --cache-dir=/Users/bcardarella/crane-caches/load119-ms --seed=0x82992e9a --listen=-
+
+test-browser
++- test tests-browser stderr
+test_launcher: tests-browser: seed 0xfb180257151841bf, batch 1: PASS 132 SKIP 1 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 8.3 s, child CPU 36.4 s, 133 processes, peak child RSS 159 MB
+failed command: cd . && /Users/bcardarella/crane-caches/load119-ms/o/ee4911bcaa11dabbd9e8a343b889da00/test_launcher /Users/bcardarella/crane-caches/load119-ms/o/f2fab4b6f161f8576d73aa3dd18a4c24/tests-browser --name=tests-browser --batch=1 --launch-seed=digest --timeout=300 --out=tmp/test-launch/tests-browser.jsonl --timings=tmp/test-launch/tests-browser.jsonl --cache-dir=/Users/bcardarella/crane-caches/load119-ms --seed=0x82992e9a --listen=-
+
+Build Summary: 121/121 steps succeeded; 142/143 tests passed (1 skipped)
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+test_launcher: tests-dom: verify 6 tests from 1 files: 10 times in one process, 5 times each alone
+VERIFY PASS load119_is_bucket_test.test.an :is() or :where() whose arguments all name one key files its rule under that key: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_is_bucket_test.test.an :is() with an argument that names no shared key keeps the universal bucket: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_is_bucket_test.test.a forgiving :is() argument that failed to parse does not keep its rule universal: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_is_bucket_test.test.a nested rule's & is its parent's :is(), whose shared key files the rule: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_is_bucket_test.test.a ::before rule whose :is() arguments share a key is filed with the generated rules of that key: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_is_bucket_test.test.an element meets an :is()-keyed rule only when it carries the key, and every quirks-mode class rule: batched 10/10 in one process, alone 5/5
+test_launcher: tests-dom: verify: 6 of 6 tests PASS, 0 FAIL; 31 processes
+  results: tmp/test-launch/tests-dom.verify.jsonl
+test_launcher: tests-html: verify 7 tests from 4 files: 10 times in one process, 5 times each alone
+VERIFY PASS load119_sheet_checks_test.test.a whole-document walk under many shadow trees' sheets walks no sheet to check freshness or registrations: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_sheet_checks_test.test.a sheet edited in place, a constructed sheet replaced and a sheet's media or disabled flag changed are seen by the next read: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_sheet_checks_test.test.an @property rule added after the registry lookup found none registers its property: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_is_bucket_walk_test.test.rules filed by their :is() or :where() arguments' shared key style the elements carrying it, and only those: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_attribute_bucket_test.test.a rule keyed on an attribute whose name is longer than 48 bytes matches the element carrying it: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_attribute_bucket_test.test.a rule keyed on an element's 40th attribute matches it: batched 10/10 in one process, alone 5/5
+VERIFY PASS load119_same_host_load_test.test.a page with 120 images on its own host reaches the load event with every image settled first (GitHub #119): batched 10/10 in one process, alone 5/5
+test_launcher: tests-html: verify: 7 of 7 tests PASS, 0 FAIL; 36 processes
+  results: tmp/test-launch/tests-html.verify.jsonl
+Build Summary: 106/106 steps succeeded
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+test_launcher: tests-dom [ThreadSanitizer]: verify 6 tests from 1 files: 1 times in one process, 0 times each alone
+VERIFY PASS load119_is_bucket_test.test.an :is() or :where() whose arguments all name one key files its rule under that key: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_is_bucket_test.test.an :is() with an argument that names no shared key keeps the universal bucket: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_is_bucket_test.test.a forgiving :is() argument that failed to parse does not keep its rule universal: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_is_bucket_test.test.a nested rule's & is its parent's :is(), whose shared key files the rule: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_is_bucket_test.test.a ::before rule whose :is() arguments share a key is filed with the generated rules of that key: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_is_bucket_test.test.an element meets an :is()-keyed rule only when it carries the key, and every quirks-mode class rule: batched 1/1 in one process, alone 0/0
+test_launcher: tests-dom: verify: 6 of 6 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-dom.verify.tsan.jsonl
+test_launcher: tests-html [ThreadSanitizer]: SKIPPED, not run under ThreadSanitizer: detplat1_virtual_time_test.test.virtual clock: a timer-heavy page runs far faster than real time (measured): the subject is real time: it measures how much faster than real time a virtual clock runs a timer-heavy page, and ThreadSanitizer's slowdown is that measurement
+test_launcher: tests-html [ThreadSanitizer]: verify 7 tests from 4 files: 1 times in one process, 0 times each alone
+VERIFY PASS load119_sheet_checks_test.test.a whole-document walk under many shadow trees' sheets walks no sheet to check freshness or registrations: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_sheet_checks_test.test.a sheet edited in place, a constructed sheet replaced and a sheet's media or disabled flag changed are seen by the next read: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_sheet_checks_test.test.an @property rule added after the registry lookup found none registers its property: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_is_bucket_walk_test.test.rules filed by their :is() or :where() arguments' shared key style the elements carrying it, and only those: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_attribute_bucket_test.test.a rule keyed on an attribute whose name is longer than 48 bytes matches the element carrying it: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_attribute_bucket_test.test.a rule keyed on an element's 40th attribute matches it: batched 1/1 in one process, alone 0/0
+VERIFY PASS load119_same_host_load_test.test.a page with 120 images on its own host reaches the load event with every image settled first (GitHub #119): batched 1/1 in one process, alone 0/0
+test_launcher: tests-html: verify: 7 of 7 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-html.verify.tsan.jsonl
+Build Summary: 112/112 steps succeeded
+crane-remote: exit 0 at 1:54 AM ET 2026-12-14
