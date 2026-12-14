@@ -30,6 +30,15 @@ fn counts(page: helpers.Page) !Counts {
     return .{ .freshness_walks = rare.freshness_walks, .property_rule_scans = rare.property_rule_scans };
 }
 
+/// Run `source` as a function body that throws on a failed check; the
+/// thrown message, printed, fails the test.
+fn expectChecks(page: helpers.Page, comptime source: []const u8) !void {
+    const result = try page.evaluate("(() => { try {\n" ++ source ++ "\nreturn 'ok'; } catch (e) { return String(e && e.message || e); } })()");
+    defer testing.allocator.free(result);
+    if (!std.mem.eql(u8, result, "ok")) std.debug.print("check failed: {s}\n", .{result});
+    try testing.expectEqualStrings("ok", result);
+}
+
 const hosts = 120;
 
 /// `hosts` shadow hosts, each shadow tree with a sheet of its own and a few
@@ -84,7 +93,7 @@ test "a whole-document walk under many shadow trees' sheets walks no sheet to ch
 fn editsAreSeen() !void {
     const page = try openScopedSheets();
     defer page.close();
-    try page.run(
+    try expectChecks(page,
         \\const span = (i) => document.getElementById('host' + i).shadowRoot.querySelector('span');
         \\const color = (e) => getComputedStyle(e).color;
         \\// A shadow tree's sheet edited in place.
@@ -128,7 +137,7 @@ fn propertyRuleAfterNoneIsSeen() !void {
     // The lookup found no registration under these sheets; an @property
     // rule then added - to the document's sheet, and in a new shadow tree's
     // sheet - registers its property (its initial value applies).
-    try page.run(
+    try expectChecks(page,
         \\const span = document.getElementById('host2').shadowRoot.querySelector('span');
         \\if (getComputedStyle(span).getPropertyValue('--reg') !== '') throw new Error('before: ' + getComputedStyle(span).getPropertyValue('--reg'));
         \\document.styleSheets[0].insertRule('@property --reg { syntax: "<length>"; inherits: true; initial-value: 4px }', 0);
