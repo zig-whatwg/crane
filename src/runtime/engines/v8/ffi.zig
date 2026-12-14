@@ -4430,6 +4430,24 @@ pub const NearHeapLimitCallback = *const fn (data: ?*anyopaque, current_heap_lim
 pub extern fn v8_Isolate_AddNearHeapLimitCallback(isolate: *Isolate, callback: NearHeapLimitCallback, data: ?*anyopaque) void;
 /// Isolate::RemoveNearHeapLimitCallback; `heap_limit` 0 restores nothing.
 pub extern fn v8_Isolate_RemoveNearHeapLimitCallback(isolate: *Isolate, callback: NearHeapLimitCallback, heap_limit: usize) void;
+/// [memory_limit] The cage budget's figures of an isolate (cage_budget.zig;
+/// GH #422), on its thread: V8's heap_size_limit (Heap::MaxReserved: the
+/// young generation's most and the old generation's ceiling) and
+/// used_heap_size.
+pub extern fn v8_Isolate_HeapSizeLimit(isolate: *Isolate, heap_size_limit: *usize, used: *usize) void;
+/// [memory_limit] The new space's capacity: a semispace's allocatable bytes
+/// at its current size (HeapSpaceStatistics of "new_space", used plus
+/// available). On the isolate's thread.
+pub extern fn v8_Isolate_YoungSemispace(isolate: *Isolate) usize;
+/// V8's GCCallbackWithData: (isolate, GCType, GCCallbackFlags, data).
+pub const CollectionEpilogue = *const fn (isolate: *Isolate, gc_type: c_int, flags: c_int, data: ?*anyopaque) callconv(.c) void;
+/// GCType kGCTypeMarkSweepCompact (include/v8-callbacks.h).
+pub const gc_type_mark_sweep_compact: c_int = 1 << 2;
+/// [memory_limit] Isolate::AddGCEpilogueCallback for scavenges, minor
+/// mark-sweeps and full collections; Remove takes off the one with the same
+/// callback and data. On the isolate's thread.
+pub extern fn v8_Isolate_AddCollectionEpilogue(isolate: *Isolate, callback: CollectionEpilogue, data: ?*anyopaque) void;
+pub extern fn v8_Isolate_RemoveCollectionEpilogue(isolate: *Isolate, callback: CollectionEpilogue, data: ?*anyopaque) void;
 /// Isolate::RequestInterrupt: any thread, no lock (engine.requestInterrupt).
 /// `callback` is V8's InterruptCallback: (Isolate*, void* data).
 pub extern fn v8_Isolate_RequestInterrupt(isolate: *Isolate, callback: *const fn (isolate: *Isolate, data: ?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;

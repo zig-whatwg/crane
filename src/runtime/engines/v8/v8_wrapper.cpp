@@ -21432,6 +21432,49 @@ void v8_Isolate_RemoveNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallb
     if (isolate) isolate->RemoveNearHeapLimitCallback(callback, heap_limit);
 }
 
+/// [memory_limit] The cage budget's figures (cage_budget.zig; GH #422):
+/// HeapStatistics heap_size_limit (15.7.112.43 src/api/api.cc:10576,
+/// Heap::MaxReserved) and used_heap_size. On the isolate's thread.
+void v8_Isolate_HeapSizeLimit(Isolate* isolate, size_t* heap_size_limit, size_t* used) {
+    *heap_size_limit = 0;
+    *used = 0;
+    if (!isolate) return;
+    HeapStatistics stats;
+    isolate->GetHeapStatistics(&stats);
+    *heap_size_limit = stats.heap_size_limit();
+    *used = stats.used_heap_size();
+}
+
+/// [memory_limit] The new space's capacity - a semispace's allocatable
+/// bytes at its current size - from its HeapSpaceStatistics (used plus
+/// available: SemiSpaceNewSpace::Capacity, src/heap/new-spaces.h). The new
+/// space is the second space V8 lists, after the read-only one, so the loop
+/// asks one or two. On the isolate's thread.
+size_t v8_Isolate_YoungSemispace(Isolate* isolate) {
+    if (!isolate) return 0;
+    for (size_t i = 0; i < isolate->NumberOfHeapSpaces(); i++) {
+        HeapSpaceStatistics statistics;
+        if (!isolate->GetHeapSpaceStatistics(&statistics, i)) continue;
+        if (strcmp(statistics.space_name(), "new_space") == 0) return statistics.space_used_size() + statistics.space_available_size();
+    }
+    return 0;
+}
+
+/// [memory_limit] The cage budget's epilogue (memory_limit.zig), after every
+/// scavenge, minor mark-sweep and full collection. GCType and
+/// GCCallbackFlags are int-sized enums, so the Zig callback's int
+/// parameters are the same call.
+typedef void (*CraneCollectionEpilogue)(Isolate*, int, int, void*);
+void v8_Isolate_AddCollectionEpilogue(Isolate* isolate, CraneCollectionEpilogue callback, void* data) {
+    if (!isolate) return;
+    isolate->AddGCEpilogueCallback(reinterpret_cast<Isolate::GCCallbackWithData>(callback), data,
+                                   static_cast<GCType>(kGCTypeScavenge | kGCTypeMinorMarkSweep | kGCTypeMarkSweepCompact));
+}
+
+void v8_Isolate_RemoveCollectionEpilogue(Isolate* isolate, CraneCollectionEpilogue callback, void* data) {
+    if (isolate) isolate->RemoveGCEpilogueCallback(reinterpret_cast<Isolate::GCCallbackWithData>(callback), data);
+}
+
 bool v8_Isolate_IsExecutionTerminating(Isolate* isolate) {
     return isolate && isolate->IsExecutionTerminating();
 }

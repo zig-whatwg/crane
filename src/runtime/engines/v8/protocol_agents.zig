@@ -837,14 +837,21 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
     // The young generation's limit: the isolate's ResourceConstraints, read
     // once when its heap is configured (young_generation.zig); null leaves
     // V8's own ceiling.
+    // [memory_limit] The agent's share of the process's one
+    // pointer-compression cage (cage_budget.zig; GH #422): its start
+    // ceiling, or no agent. install takes the grant over; until then a
+    // failure gives it back.
+    const grant = memory_limit.grantAtStart(options.memory_limit) orelse return error.OutOfMemory;
+    errdefer memory_limit.giveBack(grant);
     const isolate_options: ffi.IsolateOptions = .{
         .seeded = options.random_seed != null,
         .random_seed = options.random_seed orelse 0,
         .clock_context = if (options.clock) |agent_clock| agent_clock.context else null,
         .clock_wall_now = if (options.clock) |agent_clock| agent_clock.wall_now else null,
         .max_young_generation_bytes = young_generation.maxYoungGenerationBytes(young_generation_limit),
-        // The agent's memory limit (GH #418): its old generation's ceiling.
-        .max_old_generation_bytes = options.memory_limit orelse 0,
+        // The agent's start ceiling, under its memory limit (GH #418): its
+        // old generation's ceiling until the budget grants it more.
+        .max_old_generation_bytes = grant.old,
     };
     const isolate: *ffi.Isolate = blk: {
         if (options.from_snapshot) {
@@ -978,7 +985,7 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
         // the callback's data, and endAgent takes the callback off before
         // the record goes. V8 calls it only near the limit: nothing runs
         // until then.
-        memory_limit.install(isolate, &record.memory_limit, record, memoryLimitAgentOf);
+        memory_limit.install(isolate, &record.memory_limit, record, memoryLimitAgentOf, grant);
         isolate_allocator.initIsolateAllocator(isolate, options.allocator, false) catch |err| {
             // One restored from a snapshot may have it already.
             if (err != error.AllocatorAlreadyInitialized) log.warn("the isolate's allocator was not made: {}", .{err});
