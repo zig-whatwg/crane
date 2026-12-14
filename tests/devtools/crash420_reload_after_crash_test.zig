@@ -631,6 +631,8 @@ test "B2: each session keeps its state across the crash, as Chrome's session sta
     defer site.stop();
     const f = try Fixture.start(testing.allocator, 2);
     defer f.stop();
+    // The crash is read as the discoverers hear it (Fixture.crash).
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
     var url_buffer: [96]u8 = undefined;
     const one = try site.url(&url_buffer, "one");
     const t = try f.newTarget(one, null);
