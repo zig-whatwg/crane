@@ -259,10 +259,10 @@ pub const SessionLink = struct {
     fn responseId(message: []const u8) ?i64 {
         const prefix = "{\"id\":";
         if (!std.mem.startsWith(u8, message, prefix)) return null;
-        var end: usize = prefix.len;
-        if (end < message.len and message[end] == '-') end += 1;
-        while (end < message.len and std.ascii.isDigit(message[end])) end += 1;
-        return std.fmt.parseInt(i64, message[prefix.len..end], 10) catch null;
+        var stop: usize = prefix.len;
+        if (stop < message.len and message[stop] == '-') stop += 1;
+        while (stop < message.len and std.ascii.isDigit(message[stop])) stop += 1;
+        return std.fmt.parseInt(i64, message[prefix.len..stop], 10) catch null;
     }
 
     pub fn end(self: *SessionLink) void {

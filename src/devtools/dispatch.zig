@@ -150,6 +150,8 @@ pub fn handles(comptime Handlers: type, method: []const u8) bool {
             // hasdecl: a handler module may take raw methods it has no
             // function for (the engine's inspector domains).
             if (comptime @hasDecl(H, "dispatchRaw")) return true;
+            // hasdecl: protocol/root.zig declares each domain pub, and each
+            // generated domain its CommandName pub (as dispatchIn probes).
             if (comptime @hasDecl(protocol, name) and @hasDecl(@field(protocol, name), "CommandName")) {
                 const P = @field(protocol, name);
                 const which = std.meta.stringToEnum(P.CommandName, command_name) orelse return false;
