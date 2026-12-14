@@ -152,9 +152,18 @@ pub fn grantAtStart(memory_limit: ?usize) ?Grant {
     const cap = memory_limit orelse cage_budget.v8_default_old_bytes;
     const young = cage_budget.startYoung(cage_budget.buildMaxYoung());
     const floor = @min(cap, cage_budget.floor_old_bytes);
-    const start = cage_budget.startOld(cap, budget.grantedBytes(), budget.capacityBytes());
-    if (budget.take(start + young)) return .{ .old = start, .young = young, .cap = cap };
-    if (floor < start and budget.take(floor + young)) return .{ .old = floor, .young = young, .cap = cap };
+    const slice_ns: u64 = 100 * std.time.ns_per_ms;
+    var waited: u64 = 0;
+    while (true) {
+        const seen = budget.changes.load(.acquire);
+        const start = cage_budget.startOld(cap, budget.grantedBytes(), budget.capacityBytes());
+        if (budget.take(start + young)) return .{ .old = start, .young = young, .cap = cap };
+        if (floor < start and budget.take(floor + young)) return .{ .old = floor, .young = young, .cap = cap };
+        if (waited >= cage_budget.admission_wait_ns) break;
+        if (protocol_agents.nudgeAgents(null)) _ = budget.nudges.fetchAdd(1, .monotonic);
+        budget.waitForGive(seen, slice_ns);
+        waited += slice_ns;
+    }
     log.warn("an agent was not made: the process's JavaScript heap budget ({d} MiB) holds no start for it", .{budget.capacityBytes() >> 20});
     return null;
 }
@@ -233,8 +242,10 @@ fn askMore(state: *State, isolate: *ffi.Isolate, current: usize) ?usize {
     if (target <= state.old_ceiling) return null;
     const want = target - state.old_ceiling;
     const got = budget.takeUpTo(want, cage_budget.min_raise_bytes);
-    // (No nudge yet: the red.)
-    _ = isolate;
+    // Short: the other agents give back what their ceilings hold above
+    // their live heaps, for this agent's next ask - this one, inside a
+    // collection, cannot wait for them.
+    if (got < want and protocol_agents.nudgeAgents(isolate)) _ = budget.nudges.fetchAdd(1, .monotonic);
     if (got == 0) return null;
     state.old_ceiling += got;
     if (state.old_ceiling <= current) return null;
