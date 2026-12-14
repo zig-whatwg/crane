@@ -2293,7 +2293,14 @@ fn localStorageOf(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const backend = internal.allocator.create(WebStorage) catch return error.OutOfMemory;
     errdefer internal.allocator.destroy(backend);
 
-    backend.* = getLocalStorageBackend(internal.allocator, user_agent_storage, key) catch |err| {
+    // A Browser of a Profile reads its own cached copy of the shared area,
+    // its writes made to the shared area first (GH #413, lane conc1 #413-5;
+    // Chrome's renderer CachedStorageArea).
+    const made = if (user_agent_storage.shared) cached: {
+        const areas = @import("dom").browser_state.cachedAreasOf(instance.ctx) orelse return error.SecurityError;
+        break :cached web_storage.web_storage.getLocalStorageCached(internal.allocator, user_agent_storage, areas, key);
+    } else getLocalStorageBackend(internal.allocator, user_agent_storage, key);
+    backend.* = made catch |err| {
         // The errdefer above destroys the block. Destroyed here as well, every
         // read in an opaque origin (SecurityError: a sandboxed frame without
         // allow-same-origin) freed it twice.

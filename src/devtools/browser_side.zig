@@ -41,6 +41,8 @@ const log_domain = @import("domains/log.zig");
 const page_domain = @import("domains/page.zig");
 const fetch_interception = @import("fetch_interception.zig");
 const held_commands = @import("held_commands.zig");
+const protocol = @import("protocol/root.zig");
+const dispatch = @import("dispatch.zig");
 const dom_events = @import("dom_events.zig");
 const fetch = @import("fetch");
 const worker_relay = @import("worker_relay.zig");
@@ -71,6 +73,12 @@ pub const TargetEvent = union(enum) {
     dialog_opening: struct { tab: host_bridge.TabId, answer: host_bridge.DialogAnswer },
     /// The tab's dialog closed (whoever answered it).
     dialog_closed: struct { tab: host_bridge.TabId },
+    /// The Browser crashed (host_events `crashed`; GH #418): every tab of it
+    /// is gone. The devtools thread marks its page targets crashed and tells
+    /// their sessions and discoverers (Inspector.targetCrashed,
+    /// Target.targetCrashed). Nothing more of this Browser follows: the
+    /// record stopped listening (`endWithCrashedBrowser`).
+    crashed: void,
 };
 
 /// The devtools thread's door: `post` may be called from any thread and
@@ -216,6 +224,18 @@ pub const BrowserSide = struct {
         @import("contexts.zig").onServed(self);
     }
 
+    /// Browser thread: the Browser crashed and ends right after this (GH
+    /// #418): `uninstall`, but its sessions are ended with the Browser
+    /// (PageSession.endWithBrowser) and not freed - the devtools thread
+    /// still holds each, and frees it through DetachTask's drop once it lets
+    /// go (exactly once, as for a session whose Browser went first).
+    fn endWithCrashedBrowser(self: *BrowserSide) void {
+        while (self.sessions.items.len > 0) {
+            self.sessions.items[self.sessions.items.len - 1].endWithBrowser();
+        }
+        self.uninstall();
+    }
+
     /// Browser thread: detach every session and stop listening.
     pub fn uninstall(self: *BrowserSide) void {
         self.uninstalled = true;
@@ -271,6 +291,20 @@ pub const BrowserSide = struct {
             // Script reached a frame on its initial about:blank: in a tab with
             // no session, its context is made known now (contexts.onServedTouch).
             .frame_touched => |touched| @import("contexts.zig").onServedTouch(self, touched.navigable),
+            // The Browser crashed and ends on this thread right after: the
+            // devtools thread hears it once, and nothing after - its end's
+            // tab_destroyed would remove targets Chrome keeps listed.
+            .crashed => {
+                // Nothing more of the dead page reaches the client - its
+                // inspector's end would answer pending evaluations - and the
+                // ids each page half still awaits are final when the
+                // devtools thread takes them to wait for the tab's reload
+                // (Server.rendererCrashed; GH #420): every half's link ends
+                // before the crash is posted.
+                for (self.sessions.items) |s| s.link.end();
+                self.sink.post(self.sink.context, self, .crashed);
+                self.endWithCrashedBrowser();
+            },
             // Lane cdph's dialog events (named, so this compiles before they
             // exist): the devtools thread keeps the open dialog's answer.
             inline else => |payload, tag| {
@@ -498,6 +532,10 @@ pub const AttachTask = struct {
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         const task: *AttachTask = @ptrCast(@alignCast(context.?));
         defer task.side.allocator.destroy(task);
+        // The record stopped listening - the Browser crashed and ends now
+        // (`endWithCrashedBrowser`), or the server let go: the session stays
+        // unattached, and its DetachTask's drop frees it.
+        if (task.side.uninstalled) return;
         task.session.attach(task.side, browser) catch {
             log.warn("devtools: out of memory attaching a session", .{});
         };
@@ -518,9 +556,7 @@ pub const MessageTask = struct {
     allocator: Allocator,
 
     pub fn post(side: *BrowserSide, session: *PageSession, raw: []const u8) !void {
-        const task = try side.allocator.create(MessageTask);
-        errdefer side.allocator.destroy(task);
-        task.* = .{ .session = session, .raw = try side.allocator.dupe(u8, raw), .allocator = side.allocator };
+        const task = try make(side, session, raw);
         // Into the Browser thread's nested loop while it is paused (the
         // debugger, a dialog), else in order with every other command.
         if (!host_bridge.postSessionMessage(side.host, task, run, drop)) return error.BrowserGone;
@@ -532,10 +568,19 @@ pub const MessageTask = struct {
     /// messages, not behind the page's queued tasks
     /// (host_bridge.postSessionMessageUrgent; GH #220).
     pub fn postUrgent(side: *BrowserSide, session: *PageSession, raw: []const u8) !void {
+        const task = try make(side, session, raw);
+        if (!host_bridge.postSessionMessageUrgent(side.host, task, run, drop)) return error.BrowserGone;
+    }
+
+    /// The task, its copy of `raw` made. A post that is refused has run
+    /// `drop` already, which frees both: the callers undo nothing after it
+    /// (an errdefer freed the task a second time when the Browser had gone -
+    /// a crashed one's, GH #420).
+    fn make(side: *BrowserSide, session: *PageSession, raw: []const u8) Allocator.Error!*MessageTask {
         const task = try side.allocator.create(MessageTask);
         errdefer side.allocator.destroy(task);
         task.* = .{ .session = session, .raw = try side.allocator.dupe(u8, raw), .allocator = side.allocator };
-        if (!host_bridge.postSessionMessageUrgent(side.host, task, run, drop)) return error.BrowserGone;
+        return task;
     }
 
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
@@ -550,6 +595,45 @@ pub const MessageTask = struct {
     fn drop(context: ?*anyopaque) void {
         const task: *MessageTask = @ptrCast(@alignCast(context.?));
         task.allocator.free(task.raw);
+        task.allocator.destroy(task);
+    }
+};
+
+/// A crashed tab's Page.reload on its new renderer (GH #420): the tab was
+/// made again at the crashed tab's URL, held at its first navigation, and
+/// after the attaches of its sessions (session messages before this one) it
+/// is let go and the reload answered {} on the reloading session, if it
+/// stays - Chrome answers a crashed frame's reload in the browser
+/// (content/browser/devtools/protocol/page_handler.cc PageHandler::Reload:
+/// sendSuccess after NavigationController::Reload).
+/// TODO(crash420 B3): the crashed tab's history restored into the new tab
+/// and its current entry reloaded through Page.reload's own path.
+pub const ReviveReloadTask = struct {
+    tab: host_bridge.TabId,
+    /// Null when the reloading session went before the tab was made.
+    session: ?*PageSession,
+    id: i64,
+    allocator: Allocator,
+
+    pub fn post(side: *BrowserSide, tab: host_bridge.TabId, session: ?*PageSession, id: i64) !void {
+        const task = try side.allocator.create(ReviveReloadTask);
+        task.* = .{ .tab = tab, .session = session, .id = id, .allocator = side.allocator };
+        if (!host_bridge.postSessionMessage(side.host, task, run, drop)) return error.BrowserGone;
+    }
+
+    fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
+        const task: *ReviveReloadTask = @ptrCast(@alignCast(context.?));
+        defer task.allocator.destroy(task);
+        host_bridge.releaseTab(browser, task.tab);
+        // The session's detach, if it came, runs after this (one channel).
+        const session = task.session orelse return;
+        if (!session.attached) return;
+        const reply: dispatch.Reply(protocol.Page.reload) = .{ .link = session.link.retain(), .id = task.id };
+        reply.ok(.{});
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const task: *ReviveReloadTask = @ptrCast(@alignCast(context.?));
         task.allocator.destroy(task);
     }
 };

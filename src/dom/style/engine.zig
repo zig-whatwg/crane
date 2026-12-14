@@ -85,6 +85,9 @@ const smil_animations = @import("../smil/document_animations.zig");
 pub const available_images = @import("available_images.zig");
 const matched_properties_cache = @import("matched_properties_cache.zig");
 const invalidation = @import("invalidation.zig");
+const ancestor_filter = @import("ancestor_filter.zig");
+/// Why each full-document style update ran (GitHub #427).
+pub const update_counts = @import("update_counts.zig");
 
 const ComputedStyle = css.computed_style.ComputedStyle;
 const MediaValues = css.media_queries.MediaValues;
@@ -345,6 +348,16 @@ pub const StyleEngine = struct {
         /// step-16 update has walked (`UpdateWalk.update`) while this Rare
         /// exists. A test reads it (tests/html/load119_kept_serial_read_test.zig).
         update_walk_visits: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-34] (iv)): the
+        /// candidate rules the update walk's ancestor filter rejected
+        /// (matchContents) while this Rare exists. A test reads it
+        /// (tests/html/load119_ancestor_filter_walk_test.zig).
+        ancestor_filter_rejections: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-42]): the elements
+        /// the update walks' ancestor filters pushed while this Rare
+        /// exists. A test reads it
+        /// (tests/html/load119_ancestor_filter_walk_test.zig).
+        ancestor_filter_pushes: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -532,7 +545,7 @@ pub const StyleEngine = struct {
             // No room for the version: the generation, in every cached
             // style's key too, moves instead, so every style - the slotted
             // ones included - is resolved again.
-            self.generation +%= 1;
+            self.moveGeneration(.slot_fallback);
             return;
         };
         rare.slot_version +%= 1;
@@ -636,7 +649,7 @@ pub const StyleEngine = struct {
         std.debug.assert(hooks.engineOf(document) == self);
         const registry = try self.ensurePropertyRegistry();
         try registry.register(options, definition);
-        self.generation +%= 1;
+        self.moveGeneration(.registered_property);
         if (self.resourceState()) |resources| resources.invalidate();
     }
 
@@ -890,7 +903,19 @@ pub const StyleEngine = struct {
     /// its next read - the generation each one's key carries moves, as a
     /// media change makes it move; no sheet is rebuilt.
     pub fn environmentChanged(self: *StyleEngine) void {
+        self.moveGeneration(.environment);
+    }
+
+    /// Every cached style of the document is keyed again: the generation
+    /// each one's key carries moves - the one place it does - and, when the
+    /// document has its rare state, `cause` is recorded for the next full
+    /// update's count (GitHub #427, update_counts.zig; a test pins this as
+    /// the only move).
+    fn moveGeneration(self: *StyleEngine, cause: update_counts.GenerationCause) void {
         self.generation +%= 1;
+        const rare = self.rare orelse return;
+        rare.animations.generation_causes.insert(cause);
+        if (rare.animations.trace) update_counts.traceGeneration(@intFromPtr(self), cause);
     }
 
     /// env() values are PULLED like media values: each style read compares
@@ -902,7 +927,7 @@ pub const StyleEngine = struct {
         const seen: u64 = if (self.rare) |r| r.environment_revision else 0;
         if (revision == seen) return;
         (try self.ensureRare()).environment_revision = revision;
-        self.environmentChanged();
+        self.moveGeneration(.environment);
     }
 
     /// Selectors 4 section 9: top-layer membership changes ancestor state
@@ -913,7 +938,7 @@ pub const StyleEngine = struct {
         const seen: u64 = if (self.rare) |r| r.top_layer_revision else 0;
         if (revision == seen) return;
         (try self.ensureRare()).top_layer_revision = revision;
-        self.environmentChanged();
+        self.moveGeneration(.top_layer);
     }
 
     /// Selectors 4 9.4: :focus-visible reads the user agent's heuristic - the
@@ -931,7 +956,7 @@ pub const StyleEngine = struct {
         const seen: u64 = if (self.rare) |r| r.focus_visible_revision else 0;
         if (revision == seen) return;
         (try self.ensureRare()).focus_visible_revision = revision;
-        self.environmentChanged();
+        self.moveGeneration(.focus_visible);
     }
 
     /// Fullscreen 5.2's user-agent rules (ua_sheet's fullscreen sheet) are
@@ -968,7 +993,7 @@ pub const StyleEngine = struct {
     /// (dom.smil.document_animations): no DOM mutation moved the tree
     /// version, so every cached style is keyed again on the generation.
     pub fn animatedOverrideStyleChanged(self: *StyleEngine) void {
-        self.generation +%= 1;
+        self.moveGeneration(.svg_animation);
     }
 
     /// An element's dynamic pseudo-class state changed without a DOM tree
@@ -984,7 +1009,7 @@ pub const StyleEngine = struct {
     /// if the document declares CSS transitions or animations.
     pub fn notifyDynamicStateChanged(self: *StyleEngine, document: *runtime.Instance) void {
         if (self.active == null) return;
-        self.generation +%= 1;
+        self.moveGeneration(.dynamic_state);
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
@@ -1029,7 +1054,7 @@ pub const StyleEngine = struct {
             base.documentBits().styles_read = true;
         };
         if (!scoped) {
-            self.generation +%= 1;
+            self.moveGeneration(.sheets_rebuilt);
             self.recountFaces(&self.active.?);
         }
         // The net for sheets that join without addOwner (adopted and
@@ -1053,6 +1078,9 @@ pub const StyleEngine = struct {
         const rare = self.ensureRare() catch return;
         if (rare.animations.declares) return;
         rare.animations.declares = true;
+        // From here its style updates run (`recalculate`): its Browser's
+        // trace switch, read once (update_counts.UpdateTrace).
+        rare.animations.trace = update_counts.traceEnabled(document);
         @import("../update_the_rendering.zig").watchStyle(document);
     }
 
@@ -1171,10 +1199,18 @@ pub const StyleEngine = struct {
 
     /// Whether an added or removed sheet's rules reach no style beyond what
     /// its selectors name: no global rule - or, in a shadow tree (`faces`),
-    /// @font-face alone, its faces noted for the face set's check.
+    /// @font-face, its faces noted for the face set's check, and @keyframes.
     fn localRules(self: *StyleEngine, sheet: *const ActiveSheet, faces: ?*FaceDelta, side: FaceDelta.Side) bool {
         const contents = sheet.contents;
-        if (contents.property_rules.items.len != 0 or contents.keyframes_rules.items.len != 0 or contents.other_global_rules) return false;
+        // A shadow tree's @keyframes (`faces` is a shadow tree's) reach only
+        // the animation-names declared in that tree, in a tree inside it
+        // and in its :host and ::slotted() rules - findKeyframes looks a
+        // name up from the declaring tree outward through the hosts - which
+        // is what invalidateShadowScope invalidates; a held keyframes rule
+        // is keyed on the rules epoch this rebuild moves (GitHub #427,
+        // [ruling walk2-4]). The document's own reach every tree's.
+        const global_keyframes = faces == null and contents.keyframes_rules.items.len != 0;
+        if (contents.property_rules.items.len != 0 or global_keyframes or contents.other_global_rules) return false;
         if (contents.font_rules.items.len == 0) return true;
         const delta = faces orelse return false;
         for (contents.font_rules.items) |entry| {
@@ -1772,6 +1808,14 @@ fn singletonKey(document: *runtime.Instance) [5]u64 {
 
 /// What resolving one lineage shares.
 const Resolution = struct {
+    /// The update walk's ancestor filter (ancestor_filter.Walk) for
+    /// `ancestor_node`, the element being resolved: a candidate it rules out
+    /// is not matched. Asked for only when a candidate has ancestor hashes
+    /// (matchContents), so a resolution that matches none costs the walk
+    /// nothing ([ruling load119-42]). Null for every other resolution,
+    /// whose candidates are all matched.
+    ancestor_walk: ?*ancestor_filter.Walk = null,
+    ancestor_node: ?*NodeBase = null,
     allocator: Allocator,
     document: *runtime.Instance,
     engine: *StyleEngine,
@@ -2008,6 +2052,13 @@ pub fn baseStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?HeldSty
 /// released, on every read. Private to this file: everything else reads
 /// through `computedStyle`, which holds it (lane cs1).
 fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const ComputedStyle {
+    return resolvedStyleIn(element, pseudo, null);
+}
+
+/// resolvedStyle, with the update walk's ancestor filter for `element`
+/// itself (UpdateWalk.update): the lineage above it, resolved here when its
+/// caches are stale, is matched unfiltered.
+fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk) Error!?*const ComputedStyle {
     const node = instance_bridge.getNodeBase(element) orelse return null;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
@@ -2035,7 +2086,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         engine.page_color_schemes_dirty = false;
         if (!found.eql(engine.page_color_schemes)) {
             engine.page_color_schemes = found;
-            engine.generation +%= 1;
+            engine.moveGeneration(.color_schemes);
         }
     }
     const singletons = singletonState(document);
@@ -2096,6 +2147,12 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         const entry = lineage.items[i];
         const e = instanceOf(entry.node) orelse return null;
         const state = element_style.of(e) orelse return null;
+        // The walk's filter holds the ancestors of the element it visits,
+        // the lineage's first entry (index 0; the root is the last): only
+        // that element's candidates, and its pseudo-elements' after the
+        // loop, are filtered.
+        res.ancestor_walk = if (i == 0) walk else null;
+        res.ancestor_node = entry.node;
         // H-R3-ENGINE-KEY: the element's own animation component, and its
         // parent's style serial (an animated parent resolves alone).
         const animated = animation_reader.component(e, null);
@@ -2737,6 +2794,7 @@ fn cascadeOrHit(res: *Resolution, ctx: css.cascade.Context, pseudo: ?[]const u8)
     var dependencies: css.cascade.Dependencies = .{};
     var recording = ctx;
     recording.dependencies = &dependencies;
+    recording.custom_store = .{ .cache = &cache.custom_store, .generation = lookup.generation };
     const style = try css.cascade.cascade(recording, res.matched.items);
     if (dependencies.parent_non_inherited) res.parent_non_inherited = true;
     // A miss with an own block: `add` adopts and admits by its shape key
@@ -4328,8 +4386,30 @@ fn matchContents(res: *Resolution, matcher: *selector_matching.StyleMatcher, ele
             return m.matches(args.element, args.complex, args.pseudo);
         }
     };
+    // The walk's ancestor filter, asked for at the first candidate with
+    // ancestor hashes.
+    var filter: ?*const ancestor_filter.Filter = null;
+    var filter_asked = false;
     for (res.candidates.items) |index| {
         const rule = &contents.rules.items[index];
+        // The walk's ancestor filter: a hash of the rule's ancestor
+        // compounds no ancestor carries ([ruling load119-34]; Blink's
+        // SelectorFilter::FastRejectSelector). Debug builds match every
+        // rejected candidate too: a rejection of a matching rule is a wrong
+        // style, and panics there.
+        if (rule.ancestor_hashes.len != 0) if (res.ancestor_walk) |walk| if (!filter_asked) {
+            filter_asked = true;
+            filter = walk.filterFor(res.ancestor_node.?);
+        };
+        if (filter) |f| if (rule.ancestor_hashes.len != 0 and rule.ancestor_hashes.rejectedBy(f)) {
+            if (builtin.mode == .debug) {
+                if (res.engine.rare) |rare| rare.ancestor_filter_rejections += 1;
+                var check = matcher.*;
+                check.matcher.state_reads = null;
+                if (check.matches(element, rule.complex, pseudo)) @panic("the ancestor filter rejected a rule that matches");
+            }
+            continue;
+        };
         // CSS Transitions 2 3.3: "Style rules in @starting-style do not
         // apply to after-change style."
         if (rule.starting and !res.starting) continue;
@@ -4452,6 +4532,15 @@ pub const AnimationGate = struct {
     /// it met a volatile style (resolved again on every read).
     updated: ?Inputs = null,
     updated_volatile: bool = false,
+    /// GitHub #427: the document's non-clean updates, by caller, and its
+    /// full ones by what moved (update_counts.zig).
+    counts: update_counts.Counts = .{},
+    /// What moved the generation since the last full update
+    /// (StyleEngine.moveGeneration).
+    generation_causes: update_counts.GenerationCauses = .empty,
+    /// Its Browser traces its style updates (update_counts.UpdateTrace),
+    /// as read when the gate opened.
+    trace: bool = false,
 
     const Inputs = struct {
         key: Key,
@@ -4507,7 +4596,7 @@ pub fn updateStyleForRead(element: *runtime.Instance) void {
 }
 
 fn recalculateForRead(context: ?*anyopaque) void {
-    recalculateStyles(@ptrCast(@alignCast(context orelse return)));
+    recalculate(@ptrCast(@alignCast(context orelse return)), .forced_read);
 }
 
 /// Whether `document` declares CSS transitions or CSS animations: its
@@ -4591,6 +4680,16 @@ pub fn animationsSheetChanged(record: *SheetRecord) void {
     else
         root.constructorDocument() orelse return;
     const engine = hooks.engineOf(document) orelse return;
+    // The active sheets are brought up to date before the next style update
+    // reads its inputs (recalculateStyles' check of the sheets version), as
+    // for a sheet joining or leaving: Blink's CSSStyleSheet::DidMutate marks
+    // its tree scope dirty (StyleEngine::SetNeedsActiveStyleUpdate) and
+    // Document::UpdateStyleAndLayoutTree runs StyleEngine::UpdateActiveStyle
+    // before it recalculates (core/css/style_engine.cc; LGPL, read for the
+    // idea). Before, the update read inputs the change had not moved, took
+    // the marked branch, and its first resolution rebuilt the sheets and
+    // moved the generation under the walk (GitHub #427, [ruling walk2-5]).
+    engine.sheets_version +%= 1;
     if (engine.declaresAnimations()) {
         @import("../update_the_rendering.zig").requestFrame(document);
         return;
@@ -4614,6 +4713,18 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old_
 /// are its siblings at the change.
 pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) void {
     invalidation.childListChanged(parent, node, previous, next, inserted);
+}
+
+/// DOM "adopt" set `node`'s node document from `old` to `new` (the Node
+/// interface's owner calls it beside refcount.nodeDocumentChanged, which
+/// moved `old`'s tree version, and `new`'s when there was an `old`; each is
+/// null when that document has no live counts and nothing moved): the style
+/// invalidation's (invalidation.adoptionHandled; GitHub #427).
+pub fn nodeDocumentChanged(node: *NodeBase, old: ?*runtime.Instance, new: ?*runtime.Instance) void {
+    const previous = old orelse return;
+    if (node.node_type == NodeBase.DOCUMENT_NODE) return;
+    invalidation.adoptionHandled(node, previous);
+    if (new) |document| invalidation.adoptionHandled(node, document);
 }
 
 /// DOM "replace data" for `node`, after its tree version move
@@ -4682,6 +4793,13 @@ pub fn dynamicStateChanged(element: *runtime.Instance) void {
 /// Style::TreeResolver) / ChildNeedsStyleRecalc (Blink Element::RecalcStyle).
 /// Run in the document's realm (dom.update_the_rendering).
 pub fn recalculateStyles(document: *runtime.Instance) void {
+    recalculate(document, .rendering);
+}
+
+/// `recalculateStyles` for `caller`, which the counts and the trace name
+/// (GitHub #427, update_counts.zig): the rendering update's step 16, or a
+/// read a script forced (`updateStyleForRead`).
+fn recalculate(document: *runtime.Instance, caller: update_counts.Caller) void {
     const engine = hooks.engineOf(document) orelse return;
     if (!engine.declaresAnimations()) return;
     const rare = engine.rare orelse return;
@@ -4711,6 +4829,9 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
         defer endClassLookups(lookups);
         const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
         defer script_timing.endStyleOrLayoutWork(style_work);
+        rare.animations.counts.recordMarked(caller);
+        const traced: ?i64 = if (rare.animations.trace) monotonicNs() else null;
+        defer if (traced) |start| update_counts.traceUpdate(document, caller, false, .empty, @intCast(monotonicNs() - start));
         // Marks it could not finish walking may be gone: the next update
         // resolves everything.
         const any_volatile = updateInvalidated(engine.allocator, root) catch {
@@ -4720,6 +4841,11 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
         if (any_volatile) rare.animations.updated_volatile = true;
         return;
     };
+    // GitHub #427: what moved since the last full update - every input, the
+    // generation by the sites that moved it.
+    const causes = fullUpdateCauses(&rare.animations, inputs);
+    rare.animations.generation_causes = .empty;
+    const started = monotonicNs();
     // Long Animation Frames §3.2.3: begin and end style recalculation of
     // document around the recalculation itself - the rendering update's
     // (step 16.2.1, a style period "record rendering time" counts) or a read
@@ -4732,9 +4858,56 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     defer script_timing.endStyleOrLayoutWork(style_work);
     // Every mark is passed (updateSubtree clears them).
     rare.invalidation.pending = false;
+    defer {
+        const ns: u64 = @intCast(@max(0, monotonicNs() - started));
+        rare.animations.counts.recordFull(caller, causes, ns);
+        if (rare.animations.trace) update_counts.traceUpdate(document, caller, true, causes, ns);
+    }
     rare.animations.updated_volatile = updateSubtree(engine.allocator, root) catch return;
     // The update itself may move nothing it is keyed on; record what it saw.
     rare.animations.updated = inputs;
+}
+
+/// The monotonic clock (ns): the full updates' time (update_counts.Counts).
+fn monotonicNs() i64 {
+    return @intCast(@import("platform").monotonicNow().ns);
+}
+
+/// Why a full update runs (GitHub #427): each input of `gate.updated` that
+/// `now` moved - the generation by what moved it (`moveGeneration`), and
+/// `generation_other` when nothing recorded a cause - or `first` when no
+/// update had run, and `volatile_style` when the last met a volatile style.
+fn fullUpdateCauses(gate: *const AnimationGate, now: AnimationGate.Inputs) update_counts.Causes {
+    var causes: update_counts.Causes = .empty;
+    const updated = gate.updated orelse {
+        causes.insert(.first);
+        return causes;
+    };
+    if (gate.updated_volatile) causes.insert(.volatile_style);
+    if (updated.key.tree_version != now.key.tree_version) causes.insert(.tree);
+    if (updated.key.slot_version != now.key.slot_version) causes.insert(.slot);
+    for (updated.key.singletons, now.key.singletons, 0..) |was, is, index| {
+        if (was != is) causes.insert(update_counts.Cause.ofSingleton(index));
+    }
+    if (updated.sheets_version != now.sheets_version) causes.insert(.sheets);
+    if (updated.key.generation != now.key.generation) {
+        var it = gate.generation_causes.iterator();
+        var any = false;
+        while (it.next()) |cause| {
+            causes.insert(update_counts.Cause.ofGeneration(cause));
+            any = true;
+        }
+        if (!any) causes.insert(.generation_other);
+    }
+    return causes;
+}
+
+/// GitHub #427: `document`'s style update counts (update_counts.Counts),
+/// or null while it has no rare style state.
+pub fn styleUpdateCounts(document: *runtime.Instance) ?update_counts.Counts {
+    const engine = hooks.engineOf(document) orelse return null;
+    const rare = engine.rare orelse return null;
+    return rare.animations.counts;
 }
 
 /// A style update of `document` keeps its class-name look-ups (GitHub
@@ -4770,6 +4943,15 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     try collectMarked(allocator, root, true, &subtrees);
     var walk: UpdateWalk = .{ .allocator = allocator };
     defer walk.deinit();
+    // One ancestor filter for every subtree this update walks: a root next
+    // to the last pushes only the ancestors they do not share, not its
+    // whole chain and a fresh 4 KB filter ([ruling load119-42]). Made at
+    // the first subtree: an update that walks none pays nothing for it.
+    var filter: ?ancestor_filter.Walk = null;
+    defer if (filter) |*f| {
+        if (builtin.mode == .debug) countFilterPushes(root, f.pushes);
+        f.deinit();
+    };
     var any_volatile = false;
     var i: usize = 0;
     while (i < subtrees.items.len) : (i += 1) {
@@ -4797,7 +4979,8 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
             try collectMarked(allocator, node, false, &subtrees);
             continue;
         }
-        if (try updateSubtree(allocator, node)) any_volatile = true;
+        if (filter == null) filter = .{ .allocator = allocator };
+        if (try updateSubtreeWith(allocator, node, &filter.?)) any_volatile = true;
         // Bounded: past it the rest resolve when read, or at the next full
         // update.
         if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
@@ -4897,9 +5080,32 @@ fn shadowIncludingInclusiveAncestor(ancestor: *NodeBase, node: *NodeBase) bool {
 /// `root` (and the pseudo-element styles each has cached). Returns whether
 /// any resolved style is volatile.
 fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
+    var filter: ancestor_filter.Walk = .{ .allocator = allocator };
+    defer filter.deinit();
+    defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
+    return updateSubtreeWith(allocator, root, &filter);
+}
+
+/// updateSubtree with the ancestor filter of the update it is part of:
+/// one update's subtrees share one, which re-syncs to each subtree's root
+/// (ancestor_filter.Walk.enter; [ruling load119-42]).
+fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_filter.Walk) !bool {
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
     defer nodes.deinit();
-    var walk: UpdateWalk = .{ .allocator = allocator };
+    // In tree order: the ancestor filter follows the walk down and up - for
+    // a subtree large enough to repay it ([ruling load119-42]). Its fixed
+    // cost per update is the 4 KB made and zeroed and the root's ancestors
+    // pushed: perf_bench's style.geometry-read-toggle-300 re-walks one
+    // card's subtree (12 elements, about 25 nodes) 2,600 times a launch and
+    // read +11.9 M instructions with the filter on the Linux shadow pair -
+    // about 4,600 an update. A rejected candidate saves one failed ancestor
+    // match, a few hundred instructions (the saved espn.com copy: 361,201
+    // rejections took a walk from 78 to 14 ms), and a page's elements
+    // reject a handful each, so the filter breaks even somewhere around 10
+    // to 25 elements; 64 nodes (about 30 elements with their text) is on
+    // the safe side of that. Matching gives the same result either way.
+    const filtered = nodes.items().len >= filtered_subtree_nodes;
+    var walk: UpdateWalk = .{ .allocator = allocator, .filter = if (filtered) filter else null };
     defer walk.deinit();
     var any_volatile = false;
     for (nodes.items()) |node| {
@@ -4909,9 +5115,27 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
     return any_volatile;
 }
 
+/// The nodes (elements and others) a subtree walk needs before it uses the
+/// ancestor filter (`updateSubtreeWith`).
+const filtered_subtree_nodes = 64;
+
+/// Debug builds: `pushes` elements an update's ancestor filter pushed,
+/// counted on the document's engine (Rare.ancestor_filter_pushes) when that
+/// has its Rare state.
+fn countFilterPushes(node: *NodeBase, pushes: usize) void {
+    const instance = node.registeredInstance() orelse return;
+    const document = if (node.node_type == NodeBase.DOCUMENT_NODE) instance else (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
+    const engine = hooks.engineOf(document) orelse return;
+    const rare = engine.rare orelse return;
+    rare.ancestor_filter_pushes += pushes;
+}
+
 /// One update's per-element step (updateSubtree, updateInvalidated).
 const UpdateWalk = struct {
     allocator: Allocator,
+    /// The ancestor filter of a walk over a subtree in tree order
+    /// (updateSubtree); null for single elements.
+    filter: ?*ancestor_filter.Walk = null,
     names: std.ArrayList([]u8) = .empty,
     /// Asked after the first resolution: the active sheets exist then.
     generated: ?bool = null,
@@ -4930,7 +5154,7 @@ const UpdateWalk = struct {
         if (builtin.mode == .debug) countWalkVisit(element);
         // Walked: no mark of the invalidation's is left on it.
         if (element_style.existingOf(element)) |state| state.walk = .{};
-        _ = resolvedStyle(element, null) catch return false;
+        _ = resolvedStyleIn(element, null, self.filter) catch return false;
         if (self.generated == null) self.generated = generatedPseudoRules(node);
         const state = element_style.existingOf(element) orelse return false;
         const any_volatile = if (state.cached) |cached| cached.@"volatile" else false;
@@ -4956,7 +5180,7 @@ const UpdateWalk = struct {
         // starting-style.html, Chrome 157 1/1).
         if (selectKind(element) == .drop_down) try addPseudo(allocator, &self.names, "picker");
         try addViewTransitionPseudos(allocator, &self.names, node);
-        for (self.names.items) |n| _ = resolvedStyle(element, n) catch continue;
+        for (self.names.items) |n| _ = resolvedStyleIn(element, n, self.filter) catch continue;
         return any_volatile;
     }
 };
@@ -5116,7 +5340,7 @@ pub fn setViewTransitionSheet(document: *runtime.Instance, text: ?[]const u8) Er
     const made: ?*Contents = if (text) |t| try Contents.parse(engine.allocator, t, .{ .user_agent = true }) else null;
     if (rare.view_transition_sheet) |old| old.destroy();
     rare.view_transition_sheet = made;
-    engine.generation +%= 1;
+    engine.moveGeneration(.view_transition);
 }
 
 /// Whether `document`'s style engine matches Fullscreen 5.2's user-agent

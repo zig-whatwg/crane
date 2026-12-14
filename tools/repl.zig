@@ -103,7 +103,15 @@ const crane_channel = @import("crane_channel");
 /// it. The platform maps each thread's alternate stack instead
 /// (platform.attachSignalStack, src/platform/kit/posix/signal_stack.zig);
 /// build.zig's thread-local block check (tools/thread_local_size.zig) holds it.
-pub const std_options: std.Options = .{ .log_level = .warn, .signal_stack_size = null };
+///
+/// The style update trace (GitHub #427, src/browser/style_updates.zig) logs
+/// at info in its own scope: compiled in, and printed only for a Browser
+/// whose trace CRANE_STYLE_UPDATE_TRACE=1 turned on (one branch otherwise).
+pub const std_options: std.Options = .{
+    .log_level = .warn,
+    .log_scope_levels = &.{.{ .scope = .style_updates, .level = .info }},
+    .signal_stack_size = null,
+};
 
 // ============================================================================
 // The crash report (GitHub #113)
@@ -2374,6 +2382,11 @@ pub fn main(init: std.process.Init) !u8 {
     const console_config = browser_cli.browserConfigWith(consoleOptions(options), if (proxy_rules) |*rules| rules else null, console_profile);
     const browser = try Browser.init(allocator, console_config);
     defer browser.deinit();
+    // CRANE_STYLE_UPDATE_TRACE=1: one stderr line per non-clean style update
+    // and per style generation move (GitHub #427), before the first page.
+    if (init.environ_map.get("CRANE_STYLE_UPDATE_TRACE")) |v| if (v.len != 0 and v[0] != '0') {
+        browser_mod.style_updates.enableTrace(browser) catch {};
+    };
     browser_cli.countTabs(browser);
     if (options.viewport) |vp| {
         if (browser.hostTraversableId()) |id| {
@@ -2399,7 +2412,10 @@ pub fn main(init: std.process.Init) !u8 {
     // The first tab's page, loaded before the first prompt.
     if (!std.mem.eql(u8, options.url, "about:blank")) {
         console.open(options.url);
-        try console.runUntilReady();
+        console.runUntilReady() catch |err| {
+            if (err != error.RendererCrashed) return err;
+            return pageCrashed(browser, err_out);
+        };
     }
 
     var terminal = try Terminal.init(allocator, io, &console, browser, std.Io.File.stdin(), &stdout.interface);
@@ -2410,6 +2426,10 @@ pub fn main(init: std.process.Init) !u8 {
     // The page is live for the console's whole life: the loop runs until the
     // console exits.
     _ = browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal }, std.math.maxInt(u64)) catch {};
+    if (browser.crashed() != null) {
+        terminal.stop();
+        return pageCrashed(browser, err_out);
+    }
     console.tell(.exit);
     terminal.stop();
     if (options.memory_map) {
@@ -2417,6 +2437,21 @@ pub fn main(init: std.process.Init) !u8 {
         stdout.interface.flush() catch {};
     }
     return 0;
+}
+
+/// The console's page crashed: its Browser's window agent was killed when its
+/// script reached its memory limit (Browser.crashed; GH #418) - the console
+/// says so, as Chrome's crashed tab does ("Error code: Out of Memory"), and
+/// ends, its Browser ended cleanly by main's defers: never a process abort.
+/// The message names no path or host ([ruling oom418-1]). Exit status 1.
+fn pageCrashed(browser: *Browser, err_out: *std.Io.Writer) !u8 {
+    const reason = browser.crashed() orelse return 1;
+    _ = browser.announceCrash();
+    switch (reason) {
+        .out_of_memory => try err_out.print("repl: the page crashed: out of memory (its script reached the JavaScript memory limit)\n", .{}),
+    }
+    try err_out.flush();
+    return 1;
 }
 
 test "parseOptions: MCP HTTP flags, chrome-devtools-mcp aliases, and refused flags" {

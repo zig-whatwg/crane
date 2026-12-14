@@ -463,6 +463,10 @@ pub const RuleData = struct {
     /// every rule outside @scope, which matching checks first and nothing
     /// else.
     scope: ?u32 = null,
+    /// The ids, classes and type names its ancestor compounds require
+    /// (ancestor_filter.Hashes): what the update walk's ancestor filter
+    /// rejects it on before it is matched ([ruling load119-34]).
+    ancestor_hashes: @import("ancestor_filter.zig").Hashes = .{},
 };
 
 /// An @scope rule (Cascade 6 3.5): its boundaries' selectors, in the rule
@@ -984,6 +988,7 @@ const Compiler = struct {
                 .pseudo = styledPseudoElementOf(&complex.compound),
                 .starting = self.starting,
                 .scope = self.scope,
+                .ancestor_hashes = .ofComplex(complex),
             });
             if (self.starting) self.contents.starting_rules = true;
             try self.bucket(index, complex);

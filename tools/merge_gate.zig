@@ -2718,13 +2718,14 @@ pub const Options = struct {
 /// How merge_gate reads a Linux instruction verdict (`perf_bench window
 /// --verdict=instructions`, lane linperf1; the user's approval of 2026-12-10
 /// 8:26 PM ET): through the shadow week (every lane pair run on chat3 as
-/// before AND as a Linux job) `shadow` - each such window is noted and never
-/// read as the pair; `accepted` once main flips it after at least ten pairs
-/// that agree (`perf_bench shadow`) - the Linux window is the pair for time
-/// and instructions, and a memory-relevant diff takes its memory pass from a
-/// Mac window of the same tip and base (the split pair).
+/// before AND as a Linux job) it was `shadow` - each such window was noted and
+/// never read as the pair. It is `accepted` since 2026-12-13 ([ruling
+/// shadow2-2]; 12 agreeing pairs and the positive pair load119 358232feb,
+/// `perf_bench shadow`): the Linux window is the pair for time and
+/// instructions, and a memory-relevant diff takes its memory pass from a Mac
+/// window of the same tip and base (the split pair).
 pub const LinuxVerdicts = enum { shadow, accepted };
-pub const linux_verdicts: LinuxVerdicts = .shadow;
+pub const linux_verdicts: LinuxVerdicts = .accepted;
 
 /// What a run of the check found, in the order it prints.
 pub const Report = struct {
@@ -5702,7 +5703,7 @@ test "WINDOW: a Linux instruction verdict says so" {
     var mac: CostRun = .{ .dir = "cost" };
     try parseWindowFile(arena.allocator(), &mac, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D C\nhost=chat3\nos=macos\n");
     try testing.expect(!mac.instructions_verdict);
-    try testing.expectEqual(LinuxVerdicts.shadow, linux_verdicts);
+    try testing.expectEqual(LinuxVerdicts.accepted, linux_verdicts);
 }
 
 test "a Linux instruction verdict in the shadow week: noted beside the pair, never read as it - the Mac pair is still the evidence" {
@@ -5712,7 +5713,7 @@ test "a Linux instruction verdict in the shadow week: noted beside the pair, nev
     var g: FakeGit = .{};
     try fakeRepo(ar, &g);
     const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
-    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .shadow };
     const alone = try evidenceWithCost(ar, sha_a, &comptime linuxWindow("cost-l", sha_a, "1111111111", instr_within));
     const r1 = try check(ar, g.git(), opts, alone, held_text, policy);
     try testing.expect(reportHas(&r1, "MISSING cost pair", ""));

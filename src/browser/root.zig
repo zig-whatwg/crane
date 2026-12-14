@@ -72,6 +72,9 @@ pub const memory_release = @import("memory_release.zig");
 /// `[ARCH] 7.3`, allocator-hardening batch C item 5).
 pub const memory_map = @import("memory_map.zig");
 
+/// The style update trace a host turns on (GitHub #427, CRANE_STYLE_UPDATE_TRACE).
+pub const style_updates = @import("style_updates.zig");
+
 /// A Browser's receiver for platform events (the platform protocol's
 /// EventSink): a critical memory-pressure event becomes tasks.
 pub const platform_events = @import("platform_events.zig");

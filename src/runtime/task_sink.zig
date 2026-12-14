@@ -22,8 +22,9 @@
 //!
 //! The sink is reference counted: the loop holds one reference, and so does
 //! every holder that may post to it later (a worker's link, a port's owner
-//! record). Its memory goes with the last reference; a sink outlives its loop
-//! while a holder still has it, closed.
+//! record), and every post for its own steps (`post`: the task it hands over
+//! may carry its poster's only reference). Its memory goes with the last
+//! reference; a sink outlives its loop while a holder still has it, closed.
 //!
 //! One mutex protects the inbox and `closed`; it is held for a few
 //! instructions and never across a task's `run` or `drop`.
@@ -71,18 +72,34 @@ pub const CrossThreadTask = struct {
     global_generation: u64 = 0,
 };
 
-/// What a test build counts, for the tests that pin how a loop waits
-/// (tests/html/rep2_window_wake_test.zig): nothing outside one, as the
-/// timer manager's (native_timer.zig Probe).
+/// What a test build counts and holds, for the tests that pin how a loop
+/// waits (tests/html/rep2_window_wake_test.zig) and what a post touches after
+/// its handoff (GH #430): nothing outside one, as the timer manager's
+/// (native_timer.zig Probe).
 pub const Probe = if (builtin.is_test) struct {
     /// The waits of `waitForWork` that blocked: no task was posted and the
     /// sink was open when the loop asked. Written by the loop's thread only.
     waits: u64 = 0,
+    /// Called by `post` and `postUrgent` on the posting thread at the moment
+    /// the loop may take the task - it is in the inbox and the lock is let
+    /// go - before the post's own wake: a test holds the poster there to
+    /// make the loop run (or drop) the task and end before the post returns
+    /// (tests/runtime/uaf430_post_holds_sink_test.zig, GH #430). Set before
+    /// the post; read by the posting thread.
+    after_handoff: ?Hold = null,
 } else struct {};
 
+/// A test's hold on a posting thread (`Probe.after_handoff`).
+pub const Hold = struct {
+    context: *anyopaque,
+    call: *const fn (context: *anyopaque) void,
+};
+
 comptime {
-    // No byte of a sink outside a test build.
-    if (!builtin.is_test) std.debug.assert(@sizeOf(Probe) == 0);
+    // No byte of a sink outside a test build - its counts and its hold
+    // (`Probe.after_handoff`) - and no instruction: the hold is called only
+    // under `if (comptime builtin.is_test)` (`post`, `postUrgent`).
+    if (!builtin.is_test and @sizeOf(Probe) != 0) @compileError("a TaskSink's Probe takes a byte outside a test build");
 }
 
 pub const TaskSink = struct {
@@ -136,12 +153,49 @@ pub const TaskSink = struct {
         self.allocator.destroy(self);
     }
 
+    /// A reference for one post's own steps (GH #430). The task a post
+    /// hands over may carry the poster's only reference to the sink - an
+    /// image decode's answer does (dom.image_decodes.Job holds the asker's
+    /// loop's sink and lets it go when the answer runs or is dropped) - and
+    /// from the moment the lock is let go, the loop may take the task, run
+    /// it or drop it, and end, letting go of every other reference, before
+    /// the post's wake writes `wake`: a write into a freed sink, which a
+    /// Browser's end found as "write after free" in its TaskSink. So the
+    /// post holds the sink until its last step. Chromium's posts hold their
+    /// queue the same way: TaskQueueImpl::GuardedTaskPoster::PostTask keeps
+    /// an operation token of the poster's OperationsController for the whole
+    /// TaskQueueImpl::PostTask - whose ScheduleWork runs after the queue's
+    /// lock is let go (PostImmediateTaskImpl: "important to call this
+    /// outside of a lock") - and UnregisterTaskQueue waits for every token
+    /// (ShutdownAndWaitForZeroOperations) before the queue goes
+    /// (base/task/sequence_manager/task_queue_impl.cc,
+    /// base/task/common/operations_controller.h; Chromium 6b87550995c8,
+    /// BSD-3: the design, not the code). A reference is Crane's token, and
+    /// the last holder frees the sink, where Chromium's teardown waits.
+    ///
+    /// None (false) only for a sink whose last reference has gone and which
+    /// is closing: a queued task's `drop`, run by `close` from that last
+    /// `release`, that posts to the sink dropping it. That post finds the
+    /// sink closed, drops its own task and touches the sink no more; a
+    /// reference taken from zero would free the sink a second time.
+    fn holdForPost(self: *TaskSink) bool {
+        var refs = self.refs.load(.monotonic);
+        while (refs != 0) refs = self.refs.cmpxchgWeak(refs, refs + 1, .monotonic, .monotonic) orelse return true;
+        return false;
+    }
+
     /// Post `task` to the sink's loop. The sink TAKES the task whatever
     /// happens: when the sink is closed - its loop has ended or is ending -
     /// or the inbox cannot grow, the task's `drop` runs here, on the
     /// poster's thread, and the answer is false. So a caller never frees a
-    /// posted task's data itself.
+    /// posted task's data itself. The task may carry the caller's only
+    /// reference to the sink: the post holds one of its own for its steps
+    /// (`holdForPost`).
     pub fn post(self: *TaskSink, task: CrossThreadTask) bool {
+        // The post holds the sink until its last step, the wake (GH #430;
+        // `holdForPost`).
+        const held = self.holdForPost();
+        defer if (held) self.release();
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         const accepted = if (self.closed) false else if (self.inbox.append(self.allocator, task)) true else |_| blk: {
             log.debug("out of memory posting a task; dropped", .{});
@@ -152,6 +206,7 @@ pub const TaskSink = struct {
             task.drop(task.data);
             return false;
         }
+        if (comptime builtin.is_test) if (self.probe.after_handoff) |hold| hold.call(hold.context);
         self.notify();
         return true;
     }
@@ -173,6 +228,9 @@ pub const TaskSink = struct {
     /// for a navigation take that place (GH #220, [ruling busynav1-1]). As
     /// `post` otherwise: the sink takes the task whatever happens.
     pub fn postUrgent(self: *TaskSink, task: CrossThreadTask) bool {
+        // As `post`: held until the wake (GH #430).
+        const held = self.holdForPost();
+        defer if (held) self.release();
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         const accepted = if (self.closed) false else if (self.urgent.append(self.allocator, task)) true else |_| blk: {
             log.debug("out of memory posting an urgent task; dropped", .{});
@@ -184,6 +242,7 @@ pub const TaskSink = struct {
             task.drop(task.data);
             return false;
         }
+        if (comptime builtin.is_test) if (self.probe.after_handoff) |hold| hold.call(hold.context);
         self.notify();
         return true;
     }

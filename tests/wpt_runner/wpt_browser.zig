@@ -469,6 +469,9 @@ pub const WptBrowser = struct {
         // wptrunner's server serves its own (environment.py, get_routes).
         const left_ms: u64 = @intCast(@max(1, deadline - clock.monotonicMillis()));
         ctx.loadPageWithOptions(.{ .timeout_ms = left_ms }) catch |err| {
+            // The page's script reached its memory limit: its Browser has
+            // crashed (`ensureNotCrashed`).
+            try self.ensureNotCrashed();
             // A load its ceiling aborted, or one still in flight when the
             // ceiling came, is a run that timed out: the wait below lets the
             // harness report what ran. Any other failure is the page's.
@@ -491,6 +494,7 @@ pub const WptBrowser = struct {
         // (`installHarnessLate`), a path no browser has (the user,
         // 2026-11-09).
 
+        try self.ensureNotCrashed();
         const load_ms = lapMs(&phase);
 
         // testdriver's local end takes the test from here, as wptrunner's
@@ -545,6 +549,7 @@ pub const WptBrowser = struct {
 
         const left_ms: u64 = @intCast(@max(1, deadline - clock.monotonicMillis()));
         ctx.loadPageWithOptions(.{ .timeout_ms = left_ms }) catch |err| {
+            try self.ensureNotCrashed();
             if (!self.script_deadline.abortedThisRun() and err != error.NavigationTimedOut) {
                 var result = try test_harness.TestResult.init(self.allocator, test_path);
                 result.status = .@"error";
@@ -561,6 +566,7 @@ pub const WptBrowser = struct {
         if (!PageLoaded.met(&loaded) and clock.monotonicMillis() < deadline) {
             _ = self.browser.spinEventLoopUntil(.{ .context = &loaded, .met = PageLoaded.met }, @intCast(@max(1, deadline - clock.monotonicMillis()))) catch null;
         }
+        try self.ensureNotCrashed();
         const load_ms = lapMs(&phase);
         var result = try test_harness.TestResult.init(self.allocator, test_path);
         errdefer result.deinit(self.allocator);
@@ -749,6 +755,21 @@ pub const WptBrowser = struct {
         self.client.pump();
     }
 
+    /// The page's script reached its memory limit and its Browser crashed
+    /// (Browser.crashed; GH #418): the file ends with error.RendererCrashed,
+    /// which unwinds out of this child - its Browser ended by the child's
+    /// own defers, so the bug-finding run still checks its teardown - and
+    /// the supervisor journals the file CRASH and restarts the child, as
+    /// wptrunner restarts a browser whose renderer crashed. Before GH #418
+    /// the process aborted here; the file's status is the same.
+    fn ensureNotCrashed(self: *WptBrowser) error{RendererCrashed}!void {
+        const reason = self.browser.crashed() orelse return;
+        switch (reason) {
+            .out_of_memory => log.warn("the page crashed: out of memory (its script reached the JavaScript memory limit)", .{}),
+        }
+        return error.RendererCrashed;
+    }
+
     /// A run whose script was aborted at its ceiling reached that ceiling: it
     /// is TIMEOUT, whatever the harness made of the abort (an aborted script
     /// can reach it as an uncaught error, which it reports as ERROR). The
@@ -795,6 +816,7 @@ pub const WptBrowser = struct {
             // Turn the event loop - timer callbacks, I/O, the page's tasks -
             // and run the testdriver actions the page sent.
             self.turn(wait_time);
+            try self.ensureNotCrashed();
 
             // Check if test is complete
             if (self.isComplete(ctx)) {
@@ -825,6 +847,7 @@ pub const WptBrowser = struct {
             const now = clock.monotonicMillis();
             if (now >= grace_deadline or self.script_deadline.abortedThisRun()) break;
             self.turn(@min(@as(u64, @intCast(grace_deadline - now)), check_interval_ms));
+            try self.ensureNotCrashed();
         }
         _ = self.endScriptDeadline();
 

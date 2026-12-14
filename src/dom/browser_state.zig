@@ -99,6 +99,29 @@ pub fn userAgentStorageOf(realm: runtime.Context) ?*storage.UserAgentStorage {
     return scope.of(storage.UserAgentStorage) catch null;
 }
 
+/// `realm`'s Browser's cached copies of its Profile's shared localStorage
+/// areas (storage.CachedAreas, the Browser's own; GH #413, lane conc1
+/// #413-5): made on first use - bound to the Profile's storage, the
+/// Browser's cache of the Profile's heap and its own hearer, then published
+/// in the scope's `storage_checkpoint`, which the window event loop loads
+/// after each task (dom.storage_checkpoint; #413-5b, [ruling conc1-71]).
+/// Null for a realm no Browser of a Profile made. On the window thread.
+pub fn cachedAreasOf(realm: runtime.Context) ?*storage.CachedAreas {
+    const scope = realm.browser_scope orelse return null;
+    if (scope.storage_checkpoint.load(.acquire)) |published| return @ptrCast(@alignCast(published));
+    const shared = scope.of(storage.UserAgentStorage) catch return null;
+    const areas = scope.of(storage.CachedAreas) catch return null;
+    areas.bind(shared, profileMemoryOf(realm), @import("storage_events.zig").ownHearerOf(realm));
+    scope.storage_checkpoint.store(areas, .release);
+    return areas;
+}
+
+/// `scope`'s cached areas if the Browser made them; never makes them.
+pub fn existingCachedAreasIn(scope: *runtime.BrowserScope) ?*storage.CachedAreas {
+    const published = scope.storage_checkpoint.load(.acquire) orelse return null;
+    return @ptrCast(@alignCast(published));
+}
+
 /// The tab `realm` belongs to (runtime.TabScope.ofRealm): a Window realm's,
 /// its frames' and an isolated world's; null for a worker's, or a realm no
 /// Browser tab made.

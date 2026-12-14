@@ -6151,22 +6151,31 @@ pub fn build(b: *std.Build) void {
     // renders /performance/ from journals (docs/performance.md). A tool:
     // std only (no engine), on the host. Its card reuses the WPT site's
     // atlas and its page the WPT site's HTML helpers.
+    // Built for the build's target, as wpt_ab and wpt_build_compare are, not
+    // the build graph's host (lane build435, GitHub #435, [ruling
+    // build435-4]): perf_bench ships in every frozen console dir, and a dir
+    // built once is copied to its siblings, so its harness takes the console's
+    // CPU (-Dcpu=apple_m1, -Dcpu=baseline). Built for the host, a chat3
+    // console's perf_bench was apple_m5 code (cssc, sme2p1, ...) that
+    // chat.local's apple_m4 lacks: keepdrop1's SIGILL (docs/lessons/
+    // workflow-a-native-cpu-default-binds-every-pool-binary-to-the-mac-that-
+    // built-it.md).
     const perf_bench_module = b.createModule(.{
         .root_source_file = b.path("tools/perf_bench/main.zig"),
-        .target = b.graph.host,
+        .target = target,
         .optimize = .ReleaseSafe,
         // libproc (proc_pid_rusage) and mach_timebase_info are libSystem's.
         .link_libc = true,
         .imports = &.{
-            .{ .name = "site_html", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/html.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
-            .{ .name = "site_card", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/card.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            .{ .name = "site_html", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/html.zig"), .target = target, .optimize = .ReleaseSafe }) },
+            .{ .name = "site_card", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/card.zig"), .target = target, .optimize = .ReleaseSafe }) },
             // window.zig's clock and checks, shared with wpt_ab.
-            .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = target, .optimize = .ReleaseSafe }) },
             // The bounded fatal path (lane infra1, queue 254).
-            .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = target, .optimize = .ReleaseSafe }) },
             // The cost-row map and the memory list (lane costfast1), shared
             // with merge_gate.
-            .{ .name = "cost_rows", .module = b.createModule(.{ .root_source_file = b.path("tools/cost_rows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            .{ .name = "cost_rows", .module = b.createModule(.{ .root_source_file = b.path("tools/cost_rows.zig"), .target = target, .optimize = .ReleaseSafe }) },
         },
     });
     const perf_bench_exe = b.addExecutable(.{ .name = "perf_bench", .root_module = perf_bench_module });

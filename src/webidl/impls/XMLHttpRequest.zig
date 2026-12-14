@@ -1167,6 +1167,11 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
             const paused_ns: i64 = @as(i64, @intCast(@import("platform").monotonicNow().ns)) - time_before_pause_ns;
             dom_mod.script_timing.recordPauseDuration(owner.context, @as(f64, @floatFromInt(@max(paused_ns, 0))) / std.time.ns_per_ms);
         }
+        // The Browser's localStorage writes reach its Profile's shared
+        // areas before the thread blocks: no task ends while it waits, and
+        // another Browser may be what answers (GH #413, lane conc1 #413-5b,
+        // [ruling conc1-72]; Firefox checkpoints in the nested loop's tasks).
+        dom_mod.storage_checkpoint.flushRealm(instance.ctx);
         send_algo.sendSync(xhr_state, effective_body, .{ .context = &owner, .is_live = SyncOwner.alive }) catch |err| {
             return switch (err) {
                 error.TimeoutError => error.TimeoutError,

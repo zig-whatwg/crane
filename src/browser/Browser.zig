@@ -91,8 +91,25 @@ const window_agent_hooks: engine.HostHooks = blk: {
     if (html.webassembly_streaming.supported) hooks.compilePotentialWebAssemblyResponse = html.webassembly_streaming.compilePotentialWebAssemblyResponse;
     hooks.recordTimingInfoForUserCallback = @import("dom").script_timing.userCallbackHook;
     hooks.recordTimingInfoForPromiseResolver = @import("dom").script_timing.promiseResolverHook;
+    // HTML 8.1.4.5: the agent's script reached its memory limit - the
+    // Browser crashes, never the process (GH #418).
+    if (engine.capabilities.memory_limit != .unsupported) hooks.scriptExceededMemoryLimit = windowAgentExceededMemoryLimit;
     break :blk hooks;
 };
+
+/// engine.HostHooks.scriptExceededMemoryLimit for a Browser's window agent:
+/// its script reached the agent's memory limit and the engine killed it -
+/// so the Browser has crashed, every document of the agent with it (every
+/// tab and frame of this Browser: they share its one engine agent), as a
+/// renderer process's crash takes the tabs it ran (GH #418, [ruling
+/// oom418-1]). Record only, from inside the engine's collection on the
+/// Browser's thread: the AgentHost's flag. The Browser's loop reads it as the
+/// killed script unwinds into it - after the task and before any wait - and
+/// ends; its host then ends the Browser (`crashed`).
+fn windowAgentExceededMemoryLimit(hook_host: ?*anyopaque, _: *engine.Agent) void {
+    const agent_host: *@import("html").agent_host.AgentHost = @ptrCast(@alignCast(hook_host orelse return));
+    agent_host.noteMemoryLimitExceeded();
+}
 
 /// Browser configuration options
 /// BrowserConfig.general_memory's choices.
@@ -194,6 +211,14 @@ pub const BrowserConfig = struct {
     /// (`random_seed`) - among others. Code meant for every platform leaves
     /// it `.{}`, which is real time and the engine's own entropy.
     platform: platform.PlatformBrowserOptions = .{},
+    /// The memory limit of each of the Browser's agents' script, in bytes
+    /// (engine.AgentOptions.memory_limit): its window agent's and every
+    /// worker it starts - as Chrome's --js-flags=--max-old-space-size sizes
+    /// every isolate of a renderer. Script that reaches it is killed and the
+    /// Browser crashes (its window agent's) or the worker is killed (a
+    /// worker's), never the process (GH #418). Null, the default: the
+    /// engine's own ceiling, which it sizes from the machine's memory.
+    js_memory_limit: ?usize = null,
 
     pub const HttpCacheConfig = @import("fetch").network.NetworkContext.HttpCacheConfig;
 
@@ -225,6 +250,8 @@ pub const Browser = struct {
     /// What a host attached to the Browser's developer console receives
     /// (`attachDeveloperConsole`).
     pub const developer_console = @import("dom").developer_console;
+    /// Why a Browser crashed (`crashed`).
+    pub const CrashReason = host_events.CrashReason;
 
     allocator: std.mem.Allocator,
     /// The page's agent (engine.createAgent) - lives for the entire browser
@@ -272,6 +299,8 @@ pub const Browser = struct {
     /// The host's listeners: what the Browser tells its host as it happens
     /// (host_events).
     listeners: host_events.Listeners = .{},
+    /// `announceCrash` has told the listeners (once).
+    crash_announced: bool = false,
     /// Tabs whose navigations wait before their fetch until the host
     /// releases them (`createTab`'s hold_first_navigation, CDP's
     /// waitForDebuggerOnStart): the navigation observer's hold point
@@ -512,6 +541,10 @@ pub const Browser = struct {
             agent_host.deinit();
             memory.destroy(agent_host);
         }
+        // The memory limit of every worker agent the Browser starts, read as
+        // each is made (html.worker_host.AgentMemoryLimit; GH #418); its window
+        // agent's is given below.
+        if (config.js_memory_limit) |bytes| (try scope.of(@import("html").worker_host.AgentMemoryLimit)).bytes = bytes;
         // The agent's host and host state: the Browser's AgentHost.
         const agent = engine.createAgent(@import("dom").agent_hosts.agentOptions(agent_host, .{
             .can_block = false,
@@ -528,6 +561,8 @@ pub const Browser = struct {
             .clock = if (browser_clock.wall_now) |wall_now| .{ .context = browser_clock.context, .wall_now = wall_now } else null,
             // Math.random replays from the Browser's stream when it has one.
             .random_seed = if (seeded) random_seed else null,
+            // The agent's memory limit (GH #418).
+            .memory_limit = config.js_memory_limit,
         })) catch return error.V8InitFailed;
 
         // What the agent really is: one asked for the snapshot is made without
@@ -581,12 +616,20 @@ pub const Browser = struct {
         // tasks, and its fetches, which the loop pumps.
         event_loop.deferred_teardown = &agent_host.deferred_teardown;
         event_loop.fetches = &agent_host.fetches;
+        // The agent killed at its memory limit: the loop runs and waits for
+        // nothing more, nor does a pause that runs session messages (GH
+        // #418; `crashed`).
+        event_loop.memory_limit_exceeded = &agent_host.memory_limit_exceeded;
+        if (scope.of(runtime.BrowserPause)) |pause| pause.agent_killed = &agent_host.memory_limit_exceeded else |_| {}
         // The Browser's heap: its quarantine runs while the loop runs a
         // task, and its empty spans go back when the loop is idle
         // (allocator-hardening batch A).
         event_loop.heap = scope.existingHeapEngine();
         // The pause a CPU throttle's debt is paid in (EventLoop.throttleAfterWork).
         event_loop.pause = scope.of(runtime.BrowserPause) catch null;
+        // The cached localStorage areas the end of each task checkpoints,
+        // once the Browser makes them (GH #413, lane conc1 #413-5b).
+        event_loop.storage_checkpoint = &scope.storage_checkpoint;
         // Platform events become this loop's tasks from now on
         // (platform_events.zig); a Browser that fails to start lets go.
         if (@import("platform_events.zig").of(scope)) |platform_events| {
@@ -758,6 +801,16 @@ pub const Browser = struct {
         // The page's fetches still in flight release what they hold - a
         // promise, and through it the realm - while the isolate lives.
         _ = self.agent_host.fetches.sweep();
+
+        // No script of this Browser runs from here: its localStorage writes
+        // still in its cached areas' records reach the Profile's shared
+        // areas now, told to the other Browsers while this one's Relay still
+        // hears, and the scope's slot is cleared before the scope frees the
+        // areas (dom.storage_checkpoint; GH #413, lane conc1 #413-5b,
+        // [ruling conc1-71]). A crashed Browser's too: what its script wrote
+        // before the kill is kept, whatever step the kill ended (EventLoop.
+        // endOfTask; GH #418, [ruling oom418-18]).
+        @import("dom").storage_checkpoint.finish(self.scope);
 
         // What the profile's stores still have pending is written now
         // (profile_stores.zig; Chromium LocalStorageImpl::ShutDown), while
@@ -1049,6 +1102,8 @@ pub const Browser = struct {
         var did_work = false;
 
         while (true) {
+            // A crashed Browser's loop runs nothing more (`crashed`).
+            if (event_loop.agentKilled()) break;
             const now = clock.monotonicMillis();
             if (now >= deadline) {
                 break;
@@ -1069,6 +1124,20 @@ pub const Browser = struct {
         }
 
         return did_work;
+    }
+
+    /// Why the Browser has crashed, or null while it has not: its window
+    /// agent's script reached its memory limit and the engine killed the
+    /// agent (HTML 8.1.4.5; engine.HostHooks.scriptExceededMemoryLimit; GH
+    /// #418). A crashed Browser runs no script and no task again - its event
+    /// loop stops, and `spinEventLoopUntil` fails with error.RendererCrashed -
+    /// and every tab and frame of it is gone with its renderer, as a Chrome
+    /// renderer process's crash takes the tabs it ran. What is left for its
+    /// host is to tell its listeners (host_events `crashed`) and end it
+    /// (`deinit`), which frees everything and runs none of its pages'
+    /// script. Any thread (an atomic).
+    pub fn crashed(self: *const Browser) ?CrashReason {
+        return if (self.agent_host.memoryLimitExceeded()) .out_of_memory else null;
     }
 
     /// The condition `spinEventLoopUntil` waits for: `met(context)` is asked
@@ -1835,6 +1904,20 @@ pub const Browser = struct {
 
     pub fn removeListener(self: *Browser, listener: host_events.Listener) void {
         self.listeners.remove(listener);
+    }
+
+    /// The Browser's host tells its listeners the Browser has crashed
+    /// (host_events `crashed`; `crashed` says why), once, on this thread,
+    /// before it ends the Browser - while its tabs are still listed, so a
+    /// listener can name each (CDP: Inspector.targetCrashed and
+    /// Target.targetCrashed per tab). False, telling nobody, when it has not
+    /// crashed or was announced already.
+    pub fn announceCrash(self: *Browser) bool {
+        const reason = self.crashed() orelse return false;
+        if (self.crash_announced) return false;
+        self.crash_announced = true;
+        self.listeners.emit(.{ .crashed = .{ .reason = reason } });
+        return true;
     }
 
     /// One navigable and its descendants, as `navigableTree` gives them

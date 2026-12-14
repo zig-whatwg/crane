@@ -144,6 +144,23 @@ pub const BrowserScope = struct {
     /// cleared on the window thread; read by any thread of the Browser (a
     /// worker's dispatch tests it too), hence atomic.
     performance_monitor: std.atomic.Value(?*anyopaque) = .init(null),
+    /// The Browser's cached localStorage areas (storage.CachedAreas) from
+    /// its first use of a Profile's localStorage, else null: the window
+    /// event loop loads it after each task's microtask checkpoint and
+    /// checkpoints the areas' records when it is set (dom.
+    /// storage_checkpoint; GH #413, lane conc1 #413-5b, [ruling conc1-71]) -
+    /// one load and no call for a Browser that has none. Stored (release) by
+    /// dom.browser_state.cachedAreasOf on the window thread when it makes
+    /// them; cleared (release) by Browser.deinit after the last checkpoint
+    /// and before the scope frees them, so no load (acquire) sees a freed
+    /// pointer.
+    storage_checkpoint: std.atomic.Value(?*anyopaque) = .init(null),
+    /// Whether this scope's heap is a general heap (heap.Config.general_heap):
+    /// a Profile's, which only the general allocator uses until it hosts a
+    /// worker realm, and which never makes a node (GH #413, lane conc1
+    /// #413-4, [ruling conc1-78]). Set by Profile.create before its heap is
+    /// reserved.
+    general_heap: bool = false,
     /// The scope of the Profile this Browser shares with others, or null:
     /// its profile-owned supplements (`ScopeOwner.profile`) are then its
     /// own, as every supplement was before lane conc1. Set once, by
@@ -362,7 +379,8 @@ pub const BrowserScope = struct {
             else
                 platform.random(&seed_bytes);
         }
-        const config = heap_engine.Config.of(self.arena.poison_freed, self.arena.quarantine_freed);
+        var config = heap_engine.Config.of(self.arena.poison_freed, self.arena.quarantine_freed);
+        config.general_heap = self.general_heap;
         const engine = heap_engine.Engine.init(heap, config, std.mem.readInt(u64, &seed_bytes, .little)) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             error.NotSupported => error.NotSupported,

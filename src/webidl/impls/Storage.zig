@@ -93,12 +93,8 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        shared.lock();
-        defer shared.unlock();
-        return @intCast(internal.storage.length());
-    }
-
+    // A Browser of a Profile reads its own copy of the shared area (GH
+    // #413, lane conc1 #413-5): no lock, as with no Profile.
     return @intCast(internal.storage.length());
 }
 
@@ -110,17 +106,17 @@ pub fn call_removeItem(instance: *runtime.Instance, key: runtime.DOMString) anye
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
     const allocator = internal.allocator;
-    if (internal.storage.map.shared) |shared| {
-        // Steps 1-4 under the shared area's lock (lane conc1 B3): another
-        // Browser's write cannot come between the read and the removal.
-        const old_value = blk: {
-            shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
-            defer shared.unlock();
-            const old = try allocator.dupe(u8, internal.storage.getItem(key.asSlice()) orelse return);
-            internal.storage.removeItem(key.asSlice());
-            break :blk old;
-        };
+    if (internal.storage.cached) |area| {
+        // A Browser of a Profile (GH #413, lane conc1 #413-5b): steps 1-4 on
+        // its own copy of the shared area, the removal kept in the area's
+        // record until the checkpoint (storage.cached_area).
+        const areas = internal.storage.cached_areas.?;
+        const mode = areas.modeFor(area);
+        const old_value = try allocator.dupe(u8, area.map.get(key.asSlice()) orelse return);
         defer allocator.free(old_value);
+        const url = try recordURL(allocator, instance, mode);
+        defer if (url) |u| allocator.free(u);
+        try areas.remove(area, mode, key.asSlice(), url orelse "");
         broadcast(instance, key.asSlice(), old_value, null);
         return;
     }
@@ -137,13 +133,14 @@ pub fn call_removeItem(instance: *runtime.Instance, key: runtime.DOMString) anye
 pub fn call_clear(instance: *runtime.Instance) anyerror!void {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        {
-            shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
-            defer shared.unlock();
-            if (internal.storage.length() == 0) return;
-            internal.storage.clear();
-        }
+    if (internal.storage.cached) |area| {
+        // A Browser of a Profile: its copy, the clear recorded (#413-5b).
+        const areas = internal.storage.cached_areas.?;
+        const mode = areas.modeFor(area);
+        if (area.map.count() == 0) return;
+        const url = try recordURL(internal.allocator, instance, mode);
+        defer if (url) |u| internal.allocator.free(u);
+        try areas.clear(area, mode, url orelse "");
         broadcast(instance, null, null, null);
         return;
     }
@@ -158,14 +155,6 @@ pub fn call_clear(instance: *runtime.Instance) anyerror!void {
 pub fn call_key(instance: *runtime.Instance, index: u32) anyerror!?runtime.DOMString {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        // Copied under the lock: another Browser's write frees the map's.
-        shared.lock();
-        defer shared.unlock();
-        const shared_key = internal.storage.key(@intCast(index)) orelse return null;
-        return try runtime.DOMString.initDupe(instance.ctx.allocator, shared_key);
-    }
-
     const key_name = internal.storage.key(@intCast(index)) orelse return null;
     return runtime.DOMString.initInterned(key_name);
 }
@@ -179,11 +168,7 @@ pub fn call_key(instance: *runtime.Instance, index: u32) anyerror!?runtime.DOMSt
 pub fn getSupportedPropertyNames(instance: *runtime.Instance, allocator: std.mem.Allocator) ![]runtime.DOMString {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return &.{};
-    const keys = if (internal.storage.map.shared) |shared| blk: {
-        shared.lock();
-        defer shared.unlock();
-        break :blk try internal.storage.keys(allocator);
-    } else try internal.storage.keys(allocator);
+    const keys = try internal.storage.keys(allocator);
     // An empty map answers a static empty slice: nothing to free.
     if (keys.len == 0) return &.{};
     errdefer WebStorage.freeKeys(allocator, keys);
@@ -206,11 +191,6 @@ pub fn getSupportedPropertyNames(instance: *runtime.Instance, allocator: std.mem
 pub fn isSupportedPropertyName(instance: *runtime.Instance, name: runtime.DOMString) anyerror!bool {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return false;
-    if (internal.storage.map.shared) |shared| {
-        shared.lock();
-        defer shared.unlock();
-        return internal.storage.getItem(name.asSlice()) != null;
-    }
     return internal.storage.getItem(name.asSlice()) != null;
 }
 
@@ -219,14 +199,8 @@ pub fn isSupportedPropertyName(instance: *runtime.Instance, name: runtime.DOMStr
 pub fn call_getItem(instance: *runtime.Instance, key: runtime.DOMString) anyerror!?runtime.DOMString {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
-    if (internal.storage.map.shared) |shared| {
-        // Copied under the lock: another Browser's write frees the map's.
-        shared.lock();
-        defer shared.unlock();
-        const shared_value = internal.storage.getItem(key.asSlice()) orelse return null;
-        return try runtime.DOMString.initDupe(instance.ctx.allocator, shared_value);
-    }
-
+    // A Browser of a Profile reads its own copy (#413-5): borrowed, as with
+    // no Profile - only this thread writes the copy.
     const value = internal.storage.getItem(key.asSlice()) orelse return null;
     return runtime.DOMString.initInterned(value);
 }
@@ -244,7 +218,7 @@ pub fn call_setItem(instance: *runtime.Instance, key: runtime.DOMString, value: 
     const state = instance.getState(State);
     const internal = state.own._internal orelse return error.InvalidState;
     const allocator = internal.allocator;
-    if (internal.storage.map.shared) |shared| return setShared(instance, internal, shared, key.asSlice(), value.asSlice());
+    if (internal.storage.cached) |area| return setCached(instance, internal, area, key.asSlice(), value.asSlice());
 
     const old_value: ?[]u8 = if (internal.storage.getItem(key.asSlice())) |v| try allocator.dupe(u8, v) else null;
     defer if (old_value) |v| allocator.free(v);
@@ -264,35 +238,45 @@ pub fn call_setItem(instance: *runtime.Instance, key: runtime.DOMString, value: 
     broadcast(instance, key.asSlice(), old_value, value.asSlice());
 }
 
-/// setItem on an area several Browsers share (lane conc1 B3): HTML 12.2.1
-/// steps 1-6 - the old value, the quota check and the write - under the
-/// area's lock, so another Browser's setItem comes wholly before or after
-/// this one (the quota is the shared map's, whoever wrote it); step 7, the
-/// broadcast, after it.
-fn setShared(instance: *runtime.Instance, internal: *InternalState, shared: *storage_standard.UserAgentStorage, key: []const u8, value: []const u8) anyerror!void {
+/// setItem for a Browser of a Profile (lane conc1 B3; GH #413, #413-5b):
+/// HTML 12.2.1 steps 1-6 on the Browser's own copy of the shared area - its
+/// documents read the write at once - the write kept in the area's record
+/// until the checkpoint applies it to the shared area (storage.cached_area:
+/// at the task's end, Firefox's LSSnapshot); the quota by the area's
+/// reservation in the shared area, so another Browser's writes count. Step
+/// 7, the broadcast, at this Browser's own Windows now; the other Browsers
+/// hear at the checkpoint.
+fn setCached(instance: *runtime.Instance, internal: *InternalState, area: *storage_standard.CachedArea, key: []const u8, value: []const u8) anyerror!void {
     const allocator = internal.allocator;
-    const old_value: ?[]u8 = blk: {
-        // The values this write makes and frees: this Browser's cache of the
-        // Profile's heap, lock-free here (GH #413).
-        shared.lockFor(dom.browser_state.profileMemoryOf(instance.ctx));
-        defer shared.unlock();
-        const old: ?[]u8 = if (internal.storage.getItem(key)) |v| try allocator.dupe(u8, v) else null;
-        errdefer if (old) |v| allocator.free(v);
-        // Step 3.2: nothing changes, and nothing is broadcast.
-        if (old) |v| if (std.mem.eql(u8, v, value)) {
-            allocator.free(v);
-            return;
-        };
-        internal.storage.setItem(key, value) catch |err| return switch (err) {
-            WebStorageError.QuotaExceededError => error.QuotaExceededError,
-            WebStorageError.SecurityError => error.SecurityError,
-            WebStorageError.OutOfMemory => error.OutOfMemory,
-            else => error.InvalidState,
-        };
-        break :blk old;
-    };
+    const areas = internal.storage.cached_areas.?;
+    // Before the copy is read: a record that must be checkpointed first (a
+    // Browser began hearing mid-task) is, here.
+    const mode = areas.modeFor(area);
+    const old_value: ?[]u8 = if (area.map.get(key)) |v| try allocator.dupe(u8, v) else null;
     defer if (old_value) |v| allocator.free(v);
+    // Step 3.2: nothing changes, and nothing is broadcast.
+    if (old_value) |v| if (std.mem.eql(u8, v, value)) return;
+    const url = try recordURL(allocator, instance, mode);
+    defer if (url) |u| allocator.free(u);
+    areas.set(area, mode, key, value, internal.storage.quota, url orelse "") catch |err| return switch (err) {
+        error.QuotaExceededError => error.QuotaExceededError,
+        error.OutOfMemory => error.OutOfMemory,
+    };
     broadcast(instance, key, old_value, value);
+}
+
+/// The URL an ordered record keeps with a write (OWNED, `allocator`'s):
+/// the serialization of the writing Storage object's document's URL, the
+/// url of the storage event the other Browsers fire at the checkpoint (HTML
+/// 12.2.1 broadcast step 2). Null for a coalesced record, which tells no
+/// event.
+fn recordURL(allocator: std.mem.Allocator, storage: *runtime.Instance, mode: storage_standard.cached_area.Mode) error{OutOfMemory}!?[]u8 {
+    if (mode == .coalesced) return null;
+    const window = relevantWindow(storage) orelse return try allocator.dupe(u8, "");
+    const document = interfaces.Window.get_document(window) catch return try allocator.dupe(u8, "");
+    const url = interfaces.Document.get_URL(document) catch return try allocator.dupe(u8, "");
+    defer document.ctx.allocator.free(url);
+    return try allocator.dupe(u8, url);
 }
 
 // ============================================================================
@@ -341,9 +325,10 @@ fn broadcast(storage: *runtime.Instance, key: ?[]const u8, old_value: ?[]const u
     const document = interfaces.Window.get_document(window) catch return;
     const url = interfaces.Document.get_URL(document) catch return;
     defer document.ctx.allocator.free(url);
-    // The storage key whose area changed. An opaque origin has no storage:
-    // its getters threw before any change.
-    const storage_key = (dom.global_settings.storageKeyOf(window) catch return) orelse return;
+    // The storage key whose area changed - the one the getter kept (GH #413,
+    // #413-5b: no parse per write). An opaque origin has no storage: its
+    // getters threw before any change.
+    const storage_key = internal.storage.storage_key orelse ((dom.global_settings.storageKeyOf(window) catch return) orelse return);
     const source_context = dom.browser_state.browsingContextOf(window);
     // The windows of this storage's Browser: its storage shed is theirs, and
     // no other Browser's window hears of a change to it.
@@ -366,21 +351,21 @@ fn broadcast(storage: *runtime.Instance, key: ?[]const u8, old_value: ?[]const u
         queueStorageEvent(remote, kind, key, old_value, new_value, url);
     }
     // A shared area's remoteStorages are every Browser's of the Profile
-    // (step 3: all Storage objects): each other Browser hears the change on
-    // its own window thread (`fireRemote`). Session storage is a tab's,
-    // never shared.
-    if (kind == .local) {
-        if (internal.storage.map.shared) |shared| {
-            const change: storage_standard.UserAgentStorage.Change = .{ .key = key, .old_value = old_value, .new_value = new_value, .url = url, .storage_key = storage_key };
-            dom.storage_events.tellOthers(window.ctx, shared, &change);
-        }
-    }
+    // (step 3: all Storage objects): the other Browsers hear the change when
+    // this Browser's cached area is checkpointed (storage.cached_area, GH
+    // #413 #413-5b), each on its own window thread (`fireRemote`). Session
+    // storage is a tab's, never shared.
 }
 
 /// Process start: the step another Browser's change to a shared area runs
-/// on this Browser's window thread (dom.storage_events).
+/// on this Browser's window thread (dom.storage_events); and a document's
+/// unload checkpoints its Browser's cached areas (GH #413, lane conc1
+/// #413-5b: Firefox ends an LSObject's snapshot when its window drops the
+/// database, LSObject::DropDatabase) - a document step only: a worker's end
+/// runs on its own thread, and never reaches the window thread's areas.
 pub fn installHooks() void {
     dom.storage_events.installFire(&fireRemote);
+    dom.unloading_cleanup.installDocumentOnly(&dom.storage_checkpoint.flushRealm);
 }
 
 /// HTML 12.2.1 broadcast steps 3-4 for a change another Browser of the
@@ -390,6 +375,21 @@ pub fn installHooks() void {
 /// (`queueStorageEvent`), as for this Browser's own changes. On the
 /// Browser's window thread; `change` BORROWED.
 fn fireRemote(scope: *runtime.BrowserScope, change: *const dom.storage_events.Change) void {
+    // First this Browser's copy of the area, if it holds one (GH #413, lane
+    // conc1 #413-5): the key's CURRENT value in the shared area read again
+    // (every entry for a clear), so the copy converges on the shared area
+    // whatever this Browser wrote since; the notices arrive in the shared
+    // area's order (dom.storage_events: one FIFO sink). Out of memory, the
+    // copy keeps what it had until the next notice.
+    if (dom.browser_state.existingCachedAreasIn(scope)) |areas| {
+        if (scope.of(storage_standard.UserAgentStorage)) |shared| {
+            areas.refresh(shared, change.storage_key, change.key) catch {};
+        } else |_| {}
+    }
+    // A reload notice changes nothing this Browser's Windows were told of:
+    // the writes it brings came before this Browser heard (#413-5b,
+    // [ruling conc1-72]).
+    if (change.reload) return;
     const navigables = dom.browser_state.existingNavigablesIn(scope) orelse return;
     for (navigables.contexts()) |context| {
         if (context.orphaned or context.is_closed) continue;
