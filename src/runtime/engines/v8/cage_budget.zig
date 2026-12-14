@@ -94,6 +94,15 @@ pub const read_only_bytes: usize = 16 * mib;
 pub const headroom_bytes: usize = 256 * mib;
 /// The budget of a process: 3,824 MiB.
 pub const production_capacity: usize = cage_bytes - read_only_bytes - headroom_bytes;
+/// How far past its capacity the budget lets an ask or a young generation's
+/// step go while the agents it nudged give back what they hold above their
+/// live heaps: a 32nd of it (119 MiB of the production budget, under half
+/// the headroom). An admission never goes past the capacity (it waits
+/// instead), and grants never sum past capacity plus this - 3,943 MiB of
+/// the cage's 4,080 beyond its read-only reservation.
+pub fn overdraftOf(capacity: usize) usize {
+    return capacity / 32;
+}
 
 /// The least old-generation ceiling an agent starts at or is lowered to:
 /// 6 MiB, so that after a first agent at V8's own ceiling the budget still
@@ -248,10 +257,21 @@ pub const Budget = struct {
     /// Take `want`, or as much of it as is free if that is `at_least` or
     /// more: what was taken, 0 when refused (a refusal is counted).
     pub fn takeUpTo(self: *Budget, want: usize, at_least: usize) usize {
+        return self.takeWithin(want, at_least, false);
+    }
+
+    /// `takeUpTo`, letting grants go `overdraftOf` the capacity past it:
+    /// an ask's or a young generation's need while nudged agents give back.
+    pub fn takeOverdrawn(self: *Budget, want: usize, at_least: usize) usize {
+        return self.takeWithin(want, at_least, true);
+    }
+
+    fn takeWithin(self: *Budget, want: usize, at_least: usize, overdrawn: bool) usize {
         if (want == 0) return 0;
         var granted = self.granted.load(.monotonic);
         while (true) {
-            const capacity = self.capacity.load(.monotonic);
+            const own = self.capacity.load(.monotonic);
+            const capacity = if (overdrawn) own + overdraftOf(own) else own;
             const free = capacity -| granted;
             const amount = @min(want, free);
             if (amount == 0 or amount < at_least) {

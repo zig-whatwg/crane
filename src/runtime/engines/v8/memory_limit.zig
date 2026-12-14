@@ -188,7 +188,7 @@ pub fn install(isolate: *ffi.Isolate, state: *State, data: *anyopaque, comptime 
     ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
     state.young_max = heap_size_limit -| grant.old;
     // The young generation as V8 made it: the start's charge was the build's.
-    _ = chargeYoung(state, ffi.v8_Isolate_YoungSemispace(isolate), true);
+    _ = chargeYoung(state, isolate, ffi.v8_Isolate_YoungSemispace(isolate), true);
     ffi.v8_Isolate_AddNearHeapLimitCallback(isolate, Callback(agentOf).call, data);
     ffi.v8_Isolate_AddCollectionEpilogue(isolate, Callback(agentOf).afterCollection, data);
     state.installed = true;
@@ -219,14 +219,20 @@ pub fn uninstall(isolate: *ffi.Isolate, state: *State, comptime agentOf: fn (*an
 /// agent's start, whose charge was the build's estimate). Whether the charge
 /// was taken; false - the budget cannot hold the agent's next step, and the
 /// agent is the asker.
-fn chargeYoung(state: *State, semispace: usize, force: bool) bool {
+fn chargeYoung(state: *State, isolate: *ffi.Isolate, semispace: usize, force: bool) bool {
     const budget = cage_budget.process();
     const young = cage_budget.youngCharge(cage_budget.semispacePages(semispace), state.young_max);
     if (young > state.young_charge) {
         const more = young - state.young_charge;
         if (force) {
             _ = budget.granted.fetchAdd(more, .acq_rel);
-        } else if (!budget.take(more)) return false;
+        } else if (!budget.take(more)) {
+            // Short: the others are nudged, and the step comes out of the
+            // overdraft meanwhile; past that too, this agent is the asker.
+            budget.markShort();
+            if (protocol_agents.nudgeAgents(isolate)) _ = budget.nudges.fetchAdd(1, .monotonic);
+            if (budget.takeOverdrawn(more, more) != more) return false;
+        }
     } else budget.give(state.young_charge - young);
     state.young_charge = young;
     return true;
@@ -242,13 +248,15 @@ fn askMore(state: *State, isolate: *ffi.Isolate, current: usize) ?usize {
     const target = cage_budget.raiseTarget(@max(current, state.old_ceiling), state.cap, budget.grantedBytes(), budget.capacityBytes());
     if (target <= state.old_ceiling) return null;
     const want = target - state.old_ceiling;
-    const got = budget.takeUpTo(want, cage_budget.min_raise_bytes);
+    var got = budget.takeUpTo(want, cage_budget.min_raise_bytes);
     // Short: the other agents give back what their ceilings hold above
-    // their live heaps, for this agent's next ask - this one, inside a
-    // collection, cannot wait for them.
+    // their live heaps; this ask, inside a collection, cannot wait for
+    // them, so it takes from the overdraft meanwhile - past that too, this
+    // agent is the asker the budget cannot hold.
     if (got < want) {
         budget.markShort();
         if (protocol_agents.nudgeAgents(isolate)) _ = budget.nudges.fetchAdd(1, .monotonic);
+        if (got == 0) got = budget.takeOverdrawn(want, cage_budget.min_raise_bytes);
     }
     if (got == 0) return null;
     state.old_ceiling += got;
@@ -314,7 +322,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             const agent = agentOf(data.?);
             const state = agent.state;
             if (!state.installed or state.isExceeded()) return;
-            if (!chargeYoung(state, ffi.v8_Isolate_YoungSemispace(isolate), false)) {
+            if (!chargeYoung(state, isolate, ffi.v8_Isolate_YoungSemispace(isolate), false)) {
                 kill(agent, state.old_ceiling, state.old_ceiling);
                 return;
             }
