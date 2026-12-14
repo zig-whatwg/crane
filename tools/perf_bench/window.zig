@@ -239,6 +239,25 @@ pub fn hostOf(build_info: []const u8) ?[]const u8 {
     return null;
 }
 
+/// BUILD_INFO's `toolchain=<16 hex>`: the build environment's fingerprint
+/// (`perf_bench toolchain`, toolchain.zig; lane build435, GitHub #435) - the
+/// Zig, the target it resolved on the build host, the V8 archives and, on
+/// macOS, the SDK and ld64. A freeze from before #435 has none.
+pub fn toolchainOf(build_info: []const u8) ?[]const u8 {
+    var it = std.mem.tokenizeAny(u8, build_info, " \t\r\n,;");
+    while (it.next()) |tok| if (std.mem.startsWith(u8, tok, "toolchain=") and tok.len > "toolchain=".len) return tok["toolchain=".len..];
+    return null;
+}
+
+/// Whether BUILD_INFO says the console was copied to `host`: a
+/// `copied_to=<host>` token, which `crane-pool.sh copy` appends after the
+/// copy's SHA256SUMS held on that host (the window checks them again).
+pub fn copiedTo(build_info: []const u8, host: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, build_info, " \t\r\n,;");
+    while (it.next()) |tok| if (std.mem.startsWith(u8, tok, "copied_to=") and std.mem.eql(u8, tok["copied_to=".len..], host)) return true;
+    return false;
+}
+
 /// The hosts a lane's cost pair is timed on (docs/performance.md, "The
 /// rules"): chat.local, and chat3.local since the user's "allow" of
 /// 2026-12-02 (lane chat3cal1). Published rounds and the browser
@@ -293,14 +312,38 @@ pub fn hostName(arena: Allocator, io: Io) ![]const u8 {
     return hostNameFrom(local, short);
 }
 
-/// A console timed on `host` was built there: its BUILD_INFO names the host
-/// (docs/performance.md, "A micro row is one build's layout": every console
-/// of a timed comparison is built on the host that times it, and two hosts'
-/// builds of one source are two layouts and two SDKs).
+/// A console timed on `host` was built there, or is a byte copy of a build
+/// made elsewhere that names its toolchain (lane build435, GitHub #435,
+/// [rulings build435-1..3]). Its BUILD_INFO names the build host; a copy's
+/// also names `copied_to=<host>` and `toolchain=`.
+///
+/// The rule was "built on the host that times it" (docs/performance.md, "A
+/// micro row is one build's layout") because two hosts' builds were two
+/// layouts: in lane perf2's case (lesson testing-a-frozen-console-is-one-
+/// builds-layout.md) the tip was built natively on chat2's M2 with Xcode's
+/// SDK 27.0 and the base natively on chat.local's M4 Pro with the 27.2
+/// Command Line Tools. What made the layouts differ was the CPU target
+/// (`modesProblem` refuses native) and the toolchain (`pairProblem` compares
+/// `toolchain=`), never where the bytes are timed: a copy is the same bytes,
+/// and `checkConsole` hashes every file against SHA256SUMS on this host.
+/// A copy without `toolchain=` (a freeze from before #435) is refused: what
+/// built it is not said.
 pub fn consoleHostProblem(arena: Allocator, c: Console, host: []const u8) Allocator.Error!?[]const u8 {
     const built = hostOf(c.build_info) orelse return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>: where the console was built is not said (a timed console is built on the host that times it; freeze it with host=$(scutil --get LocalHostName))", .{c.dir});
-    if (!std.mem.eql(u8, built, host)) return try std.fmt.allocPrint(arena, "{s} was built on {s}, timed on {s}: a timed console is built on the host that times it (two hosts' builds are two layouts)", .{ c.dir, built, host });
-    return null;
+    if (std.mem.eql(u8, built, host)) return null;
+    if (copiedTo(c.build_info, host)) {
+        if (toolchainOf(c.build_info) == null) return try std.fmt.allocPrint(arena, "{s} was built on {s} and copied to {s}, but its BUILD_INFO names no toolchain=: a byte copy is timed only when the build's toolchain is recorded (perf_bench toolchain in the freeze; GitHub #435) - a freeze from before that is built again", .{ c.dir, built, host });
+        return null;
+    }
+    return try std.fmt.allocPrint(arena, "{s} was built on {s}, timed on {s}: a timed console is built on the host that times it, or copied there with its toolchain= recorded (tmp/remote/crane-pool.sh copy writes copied_to=<host> after its SHA256SUMS hold there)", .{ c.dir, built, host });
+}
+
+/// The window log's line for a console timed as a byte copy, or null when it
+/// was built here.
+pub fn copyNote(arena: Allocator, c: Console, host: []const u8) Allocator.Error!?[]const u8 {
+    const built = hostOf(c.build_info) orelse return null;
+    if (std.mem.eql(u8, built, host) or !copiedTo(c.build_info, host)) return null;
+    return try std.fmt.allocPrint(arena, "check: {s} was built on {s} (toolchain {s}) and is timed on {s} as a byte copy: its SHA256SUMS hold here", .{ c.dir, built, toolchainOf(c.build_info) orelse "?", host });
 }
 
 /// The operating system a cost pair is timed on, and what it fixes for the
@@ -484,11 +527,19 @@ pub fn fileContains(gpa: Allocator, io: Io, path: []const u8, needle: []const u8
 /// itself - the same console dir twice, or two builds of it - which measures
 /// the pair's own noise, never a change's cost; two commits are refused.
 pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: bool) !?[]const u8 {
-    // Two builds from two hosts are two layouts (docs/performance.md, "A micro
-    // row is one build's layout"), base-vs-base pairs included. A console that
-    // names no host is the timing host's question (`consoleHostProblem`).
-    if (hostOf(tip.build_info)) |th| if (hostOf(base.build_info)) |bh| if (!std.mem.eql(u8, th, bh))
-        return try std.fmt.allocPrint(arena, "the tip was built on {s} and the base on {s}: a pair's consoles are built on one host, never two hosts (two layouts)", .{ th, bh });
+    // A pair's two consoles come from one build environment (docs/
+    // performance.md, "A micro row is one build's layout"), base-vs-base
+    // pairs included: two toolchains are two layouts, on one host or two
+    // (lane build435, GitHub #435). Two hosts are one environment only when
+    // both consoles name the same `toolchain=`; a console from before #435
+    // names none, and then the two must name one host, as before. A console
+    // that names no host is the timing host's question (`consoleHostProblem`).
+    const tt = toolchainOf(tip.build_info);
+    const bt = toolchainOf(base.build_info);
+    if (tt != null and bt != null and !std.mem.eql(u8, tt.?, bt.?))
+        return try std.fmt.allocPrint(arena, "the tip was built with toolchain {s} (on {s}) and the base with {s} (on {s}): two toolchains are two build environments, never one pair (two layouts)", .{ tt.?, hostOf(tip.build_info) orelse "?", bt.?, hostOf(base.build_info) orelse "?" });
+    if (hostOf(tip.build_info)) |th| if (hostOf(base.build_info)) |bh| if (!std.mem.eql(u8, th, bh) and (tt == null or bt == null))
+        return try std.fmt.allocPrint(arena, "the tip was built on {s} and the base on {s}: a pair's consoles are built on one host, never two hosts (two layouts), unless both BUILD_INFOs name one toolchain= (the {s} names none)", .{ th, bh, if (tt == null and bt == null) "two" else if (tt == null) "tip" else "base" });
     if (same_commit) {
         if (!sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "--same-commit, but the tip ({s}) and the base ({s}) are two commits: a base-vs-base pair is one commit against itself", .{ tip.commit, base.commit });
         return null;
@@ -977,6 +1028,8 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         if (!opts.any_host) return input(&w, "{s}", .{p});
         w.say("check: --any-host: {s}", .{p});
     }
+    // A byte copy built on a sibling (lane build435) says so.
+    if (opts.verdict == .full) if (try copyNote(arena, tip, host_name)) |n| w.say("{s}", .{n});
     var base: ?Console = null;
     if (opts.base) |dir| {
         const commit = opts.base_commit orelse return input(&w, "--base needs --base-commit=<sha>", .{});
@@ -989,6 +1042,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
             if (!opts.any_host) return input(&w, "{s}", .{p});
             w.say("check: --any-host: {s}", .{p});
         }
+        if (opts.verdict == .full) if (try copyNote(arena, base.?, host_name)) |n| w.say("{s}", .{n});
         if (try pairProblem(arena, tip, base.?, opts.same_commit)) |p| return input(&w, "{s}", .{p});
         if (opts.verdict == .instructions) if (hostOf(tip.build_info)) |built| if (!std.mem.eql(u8, built, host_name))
             w.say("check: both consoles were built on {s} and are timed on {s}: byte copies of that build (their SHA256SUMS hold here)", .{ built, host_name });
@@ -1809,17 +1863,20 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
         .problem => |p| return input(&w, "{s}", .{p}),
     };
     w.say("check: base {s} OK: {s}", .{ base.dir, base.build_info[0..@min(base.build_info.len, 200)] });
-    // The base built here; each member's tip was built where the base was
-    // (`pairProblem` and `memberProblem` kept any other out of the plan).
+    // The base built here (or a byte copy, lane build435); each member's tip
+    // from the base's build environment (`pairProblem` and `memberProblem`
+    // kept any other out of the plan).
     if (try consoleHostProblem(arena, base, host_name)) |p| {
         if (!opts.any_host) return input(&w, "{s}", .{p});
         w.say("check: --any-host: {s}", .{p});
     }
+    if (try copyNote(arena, base, host_name)) |n| w.say("{s}", .{n});
     for (members) |j| {
         if (try consoleHostProblem(arena, j.tip, host_name)) |p| {
             if (!opts.any_host) return input(&w, "member {s}: {s}", .{ j.member.owner, p });
             w.say("check: --any-host: member {s}: {s}", .{ j.member.owner, p });
         }
+        if (try copyNote(arena, j.tip, host_name)) |n| w.say("member {s}: {s}", .{ j.member.owner, n });
     }
     var stops: std.ArrayList([]const u8) = .empty;
     for (members, 0..) |j, i| {

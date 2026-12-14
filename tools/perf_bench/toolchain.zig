@@ -46,39 +46,141 @@ pub const Inputs = struct {
 /// The fingerprint: the first 16 hex digits of the SHA-256 of the inputs, one
 /// `name=value` line each.
 pub fn fingerprint(in: Inputs) [16]u8 {
-    _ = in;
-    return @splat('0');
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    const fields = [_][2][]const u8{
+        .{ "zig_version", in.zig_version },
+        .{ "zig_sha256", in.zig_sha256 },
+        .{ "target", in.target },
+        .{ "v8_files", in.v8_files },
+        .{ "sdk", in.sdk },
+        .{ "ld", in.ld },
+    };
+    for (fields) |f| {
+        h.update(f[0]);
+        h.update("=");
+        h.update(f[1]);
+        h.update("\n");
+    }
+    var digest: [32]u8 = undefined;
+    h.final(&digest);
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    return hex[0..16].*;
 }
 
 /// The BUILD_INFO tokens the freeze writes (one line, no spaces in a value).
 pub fn tokens(arena: Allocator, in: Inputs) Allocator.Error![]const u8 {
-    _ = arena;
-    _ = in;
-    return "";
+    const fp = fingerprint(in);
+    return std.fmt.allocPrint(arena, "toolchain={s} zig_sha={s} v8_files={s} target={s} sdk={s} ld={s}", .{ &fp, in.zig_sha256[0..@min(12, in.zig_sha256.len)], in.v8_files[0..@min(12, in.v8_files.len)], in.target, in.sdk, in.ld });
 }
 
 /// A string field of `zig env`'s output (ZON): `.<name> = "<value>",`.
 pub fn zigEnvField(text: []const u8, name: []const u8) ?[]const u8 {
-    _ = text;
-    _ = name;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len < name.len + 1 or line[0] != '.') continue;
+        if (!std.mem.eql(u8, line[1 .. 1 + name.len], name)) continue;
+        const rest = line[1 + name.len ..];
+        const open = " = \"";
+        if (!std.mem.startsWith(u8, rest, open)) continue;
+        const value = rest[open.len..];
+        const close = std.mem.indexOfScalar(u8, value, '"') orelse continue;
+        return value[0..close];
+    }
     return null;
 }
 
 /// ld64's version from `ld -v`: "@(#)PROGRAM:ld PROJECT:ld-27106.1" is 27106.1.
 pub fn ldVersion(text: []const u8) ?[]const u8 {
-    _ = text;
-    return null;
+    const marker = "PROJECT:ld-";
+    const at = std.mem.indexOf(u8, text, marker) orelse return null;
+    const rest = text[at + marker.len ..];
+    const end = std.mem.indexOfAny(u8, rest, " \t\r\n") orelse rest.len;
+    if (end == 0) return null;
+    return rest[0..end];
+}
+
+/// The SHA-256 (64 hex) of a file's bytes, the file named relative to `dir`.
+fn sha256In(io: Io, dir: Io.Dir, sub_path: []const u8) ![64]u8 {
+    var file = try dir.openFile(io, sub_path, .{});
+    defer file.close(io);
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    var buf: [64 * 1024]u8 = undefined;
+    var reader = file.reader(io, &buf);
+    while (true) {
+        const chunk = reader.interface.peekGreedy(1) catch |err| switch (err) {
+            error.EndOfStream => break,
+            else => return err,
+        };
+        hasher.update(chunk);
+        reader.interface.toss(chunk.len);
+    }
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
+fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
 }
 
 /// The digest (64 hex) of a directory tree: the SHA-256 of one
 /// "<path>\x00<sha256 of the file>\n" line per file, the paths relative to
 /// `dir_path` and sorted - the files' bytes and names, whatever order the
-/// file system lists them in.
+/// file system lists them in. A symbolic link counts as the file it names.
 pub fn treeDigest(arena: Allocator, io: Io, dir_path: []const u8) ![64]u8 {
-    _ = arena;
-    _ = io;
-    _ = dir_path;
-    return @splat('0');
+    var dir = try Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+    defer dir.close(io);
+    var paths: std.ArrayList([]const u8) = .empty;
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| switch (entry.kind) {
+        .file => try paths.append(arena, try arena.dupe(u8, entry.path)),
+        .sym_link => {
+            const st = dir.statFile(io, entry.path, .{}) catch continue;
+            if (st.kind == .file) try paths.append(arena, try arena.dupe(u8, entry.path));
+        },
+        else => {},
+    };
+    std.mem.sort([]const u8, paths.items, {}, lessThan);
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    for (paths.items) |p| {
+        const hex = try sha256In(io, dir, p);
+        h.update(p);
+        h.update(&.{0});
+        h.update(&hex);
+        h.update("\n");
+    }
+    var digest: [32]u8 = undefined;
+    h.final(&digest);
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
+pub const GatherError = error{ ZigEnvFailed, ZigEnvUnreadable, XcrunFailed, LdUnreadable };
+
+/// This host's `Inputs`: `<zig> env` (the pool's zig on PATH is the shim,
+/// which hands `env` to the pinned Zig), the bytes of the Zig executable it
+/// names, the V8 archive root's digest, and on macOS the SDK and ld64 that
+/// `xcrun` resolves.
+pub fn gather(arena: Allocator, io: Io, zig: []const u8, v8_dir: []const u8) !Inputs {
+    const env = try std.process.run(arena, io, .{ .argv = &.{ zig, "env" } });
+    if (!env.term.success()) return error.ZigEnvFailed;
+    const exe = zigEnvField(env.stdout, "zig_exe") orelse return error.ZigEnvUnreadable;
+    const version = zigEnvField(env.stdout, "version") orelse return error.ZigEnvUnreadable;
+    const target = zigEnvField(env.stdout, "target") orelse return error.ZigEnvUnreadable;
+    const zig_sha = try sha256In(io, Io.Dir.cwd(), exe);
+    const v8 = try treeDigest(arena, io, v8_dir);
+    var sdk: []const u8 = "-";
+    var ld: []const u8 = "-";
+    if (builtin.os.tag == .macos) {
+        const s = try std.process.run(arena, io, .{ .argv = &.{ "xcrun", "--show-sdk-version" } });
+        if (!s.term.success()) return error.XcrunFailed;
+        sdk = std.mem.trim(u8, s.stdout, " \t\r\n");
+        if (sdk.len == 0) return error.XcrunFailed;
+        const l = try std.process.run(arena, io, .{ .argv = &.{ "xcrun", "ld", "-v" } });
+        ld = ldVersion(l.stderr) orelse ldVersion(l.stdout) orelse return error.LdUnreadable;
+    }
+    return .{ .zig_version = version, .zig_sha256 = try arena.dupe(u8, &zig_sha), .target = target, .v8_files = try arena.dupe(u8, &v8), .sdk = sdk, .ld = ld };
 }
 
 const testing = std.testing;

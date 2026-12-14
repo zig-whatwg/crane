@@ -105,6 +105,13 @@
 //!                  [--rename=<from>:<to> ...] [--build=<engine>:<text> ...] <journal>...
 //!       a journal made into a published round's by a stated rule
 //!       (relabel.zig): the round, engines dropped, renamed, their build text
+//!   perf_bench toolchain --v8-dir=<V8 archive root> [--zig=<zig>]
+//!       this host's build environment as BUILD_INFO tokens (toolchain.zig;
+//!       lane build435, GH #435): `toolchain=<16 hex>` - the Zig, the target
+//!       it resolves here, the V8 archives and, on macOS, the SDK and ld64 -
+//!       then its parts. A console frozen with it can be timed as a byte copy
+//!       on a host it was copied to, and pairs with a console from another
+//!       host that names the same toolchain (window.zig)
 //!   perf_bench shadow --mac=<pair out> --linux=<pair out> [--bar=1.03]
 //!       one lane pair read both ways in the shadow week (shadow.zig): the
 //!       Mac window's verdict and the Linux instruction job's, row by row;
@@ -164,7 +171,7 @@ const crash_handler = @import("crash_handler");
 const fatal_deadline_s = 15;
 
 const usage =
-    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|relabel|cost|window|shadow|serve|load [options]
+    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|relabel|cost|window|shadow|toolchain|serve|load [options]
     \\       (docs/performance.md; tools/perf_bench/main.zig lists every option)
     \\
 ;
@@ -327,6 +334,9 @@ pub fn main(init: std.process.Init) !void {
         const s = try loadSuite(arena, io, opts.suite_path, opts.root);
         const code = try window.run(init.gpa, arena, io, opts, s, init.environ_map);
         std.process.exit(@backingInt(code));
+    } else if (std.mem.eql(u8, cmd, "toolchain")) {
+        const in = toolchain.gather(arena, io, args.get("zig") orelse "zig", args.need("v8-dir")) catch |err| fail("toolchain: {t} (zig env, the V8 archive root {s}, or xcrun on macOS)", .{ err, args.need("v8-dir") });
+        try Io.File.stdout().writeStreamingAll(io, try std.fmt.allocPrint(arena, "{s}\n", .{try toolchain.tokens(arena, in)}));
     } else if (std.mem.eql(u8, cmd, "gc-bench")) {
         try runGcBench(init.gpa, arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "validate")) {
