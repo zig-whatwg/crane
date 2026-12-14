@@ -95,8 +95,10 @@ fn heldWrite(fd: std.posix.fd_t, bytes: [*]const u8, len: usize) isize {
     var before: std.posix.sigset_t = undefined;
     std.posix.sigprocmask(std.posix.SIG.BLOCK, &all, &before);
     record("fixture: the kernel holds the deadline's write of the line\n", .{});
-    var held_ms: u32 = 0;
-    while (held_ms < held_write_cap_ms and !backstopPending()) : (held_ms += 10) stallMilliseconds(10);
+    // The cap is read on the monotonic clock: counted in sleeps, it ran
+    // past the hard backstop on a loaded Mac, whose 10 ms sleeps took ~27 ms.
+    const held_from = monotonicMs();
+    while (monotonicMs() - held_from < held_write_cap_ms and !backstopPending()) stallMilliseconds(10);
     recordPending();
     const n: isize = if (fatalSignalPending()) -1 else std.c.write(fd, bytes, len);
     if (n < 0) {
@@ -110,7 +112,14 @@ fn heldWrite(fd: std.posix.fd_t, bytes: [*]const u8, len: usize) isize {
 
 /// The longest hold when no backstop's signal comes first: past the one
 /// second that the deadline allowed this write before GH #457.
-const held_write_cap_ms: u32 = 1500;
+const held_write_cap_ms: u64 = 1500;
+
+/// CLOCK_MONOTONIC in milliseconds (clock_gettime: async-signal-safe).
+fn monotonicMs() u64 {
+    var now: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &now);
+    return @as(u64, @intCast(now.sec)) * std.time.ms_per_s + @as(u64, @intCast(now.nsec)) / std.time.ns_per_ms;
+}
 
 /// The signals whose default action ends the process and that a timer or a
 /// peer can send; one pending at its default action makes a held write copy
