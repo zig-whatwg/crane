@@ -257,47 +257,47 @@ pub const BrowserPause = struct {
         queued.deinit(self.allocator);
         self.notify();
     }
-};
 
-/// A test build's record of the CPU throttle's pauses (`BrowserPause.
-/// pauseUntilDeadline`): how many began to wait, and how each ended - at its
-/// debt's deadline, or by an event (the host's stop, the agent's kill, the
-/// close). Its subject is that a pause ends BY THE KILL when a session message
-/// it runs reaches the agent's memory limit, and a test pins that by these
-/// counts, not by a time: what comes before the kill - the heap filling up to
-/// the limit - is the Browser thread's own work, which a loaded host stretched
-/// past the time bound the test had (GH #454; tests/devtools/
-/// oom418_target_crashed_test.zig). The test owns the record, so it outlives
-/// the Browser whose crash ends the pause, and points the pause at it on the
-/// Browser's thread (BrowserHost.call); the counts are atomics because the
-/// test reads them on its own. Named only in the field's test-build type and
-/// in a function called only under `comptime builtin.is_test`, so a release
-/// build never analyzes it and its loaded bytes stay the same (docs/lessons/
-/// testing-a-test-only-type-in-a-release-build-renumbers-zigs-generic-names.md).
-pub const ThrottleRecord = struct {
-    pub const What = enum {
-        /// About to wait: no message queued, the agent alive, the deadline
-        /// ahead.
-        wait,
-        /// Ended at its deadline: the debt paid.
-        deadline,
-        /// Ended by the host's stop (`interruptThrottle`).
-        interrupted,
-        /// Ended right after a session message it ran killed the agent.
-        killed_by_message,
-        /// Ended on finding the agent killed when no message of its own had
-        /// just killed it (a kill that came before the pause, or outside it).
-        killed,
-        /// Ended by the pause's close.
-        closed,
+    /// A test build's record of the CPU throttle's pauses (`BrowserPause.
+    /// pauseUntilDeadline`): how many began to wait, and how each ended - at its
+    /// debt's deadline, or by an event (the host's stop, the agent's kill, the
+    /// close). Its subject is that a pause ends BY THE KILL when a session message
+    /// it runs reaches the agent's memory limit, and a test pins that by these
+    /// counts, not by a time: what comes before the kill - the heap filling up to
+    /// the limit - is the Browser thread's own work, which a loaded host stretched
+    /// past the time bound the test had (GH #454; tests/devtools/
+    /// oom418_target_crashed_test.zig). The test owns the record, so it outlives
+    /// the Browser whose crash ends the pause, and points the pause at it on the
+    /// Browser's thread (BrowserHost.call); the counts are atomics because the
+    /// test reads them on its own. Named only in the field's test-build type and
+    /// in a function called only under `comptime builtin.is_test`, so a release
+    /// build never analyzes it and its loaded bytes stay the same (docs/lessons/
+    /// testing-a-test-only-type-in-a-release-build-renumbers-zigs-generic-names.md).
+    pub const ThrottleRecord = struct {
+        pub const What = enum {
+            /// About to wait: no message queued, the agent alive, the deadline
+            /// ahead.
+            wait,
+            /// Ended at its deadline: the debt paid.
+            deadline,
+            /// Ended by the host's stop (`interruptThrottle`).
+            interrupted,
+            /// Ended right after a session message it ran killed the agent.
+            killed_by_message,
+            /// Ended on finding the agent killed when no message of its own had
+            /// just killed it (a kill that came before the pause, or outside it).
+            killed,
+            /// Ended by the pause's close.
+            closed,
+        };
+
+        counts: [@typeInfo(What).@"enum".field_names.len]std.atomic.Value(u32) = @splat(.init(0)),
+
+        /// How many times `what` happened, read on any thread.
+        pub fn count(self: *const ThrottleRecord, what: What) u32 {
+            return self.counts[@backingInt(what)].load(.acquire);
+        }
     };
-
-    counts: [@typeInfo(What).@"enum".fields.len]std.atomic.Value(u32) = @splat(.init(0)),
-
-    /// How many times `what` happened, read on any thread.
-    pub fn count(self: *const ThrottleRecord, what: What) u32 {
-        return self.counts[@backingInt(what)].load(.acquire);
-    }
 };
 
 fn futexIo() std.Io {
@@ -328,7 +328,7 @@ test "a throttle's debt runs the session messages posted meanwhile, each followe
         }
     };
     var ran: Ran = .{};
-    var record: ThrottleRecord = .{};
+    var record: BrowserPause.ThrottleRecord = .{};
     pause.throttle_record = &record;
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
@@ -355,11 +355,11 @@ test "a session message posted while a throttle's pause waits wakes it, and one 
     defer pause.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
     pause.agent_killed = &killed;
-    var record: ThrottleRecord = .{};
+    var record: BrowserPause.ThrottleRecord = .{};
     pause.throttle_record = &record;
     const Poster = struct {
         pause: *BrowserPause,
-        record: *const ThrottleRecord,
+        record: *const BrowserPause.ThrottleRecord,
         killed: *std.atomic.Value(bool),
         /// The loop's end of a task: never after a message that killed the
         /// agent (the pause returns first).
