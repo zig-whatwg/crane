@@ -268,6 +268,14 @@ The scripts are in tmp/remote, and each has a dry self-test.
     ROOT_GB as the p90 of a Debug build's peak over its j.
   - A size off by more than 10% from `~/crane-zig.conf` is changed there, on every host of that OS, and the change is
     named in held-files.md.
+- **A capped scope still swaps the shared disk.** The ledger sizes what a build may hold in the host's memory. A
+  memory-pressure test in a scope with `memory.high` (systemd-run --user --scope) reclaims its own pages into swap,
+  however much the host has free. On 12-14 from 2:30 AM ET, lane oom422's capped scopes (12 GB peaks, 1.6-6.8 GB of
+  swap each, two or three at once) filled server2's 8 GB swap file with 55-95 GB still available, and put that I/O
+  on the disk every lane waits on (#445). The rule ([ruling pool440-6], and af-common's census rule): one capped scope
+  per host, with `MemorySwapMax=0` (`~/crane-census.sh --mem-high` sets it). The keeper raises an ALERT for a capped
+  scope that holds over 256 MB of swap. A later step could charge a capped scope's swap allowance in the ledger, or
+  refuse swap to every lane scope by default.
 - **The proof** that the ledger holds is a full gate round on server2 at the admitted maximum:
   - no swap-out;
   - no major-fault spike;
@@ -301,7 +309,8 @@ The scripts are in tmp/remote, and each has a dry self-test.
   `ct=`.
   - Over 60,000 the probe says `serve=conntrack`, so WPT placement starts no run there.
   - The keeper raises an ALERT that names the processes with the most sockets. Every new "table full" kernel line
-    raises one too.
+    raises one too, and so does a memory-capped user scope holding over 256 MB of swap (see "A capped scope still
+    swaps the shared disk" above).
 - **A census runs through `~/crane-census.sh`,** which carries the af-common census rule:
   - one connection-heavy (`--net`) census per host;
   - conntrack and available memory checked before every round, stopping above 60,000;
