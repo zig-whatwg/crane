@@ -290,7 +290,12 @@ fn expectStoppedAtALaterCheck(closed: Closed, when: When) !void {
     }
     // The callback has 150 ms to run: whether or not the termination came
     // first, the close runs at the boundary after it.
-    if (closed.ms > 1000) std.debug.print("the close came {d} ms after its answer\n", .{closed.ms});
+    if (closed.ms > 1000) {
+        if (closed.entries_after_abort) |entries|
+            std.debug.print("the close came {d} ms after its answer (outcome: an abort was asked in the script, {d} binding entries after the ask)\n", .{ closed.ms, entries })
+        else
+            std.debug.print("the close came {d} ms after its answer (outcome: no abort was asked in the script - the task boundary)\n", .{closed.ms});
+    }
     try testing.expect(closed.ms <= 1000);
 }
 
