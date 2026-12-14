@@ -951,20 +951,22 @@ fn checkOneTargetPerCompile(b: *std.Build, check: *std.Build.Step) void {
 /// module itself when it is built for the host already or names no target
 /// (then it takes its importer's), else a copy built for the host whose
 /// imports are copied the same way - one copy per module (`copies`, which a
-/// cycle of imports reaches again). Only a module of Zig code is copied: one
-/// that compiles C or links anything belongs to its target, and the
+/// cycle of imports reaches again). Only a module of Zig code is copied - it
+/// may link the C library, which each compile takes for its own target; one
+/// that compiles C or links anything else belongs to its target, and the
 /// configuration fails, naming it.
 fn forHost(b: *std.Build, copies: *std.AutoHashMapUnmanaged(*std.Build.Module, *std.Build.Module), module: *std.Build.Module) *std.Build.Module {
     const target = module.resolved_target orelse return module;
     if (sameTarget(b, target, b.graph.host)) return module;
     if (copies.get(module)) |copy| return copy;
     if (module.link_objects.items.len != 0 or module.include_dirs.items.len != 0 or module.c_macros.items.len != 0 or
-        module.lib_paths.items.len != 0 or module.frameworks.count() != 0 or module.link_libc == true or module.link_libcpp == true)
+        module.lib_paths.items.len != 0 or module.frameworks.count() != 0 or module.link_libcpp == true)
         std.debug.panic("build.zig forHost: {s} compiles or links more than Zig code, so a host program cannot import a copy of it (GitHub #458)", .{moduleRootName(b, module)});
     const copy = b.createModule(.{
         .root_source_file = module.root_source_file,
         .target = b.graph.host,
         .optimize = module.optimize,
+        .link_libc = module.link_libc,
         .single_threaded = module.single_threaded,
         .strip = module.strip,
         .unwind_tables = module.unwind_tables,
