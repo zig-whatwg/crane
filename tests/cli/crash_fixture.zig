@@ -30,8 +30,13 @@ var tool_path = false;
 /// deadline (one second for the CLI's path, two for the tools'), as a loaded
 /// host can stall that window (a page fault, a write waiting on the disk).
 /// Only the stall is the fixture's: the handlers run unchanged.
-// process-wide: set once by main before the mode's crash, read by the debug Io's lockStderr.
-var stall_before_report = false;
+/// `.report_and_deadline_write` (the `*-deadline-write-held` modes) also
+/// holds the deadline's own write of the report's first line
+/// (`crash_handler_deadline_write`, GH #457), and `.deadline_write_held`
+/// follows it: the deadline's later writes are recorded.
+const Stall = enum { none, report, report_and_deadline_write, deadline_write_held };
+// process-wide: set once by main before the mode's crash, read by the debug Io's lockStderr and the deadline's write (one thread: the deadline's handler runs on the crashing thread, inside its stall).
+var stall: Stall = .none;
 
 const base_debug_io = std.Io.Threaded.global_single_threaded.io();
 const stalling_debug_vtable: std.Io.VTable = vtable: {
@@ -44,14 +49,145 @@ const stalling_debug_vtable: std.Io.VTable = vtable: {
 pub const std_options_debug_io: std.Io = .{ .userdata = base_debug_io.userdata, .vtable = &stalling_debug_vtable };
 
 fn stallingLockStderr(userdata: ?*anyopaque, terminal_mode: ?std.Io.Terminal.Mode) std.Io.Cancelable!std.Io.LockedStderr {
-    if (stall_before_report) stallSeconds(3);
+    if (stall != .none) stallSeconds(3);
     return base_debug_io.vtable.lockStderr(userdata, terminal_mode);
+}
+
+/// The deadline's writes (tools/crash_handler.zig `deadlineWrite`: a root
+/// seam, as `std_options_debug_io` above is). In the
+/// `*-deadline-write-held` modes the first one - the report's first line -
+/// is held as a loaded host's kernel held it, and each one after it is
+/// recorded: whether the deadline's handler went on past the held write
+/// says which stage ended the process.
+pub fn crash_handler_deadline_write(fd: std.posix.fd_t, bytes: [*]const u8, len: usize) isize {
+    switch (stall) {
+        .report_and_deadline_write => {
+            stall = .deadline_write_held;
+            return heldWrite(fd, bytes, len);
+        },
+        .deadline_write_held => {
+            record("fixture: the deadline's next write: {d} bytes\n", .{len});
+            return std.c.write(fd, bytes, len);
+        },
+        .none, .report => return std.c.write(fd, bytes, len),
+    }
+}
+
+/// A write the kernel holds past the deadline's one-second backstop (GH
+/// #457). On a loaded Linux host the line's write to a regular file waited
+/// in the ext4 journal (state D, wchan wait_transaction_locked or
+/// do_get_write_access: the mtime update's journal handle) for 1.0-3.2 s.
+/// Two of the kernel's rules, modelled here:
+/// - the wait is uninterruptible: every signal stays pending until it ends.
+///   The hold lasts until a backstop's signal is pending (SIGALRM, or
+///   Linux's one-second SIGVTALRM) - the write held across a backstop - or,
+///   where no backstop fires that soon (macOS has only the hard one), until
+///   `held_write_cap_ms` have passed, past the one second that the deadline
+///   allowed this write before GH #457.
+/// - when it ends, a write that a signal with a fatal default action is
+///   pending for copies nothing: generic_perform_write returns -EINTR on
+///   fatal_signal_pending before it copies (Linux mm/filemap.c). The test
+///   assumes it on macOS too, whose file systems' write paths are not public.
+/// Every stage goes on stdout (the test's output file), with all signals
+/// still blocked, so the record survives whatever ends the process.
+fn heldWrite(fd: std.posix.fd_t, bytes: [*]const u8, len: usize) isize {
+    const all = std.posix.sigfillset();
+    var before: std.posix.sigset_t = undefined;
+    std.posix.sigprocmask(std.posix.SIG.BLOCK, &all, &before);
+    record("fixture: the kernel holds the deadline's write of the line\n", .{});
+    // The cap is read on the monotonic clock: counted in sleeps, it ran
+    // past the hard backstop on a loaded Mac, whose 10 ms sleeps took ~27 ms.
+    const held_from = monotonicMs();
+    while (monotonicMs() - held_from < held_write_cap_ms and !backstopPending()) stallMilliseconds(10);
+    recordPending();
+    const n: isize = if (fatalSignalPending()) -1 else std.c.write(fd, bytes, len);
+    if (n < 0) {
+        record("fixture: the line's write copied nothing: a signal at a fatal default action was pending\n", .{});
+    } else {
+        record("fixture: the line's write copied {d} bytes\n", .{n});
+    }
+    std.posix.sigprocmask(std.posix.SIG.SETMASK, &before, null);
+    return n;
+}
+
+/// The longest hold when no backstop's signal comes first: past the one
+/// second that the deadline allowed this write before GH #457.
+const held_write_cap_ms: u64 = 1500;
+
+/// CLOCK_MONOTONIC in milliseconds (clock_gettime: async-signal-safe).
+fn monotonicMs() u64 {
+    var now: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &now);
+    return @as(u64, @intCast(now.sec)) * std.time.ms_per_s + @as(u64, @intCast(now.nsec)) / std.time.ns_per_ms;
+}
+
+/// The signals whose default action ends the process and that a timer or a
+/// peer can send; one pending at its default action makes a held write copy
+/// nothing.
+const ending_by_default = [_]std.posix.SIG{ .ALRM, .VTALRM, .PROF, .HUP, .INT, .TERM, .USR1, .USR2, .PIPE, .XCPU, .XFSZ };
+
+extern "c" fn sigpending(set: *std.posix.sigset_t) c_int;
+
+fn pendingSignals() std.posix.sigset_t {
+    var pending = std.posix.sigemptyset();
+    _ = sigpending(&pending);
+    return pending;
+}
+
+/// A deadline backstop's signal is pending: SIGALRM (the hard backstop, or
+/// the one-second one before GH #457) or SIGVTALRM (Linux's soft one).
+fn backstopPending() bool {
+    const pending = pendingSignals();
+    return std.posix.sigismember(&pending, .ALRM) or std.posix.sigismember(&pending, .VTALRM);
+}
+
+fn defaultAction(sig: std.posix.SIG) bool {
+    var action: std.posix.Sigaction = undefined;
+    std.posix.sigaction(sig, null, &action);
+    return action.handler.handler == std.posix.SIG.DFL;
+}
+
+fn fatalSignalPending() bool {
+    const pending = pendingSignals();
+    for (ending_by_default) |sig| {
+        if (std.posix.sigismember(&pending, sig) and defaultAction(sig)) return true;
+    }
+    return false;
+}
+
+/// `fixture: pending when the hold ended: SIGVTALRM (caught)`, each pending
+/// ending signal with its disposition, or `none`.
+fn recordPending() void {
+    var bytes: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&bytes);
+    const pending = pendingSignals();
+    w.writeAll("fixture: pending when the hold ended:") catch {};
+    var any = false;
+    for (ending_by_default) |sig| {
+        if (!std.posix.sigismember(&pending, sig)) continue;
+        any = true;
+        w.print(" SIG{s} ({s})", .{ @tagName(sig), if (defaultAction(sig)) "default" else "caught" }) catch {};
+    }
+    if (!any) w.writeAll(" none") catch {};
+    w.writeAll("\n") catch {};
+    _ = std.c.write(1, &bytes, w.end);
+}
+
+/// One line on stdout, from a signal handler: a fixed buffer and write(2).
+fn record(comptime fmt: []const u8, args: anytype) void {
+    var bytes: [256]u8 = undefined;
+    const line = std.fmt.bufPrint(&bytes, fmt, args) catch return;
+    _ = std.c.write(1, line.ptr, line.len);
 }
 
 /// Sleeps `seconds` of wall time, through any signal that interrupts it
 /// (nanosleep: async-signal-safe, as the fault handler it runs in needs).
 fn stallSeconds(seconds: u32) void {
-    var request: std.c.timespec = .{ .sec = seconds, .nsec = 0 };
+    stallMilliseconds(seconds * std.time.ms_per_s);
+}
+
+fn stallMilliseconds(ms: u32) void {
+    var request: std.c.timespec = .{ .sec = @intCast(ms / std.time.ms_per_s), .nsec = @intCast((ms % std.time.ms_per_s) * std.time.ns_per_ms) };
     var remaining: std.c.timespec = undefined;
     while (std.c.nanosleep(&request, &remaining) != 0) request = remaining;
 }
@@ -225,23 +361,33 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, args[1], "hang-stderr") or std.mem.eql(u8, args[1], "tool-hang-stderr")) {
         faultWhileStderrIsHeld();
     } else if (std.mem.eql(u8, args[1], "fault-stalled-report") or std.mem.eql(u8, args[1], "tool-fault-stalled-report")) {
-        stall_before_report = true;
+        stall = .report;
+        triggerNullRead();
+    } else if (std.mem.eql(u8, args[1], "fault-deadline-write-held") or std.mem.eql(u8, args[1], "tool-fault-deadline-write-held")) {
+        stall = .report_and_deadline_write;
         triggerNullRead();
     } else if (std.mem.eql(u8, args[1], "panic-stalled-report")) {
-        // The CLI's panic path at the fixture's one-second deadline: the
-        // root panic's BuildInfo is comptime and keeps the default 30 s,
-        // which no stall inside the test's bound outlasts.
-        stall_before_report = true;
-        const short_deadline = comptime info: {
-            var info = build_info;
-            info.fatal_deadline_s = 1;
-            break :info info;
-        };
-        crash_handler.PanicHandler(short_deadline).call("intentional crash fixture panic", null);
+        stall = .report;
+        cliPanicAtShortDeadline();
+    } else if (std.mem.eql(u8, args[1], "panic-deadline-write-held")) {
+        stall = .report_and_deadline_write;
+        cliPanicAtShortDeadline();
     } else if (std.mem.eql(u8, args[1], "tool-panic-stalled-report")) {
         // The pool tools' panic (their `pub const panic` is
         // FullPanic(BoundedStdHandler(n).panic)), called as FullPanic calls it.
-        stall_before_report = true;
+        stall = .report;
         crash_handler.BoundedStdHandler(2).panic("intentional tool panic", null);
     }
+}
+
+/// The CLI's panic path at the fixture's one-second deadline: the root
+/// panic's BuildInfo is comptime and keeps the default 30 s, which no stall
+/// inside the test's bound outlasts.
+fn cliPanicAtShortDeadline() noreturn {
+    const short_deadline = comptime info: {
+        var info = build_info;
+        info.fatal_deadline_s = 1;
+        break :info info;
+    };
+    crash_handler.PanicHandler(short_deadline).call("intentional crash fixture panic", null);
 }
