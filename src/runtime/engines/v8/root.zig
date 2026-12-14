@@ -318,4 +318,8 @@ test {
     _ = cross_origin;
     _ = @import("protocol_agents.zig");
     _ = @import("protocol_repl.zig");
+    // The cage budget's rule and its young-generation charge (GH #422,
+    // [ruling oom422-7]): arithmetic only, no engine call.
+    _ = @import("cage_budget.zig");
+    _ = @import("memory_limit.zig");
 }
