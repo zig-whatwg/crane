@@ -30,8 +30,21 @@
 //!     budget by the function's tiering state, tiering-manager.cc
 //!     InterruptBudgetFor.)
 //!   - Every call of a bytecode function checks on entry (the interpreter
-//!     entry trampoline compares the stack pointer with the interrupt limit),
-//!     so a loop that calls one stops at once.
+//!     entry trampoline compares the stack pointer with the interrupt limit;
+//!     optimized code has its own entry check), so a loop that calls one
+//!     stops at once - while the call stays a call. Inlined, it checks only
+//!     on the loop's budget, as above. Traced (GH #441): in one run of 60
+//!     under load, the fifth callback ran in Maglev OSR code with `now()`
+//!     inlined (its code-source-info lists now's function at both call
+//!     sites) and no Turbofan OSR code replaced it, as one had within 4-11
+//!     ms in the four callbacks before; the loop made 38,105 calls after the
+//!     request and none ran the interrupt, so the callback ran to its end.
+//!     So the loop calls `now` through a Proxy, a call neither optimizing
+//!     tier inlines: Maglev inlines only a constant JSFunction or a closure
+//!     it made (v8/src/maglev/maglev-graph-builder.cc ReduceCall), Turbofan
+//!     only JSFunctions (v8/src/compiler/js-inlining-heuristic.cc
+//!     CollectFunctions); a Proxy's [[Call]] goes through the CallProxy
+//!     builtin into `now`, whose entry checks.
 //!
 //! Chrome's Runtime.terminateExecution is the same two steps: the DevTools
 //! session sends it through the inspector task runner's interrupt
@@ -56,8 +69,10 @@
 //! the end of that script). A V8 change that delivered a termination asked
 //! for inside an interrupt at the same check would leave none, and fail both:
 //! then the abort is immediate here too, and these tests and #429 are
-//! updated. The JavaScript-call test keeps its time: there a check comes at
-//! the next function entry, which may come before any binding entry.
+//! updated. The JavaScript-call test pins the other side by the same count:
+//! a check comes at every call of `now`, so the termination lands within a
+//! turn or two of the ask - 0 or 2 binding entries in 150 traced runs under
+//! load - never a budget period's (1,116 calls at the shortest traced).
 //!
 //! The page logs "s N" as callback N starts; the close is sent on the fifth,
 //! with 150 ms of it to run - or while a callback is held before it runs, so
@@ -84,8 +99,9 @@ const wait_ms: i64 = 30_000;
 /// native call: the thread is always in one of them.
 const native_call_loop_url = "data:text/html,<script>let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { const id = ++n; console.log('s', id); const t = performance.now(); while (performance.now() - t < 150) {} console.log('e', id); }, 50);</script>";
 
-/// The same, with the loop calling a bytecode function each turn.
-const js_call_loop_url = "data:text/html,<script>function now() { return performance.now(); } let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { const id = ++n; console.log('s', id); const t = now(); while (now() - t < 150) {} console.log('e', id); }, 50);</script>";
+/// The same, with the loop calling a bytecode function each turn - through
+/// a Proxy, so no tier inlines the call away (above).
+const js_call_loop_url = "data:text/html,<script>const now = new Proxy(function () { return performance.now(); }, {}); let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { const id = ++n; console.log('s', id); const t = now(); while (now() - t < 150) {} console.log('e', id); }, 50);</script>";
 
 fn receiveWithin(client: *cdp.Client, ms: i64) !?[]u8 {
     const deadline = platform.monotonicMillis() + ms;
@@ -278,8 +294,19 @@ test "closeTarget asked while a native-call loop's callback is held before it ru
     try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .held_before_a_callback));
 }
 
+/// The most binding entries the JavaScript-call loop may make between its
+/// abort's ask and its stop: a few turns (one performance.now() each; 0 or 2
+/// were traced), far below the shortest budget period traced, 1,116 calls -
+/// what a loop whose call was inlined away runs before its next check.
+const js_call_entries_max: u64 = 16;
+
 test "closeTarget of a tab whose timer callback loops through a JS function: its script stops at once" {
     const closed = try closeDuringCallback(js_call_loop_url, .on_fifth_start);
-    if (closed.ms > 50) std.debug.print("the close came {d} ms after its answer: the abort did not stop the callback at a function entry\n", .{closed.ms});
-    try testing.expect(closed.ms <= 50);
+    const entries = closed.entries_after_abort orelse {
+        std.debug.print("no interrupt's abort ended: the close came {d} ms after its answer without stopping a script\n", .{closed.ms});
+        return error.NoAbortEnded;
+    };
+    if (entries > js_call_entries_max) std.debug.print("the script made {d} binding entries after its abort was asked (the close came {d} ms after its answer): it did not stop at the next call's entry check\n", .{ entries, closed.ms });
+    try testing.expect(entries <= js_call_entries_max);
+    try testing.expect(closed.ms <= 1000);
 }
