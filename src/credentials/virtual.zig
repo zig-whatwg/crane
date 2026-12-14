@@ -456,7 +456,7 @@ test "waiters hear of new authenticators and of the tab's end" {
 
 test "a tab's virtual environment survives a snapshot and its restore: the same authenticator ids and credentials (GH #420)" {
     const allocator = std.testing.allocator;
-    var stream: keys.TestRandom = .{ .seed = 420 };
+    var stream: keys.TestRandom = .{ .seed = 42 };
     var tab = TabState.init(allocator);
     defer tab.deinit();
     const env = try tab.enable(stream.random(), false);
