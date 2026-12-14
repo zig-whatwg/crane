@@ -957,8 +957,16 @@ pub const WorkerHost = struct {
     /// Browser uses Crane's general heap pools (allocator-hardening design
     /// §3.7, §7 B.1, §10.2). Falls back to `fallback` when the Browser uses
     /// the host allocator or in standalone/test scopes.
-    fn attachWorkerCache(fallback: Allocator, browser_scope: ?*runtime.BrowserScope) struct { allocator: Allocator, cache: ?*runtime.heap.AgentCache } {
+    ///
+    /// First the heap's cold point (GH #413, lane conc1 #413-4, [ruling
+    /// conc1-79]): a Profile's heap writes its State and Instance buckets
+    /// before this worker's realm needs them (runtime.heap.Engine.
+    /// hostRealms; one load on a Browser's heap) - whatever the allocator,
+    /// since Instance and State blocks come from the heap. Out of memory
+    /// there, the worker does not start.
+    fn attachWorkerCache(fallback: Allocator, browser_scope: ?*runtime.BrowserScope) !struct { allocator: Allocator, cache: ?*runtime.heap.AgentCache } {
         const scope = browser_scope orelse return .{ .allocator = fallback, .cache = null };
+        if (scope.existingHeapEngine()) |heap_engine| try heap_engine.hostRealms();
         if (!scope.general or !scope.isGeneralAllocator(fallback)) return .{ .allocator = fallback, .cache = null };
         const eng = scope.existingHeapEngine() orelse return .{ .allocator = fallback, .cache = null };
         const cache = eng.attachAgent() catch return .{ .allocator = fallback, .cache = null };
@@ -984,7 +992,7 @@ pub const WorkerHost = struct {
     /// runs: false when it was terminated before its agent existed.
     fn initOnThread(fallback_allocator: Allocator, thread_host: *ThreadHost, thread: *WorkerThread) !bool {
         const start = &thread_host.start;
-        const attached = attachWorkerCache(fallback_allocator, start.browser_scope);
+        const attached = try attachWorkerCache(fallback_allocator, start.browser_scope);
         const allocator = attached.allocator;
         const self = allocator.create(Self) catch |err| {
             detachWorkerCache(start.browser_scope, attached.cache);
@@ -1077,7 +1085,7 @@ pub const WorkerHost = struct {
     /// realm's end. Whether the worker still runs.
     fn initServiceOnThread(fallback_allocator: Allocator, thread_host: *ServiceThreadHost, thread: *WorkerThread) !bool {
         const start = &thread_host.start;
-        const attached = attachWorkerCache(fallback_allocator, start.browser_scope);
+        const attached = try attachWorkerCache(fallback_allocator, start.browser_scope);
         const allocator = attached.allocator;
         const self = allocator.create(Self) catch |err| {
             detachWorkerCache(start.browser_scope, attached.cache);
