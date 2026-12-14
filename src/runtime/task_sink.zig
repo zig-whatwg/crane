@@ -71,14 +71,28 @@ pub const CrossThreadTask = struct {
     global_generation: u64 = 0,
 };
 
-/// What a test build counts, for the tests that pin how a loop waits
-/// (tests/html/rep2_window_wake_test.zig): nothing outside one, as the
-/// timer manager's (native_timer.zig Probe).
+/// What a test build counts and holds, for the tests that pin how a loop
+/// waits (tests/html/rep2_window_wake_test.zig) and what a post touches after
+/// its handoff (GH #430): nothing outside one, as the timer manager's
+/// (native_timer.zig Probe).
 pub const Probe = if (builtin.is_test) struct {
     /// The waits of `waitForWork` that blocked: no task was posted and the
     /// sink was open when the loop asked. Written by the loop's thread only.
     waits: u64 = 0,
+    /// Called by `post` and `postUrgent` on the posting thread at the moment
+    /// the loop may take the task - it is in the inbox and the lock is let
+    /// go - before the post's own wake: a test holds the poster there to
+    /// make the loop run (or drop) the task and end before the post returns
+    /// (tests/runtime/uaf430_post_holds_sink_test.zig, GH #430). Set before
+    /// the post; read by the posting thread.
+    after_handoff: ?Hold = null,
 } else struct {};
+
+/// A test's hold on a posting thread (`Probe.after_handoff`).
+pub const Hold = struct {
+    context: *anyopaque,
+    call: *const fn (context: *anyopaque) void,
+};
 
 comptime {
     // No byte of a sink outside a test build.
@@ -152,6 +166,7 @@ pub const TaskSink = struct {
             task.drop(task.data);
             return false;
         }
+        if (comptime builtin.is_test) if (self.probe.after_handoff) |hold| hold.call(hold.context);
         self.notify();
         return true;
     }
@@ -184,6 +199,7 @@ pub const TaskSink = struct {
             task.drop(task.data);
             return false;
         }
+        if (comptime builtin.is_test) if (self.probe.after_handoff) |hold| hold.call(hold.context);
         self.notify();
         return true;
     }
