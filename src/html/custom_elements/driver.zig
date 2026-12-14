@@ -85,18 +85,37 @@ pub fn end(scope: runtime.CEReactions.Scope) void {
     // Neither the receiver nor any realm survives by assumption. The engine
     // suspends the agent's pending exception while the popped queue invokes.
     const agent = scope.agent orelse invariant.fail(@src(), "a scope that runs reactions has an agent");
-    engine.withPendingExceptionSetAside(agent, invokeCurrentQueue, state) catch {
-        // NotSupported/termination guarantees the closure did not run. Pop
-        // without script and defer the elements until the exception unwinds.
+    var current: CurrentQueue = .{ .state = state };
+    engine.withPendingExceptionSetAside(agent, CurrentQueue.invoke, &current) catch {
+        // [CEReactions] step 3 pops the scope once, whatever its reactions
+        // did (Blink: ~CEReactionsScope calls
+        // CustomElementReactionStack::PopInvokingReactions once, then
+        // rethrows what its v8::TryCatch holds - ce_reactions_scope.cc). The
+        // closure pops it when it runs, so only a closure that did not run
+        // leaves the pop to this path: GH #468, where a termination that began
+        // in a reaction came back as an error after the closure had popped,
+        // and this popped again - the open-scope assertion at depth 1, the
+        // enclosing scope's queue at depth 2.
+        if (current.popped) return;
+        // NotSupported/termination before the closure: pop without script
+        // and defer the elements until the exception unwinds.
         const schedule = state.deferCurrent() catch return;
         if (schedule) engine.queueMicrotask(agent, runBackup, state) catch state.cancelBackup();
     };
 }
 
-fn invokeCurrentQueue(data: ?*anyopaque) void {
-    const state: *AgentState = @ptrCast(@alignCast(data orelse return));
-    state.end({}, invokeReaction);
-}
+/// The current element queue, invoked and popped by the closure
+/// withPendingExceptionSetAside runs; `popped` says whether it ran.
+const CurrentQueue = struct {
+    state: *AgentState,
+    popped: bool = false,
+
+    fn invoke(data: ?*anyopaque) void {
+        const self: *CurrentQueue = @ptrCast(@alignCast(data orelse return));
+        self.popped = true;
+        self.state.end({}, invokeReaction);
+    }
+};
 
 /// A queued element's record holds it with a GCReachableRef in shadow mode
 /// (refcount step 5e): its wrapper rooted and one counted reference.

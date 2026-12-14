@@ -1721,6 +1721,11 @@ void v8_RunInBindingCatchScope(Isolate* isolate, void (*body)(void*), void* data
 /// catches it again; the dispatch's exit ReThrow()s it as before). The steps
 /// run under a TryCatch of their own, so whatever they leave pending is
 /// cleared, never restored in the operation's place. 0: the steps ran.
+/// 1: the steps ran, and a termination began inside them: it stays in force
+/// (ReThrow hands it on to the binding's scope), and what was set aside is
+/// not made pending again - the termination ends the script it belonged to.
+/// The caller must not run or undo the steps a second time: GH #468, a
+/// [CEReactions] end told "did not run" here popped its scope again.
 /// -1: an exception is pending that no binding catch scope holds - V8 cannot
 /// reach it; the steps did not run and it stays pending. -2: the isolate is
 /// terminating; the steps did not run.
@@ -1742,7 +1747,7 @@ int v8_WithBindingExceptionSetAside(Isolate* isolate, void (*steps)(void*), void
         steps(data);
         if (steps_guard.HasCaught() && steps_guard.HasTerminated()) {
             steps_guard.ReThrow();
-            return -2;
+            return 1;
         }
     }
     if (!saved.IsEmpty()) isolate->ThrowException(saved);

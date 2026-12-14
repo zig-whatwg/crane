@@ -845,10 +845,14 @@ pub fn withPendingExceptionSetAside(agent: *Agent, steps: *const fn (data: ?*any
     };
     var trampoline: Trampoline = .{ .steps = steps, .data = data };
     switch (ffi.v8_WithBindingExceptionSetAside(isolateOf(agent), Trampoline.call, &trampoline)) {
-        0 => return,
+        // The steps ran - 1: and a termination began inside them, which stays
+        // in force for the caller's script to unwind. Not an error: an error
+        // says the steps did not run, and a [CEReactions] end told that pops
+        // the scope the steps already popped (GH #468).
+        0, 1 => return,
         // Pending outside any binding catch scope: V8 cannot reach it.
         -1 => return error.NotSupported,
-        // Terminating: nothing may run.
+        // Terminating before the steps: nothing ran.
         else => return error.ExceptionPending,
     }
 }
