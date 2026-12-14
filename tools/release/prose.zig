@@ -215,6 +215,8 @@ pub fn reject(a: Allocator, prose: []const u8, allowed: []const u32, facts: []co
 /// One number of a text with its unit: digits (and dots), then the unit
 /// that follows it - a '%', or a word of at most three letters (x, s, ms,
 /// MB), directly or after one space.
+const units = [_][]const u8{ "x", "s", "ms", "us", "ns", "kb", "mb", "gb", "kib", "mib", "gib", "b", "k", "m", "g" };
+
 const Quantity = struct { number: []const u8, unit: []const u8 };
 
 fn nextQuantity(text: []const u8, from: *usize) ?Quantity {
@@ -231,7 +233,12 @@ fn nextQuantity(text: []const u8, from: *usize) ?Quantity {
         j += 1;
     } else {
         while (j < text.len and std.ascii.isAlphabetic(text[j])) j += 1;
-        if (j - unit_start > 3) j = unit_start;
+        // Only a unit counts as one: "78 to 80" has no unit after 78.
+        var is_unit = false;
+        for (units) |u| if (std.ascii.eqlIgnoreCase(text[unit_start..j], u)) {
+            is_unit = true;
+        };
+        if (!is_unit) j = unit_start;
     }
     from.* = i;
     return .{ .number = number, .unit = text[unit_start..j] };

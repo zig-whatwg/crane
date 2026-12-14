@@ -693,3 +693,15 @@ test "sub-bullets: one level deep, at most six under one item" {
     var two: Mock = .{ .answers = &.{try completion(a, six ++ "- **B** (#208): text:\n  - one\n")} };
     try testing.expect((try outcomeFor(a, &two)) == .prose);
 }
+
+test "a number followed by an ordinary word has no unit" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var facts = try sampleFacts(a);
+    const bodied = [_]changes.Commit{.{ .sha = "e", .subject = "Merge lane/z 1234567 (Refs #119): sweep", .body = "from 78 to 80 on the way; 12 ms later.\n" }};
+    facts.commits = try std.mem.concat(a, changes.Commit, &.{ facts.commits, &bodied });
+    const issues = try changes.parseIssues(a, gh_issues);
+    var ok: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Sweep** (#119): 78 to 80 in 12 ms.\n")} };
+    try testing.expect(prose.generate(a, ok.transport(), facts, issues, null) == .prose);
+}
