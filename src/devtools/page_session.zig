@@ -102,6 +102,21 @@ pub const PageSession = struct {
     /// (Chrome clears a session's emulation when it detaches) and drops the
     /// replies it kept.
     pub fn detach(self: *PageSession) void {
+        self.endWithBrowser();
+        self.link.end();
+        self.link.release();
+        self.allocator.destroy(self);
+    }
+
+    /// Browser thread: the session's end with its Browser - every handler's
+    /// `sessionEnded`, off its side's list, not attached, what it held let
+    /// go - without freeing it: `detach`'s first half. Alone, for a Browser
+    /// that crashed (GH #418) and ends on this thread right after: the
+    /// devtools thread still holds the session (its Session.page), and
+    /// frees it later through DetachTask, whose drop - the Browser gone -
+    /// finds it not attached and `discard`s it. Each session is freed
+    /// exactly once either way. Idempotent.
+    pub fn endWithBrowser(self: *PageSession) void {
         if (self.attached) {
             inline for (@typeInfo(page_domains.Handlers).@"struct".decl_names) |name| {
                 const H = @field(page_domains.Handlers, name);
@@ -121,10 +136,7 @@ pub const PageSession = struct {
         if (self.release) |task| task.session = null;
         self.release = null;
         for (self.held.items) |raw| self.allocator.free(raw);
-        self.held.deinit(self.allocator);
-        self.link.end();
-        self.link.release();
-        self.allocator.destroy(self);
+        self.held.clearAndFree(self.allocator);
     }
 
     /// Browser thread: one message from the client. Parsed into an arena

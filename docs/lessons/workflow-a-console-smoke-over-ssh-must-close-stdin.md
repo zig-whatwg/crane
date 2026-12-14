@@ -1,6 +1,7 @@
 # Workflow: A console smoke over ssh must close stdin
 
 **Date**: 2026-12-12
+**Status**: 2026-12-13, amended: no `timeout` in front of the release smoke's repl - merge_gate counts a smoke only when the repl starts its segment, so `< /dev/null` plus crane-remote's wall limit bound it (workflow-the-release-smokes-repl-starts-its-segment-or-merge-gate-cannot-see-it.md).
 **Lesson**: The repl reads piped input until it ends, and it holds the page open until then. A remote smoke must give it a stdin that ends: `ssh -n host '...'`, or `< /dev/null` on the repl itself. Otherwise the run waits forever, and that is not a Crane hang.
 
 **Why**: tools/repl.zig ends the console at the end of input: the Terminal polls stdin and calls endInput when a read returns 0. That is how `repl url < script.txt` runs a script and exits. A plain `ssh host 'repl data:...'` forwards ssh's own stdin to the remote repl. When ssh's stdin is a pipe that stays open, the remote repl never sees the end of input. Its main thread then waits in Browser.spinEventLoopUntil, and its input thread sits in poll(). A sample of the process looks exactly like a lost wakeup.

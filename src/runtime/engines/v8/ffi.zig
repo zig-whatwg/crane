@@ -907,6 +907,10 @@ pub const IsolateOptions = extern struct {
     /// (young_generation.zig computes it from the build's limit,
     /// -Dv8-young-generation-mb); 0: none, V8's own ceiling.
     max_young_generation_bytes: usize = 0,
+    /// The isolate's ResourceConstraints max_old_generation_size_in_bytes:
+    /// the agent's memory limit (engine.AgentOptions.memory_limit; GH #418);
+    /// 0: none, V8's own ceiling.
+    max_old_generation_bytes: usize = 0,
 };
 
 /// v8_Isolate_New, with `options` applied before the isolate initializes.
@@ -4417,6 +4421,15 @@ pub extern fn v8_Isolate_TerminateExecution(isolate: *Isolate) void;
 pub extern fn v8_Isolate_CancelTerminateExecution(isolate: *Isolate) void;
 /// Isolate::IsExecutionTerminating.
 pub extern fn v8_Isolate_IsExecutionTerminating(isolate: *Isolate) bool;
+/// V8's NearHeapLimitCallback: (data, current_heap_limit, initial_heap_limit)
+/// -> the new limit; one above the current is applied and the process is not
+/// ended (memory_limit.zig).
+pub const NearHeapLimitCallback = *const fn (data: ?*anyopaque, current_heap_limit: usize, initial_heap_limit: usize) callconv(.c) usize;
+/// Isolate::AddNearHeapLimitCallback, on the isolate's thread: V8 calls the
+/// newest one only (memory_limit.zig; GH #418).
+pub extern fn v8_Isolate_AddNearHeapLimitCallback(isolate: *Isolate, callback: NearHeapLimitCallback, data: ?*anyopaque) void;
+/// Isolate::RemoveNearHeapLimitCallback; `heap_limit` 0 restores nothing.
+pub extern fn v8_Isolate_RemoveNearHeapLimitCallback(isolate: *Isolate, callback: NearHeapLimitCallback, heap_limit: usize) void;
 /// Isolate::RequestInterrupt: any thread, no lock (engine.requestInterrupt).
 /// `callback` is V8's InterruptCallback: (Isolate*, void* data).
 pub extern fn v8_Isolate_RequestInterrupt(isolate: *Isolate, callback: *const fn (isolate: *Isolate, data: ?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;

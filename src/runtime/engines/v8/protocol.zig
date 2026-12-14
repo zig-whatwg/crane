@@ -144,6 +144,10 @@ pub const capabilities: engine.Capabilities = .{
     // the per-session machinery compiles out; the REPL's use of the agent's
     // inspector (repl_mode) stays.
     .inspector_protocol = if (@import("build_options").cdp) .native else .unsupported,
+    // AgentOptions.memory_limit (ResourceConstraints' old generation) and
+    // HostHooks.scriptExceededMemoryLimit: an isolate that reaches its
+    // heap limit is killed, not the process (memory_limit.zig; GH #418).
+    .memory_limit = .native,
 };
 
 /// Every operation is V8 code: a test binary that compiles them all links V8.
@@ -320,6 +324,10 @@ pub fn hasPendingEngineWork(agent: *Agent) bool {
 }
 
 pub fn runEngineTasks(agent: *Agent) bool {
+    // [memory_limit] A killed agent's engine tasks - a FinalizationRegistry's
+    // cleanup, a WebAssembly compilation's end - would run its script: they
+    // wait, and go with the agent (memory_limit.zig; GH #418).
+    if (protocol_agents.memoryLimitExceeded(isolateOf(agent))) return false;
     return worker_realm.runEngineTasks(agent);
 }
 pub fn nextEngineTaskDelay(agent: *Agent) ?u64 {

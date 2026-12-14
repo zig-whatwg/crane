@@ -8006,6 +8006,7 @@ struct CraneIsolateOptions {
     void* clock_context;
     int64_t (*clock_wall_now)(void*);
     size_t max_young_generation_bytes;
+    size_t max_old_generation_bytes;
 };
 
 /// `options` into the record, before Isolate::Initialize.
@@ -8028,8 +8029,19 @@ static void applyIsolateOptions(IsolateData* record, const CraneIsolateOptions* 
 /// 157.0.8103.50 gin/isolate_holder.cc:186-190). Not a V8 flag string: the
 /// constraint is the isolate's own, set where the isolate is made.
 static void applyHeapConstraints(Isolate::CreateParams& create_params, const CraneIsolateOptions* options) {
-    if (!options || options->max_young_generation_bytes == 0) return;
-    create_params.constraints.set_max_young_generation_size_in_bytes(options->max_young_generation_bytes);
+    if (!options) return;
+    if (options->max_young_generation_bytes != 0)
+        create_params.constraints.set_max_young_generation_size_in_bytes(options->max_young_generation_bytes);
+    // The agent's memory limit (engine.AgentOptions.memory_limit; GH #418):
+    // the old generation's ceiling, which Heap::ConfigureHeap reads once
+    // inside Isolate::Initialize (15.7.112.43 src/heap/heap.cc
+    // ConfigureHeap: max_old_generation_size from
+    // constraints.max_old_generation_size_in_bytes) - Node gives a Worker's
+    // resourceLimits.maxOldGenerationSizeMb the same way (v24.12.0
+    // src/node_worker.cc Worker::UpdateResourceConstraints). 0: V8's own
+    // ceiling, sized from the machine's memory.
+    if (options->max_old_generation_bytes != 0)
+        create_params.constraints.set_max_old_generation_size_in_bytes(options->max_old_generation_bytes);
 }
 
 // ---- one read-only heap per process (lane tsanfix1, M1) ----
@@ -21404,6 +21416,20 @@ void v8_Isolate_TerminateExecution(Isolate* isolate) {
 
 void v8_Isolate_CancelTerminateExecution(Isolate* isolate) {
     if (isolate) isolate->CancelTerminateExecution();
+}
+
+/// [memory_limit] Isolate::AddNearHeapLimitCallback (memory_limit.zig; GH
+/// #418): V8 calls the newest such callback before it would end the process
+/// at the heap limit (15.7.112.43 src/heap/heap.cc
+/// Heap::InvokeNearHeapLimitCallback). On the isolate's thread.
+void v8_Isolate_AddNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallback callback, void* data) {
+    if (isolate) isolate->AddNearHeapLimitCallback(callback, data);
+}
+
+/// Isolate::RemoveNearHeapLimitCallback: `heap_limit` 0 leaves the limit
+/// where the callback last put it. On the isolate's thread.
+void v8_Isolate_RemoveNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallback callback, size_t heap_limit) {
+    if (isolate) isolate->RemoveNearHeapLimitCallback(callback, heap_limit);
 }
 
 bool v8_Isolate_IsExecutionTerminating(Isolate* isolate) {
