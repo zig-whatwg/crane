@@ -1,9 +1,9 @@
-//! GH #220: a tab whose page keeps its agent's thread busy with work that
-//! always returns - tasks posted back to back, fetches back to back, an
+//! GH #220, #453: a tab whose page keeps its agent's thread busy with work
+//! that always returns - tasks posted back to back, fetches back to back, an
 //! infinite scroll that never stops (GH #217's reddit.com feed), tasks that
-//! each run long - is navigated away from within a bound, by the browser's
-//! UI (BrowserHost.navigate: Browser.navigateTraversable, the address bar,
-//! as WebDriver and the C API drive it), by CDP's Page.navigate and by the
+//! each run long - is navigated away from by the browser's UI
+//! (BrowserHost.navigate: Browser.navigateTraversable, the address bar, as
+//! WebDriver and the C API drive it), by CDP's Page.navigate and by the
 //! built-in MCP server's navigate_page. The pages are busynav1_site.zig's.
 //!
 //! What Chrome does (Chrome for Testing 157.0.8103.78, raw CDP,
@@ -22,52 +22,107 @@
 //!
 //! Before the fix every step of Crane's navigation - the command, the
 //! response, the commit - waited behind the page's queued tasks: about three
-//! and a half queues before the new page loaded (from a queue of 400 ms: 1.4
-//! s; Page.navigate answered after 0.6 s).
+//! and a half queues before the new page loaded. Now the command and the
+//! response run at the task boundary after they arrive, ahead of the page's
+//! queued tasks, and only the commit's task waits its turn behind them, as
+//! the spec and Gecko have it ([rulings busynav1-1, busynav1-5]).
+//!
+//! HOW THE TESTS MEASURE (GH #453, [rulings flk453-1, tests-1]): never in
+//! time. Every task of /heavy.html logs its chain to the console as it
+//! starts, and a DevTools session with Page, Runtime and Network enabled
+//! reads those logs among the navigation's own events in ONE stream, in the
+//! order the Browser's thread made them (one link, first in first out). A
+//! claim is a count of the page's tasks between two of those events. The
+//! test starts the navigation as it reads chain 0's log - the first task of
+//! a round of the page's queue - so a step that waits for the queue waits
+//! for the round's other tasks. Wall time only bounds how long a test waits
+//! at all before it calls a navigation a hang (`guard_ms`): a host that runs
+//! the test slowly stretches every task's wall time but not their order.
+//! The wall-clock bound these tests had (4 s) failed on a host at load 25
+//! on 18 cores while the Browser's order was intact (GH #453: 848 traced
+//! runs, every leg's count within its claim).
+//!
+//! The pages whose tasks are each short (busy pages 1, 2, 4) make no order
+//! claim: their loops refill the queue as fast as it drains, and a count of
+//! their work scales with the host's speed. Their claim is that the
+//! navigation completes at all; before the give-up.
 
 const std = @import("std");
 const testing = std.testing;
-const platform = @import("platform");
 const browser_mod = @import("browser");
+const devtools = @import("devtools");
 const cdp = @import("cdp_client.zig");
 const fixture = @import("f3_worker_fixture.zig");
-const Harness = @import("mcp1_harness.zig").Harness;
 const site_mod = @import("busynav1_site.zig");
+const stream_mod = @import("busynav1_stream.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
+const Browser = browser_mod.Browser;
 const Site = site_mod.Site;
 const LeakChecked = fixture.LeakChecked;
 
-/// How long a navigation away from a busy page may take to load the new
-/// page. /heavy.html's queue holds about 2 s of tasks (each chain queues its
-/// next task as it runs, so about four tasks are always queued). The
-/// browser's own steps wait only for the task running at the moment - the
-/// command once, the response once - and the commit's task waits its turn
-/// behind the page's, as the spec and Gecko have it ([ruling busynav1-1]):
-/// one queue and two tasks, 3 s, measured 2.85 to 3.0 s (busynav1 at
-/// ef448ef40). Chrome commits an urgent message after one task and loads
-/// after one queue (2.25 s); Crane does not ([ruling busynav1-5]: no urgent
-/// commit). The bound is one queue, two tasks and 1 s of margin for a loaded
-/// host; before the fix Crane took 6.4 to 8 s, so it still fails at main by
-/// 2.4 to 4 s.
-const bound_ms: i64 = 4_000;
-/// How long the test waits before it calls a navigation a hang.
-const guard_ms: u64 = 30_000;
-/// How long the busy page runs before the navigation starts.
-const busy_ms: u64 = 1_500;
+const guard_ms = stream_mod.guard_ms;
+const sleepMs = stream_mod.sleepMs;
+const nowMs = stream_mod.nowMs;
+const Stream = stream_mod.Stream;
+const Legs = stream_mod.Legs;
+const observe = stream_mod.observe;
+const readLegs = stream_mod.readLegs;
 
-fn sleepMs(ms: u64) void {
-    std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
+/// /heavy.html's chains: its queue holds one task of each.
+const chains = site_mod.heavy_chains;
+
+/// At most how many of the busy page's tasks start in a leg that waits only
+/// for the task running when its work came - the command's (from the last
+/// task the test saw when it started the navigation to the navigation's
+/// start) and the response's (from the start to the response taken). The
+/// claim is one (GH #453's census: 0 or 1 in each of 848 runs). The rest is
+/// margin for COUNTS: a thread outside the Browser's - the devtools thread,
+/// the network thread, the test's own - that comes late adds tasks without
+/// changing any order. It stays below what a step that waits for the page's
+/// queue counts from chain 0: the other `chains - 1` tasks of the round, or
+/// more ([ruling flk453-2]).
+const leg_bound: u32 = 5;
+
+/// The order a navigation away from /heavy.html keeps: neither the command
+/// nor the response waits for the page's queued tasks (at most `leg_bound`
+/// tasks each), the commit waits for one queue at most (one task per
+/// chain), and none of the old page's tasks runs after the commit.
+fn expectOrder(what: []const u8, legs: Legs) !void {
+    const kept = legs.command <= leg_bound and legs.response <= leg_bound and legs.commit <= chains and legs.after_commit == 0;
+    if (!kept) std.debug.print("{s}: the busy page's tasks: {d} before the navigation started (at most {d}), {d} before its response was taken (at most {d}), {d} before the commit (at most {d}), {d} after it (none)\n", .{ what, legs.command, leg_bound, legs.response, leg_bound, legs.commit, chains, legs.after_commit });
+    try testing.expect(legs.command <= leg_bound);
+    try testing.expect(legs.response <= leg_bound);
+    try testing.expect(legs.commit <= chains);
+    try testing.expectEqual(@as(u32, 0), legs.after_commit);
 }
 
-fn nowMs() i64 {
-    return platform.monotonicMillis();
+// ============================================================================
+// Pages whose tasks are each short: the navigation completes
+// ============================================================================
+
+/// Wait until the page in `tab` has counted `work` units of its work
+/// (`window.n`), or give up.
+fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, work: u32) !void {
+    var source_buffer: [64]u8 = undefined;
+    const source = try std.fmt.bufPrint(&source_buffer, "(window.n || 0) >= {d}", .{work});
+    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
+    while (true) {
+        const r = try host.evaluate(allocator, tab, source, .{}, guard_ms);
+        defer r.deinit(allocator);
+        if (std.mem.indexOf(u8, r.json, "true") != null) return;
+        if (nowMs() >= deadline) {
+            std.debug.print("the page counted under {d} units of work: {s}\n", .{ work, r.json });
+            return error.PageNeverBusy;
+        }
+        sleepMs(20);
+    }
 }
 
-/// Open the busy page `path` in a tab of a fresh host, let it run for
-/// `run_ms`, then navigate the tab to /other.html as the address bar does:
-/// the new page loads within the bound.
-fn navigateAwayFrom(path: []const u8, run_ms: u64) !void {
+/// Open the busy page `path` in a tab of a fresh host, let it do `work`
+/// units of its work, then navigate the tab to /other.html as the address
+/// bar does: the new page loads (before the give-up).
+fn navigateAwayFrom(path: []const u8, work: u32) !void {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
@@ -80,39 +135,64 @@ fn navigateAwayFrom(path: []const u8, run_ms: u64) !void {
     var url_buffer: [128]u8 = undefined;
     const busy = try host.navigate(allocator, tab, try site.url(&url_buffer, path), .{ .wait = .complete, .timeout_ms = guard_ms });
     allocator.free(busy);
-    sleepMs(run_ms);
+    try untilWork(allocator, host, tab, work);
 
-    const start = nowMs();
     const loaded = host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }) catch |err| {
-        std.debug.print("{s}: the new page not loaded after {d} ms ({s})\n", .{ path, nowMs() - start, @errorName(err) });
+        std.debug.print("{s}: the new page not loaded ({s})\n", .{ path, @errorName(err) });
         return err;
     };
     defer allocator.free(loaded);
-    const took = nowMs() - start;
-    if (took > bound_ms) std.debug.print("{s}: the new page loaded after {d} ms\n", .{ path, took });
     try testing.expect(std.mem.endsWith(u8, loaded, "/other.html"));
-    try testing.expect(took <= bound_ms);
 }
 
 test "busy page 1: the address bar navigates away from a page that posts tasks, messages and fetches back to back" {
-    try navigateAwayFrom("/mixed.html", busy_ms);
+    try navigateAwayFrom("/mixed.html", 2_000);
 }
 
-test "busy page 2: the address bar navigates away from an infinite scroll that has grown for 5 s (GH #217)" {
-    try navigateAwayFrom("/feed.html", 5_000);
+test "busy page 2: the address bar navigates away from an infinite scroll that has grown by 40 pages (GH #217)" {
+    try navigateAwayFrom("/feed.html", 40);
 }
 
-test "busy page 3: the address bar navigates away from a page whose every task runs 500 ms, within one queue and two tasks" {
-    try navigateAwayFrom("/heavy.html", busy_ms);
+// ============================================================================
+// /heavy.html, whose every task runs 500 ms: the navigation's order
+// ============================================================================
+
+/// A fixture on /heavy.html with its page session observed, read until
+/// chain 0 has started its second round: the moment a test starts its
+/// navigation.
+fn openHeavy(allocator: std.mem.Allocator, site: *Site, stream: *Stream, fx: *fixture.Fixture) !void {
+    try observe(fx.client.?, fx.page_session);
+    var url_buffer: [128]u8 = undefined;
+    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/heavy.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    stream.* = .init(fx.client.?, allocator);
+    try stream.untilChainZero(2);
 }
 
-/// The answer to command `id`, if it comes within `ms`: each round is a
-/// DevTools-thread round trip (Browser.getVersion). OWNED, or null.
-fn answerWithin(fx: *fixture.Fixture, id: i64, ms: i64) !?std.json.Parsed(std.json.Value) {
+test "busy page 3: the address bar navigates away from a page whose every task runs 500 ms: neither the command nor the response waits for the page's queued tasks, the commit waits for one queue at most, and none of the old page's tasks runs after it" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const site = try Site.start(allocator);
+    defer site.stop();
+    var fx = try fixture.Fixture.open(allocator, .{});
+    defer fx.close();
+    var stream: Stream = undefined;
+    try openHeavy(allocator, site, &stream, &fx);
+
+    var url_buffer: [128]u8 = undefined;
+    const loaded = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
+    defer allocator.free(loaded);
+    try testing.expect(std.mem.endsWith(u8, loaded, "/other.html"));
+    try expectOrder("the address bar", try readLegs(&stream, "/other.html", .response_received));
+}
+
+/// The answer to command `id`, if it comes before the give-up: each round
+/// is a DevTools-thread round trip (Browser.getVersion). OWNED, or null.
+fn answerWithin(fx: *fixture.Fixture, id: i64) !?std.json.Parsed(std.json.Value) {
     const client = fx.client.?;
     var prefix_buffer: [32]u8 = undefined;
     const prefix = try std.fmt.bufPrint(&prefix_buffer, "{{\"id\":{d},", .{id});
-    const deadline = nowMs() + ms;
+    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
     while (true) {
         for (client.queued.items, 0..) |text, i| {
             if (!std.mem.startsWith(u8, text, prefix)) continue;
@@ -127,9 +207,7 @@ fn answerWithin(fx: *fixture.Fixture, id: i64, ms: i64) !?std.json.Parsed(std.js
     }
 }
 
-/// CDP Page.navigate away from the busy page `path` to /other.html: it is
-/// answered, and the new page loads, within the bound.
-fn cdpNavigateAwayFrom(path: []const u8) !void {
+test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages and fetches back to back is answered and the new page loads" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
@@ -140,64 +218,99 @@ fn cdpNavigateAwayFrom(path: []const u8) !void {
 
     var url_buffer: [128]u8 = undefined;
     var params_buffer: [192]u8 = undefined;
-    const busy = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, path), .{ .wait = .complete, .timeout_ms = guard_ms });
-    allocator.free(busy);
-    sleepMs(busy_ms);
+    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/mixed.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    try untilWork(allocator, fx.host, fx.tab, 2_000);
 
-    const start = nowMs();
     const nav = try fx.sendOnly("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, "/other.html")}), fx.page_session);
-    const answered = (try answerWithin(&fx, nav, @intCast(guard_ms))) orelse {
-        std.debug.print("{s}: Page.navigate not answered after {d} ms\n", .{ path, nowMs() - start });
-        return error.NoAnswerInTime;
+    const answered = (try answerWithin(&fx, nav)) orelse {
+        std.debug.print("/mixed.html: Page.navigate not answered\n", .{});
+        return error.NoAnswer;
     };
     defer answered.deinit();
-    const answer_ms = nowMs() - start;
     try testing.expect(cdp.at(answered.value, "result.frameId") != null);
     // The new page loads: the tab shows it, complete.
+    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
     while (true) {
         const result = try fx.host.evaluate(allocator, fx.tab, "location.pathname + ' ' + document.readyState", .{}, guard_ms);
         defer result.deinit(allocator);
         if (std.mem.indexOf(u8, result.json, "/other.html complete") != null) break;
-        if (nowMs() - start > @as(i64, @intCast(guard_ms))) {
-            std.debug.print("{s}: Page.navigate answered after {d} ms; the new page not loaded after {d} ms: {s}\n", .{ path, answer_ms, nowMs() - start, result.json });
+        if (nowMs() >= deadline) {
+            std.debug.print("/mixed.html: the new page not loaded: {s}\n", .{result.json});
             return error.NeverLoaded;
         }
         sleepMs(20);
     }
-    const took = nowMs() - start;
-    if (took > bound_ms) std.debug.print("{s}: Page.navigate answered after {d} ms; the new page loaded after {d} ms\n", .{ path, answer_ms, took });
-    try testing.expect(took <= bound_ms);
 }
 
-test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages and fetches back to back is answered and the new page loads" {
-    try cdpNavigateAwayFrom("/mixed.html");
-}
-
-test "busy page 5: CDP Page.navigate away from a page whose every task runs 500 ms is answered and the new page loads within one queue and two tasks" {
-    try cdpNavigateAwayFrom("/heavy.html");
-}
-
-test "busy page 6: MCP navigate_page away from a page whose every task runs 500 ms navigates within a 4 s timeout" {
+test "busy page 5: CDP Page.navigate away from a page whose every task runs 500 ms: neither the command nor its response waits for the page's queued tasks, the answer comes before the commit's queue, and none of the old page's tasks runs after the commit" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    const site = try Site.start(gpa.allocator());
+    const allocator = gpa.allocator();
+    const site = try Site.start(allocator);
     defer site.stop();
-    var h: Harness = .{};
-    try h.start();
-    defer h.stop();
-    const a = h.arena.allocator();
+    var fx = try fixture.Fixture.open(allocator, .{});
+    defer fx.close();
+    var stream: Stream = undefined;
+    try openHeavy(allocator, site, &stream, &fx);
+
+    var url_buffer: [128]u8 = undefined;
+    var params_buffer: [192]u8 = undefined;
+    const nav = try fx.sendOnly("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, "/other.html")}), fx.page_session);
+    try expectOrder("Page.navigate", try readLegs(&stream, "/other.html", .{ .answer = nav }));
+}
+
+/// The MCP server's tools/call `name` with `arguments`: its first text.
+fn mcpTool(server: *devtools.mcp.server.McpServer, arena: std.mem.Allocator, id: u32, name: []const u8, arguments: []const u8) ![]const u8 {
+    const message = try std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":{d},\"method\":\"tools/call\",\"params\":{{\"name\":\"{s}\",\"arguments\":{s}}}}}", .{ id, name, arguments });
+    const answer = (try server.handle(arena, message)) orelse return error.NoAnswer;
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, answer, .{});
+    const result = parsed.object.get("result") orelse return error.NoResult;
+    return result.object.get("content").?.array.items[0].object.get("text").?.string;
+}
+
+test "busy page 6: MCP navigate_page away from a page whose every task runs 500 ms keeps the address bar's order" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const site = try Site.start(allocator);
+    defer site.stop();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
+    defer server.stop();
+    const mcp_server = try devtools.mcp.server.McpServer.createWith(allocator, server, .{});
+    defer mcp_server.destroy();
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    _ = (try mcp_server.handle(a, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}")) orelse return error.NoAnswer;
 
     var url_buffer: [128]u8 = undefined;
     const heavy = try a.dupe(u8, try site.url(&url_buffer, "/heavy.html"));
-    const opened = try h.tool("navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":{f}}}", .{std.json.fmt(heavy, .{})}));
-    try testing.expect(std.mem.startsWith(u8, opened.text, try std.fmt.allocPrint(a, "Successfully navigated to {s}.\n", .{heavy})));
-    sleepMs(busy_ms);
+    const opened = try mcpTool(mcp_server, a, 2, "navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":{f}}}", .{std.json.fmt(heavy, .{})}));
+    try testing.expect(std.mem.startsWith(u8, opened, try std.fmt.allocPrint(a, "Successfully navigated to {s}.\n", .{heavy})));
+
+    // A DevTools client of the same server observes the page MCP drives.
+    var path_buffer: [96]u8 = undefined;
+    const client = try cdp.Client.openWebSocket(allocator, server.port, try std.fmt.bufPrint(&path_buffer, "/devtools/browser/{s}", .{server.browser_id.slice()}), null);
+    defer client.close();
+    if (client.upgrade_status != 101) return error.UpgradeRefused;
+    var page_id: [32]u8 = undefined;
+    const session = try fixture.Fixture.attachPage(allocator, client, heavy, &page_id);
+    defer allocator.free(session);
+    try observe(client, session);
+    var stream: Stream = .init(client, allocator);
+    // What Runtime.enable replayed came before its answer: the page's tasks
+    // from before the observer, dropped.
+    stream.dropInHand();
+    try stream.untilChainZero(1);
 
     const other = try a.dupe(u8, try site.url(&url_buffer, "/other.html"));
-    const r = try h.tool("navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":{f},\"timeout\":4000}}", .{std.json.fmt(other, .{})}));
+    const navigated = try mcpTool(mcp_server, a, 3, "navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":{f},\"timeout\":{d}}}", .{ std.json.fmt(other, .{}), guard_ms }));
     const want = try std.fmt.allocPrint(a, "Successfully navigated to {s}.\n", .{other});
-    if (!std.mem.startsWith(u8, r.text, want)) std.debug.print("navigate_page answered: {s}\n", .{r.text});
-    try testing.expect(std.mem.startsWith(u8, r.text, want));
+    if (!std.mem.startsWith(u8, navigated, want)) std.debug.print("navigate_page answered: {s}\n", .{navigated});
+    try testing.expect(std.mem.startsWith(u8, navigated, want));
+    try expectOrder("navigate_page", try readLegs(&stream, "/other.html", .response_received));
 }
 
 test "busy page 7: the old page's tasks that run while the navigation commits see only the old document, and none runs after its pagehide - the new one is created early, never shown early ([ruling busynav1-3])" {
@@ -206,21 +319,26 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    const host = try BrowserHost.start(allocator, .{});
-    defer host.stop();
-    const tab = try host.createTab(.{});
+    var fx = try fixture.Fixture.open(allocator, .{});
+    defer fx.close();
+    try observe(fx.client.?, fx.page_session);
 
     var url_buffer: [128]u8 = undefined;
-    const busy = try host.navigate(allocator, tab, try site.url(&url_buffer, "/heavy-log.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
-    allocator.free(busy);
-    sleepMs(busy_ms);
-    const navigation_start = platform.wallMillis();
-    const loaded = try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
+    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/heavy-log.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    var stream: Stream = .init(fx.client.?, allocator);
+    try stream.untilChainZero(2);
+    const loaded = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
     allocator.free(loaded);
+    const legs = try readLegs(&stream, "/other.html", .response_received);
+    // Tasks of the old page did run while the navigation went on: the
+    // commit waits for its place behind them. None ran after it.
+    if (legs.commit == 0 or legs.after_commit != 0) std.debug.print("the old page's tasks: {any}\n", .{legs});
+    try testing.expect(legs.commit > 0);
+    try testing.expectEqual(@as(u32, 0), legs.after_commit);
 
     // The new page reads what the old one noted (same origin, same tab:
     // the same sessionStorage).
-    const logged = try host.evaluate(allocator, tab, "sessionStorage.log", .{}, 10_000);
+    const logged = try fx.host.evaluate(allocator, fx.tab, "sessionStorage.log", .{}, guard_ms);
     defer logged.deinit(allocator);
     const remote = try std.json.parseFromSlice(std.json.Value, allocator, logged.json, .{});
     defer remote.deinit();
@@ -229,7 +347,6 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
     defer log.deinit();
     const entries = log.value.array.items;
     try testing.expect(entries.len >= 2);
-    var during: usize = 0;
     for (entries, 0..) |entry, i| {
         const kind = cdp.stringAt(entry, "kind").?;
         const last = i == entries.len - 1;
@@ -246,10 +363,5 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
             std.debug.print("entry {d} saw another document: {s}\n", .{ i, text });
             return error.TestSawNewDocument;
         }
-        if (!last and cdp.at(entry, "t").?.integer >= navigation_start) during += 1;
     }
-    // Tasks of the old page did run while the navigation went on: the
-    // commit waits for its place behind them.
-    if (during == 0) std.debug.print("no task of the old page ran during the navigation: {s}\n", .{text});
-    try testing.expect(during > 0);
 }
