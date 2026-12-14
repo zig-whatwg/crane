@@ -2153,6 +2153,17 @@ fn makeTestExe(
         .root_source_file = builder.path("tests/support/loopback_listener.zig"),
         .target = target,
     }));
+    // instruction_count: the instructions code retires, over perf_bench's own
+    // readers (tools/perf_bench/counters.zig) - a test's work claim is a
+    // count, never a time (lane count1).
+    test_exe.root_module.addImport("instruction_count", builder.createModule(.{
+        .root_source_file = builder.path("tests/support/instruction_count.zig"),
+        .target = target,
+        .imports = &.{.{ .name = "perf_counters", .module = builder.createModule(.{
+            .root_source_file = builder.path("tools/perf_bench/counters.zig"),
+            .target = target,
+        }) }},
+    }));
 
     // Link the engine if requested (for the tests that run it)
     if (runs_engine) engine_link.into(builder, test_exe.root_module);
