@@ -3272,6 +3272,11 @@ pub inline fn completionOf(realm: Context, steps: *const fn (data: ?*anyopaque) 
 ///   propagated.
 /// - `error.ExceptionPending`, and `steps` does not run: the agent is
 ///   terminating - `end` does the same as for NotSupported.
+/// - A termination that begins while `steps` run is no error: they ran. It
+///   stays in force for the caller's script to unwind, and what was set aside
+///   is not made pending again (the termination ends the script it belonged
+///   to). An error always means the steps did not run - a [CEReactions] end
+///   told otherwise pops its scope a second time (GH #468).
 pub inline fn withPendingExceptionSetAside(agent: *Agent, steps: *const fn (data: ?*anyopaque) void, data: ?*anyopaque) Error!void {
     return impl.withPendingExceptionSetAside(agent, steps, data);
 }

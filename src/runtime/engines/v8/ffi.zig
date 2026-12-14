@@ -2070,9 +2070,11 @@ pub extern fn v8_RunInBindingCatchScope(isolate: *Isolate, body: *const fn (?*an
 
 /// Run `steps(data)` with what the innermost binding catch scope holds set
 /// aside, then pending again in that scope; whatever the steps leave pending
-/// is cleared. 0: ran. -1: an exception is pending outside any binding catch
-/// scope (left pending; the steps did not run). -2: the isolate is
-/// terminating (the steps did not run).
+/// is cleared. 0: ran. 1: ran, and a termination began inside the steps (it
+/// stays in force; what was set aside is dropped with the script it ends).
+/// -1: an exception is pending outside any binding catch scope (left pending;
+/// the steps did not run). -2: the isolate is terminating (the steps did not
+/// run).
 pub extern fn v8_WithBindingExceptionSetAside(isolate: *Isolate, steps: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) c_int;
 
 pub extern fn v8_Function_CallCatching(
