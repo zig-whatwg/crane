@@ -381,3 +381,46 @@ fn testEndingNudgeable() callconv(.c) usize {
 fn testIdleAdmission() callconv(.c) usize {
     return idleAdmission(production_capacity, buildMaxYoung());
 }
+
+test "an agent starts at half of what is free - the first at V8's own ceiling - never past its own limit or under the floor" {
+    try std.testing.expectEqual(v8_default_old_bytes, startOld(v8_default_old_bytes, 0, production_capacity));
+    try std.testing.expectEqual((production_capacity - 1406 * mib) / 2, startOld(v8_default_old_bytes, 1406 * mib, production_capacity));
+    try std.testing.expectEqual(floor_old_bytes, startOld(v8_default_old_bytes, production_capacity - 4 * mib, production_capacity));
+    try std.testing.expectEqual(@as(usize, 48 * mib), startOld(48 * mib, 0, production_capacity));
+    // An ask: twice the ceiling, or half of what is free when that is more.
+    try std.testing.expectEqual(@as(usize, 200 * mib), raiseTarget(100 * mib, v8_default_old_bytes, production_capacity - 100 * mib, production_capacity));
+    try std.testing.expectEqual(v8_default_old_bytes, raiseTarget(100 * mib, v8_default_old_bytes, 0, production_capacity));
+    try std.testing.expectEqual(@as(usize, 48 * mib), raiseTarget(48 * mib, 48 * mib, 0, production_capacity));
+}
+
+test "a reclaim lowers a ceiling over eight times the live heap to four times it, never under the floor" {
+    try std.testing.expectEqual(@as(?usize, 40 * mib), reclaimTarget(1400 * mib, 10 * mib, v8_default_old_bytes));
+    try std.testing.expectEqual(@as(?usize, null), reclaimTarget(80 * mib, 10 * mib, v8_default_old_bytes));
+    try std.testing.expectEqual(@as(?usize, floor_old_bytes), reclaimTarget(1400 * mib, 1 * mib, v8_default_old_bytes));
+    try std.testing.expectEqual(@as(?usize, null), reclaimTarget(floor_old_bytes, 0, v8_default_old_bytes));
+}
+
+test "a shortage is answered by the next ceiling given back, not by a young generation that shrinks" {
+    var b: Budget = .{ .capacity = .init(100 * mib) };
+    try std.testing.expect(b.take(90 * mib));
+    try std.testing.expectEqual(@as(usize, 0), b.takeUpTo(20 * mib, 20 * mib));
+    b.markShort();
+    try std.testing.expect(b.isShort());
+    b.give(2 * mib);
+    try std.testing.expect(b.isShort());
+    b.reclaimed(30 * mib);
+    try std.testing.expect(!b.isShort());
+    try std.testing.expectEqual(@as(usize, 58 * mib), b.grantedBytes());
+}
+
+test "only an overdrawn take goes past the capacity, by a 32nd of it" {
+    var b: Budget = .{ .capacity = .init(320 * mib) };
+    try std.testing.expect(b.take(320 * mib));
+    try std.testing.expectEqual(@as(usize, 0), b.takeUpTo(1 * mib, 1 * mib));
+    try std.testing.expectEqual(@as(usize, 10 * mib), b.takeOverdrawn(20 * mib, 1 * mib));
+    try std.testing.expectEqual(@as(usize, 0), b.takeOverdrawn(1 * mib, 1 * mib));
+}
+
+test "the production budget holds 202 idle agents" {
+    try std.testing.expectEqual(@as(usize, 202), idleAdmission(production_capacity, buildMaxYoung()));
+}

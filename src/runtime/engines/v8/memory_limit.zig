@@ -188,7 +188,7 @@ pub fn install(isolate: *ffi.Isolate, state: *State, data: *anyopaque, comptime 
     ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
     state.young_max = heap_size_limit -| grant.old;
     // The young generation as V8 made it: the start's charge was the build's.
-    _ = chargeYoung(state, ffi.v8_Isolate_YoungSemispace(isolate), true);
+    _ = chargeYoung(cage_budget.process(), state, ffi.v8_Isolate_YoungSemispace(isolate), true);
     ffi.v8_Isolate_AddNearHeapLimitCallback(isolate, Callback(agentOf).call, data);
     ffi.v8_Isolate_AddCollectionEpilogue(isolate, Callback(agentOf).afterCollection, data);
     state.installed = true;
@@ -219,8 +219,7 @@ pub fn uninstall(isolate: *ffi.Isolate, state: *State, comptime agentOf: fn (*an
 /// agent's start, whose charge was the build's estimate). Whether the charge
 /// was taken; false - the budget cannot hold the agent's next step, and the
 /// agent is the asker.
-fn chargeYoung(state: *State, semispace: usize, force: bool) bool {
-    const budget = cage_budget.process();
+fn chargeYoung(budget: *cage_budget.Budget, state: *State, semispace: usize, force: bool) bool {
     const young = cage_budget.youngCharge(cage_budget.semispacePages(semispace), state.young_max);
     if (young > state.young_charge) {
         const more = young - state.young_charge;
@@ -323,7 +322,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             const agent = agentOf(data.?);
             const state = agent.state;
             if (!state.installed or state.isExceeded()) return;
-            if (!chargeYoung(state, ffi.v8_Isolate_YoungSemispace(isolate), false)) {
+            if (!chargeYoung(cage_budget.process(), state, ffi.v8_Isolate_YoungSemispace(isolate), false)) {
                 kill(agent, state.old_ceiling, state.old_ceiling);
                 return;
             }
@@ -343,4 +342,27 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             state.old_ceiling = lowered;
         }
     };
+}
+
+test "a young generation's step past the budget takes the overdraft and marks it short, without a nudge; past the overdraft the agent is the asker" {
+    const mib = cage_budget.mib;
+    var budget: cage_budget.Budget = .{ .capacity = .init(320 * mib) };
+    try std.testing.expect(budget.take(320 * mib));
+    var state: State = .{ .installed = true, .young_max = 24 * mib, .young_charge = 6 * mib };
+    const nudges = budget.nudges.load(.monotonic);
+    // V8 grew the semispaces to 2 MiB: the next step is three spaces of
+    // 4 MiB, 6 MiB more - out of the overdraft (320 / 32 = 10 MiB).
+    try std.testing.expect(chargeYoung(&budget, &state, 2 * mib, false));
+    try std.testing.expectEqual(@as(usize, 12 * mib), state.young_charge);
+    try std.testing.expectEqual(@as(usize, 326 * mib), budget.grantedBytes());
+    try std.testing.expect(budget.isShort());
+    try std.testing.expectEqual(nudges, budget.nudges.load(.monotonic));
+    // 4 MiB semispaces: 12 MiB more, past the 4 the overdraft has left.
+    try std.testing.expect(!chargeYoung(&budget, &state, 4 * mib, false));
+    try std.testing.expectEqual(@as(usize, 12 * mib), state.young_charge);
+    // A young generation that shrinks gives back without answering the
+    // shortage.
+    try std.testing.expect(chargeYoung(&budget, &state, 1 * mib, false));
+    try std.testing.expectEqual(@as(usize, 6 * mib), state.young_charge);
+    try std.testing.expect(budget.isShort());
 }
