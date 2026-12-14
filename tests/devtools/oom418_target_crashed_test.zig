@@ -318,16 +318,48 @@ test "a debugged tab (Debugger.enable) that exhausts its heap is killed the same
     try f.expectEvaluates(session_b, "'b:' + (1 + 1)", "b:2");
 }
 
+/// The CPU throttle's pauses of `host`'s Browser report to `record` from now
+/// on (BrowserPause.throttle_record, a test build's), set on the Browser's
+/// thread. `record` must outlive the Browser.
+fn recordThrottle(host: *browser.BrowserHost, record: *ThrottleRecord) !void {
+    const Set = struct {
+        host: *browser.BrowserHost,
+        record: *ThrottleRecord,
+        fn run(ctx: ?*anyopaque, b: *browser.Browser) void {
+            _ = b;
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.host.pause.?.throttle_record = self.record;
+        }
+    };
+    var set: Set = .{ .host = host, .record = record };
+    try host.call(&set, Set.run);
+}
+
+/// runtime.BrowserPause's test-build record (this suite does not import
+/// runtime; the host's field names the type).
+const ThrottleRecord = std.meta.Child(std.meta.Child(@FieldType(browser.BrowserHost, "pause"))).ThrottleRecord;
+
 test "a page that exhausts its heap in a session message the CPU throttle's pause runs: the pause ends at once, the tab crashes, nothing waits out the debt" {
     // [ruling oom418-3]: a loop reads the kill before every wait, nested
     // ones included. The throttle's pause (BrowserPause.pauseUntilDeadline)
     // runs session messages between tasks; a 30 ms task at rate 1000 owes
     // 30 s, capped at 10 s (EventLoop.max_throttle_debt_ns). The runaway
-    // message runs inside that pause, and the tab must crash long before
-    // the debt is paid: with the pause's check taken out it came at 10.03 s. (A debugger pause cannot be
-    // this nested loop: V8 postpones every interrupt while paused -
-    // DebugScope's PostponeInterruptsScope, src/debug/debug.h - so a script
-    // the debugger's loop runs cannot be killed until the pause ends.)
+    // message runs inside that pause, and the pause must end at the kill,
+    // not wait out the debt. (A debugger pause cannot be this nested loop:
+    // V8 postpones every interrupt while paused - DebugScope's
+    // PostponeInterruptsScope, src/debug/debug.h - so a script the
+    // debugger's loop runs cannot be killed until the pause ends.)
+    //
+    // GH #454: the pause's own record says how it ended, by the event - the
+    // kill, right after the message it ran - and never at its deadline; no
+    // time is asserted. The test had bounded the crash at 5 s after the
+    // runaway, and once, on a host at load 25 on 18 cores, it came at
+    // 7,777 ms. A trace of the pause, the near-heap-limit callback and the
+    // crash on that host (37 runs) put the time before the limit, and every
+    // pause ended at the kill: quiet, the runaway filled the heap in 67 ms
+    // on 58 ms of the Browser thread's CPU; starved (background QoS beside
+    // 18 busy loops) the same fill took 3.66 s on 99 ms of CPU, and the crash
+    // came at 5,219 ms. A time bound on that fill measures the host.
     const f = try Fixture.start(testing.allocator);
     defer f.stop();
     const a = try f.firstTarget();
@@ -342,16 +374,23 @@ test "a page that exhausts its heap in a session message the CPU throttle's paus
     // shape), then the throttle: after the next of them the loop pays its
     // debt in the pause, where the runaway message runs.
     try f.expectEvaluates(session_a, "addEventListener('message', () => { const t = performance.now(); while (performance.now() - t < 30) {} postMessage('', '*'); }); postMessage('', '*'); 'chain'", "chain");
+    // The tab is the default context's first, on the Fixture's own host.
+    var record: ThrottleRecord = .{};
+    try recordThrottle(f.host, &record);
     (try send(f.client, "Emulation.setCPUThrottlingRate", "{\"rate\":1000}", session_a)).deinit();
-    const start = platform.monotonicNow().ns;
+    // The runaway goes to a pause that waits, so its post must wake the
+    // pause: the pause's first wait, then the message.
+    while (record.count(.wait) == 0) platform.sleepThread(std.time.ns_per_ms);
     try f.sendEvaluate(session_a, runaway_array);
     const crashed = try f.client.waitEventOn("Inspector.targetCrashed", session_a);
     crashed.deinit();
-    const elapsed_ms = (platform.monotonicNow().ns - start) / std.time.ns_per_ms;
-    if (elapsed_ms > 5_000) {
-        std.debug.print("the crash came {d} ms after the runaway: the throttle's pause waited out its debt\n", .{elapsed_ms});
-        return error.PauseWaitedOutTheDebt;
-    }
+    // The one pause ended at the kill, after the runaway it ran - not at its
+    // deadline, the debt waited out. (Only a runaway reaching the Browser
+    // more than the debt's 10 s after the pause began to wait could end the
+    // pause at its deadline first.)
+    try testing.expectEqual(1, record.count(.killed_by_message));
+    try testing.expectEqual(0, record.count(.deadline));
+    try testing.expectEqual(0, record.count(.killed));
     try f.expectEvaluates(session_b, "'b:' + (1 + 1)", "b:2");
 }
 
