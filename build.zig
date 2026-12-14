@@ -2114,10 +2114,20 @@ fn addAloneCheck(
     const exe = makeTestExe(builder, empty, name, target, modules, runs_engine, launch, engine_link);
     const config = suiteConfig(launch.engine, dir_name);
     _ = useCraneTestRunner(builder, exe, launch.engine, name, config.state_checks, config.standalone_runtime, &.{}, false, launch.log_level);
-    // Linked: a compile whose binary nothing asks for never reaches the
-    // linker (-fno-emit-bin).
-    _ = exe.getEmittedBin();
+    linkCheck(exe);
     check.dependOn(&exe.step);
+}
+
+/// A link check's executable (`addAloneCheck`, and tests/cli/mcp_flags_test.zig
+/// alone): LINKED - a compile whose binary nothing asks for runs with
+/// -fno-emit-bin and never reaches the linker - and never run, so built
+/// without debug information (GitHub #445). Stripping changes no symbol the
+/// link resolves, so a check fails exactly where it failed before; what it
+/// drops is what nobody reads: a gate's 16 link checks wrote 2.9 GB on Linux
+/// (each 196 MB, 140 MB stripped), every gate after a src/ change.
+fn linkCheck(exe: *std.Build.Step.Compile) void {
+    exe.root_module.strip = true;
+    _ = exe.getEmittedBin();
 }
 
 /// A test executable rooted at `root`, with `modules`, the shared fixtures'
@@ -5656,7 +5666,7 @@ pub fn build(b: *std.Build) void {
             // for runs with -fno-emit-bin and never reaches the linker - the
             // first form of this check passed with the fix removed for that
             // reason alone.
-            _ = alone.getEmittedBin();
+            linkCheck(alone);
             test_selection.alone_check.?.dependOn(&alone.step);
         }
     }
