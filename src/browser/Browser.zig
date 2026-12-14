@@ -48,6 +48,7 @@
 //! - HTML Standard: Navigation and session history https://html.spec.whatwg.org/multipage/nav-history-apis.html
 
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const log = std.log.scoped(.browser);
 const engine = @import("engine");
@@ -323,9 +324,31 @@ pub const Browser = struct {
     /// await_promise): each is told its result when the promise settles, or
     /// that the Browser ended first.
     pending_evaluations: std.ArrayListUnmanaged(*PendingEvaluation) = .empty,
+    /// A test build's hold on `runEventLoopBlocking` (RunProbe), its type
+    /// chosen in the field: `void` in any other build - no byte, no
+    /// instruction, and nothing more for a release build to analyze ([ruling
+    /// flk441-1]'s form).
+    run_probe: if (builtin.is_test) RunProbe else void = if (builtin.is_test) .{} else {},
 
     /// A tab: its top-level traversable's browsing context id.
     pub const TabId = host_events.TabId;
+
+    /// What a test build holds `runEventLoopBlocking` with (`run_probe`;
+    /// named only in that field's test-build type): a thread held at the
+    /// wait's named step - after its first clock read, before its first turn
+    /// - as a thread descheduled on a loaded host is held there
+    /// (tests/browser/flk444_run_event_loop_blocking_test.zig, GH #444).
+    pub const RunProbe = struct {
+        /// Called with the call's `timeout_ms` at that step, on the
+        /// Browser's thread. Set before the call.
+        before_first_turn: ?RunHold = null,
+    };
+
+    /// `RunProbe.before_first_turn`.
+    pub const RunHold = struct {
+        context: *anyopaque,
+        call: *const fn (context: *anyopaque, timeout_ms: u64) void,
+    };
 
     fn logHeapAllocCallback(_: ?*anyopaque, partition: runtime.heap.PartitionId, size: usize, address: usize) void {
         platform.logHeapAlloc(platform.heap_zone_tag_base + @backingInt(partition), size, address);
@@ -1091,6 +1114,9 @@ pub const Browser = struct {
     /// - A task is posted from another thread
     /// - The timeout expires
     ///
+    /// At least one turn runs, whatever the clock says when it starts: the
+    /// deadline is checked after each turn, never before the first.
+    ///
     /// @param timeout_ms Maximum time to run the loop. Pass 0 for single non-blocking check.
     /// @return true if work was performed, false if timeout with no work
     pub fn runEventLoopBlocking(self: *Browser, timeout_ms: u64) !bool {
@@ -1100,25 +1126,36 @@ pub const Browser = struct {
         const start_time = clock.monotonicMillis();
         const deadline = start_time + @as(i64, @intCast(timeout_ms));
         var did_work = false;
+        // A test build's hold at this step (`run_probe`).
+        if (comptime builtin.is_test) if (self.run_probe.before_first_turn) |hold| hold.call(hold.context, timeout_ms);
 
+        // The first turn runs before any deadline check (GH #444, [ruling
+        // flk444-1]): (0) is the single non-blocking check its doc promises,
+        // and a thread that lost its whole budget between the clock read
+        // above and the turn - descheduled on a loaded host - still ends the
+        // task its caller meant to end. Checked first, the deadline let such
+        // a call run no turn at all: (0) never ran one, and oom418's
+        // reservations test found a write's storage reservation still held,
+        // once in about 20,000 loaded runs.
+        var now = start_time;
         while (true) {
             // A crashed Browser's loop runs nothing more (`crashed`).
             if (event_loop.agentKilled()) break;
-            const now = clock.monotonicMillis();
-            if (now >= deadline) {
-                break;
-            }
 
-            const remaining: u64 = @intCast(deadline - now);
-
-            // Run one iteration of the event loop with blocking
-            // This will block up to `remaining` ms waiting for work
+            // Run one iteration of the event loop with blocking. This will
+            // block up to `remaining` ms waiting for work - not at all once
+            // the deadline has passed: a non-blocking check.
+            const remaining: u64 = if (now >= deadline) 0 else @intCast(deadline - now);
             if (event_loop.runOnceBlocking(remaining)) {
                 did_work = true;
             }
 
             // If no more pending work, exit early
             if (!event_loop.hasPendingWork()) {
+                break;
+            }
+            now = clock.monotonicMillis();
+            if (now >= deadline) {
                 break;
             }
         }
@@ -2456,4 +2493,11 @@ test "Browser - basic lifecycle" {
 
     try testing.expect(browser.isInitialized());
     try testing.expect(browser.getAgent() != null);
+}
+
+comptime {
+    // No byte of a Browser outside a test build (`Browser.run_probe`), and
+    // no instruction: its hold is called only under `comptime
+    // builtin.is_test` (`Browser.runEventLoopBlocking`).
+    if (!builtin.is_test) std.debug.assert(@sizeOf(@FieldType(Browser, "run_probe")) == 0);
 }
