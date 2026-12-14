@@ -181,16 +181,18 @@
 //! is the build's own record of the suites it registered.
 //!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
-//! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
-//! each `error: '<name>' failed:` followed by `FLAKY <name> (...)`, the
+//! whose only failures are the launcher's FLAKY or ORDER-DEPENDENT verdicts
+//! (`flakyVerdicts`; ORDER-DEPENDENT since lane build443, GitHub #446:
+//! each `error: '<name>' failed:` followed by `FLAKY <name> (...)` or
+//! `ORDER-DEPENDENT <name> (...)`, the
 //! batch lines counting nothing else, the Build Summary's failed tests
 //! those verdicts and its failed steps their suites, nothing crashed or
 //! timed out) counts when each verdict has a `flaky` ruling of main's -
 //! `<suite>\t<test name>\t#<issue>\t<main commit>`, the exact suite and
 //! test - whose commit is one of main's, whose issue is open (gh, `Issues`:
 //! unreadable is refused) and none of whose test's files (`testFiles`) the
-//! branch changes. It clears that test's FLAKY only: a FAIL, an
-//! ORDER-DEPENDENT, a crash in the summary or any other failure beside it
+//! branch changes. It clears that test's verdict only: a FAIL, a crash in
+//! the summary or any other failure beside it
 //! leaves the run refused, and a run with a FLAKY is never a per-suite
 //! floor reference. Each cleared test is printed with its ruling.
 //!
@@ -2555,10 +2557,13 @@ pub fn flakyVerdicts(arena: Allocator, file: []const u8, sec: Section) !?[]const
             const batch = mem.indexOf(u8, rest, ", batch ") orelse continue;
             const name = rest[0..colon];
             const counts = rest[batch..];
-            for ([_][]const u8{ " FAIL ", " ORDER-DEPENDENT ", " NOT-RUN ", " LAUNCHER-ERROR " }) |key| {
+            for ([_][]const u8{ " FAIL ", " NOT-RUN ", " LAUNCHER-ERROR " }) |key| {
                 if ((numberAfter(counts, key) orelse 0) != 0) return null;
             }
-            const k = numberAfter(counts, " FLAKY ") orelse 0;
+            // A FLAKY and an ORDER-DEPENDENT (GitHub #446: first run fail,
+            // alone pass pass, after the tests before it fail) are both a
+            // test that passes alone; a keyed ruling clears either.
+            const k = (numberAfter(counts, " FLAKY ") orelse 0) + (numberAfter(counts, " ORDER-DEPENDENT ") orelse 0);
             current = name;
             if (k == 0) continue;
             const seen = for (suites.items) |*s| {
@@ -2575,8 +2580,8 @@ pub fn flakyVerdicts(arena: Allocator, file: []const u8, sec: Section) !?[]const
         const verdict_raw = lines.next() orelse return null;
         n += 1;
         const verdict = mem.trim(u8, mem.trimEnd(u8, verdict_raw, "\r"), " \t");
-        if (!mem.startsWith(u8, verdict, "FLAKY ")) return null;
-        const after = verdict["FLAKY ".len..];
+        const kind: FlakyKind = if (mem.startsWith(u8, verdict, "FLAKY ")) .flaky else if (mem.startsWith(u8, verdict, "ORDER-DEPENDENT ")) .order_dependent else return null;
+        const after = verdict[kind.word().len + 1 ..];
         if (!mem.startsWith(u8, after, name)) return null;
         const rest = after[name.len..];
         if (rest.len != 0 and !mem.startsWith(u8, rest, " (")) return null;
@@ -2585,7 +2590,7 @@ pub fn flakyVerdicts(arena: Allocator, file: []const u8, sec: Section) !?[]const
             if (mem.eql(u8, s.name, suite)) break s;
         } else return null;
         owner.seen += 1;
-        try list.append(arena, .{ .suite = suite, .name = name, .shown = try shownLine(arena, file, .{ .line_no = n, .line = verdict }) });
+        try list.append(arena, .{ .suite = suite, .name = name, .kind = kind, .shown = try shownLine(arena, file, .{ .line_no = n, .line = verdict }) });
     }
     if (list.items.len == 0) return null;
     for (suites.items) |s| if (s.seen != s.counted) return null;
@@ -2948,7 +2953,7 @@ pub const Context = struct {
     fn flakyRuled(c: *Context, it: Item) !struct { problem: ?[]const u8 = null, lines: []const []const u8 = &.{} } {
         var lines: std.ArrayList([]const u8) = .empty;
         for (it.flaky) |f| {
-            const what = try std.fmt.allocPrint(c.arena, "FLAKY {s} in {s} ({s})", .{ f.name, f.suite, f.shown });
+            const what = try std.fmt.allocPrint(c.arena, "{s} {s} in {s} ({s})", .{ f.kind.word(), f.name, f.suite, f.shown });
             const r = for (c.rulings) |*r| {
                 if (r.kind != .flaky) continue;
                 const k = FlakyKey.parse(r.key) orelse continue;
@@ -2973,7 +2978,7 @@ pub const Context = struct {
             for (files) |p| if (c.lane_at_tip.contains(p))
                 return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: the branch changes {s}, the test's file: the flake may be the branch's", .{ what, r.id, p }) };
             const t = mem.trim(u8, src, " ");
-            try lines.append(c.arena, try std.fmt.allocPrint(c.arena, "FLAKY {s} {s} cleared by [ruling {s}]: issue #{d} open; seen at main {s}; {s} unchanged by the branch; {s}; {s}", .{ f.suite, f.name, r.id, k.issue, commit[0..10], try mem.join(c.arena, ", ", files), f.shown, t[0..@min(t.len, 240)] }));
+            try lines.append(c.arena, try std.fmt.allocPrint(c.arena, "{s} {s} {s} cleared by [ruling {s}]: issue #{d} open; seen at main {s}; {s} unchanged by the branch; {s}; {s}", .{ f.kind.word(), f.suite, f.name, r.id, k.issue, commit[0..10], try mem.join(c.arena, ", ", files), f.shown, t[0..@min(t.len, 240)] }));
         }
         return .{ .lines = lines.items };
     }
@@ -4291,6 +4296,9 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
     // noted beside the pair, never read as it; once main accepts Linux
     // verdicts, the pair where no Mac pair is.
     var linux_run: ?CostRun = null;
+    // Why no Linux instruction window stood, when one was there (lane build443: build435's W_new, its base the lane's
+    // own merge commit, read "the evidence holds no perf_bench window output").
+    var linux_nearest: ?[]const u8 = null;
     switch (opts.linux_verdicts) {
         .shadow => for (ev.costs) |r| if (r.instructions_verdict) try report.note("cost (shadow): {s}: a Linux instruction verdict on {s}, read beside the pair through the shadow week and never as it ([ruling linperf1-1]): {s}", .{ r.dir, r.host, if (r.verdict) |v| v.line else "no VERDICT line" }),
         // A Mac window with no default pass (a split pair's memory half) is
@@ -4298,11 +4306,12 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         .accepted => if (found.run == null or !found.run.?.default_pass) {
             const lin = try findCostRunWhere(arena, ctx, git, opts, ev, .instructions);
             linux_run = lin.run;
+            linux_nearest = lin.nearest;
         },
     }
     const run = linux_run orelse found.run orelse {
         if (!try waiverRuled(ctx, .@"cost-waived", "*", .{ .tip = .build }, report))
-            try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse "and the evidence holds no perf_bench window output" });
+            try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse linux_nearest orelse "and the evidence holds no perf_bench window output" });
         return;
     };
     try reportCostRun(arena, ctx, run, why, report);

@@ -561,7 +561,7 @@ pub fn pairCheck(arena: Allocator, tip: Console, base: Console, o: PairOptions) 
 /// The window log's line on what kind of pair it is, or null where an earlier
 /// line said it (`--same-console`'s own check line).
 pub fn pairKindNote(arena: Allocator, tip: Console, base: Console, same_commit: bool, same_console: bool) Allocator.Error!?[]const u8 {
-    _ = same_console;
+    if (same_console) return null;
     if (same_commit) return try std.fmt.allocPrint(arena, "check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) "one repl binary" else "two builds of it" });
     return "check: two different repl binaries";
 }

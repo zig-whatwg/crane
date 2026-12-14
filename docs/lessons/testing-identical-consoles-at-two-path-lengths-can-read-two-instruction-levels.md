@@ -1,4 +1,4 @@
-# Testing: Identical consoles at two path lengths can read two instruction levels
+# Testing: Identical consoles at two path lengths can read two instruction levels (withdrawn: see Status)
 
 **Date**: 2026-12-14
 **Lesson**: Two byte-identical copies of one console, timed as the two sides of an A/A, read one Linux row OVER THE BAR on instructions: `style.adopted-array-construct` 1.466, each side on a level of its own in all seven launches. The level followed the length of the copy's directory path. It did not follow the side, the harness, the run order or the bytes. A cost pair whose two consoles live at paths of different lengths (a store's `~/crane-costbase/<sha10>/console` against a lane's `<mirror>-bins/tip-<sha9>`) can therefore read a difference no code made.
@@ -17,5 +17,7 @@
 The short paths read 2 of 21 launches high and the long paths 15 of 21. Swapping the sides did not move the level, and neither did the name; the length did. Every copy passed `sha256sum -c`.
 
 **Fix**: GitHub #443 (0.1, the next batch): `perf_bench window` runs both sides of a pair through paths of one length, with one argv[0] length and one environment; an A/A at two path lengths must read within the bar on every row; the row's address dependence is chased as far as one trace goes. Until then, give a pair's two consoles paths of one length (lane build435's W_new: `tip-79487432e` and `tip-79487432f`).
+
+**Status** (2026-12-14 2:29 AM ET, lane build443, GitHub #443, [ruling build443-2]): the path-length cause did NOT reproduce, so it is withdrawn. The test that should have shown it, the same row at 14 launches a side on server1 at a quiet hour, read 0 of 14 high on both of the original copies (B2 against B1), 0 and 0 through hard-linked dirs of one length, and 2 of 14 on the SHORT path when one inode was started at two lengths. Over the night, 18 of the 49 launches between 11:04 PM and 12:03 AM were high, and 6 of 126 after. The high level comes and goes with conditions on the host, not with the copy or its path. The per-copy split in the table above was chance and timing: it was a hypothesis named from a mechanism (argv and the environment on the stack; perfmove1's links had already made both one length), never a measured cause (lesson debugging-a-cause-named-from-a-mechanism-is-a-hypothesis-until-the-measurement-that-showed-the-symptom-is-repeated.md). What stands is the gate problem: a bimodal row whose two sides happen to land on different levels reads as a false cost (#443, retitled).
 
 **Takeaway**: **Byte-identical is not measurement-identical: a console's path length reaches its stack, and a bimodal row read with each side on its own level is a placement effect until an A/A at equal path lengths says otherwise.**
