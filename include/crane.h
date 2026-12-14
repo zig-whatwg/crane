@@ -114,8 +114,17 @@ typedef enum {
                                                  the navigable asking; url; message:
                                                  the window name; extra: features,
                                                  comma-separated; flag: user gesture */
-    CRANE_EVENT_DOCUMENT_OPENED = 17          /* document.open() ran: url, its URL now */
+    CRANE_EVENT_DOCUMENT_OPENED = 17,         /* document.open() ran: url, its URL now */
+    CRANE_EVENT_CRASHED = 18                  /* the Browser crashed: every tab of it
+                                                 is gone, no tab_destroyed is promised,
+                                                 and every later call on it fails;
+                                                 detail: crane_crash_reason */
 } crane_event_kind;
+
+/* Why a Browser crashed (CRANE_EVENT_CRASHED). */
+typedef enum {
+    CRANE_CRASH_OUT_OF_MEMORY = 0   /* a page's script reached its memory limit */
+} crane_crash_reason;
 
 typedef enum { CRANE_INITIATOR_BROWSER_UI = 0, CRANE_INITIATOR_DOCUMENT = 1 } crane_navigation_initiator;
 typedef enum {
@@ -208,6 +217,11 @@ typedef struct {
     uint32_t color_scheme;      /* crane_color_scheme: the user's preferred
                                    color scheme (prefers-color-scheme);
                                    light by default, never the OS's */
+    uint64_t js_memory_limit;   /* bytes each of the Browser's agents' script
+                                   may hold; script past it crashes the
+                                   Browser (CRANE_EVENT_CRASHED) or kills its
+                                   worker, never the process. 0: the
+                                   engine's own ceiling */
 } crane_browser_options_t;
 
 typedef enum {

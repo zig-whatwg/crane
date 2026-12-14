@@ -537,15 +537,25 @@ fn openList(cards: usize, rules: []const u8) !helpers.Page {
 }
 
 fn prependResolvesTheItemsOnly() !void {
-    const page = try openList(100, "#list > li:first-child { color: rgb(1, 2, 3); }");
+    // `#list > li:nth-child(n+1000)` matches no item, but evaluating it
+    // reads every item's position. The cards' `.list > li:nth-child(2n)`
+    // read it too until the update walk's ancestor filter engaged (GitHub
+    // #119, [ruling load119-37]). That filter rejects the cards' rule for
+    // these items, whose parent has no class "list", before :nth-child is
+    // evaluated, as Blink's ElementRuleCollector runs SelectorFilter's
+    // FastRejectSelector before SelectorChecker sets
+    // ChildrenAffectedByForwardPositionalRules (element_rule_collector.cc,
+    // selector_checker.cc; read for the design). This rule names the list's
+    // id, so the filter lets it through.
+    const page = try openList(100, "#list > li:first-child { color: rgb(1, 2, 3); } #list > li:nth-child(n+1000) { outline-color: red; }");
     defer page.close();
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
     const deep = try element(page, "item5");
     const deep_b = (try interfaces.Element.call_querySelector(deep, runtime.DOMString.initInterned("b"))) orelse return error.NoElement;
     const deep_serial = serialOf(deep_b);
     try std.testing.expect(deep_serial != 0);
-    // An item before the first: every item's position moved (the cards'
-    // `.list > li:nth-child(2n)` read it), but only the first item's
+    // An item before the first: every item's position moved (the
+    // `#list > li:nth-child(n+1000)` rule read it), but only the first item's
     // state (:first-child) changed its style - the others resolve again with
     // their ::marker, compute the style they had, and keep their subtrees
     // cached: about 600 of the document's 4,600 styles.

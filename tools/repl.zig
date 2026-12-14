@@ -2412,7 +2412,10 @@ pub fn main(init: std.process.Init) !u8 {
     // The first tab's page, loaded before the first prompt.
     if (!std.mem.eql(u8, options.url, "about:blank")) {
         console.open(options.url);
-        try console.runUntilReady();
+        console.runUntilReady() catch |err| {
+            if (err != error.RendererCrashed) return err;
+            return pageCrashed(browser, err_out);
+        };
     }
 
     var terminal = try Terminal.init(allocator, io, &console, browser, std.Io.File.stdin(), &stdout.interface);
@@ -2423,6 +2426,10 @@ pub fn main(init: std.process.Init) !u8 {
     // The page is live for the console's whole life: the loop runs until the
     // console exits.
     _ = browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal }, std.math.maxInt(u64)) catch {};
+    if (browser.crashed() != null) {
+        terminal.stop();
+        return pageCrashed(browser, err_out);
+    }
     console.tell(.exit);
     terminal.stop();
     if (options.memory_map) {
@@ -2430,6 +2437,21 @@ pub fn main(init: std.process.Init) !u8 {
         stdout.interface.flush() catch {};
     }
     return 0;
+}
+
+/// The console's page crashed: its Browser's window agent was killed when its
+/// script reached its memory limit (Browser.crashed; GH #418) - the console
+/// says so, as Chrome's crashed tab does ("Error code: Out of Memory"), and
+/// ends, its Browser ended cleanly by main's defers: never a process abort.
+/// The message names no path or host ([ruling oom418-1]). Exit status 1.
+fn pageCrashed(browser: *Browser, err_out: *std.Io.Writer) !u8 {
+    const reason = browser.crashed() orelse return 1;
+    _ = browser.announceCrash();
+    switch (reason) {
+        .out_of_memory => try err_out.print("repl: the page crashed: out of memory (its script reached the JavaScript memory limit)\n", .{}),
+    }
+    try err_out.flush();
+    return 1;
 }
 
 test "parseOptions: MCP HTTP flags, chrome-devtools-mcp aliases, and refused flags" {

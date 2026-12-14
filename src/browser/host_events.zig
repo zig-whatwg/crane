@@ -51,6 +51,15 @@ pub const MadeBy = enum {
     page,
 };
 
+/// Why a Browser crashed (Browser.crashed): its renderer is gone, and with it
+/// every tab and frame of the Browser.
+pub const CrashReason = enum {
+    /// Its window agent's script reached the agent's memory limit (HTML
+    /// 8.1.4.5; Chrome's renderer process ends with "Fatal JavaScript out of
+    /// memory" and CDP clients hear Target.targetCrashed {status "crashed"}).
+    out_of_memory,
+};
+
 pub const Event = union(enum) {
     /// A new top-level traversable, after it exists with its initial
     /// about:blank document and before its first navigation starts.
@@ -98,6 +107,15 @@ pub const Event = union(enum) {
     /// An `<input type="file">` is opening a file chooser (CDP's
     /// Page.setInterceptFileChooserDialog / Page.fileChooserOpened).
     file_chooser_opening: *const FileChooserOpening,
+    /// The Browser has crashed - its renderer is gone, every tab and frame of
+    /// it with it (Browser.crashed; GH #418): sent once, by the Browser's
+    /// host, on the Browser's thread before it ends the Browser, while its
+    /// tabs are still listed. The Browser runs no script from here on, and a
+    /// listener takes every tab of it for gone: what its end tells after this
+    /// (a tab_destroyed or none) is not promised. A listener records it:
+    /// CDP's Inspector.targetCrashed and Target.targetCrashed for each tab
+    /// (Chrome: RenderFrameDevToolsAgentHost::RenderProcessExited).
+    crashed: struct { reason: CrashReason },
 
     pub const TabCreated = struct {
         tab: TabId,

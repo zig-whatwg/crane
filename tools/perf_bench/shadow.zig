@@ -283,3 +283,40 @@ test "the shadow pair: no row over anywhere agrees; a row cleared by the Mac's s
     try write(&out.writer, r, "aaaaaaaaaa", "bbbbbbbbbb");
     try testing.expect(std.mem.endsWith(u8, out.written(), "SHADOW: tip aaaaaaaaaa base bbbbbbbbbb: agree - 2 instruction rows compared, 0 over on both sides, 0 disagreements, 0 explained by two levels; 0 method-gap time rows\n"));
 }
+
+/// One row of a pass from the launches' instruction counts as read (tip's, base's).
+fn passOfLaunches(a: Allocator, workload: []const u8, tip: []const u64, base: []const u64) !cost.Pass {
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (tip, 0..) |m, i| try records.append(a, try record(a, .crane, "tip1", workload, @intCast(i), 10, m));
+    for (base, 0..) |m, i| try records.append(a, try record(a, .crane_base, "base1", workload, @intCast(i), 10, m));
+    return cost.passOf(a, records.items);
+}
+
+// Lane oom418's pair 891c06e99 against 83955295f6 (2026-12-13), style.computed-read-form: the Mac's adaptive pass
+// ran it three launches, read it unclear and ran four more (default/more/journal.jsonl); its launches then fall on
+// three levels (tip ~1.65 and ~1.69 G, base ~1.57, ~1.65 and ~1.69 G) and overlap. shadow-pair.sh copied only
+// default/journal.jsonl, so this tool saw the first three launches (every tip launch above every base launch: OVER)
+// and reported a disagreement against Linux's flat 1.000 that the Mac's own verdict did not share.
+const oom418_mac_tip = [_]u64{ 1649729987, 1686769553, 1687989548, 1636773339, 1687296537, 1653020001, 1684788435 };
+const oom418_mac_base = [_]u64{ 1570435446, 1573142849, 1573269689, 1653073930, 1686295238, 1569733485, 1649477313 };
+const oom418_linux_tip = [_]u64{ 1615032706, 1614657120, 1618571115, 1614889789, 1673222116, 1624291252, 1748860948 };
+const oom418_linux_base = [_]u64{ 1616202087, 1614179307, 1614911115, 1619426696, 1614782862, 1697024879, 1620656623 };
+
+test "the shadow pair: a Mac row on three levels reads within on all its launches; only its first three launches disagree" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = "style.computed-read-form";
+    const linux = try passOfLaunches(a, w, &oom418_linux_tip, &oom418_linux_base);
+    // Every launch: the Mac pair's own reading - ratio 1.071 by the medians, the launches overlap: within.
+    const all = try passOfLaunches(a, w, &oom418_mac_tip, &oom418_mac_base);
+    const r = try compare(a, .{ .default = &all }, .{ .default = &linux }, cost.default_bar);
+    try testing.expectEqual(@as(usize, 1), r.compared);
+    try testing.expectEqual(@as(usize, 0), r.findings.len);
+    try testing.expect(r.agrees());
+    // The first three launches alone (a journal without its more/ extension): over on the Mac, flat on Linux.
+    const first3 = try passOfLaunches(a, w, oom418_mac_tip[0..3], oom418_mac_base[0..3]);
+    const cut = try compare(a, .{ .default = &first3 }, .{ .default = &linux }, cost.default_bar);
+    try testing.expectEqual(@as(usize, 1), cut.count(.disagree));
+    try testing.expect(!cut.agrees());
+}

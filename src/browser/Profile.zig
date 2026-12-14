@@ -77,6 +77,11 @@ pub const Profile = struct {
         // OS's, a test's in a test build), and its general allocator when
         // the platform selects Crane's pools and the reservation has them -
         // as Browser.init gives a Browser's; else the host's allocator.
+        // A general heap (GH #413, #413-4): a Profile's state goes through
+        // the general allocator, its workers' realms come later
+        // (heap.Engine.hostRealms), and it makes no node - the buckets it
+        // does not use are neither committed nor written.
+        scope.general_heap = true;
         try scope.reserveHeap(platform, null);
         if (scope.heap) |reserved| if (platform.general_memory == .crane_pools and reserved.general_pools) {
             scope.useGeneralAllocator(runtime.heap.general.allocatorOf(try scope.heapEngine()));

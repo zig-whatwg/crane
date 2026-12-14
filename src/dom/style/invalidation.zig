@@ -1378,8 +1378,12 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // children cached - so every change stays document-wide, as before.
     if (@import("../animations/registry.zig").of(document.ctx) == null) return;
     // An element of a use element's shadow tree matches another tree's
-    // sheets (svg_use_shadow.ruleSourceOf): not modelled.
-    if (inUseShadowTree(node)) return;
+    // sheets (svg_use_shadow.ruleSourceOf): its instance tree, whole
+    // (invalidateUseTree).
+    if (inUseShadowTree(node)) {
+        if (invalidateUseTree(node)) handled(engine);
+        return;
+    }
     const features = featuresOf(engine) orelse return;
     if (features.opaque_selector) return;
     // The serial this change's walk memos stand under (WalkMemo).
@@ -1463,7 +1467,7 @@ pub fn stateChanged(element: *runtime.Instance) bool {
     if (refcount.treeVersion(document) == null) return false;
     if (engine.resolving) return false;
     if (@import("../animations/registry.zig").of(document.ctx) == null) return false;
-    if (inUseShadowTree(node)) return false;
+    if (inUseShadowTree(node)) return invalidateUseTree(node);
     const features = featuresOf(engine) orelse return false;
     if (features.opaque_selector) return false;
     const kind = stateGroupsOf(element);
@@ -1748,6 +1752,22 @@ fn invalidateSiblings(element: *NodeBase, relation: Relation) bool {
         if (elementSibling(element, true)) |sibling| if (!invalidate(sibling, keep and !sibling.is_shadow_host)) return false;
     }
     return true;
+}
+
+/// A change in an SVG `<use>` element's instance tree (svg_use_shadow): the
+/// instances match the referenced element's tree's sheets, not the tree
+/// they are in, so no selector relation of this document's features reads
+/// them; the use element and its whole instance tree are resolved again, as
+/// Blink's SVGUseElement::InvalidateShadowTree rebuilds and restyles the
+/// instances of its use element alone (core/svg/svg_use_element.cc; read for
+/// the design), not the document. False when the use element cannot be
+/// marked.
+fn invalidateUseTree(node: *NodeBase) bool {
+    var root = node;
+    while (root.parent_node) |parent| root = parent;
+    const host = shadowHostOf(root) orelse return false;
+    if (!host.is_connected) return true;
+    return invalidate(host, false);
 }
 
 fn inUseShadowTree(node: *NodeBase) bool {
@@ -2434,7 +2454,9 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // which match another tree's sheets;
     const shadow_root = parent.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE and shadowHostOf(parent) != null;
     if (parent.node_type != NodeBase.ELEMENT_NODE and !shadow_root) return false;
-    if (inUseShadowTree(parent)) return false;
+    // a use element's instances match another tree's sheets: its
+    // instance tree, whole (invalidateUseTree);
+    if (inUseShadowTree(parent)) return invalidateUseTree(parent);
     const parent_element = parent.registeredInstance() orelse return false;
     // a slot's children are its fallback content, shown or not by its
     // assignment; a select's, an optgroup's, an option's or a datalist's
@@ -2571,7 +2593,10 @@ pub fn characterDataChanged(node: *NodeBase) void {
     if (!parent.is_connected or (node.node_type != NodeBase.TEXT_NODE and node.node_type != NodeBase.CDATA_SECTION_NODE) or
         parent.node_type != NodeBase.ELEMENT_NODE) return detachedChangeHandled(node);
     const engine = readEngine(node) orelse return;
-    if (inUseShadowTree(parent)) return;
+    if (inUseShadowTree(parent)) {
+        if (invalidateUseTree(parent)) handled(engine);
+        return;
+    }
     switch (textReaders(parent)) {
         .none => {},
         .document_wide => return,

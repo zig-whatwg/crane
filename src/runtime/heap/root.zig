@@ -246,6 +246,13 @@ pub const Config = struct {
     retire_freed_spans: bool,
     /// Keep an allocation site per block for the leak report.
     record_sites: bool,
+    /// A general heap - a Profile's (GH #413, lane conc1 #413-4, [rulings
+    /// conc1-78, conc1-79]): only the general allocator uses it until it
+    /// hosts a worker realm, and it never makes a node. Its node, satellite
+    /// and State bucket arrays are left uncommitted and unwritten (`Engine.
+    /// hostRealms` writes the State and Instance buckets when a worker
+    /// first needs them).
+    general_heap: bool = false,
 
     pub const production_quarantine_cap: usize = 512 * KiB;
     pub const bug_finding_quarantine_cap: usize = 8 * MiB;
@@ -1074,6 +1081,14 @@ pub const Engine = struct {
     /// still fails its State allocations in checkAllAllocationFailures
     /// sweeps. False fails the allocation with OutOfMemory.
     grow_hook: ?GrowHook = null,
+    /// A test's failure injector at the cold point (`hostRealms`): false
+    /// fails it with OutOfMemory, as `grow_hook` fails a span's opening.
+    realm_hook: ?GrowHook = null,
+    /// Whether the objects partition's State and Instance buckets are
+    /// written: from the start in a Browser's heap; in a general heap from
+    /// its first worker realm (`hostRealms`). Read by the passes over the
+    /// partitions (never by an allocation), which skip them until then.
+    realms: std.atomic.Value(bool) = .init(true),
     /// Shared metadata pool across all three partitions (M8-4c: saves 32 KiB
     /// per Browser by placing `node`, `objects`, and `bytes` chunks, caches,
     /// and run tables in one committed OS page instead of three). Guarded by
@@ -1142,7 +1157,19 @@ pub const Engine = struct {
         const header_bytes = std.mem.alignForward(usize, @sizeOf(BrowserHeap), page);
         const state_end = std.mem.alignForward(usize, engine_offset + @sizeOf(Engine), page);
         const header_offset: usize = @intCast(layout.header_offset);
-        if (state_end > header_bytes) heap.commit(header_offset + header_bytes, state_end - header_bytes) catch return error.OutOfMemory;
+        // The state's pages; a general heap's but those wholly inside the
+        // bucket arrays it does not use (`unusedRanges`), which stay
+        // inaccessible - a stray read faults, never reads a zeroed bucket as
+        // a live one ([ruling conc1-79]).
+        if (state_end > header_bytes) {
+            var at = header_bytes;
+            if (config.general_heap) for (unusedRanges(page)) |hole| {
+                if (hole.len == 0) continue;
+                if (hole.start > at) heap.commit(header_offset + at, hole.start - at) catch return error.OutOfMemory;
+                at = hole.start + hole.len;
+            };
+            if (state_end > at) heap.commit(header_offset + at, state_end - at) catch return error.OutOfMemory;
+        }
         const engine: *Engine = @ptrFromInt(@intFromPtr(heap) + engine_offset);
 
         // The partitions' address space: inside the cage, `node` takes the
@@ -1179,30 +1206,116 @@ pub const Engine = struct {
         const bytes_lo: usize = if (heap.general_pools) @intCast(layout.bytes.offset) else 0;
         const bytes_hi: usize = if (heap.general_pools) @intCast(layout.bytes.end()) else 0;
 
-        engine.* = .{
-            .heap = heap,
-            .config = config,
-            .page = page,
-            .node = partitionAt(.node, node_lo, node_hi, page),
-            .satellite = partitionAt(.satellite, satellite_lo, satellite_hi, page),
-            .objects = partitionAt(.objects, objects_lo, objects_hi, page),
-            .bytes = partitionAt(.bytes, bytes_lo, bytes_hi, page),
-            .node_buckets = undefined,
-            .satellite_buckets = undefined,
-            .objects_buckets = undefined,
-            .bytes_buckets = undefined,
-            .prng = .init(seed),
-            .meta_pool_base = pools,
-            .meta_pool_bytes = total_pool_bytes,
-            .meta_pool_used = 0,
-            .meta_pool_hi = 0,
-        };
+        // The fields one by one: a struct literal writes the bucket arrays
+        // too - `undefined` is 0xAA in a safe build, the release console's -
+        // and so every page of the state, used or not (GH #413, #413-4: a
+        // Profile's 252 KB of buckets, all resident for the 166 it uses).
+        engine.magic = magic_value;
+        engine.heap = heap;
+        engine.config = config;
+        engine.checks = .panic;
+        engine.last_violation = null;
+        engine.page = page;
+        engine.node = partitionAt(.node, node_lo, node_hi, page);
+        engine.satellite = partitionAt(.satellite, satellite_lo, satellite_hi, page);
+        engine.objects = partitionAt(.objects, objects_lo, objects_hi, page);
+        engine.bytes = partitionAt(.bytes, bytes_lo, bytes_hi, page);
+        engine.quarantine = .{};
+        engine.prng = .init(seed);
+        engine.bucket_seed = 0;
+        engine.now_ms = .init(0);
+        engine.retired = .init(0);
+        engine.pressure_hook = null;
+        engine.grow_hook = null;
+        engine.realm_hook = null;
+        engine.realms = .init(!config.general_heap);
+        engine.meta_pool_mutex = .init;
+        engine.meta_pool_base = pools;
+        engine.meta_pool_bytes = total_pool_bytes;
+        engine.meta_pool_used = 0;
+        engine.meta_pool_hi = 0;
+        engine.caches = null;
+        engine.free_caches = null;
+        engine.alloc_observer = null;
         engine.bucket_seed = engine.prng.random().int(u64);
-        for (&engine.node_buckets, 0..) |*b, i| b.* = bucketShape(.node, i);
-        for (&engine.satellite_buckets, 0..) |*b, i| b.* = bucketShape(.satellite, i);
-        for (&engine.objects_buckets, 0..) |*b, i| b.* = bucketShape(.objects, i);
+        if (!config.general_heap) {
+            for (&engine.node_buckets, 0..) |*b, i| b.* = bucketShape(.node, i);
+            for (&engine.satellite_buckets, 0..) |*b, i| b.* = bucketShape(.satellite, i);
+            for (engine.objects_buckets[0..general_objects_base], 0..) |*b, i| b.* = bucketShape(.objects, i);
+        }
+        for (engine.objects_buckets[general_objects_base..], general_objects_base..) |*b, i| b.* = bucketShape(.objects, i);
         for (&engine.bytes_buckets, 0..) |*b, i| b.* = bucketShape(.bytes, i);
         return engine;
+    }
+
+    /// A page-aligned part of the state, from the heap's header (its start
+    /// and length in bytes).
+    const StateRange = struct { start: usize, len: usize };
+
+    /// The pages wholly inside the bucket arrays a general heap does not
+    /// use until it hosts a worker realm, or never - the node and satellite
+    /// buckets, and the objects partition's State and Instance buckets -
+    /// lowest first: what it leaves uncommitted.
+    fn unusedRanges(page: usize) [3]StateRange {
+        const node_at = engine_offset + @offsetOf(Engine, "node_buckets");
+        const satellite_at = engine_offset + @offsetOf(Engine, "satellite_buckets");
+        var ranges = [3]StateRange{
+            interior(node_at, node_bucket_count * @sizeOf(Bucket), page),
+            interior(satellite_at, satellite_bucket_count * @sizeOf(Bucket), page),
+            stateRange(page),
+        };
+        std.mem.sort(StateRange, &ranges, {}, struct {
+            fn lessThan(_: void, a: StateRange, b: StateRange) bool {
+                return a.start < b.start;
+            }
+        }.lessThan);
+        return ranges;
+    }
+
+    /// The pages wholly inside the objects partition's State and Instance
+    /// buckets (`hostRealms` commits and writes them).
+    fn stateRange(page: usize) StateRange {
+        return interior(engine_offset + @offsetOf(Engine, "objects_buckets"), general_objects_base * @sizeOf(Bucket), page);
+    }
+
+    /// The whole pages of [at, at + len).
+    fn interior(at: usize, len: usize, page: usize) StateRange {
+        const first = std.mem.alignForward(usize, at, page);
+        const end = std.mem.alignBackward(usize, at + len, page);
+        return if (end > first) .{ .start = first, .len = end - first } else .{ .start = first, .len = 0 };
+    }
+
+    /// The bytes a general heap leaves uncommitted, with pages of `page`
+    /// bytes (a test's figure).
+    pub fn generalHeapUnusedBytes(page: usize) usize {
+        var total: usize = 0;
+        for (unusedRanges(page)) |hole| total += hole.len;
+        return total;
+    }
+
+    /// Whether the objects partition's State and Instance buckets are
+    /// written (`realms`).
+    pub fn realmsHosted(self: *const Engine) bool {
+        return self.realms.load(.acquire);
+    }
+
+    /// The cold point: before a worker realm's first State or Instance
+    /// block, a general heap commits and writes its objects partition's
+    /// State and Instance buckets - once, under the objects lock. A
+    /// Browser's heap has them from its start: one load. Out of memory, the
+    /// buckets stay uncommitted and unwritten, and the next call tries
+    /// again. From the worker's start (html worker_host attachWorkerCache),
+    /// before its agent and realm exist.
+    pub fn hostRealms(self: *Engine) Error!void {
+        if (self.realms.load(.acquire)) return;
+        std.Io.Threaded.mutexLockUncancelable(&self.objects.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.objects.mutex);
+        if (self.realms.load(.monotonic)) return;
+        if (self.realm_hook) |hook| if (!hook.call(hook.context)) return error.OutOfMemory;
+        const range = stateRange(self.page);
+        if (range.len != 0) self.heap.commit(@as(usize, @intCast(layout.header_offset)) + range.start, range.len) catch return error.OutOfMemory;
+        for (self.objects_buckets[0..general_objects_base], 0..) |*b, i| b.* = bucketShape(.objects, i);
+        self.realms.store(true, .release);
     }
 
     fn partitionAt(id: PartitionId, lo: usize, hi: usize, page: usize) Partition {
@@ -1291,6 +1404,18 @@ pub const Engine = struct {
             .satellite => &self.satellite_buckets,
             .objects => &self.objects_buckets,
             .bytes => &self.bytes_buckets,
+        };
+    }
+
+    /// The written buckets of `pid`, for a pass over the partition, and the
+    /// index of the first: a general heap's node and satellite buckets are
+    /// never written, and its State and Instance buckets only from its
+    /// first worker realm (`hostRealms`) - their pages are uncommitted.
+    fn writtenBuckets(self: *Engine, pid: PartitionId) struct { first: usize, buckets: []Bucket } {
+        return switch (pid) {
+            .node, .satellite => if (self.config.general_heap) .{ .first = 0, .buckets = &.{} } else .{ .first = 0, .buckets = self.buckets(pid) },
+            .objects => if (self.realms.load(.acquire)) .{ .first = 0, .buckets = &self.objects_buckets } else .{ .first = general_objects_base, .buckets = self.objects_buckets[general_objects_base..] },
+            .bytes => .{ .first = 0, .buckets = &self.bytes_buckets },
         };
     }
 
@@ -3334,7 +3459,7 @@ pub const Engine = struct {
     /// nothing uses. Each span is aged from its bucket's last release.
     fn drainMagazines(self: *Engine, p: *Partition) void {
         if (magazine_depth == 0) return;
-        for (self.buckets(p.id)) |*b| {
+        for (self.writtenBuckets(p.id).buckets) |*b| {
             if (b.mag_count == 0) continue;
             const mag = self.magazineOf(p, b);
             for (mag[0..b.mag_count]) |at| self.releaseCached(p, b, at);
@@ -3852,7 +3977,7 @@ pub const Engine = struct {
 
     fn decommitIn(self: *Engine, p: *Partition, now_ms: u32, min_age_ms: u32, budget: usize, result: *DecommitResult) void {
         if (p.stats.spans_empty == 0) return;
-        for (self.buckets(p.id)) |*b| {
+        for (self.writtenBuckets(p.id).buckets) |*b| {
             const age_limit = min_age_ms;
             var id = b.hints[@backingInt(Tier.empty)];
             while (id != no_chunk) : (id = self.chunk(p, id).next) {
@@ -3973,9 +4098,10 @@ pub const Engine = struct {
             .quarantine_total_held = self.quarantine.total_held,
             .quarantine_total_evicted = self.quarantine.total_evicted,
         };
-        self.sumBuckets(&self.node, &s.node, &self.node_buckets);
-        self.sumBuckets(&self.satellite, &s.satellite, &self.satellite_buckets);
-        self.sumBuckets(&self.objects, &s.objects, self.objects_buckets[0..general_objects_base]);
+        // The written buckets only (`writtenBuckets`).
+        self.sumBuckets(&self.node, &s.node, self.writtenBuckets(.node).buckets);
+        self.sumBuckets(&self.satellite, &s.satellite, self.writtenBuckets(.satellite).buckets);
+        self.sumBuckets(&self.objects, &s.objects, if (self.realms.load(.acquire)) self.objects_buckets[0..general_objects_base] else &.{});
         self.sumBuckets(&self.objects, &s.general_objects, self.objects_buckets[general_objects_base..]);
         self.sumBuckets(&self.bytes, &s.bytes, &self.bytes_buckets);
         // `bytes` coalescing large runs (M8-3) track their live bytes on the partition.
@@ -4055,7 +4181,8 @@ pub const Engine = struct {
         if (isSharedPartition(pid)) std.Io.Threaded.mutexLockUncancelable(&p.mutex);
         defer if (isSharedPartition(pid)) std.Io.Threaded.mutexUnlock(&p.mutex);
 
-        for (self.buckets(pid), 0..) |*b, bi| {
+        const written = self.writtenBuckets(pid);
+        for (written.buckets, written.first..) |*b, bi| {
             if (pid == .bytes and bi == bytes_large_bucket) {
                 if (b.live == 0 and p.bytes_runs_len == 0) continue;
                 var cs: ClassStats = .{
@@ -4122,6 +4249,11 @@ pub const Engine = struct {
     /// The address space a bucket's spans take (A12: per class).
     pub fn bucketSpans(self: *Engine, target: Target, size: usize, alignment: usize) usize {
         const class = classes.classOf(size, alignment) orelse return 0;
+        // Unwritten buckets hold no span (`writtenBuckets`).
+        switch (target) {
+            .node => if (self.config.general_heap) return 0,
+            .objects => if (!self.realms.load(.acquire)) return 0,
+        }
         return switch (target) {
             .node => |kind| total: {
                 var spans: usize = 0;
@@ -4142,6 +4274,7 @@ pub const Engine = struct {
     pub fn nodeKindOf(self: *Engine, ptr: *const anyopaque) ?NodeKind {
         const offset = self.offsetOf(@intFromPtr(ptr)) orelse return null;
         if (self.partitionOfOffset(offset) != .node) return null;
+        if (self.config.general_heap) return null;
         const e = self.entry(offset / span_bytes);
         if (self.node_buckets[e.bucket].kind != .class) return null;
         return @fromBackingInt(@intCast(e.bucket / Classes.count / random_buckets));
@@ -4185,6 +4318,7 @@ pub const Engine = struct {
     };
 
     pub fn instanceSlots(self: *Engine) InstanceSlots {
+        if (!self.realms.load(.acquire)) return .{ .engine = self, .chunk_id = no_chunk };
         return .{ .engine = self, .chunk_id = self.objects_buckets[instance_bucket].first };
     }
 
@@ -4240,6 +4374,8 @@ pub const Engine = struct {
 
     /// Iterate active non-empty `.node` partition spans (N11/H3 preparation).
     pub fn nodeSpans(self: *Engine) NodeSpans {
+        // A general heap has no node bucket to walk.
+        if (self.config.general_heap) return .{ .engine = self, .bucket_idx = node_bucket_count };
         return .{ .engine = self };
     }
 
@@ -4271,7 +4407,7 @@ pub const Engine = struct {
         var total: usize = 0;
         inline for (.{ PartitionId.node, PartitionId.satellite, PartitionId.objects, PartitionId.bytes }) |pid| {
             const p = self.partition(pid);
-            for (self.buckets(pid)) |*b| {
+            for (self.writtenBuckets(pid).buckets) |*b| {
                 if (b.live == 0 or b.kind == .instance) continue;
                 total += b.live;
                 if (pid == .bytes and b.kind == .large) {
@@ -4344,6 +4480,7 @@ pub const Engine = struct {
     pub fn instanceCounts(self: *Engine) struct { issued: usize, live: usize, peak: usize, capacity: usize } {
         std.Io.Threaded.mutexLockUncancelable(&self.objects.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.objects.mutex);
+        if (!self.realms.load(.monotonic)) return .{ .issued = 0, .live = 0, .peak = 0, .capacity = 0 };
         const b = &self.objects_buckets[instance_bucket];
         return .{ .issued = b.issued, .live = b.live, .peak = b.live_peak, .capacity = @as(usize, b.spans) * b.slots };
     }
@@ -4352,9 +4489,9 @@ pub const Engine = struct {
     pub fn configureForTest(self: *Engine, config: Config) void {
         const issued = issued: {
             var n: usize = 0;
-            for (&self.node_buckets) |*b| n += b.issued;
-            for (&self.satellite_buckets) |*b| n += b.issued;
-            for (&self.objects_buckets) |*b| n += b.issued;
+            inline for (.{ PartitionId.node, PartitionId.satellite, PartitionId.objects }) |pid| {
+                for (self.writtenBuckets(pid).buckets) |*b| n += b.issued;
+            }
             break :issued n;
         };
         if (issued != 0)

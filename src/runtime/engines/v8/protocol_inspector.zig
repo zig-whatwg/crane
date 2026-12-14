@@ -457,6 +457,13 @@ pub fn inspectorDispatch(opaque_session: *engine.InspectorSession, message: []co
     const native = session.native orelse return;
     ffi.v8_InspectorSession_Dispatch(native, message.ptr, message.len);
     protocol_agents.endInterruptedAbortAfterDispatch(session.inspector.isolate);
+    // [memory_limit] Debugger.enable added the inspector's near-heap-limit
+    // callback (V8Debugger::enable), which V8 would call instead of the
+    // agent's - pause, raise to four times the initial limit, then end the
+    // process at the next: the agent's goes back on top, so a debugged agent
+    // is killed as any other (memory_limit.zig; GH #418). Only for that
+    // method: a message names it in its "method" member.
+    if (std.mem.indexOf(u8, message, "\"Debugger.enable\"") != null) protocol_agents.raiseMemoryLimitCallback(session.inspector.isolate);
 }
 
 /// engine.inspectorCanDispatch.

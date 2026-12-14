@@ -43,8 +43,8 @@ const std = @import("std");
 /// element hashes. The counting design allows adding and removing elements
 /// as we traverse up and down the DOM tree.
 pub const AncestorBloomFilter = struct {
-    /// 8-bit counters for each hash bucket.
-    /// Uses saturating arithmetic to prevent overflow.
+    /// 8-bit counters for each hash bucket. One that reaches 255 stays
+    /// there until `clear` (`adjust`).
     counters: [ARRAY_SIZE]u8 = @as([ARRAY_SIZE]u8, @splat(0)),
 
     const Self = @This();
@@ -65,23 +65,38 @@ pub const AncestorBloomFilter = struct {
     /// - hash1: lower 12 bits
     /// - hash2: bits 12-23
     ///
-    /// Counters use saturating addition to prevent overflow.
+    /// A counter that reaches its maximum stays there (`adjust`).
     pub fn add(self: *Self, hash: u32) void {
-        const h1 = hash1(hash);
-        const h2 = hash2(hash);
-        self.counters[h1] +|= 1; // Saturating add
-        self.counters[h2] +|= 1;
+        adjust(&self.counters[hash1(hash)], .up);
+        adjust(&self.counters[hash2(hash)], .up);
     }
 
-    /// Remove an element hash from the filter.
-    ///
-    /// Counters use saturating subtraction. Only call this for elements
-    /// that were previously added.
+    /// Remove an element hash from the filter. Only call this for elements
+    /// that were previously added. A saturated counter is not decremented
+    /// (`adjust`).
     pub fn remove(self: *Self, hash: u32) void {
-        const h1 = hash1(hash);
-        const h2 = hash2(hash);
-        self.counters[h1] -|= 1; // Saturating sub
-        self.counters[h2] -|= 1;
+        adjust(&self.counters[hash1(hash)], .down);
+        adjust(&self.counters[hash2(hash)], .down);
+    }
+
+    const saturated: u8 = std.math.maxInt(u8);
+
+    /// One counter's step. A counter that reached its maximum stays there
+    /// until the filter is cleared. Its count is no longer known, so a
+    /// remove could take it to zero while hashes added to it are still in
+    /// the filter: a false negative, which a caller reads as "no ancestor
+    /// carries this name" (GitHub #119, [ruling load119-40]). Firefox's
+    /// Stylo does the same (servo/components/selectors/bloom.rs,
+    /// BloomStorageU8::adjust_slot: a full slot is left alone in both
+    /// directions; read for the design, MPL 2.0, no code taken). A remove
+    /// of a zero counter, which only a caller's unbalanced remove can
+    /// reach, leaves it at zero.
+    fn adjust(counter: *u8, direction: enum { up, down }) void {
+        if (counter.* == saturated) return;
+        switch (direction) {
+            .up => counter.* += 1,
+            .down => counter.* -|= 1,
+        }
     }
 
     /// Check if an element hash might be in the filter.
