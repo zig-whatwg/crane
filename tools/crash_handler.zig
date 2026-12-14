@@ -18,7 +18,11 @@
 //!   `unblockFatalSignals` first, `armFatalDeadline` after the record and
 //!   the report; `BoundedStdHandler(seconds)` bounds Zig std's own segfault
 //!   handler and panic for the pool tools (gc_bench, perf_bench, the WPT
-//!   runners), which keep std's output.
+//!   runners), which keep std's output. Each path keeps its report's first
+//!   line before it arms the deadline, and the deadline writes that line
+//!   before it ends the process (`keepDeadlineLine`, GH #433): a stall
+//!   longer than the deadline before the report's first write no longer
+//!   erases the whole report.
 //! - Chrome's crash model (queue 268a, 270; [ruling infra1-6], -7, -8): at
 //!   start-up `installSignalHandlers` records every loaded module (start,
 //!   span, build ID, Crane's or not: `recordImages`, never asked of the
@@ -1396,7 +1400,9 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                 }, &capture, &key);
                 // Then, if the user opted in, the reporter (GitHub #129).
                 if (effective_info.crash_log == .written) reportCrash(key.slice());
-                // Then the bounded tail.
+                // Then the bounded tail, its first line kept for the deadline
+                // (GH #433).
+                keepCrashLine(effective_info, .{ .panic = msg });
                 armFatalDeadline(effective_info.fatal_deadline_s);
                 trace: {
                     const stderr = std.debug.lockStderr(&.{}).terminal();
@@ -1467,10 +1473,30 @@ pub fn unblockFatalSignals() void {
 /// the process (`unblockFatalSignals` gave it that action and unblocked it),
 /// in `seconds`. Any hang after it - a lock another thread holds, a slow
 /// symbolization - then ends there. Armed after the crash log entry and the
-/// opt-in report, which come first. Async-signal-safe (alarm, setitimer).
+/// opt-in report, which come first. When the path kept its report's first
+/// line (`keepDeadlineLine`), the deadline writes that line before it ends
+/// the process (`writeDeadlineLine`, GH #433). Async-signal-safe (sigaction,
+/// alarm, setitimer).
 pub fn armFatalDeadline(seconds: u32) void {
     if (comptime builtin.os.tag == .windows or !std.debug.have_segfault_handling_support) return;
     if (seconds == 0) return;
+    const len = deadline_line.len.load(.acquire);
+    if (len != 0 and len != DeadlineLine.claimed) {
+        // SA_RESETHAND: SIGALRM has its default action again while the
+        // handler runs, and SA_NODEFER leaves it unblocked, so the handler's
+        // backstop alarm and its closing raise both end the process.
+        const act: std.posix.Sigaction = .{
+            .handler = .{ .handler = writeDeadlineLine },
+            .mask = std.posix.sigemptyset(),
+            .flags = std.posix.SA.RESETHAND | std.posix.SA.NODEFER,
+        };
+        std.posix.sigaction(.ALRM, &act, null);
+    }
+    setAlarm(seconds);
+}
+
+/// SIGALRM in `seconds` (whole seconds; replaces any alarm set before).
+fn setAlarm(seconds: u32) void {
     if (comptime builtin.link_libc) {
         _ = std.c.alarm(seconds);
     } else if (comptime is_linux) {
@@ -1482,9 +1508,102 @@ pub fn armFatalDeadline(seconds: u32) void {
     }
 }
 
+/// The first line of a fatal path's report, kept for its deadline (GH #433).
+/// Every fatal path armed its deadline before its report's first write, so a
+/// stall in between longer than the deadline - a page fault or a write
+/// waiting on a saturated disk on a loaded host - erased the whole report:
+/// SIGALRM's default action ended the process before anything was written,
+/// and a fault's report came back empty. Now each path keeps that line
+/// before it arms the deadline, and the deadline writes it before it ends
+/// the process: the record that must survive comes first, as the crash log
+/// entry comes before the banner
+/// (docs/lessons/debugging-a-crash-record-goes-to-disk-before-stderr.md).
+const DeadlineLine = struct {
+    bytes: [max_len]u8 = undefined,
+    /// 0 while no line is kept, `claimed` while the first fatal path writes
+    /// `bytes`, then the line's length.
+    len: std.atomic.Value(usize) = .init(0),
+
+    const max_len = 512;
+    const claimed = std.math.maxInt(usize);
+};
+
+// process-wide: SIGALRM is process-directed, so the deadline's handler can run on any thread and reach only process-wide storage; the first fatal path claims the line (cmpxchg of len from 0 to claimed), writes bytes, and publishes it with a release store of its length, which armFatalDeadline and the handler load (acquire).
+var deadline_line: DeadlineLine = .{};
+
+/// What the deadline writes after the kept line: why the report stops there.
+const deadline_note = "(the crash handler's deadline ended the process before its report was written)\n";
+
+/// Keeps the report's first line for the deadline (`DeadlineLine`). The first
+/// fatal path of the process keeps its line; a later one (another thread's,
+/// a crash inside the report) keeps none. A line longer than the buffer is
+/// cut there; it always ends in a newline.
+fn keepDeadlineLine(comptime fmt: []const u8, args: anytype) void {
+    if (deadline_line.len.cmpxchgStrong(0, DeadlineLine.claimed, .acquire, .monotonic) != null) return;
+    var w: std.Io.Writer = .fixed(&deadline_line.bytes);
+    w.print(fmt, args) catch {};
+    var n = w.end;
+    if (n == 0 or deadline_line.bytes[n - 1] != '\n') {
+        if (n == deadline_line.bytes.len) n -= 1;
+        deadline_line.bytes[n] = '\n';
+        n += 1;
+    }
+    deadline_line.len.store(n, .release);
+}
+
+/// The CLI's and the console's line for the deadline: the banner's cause,
+/// and where the crash log entry went.
+fn keepCrashLine(info: BuildInfo, kind: CrashKind) void {
+    var buffer: [DeadlineLine.max_len]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    line: {
+        w.writeAll("Crane crashed unexpectedly! Cause: ") catch break :line;
+        switch (kind) {
+            .panic => |msg| w.print("panic: {s}", .{msg}) catch break :line,
+            .signal => |sig| if (sig.addr) |a| {
+                w.print("signal: {s} at address 0x{x}", .{ sig.name, a }) catch break :line;
+            } else {
+                w.print("signal: {s}", .{sig.name}) catch break :line;
+            },
+        }
+        switch (info.crash_log) {
+            .written => |path| w.print(" Crash log: {s}", .{path}) catch break :line,
+            .off, .failed => {},
+        }
+    }
+    keepDeadlineLine("{s}\n", .{w.buffered()});
+}
+
+/// The deadline's SIGALRM handler (installed by `armFatalDeadline` when a
+/// line is kept), on whichever thread the signal reaches. It arms a
+/// one-second backstop first, so nothing here waits without a bound; writes
+/// the kept line and the note only if stderr takes a write now - a full pipe
+/// loses the line but never holds the process; then raises SIGALRM, whose
+/// default action ends the process as the deadline always has.
+/// Async-signal-safe: alarm/setitimer, poll, write, raise.
+fn writeDeadlineLine(_: std.posix.SIG) callconv(.c) void {
+    setAlarm(1);
+    const len = deadline_line.len.load(.acquire);
+    if (len != 0 and len != DeadlineLine.claimed and stderrTakesAWrite()) {
+        _ = std.posix.system.write(std.posix.STDERR_FILENO, &deadline_line.bytes, len);
+        _ = std.posix.system.write(std.posix.STDERR_FILENO, deadline_note.ptr, deadline_note.len);
+    }
+    std.posix.raise(.ALRM) catch {};
+}
+
+/// Whether stderr takes a write without waiting: poll's POLLOUT with no error
+/// or hang-up (a write to a pipe whose reader is gone raises SIGPIPE).
+fn stderrTakesAWrite() bool {
+    const POLL = std.posix.POLL;
+    var fds = [1]std.posix.pollfd{.{ .fd = std.posix.STDERR_FILENO, .events = POLL.OUT, .revents = 0 }};
+    if (std.posix.system.poll(&fds, 1, 0) != 1) return false;
+    return fds[0].revents & (POLL.OUT | POLL.ERR | POLL.HUP | POLL.NVAL) == POLL.OUT;
+}
+
 /// Zig std's own segfault handler and panic, bounded, for the pool tools
 /// (gc_bench, perf_bench, the WPT runners), which keep std's output (lane
-/// infra1, queue 254, [ruling infra1-4]): `unblockFatalSignals`, then
+/// infra1, queue 254, [ruling infra1-4]): `unblockFatalSignals`, then std's
+/// first line kept for the deadline (GH #433), then
 /// `armFatalDeadline(deadline_s)`, then std's handler. A tool declares
 ///     pub const debug = struct { pub const handleSegfault = crash_handler.BoundedStdHandler(15).handleSegfault; };
 ///     pub const panic = std.debug.FullPanic(crash_handler.BoundedStdHandler(15).panic);
@@ -1493,6 +1612,13 @@ pub fn BoundedStdHandler(comptime deadline_s: u32) type {
         pub fn handleSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
             @branchHint(.cold);
             unblockFatalSignals();
+            // std's own first line (std.debug.defaultHandleSegfault), kept
+            // for the deadline (GH #433).
+            if (addr) |a| {
+                keepDeadlineLine("{s} at address 0x{x}\n", .{ name, a });
+            } else {
+                keepDeadlineLine("{s} (no address available)\n", .{name});
+            }
             armFatalDeadline(deadline_s);
             std.debug.defaultHandleSegfault(addr, name, opt_ctx);
         }
@@ -1500,6 +1626,13 @@ pub fn BoundedStdHandler(comptime deadline_s: u32) type {
         pub fn panic(msg: []const u8, first_trace_addr: ?usize) noreturn {
             @branchHint(.cold);
             unblockFatalSignals();
+            // std's own first line (std.debug.defaultPanic), kept for the
+            // deadline (GH #433).
+            if (builtin.single_threaded) {
+                keepDeadlineLine("panic: {s}\n", .{msg});
+            } else {
+                keepDeadlineLine("thread {d} panic: {s}\n", .{ std.Thread.getCurrentId(), msg });
+            }
             armFatalDeadline(deadline_s);
             std.debug.defaultPanic(msg, first_trace_addr);
         }
@@ -1602,7 +1735,9 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
         effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, &capture, &key);
         // Then, if the user opted in, the reporter (GitHub #129).
         if (effective_info.crash_log == .written) reportCrash(key.slice());
-        // Then the bounded tail.
+        // Then the bounded tail, its first line kept for the deadline
+        // (GH #433).
+        keepCrashLine(effective_info, kind);
         armFatalDeadline(effective_info.fatal_deadline_s);
         trace: {
             const stderr = std.debug.lockStderr(&.{}).terminal();

@@ -92,6 +92,22 @@ const RawResponse = struct {
     }
 };
 
+/// How long a client here waits for the server's answer before it calls the
+/// server hung: a give-up limit, never a bet on the host's speed (GitHub #437).
+/// The sessions test's DELETE once got no answer within the old 5 s on a gate
+/// host that was swapping (server2, 12-13: disk 100% busy at an 819 ms await,
+/// 83 pages/s swapped in, direct reclaim). A census build traced the order in
+/// a memory cgroup of its own: the acceptor's accept, the worker thread's
+/// spawn and that thread's first run each stalled about 2.05 s, the cgroup's
+/// over-high penalty for a thread that allocates, and the worker answered
+/// 0.37 ms after it started - 6.1 s after the send, with the state lock never
+/// waited for. CPU alone never came near: on 2 CPUs beside 6 busy loops 1,664
+/// DELETEs took 9.9 ms at most. A hung server still fails here, by name, long
+/// before the launcher's 300 s per-test timeout. The deadlines a test asserts
+/// (idle, keep-alive, request and auth timeouts, the roots wait) keep bounds
+/// of their own.
+const server_give_up_ms: i64 = 60_000;
+
 fn readHttpResponse(allocator: std.mem.Allocator, fd: std.c.fd_t) !RawResponse {
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(allocator);
@@ -100,7 +116,7 @@ fn readHttpResponse(allocator: std.mem.Allocator, fd: std.c.fd_t) !RawResponse {
     var content_length: ?usize = null;
     while (true) {
         var pfd = [_]std.c.pollfd{.{ .fd = fd, .events = std.c.POLL.IN, .revents = 0 }};
-        const ready = std.c.poll(&pfd, 1, 5_000);
+        const ready = std.c.poll(&pfd, 1, @intCast(server_give_up_ms));
         if (ready <= 0) return error.ReadTimeout;
         const n = std.c.recv(fd, &chunk, chunk.len, 0);
         if (n <= 0) break;
@@ -465,7 +481,7 @@ fn openDescriptorCount() usize {
 /// Wait until the server holds no connection (its workers have closed their
 /// sockets): what a descriptor count must wait for.
 fn waitForNoConnections(srv: *http_mcp.HttpServer) !void {
-    const deadline = platform.monotonicMillis() + 5_000;
+    const deadline = platform.monotonicMillis() + server_give_up_ms;
     while (srv.connectionCount() != 0) {
         if (platform.monotonicMillis() >= deadline) return error.ConnectionsStayed;
         platform.sleepThread(5 * std.time.ns_per_ms);
@@ -590,9 +606,9 @@ fn openStream(allocator: std.mem.Allocator, client: *Client, port: u16, token: [
     const req = try std.fmt.allocPrint(allocator, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2025-11-25\r\nMcp-Session-Id: {s}\r\nAccept: text/event-stream\r\n\r\n", .{ port, token, sid });
     defer allocator.free(req);
     try client.send(req);
-    const head_end = try client.readUntil(allocator, "\r\n\r\n", 0, 3_000);
+    const head_end = try client.readUntil(allocator, "\r\n\r\n", 0, server_give_up_ms);
     if (std.mem.indexOf(u8, client.buf.items[0..head_end], "text/event-stream") == null) return error.NotAnEventStream;
-    return client.readUntil(allocator, "\n\n", head_end, 3_000);
+    return client.readUntil(allocator, "\n\n", head_end, server_give_up_ms);
 }
 
 /// The JSON of the first `data:` line in `bytes`.
@@ -627,7 +643,7 @@ test "mcp http sessions: 300 initialize cycles - ended by DELETE, by DELETE afte
                     _ = try openStream(a, &stream, p, t, sid);
                     try testing.expectEqual(@as(u16, 200), try sessionDelete(a, p, t, sid));
                     // DELETE ends the session's stream.
-                    try testing.expect(try stream.closedWithin(a, 3_000));
+                    try testing.expect(try stream.closedWithin(a, server_give_up_ms));
                 },
                 // The client leaves without a DELETE.
                 else => {},
@@ -652,6 +668,62 @@ test "mcp http sessions: 300 initialize cycles - ended by DELETE, by DELETE afte
         std.debug.print("after 300 cycles: {d} sessions (cap 8), descriptors {d} -> {d}, live bytes {d} -> {d}\n", .{ sessions_after, descriptors_before, descriptors_after, bytes_before, bytes_after });
         return error.SessionsNotFreed;
     }
+}
+
+// GitHub #437: the sessions test above failed once with error.ReadTimeout on
+// a DELETE, on a gate host that was swapping. The server answers a DELETE in
+// under 1 ms once its worker runs, but a new connection reaches that worker
+// through three steps that allocate: the acceptor's accept, the worker
+// thread's spawn and the new thread's first run. On a host short of memory
+// the kernel stalls each of them (a memory cgroup's census: about 2.05 s
+// apiece, the DELETE answered 6.1 s after it was sent). Here the server is
+// held busy for 6 s after the DELETE was sent - its acceptor admits under the
+// state lock, which a helper holds - and the client must still read the 200.
+test "mcp http sessions: a DELETE the server answers 6 s after it was sent is still read as 200 - the client waits for the server's answer, not for a bet on the host's speed (GH #437)" {
+    var debug_alloc: LeakChecked = .init;
+    defer testing.expect(debug_alloc.deinit() == .ok) catch {};
+    const allocator = debug_alloc.allocator();
+
+    var fx = try Fixture.start(allocator, .{});
+    defer fx.stop();
+    const srv = fx.mcp_http;
+    const port = srv.boundPort();
+    const token = srv.bearerToken();
+    const sid = try initSession(allocator, port, token, legacy_init);
+    defer allocator.free(sid);
+    try testing.expectEqual(@as(u16, 202), try sessionPost(allocator, port, token, sid, initialized_note));
+
+    const Hold = struct {
+        srv: *http_mcp.HttpServer,
+        held: std.atomic.Value(u32) = .init(0),
+        sent: std.atomic.Value(u32) = .init(0),
+
+        /// Hold the state lock from before the DELETE's connect until 6 s
+        /// after its send: nothing can answer it before then.
+        fn run(self: *@This()) void {
+            std.Io.Threaded.mutexLockUncancelable(&self.srv.state_mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.srv.state_mutex);
+            self.held.store(1, .release);
+            while (self.sent.load(.acquire) == 0) platform.sleepThread(std.time.ns_per_ms);
+            platform.sleepThread(6 * std.time.ns_per_s);
+        }
+    };
+    var hold: Hold = .{ .srv = srv };
+    const thread = try std.Thread.spawn(.{}, Hold.run, .{&hold});
+    defer thread.join();
+    // Every way out lets the helper's wait end (the join comes after).
+    defer hold.sent.store(1, .release);
+    while (hold.held.load(.acquire) == 0) platform.sleepThread(std.time.ns_per_ms);
+
+    const req = try std.fmt.allocPrint(allocator, "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2025-11-25\r\nMcp-Session-Id: {s}\r\nConnection: close\r\n\r\n", .{ port, token, sid });
+    defer allocator.free(req);
+    const fd = try connectV4(port);
+    defer _ = std.c.close(fd);
+    try sendAll(fd, req);
+    hold.sent.store(1, .release);
+    var res = try readHttpResponse(allocator, fd);
+    defer res.deinit(allocator);
+    try testing.expectEqual(@as(u16, 200), res.status);
 }
 
 test "mcp http slots: forty idle sockets that never authenticate cannot lock the agent out of 2 slots, and each ends by the auth deadline, TLS handshakes included (audit M3)" {
@@ -782,7 +854,11 @@ test "mcp http slots: a session's end gives its GET stream's slot back - a clien
         var last = try readHttpResponse(allocator, kept);
         defer last.deinit(allocator);
         try testing.expectEqual(@as(u16, 200), last.status);
-        try testing.expect(try stream.closedWithin(allocator, 3_000));
+        // The stream's end after the DELETE is the server's answer: waited
+        // for up to the give-up limit, never a 3 s bet on the host's memory
+        // (GitHub #437: under memory pressure the server's accept, thread
+        // spawn and first run each stalled about 2 s).
+        try testing.expect(try stream.closedWithin(allocator, server_give_up_ms));
     }
     if (refused != 0) std.debug.print("500 cycles at max_connections 2: {d} second connections refused 503\n", .{refused});
     try testing.expectEqual(@as(usize, 0), refused);

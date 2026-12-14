@@ -344,6 +344,21 @@ test "a store whose entries never serve keeps first sightings out, and keeps the
     defer rule.deinit();
     const blocks: []const cascade_mod.Matched = &.{.{ .block = &rule, .source = .{ .origin = .author } }};
     var buffer: [32]u8 = undefined;
+    // The lone first sighting's parent, made before the churn and alive
+    // through it (GitHub #446). The store keys a lookup by its parent's
+    // record ADDRESSES (StoreCache.keyHash), and the first-sighting tags
+    // remember those keys: a parent made after the churn could take a churn
+    // parent's freed address - whether it does depends on what the tests
+    // before this one left in the allocator - and its first sighting would
+    // read as that key's second. Alive since before the churn, its records'
+    // addresses are no churn parent's. In the engine that reuse is harmless
+    // (the tags are advisory: a false second sighting admits one entry and
+    // nothing else, and the entry is checked like any other); only this
+    // test's exact count depends on it.
+    var lone_block = try block("--i: 99999px");
+    defer lone_block.deinit();
+    const lone = try rootStyle(&lone_block);
+    defer lone.destroy();
     // Churn: each child under a parent whose custom property is its own,
     // both gone before the next - every entry dies unserved.
     var i: usize = 0;
@@ -359,12 +374,8 @@ test "a store whose entries never serve keeps first sightings out, and keeps the
     const added = store.added;
     const skipped = store.skipped;
     // A first sighting now gets no entry.
-    var lone_block = try block("--i: 99999px");
-    defer lone_block.deinit();
-    const lone = try rootStyle(&lone_block);
     const l = try child(&store, 1, lone, blocks);
     l.destroy();
-    lone.destroy();
     try testing.expectEqual(added, store.added);
     try testing.expectEqual(skipped + 1, store.skipped);
     // Keys repeat again: one parent, its children looked up again and
