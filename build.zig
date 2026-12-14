@@ -110,7 +110,7 @@ const TestBinaries = enum {
 /// the module itself (or a clone of one other modules import).
 const OneBinary = struct {
     /// The step whose directories join (`test`): one added to another step
-    /// (test-browser, bench, test-eventsource) keeps its own executable.
+    /// (test-browser, test-eventsource) keeps its own executable.
     step: *std.Build.Step,
     /// How the executables it makes link the engine.
     engine_link: engine_build.Link,
@@ -4506,7 +4506,7 @@ pub fn build(b: *std.Build) void {
     // their work - a wall-clock threshold in `zig build test` went red on
     // machine load, not on a defect - count it in retired instructions now
     // (tests/support/instruction_count.zig; lane count1, [ruling count1-2]):
-    // tests/browser/context_creation_bench_test.zig and
+    // tests/html/context_creation_bench_test.zig and
     // tests/intl/intl_benchmark_test.zig run in `zig build test`, in suites
     // that were built anyway.
 
