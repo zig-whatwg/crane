@@ -13,8 +13,13 @@
 //!   Inspector.enable answers {} and tells Inspector.targetCrashed again;
 //! - the tabs of other renderers answer on; Target.closeTarget removes the
 //!   crashed one (success, then targetDestroyed).
-//! Commands to the crashed tab are answered -32000 "Target crashed" at once
-//! ([ruling oom418-1] R3; Chrome holds them until a reload).
+//! Commands to the crashed tab wait for its reload and are answered -32000
+//! "Target crashed" then, as Chrome 157 holds them (raw-CDP probe, wpt-
+//! results/lanes/crash420/evidence/probe/result-chrome-flat-reload.txt):
+//! this supersedes [ruling oom418-1] R3 - their answer "Target crashed" at
+//! once, while Crane had no reload after a crash - by [ruling crash420-1]
+//! (GH #420), and tests/devtools/crash420_reload_after_crash_test.zig pins
+//! what is held and what is answered at once.
 //!
 //! A crashed tab's own page socket (/devtools/page/<id>), when
 //! Target.closeTarget closes the tab or Target.disposeBrowserContext ends its
@@ -133,13 +138,6 @@ const Fixture = struct {
 const runaway_chain = "function step() { return Promise.resolve().then(step) } step(); 1";
 const runaway_array = "const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });";
 
-/// Whether `answer` is the error -32000 "Target crashed".
-fn isTargetCrashed(answer: std.json.Value) bool {
-    const message = cdp.stringAt(answer, "error.message") orelse return false;
-    const code = cdp.at(answer, "error.code") orelse return false;
-    return code == .integer and code.integer == -32000 and std.mem.eql(u8, message, "Target crashed");
-}
-
 test "a tab whose page exhausts its heap: Inspector.targetCrashed on its sessions, then Target.targetCrashed, Chrome's way; its target stays; the other renderer's tab answers on" {
     const f = try Fixture.start(testing.allocator);
     defer f.stop();
@@ -182,10 +180,6 @@ test "a tab whose page exhausts its heap: Inspector.targetCrashed on its session
     }
     // The other renderer's tab answers on.
     try f.expectEvaluates(session_b, "'b:' + (2 + 2)", "b:4");
-    // A command to the crashed tab: "Target crashed", at once.
-    const refused = try f.client.call("Runtime.evaluate", "{\"expression\":\"1\"}", session_a);
-    defer refused.deinit();
-    try testing.expect(isTargetCrashed(refused.value));
     // Its target stays listed, attached.
     {
         const listed = try send(f.client, "Target.getTargets", "{}", "");

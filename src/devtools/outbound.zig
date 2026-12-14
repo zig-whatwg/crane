@@ -175,6 +175,16 @@ pub const SessionLink = struct {
     /// never set for WebSocket or pipe CDP clients.
     is_local: bool = false,
     refs: std.atomic.Value(u32) = .init(1),
+    /// A page half's link (GH #420): the ids of the commands the devtools
+    /// thread sent through it that have no answer yet, in the order they
+    /// were sent (`expect`), each forgotten when its answer passes `send`.
+    /// What is left when the page's renderer crashes is Chrome's
+    /// DevToolsSession pending_messages_ at RenderProcessExited: answered
+    /// "Target crashed" when the tab is reloaded (devtools_session.cc
+    /// ClearPendingMessages). Under `expect_lock`; empty unless `tracks`.
+    tracks: bool = false,
+    expect_lock: std.Io.Mutex = .init,
+    expected: std.ArrayListUnmanaged(i64) = .empty,
 
     pub fn create(allocator: Allocator, outbound: *Outbound, session_id: []const u8) Allocator.Error!*SessionLink {
         std.debug.assert(session_id.len <= 32);
@@ -192,6 +202,7 @@ pub const SessionLink = struct {
 
     pub fn release(self: *SessionLink) void {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        self.expected.deinit(self.allocator);
         self.outbound.release();
         self.allocator.destroy(self);
     }
@@ -201,13 +212,57 @@ pub const SessionLink = struct {
     }
 
     /// Send `message` (OWNED, allocated with `allocator`) unless the
-    /// session has ended.
+    /// session has ended. A tracking link forgets the id a response answers
+    /// (`expected`); an ended link forgets nothing.
     pub fn send(self: *SessionLink, message: []u8) void {
         if (self.ended.load(.acquire)) {
             self.allocator.free(message);
             return;
         }
+        if (self.tracks) if (responseId(message)) |id| self.answered(id);
         self.outbound.push(message);
+    }
+
+    /// Any thread, before the command goes to whoever answers it: `id`
+    /// awaits its answer on this link. A no-op unless `tracks`. False when
+    /// there was no memory to note it (the command is answered as ever; a
+    /// crash then leaves it unanswered).
+    pub fn expect(self: *SessionLink, id: i64) bool {
+        if (!self.tracks) return true;
+        std.Io.Threaded.mutexLockUncancelable(&self.expect_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.expect_lock);
+        self.expected.append(self.allocator, id) catch return false;
+        return true;
+    }
+
+    /// `id`'s answer will not come through this link (it went elsewhere).
+    pub fn answered(self: *SessionLink, id: i64) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.expect_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.expect_lock);
+        for (self.expected.items, 0..) |e, i| if (e == id) {
+            _ = self.expected.orderedRemove(i);
+            return;
+        };
+    }
+
+    /// The ids still awaiting an answer, in the order they were expected,
+    /// moved to `out` (allocated with `allocator`); none are left here.
+    pub fn takeExpected(self: *SessionLink, allocator: Allocator, out: *std.ArrayListUnmanaged(i64)) Allocator.Error!void {
+        std.Io.Threaded.mutexLockUncancelable(&self.expect_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.expect_lock);
+        try out.appendSlice(allocator, self.expected.items);
+        self.expected.clearRetainingCapacity();
+    }
+
+    /// The id of the response `message` is - Crane's encoders and V8's
+    /// inspector both write a response's "id" first - or null for an event.
+    fn responseId(message: []const u8) ?i64 {
+        const prefix = "{\"id\":";
+        if (!std.mem.startsWith(u8, message, prefix)) return null;
+        var stop: usize = prefix.len;
+        if (stop < message.len and message[stop] == '-') stop += 1;
+        while (stop < message.len and std.ascii.isDigit(message[stop])) stop += 1;
+        return std.fmt.parseInt(i64, message[prefix.len..stop], 10) catch null;
     }
 
     pub fn end(self: *SessionLink) void {
@@ -268,4 +323,29 @@ test "a session link outlives its session; an ended link sends nothing" {
     defer taken.deinit(std.testing.allocator);
     _ = try out.takeAll(&taken);
     try std.testing.expectEqual(@as(usize, 0), taken.items.len);
+}
+
+test "a tracking link forgets each id its response answers, keeps the rest in order, and an ended link forgets nothing (GH #420)" {
+    const out = try Outbound.create(std.testing.allocator);
+    defer out.release();
+    const link = try SessionLink.create(std.testing.allocator, out, "S");
+    defer link.release();
+    link.tracks = true;
+    for ([_]i64{ 3, 4, 5, 6 }) |id| try std.testing.expect(link.expect(id));
+    link.send(try std.testing.allocator.dupe(u8, "{\"id\":4,\"result\":{},\"sessionId\":\"S\"}"));
+    // An event naming an id of its own answers nothing.
+    link.send(try std.testing.allocator.dupe(u8, "{\"method\":\"Runtime.executionContextCreated\",\"params\":{\"context\":{\"id\":5}}}"));
+    link.end();
+    link.send(try std.testing.allocator.dupe(u8, "{\"id\":6,\"result\":{}}"));
+    var left: std.ArrayListUnmanaged(i64) = .empty;
+    defer left.deinit(std.testing.allocator);
+    try link.takeExpected(std.testing.allocator, &left);
+    try std.testing.expectEqualSlices(i64, &.{ 3, 5, 6 }, left.items);
+    var taken: std.ArrayList(Item) = .empty;
+    defer {
+        for (taken.items) |m| std.testing.allocator.free(m.bytes);
+        taken.deinit(std.testing.allocator);
+    }
+    _ = try out.takeAll(&taken);
+    try std.testing.expectEqual(@as(usize, 2), taken.items.len);
 }
