@@ -947,6 +947,47 @@ fn checkOneTargetPerCompile(b: *std.Build, check: *std.Build.Step) void {
     }
 }
 
+/// `module` as a program built for the host imports it (GitHub #458): the
+/// module itself when it is built for the host already or names no target
+/// (then it takes its importer's), else a copy built for the host whose
+/// imports are copied the same way - one copy per module (`copies`, which a
+/// cycle of imports reaches again). Only a module of Zig code is copied: one
+/// that compiles C or links anything belongs to its target, and the
+/// configuration fails, naming it.
+fn forHost(b: *std.Build, copies: *std.AutoHashMapUnmanaged(*std.Build.Module, *std.Build.Module), module: *std.Build.Module) *std.Build.Module {
+    const target = module.resolved_target orelse return module;
+    if (sameTarget(b, target, b.graph.host)) return module;
+    if (copies.get(module)) |copy| return copy;
+    if (module.link_objects.items.len != 0 or module.include_dirs.items.len != 0 or module.c_macros.items.len != 0 or
+        module.lib_paths.items.len != 0 or module.frameworks.count() != 0 or module.link_libc == true or module.link_libcpp == true)
+        std.debug.panic("build.zig forHost: {s} compiles or links more than Zig code, so a host program cannot import a copy of it (GitHub #458)", .{moduleRootName(b, module)});
+    const copy = b.createModule(.{
+        .root_source_file = module.root_source_file,
+        .target = b.graph.host,
+        .optimize = module.optimize,
+        .single_threaded = module.single_threaded,
+        .strip = module.strip,
+        .unwind_tables = module.unwind_tables,
+        .dwarf_format = module.dwarf_format,
+        .code_model = module.code_model,
+        .stack_protector = module.stack_protector,
+        .stack_check = module.stack_check,
+        .sanitize_c = module.sanitize_c,
+        .sanitize_thread = module.sanitize_thread,
+        .fuzz = module.fuzz,
+        .valgrind = module.valgrind,
+        .pic = module.pic,
+        .red_zone = module.red_zone,
+        .omit_frame_pointer = module.omit_frame_pointer,
+        .error_tracing = module.error_tracing,
+        .no_builtin = module.no_builtin,
+    });
+    copies.put(b.allocator, module, copy) catch @panic("OOM");
+    var imports = module.import_table.iterator();
+    while (imports.next()) |entry| copy.addImport(entry.key_ptr.*, forHost(b, copies, entry.value_ptr.*));
+    return copy;
+}
+
 /// Whether two resolved targets build the same machine code: the same
 /// triple (architecture, operating system and its versions, ABI), CPU model
 /// and CPU features.
@@ -5065,6 +5106,12 @@ pub fn build(b: *std.Build) void {
     // WEBIDL TOOLS
     // ========================================================================
 
+    // The WebIDL tools run on the HOST, so they import the graph's modules
+    // built for the host (`forHost`, GitHub #458): built for `target` they
+    // made one program of two CPUs, and under -Dcpu=baseline the codegen
+    // check crashed (check-one-target holds it).
+    var host_copies: std.AutoHashMapUnmanaged(*std.Build.Module, *std.Build.Module) = .empty;
+
     // Codegen tool
     const codegen_exe = b.addExecutable(.{
         .name = "codegen",
@@ -5076,9 +5123,9 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "codegen", .module = codegen_mod },
-                .{ .name = "webidl", .module = webidl_mod },
-                .{ .name = "infra", .module = infra_mod },
+                .{ .name = "codegen", .module = forHost(b, &host_copies, codegen_mod) },
+                .{ .name = "webidl", .module = forHost(b, &host_copies, webidl_mod) },
+                .{ .name = "infra", .module = forHost(b, &host_copies, infra_mod) },
             },
         }),
     });
@@ -5154,8 +5201,8 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "codegen", .module = codegen_mod },
-                .{ .name = "webidl", .module = webidl_mod },
+                .{ .name = "codegen", .module = forHost(b, &host_copies, codegen_mod) },
+                .{ .name = "webidl", .module = forHost(b, &host_copies, webidl_mod) },
             },
         }),
     });
