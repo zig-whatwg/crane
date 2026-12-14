@@ -2240,6 +2240,15 @@ pub const Server = struct {
             }
             return true;
         }
+        // A command the browser hands the renderer, but whose handler
+        // answers a crashed renderer's itself: EmulationHandler's device
+        // metrics, "Unless the renderer has crashed" (content/browser/
+        // devtools/protocol/emulation_handler.cc SetDeviceMetricsOverride,
+        // ClearDeviceMetricsOverride: Response::Success() when
+        // GetWebContents()->IsCrashed()).
+        if (std.mem.eql(u8, method, protocol.Emulation.setDeviceMetricsOverride.method) or std.mem.eql(u8, method, protocol.Emulation.clearDeviceMetricsOverride.method)) {
+            if (self.answerFromKept(session, target, command, raw)) return true;
+        }
         if (held_commands.answeredInBrowser(method)) {
             // A command no page domain here takes: answered as for a live
             // tab.
