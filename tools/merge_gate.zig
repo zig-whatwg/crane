@@ -3615,7 +3615,23 @@ pub fn writeCostPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const
 // ---------------------------------------------------------------------------
 // ThreadSanitizer verify on macOS: only for a macOS-specific diff (the
 // user's decision of 2026-12-14 2:23 PM ET, "4 yes"; lane gate2, [ruling
-// gate2-1]).
+// gate2-1]). Verify runs plain on both OSes and under ThreadSanitizer on
+// Linux; it runs under ThreadSanitizer on macOS too only when the branch
+// touches code that runs on macOS alone, which Linux's sanitizer never
+// executes. The research (tmp/research/sched/, W6) measured a macOS TSan
+// verify at 13.8-25.5 GB, the Macs' largest roots.
+//
+// What is macOS-specific is main's list, tools/merge_gate_macos_paths.txt,
+// read at merge-base(tip, main) as the memory list is (a lane cannot narrow
+// it in its own branch), in the memory list's two kinds of line:
+//   <path pattern> TAB why   a changed path that matches it (globMatch);
+//   @<token> TAB why         a changed source file (`tokenRuleReads`) whose
+//                            ADDED or REMOVED code - `//` comments not
+//                            counted - names the token as written: an OS
+//                            branch added, removed or re-conditioned in a
+//                            file the list does not name.
+// With no list at the merge base, or a diff that cannot be read, macOS
+// TSan is required: the safe answer, today's rule.
 
 /// The macOS list (tools/merge_gate_macos_paths.txt), parsed.
 pub const MacosList = struct {
@@ -3624,48 +3640,146 @@ pub const MacosList = struct {
 };
 
 pub fn parseMacosList(arena: Allocator, text: []const u8, problem: *cost_rows.Problem) (Allocator.Error || error{BadLine})!MacosList {
-    _ = arena;
-    _ = text;
-    _ = problem;
-    return .{ .patterns = &.{}, .tokens = &.{} };
+    var patterns: std.ArrayList(cost_rows.Entry) = .empty;
+    var tokens: std.ArrayList(cost_rows.Entry) = .empty;
+    var it = mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (it.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, " \r");
+        if (l.len == 0 or l[0] == '#') continue;
+        const tab = mem.indexOfScalar(u8, l, '\t');
+        const head = mem.trim(u8, if (tab) |t| l[0..t] else l, " ");
+        const why = if (tab) |t| mem.trim(u8, l[t + 1 ..], " ") else "";
+        if (head.len == 0) {
+            problem.* = .{ .line_no = n, .text = "not <path pattern> TAB why, or @<token> TAB why" };
+            return error.BadLine;
+        }
+        if (head[0] == '@') {
+            if (head.len == 1) {
+                problem.* = .{ .line_no = n, .text = "an empty token: @<text> TAB why" };
+                return error.BadLine;
+            }
+            try tokens.append(arena, .{ .line_no = n, .text = head[1..], .why = why });
+        } else try patterns.append(arena, .{ .line_no = n, .text = head, .why = why });
+    }
+    return .{ .patterns = patterns.items, .tokens = tokens.items };
 }
 
+/// Whether the token rule reads `path`'s changed lines: a file a compiler
+/// reads (Zig, C, C++, Objective-C, assembly), outside the WPT tree.
 pub fn tokenRuleReads(path: []const u8) bool {
-    _ = path;
+    if (mem.startsWith(u8, path, "tests/wpt/")) return false;
+    for ([_][]const u8{ ".zig", ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".S", ".s" }) |ext| if (mem.endsWith(u8, path, ext)) return true;
     return false;
 }
 
 pub const TokenHit = struct { path: []const u8, line: []const u8, entry: *const cost_rows.Entry };
 
+/// The first ADDED or REMOVED line of `diff` (`git diff -U0` over the
+/// branch, a/ and b/ prefixes) in a file `tokenRuleReads` whose code names
+/// one of the list's tokens. A file's path is its header's (`--- a/`, then
+/// `+++ b/`); after a hunk's `@@` every `+` or `-` line is the file's own,
+/// whatever it reads like.
 pub fn tokenInDiff(list: MacosList, diff: []const u8) ?TokenHit {
-    _ = list;
-    _ = diff;
+    var path: []const u8 = "";
+    var header = false;
+    var it = mem.splitScalar(u8, diff, '\n');
+    while (it.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.startsWith(u8, l, "diff --git ")) {
+            header = true;
+            path = "";
+            continue;
+        }
+        if (header) {
+            if (mem.startsWith(u8, l, "--- a/")) {
+                path = l["--- a/".len..];
+            } else if (mem.startsWith(u8, l, "+++ b/")) {
+                path = l["+++ b/".len..];
+            } else if (mem.startsWith(u8, l, "@@")) header = false;
+            continue;
+        }
+        if (l.len == 0 or (l[0] != '+' and l[0] != '-')) continue;
+        if (!tokenRuleReads(path)) continue;
+        const code = cost_rows.codeOf(l[1..]);
+        for (list.tokens) |*e| if (mem.indexOf(u8, code, e.text) != null) return .{ .path = path, .line = l, .entry = e };
+    }
     return null;
 }
 
 pub const MacosTsan = union(enum) {
+    /// The list at the merge base does not parse: where.
     bad: []const u8,
+    /// Required: why (a path and its pattern, or a line and its token).
     required: []const u8,
+    /// The diff touches no macOS-specific code.
     not_required,
 };
 
+/// Whether the branch `base..tip` (its changed `paths`) needs test-verify
+/// under ThreadSanitizer on macOS as well as on Linux.
 pub fn deriveMacosTsan(arena: Allocator, git: Git, base: []const u8, tip: []const u8, paths: []const []const u8, policy: CostPolicy) !MacosTsan {
-    _ = arena;
-    _ = git;
-    _ = base;
-    _ = tip;
-    _ = paths;
-    _ = policy;
-    return .{ .required = "stub" };
+    const text = policy.macos orelse return .{ .required = "tools/merge_gate_macos_paths.txt is not at the merge base: TSan verify runs on both OSes, as before the list" };
+    var problem: cost_rows.Problem = .{};
+    const list = parseMacosList(arena, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.BadLine => return .{ .bad = try std.fmt.allocPrint(arena, "tools/merge_gate_macos_paths.txt:{d}: {s}", .{ problem.line_no, problem.text }) },
+    };
+    for (paths) |p| for (list.patterns) |*e| if (globMatch(e.text, p))
+        return .{ .required = try std.fmt.allocPrint(arena, "{s} ({s}: {s})", .{ p, e.text, e.why }) };
+    if (list.tokens.len == 0) return .not_required;
+    const reads = for (paths) |p| {
+        if (tokenRuleReads(p)) break true;
+    } else false;
+    if (!reads) return .not_required;
+    const diff = (try git.run(arena, &.{ "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, tip })) orelse
+        return .{ .required = "the branch's diff cannot be read, so whether it touches macOS-specific code cannot be told" };
+    if (tokenInDiff(list, diff)) |hit| return .{ .required = try std.fmt.allocPrint(arena, "{s} names {s} ({s}): {s}", .{ hit.path, hit.entry.text, hit.entry.why, mem.trim(u8, hit.line[0..@min(hit.line.len, 160)], " ") }) };
+    return .not_required;
 }
 
+/// The files test-verify must name: every changed tests/**/*_test.zig, and
+/// every changed tools/**/*.zig or tests/wpt_runner/*.zig that declares a
+/// test - but the launcher's own (`exempt`, [ruling gatefix2-3]).
+pub const VerifyNeed = struct {
+    files: []const []const u8,
+    exempt: []const []const u8,
+};
+
+pub fn verifyNeed(arena: Allocator, git: Git, base: []const u8, tip: []const u8) !VerifyNeed {
+    var files: std.ArrayList([]const u8) = .empty;
+    var exempt: std.ArrayList([]const u8) = .empty;
+    for (try git.names(arena, base, tip, "AMR")) |p| {
+        if (isTestFilePath(p)) {
+            try files.append(arena, p);
+        } else if (isTestHostPath(p)) {
+            if (try git.show(arena, tip, p)) |text| if (hasTestBlock(text)) {
+                if (isVerifyExempt(p)) try exempt.append(arena, p) else try files.append(arena, p);
+            };
+        }
+    }
+    return .{ .files = files.items, .exempt = exempt.items };
+}
+
+/// What a lane's test-verify runs must name and where they run
+/// (`merge_gate --verify-plan`).
 pub fn writeVerifyPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
-    _ = arena;
-    _ = w;
-    _ = git;
-    _ = tip_rev;
-    _ = main_ref;
-    _ = policy;
+    const tip = (try git.resolve(arena, tip_rev)) orelse return w.print("merge_gate --verify-plan: {s} is no commit here\n", .{tip_rev});
+    const base = (try git.mergeBase(arena, tip, main_ref)) orelse return w.print("merge_gate --verify-plan: {s} has no merge base with {s}\n", .{ tip, main_ref });
+    const paths = try git.names(arena, base, tip, null);
+    try w.print("verify plan: tip {s}, merge base {s} with {s}: {d} paths changed\n", .{ tip[0..10], base[0..10], main_ref, paths.len });
+    const need = try verifyNeed(arena, git, base, tip);
+    for (need.exempt) |p| try w.print("  {s} is exempt ([ruling gatefix2-3]): the launcher cannot verify itself\n", .{p});
+    if (need.files.len == 0) return w.print("verify: not required (the branch adds or changes no test file)\n", .{});
+    try w.print("verify files: {d}\n", .{need.files.len});
+    try w.print("test-verify (plain): linux and macos\n", .{});
+    switch (try deriveMacosTsan(arena, git, base, tip, paths, policy)) {
+        .bad => |why| try w.print("test-verify -Dsanitize-thread: linux and macos (the macOS list at the merge base does not read: {s})\n", .{why}),
+        .required => |why| try w.print("test-verify -Dsanitize-thread: linux and macos (macos required - {s})\n", .{why}),
+        .not_required => try w.print("test-verify -Dsanitize-thread: linux; macos not required (the diff touches no macOS-specific code: tools/merge_gate_macos_paths.txt at the merge base)\n", .{}),
+    }
+    try w.print("options: -Dverify-files={s}\n", .{try mem.join(arena, ",", need.files)});
 }
 
 pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, policy: CostPolicy) !Report {
@@ -3702,21 +3816,32 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
     try needs.append(arena, .{ .kind = .smoke, .os = .macos });
     for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .test_all, .test_browser, .wpt_runner }) |k| try needs.append(arena, .{ .kind = k, .os = os });
     // Verify: the changed test files.
-    var changed_tests: std.ArrayList([]const u8) = .empty;
-    for (try git.names(arena, tip_base, tip, "AMR")) |p| {
-        if (isTestFilePath(p)) {
-            try changed_tests.append(arena, p);
-        } else if (isTestHostPath(p)) {
-            if (try git.show(arena, tip, p)) |text| if (hasTestBlock(text)) {
-                if (isVerifyExempt(p)) {
-                    try report.note("verify: {s} is exempt ([ruling gatefix2-3]): the launcher cannot verify itself - its own tests (own_tests) run outside launch.test_exes and ThreadSanitizer; they still run in zig build test", .{p});
-                } else try changed_tests.append(arena, p);
-            };
-        }
-    }
-    if (changed_tests.items.len > 0) {
-        try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
-        for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
+    const verify_need = try verifyNeed(arena, git, tip_base, tip);
+    for (verify_need.exempt) |p| try report.note("verify: {s} is exempt ([ruling gatefix2-3]): the launcher cannot verify itself - its own tests (own_tests) run outside launch.test_exes and ThreadSanitizer; they still run in zig build test", .{p});
+    const changed_tests = verify_need.files;
+    if (changed_tests.len > 0) {
+        try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests)});
+        // Plain on both OSes; under ThreadSanitizer on Linux, and on macOS
+        // only for a macOS-specific diff (the user's decision of 2026-12-14,
+        // "4 yes"; [ruling gate2-1]).
+        const macos_tsan = switch (try deriveMacosTsan(arena, git, tip_base, tip, lane_paths, policy)) {
+            .bad => |why| blk: {
+                try report.refused("verify: the macOS list at the merge base does not read: {s}; TSan verify on macOS is required until it does", .{why});
+                break :blk true;
+            },
+            .required => |why| blk: {
+                try report.note("verify: TSan on macOS required - {s}", .{why});
+                break :blk true;
+            },
+            .not_required => blk: {
+                try report.note("verify: TSan on macOS not required: the diff touches no macOS-specific code (tools/merge_gate_macos_paths.txt at the merge base); TSan on Linux satisfies it (the user's decision of 2026-12-14, \"4 yes\")", .{});
+                break :blk false;
+            },
+        };
+        try needs.append(arena, .{ .kind = .verify_plain, .os = .macos });
+        if (macos_tsan) try needs.append(arena, .{ .kind = .verify_tsan, .os = .macos });
+        try needs.append(arena, .{ .kind = .verify_plain, .os = .linux });
+        try needs.append(arena, .{ .kind = .verify_tsan, .os = .linux });
     } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
     // The gate of each need (lane mgfix1): of the runs of its kind on its OS
     // that are a gate of that kind (`Item.shape`: a red - a narrowed run,
@@ -3739,7 +3864,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (cand.kind != need.kind or !osMatches(need.os, cand.os)) continue;
             const not_gate: ?[]const u8 = blk: {
                 if (cand.shape) |sh| break :blk sh;
-                if (need.kind == .verify_plain or need.kind == .verify_tsan) for (changed_tests.items) |t| {
+                if (need.kind == .verify_plain or need.kind == .verify_tsan) for (changed_tests) |t| {
                     const covered = for (cand.verify_files) |v| {
                         if (mem.eql(u8, v, t)) break true;
                     } else false;
@@ -4543,6 +4668,7 @@ fn policyAt(arena: Allocator, io: Io, git: Git, opts: Options, tip: []const u8) 
     const mb = try git.mergeBase(arena, tip, opts.main_ref);
     var p: CostPolicy = .{};
     p.ab_dirs = if (opts.ab_dirs) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_ab_dirs.txt") else null;
+    p.macos = if (opts.macos_paths) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_macos_paths.txt") else null;
     if (opts.hot_paths) |path| {
         // An explicit hot-path list: the policy before the row map.
         p.hot = file(arena, io, path);
@@ -4561,6 +4687,7 @@ const usage =
     \\                  [--floor-root=<dir>]
     \\       merge_gate --cost-plan --tip=<sha> [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
     \\       merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
+    \\       merge_gate --verify-plan --tip=<sha> [--main=<ref>] [--macos-paths=<file>]
     \\       (tools/merge_gate.zig says what it checks; --cost-plan prints the rows and passes a tip's
     \\       cost window must run, from the row map and the memory list at its merge base)
     \\
@@ -4574,7 +4701,7 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
                 return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
             }
         }.f;
-        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else {
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else if (mem.eql(u8, arg, "--verify-plan")) o.verify_plan = true else if (v(arg, "--macos-paths")) |x| o.macos_paths = x else {
             why.* = arg;
             return null;
         }
@@ -4589,6 +4716,13 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
     if (o.ab_plan) {
         if (o.tip.len == 0) {
             why.* = "--ab-plan needs --tip";
+            return null;
+        }
+        return o;
+    }
+    if (o.verify_plan) {
+        if (o.tip.len == 0) {
+            why.* = "--verify-plan needs --tip";
             return null;
         }
         return o;
@@ -4686,6 +4820,11 @@ pub fn main(init: std.process.Init) !u8 {
     if (opts.ab_plan) {
         const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
         try writeAbPlan(arena, w, git, tip_full, opts.main_ref, try policyAt(arena, io, git, opts, tip_full));
+        return @backingInt(Exit.pass);
+    }
+    if (opts.verify_plan) {
+        const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
+        try writeVerifyPlan(arena, w, git, tip_full, opts.main_ref, try policyAt(arena, io, git, opts, tip_full));
         return @backingInt(Exit.pass);
     }
     if (opts.evidence.len == 0) opts.evidence = try std.fs.path.join(arena, &.{ main_checkout, "wpt-results", "lanes", opts.lane, "evidence" });
