@@ -18,9 +18,17 @@
 //!     backward jump can trigger a budget interrupt, which can handle stack
 //!     interrupts"). A loop whose body is only a native call -
 //!     `while (performance.now() - t < 150) {}` - spends little bytecode per
-//!     turn, so in this Debug build its next check is about 100 ms away
+//!     turn, so its next check is often about 100 ms away in this Debug build
 //!     (Linux; longer on macOS, where the 150-ms callback ends first and the
-//!     host withdraws the termination as the script is over, by design).
+//!     host withdraws the termination as the script is over, by design). But
+//!     not always: the periods between checks differ. Traced on Linux (GH
+//!     #441), the fifth callback's checks fell after 2 calls, after 1,118,
+//!     then every 44,609; on a loaded machine, whose callbacks run fewer
+//!     calls each, after 2 and 3,069. A request that lands just before the
+//!     check at 2 is stopped 1,116 or 3,067 calls later - 0 to 31 ms, not
+//!     100. (Why the periods differ is read, not traced: V8 sizes each
+//!     budget by the function's tiering state, tiering-manager.cc
+//!     InterruptBudgetFor.)
 //!   - Every call of a bytecode function checks on entry (the interpreter
 //!     entry trampoline compares the stack pointer with the interrupt limit),
 //!     so a loop that calls one stops at once.
@@ -36,14 +44,26 @@
 //! Browser shares its isolate and thread. So GH #429 is scoped to this: the
 //! running script is stopped within two V8 interrupt checks, and the close
 //! itself still lands at the Browser loop's next task boundary (GH #417 batch
-//! 2), whichever comes first. A V8 change that delivered a termination asked
-//! for inside an interrupt at the same check would make the first test fail:
-//! then the abort is immediate here too, and this test and #429 are updated.
+//! 2), whichever comes first.
+//!
+//! So the native-call tests pin the PROPERTY, never a time (GH #441: a lower
+//! bound of 20 ms failed once, at 11 ms, when the next check was near): the
+//! script the abort was asked in made at least one binding entry after the
+//! ask - it ran on past the check that asked it. The agent's deferred
+//! teardown queue counts them in test builds (runtime.gc.TeardownProbe:
+//! every call from script into a platform object, the loop's
+//! performance.now() among them, between engine.abortInterruptedScript and
+//! the end of that script). A V8 change that delivered a termination asked
+//! for inside an interrupt at the same check would leave none, and fail both:
+//! then the abort is immediate here too, and these tests and #429 are
+//! updated. The JavaScript-call test keeps its time: there a check comes at
+//! the next function entry, which may come before any binding entry.
 //!
 //! The page logs "s N" as callback N starts; the close is sent on the fifth,
-//! with 150 ms of it to run. The time measured is from the closeTarget answer
-//! to the closed session's Target.detachedFromTarget, which the close sends
-//! once it has run.
+//! with 150 ms of it to run - or while a callback is held before it runs, so
+//! the abort is pending at its entry (the early case, made certain). The
+//! time measured is from the closeTarget answer to the closed session's
+//! Target.detachedFromTarget, which the close sends once it has run.
 
 const std = @import("std");
 const testing = std.testing;
@@ -235,20 +255,27 @@ fn closeDuringCallback(url: []const u8, when: When) !Closed {
     return .{ .ms = ms, .entries_after_abort = entries };
 }
 
-test "closeTarget of a tab whose timer callback loops on a native call: its script stops at V8's second interrupt check, and the close lands by the next task boundary" {
-    const closed = try closeDuringCallback(native_call_loop_url, .on_fifth_start);
-    if (closed.ms < 20) std.debug.print("the close came {d} ms after its answer: the abort reached the native-call loop at once (has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429)\n", .{closed.ms});
-    try testing.expect(closed.ms >= 20);
+/// The native-call tests' checks: the script ran on past the check that
+/// asked its abort, and the close came by the task boundary after it.
+fn expectStoppedAtALaterCheck(closed: Closed) !void {
+    const entries = closed.entries_after_abort orelse {
+        std.debug.print("no interrupt's abort ended: the close came {d} ms after its answer without stopping a script\n", .{closed.ms});
+        return error.NoAbortEnded;
+    };
+    if (entries == 0) std.debug.print("the script made no binding entry after its abort was asked (the close came {d} ms after its answer): has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429\n", .{closed.ms});
+    try testing.expect(entries >= 1);
     // The callback has 150 ms to run: whether or not the termination came
     // first, the close runs at the boundary after it.
+    if (closed.ms > 1000) std.debug.print("the close came {d} ms after its answer\n", .{closed.ms});
     try testing.expect(closed.ms <= 1000);
 }
 
+test "closeTarget of a tab whose timer callback loops on a native call: its script stops at V8's second interrupt check, and the close lands by the next task boundary" {
+    try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .on_fifth_start));
+}
+
 test "closeTarget asked while a native-call loop's callback is held before it runs: its script stops at the check after the one that asked it" {
-    const closed = try closeDuringCallback(native_call_loop_url, .held_before_a_callback);
-    if (closed.ms < 20) std.debug.print("the close came {d} ms after its answer (binding entries after the abort was asked: {?d})\n", .{ closed.ms, closed.entries_after_abort });
-    try testing.expect(closed.ms >= 20);
-    try testing.expect(closed.ms <= 1000);
+    try expectStoppedAtALaterCheck(try closeDuringCallback(native_call_loop_url, .held_before_a_callback));
 }
 
 test "closeTarget of a tab whose timer callback loops through a JS function: its script stops at once" {
