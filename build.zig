@@ -2599,10 +2599,11 @@ pub fn build(b: *std.Build) void {
     const sanitize_thread_option = b.option(bool, "sanitize-thread", "Build every test executable with ThreadSanitizer (Crane's own modules; not the C libraries, the engine's prebuilt archives or the engine adapter's own C++) and run it so a race crashes its test (TSAN_OPTIONS=halt_on_error=1)") orelse false;
     // How the test executables and the snapshot generator link the engine:
     // the same engine as the products, linked as into a thread-sanitized
-    // artifact under -Dsanitize-thread. Never the production artifacts' way
-    // (wpt_runner, repl, gc_bench: checkLinkedC holds every C library they
-    // link to their modes).
-    const tests_engine_link: engine_build.Link = .{ .engine = &engine, .request = .{ .thread_sanitized = sanitize_thread_option } };
+    // artifact under -Dsanitize-thread, and as one of many artifacts of one
+    // configuration, whose engine sources are compiled once (GitHub #445).
+    // Never the production artifacts' way (wpt_runner, repl, gc_bench:
+    // checkLinkedC holds every C library they link to their modes).
+    const tests_engine_link: engine_build.Link = .{ .engine = &engine, .request = .{ .thread_sanitized = sanitize_thread_option, .one_of_many = true } };
 
     // ========================================================================
     // BUILD OPTIONS
