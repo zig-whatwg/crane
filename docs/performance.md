@@ -1687,6 +1687,17 @@ drained Mac: it runs as a `job` beside the builds.
   against levels (rule (a)) and the near-bar second read, which reads instruction rows alone; time rows above
   the bar are printed in `TIME ABOVE THE BAR, REPORTED - NOT JUDGED` and never fail the verdict; the
   VERDICT line says `on instructions; TIME REPORTED, NOT JUDGED`. WINDOW records `verdict=instructions`;
+- **a split row is labelled with where its gap was spent** (GitHub #443, [ruling build443-4], lane build443,
+  2026-12-14): under an instruction row OVER the bar whose two sides share no level, `cost` prints how much of
+  the levels' gap is off the main thread (each launch's instructions minus its `main_thread_instructions`).
+  Half or more reads `OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE`, with each side's low and high
+  counts, the one-coin chance and the lesson; less reads `OVER - SEPARATE LEVELS`. The label is evidence for a
+  ruling, never a clearing: a change that allocates more carries the same signature, and the row stays over
+  (the second read within the 1.065 cap applies as before). The cause, traced on server1: a V8 concurrent
+  major collection that lands inside the timed loop in some launches and outside it in others, the same
+  work in every launch. In main a94ffc201's A/A, `style.adopted-array-construct` read 2290 M against 3368 M,
+  with 79% of the gap on the worker threads (lesson
+  testing-a-bimodal-instruction-row-is-a-gc-landing-in-the-timed-loop.md);
 - every cost report now ends with a `SPREAD` line: the mean and median |tip / base - 1| of each figure over
   the headline's rows, an A/A's reading.
 

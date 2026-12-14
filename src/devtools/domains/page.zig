@@ -1070,3 +1070,54 @@ fn reportToPage(host: ?*anyopaque, info: *const engine.ErrorInfo) void {
     };
     _ = @import("html").report_exception.reportErrorInfo(window, &extracted, .{});
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// InspectorPageAgent's state a crashed tab's reload restores (its
+/// Restore(): enabled, the lifecycle events, the new-document scripts) and
+/// the file chooser interception PageHandler keeps in the browser.
+pub const Carry = struct {
+    enabled: bool = false,
+    lifecycle_events: bool = false,
+    intercept_file_chooser: bool = false,
+    intercept_file_chooser_cancel: bool = false,
+    /// OWNED (the session's allocator): moved from the state.
+    scripts: std.ArrayListUnmanaged(Script) = .empty,
+    next_script: u64 = 1,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    const s = state(session);
+    carry.* = .{
+        .enabled = s.enabled,
+        .lifecycle_events = s.lifecycle_events,
+        .intercept_file_chooser = s.intercept_file_chooser,
+        .intercept_file_chooser_cancel = s.intercept_file_chooser_cancel,
+        .scripts = s.scripts,
+        .next_script = s.next_script,
+    };
+    s.scripts = .empty;
+}
+
+/// The flags back, and the scripts: the session's document-start listener
+/// (`sessionStarted`) runs them in each new document from now on.
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    const s = state(session);
+    s.enabled = carry.enabled;
+    s.lifecycle_events = carry.lifecycle_events;
+    s.intercept_file_chooser = carry.intercept_file_chooser;
+    s.intercept_file_chooser_cancel = carry.intercept_file_chooser_cancel;
+    s.next_script = carry.next_script;
+    for (s.scripts.items) |script| freeScript(session.allocator, script);
+    s.scripts.deinit(session.allocator);
+    s.scripts = carry.scripts;
+    carry.scripts = .empty;
+}
+
+pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
+    for (carry.scripts.items) |script| freeScript(allocator, script);
+    carry.scripts.deinit(allocator);
+    carry.* = .{};
+}

@@ -97,9 +97,22 @@ const Log = struct {
         self.items.deinit(testing.allocator);
     }
 
-    /// Read until the answer to `id` - kept as the last item.
+    /// Read until the answer to `id` - kept as the last item - within a
+    /// minute: a wait past it prints what came and fails, naming the id.
     fn until(self: *Log, client: *cdp.Client, id: i64) !void {
+        const deadline = platform.monotonicMillis() + 60_000;
         while (true) {
+            if (client.queued.items.len == 0 and client.pending.items.len == 0) {
+                const left = deadline - platform.monotonicMillis();
+                if (left <= 0) {
+                    std.debug.print("no answer to #{d} in 60 s; the last messages:\n", .{id});
+                    const from = self.items.items.len -| 12;
+                    for (self.items.items[from..]) |p| std.debug.print("  {f}\n", .{std.json.fmt(p.value, .{})});
+                    return error.NoAnswerInTime;
+                }
+                var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+                if ((std.posix.poll(&ready, @intCast(@min(left, 200))) catch 0) == 0) continue;
+            }
             const text = (try client.receive()) orelse return error.ConnectionClosed;
             defer testing.allocator.free(text);
             const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, text, .{ .allocate = .alloc_always });
@@ -591,4 +604,156 @@ test "the default context's one renderer on a profile directory (the console's -
     try expectAnsweredWith(&log, reload, "Page.reload", isEmptyResult(log.answer(reload).?));
     try evaluateOn(client, a, "document.title", "page");
     try testing.expect(host.crashReason() != null);
+}
+
+const site_mod = @import("crash420_site.zig");
+
+/// The first index at or after `from` of an event `method` on `session`
+/// whose text holds `needle`.
+fn indexOfEventWith(log: *const Log, method: []const u8, session: []const u8, needle: []const u8) ?usize {
+    for (log.items.items, 0..) |p, i| {
+        if (!std.mem.eql(u8, cdp.stringAt(p.value, "method") orelse continue, method)) continue;
+        if (!std.mem.eql(u8, cdp.stringAt(p.value, "sessionId") orelse "", session)) continue;
+        var buffer: [4096]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, "{f}", .{std.json.fmt(p.value, .{})}) catch continue;
+        if (std.mem.indexOf(u8, text, needle) != null) return i;
+    }
+    return null;
+}
+
+test "B2: each session keeps its state across the crash, as Chrome's session state cookie keeps it: Page, Runtime, Network and lifecycle events go on after the reload with no enable sent, overrides and scripts and bindings stay, what the browser answers while crashed takes effect, and a Runtime.enable that waited does not" {
+    // Chrome 157 (result2-chrome-state.txt, result-chrome-flat-reload.txt):
+    // the user agent, media, a new-document script and a binding set before
+    // the crash, and the device metrics and a cookie set while crashed, are
+    // all in force after the reload; session B's Runtime.enable, sent while
+    // crashed, was answered "Target crashed" and B heard no context.
+    const site = try site_mod.Site.start(testing.allocator);
+    defer site.stop();
+    const f = try Fixture.start(testing.allocator, 2);
+    defer f.stop();
+    // The crash is read as the discoverers hear it (Fixture.crash).
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    var url_buffer: [96]u8 = undefined;
+    const one = try site.url(&url_buffer, "one");
+    const t = try f.newTarget(one, null);
+    defer testing.allocator.free(t);
+    const a = try attach(f.client, t);
+    defer testing.allocator.free(a);
+    const b = try attach(f.client, t);
+    defer testing.allocator.free(b);
+    try evaluateOn(f.client, a, "document.title", "one");
+    for ([_][2][]const u8{
+        .{ "Page.enable", "{}" },
+        .{ "Runtime.enable", "{}" },
+        .{ "Network.enable", "{}" },
+        .{ "Page.setLifecycleEventsEnabled", "{\"enabled\":true}" },
+        .{ "Emulation.setUserAgentOverride", "{\"userAgent\":\"before-ua\"}" },
+        .{ "Emulation.setEmulatedMedia", "{\"media\":\"print\"}" },
+        .{ "Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"window.__before = 1\"}" },
+        .{ "Runtime.addBinding", "{\"name\":\"probeBinding\"}" },
+        .{ "Network.setExtraHTTPHeaders", "{\"headers\":{\"x-probe\":\"before\"}}" },
+    }) |c| (try send(f.client, c[0], c[1], a)).deinit();
+
+    std.debug.print("B2: enabled; crashing\n", .{});
+    _ = try f.crash(f.client, a, t, 2);
+    var buffer: [256]u8 = undefined;
+    const metrics = try sendOnly(f.client, "Emulation.setDeviceMetricsOverride", "{\"width\":777,\"height\":555,\"deviceScaleFactor\":1,\"mobile\":false}", a);
+    const cookie_url = one[0 .. std.mem.lastIndexOfScalar(u8, one, '/').? + 1];
+    const cookie = try sendOnly(f.client, "Network.setCookie", try std.fmt.bufPrint(&buffer, "{{\"name\":\"during\",\"value\":\"crash\",\"url\":\"{s}\"}}", .{cookie_url}), a);
+    const all = try sendOnly(f.client, "Network.getAllCookies", "{}", a);
+    const history = try sendOnly(f.client, "Page.getNavigationHistory", "{}", a);
+    const enable_b = try sendOnly(f.client, "Runtime.enable", "{}", b);
+    const info = try sendOnly(f.client, "Target.getTargetInfo", "{}", a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, info);
+        try expectAnsweredWith(&log, metrics, "Emulation.setDeviceMetricsOverride", if (log.answer(metrics)) |x| isEmptyResult(x) else false);
+        try expectAnsweredWith(&log, cookie, "Network.setCookie", if (log.answer(cookie)) |x| cdp.at(x, "result.success") != null and cdp.at(x, "result.success").?.bool else false);
+        const listed = log.answer(all) orelse return error.GetAllCookiesUnanswered;
+        try testing.expectEqualStrings("during", cdp.stringAt(cdp.at(listed, "result.cookies").?.array.items[0], "name").?);
+        const entries = log.answer(history) orelse return error.HistoryUnanswered;
+        try testing.expectEqual(@as(i64, 0), cdp.at(entries, "result.currentIndex").?.integer);
+        try testing.expectEqualStrings(one, cdp.stringAt(cdp.at(entries, "result.entries").?.array.items[0], "url").?);
+        try testing.expectEqualStrings("one", cdp.stringAt(cdp.at(entries, "result.entries").?.array.items[0], "title").?);
+        try testing.expect(log.answer(enable_b) == null);
+    }
+
+    std.debug.print("B2: crashed answers read; reloading\n", .{});
+    const reload = try sendOnly(f.client, "Page.reload", "{}", a);
+    var log: Log = .{};
+    defer log.deinit();
+    try log.until(f.client, reload);
+    std.debug.print("B2: reload answered; evaluating\n", .{});
+    try testing.expect(isTargetCrashed(log.answer(enable_b).?));
+    try evaluateOn(f.client, a, "[navigator.userAgent, matchMedia('print').matches, innerWidth, typeof probeBinding, window.__before, document.cookie].join('|')", "before-ua|true|777|function|1|during=crash");
+    const end = try sendOnly(f.client, "Target.getTargetInfo", "{}", b);
+    try log.until(f.client, end);
+    // A's domains went on: its new document's context, frame and load.
+    try testing.expect(log.indexOfEvent("Runtime.executionContextsCleared", a, 0) != null);
+    try testing.expect(indexOfEventWith(&log, "Runtime.executionContextCreated", a, "127.0.0.1") != null);
+    try testing.expect(log.indexOfEvent("Page.frameNavigated", a, 0) != null);
+    try testing.expect(indexOfEventWith(&log, "Page.lifecycleEvent", a, "\"load\"") != null);
+    try testing.expect(indexOfEventWith(&log, "Network.requestWillBeSent", a, "one.html") != null);
+    // B's Runtime.enable never took effect.
+    try testing.expect(log.indexOfEvent("Runtime.executionContextCreated", b, 0) == null);
+    // The request carried the overrides.
+    const seen = site.last();
+    try testing.expectEqualStrings("before-ua", seen.userAgent());
+    try testing.expectEqualStrings("before", seen.probeHeader());
+    try testing.expectEqualStrings("during=crash", seen.cookieHeader());
+}
+
+test "B2: while crashed, the browser answers from what it keeps - the window's bounds, a WebAuthn authenticator still there after the reload, Fetch's patterns still in force, and Page.close closes the crashed tab" {
+    // Chrome 157 (result2-chrome-window.txt, result-chrome-flat-reload-
+    // browser.txt): Browser.getWindowForTarget answers the window, the
+    // virtual authenticators stay in the browser, and Page.close on a
+    // crashed tab closes it: {}, then its detach and targetDestroyed.
+    const f = try Fixture.start(testing.allocator, 2);
+    defer f.stop();
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    const t = try f.newTarget(page_url, null);
+    defer testing.allocator.free(t);
+    const a = try attach(f.client, t);
+    defer testing.allocator.free(a);
+    try evaluateOn(f.client, a, "document.title", "page");
+    (try send(f.client, "WebAuthn.enable", "{}", a)).deinit();
+    const added = try send(f.client, "WebAuthn.addVirtualAuthenticator", "{\"options\":{\"protocol\":\"ctap2\",\"transport\":\"usb\"}}", a);
+    defer added.deinit();
+    const authenticator = cdp.stringAt(added.value, "result.authenticatorId").?;
+    _ = try f.crash(f.client, a, t, 1);
+    var buffer: [256]u8 = undefined;
+    const window = try sendOnly(f.client, "Browser.getWindowForTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\"}}", .{t}), "");
+    const fetch = try sendOnly(f.client, "Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*nomatch*\"}]}", a);
+    const info = try sendOnly(f.client, "Target.getTargetInfo", "{}", a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, info);
+        const got = log.answer(window) orelse return error.WindowUnanswered;
+        try testing.expect(cdp.at(got, "result.bounds.width") != null);
+        try testing.expect(isEmptyResult(log.answer(fetch) orelse return error.FetchUnanswered));
+    }
+    const reload = try sendOnly(f.client, "Page.reload", "{}", a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, reload);
+    }
+    try evaluateOn(f.client, a, "document.title", "page");
+    // The authenticator is still there, by its id.
+    const listed = try send(f.client, "WebAuthn.getCredentials", try std.fmt.bufPrint(&buffer, "{{\"authenticatorId\":\"{s}\"}}", .{authenticator}), a);
+    listed.deinit();
+    // Page.close on a crashed tab closes it.
+    _ = try f.crash(f.client, a, t, 1);
+    const close = try sendOnly(f.client, "Page.close", "{}", a);
+    var log: Log = .{};
+    defer log.deinit();
+    try log.until(f.client, close);
+    try testing.expect(isEmptyResult(log.answer(close).?));
+    while (true) {
+        const destroyed = try f.client.waitEvent("Target.targetDestroyed");
+        defer destroyed.deinit();
+        if (std.mem.eql(u8, cdp.stringAt(destroyed.value, "params.targetId").?, t)) break;
+    }
 }

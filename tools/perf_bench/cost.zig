@@ -380,6 +380,10 @@ pub const SideRuns = struct {
     /// many without it (0, or a record from before the counter).
     collected_notice: u32 = 0,
     collected_plain: u32 = 0,
+    /// Each launch's instructions and, of them, the instructions off the main
+    /// thread (instructions - the record's `main_thread_instructions`): Linux
+    /// records with both (GitHub #443, `gcPlacement`).
+    instr_off_main: std.ArrayList([2]f64) = .empty,
 
     pub fn of(s: *const SideRuns, m: Measure) []const f64 {
         return s.values[@backingInt(m)].items;
@@ -545,6 +549,11 @@ pub fn passOf(arena: Allocator, records: []const journal.Record) PassError!Pass 
         if (try figureOf(arena, r, .collected) != null) {
             if (readAfterNotice(r)) side.collected_notice += 1 else side.collected_plain += 1;
         }
+        if (r.instructions) |all| for (r.counters) |c| {
+            if (!std.mem.eql(u8, c.name, "main_thread_instructions")) continue;
+            if (c.value >= 0 and c.value <= f64Of(all)) try side.instr_off_main.append(arena, .{ f64Of(all), f64Of(all) - c.value });
+            break;
+        };
         if (try figureOf(arena, r, .peak) != null) {
             if (r.memory.?.footprint_peak_hw != null) pass.peak_hw += 1 else pass.peak_sampled += 1;
         }
@@ -1191,6 +1200,70 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
     }
 }
 
+/// Where a two-level instruction row's gap between levels was spent, for a
+/// row whose sides share no level (GitHub #443): the mean instructions off the
+/// main thread (instructions - `main_thread_instructions`) of the launches on
+/// each level, and that difference's share of the gap. `signature`: at least
+/// half off the main thread - a V8 concurrent major collection landing inside
+/// the timed loop in one side's launches and not the other's reads so.
+pub const GcPlacement = struct {
+    off_main_share: f64,
+    off_main_gap: f64,
+    gap: f64,
+    signature: bool,
+};
+
+/// Null where a launch has no main-thread count (a Mac record, an older
+/// journal) or a level has no launch with one.
+pub fn gcPlacement(gpa: Allocator, row: *const Row, l: Joint.Levels) Allocator.Error!?GcPlacement {
+    _ = gpa;
+    const tip = row.tip.instr_off_main.items;
+    const base = row.base.instr_off_main.items;
+    // Every launch the reading counted has its main-thread count, or nothing is said.
+    if (tip.len == 0 or base.len == 0) return null;
+    if (tip.len != row.tip.of(.instructions).len or base.len != row.base.of(.instructions).len) return null;
+    if (l.high <= l.low) return null;
+    var high_sum: f64 = 0;
+    var high_n: f64 = 0;
+    var low_sum: f64 = 0;
+    var low_n: f64 = 0;
+    for ([_][]const [2]f64{ tip, base }) |side| for (side) |launch| {
+        if (nearerLow(l.low, l.high, @intFromFloat(@round(launch[0])))) {
+            low_sum += launch[1];
+            low_n += 1;
+        } else {
+            high_sum += launch[1];
+            high_n += 1;
+        }
+    };
+    if (high_n == 0 or low_n == 0) return null;
+    const gap = f64Of(l.high) - f64Of(l.low);
+    const off_gap = high_sum / high_n - low_sum / low_n;
+    const share = off_gap / gap;
+    return .{ .off_main_share = share, .off_main_gap = off_gap, .gap = gap, .signature = share >= 0.5 };
+}
+
+/// The label under an instruction row OVER the bar whose sides share no
+/// level (GitHub #443, [ruling build443-4]: evidence only - the row stays
+/// over, for a ruling to read): where the levels' gap was spent.
+fn writeSeparateLevels(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Reading) !void {
+    if (m != .instructions) return;
+    const l = r.levels orelse return;
+    if (l.shared()) return;
+    const g = (try gcPlacement(gpa, row, l)) orelse return;
+    const counts = "tip {d} low / {d} high, base {d} low / {d} high, the chance of these shares from one coin {d:.3}";
+    const args = .{ l.tip_low, l.tip_high, l.base_low, l.base_high, l.share_chance };
+    if (g.signature) {
+        try w.print("      OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE: {d:.1} M ({d:.0}%) of the levels' gap is off the main thread (the gap {d:.1} M); ", .{ g.off_main_gap / 1e6, g.off_main_share * 100, g.gap / 1e6 });
+        try w.print(counts, args);
+        try w.writeAll(". A V8 concurrent major collection that lands inside the timed loop in one side's launches and not the other's reads so (docs/lessons/testing-a-bimodal-instruction-row-is-a-gc-landing-in-the-timed-loop.md); a real change that allocates more reads so too: it stays over, for a ruling to read\n");
+    } else {
+        try w.print("      OVER - SEPARATE LEVELS: {d:.1} M ({d:.0}%) of the levels' gap is off the main thread (the gap {d:.1} M), no GC placement signature; ", .{ g.off_main_gap / 1e6, g.off_main_share * 100, g.gap / 1e6 });
+        try w.print(counts, args);
+        try w.writeAll("\n");
+    }
+}
+
 /// One time or instruction finding in full: the ratio, every launch, and
 /// the levels of both sides together where there are two.
 fn writeSpeedFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Reading) !void {
@@ -1355,6 +1428,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
                     any = true;
                     if (m == .time) summary.time_over += 1 else summary.instructions_over += 1;
                     try writeSpeedFinding(w, gpa, row, m, r);
+                    try writeSeparateLevels(w, gpa, row, m, r);
                 }
             };
         }
@@ -3150,4 +3224,90 @@ test "the spread: the mean and median of |tip / base - 1| over the headline's ro
     var memory_only: Io.Writer.Allocating = .init(a);
     _ = try write(&memory_only.writer, a, &pass, &pass, .{ .memory_only = true });
     try testing.expect(std.mem.indexOf(u8, memory_only.written(), "SPREAD (mean / median |tip / base - 1| over the headline's rows): memory pass steady 0.0000 / 0.0000 (n=3), peak 0.0000 / 0.0000 (n=3), collected not measured\n") != null);
+}
+
+// ---------------------------------------------------------------------------
+// GitHub #443 (lane build443, [rulings build443-3, -4]): a two-level
+// instruction row whose sides land on separate levels. Evidence only: the row
+// stays OVER, labelled by where its levels' gap was spent.
+
+fn passFromJournal(a: Allocator, text: []const u8) !Pass {
+    var records: std.ArrayList(journal.Record) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.trim(u8, line, " \r\n").len == 0) continue;
+        try records.append(a, try journal.parseLine(a, line));
+    }
+    return passOf(a, records.items);
+}
+
+test "separate levels with the GC placement signature: build435's W_old (one console against itself) stays OVER, labelled with the off-main share, the counts and the one-coin chance" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const pass = try passFromJournal(a, @embedFile("testdata/gc-placement-wold-adopted-array-construct.jsonl"));
+    const row = pass.row("style.adopted-array-construct").?;
+    const r = (try reading(a, row, .instructions)).?;
+    // The sides share no level: 7 high against 7 low.
+    try testing.expect(!r.levels.?.shared());
+    const sig = (try gcPlacement(a, row, r.levels.?)).?;
+    try testing.expect(sig.signature);
+    // About 850 M of the ~1070 M gap is off the main thread.
+    try testing.expect(sig.off_main_share > 0.7 and sig.off_main_share < 0.95);
+    var out: Io.Writer.Allocating = .init(a);
+    const s = try write(&out.writer, a, &pass, null, .{ .judge_time = false });
+    const text = out.written();
+    // Evidence only: still over, still failing the verdict.
+    try testing.expect(s.failed());
+    try testing.expectEqual(@as(usize, 1), s.instructions_over);
+    try testing.expect(std.mem.indexOf(u8, text, "  style.adopted-array-construct  instructions: 1.466") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "      OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE: ") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "of the levels' gap is off the main thread") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "tip 0 low / 7 high, base 7 low / 0 high") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "the chance of these shares from one coin 0.001") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "testing-a-bimodal-instruction-row-is-a-gc-landing-in-the-timed-loop.md") != null);
+    try testing.expect(std.mem.endsWith(u8, text, "VERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)\n"));
+}
+
+test "separate levels WITHOUT the signature: a main-thread gap (load119's atomic-insert launches, the tip's high against the base's low) stays plain OVER - SEPARATE LEVELS" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const pass = try passFromJournal(a, @embedFile("testdata/split-main-thread-atomic-insert.jsonl"));
+    const row = pass.row("style.geometry-read-atomic-insert").?;
+    const r = (try reading(a, row, .instructions)).?;
+    try testing.expect(!r.levels.?.shared());
+    const sig = (try gcPlacement(a, row, r.levels.?)).?;
+    try testing.expect(!sig.signature);
+    try testing.expect(sig.off_main_share < 0.05);
+    var out: Io.Writer.Allocating = .init(a);
+    const s = try write(&out.writer, a, &pass, null, .{ .judge_time = false });
+    const text = out.written();
+    try testing.expect(s.failed());
+    try testing.expect(std.mem.indexOf(u8, text, "      OVER - SEPARATE LEVELS: ") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "GC PLACEMENT SIGNATURE") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "tip 0 low / 4 high, base 4 low / 0 high") != null);
+}
+
+test "separate levels: no main-thread counter (a Mac record, an older journal) says nothing of placement, and a shared-level row is never labelled" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // The W_old records with their counters dropped.
+    const text = @embedFile("testdata/gc-placement-wold-adopted-array-construct.jsonl");
+    var records: std.ArrayList(journal.Record) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.trim(u8, line, " \r\n").len == 0) continue;
+        var rec = try journal.parseLine(a, line);
+        rec.counters = &.{};
+        try records.append(a, rec);
+    }
+    const pass = try passOf(a, records.items);
+    const row = pass.row("style.adopted-array-construct").?;
+    const r = (try reading(a, row, .instructions)).?;
+    try testing.expectEqual(@as(?GcPlacement, null), try gcPlacement(a, row, r.levels.?));
+    var out: Io.Writer.Allocating = .init(a);
+    _ = try write(&out.writer, a, &pass, null, .{ .judge_time = false });
+    try testing.expect(std.mem.indexOf(u8, out.written(), "SEPARATE LEVELS") == null);
 }

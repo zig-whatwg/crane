@@ -45,6 +45,7 @@ const protocol = @import("protocol/root.zig");
 const dispatch = @import("dispatch.zig");
 const dom_events = @import("dom_events.zig");
 const fetch = @import("fetch");
+const cookiestore = @import("cookiestore");
 const worker_relay = @import("worker_relay.zig");
 const worker_inspection = @import("html").worker_inspection;
 
@@ -77,8 +78,144 @@ pub const TargetEvent = union(enum) {
     /// is gone. The devtools thread marks its page targets crashed and tells
     /// their sessions and discoverers (Inspector.targetCrashed,
     /// Target.targetCrashed). Nothing more of this Browser follows: the
-    /// record stopped listening (`endWithCrashedBrowser`).
-    crashed: void,
+    /// record stopped listening (`endWithCrashedBrowser`). It carries what
+    /// the browser keeps of a crashed renderer (`CrashKeep`; GH #420), OWNED
+    /// by the event until the devtools thread takes it; null when there was
+    /// no memory for it.
+    crashed: ?*CrashKeep,
+};
+
+/// What Chrome's browser process keeps of a renderer that crashed, and so
+/// the devtools thread keeps of a crashed Browser (GH #420): each tab's
+/// history (the NavigationController) and window, and the cookies (the
+/// browser context's). Made on the crashed Browser's thread before the
+/// crash is posted (`make`), plain data in the side's allocator - nothing of
+/// the crashed Browser's heap.
+pub const CrashKeep = struct {
+    allocator: Allocator,
+    tabs: std.ArrayListUnmanaged(Tab) = .empty,
+    /// The Browser's cookies: its Profile's jar, which outlives it (BORROWED:
+    /// the context holds the Profile), or a copy of its own jar (OWNED,
+    /// `jar_owned`), installed into the Browser that replaces it.
+    jar: ?*cookiestore.CookieJar = null,
+    jar_owned: bool = false,
+
+    pub const Tab = struct {
+        tab: host_bridge.TabId,
+        /// Page.getNavigationHistory's entries (strings OWNED).
+        entries: []host_bridge.Browser.NavigationHistoryEntry,
+        current: usize,
+        window: ?@import("browser").viewport.WindowBounds,
+    };
+
+    /// Browser thread, the Browser crashed: what it keeps.
+    pub fn make(allocator: Allocator, browser: *host_bridge.Browser) ?*CrashKeep {
+        const self = allocator.create(CrashKeep) catch return null;
+        self.* = .{ .allocator = allocator };
+        const listed: ?[]host_bridge.TabInfo = host_bridge.listTabs(browser, allocator) catch null;
+        defer if (listed) |tabs| host_bridge.freeTabs(allocator, tabs);
+        for (listed orelse &.{}) |t| {
+            var arena_state = std.heap.ArenaAllocator.init(allocator);
+            defer arena_state.deinit();
+            const history = browser.navigationHistory(t.id, arena_state.allocator()) catch continue;
+            const entries = allocator.alloc(host_bridge.Browser.NavigationHistoryEntry, history.entries.len) catch continue;
+            var made: usize = 0;
+            for (history.entries, entries) |e, *out| {
+                out.* = copyEntry(allocator, e) catch break;
+                made += 1;
+            }
+            if (made < entries.len) {
+                for (entries[0..made]) |e| freeEntry(allocator, e);
+                allocator.free(entries);
+                continue;
+            }
+            self.tabs.append(allocator, .{ .tab = t.id, .entries = entries, .current = history.current, .window = @import("browser").viewport.windowBounds(browser.scope, t.id) }) catch {
+                for (entries) |e| freeEntry(allocator, e);
+                allocator.free(entries);
+            };
+        }
+        // A Profile's jar outlives the Browser; a Browser's own is copied.
+        if (browser.scope.profile != null) {
+            self.jar = browser.cookie_jar;
+        } else {
+            self.jar = copyJar(allocator, browser.cookie_jar);
+            self.jar_owned = self.jar != null;
+        }
+        return self;
+    }
+
+    fn copyEntry(allocator: Allocator, e: host_bridge.Browser.NavigationHistoryEntry) Allocator.Error!host_bridge.Browser.NavigationHistoryEntry {
+        const url = try allocator.dupe(u8, e.url);
+        errdefer allocator.free(url);
+        const title = try allocator.dupe(u8, e.title);
+        errdefer allocator.free(title);
+        return .{ .id = e.id, .url = url, .title = title, .transition = e.transition, .user_typed_url = try allocator.dupe(u8, e.user_typed_url) };
+    }
+
+    fn freeEntry(allocator: Allocator, e: host_bridge.Browser.NavigationHistoryEntry) void {
+        allocator.free(e.url);
+        allocator.free(e.title);
+        allocator.free(e.user_typed_url);
+    }
+
+    fn copyJar(allocator: Allocator, from: *cookiestore.CookieJar) ?*cookiestore.CookieJar {
+        const jar = allocator.create(cookiestore.CookieJar) catch return null;
+        jar.* = cookiestore.CookieJar.init(allocator);
+        from.lock();
+        defer from.unlock();
+        var cookies = from.snapshot() catch {
+            jar.deinit();
+            allocator.destroy(jar);
+            return null;
+        };
+        defer cookies.deinit(from.allocator);
+        for (cookies.items) |*c| {
+            const copy = c.clone(allocator) catch {
+                c.deinit();
+                continue;
+            };
+            c.deinit();
+            jar.store(copy) catch {
+                var lost = copy;
+                lost.deinit();
+            };
+        }
+        return jar;
+    }
+
+    pub fn freeEntryOf(allocator: Allocator, e: host_bridge.Browser.NavigationHistoryEntry) void {
+        freeEntry(allocator, e);
+    }
+
+    /// Free a tab's kept history (taken from a keep: `tabOf`).
+    pub fn freeTab(allocator: Allocator, tab: Tab) void {
+        for (tab.entries) |e| freeEntry(allocator, e);
+        allocator.free(tab.entries);
+    }
+
+    /// Free a kept jar this keep owned (taken from it).
+    pub fn freeJar(allocator: Allocator, jar: *cookiestore.CookieJar) void {
+        jar.deinit();
+        allocator.destroy(jar);
+    }
+
+    pub fn tabOf(self: *CrashKeep, tab: host_bridge.TabId) ?*Tab {
+        for (self.tabs.items) |*t| if (t.tab == tab) return t;
+        return null;
+    }
+
+    pub fn destroy(self: *CrashKeep) void {
+        for (self.tabs.items) |t| {
+            for (t.entries) |e| freeEntry(self.allocator, e);
+            self.allocator.free(t.entries);
+        }
+        self.tabs.deinit(self.allocator);
+        if (self.jar_owned) if (self.jar) |jar| {
+            jar.deinit();
+            self.allocator.destroy(jar);
+        };
+        self.allocator.destroy(self);
+    }
 };
 
 /// The devtools thread's door: `post` may be called from any thread and
@@ -301,8 +438,13 @@ pub const BrowserSide = struct {
                 // devtools thread takes them to wait for the tab's reload
                 // (Server.rendererCrashed; GH #420): every half's link ends
                 // before the crash is posted.
+                // Each session's state as it is now, kept to restore on the
+                // tab's new Browser (PageSession.carryOut) - before anything
+                // of it ends.
+                for (self.sessions.items) |s| s.carryOut();
                 for (self.sessions.items) |s| s.link.end();
-                self.sink.post(self.sink.context, self, .crashed);
+                const keep: ?*CrashKeep = if (self.browser) |b| CrashKeep.make(self.allocator, b) else null;
+                self.sink.post(self.sink.context, self, .{ .crashed = keep });
                 self.endWithCrashedBrowser();
             },
             // Lane cdph's dialog events (named, so this compiles before they
@@ -595,6 +737,48 @@ pub const MessageTask = struct {
     fn drop(context: ?*anyopaque) void {
         const task: *MessageTask = @ptrCast(@alignCast(context.?));
         task.allocator.free(task.raw);
+        task.allocator.destroy(task);
+    }
+};
+
+/// The cookies a crashed Browser had of its own (CrashKeep.jar, OWNED by the
+/// task) stored into the Browser that replaces it (GH #420).
+pub const JarTask = struct {
+    jar: *cookiestore.CookieJar,
+    allocator: Allocator,
+
+    pub fn post(side: *BrowserSide, jar: *cookiestore.CookieJar) void {
+        const task = side.allocator.create(JarTask) catch return CrashKeep.freeJar(side.allocator, jar);
+        task.* = .{ .jar = jar, .allocator = side.allocator };
+        _ = side.host.post(task, run, drop);
+    }
+
+    fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
+        const task: *JarTask = @ptrCast(@alignCast(context.?));
+        defer drop(context);
+        task.jar.lock();
+        var cookies = task.jar.snapshot() catch {
+            task.jar.unlock();
+            return;
+        };
+        task.jar.unlock();
+        defer cookies.deinit(task.jar.allocator);
+        const into = browser.cookie_jar;
+        into.lock();
+        defer into.unlock();
+        for (cookies.items) |*c| {
+            defer c.deinit();
+            const copy = c.clone(into.allocator) catch continue;
+            into.store(copy) catch {
+                var lost = copy;
+                lost.deinit();
+            };
+        }
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const task: *JarTask = @ptrCast(@alignCast(context.?));
+        CrashKeep.freeJar(task.allocator, task.jar);
         task.allocator.destroy(task);
     }
 };
