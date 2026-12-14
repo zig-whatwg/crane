@@ -5821,6 +5821,13 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "poisoning", .module = poisoning_module },
                         // ab.zig's clock and checks (tools/window_common.zig).
                         .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = target, .optimize = optimize }) },
+                        // A test's work claim, in instructions (runner_allocator.zig).
+                        .{ .name = "instruction_count", .module = b.createModule(.{
+                            .root_source_file = b.path("tests/support/instruction_count.zig"),
+                            .target = target,
+                            .optimize = optimize,
+                            .imports = &.{.{ .name = "perf_counters", .module = b.createModule(.{ .root_source_file = b.path("tools/perf_bench/counters.zig"), .target = target, .optimize = optimize }) }},
+                        }) },
                     },
                 }),
             });

@@ -751,8 +751,11 @@ test "attribution: an alloc/free costs the same late in a long process as early,
     // whole table - a table sized by the most the process had ever held.
     // Under CRANE_LEAK_FILES=1 files after a heavy one ran up to 550x slower
     // (lane leaks1, 2026-10-29: editing join-different-white-space-style-
-    // paragraphs 3.9 s -> 2,172 s). Measured in thread CPU time, so a
-    // preempted batch does not count against it.
+    // paragraphs 3.9 s -> 2,172 s). Counted in retired instructions (the
+    // tests' instruction counter, tests/support/instruction_count.zig), the
+    // batch's own work: a loaded host changes the time a batch takes, never
+    // its count (tests/AGENTS.md, "Tests come first").
+    const instruction_count = @import("instruction_count");
     var child: FreshAddresses = .{};
     var attributing = Attributing.init(child.allocator());
     attributing.meta = testing.allocator;
@@ -775,24 +778,25 @@ test "attribution: an alloc/free costs the same late in a long process as early,
     for (&ring) |*p| p.* = a.rawAlloc(32, .@"8", @returnAddress()).?;
     const batches = 16;
     const batch = 2048;
-    var cost: [batches]i96 = undefined;
+    var cost: [batches]u64 = undefined;
     var cycle: usize = 0;
     for (&cost) |*c| {
-        const start = std.Io.Clock.cpu_thread.now(testing.io);
+        var counter = try instruction_count.Counter.start();
+        defer counter.deinit();
         for (0..batch) |_| {
             const slot = &ring[cycle % ring.len];
             a.rawFree(slot.*[0..32], .@"8", @returnAddress());
             slot.* = a.rawAlloc(32, .@"8", @returnAddress()).?;
             cycle += 1;
         }
-        c.* = @max(1, std.Io.Clock.cpu_thread.now(testing.io).nanoseconds - start.nanoseconds);
+        c.* = @max(1, counter.read());
     }
     // The std.HashMap: the last batches walked all 2,048 slots for every
     // insert and every removal - tens of times the first batches' cost.
     const early = @min(cost[0], cost[1]);
     const late = @min(cost[batches - 2], cost[batches - 1]);
     if (late > 4 * early) {
-        std.debug.print("thread CPU ns per batch of {d} cycles: {any}\n", .{ batch, cost });
+        std.debug.print("instructions per batch of {d} cycles: {any}\n", .{ batch, cost });
         return error.TestLateChurnSlower;
     }
 
