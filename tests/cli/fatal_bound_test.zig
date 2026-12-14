@@ -147,10 +147,12 @@ test "a fault inside the pool tools' fatal path (Zig std's handler) ends the pro
     defer testing.allocator.free(out_path);
     const e = try runBounded("tool-fault-bad-frame", &.{}, out_path);
     try expectEnded(e, "tool-fault-bad-frame", out_path);
-    try testing.expect(e.signal != null);
     const out = try readFile(out_path);
     defer testing.allocator.free(out);
-    errdefer std.debug.print("\noutput:\n{s}\n", .{out});
+    // How the child ended, beside what it wrote: an empty output alone
+    // cannot tell a handler that never ran from one that ran and died.
+    errdefer std.debug.print("\nthe fixture ended: signal {?d}, exit code {?d}, after {d} ms; its output:\n{s}\n", .{ e.signal, e.exit_code, e.ran_ms, out });
+    try testing.expect(e.signal != null);
     // The handler's first line was printed before the second fault.
     try testing.expect(std.mem.indexOf(u8, out, " at address 0x") != null);
 }
