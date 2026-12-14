@@ -95,6 +95,10 @@ pub const Context = struct {
     /// OWNED copy of the download path.
     download_path: ?[]u8 = null,
     disposed: bool = false,
+    /// This renderer's Browser crashed (GH #418): its thread ended it, and
+    /// its page targets stay listed as crashed (`Target.crashed`) until
+    /// closed. No new tab is placed on it (Server.placeTab).
+    crashed: bool = false,
 
     /// The context's first renderer, which keeps the context's own state.
     pub fn group(self: *Context) *Context {
@@ -165,6 +169,14 @@ pub const Target = struct {
     /// Browser's thread is busy: `PendingTab`). OWNED; null once the tab is
     /// made, and for every other target.
     pending: ?*PendingTab = null,
+    /// Its renderer crashed (GH #418): a page target whose sessions heard
+    /// Inspector.targetCrashed and its discoverers Target.targetCrashed, as
+    /// Chrome's RenderFrameDevToolsAgentHost::RenderProcessExited sends
+    /// them. It stays listed, attached, until Target.closeTarget removes it
+    /// (Chrome keeps a crashed tab's target the same way); a session on it
+    /// has no page half, and every command it sends is answered -32000
+    /// "Target crashed" (Server.handleMessage).
+    crashed: bool = false,
 };
 
 /// A page target made before its tab (GH #130, lane cdpworker1).

@@ -71,6 +71,12 @@ pub const TargetEvent = union(enum) {
     dialog_opening: struct { tab: host_bridge.TabId, answer: host_bridge.DialogAnswer },
     /// The tab's dialog closed (whoever answered it).
     dialog_closed: struct { tab: host_bridge.TabId },
+    /// The Browser crashed (host_events `crashed`; GH #418): every tab of it
+    /// is gone. The devtools thread marks its page targets crashed and tells
+    /// their sessions and discoverers (Inspector.targetCrashed,
+    /// Target.targetCrashed). Nothing more of this Browser follows: the
+    /// record stopped listening (`endWithCrashedBrowser`).
+    crashed: void,
 };
 
 /// The devtools thread's door: `post` may be called from any thread and
@@ -216,6 +222,18 @@ pub const BrowserSide = struct {
         @import("contexts.zig").onServed(self);
     }
 
+    /// Browser thread: the Browser crashed and ends right after this (GH
+    /// #418): `uninstall`, but its sessions are ended with the Browser
+    /// (PageSession.endWithBrowser) and not freed - the devtools thread
+    /// still holds each, and frees it through DetachTask's drop once it lets
+    /// go (exactly once, as for a session whose Browser went first).
+    fn endWithCrashedBrowser(self: *BrowserSide) void {
+        while (self.sessions.items.len > 0) {
+            self.sessions.items[self.sessions.items.len - 1].endWithBrowser();
+        }
+        self.uninstall();
+    }
+
     /// Browser thread: detach every session and stop listening.
     pub fn uninstall(self: *BrowserSide) void {
         self.uninstalled = true;
@@ -271,6 +289,13 @@ pub const BrowserSide = struct {
             // Script reached a frame on its initial about:blank: in a tab with
             // no session, its context is made known now (contexts.onServedTouch).
             .frame_touched => |touched| @import("contexts.zig").onServedTouch(self, touched.navigable),
+            // The Browser crashed and ends on this thread right after: the
+            // devtools thread hears it once, and nothing after - its end's
+            // tab_destroyed would remove targets Chrome keeps listed.
+            .crashed => {
+                self.sink.post(self.sink.context, self, .crashed);
+                self.endWithCrashedBrowser();
+            },
             // Lane cdph's dialog events (named, so this compiles before they
             // exist): the devtools thread keeps the open dialog's answer.
             inline else => |payload, tag| {
@@ -498,6 +523,10 @@ pub const AttachTask = struct {
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         const task: *AttachTask = @ptrCast(@alignCast(context.?));
         defer task.side.allocator.destroy(task);
+        // The record stopped listening - the Browser crashed and ends now
+        // (`endWithCrashedBrowser`), or the server let go: the session stays
+        // unattached, and its DetachTask's drop frees it.
+        if (task.side.uninstalled) return;
         task.session.attach(task.side, browser) catch {
             log.warn("devtools: out of memory attaching a session", .{});
         };

@@ -66,6 +66,8 @@ pub const capabilities: engine.Capabilities = .{
     // Node wrapper reachability (the wrapper redesign's P5): QuickJS wraps no node yet (its gc_mark would call the hook, design 3.3).
     .wrapper_tracing = .unsupported,
     .inspector_protocol = .unsupported,
+    // JS_SetMemoryLimit is not wired.
+    .memory_limit = .unsupported,
 };
 
 /// No engine is linked yet: every operation answers without one.
