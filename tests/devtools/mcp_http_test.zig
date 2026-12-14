@@ -854,7 +854,11 @@ test "mcp http slots: a session's end gives its GET stream's slot back - a clien
         var last = try readHttpResponse(allocator, kept);
         defer last.deinit(allocator);
         try testing.expectEqual(@as(u16, 200), last.status);
-        try testing.expect(try stream.closedWithin(allocator, 3_000));
+        // The stream's end after the DELETE is the server's answer: waited
+        // for up to the give-up limit, never a 3 s bet on the host's memory
+        // (GitHub #437: under memory pressure the server's accept, thread
+        // spawn and first run each stalled about 2 s).
+        try testing.expect(try stream.closedWithin(allocator, server_give_up_ms));
     }
     if (refused != 0) std.debug.print("500 cycles at max_connections 2: {d} second connections refused 503\n", .{refused});
     try testing.expectEqual(@as(usize, 0), refused);
