@@ -37,7 +37,7 @@
 //! - its old generation's ceiling, which starts at its share of what the
 //!   budget has free (`shareOfFree`: half for the process's first agent, an
 //!   eighth after), at most V8's own ceiling and at least `floor_old_bytes`
-//!   ([ruling oom422-4]): the process's first agent pages exactly as before,
+//!   ([rulings oom422-4, oom422-6]): the process's first agent pages exactly as before,
 //!   and four Browsers loading at once all start well above what an
 //!   ordinary page holds, because an ask is expensive - under a ceiling V8 clamps its
 //!   next collection halfway to it, and the global limit (twice the ceiling)
@@ -145,13 +145,31 @@ pub const page_bytes: usize = 256 * 1024;
 /// An agent's share of what the budget has free, at most V8's own ceiling:
 /// half of it while less than an eighth of the budget is granted (the
 /// process's first agent: its Browser pages as before #422), an eighth of
-/// it after - enough for an ordinary page (the seven-site mix's Browsers
-/// hold 20 to 150 MiB), while the starts of four Browsers and their pages'
-/// workers leave the budget room for their young generations' steps; at
-/// half, every agent took half of what was left, the young steps found the
-/// budget short, and the reclaims that answered lowered busy Browsers'
-/// ceilings - one youtube page ran 50 full collections (lane oom422's
-/// four-Browser measurement, 3dbbadf2e).
+/// it after ([ruling oom422-6], replacing oom422-4's half) - enough for an
+/// ordinary page (the seven-site mix's Browsers hold 20 to 150 MiB), while
+/// the starts of four Browsers and their pages' workers leave the budget
+/// room for their young generations' steps.
+///
+/// At half, the four Browsers' windows alone took 1400 + 1209 + 601 + 297
+/// MiB: the budget reached its capacity on real sites too, workers started
+/// at 8 to 28 MiB, and the reclaims that answered lowered busy Browsers'
+/// ceilings - on a heap-heavy synthetic mix +56% CPU against the base, a
+/// worker killed at its start, its page stalled (lane oom422's four-Browser
+/// ABAB runs, 2026-12-14).
+///
+/// THE KNOWN COST of an eighth ([ruling oom422-6]): a ceiling below V8's
+/// default changes V8's pacing - the next full collection's limit is the
+/// live heap times a growing factor whose most is 1.3 at a 256 MiB ceiling
+/// or less against 1.75 at the default 1400 MiB (15.7.112.43
+/// src/heap/heap-controller.cc:96-126 MaxGrowingFactor). Browsers after the
+/// first, at 254 to 326 MiB, churning a heap-heavy synthetic mix ran +40%
+/// full collections, +7% page time and +19% process CPU against the base,
+/// where every agent has 1400 MiB; the same machinery with every start at
+/// 1400 MiB matched the base, and the seven live sites showed nothing beyond
+/// their noise (lane oom422's ABAB runs, 2026-12-14). No split of one cage
+/// gives later agents V8's pacing; a cage per Browser (several isolate
+/// groups) would, and is a 0.2 question (docs/lessons/
+/// architecture-one-shared-pointer-compression-cage-is-one-budget-not-one-limit-per-agent.md).
 fn shareOfFree(granted: usize, capacity: usize) usize {
     const divisor: usize = if (granted < capacity / 8) 2 else 8;
     return @min(v8_default_old_bytes, (capacity -| granted) / divisor);
@@ -159,7 +177,7 @@ fn shareOfFree(granted: usize, capacity: usize) usize {
 
 /// The old generation's ceiling an agent starts at: its share of what is
 /// free, at least the floor - never past `cap`, its own
-/// (AgentOptions.memory_limit, or V8's) ([ruling oom422-4]).
+/// (AgentOptions.memory_limit, or V8's) ([rulings oom422-4, oom422-6]).
 pub fn startOld(cap: usize, granted: usize, capacity: usize) usize {
     return @min(cap, @max(floor_old_bytes, shareOfFree(granted, capacity)));
 }
