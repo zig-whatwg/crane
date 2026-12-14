@@ -102,7 +102,9 @@ pub fn sendError(link: *SessionLink, id: ?i64, code: i32, message: []const u8, d
     link.send(encoded);
 }
 
-fn sendNotFound(link: *SessionLink, command: *const json_rpc.Command) void {
+/// "'<method>' wasn't found", as `dispatch` answers a command no handler
+/// takes.
+pub fn sendNotFound(link: *SessionLink, command: *const json_rpc.Command) void {
     var buffer: [256]u8 = undefined;
     const text = std.fmt.bufPrint(&buffer, "'{s}' wasn't found", .{command.method}) catch "method wasn't found";
     sendError(link, command.id, @backingInt(Code.method_not_found), text, null);
@@ -133,6 +135,36 @@ pub fn dispatch(comptime Handlers: type, session: anytype, arena: Allocator, com
         }
     }
     sendNotFound(session.link, command);
+}
+
+/// Whether a handler among `Handlers` may take `method`: its domain's module
+/// has a pub fn named as the command, or a `dispatchRaw` that may (what
+/// `dispatch` would try before answering "wasn't found").
+pub fn handles(comptime Handlers: type, method: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, method, '.') orelse return false;
+    const domain_name = method[0..dot];
+    const command_name = method[dot + 1 ..];
+    inline for (@typeInfo(Handlers).@"struct".decl_names) |name| {
+        if (std.mem.eql(u8, domain_name, name)) {
+            const H = @field(Handlers, name);
+            // hasdecl: a handler module may take raw methods it has no
+            // function for (the engine's inspector domains).
+            if (comptime @hasDecl(H, "dispatchRaw")) return true;
+            // hasdecl: protocol/root.zig declares each domain pub, and each
+            // generated domain its CommandName pub (as dispatchIn probes).
+            if (comptime @hasDecl(protocol, name) and @hasDecl(@field(protocol, name), "CommandName")) {
+                const P = @field(protocol, name);
+                const which = std.meta.stringToEnum(P.CommandName, command_name) orelse return false;
+                switch (which) {
+                    // hasdecl: a command's handler is a pub fn named as the
+                    // command - what dispatchIn's same probe finds.
+                    inline else => |tag| return comptime @hasDecl(H, @tagName(tag)),
+                }
+            }
+            return false;
+        }
+    }
+    return false;
 }
 
 /// Whether `command`'s params decode as its handler's - what `dispatch`

@@ -149,6 +149,22 @@ pub fn renewTabAbort(host: *BrowserHost, tab: TabId) bool {
     return host.renewTabAbort(tab);
 }
 
+/// Any thread: whether `host`'s Browser crashed (BrowserHost.crashReason;
+/// GH #418) - its tabs are gone, and every command posted since is dropped.
+pub fn hostCrashed(host: *BrowserHost) bool {
+    // hasdecl: the stand-in host (no host API on the branch) never crashes.
+    if (comptime @hasDecl(BrowserHost, "crashReason")) return host.crashReason() != null;
+    return false;
+}
+
+/// Any thread but the Browser's: until `host`'s Browser has ended - its
+/// thread is done with everything of it, and what it held is let go (a
+/// crashed Browser ends on its own thread: BrowserHost.waitEnded; GH #420).
+pub fn waitBrowserEnded(host: *BrowserHost) void {
+    // hasdecl: the stand-in host starts no Browser.
+    if (comptime @hasDecl(BrowserHost, "waitEnded")) host.waitEnded();
+}
+
 /// Any thread: stop whatever script the Browser runs now - it is going
 /// (BrowserHost.abortAnyScript).
 pub fn abortAnyScript(host: *BrowserHost) void {
