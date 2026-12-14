@@ -851,11 +851,23 @@ test "B3: Page.reload brings back the crashed tab's session history - its entrie
     try testing.expect(!std.mem.eql(u8, keyAt(before, 1), keyAt(after, 1)));
     try testing.expectEqual(@as(usize, 36), keyAt(after, 1).len);
     try testing.expectEqualStrings(keyAt(before, 2), keyAt(after, 2));
-    // The same ids; two's transition is now "reload".
-    var expected_buffer: [512]u8 = undefined;
-    const expected = try std.mem.replaceOwned(u8, testing.allocator, history_before, "two.html typed", "two.html reload");
-    defer testing.allocator.free(expected);
-    try testing.expectEqualStrings(expected, try historyLine(f.client, a, &expected_buffer));
+    // The same ids, titles and transitions, but two's is now "reload".
+    var expected: std.ArrayList(u8) = .empty;
+    defer expected.deinit(testing.allocator);
+    var parts = std.mem.splitScalar(u8, history_before, '|');
+    var part_index: usize = 0;
+    while (parts.next()) |part| : (part_index += 1) {
+        if (part_index > 0) try expected.append(testing.allocator, '|');
+        if (part_index != 2) {
+            try expected.appendSlice(testing.allocator, part);
+            continue;
+        }
+        try testing.expect(std.mem.indexOf(u8, part, "two.html") != null);
+        try expected.appendSlice(testing.allocator, part[0 .. std.mem.lastIndexOfScalar(u8, part, ' ').? + 1]);
+        try expected.appendSlice(testing.allocator, "reload");
+    }
+    var after_buffer: [512]u8 = undefined;
+    try testing.expectEqualStrings(expected.items, try historyLine(f.client, a, &after_buffer));
 
     (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.back()\"}", a)).deinit();
     try evaluateOn(f.client, a, "[location.pathname, history.length, navigation.currentEntry.index, navigation.currentEntry.key === navigation.entries()[0].key, performance.getEntriesByType('navigation')[0].type].join('|')", "/one.html|3|0|true|back_forward");

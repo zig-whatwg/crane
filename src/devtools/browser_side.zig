@@ -106,6 +106,11 @@ pub const CrashKeep = struct {
         entries: []host_bridge.Browser.NavigationHistoryEntry,
         current: usize,
         window: ?@import("browser").viewport.WindowBounds,
+        /// The tab's session history, saved past its documents
+        /// (Browser.SavedHistory, OWNED): restored into the tab that revives
+        /// it (B3; [rulings crash420-7, -8]). Null when it could not be
+        /// saved: the revived tab starts on a history of its own.
+        history: ?host_bridge.Browser.SavedHistory = null,
     };
 
     /// Browser thread, the Browser crashed: what it keeps.
@@ -129,9 +134,11 @@ pub const CrashKeep = struct {
                 allocator.free(entries);
                 continue;
             }
-            self.tabs.append(allocator, .{ .tab = t.id, .entries = entries, .current = history.current, .window = @import("browser").viewport.windowBounds(browser.scope, t.id) }) catch {
+            var saved: ?host_bridge.Browser.SavedHistory = browser.saveSessionHistory(t.id, allocator) catch null;
+            self.tabs.append(allocator, .{ .tab = t.id, .entries = entries, .current = history.current, .window = @import("browser").viewport.windowBounds(browser.scope, t.id), .history = saved }) catch {
                 for (entries) |e| freeEntry(allocator, e);
                 allocator.free(entries);
+                if (saved) |*h| h.deinit(allocator);
             };
         }
         // A Profile's jar outlives the Browser; a Browser's own is copied.
@@ -191,6 +198,8 @@ pub const CrashKeep = struct {
     pub fn freeTab(allocator: Allocator, tab: Tab) void {
         for (tab.entries) |e| freeEntry(allocator, e);
         allocator.free(tab.entries);
+        var history = tab.history;
+        if (history) |*h| h.deinit(allocator);
     }
 
     /// Free a kept jar this keep owned (taken from it).
@@ -205,10 +214,7 @@ pub const CrashKeep = struct {
     }
 
     pub fn destroy(self: *CrashKeep) void {
-        for (self.tabs.items) |t| {
-            for (t.entries) |e| freeEntry(self.allocator, e);
-            self.allocator.free(t.entries);
-        }
+        for (self.tabs.items) |t| freeTab(self.allocator, t);
         self.tabs.deinit(self.allocator);
         if (self.jar_owned) if (self.jar) |jar| {
             jar.deinit();
