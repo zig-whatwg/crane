@@ -84,6 +84,13 @@ pub const LinkRequest = struct {
     /// Compile in the engine's live-handle accounting: for the one binary
     /// that reports it, never a product.
     handle_accounting: bool = false,
+    /// The artifact is one of many that link the engine in this one
+    /// configuration (the test executables), so what the adapter compiles of
+    /// its own is the same for every one of them: compiled once and shared
+    /// rather than into each (GitHub #445: Zig keeps a C source of an
+    /// artifact's root module apart for that artifact, and a cold `zig build
+    /// test` compiled V8's wrapper 26 times from byte-identical command lines).
+    one_of_many: bool = false,
 };
 
 /// The C++ standard library a product that links the engine holds: the

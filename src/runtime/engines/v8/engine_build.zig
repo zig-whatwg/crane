@@ -468,12 +468,29 @@ fn wrapperFlags(b: *std.Build, resolved: *const Resolved, extra: []const []const
 ///     (-DCRANE_TRACK_GLOBALS=1). It runs on every handle creation, so only
 ///     the binary that reports the count pays for it, never a browser;
 ///   - `request.link` false: the wrapper is compiled and nothing is linked -
-///     no V8 archive, no system library is read.
+///     no V8 archive, no system library is read;
+///   - `request.one_of_many` (the test executables): the wrapper is compiled
+///     apart too, as the same static library for every one of them - one
+///     compile and one cache entry, where its source compiled into each root
+///     module was compiled once per executable (GitHub #445, `addSource`).
 pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved, request: engine_build.LinkRequest) void {
     const extra: []const []const u8 = if (request.handle_accounting) &.{"-DCRANE_TRACK_GLOBALS=1"} else &.{};
-    addSource(b, module, resolved, request.thread_sanitized, extra);
+    const apart: Apart = if (request.thread_sanitized) .thread_sanitized else if (request.one_of_many) .shared else .no;
+    addSource(b, module, resolved, apart, extra);
     if (request.link) addLinkInputs(b, module, resolved);
 }
+
+/// Where the wrapper's source is compiled (`addSource`).
+const Apart = enum {
+    /// Into the artifact's root module: one artifact's own compile.
+    no,
+    /// Into a static library of its own that every artifact of the link
+    /// shares (`request.one_of_many`), compiled exactly as into the root
+    /// module - the module's target, mode and C sanitizer.
+    shared,
+    /// Into a static library, uninstrumented (`request.thread_sanitized`).
+    thread_sanitized,
+};
 
 /// The V8 wrapper's source and headers on `module`: v8_wrapper.cpp with
 /// wrapperFlags, then the include directories. The three directories of
@@ -507,25 +524,36 @@ pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved,
 /// the __cxa_guard functions: CRANE_V8_WRAPPER_APART_FOR_TSAN gives
 /// v8_wrapper.cpp weak ones that keep libc++abi's from being linked, so the
 /// runtime's win (see there).
-fn addSource(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved, apart: bool, extra: []const []const u8) void {
-    if (apart) {
-        const wrapper = b.addLibrary(.{
-            .name = "v8_wrapper",
-            .linkage = .static,
-            .root_module = b.createModule(.{
-                .target = module.resolved_target,
-                .optimize = module.optimize orelse .Debug,
-                .link_libc = true,
-                .sanitize_c = .off,
-            }),
-        });
-        const flags = std.mem.concat(b.allocator, []const u8, &.{ extra, &.{"-DCRANE_V8_WRAPPER_APART_FOR_TSAN=1"} }) catch @panic("OOM");
-        addSourceTo(b, wrapper.root_module, resolved, flags);
-        module.linkLibrary(wrapper);
-        module.link_libc = true;
-        return;
-    }
-    addSourceTo(b, module, resolved, extra);
+///
+/// `.shared` (the test executables, GitHub #445): Zig compiles a C source of
+/// an artifact's root module for that artifact alone - a cold `zig build
+/// test` compiled v8_wrapper.cpp 26 times, from byte-identical command lines,
+/// into 26 cache entries (server2, 0.57 GB and 25 needless compiles). As a
+/// static library of identical configuration in every executable it is one
+/// compile, which the others find in the cache. The library is compiled as
+/// the root module would compile it: the same target and mode, and the
+/// module's C sanitizer (in Debug, -fsanitize=undefined), whose runtime the
+/// executable links once - so the library bundles none. Nothing else changes:
+/// the executable references the wrapper's symbols, so the linker takes the
+/// one object whole, as before.
+fn addSource(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved, apart: Apart, extra: []const []const u8) void {
+    if (apart == .no) return addSourceTo(b, module, resolved, extra);
+    const sanitized = apart == .thread_sanitized;
+    const wrapper = b.addLibrary(.{
+        .name = "v8_wrapper",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = module.resolved_target,
+            .optimize = module.optimize orelse .Debug,
+            .link_libc = true,
+            .sanitize_c = if (sanitized) .off else module.sanitize_c,
+        }),
+    });
+    if (!sanitized) wrapper.bundle_ubsan_rt = false;
+    const flags = if (sanitized) std.mem.concat(b.allocator, []const u8, &.{ extra, &.{"-DCRANE_V8_WRAPPER_APART_FOR_TSAN=1"} }) catch @panic("OOM") else extra;
+    addSourceTo(b, wrapper.root_module, resolved, flags);
+    module.linkLibrary(wrapper);
+    module.link_libc = true;
 }
 
 /// `addSource`'s compile of v8_wrapper.cpp into `module`.
