@@ -8705,6 +8705,9 @@ fn trainRepo(ar: Allocator, g: *FakeGit) !void {
     try g.put(ar, "merge-base --is-ancestor main " ++ sha_t, "");
     try g.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths);
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_b ++ " " ++ sha_t, "src/css/c.zig\x00tests/css/c_test.zig\x00");
+    // A run at the train tree read as the lane's own evidence (no train
+    // stands for it): what differs from the tip is lane2's.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_t ++ " " ++ sha_b, "src/css/c.zig\x00tests/css/c_test.zig\x00");
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_c ++ " " ++ sha_t, "docs/lessons/l.md\x00src/dom/a.zig\x00tests/dom/a_test.zig\x00");
     try g.put(ar, "show " ++ sha_c ++ ":tests/wpt_0_1_worklist.txt", "");
     try g.put(ar, gate2_diff_key, gate2_neutral_diff);
@@ -8846,6 +8849,8 @@ test "the check: a train counts for a member only when git shows it is main plus
     try trainRepo(ar, &g);
     const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, "train x\n", &.{}), held_text, train_policy);
     try testing.expect(reportHas(&r, "REFUSED train file train-3333333333/train.txt", "line 1"));
+    // Its runs are then read as the lane's own, and lane2's files refuse them.
+    try testing.expect(reportHas(&r, "MISSING zig build test on macos", "src/css/c.zig (a file the lane changes"));
 }
 
 test "WPT areas: two members' A/B plans overlap when either is WIDE, a directory nests in the other's, or they share a Crane test; a sample-only plan has no area of its own (lane gate2)" {
