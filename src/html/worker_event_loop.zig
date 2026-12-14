@@ -49,6 +49,7 @@
 //! same (`SuspendClock`).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -113,6 +114,8 @@ pub const WorkerEventLoop = struct {
     /// of it, so the loop's end frees what is still linked; it ends after
     /// the agent (WorkerThread), when nothing can run them any more.
     microtasks: ?*QueuedMicrotask = null,
+    /// What a test build holds (`WaitProbe`); nothing outside one.
+    probe: if (builtin.is_test) WaitProbe else void = if (builtin.is_test) .{} else {},
 
     /// The most a turn waits while the engine or the network has work in
     /// flight that will finish without posting to the sink.
@@ -253,7 +256,9 @@ pub const WorkerEventLoop = struct {
         // same way. A worker with no DevTools relay has no channel
         // (`inspector` null): this reads the field and goes on.
         if (self.tasks.items.len == 0 and !self.inspectorHasPosted()) {
-            if (self.waitBound()) |bound| {
+            const wait_bound = self.waitBound();
+            if (comptime builtin.is_test) if (self.probe.before_wait) |hold| hold.call(hold.context);
+            if (wait_bound) |bound| {
                 if (bound > 0) self.sink.waitForWork(bound);
             } else self.sink.waitForWork(null);
         }
@@ -578,6 +583,26 @@ pub const SuspendClock = struct {
 /// A host microtask in the agent's queue, until it runs - linked into its
 /// loop's list (`WorkerEventLoop.microtasks`), which frees it if the agent
 /// ends without running it.
+/// What a test build holds of a worker loop
+/// (tests/html/workers/worker_loop_lost_wake_test.zig): named only in the
+/// `probe` field's test branch, so a build that is not a test never
+/// analyzes it (docs/lessons/testing-a-test-only-type-in-a-release-build-
+/// renumbers-zigs-generic-names.md).
+const WaitProbe = struct {
+    /// Called on the loop's thread when a turn has looked at everything it
+    /// waits for and is about to wait (step 5): a test lands a bare notify
+    /// there - the network thread's news of a fetch, the engine's task
+    /// posted from another thread - the moment a wait that reads the wake
+    /// word itself would sleep through. Set before the loop turns.
+    before_wait: ?runtime.task_sink.Hold = null,
+};
+
+comptime {
+    // No byte of a worker loop outside a test build, and no instruction:
+    // the hold is called only under `if (comptime builtin.is_test)`.
+    if (!builtin.is_test and @sizeOf(@FieldType(WorkerEventLoop, "probe")) != 0) @compileError("a worker loop's probe takes a byte outside a test build");
+}
+
 const QueuedMicrotask = struct {
     task: Microtask,
     allocator: Allocator,
