@@ -65,7 +65,18 @@ pub fn prepareToRunScript(realm: Context) Error!ScriptScope {
     // entryRealm() reads - on its agent's stack.
     const entered = try support.enter(realm);
     const prepared = protocol_agents.preparedScriptsOf(entered.isolate);
-    if (prepared) |count| count.* += 1;
+    if (prepared) |count| {
+        // [memory_limit] A killed agent runs no script - its script reached
+        // its memory limit (memory_limit.zig; GH #418): "do not run", as HTML
+        // "check if we can run script" answers for scripting disabled. One
+        // load of the record the count is on.
+        const record: *protocol_agents.AgentRecord = @alignCast(@fieldParentPtr("prepared_scripts", count));
+        if (record.memory_limit.isExceeded()) {
+            entered.leave();
+            return error.OperationFailed;
+        }
+        count.* += 1;
+    }
     // 2. (The currently running task's script evaluation environment settings
     // object set is the host event loop's; Crane's records none.)
     return .{ .isolate = entered.isolate, .entered_isolate = entered.entered_isolate, .scope = entered.scope, .prepared = prepared };

@@ -505,7 +505,11 @@ test "an install event that fails leaves the worker redundant and removes a new 
     recorder.log.clearRetainingCapacity();
 
     try registry.lifecycleEventDone(recorder.lifecycle.items[0].op, true);
-    try recorder.expectLog(&.{ "1: worker 4 redundant", "1: installing = 0" });
+    // Install step 12.2's installing = null is posted before 12.1's
+    // statechange to "redundant": the realm's reactions to the statechange
+    // read installing as null, as Chrome, Firefox and Safari show it (GH
+    // #419; registry.zig installFinish says why).
+    try recorder.expectLog(&.{ "1: installing = 0", "1: worker 4 redundant" });
     try testing.expect(registry.getRegistration("https://example.com", "https://example.com/s/") == null);
     try testing.expectEqual(worker_id, recorder.terminated.items[0]);
     // Its thread's end frees what is left of it.

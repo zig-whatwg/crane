@@ -146,6 +146,9 @@ pub const BrowserAdapter = struct {
             timeout_ms,
             .window,
         ) catch |err| {
+            // The page crashed its Browser (GH #418): the child ends, and its
+            // supervisor journals the file CRASH (main.zig).
+            if (err == error.RendererCrashed) return err;
             // Convert error to TestResult
             var error_result = try test_harness.TestResult.init(self.allocator, test_path);
             error_result.status = .@"error";
@@ -175,6 +178,9 @@ pub const BrowserAdapter = struct {
             timeout_ms,
             .window,
         ) catch |err| {
+            // The page crashed its Browser (GH #418): the child ends, and its
+            // supervisor journals the file CRASH (main.zig).
+            if (err == error.RendererCrashed) return err;
             // Convert error to TestResult
             var error_result = try test_harness.TestResult.init(self.allocator, test_path);
             error_result.status = .@"error";
@@ -194,6 +200,7 @@ pub const BrowserAdapter = struct {
         timeout: config.Timeout,
     ) !test_harness.TestResult {
         const result = self.wpt_browser.runCrashtest(test_path, test_url, timeout.toMillis()) catch |err| {
+            if (err == error.RendererCrashed) return err;
             var error_result = try test_harness.TestResult.init(self.allocator, test_path);
             error_result.status = .@"error";
             error_result.crashtest = true;

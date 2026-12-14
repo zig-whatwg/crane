@@ -1,0 +1,12 @@
+# Spec Compliance: Before ruling what a crash keeps, find when each browser sends the write
+
+**Date**: 2026-12-13
+**Lesson**: "Lost, as a crashed renderer's are" is a claim about another process's state: read the engine's code for the IPC that carries the write and when it is sent before deciding what survives a crash.
+
+**Why**: In a multi-process browser a renderer's write lives where its IPC put it. Chrome's renderer sends each localStorage write to the browser process at the call (third_party/blink/renderer/modules/storage/cached_storage_area.cc, CachedStorageArea::SetItem: `remote_area_->Put(...)` inline, no batching). Safari's web process does the same to the network process (Source/WebKit/WebProcess/WebStorage/StorageAreaMap.cpp, StorageAreaMap::setItem: `sendWithAsyncReply(Messages::NetworkStorageManager::SetItem(...))` inline). So a write made seconds before an out-of-memory crash outlives the renderer. HTML 8.1.4.5 ("killing scripts") stops a script without undoing what it did. Crane batches a task's writes until the task ends (Firefox's LSSnapshot model, conc1 #413-5b), so where a crash falls relative to that checkpoint is Crane's choice, and it must follow the browsers.
+
+**What Happened**: Lane oom418 (GH #418) made a crashed Browser drop its crashing task's localStorage writes - "as a crashed renderer's are" - with no engine source read. A ruling was cited for it, though that ruling was a file grant. The escalated run found that this premise was behind a flaky test, and it was about to build more on it: `CachedAreas.abandon()`, which drops every record unapplied. It read Chrome and WebKit first. Both send the write at the call. Main reversed the semantics ([ruling oom418-18], KEEP): the killed task's end runs its storage checkpoint as any task's end does, which applies its writes and tells the other Browsers. The fix shrank to a revert, and the flake's root went with it, since nothing is pending once the kill's task has ended.
+
+**Fix**: For any crash or abort semantics, find the write's path in each engine: the call that sends it (mojo Put, WebKit's IPC send, Gecko's PBackground message) and when it runs - at the call, at a task's end, on a timer. Quote the function. Then ask main with the evidence (golden rule 2), before code.
+
+**Takeaway**: **What survives a crash is decided by when the write left the dying process - read that call in each engine, never assume it from the word "crash".**

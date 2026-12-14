@@ -445,6 +445,15 @@ pub const TargetDomain = struct {
         // between, a server's stop included (GH #199: posted later, from
         // CreatedTab, it could come after the context's uninstall).
         const page = if (target.type == .tab) (target.partner orelse target) else target;
+        // A crashed tab (GH #418): its renderer is gone, so nothing is left
+        // to close on a Browser thread - the target goes now, its sessions'
+        // detachedFromTarget and the discoverers' targetDestroyed, as Chrome
+        // closes a crashed tab's target (tmp/oom418-probe
+        // result-chrome-attach.txt: {success: true}, then those events).
+        if (page.crashed) {
+            server.removeTarget(page, true);
+            return .{ .success = true };
+        }
         if (page.pending != null) {
             // Read before the cancel: it removes (frees) the target.
             const side = page.context.side;
@@ -461,13 +470,24 @@ pub const TargetDomain = struct {
         // holds, a dialog open in it, the script it runs now
         // (host_bridge.abortTabScript: its own, never another tab's) - and
         // then it closes (GH #130).
+        //
+        // The close goes at the Browser loop's next task boundary
+        // (BrowserHost.postUrgent): none of the tab's queued tasks or due
+        // timers runs ahead of it, as none runs once Chrome has ended the
+        // tab's frame. As an ordinary command it waited for the next turn,
+        // behind the tab's queued tasks and every due timer of the turn's
+        // timer step - 0.75 s for a page of 20 busy intervals, 6 to 13 s on
+        // live sites, while every other tab of the Browser waited too (GH
+        // #417; tests/devtools/cdp417_closed_tab_timers_test.zig). It is
+        // posted before the abort, so the boundary that follows the stopped
+        // script finds it.
         const side = target.context.side;
         server.markClosing(target.context, target.tab);
         server.releaseBlockingHolds(target.context, target.tab);
         _ = host_bridge.answerUserPrompt(side.host, target.tab, false, "");
+        CloseTabTask.postUrgent(side, target.tab);
         host_bridge.abortTabScript(side.host, target.tab);
         server.watchAbort(target.context, target.tab);
-        CloseTabTask.post(side, target.tab);
         return .{ .success = true };
     }
 
@@ -764,6 +784,15 @@ const CloseTabTask = struct {
         const task = side.allocator.create(CloseTabTask) catch return;
         task.* = .{ .side = side.retain(), .tab = tab };
         _ = side.host.post(task, run, drop);
+    }
+
+    /// `post` at the next task boundary (BrowserHost.postUrgent), for a tab
+    /// that is made: a tab not made yet is closed behind its making, in
+    /// order (`post`).
+    fn postUrgent(side: *browser_side.BrowserSide, tab: host_bridge.TabId) void {
+        const task = side.allocator.create(CloseTabTask) catch return;
+        task.* = .{ .side = side.retain(), .tab = tab };
+        _ = side.host.postUrgent(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {

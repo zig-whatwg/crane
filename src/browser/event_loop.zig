@@ -175,6 +175,20 @@ pub const EventLoop = struct {
     fetches: ?*AgentFetches = null,
     /// The fetches whose network wakes this loop's sink (`wireFetches`).
     wired_fetches: ?*AgentFetches = null,
+    /// HTML 8.1.4.5: the agent's script reached its memory limit and the
+    /// engine killed it (the host's AgentHost.memory_limit_exceeded, set by
+    /// HostHooks.scriptExceededMemoryLimit; GH #418). Once it is set the
+    /// loop runs nothing more - no task, timer, engine task or rendering
+    /// step - and waits for nothing: read after every task and checkpoint
+    /// and before every wait (`agentKilled`), so a killed script that unwinds
+    /// into a turn ends the turn at once and the host's spin sees the crash
+    /// (Browser.crashed). What is still queued goes with the loop's end,
+    /// dropped. Null for a loop whose host keeps no such flag.
+    memory_limit_exceeded: ?*const std.atomic.Value(bool) = null,
+    /// A timer callback's script killed the agent, as `afterTimerTask`'s
+    /// check found: the timer poll running now stops (`killedAfterTimer`
+    /// reads it, so a callback costs one load of the flag; GH #418).
+    timer_poll_stopped: bool = false,
 
     /// The documents the back/forward cache holds, each with the tasks that
     /// wait for it (`suspendDocument`), in the order they were suspended.
@@ -289,6 +303,13 @@ pub const EventLoop = struct {
     /// with no Browser heap (a test's). BORROWED from the Browser's scope,
     /// which outlives the loop.
     heap: ?*runtime.heap.Engine = null,
+
+    /// The Browser's published cached localStorage areas (its scope's
+    /// `storage_checkpoint`, BORROWED with the scope, which outlives the
+    /// loop), checkpointed at the end of each task (`endOfTask`; GH #413,
+    /// lane conc1 #413-5b, [ruling conc1-71]). Null for a loop with no
+    /// Browser (a test's).
+    storage_checkpoint: ?*const std.atomic.Value(?*anyopaque) = null,
 
     /// When the heap's next empty span is old enough to decommit (the
     /// engine's ms clock), or null: none is aging.
@@ -813,6 +834,8 @@ pub const EventLoop = struct {
     pub fn runOnceBlocking(self: *Self, max_wait_ms: u64) bool {
         // Don't process tasks or timers when frozen (bfcache support)
         if (self.frozen) return false;
+        // Nor for a killed agent: its Browser has crashed (`agentKilled`).
+        if (self.agentKilled()) return false;
 
         // Prevent reentrancy
         if (self.in_run_once) return false;
@@ -847,6 +870,9 @@ pub const EventLoop = struct {
         // other threads posted, taken into the queue now.
         self.takePosted();
         if (self.runQueuedTasks()) did_work = true;
+        // A task's script reached the agent's memory limit: the turn ends
+        // here, waiting for nothing (`agentKilled`).
+        if (self.agentKilled()) return true;
         // Step 2a: a refresh moment the drain passed has its rendering
         // opportunity now, its task queued where the drain marked the moment
         // (`render_mark`, this turn's), not when the frame clock's timer of
@@ -857,6 +883,7 @@ pub const EventLoop = struct {
         // batch, each followed by a microtask checkpoint, since it may have
         // settled a promise - d8's ProcessMessages does the same).
         if (engine.runEngineTasks(self.agent)) did_work = true;
+        if (self.agentKilled()) return true;
 
         // Step 2b': the collected trees the agent queued for teardown -
         // between tasks, never inside script (runtime.gc.DeferredTeardown).
@@ -939,6 +966,9 @@ pub const EventLoop = struct {
         // message ahead of a setTimeout(0) (one batch: what these post waits
         // for the next turn).
         if (self.runPosted()) did_work = true;
+        // Before step 4's wait: a posted task's script may have reached the
+        // agent's memory limit (`agentKilled`).
+        if (self.agentKilled()) return true;
 
         // Step 4: wait for a timer, a post or I/O, and run the timer
         // callbacks - each a task, followed by a microtask checkpoint (HTML
@@ -982,7 +1012,10 @@ pub const EventLoop = struct {
         // ran at once (tests/html/rep2_window_wake_test.zig).
         const wait_cap_ms = if (did_work or !self.sleeps_when_idle) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
-            const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer };
+            // After each timer's task, its end and its task boundary
+            // (`afterTimerTask`), then whether its script killed the agent:
+            // the timers still due never fire (GH #418).
+            const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer, .stop = killedAfterTimer };
             var start = self.nowNs();
             // Anything already due fires now, rather than after a wait. A
             // poll that fired anything ends the step, as the backend's own
@@ -1047,6 +1080,9 @@ pub const EventLoop = struct {
             self.noteWork(start, turn_now);
         }
 
+        // A timer's script reached the agent's memory limit: nothing more
+        // (`agentKilled`).
+        if (self.agentKilled()) return true;
         // Step 5: the microtasks the timer callbacks queued.
         self.endOfTask();
 
@@ -1270,6 +1306,9 @@ pub const EventLoop = struct {
     ///   while the back/forward cache holds the page - until its document is
     ///   fully active again;
     /// - gone: dropped, its `drop` freeing what it carries.
+    ///
+    /// Once a task's script reaches the agent's memory limit, the rest of
+    /// the batch never runs (`agentKilled`; GH #418).
     fn runPostedWith(self: *Self, classify: Classify, after: AfterTask) bool {
         var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
         defer posted.deinit(self.allocator);
@@ -1279,7 +1318,16 @@ pub const EventLoop = struct {
         const real = self.documents_are_real;
         self.documents_are_real = classify == classifyTask;
         defer self.documents_are_real = real;
-        for (posted.items) |item| {
+        for (posted.items, 0..) |item, i| {
+            // The agent was killed by a task before this one: this task and
+            // the rest are dropped here, each freeing what it carries, as
+            // the loop's end drops what is still queued - taken from the
+            // sink, they are no longer the sink's to drop.
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                for (posted.items[i..]) |rest| rest.drop(rest.data);
+                break;
+            }
             const task = taskOfPosted(item);
             if (task.document == null) {
                 self.runTask(task, after);
@@ -1331,6 +1379,13 @@ pub const EventLoop = struct {
         return !queue.isEmpty() or queue.finalizersWaiting();
     }
 
+    /// Whether the loop's agent is killed - its script reached its memory
+    /// limit (`memory_limit_exceeded`): one load, at every task boundary.
+    pub inline fn agentKilled(self: *const Self) bool {
+        const flag = self.memory_limit_exceeded orelse return false;
+        return flag.load(.acquire);
+    }
+
     /// HTML "perform a microtask checkpoint", the agent's.
     fn checkpoint(self: *Self) void {
         engine.performMicrotaskCheckpoint(self.agent) catch {};
@@ -1342,6 +1397,27 @@ pub const EventLoop = struct {
     /// it (allocator-hardening design 3.5).
     fn endOfTask(self: *Self) void {
         self.checkpoint();
+        // The task's localStorage writes reach the Profile's shared areas
+        // now, after its microtask checkpoint: Firefox's stable state, where
+        // CycleCollectedJSContext::AfterProcessTask runs LSSnapshot::Run
+        // (xpcom/base/CycleCollectedJSContext.cpp; GH #413, #413-5b,
+        // [rulings conc1-71, conc1-72]). One load, no call, while the
+        // Browser has no cached areas.
+        //
+        // A killed agent's too - the end of the task whose script reached
+        // the memory limit (GH #418, [ruling oom418-18]): the writes its
+        // script made before the kill are kept and told to the other
+        // Browsers, as the browsers keep them. Chrome's renderer sends each
+        // write to the browser process at the call (third_party/blink/
+        // renderer/modules/storage/cached_storage_area.cc, CachedStorageArea
+        // ::SetItem: remote_area_->Put inline) and Safari's web process to
+        // the network process (Source/WebKit/WebProcess/WebStorage/
+        // StorageAreaMap.cpp, StorageAreaMap::setItem: sendWithAsyncReply of
+        // NetworkStorageManager::SetItem inline), so a write made before the
+        // renderer dies outlives it; and HTML 8.1.4.5 ("killing scripts")
+        // stops a script without undoing what it did. Zig only - no script
+        // runs - before the loop's crashed check.
+        if (self.storage_checkpoint) |slot| if (slot.load(.acquire)) |areas| dom.storage_checkpoint.flush(areas);
         if (self.heap) |h| h.purge();
     }
 
@@ -1356,7 +1432,57 @@ pub const EventLoop = struct {
     /// The checkpoint after a timer's task (NativeTimerManager.AfterEach).
     fn checkpointAfterTimer(context: *anyopaque) void {
         const self: *Self = @ptrCast(@alignCast(context));
-        self.endOfTask();
+        self.afterTimerTask(checkpointAfterTask);
+    }
+
+    /// The end of a timer callback's task, and the task boundary after it.
+    /// Each timer callback is a task of its own (HTML 8.6, the timer
+    /// initialization steps queue a global task on the timer task source for
+    /// each expiry; 8.1.7.3 runs one task per iteration), so the boundary
+    /// after one is where the
+    /// event loop's urgent work runs, as drainTasks runs it between the
+    /// page's queued tasks: the browser's own commands other threads post
+    /// urgent (TaskSink.postUrgent: a navigation, Target.closeTarget's
+    /// close) and the steps in parallel (`runBetweenTasks`). The order per
+    /// callback: its microtask checkpoint, then its storage checkpoint (both
+    /// `after`, endOfTask), then runBetweenTasks. A check that the agent was
+    /// stopped as crashed (GH #418) goes between the two, after `after` and
+    /// before runBetweenTasks.
+    ///
+    /// Before, the timer step fired every due timer back to back, and urgent
+    /// work waited for the batch: a closed tab's busy timers ran on for 0.75
+    /// to 13 s ahead of its close, and every other tab of the Browser waited
+    /// with them (GH #417). Chromium's renderer scheduler chooses its next
+    /// task at every task boundary, from the highest-priority queue first,
+    /// and while an urgent message is pending it puts the IPC queue above
+    /// the page's tasks, timers included (third_party/blink/renderer/
+    /// platform/scheduler/main_thread/main_thread_scheduler_impl.cc,
+    /// should_prioritize_ipc_tasks; the mechanism TaskSink.postUrgent
+    /// cites; BSD-3, the design, not the code). The check is one length and
+    /// two atomic loads (`betweenTasksWaiting`).
+    fn afterTimerTask(self: *Self, after: AfterTask) void {
+        after(self);
+        // The callback's script killed the agent: no urgent work runs after
+        // it, and the poll stops (`killedAfterTimer` reads what this check
+        // found; GH #418).
+        if (self.agentKilled()) {
+            @branchHint(.unlikely);
+            self.timer_poll_stopped = true;
+            return;
+        }
+        if (self.betweenTasksWaiting()) {
+            @branchHint(.unlikely);
+            _ = self.runBetweenTasks(after);
+        }
+    }
+
+    /// After a timer's task and its boundary: whether the poll stops, the
+    /// task's script having killed the agent - what `afterTimerTask`'s check
+    /// of the flag found, read again from no atomic (NativeTimerManager.
+    /// AfterEach.stop).
+    fn killedAfterTimer(context: *anyopaque) bool {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.timer_poll_stopped;
     }
 
     /// Run the tasks queued so far, each followed by a microtask checkpoint
@@ -1462,6 +1588,14 @@ pub const EventLoop = struct {
         }
         var progressed = false;
         while (self.drain_read < end or self.input_read < input_end) {
+            // A task's script reached the agent's memory limit: the drain
+            // ends at this boundary, and what it has not read stays queued -
+            // moved down below with what was queued meanwhile - for the
+            // loop's end to drop (`agentKilled`).
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                break;
+            }
             // What runs between tasks, first: at every boundary, the steps
             // in parallel and the urgent posts that came meanwhile
             // (`between_tasks`).
@@ -1549,7 +1683,7 @@ pub const EventLoop = struct {
             }
         }
         // And at the boundary after the last task (or with none queued).
-        if (self.betweenTasksWaiting()) {
+        if (!self.agentKilled() and self.betweenTasksWaiting()) {
             if (self.runBetweenTasks(after)) progressed = true;
         }
         // The tasks queued during the drain follow the waiting ones.
@@ -1595,6 +1729,13 @@ pub const EventLoop = struct {
         // stays listed) is not asked again until a step has run.
         var pump_idle = false;
         while (true) {
+            // A step's script reached the agent's memory limit: nothing more
+            // runs between tasks - what is left in `between_tasks` and the
+            // sink goes with the loop's end, dropped (`agentKilled`; GH #418).
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                return ran;
+            }
             if (!pump_idle) if (self.fetches) |fetches| if (fetches.hasNavigationNews()) {
                 if (fetches.pump()) {
                     after(self);
@@ -1603,6 +1744,11 @@ pub const EventLoop = struct {
             };
             if (self.sink.hasUrgent()) self.takeUrgent();
             if (self.between_tasks.items.len == 0) return ran;
+            // The pump's news may have run script too.
+            if (self.agentKilled()) {
+                @branchHint(.unlikely);
+                return ran;
+            }
             const task = self.between_tasks.orderedRemove(0);
             self.runTask(task, after);
             ran = true;
@@ -2876,6 +3022,127 @@ test "an urgent post runs at the next task boundary, ahead of the page's queued 
     try testing.expect(loop.taskSink().hasPosted());
     try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
     try testing.expectEqualStrings("aUbcX", log.items);
+}
+
+test "a timer callback's task boundary runs the urgent posts before the next due timer's callback" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    const timers = try TimerManager.init(testing.allocator);
+    defer timers.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    // Two timers due in one poll; the first one's callback posts urgent work
+    // (as Target.closeTarget posts its close, GH #417).
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    var a: Ordered = .{ .log = &log, .name = 'a', .posts_urgent = &urgent, .loop = &loop };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = timers.setTimeout(0, &Ordered.run, &a);
+    _ = timers.setTimeout(0, &Ordered.run, &b);
+    const Hook = struct {
+        fn run(context: *anyopaque) void {
+            const self: *EventLoop = @ptrCast(@alignCast(context));
+            self.afterTimerTask(noCheckpoint);
+        }
+    };
+    try testing.expect(timers.pollEach(.{ .context = &loop, .run = Hook.run }));
+    // Each timer callback is a task (HTML 8.1.7.3): the urgent post runs at
+    // the boundary after a's, before b's.
+    try testing.expectEqualStrings("aUb", log.items);
+    try testing.expect(!loop.taskSink().hasUrgent());
+}
+
+/// An `Ordered` task whose script reaches the agent's memory limit: it runs,
+/// then the agent is killed (HostHooks.scriptExceededMemoryLimit sets the
+/// flag the loop reads; GH #418).
+const Killer = struct {
+    ordered: Ordered,
+    killed: *std.atomic.Value(bool),
+
+    fn run(data: ?*anyopaque) void {
+        const self: *Killer = @ptrCast(@alignCast(data.?));
+        Ordered.run(&self.ordered);
+        self.killed.store(true, .release);
+    }
+
+    fn drop(data: ?*anyopaque) void {
+        const self: *Killer = @ptrCast(@alignCast(data.?));
+        Ordered.drop(&self.ordered);
+    }
+
+    fn posted(self: *Killer) runtime.CrossThreadTask {
+        return .{ .run = &run, .drop = &drop, .data = self, .source = .internal };
+    }
+};
+
+test "a posted batch drops its rest once a task in it kills the agent: none of it runs after the kill" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    loop.memory_limit_exceeded = &killed;
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    var c: Ordered = .{ .log = &log, .name = 'c' };
+    _ = loop.taskSink().post(a.posted());
+    _ = loop.taskSink().post(b.posted());
+    _ = loop.taskSink().post(c.posted());
+    try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
+    try testing.expectEqualStrings("a", log.items);
+    // Taken from the sink, the rest are dropped there, each freeing what it
+    // carries.
+    try testing.expect(b.dropped and c.dropped);
+    try testing.expect(!a.ordered.dropped);
+}
+
+test "the steps between tasks stop once one of them kills the agent: the urgent posts behind it stay for the loop's end to drop" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    loop.memory_limit_exceeded = &killed;
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = loop.taskSink().postUrgent(a.posted());
+    _ = loop.taskSink().postUrgent(b.posted());
+    try testing.expect(loop.runBetweenTasks(noCheckpoint));
+    try testing.expectEqualStrings("a", log.items);
+    try testing.expect(!b.dropped);
+    try testing.expectEqual(@as(usize, 1), loop.between_tasks.items.len);
+    // A killed loop runs none of them again.
+    try testing.expect(!loop.runBetweenTasks(noCheckpoint));
+    try testing.expectEqualStrings("a", log.items);
+}
+
+test "a timer callback that kills the agent ends the poll: no urgent post runs at its boundary, and no other due timer fires" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    loop.memory_limit_exceeded = &killed;
+    const timers = try TimerManager.init(testing.allocator);
+    defer timers.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    // The first due timer's callback posts urgent work, then its script
+    // reaches the memory limit.
+    var urgent: Ordered = .{ .log = &log, .name = 'U' };
+    var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a', .posts_urgent = &urgent, .loop = &loop }, .killed = &killed };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    _ = timers.setTimeout(0, &Killer.run, &a);
+    _ = timers.setTimeout(0, &Ordered.run, &b);
+    const Hook = struct {
+        fn run(context: *anyopaque) void {
+            const self: *EventLoop = @ptrCast(@alignCast(context));
+            self.afterTimerTask(noCheckpoint);
+        }
+    };
+    try testing.expect(timers.pollEach(.{ .context = &loop, .run = Hook.run, .stop = EventLoop.killedAfterTimer }));
+    try testing.expectEqualStrings("a", log.items);
+    // The urgent post stays in the sink, for the loop's end to drop; b stays
+    // armed, for the timers' end.
+    try testing.expect(loop.taskSink().hasUrgent());
+    try testing.expectEqual(@as(usize, 1), timers.getActiveTimerCount());
 }
 
 test "an in-parallel step or an urgent post with no task queued runs at the drain, and is work waiting until then" {

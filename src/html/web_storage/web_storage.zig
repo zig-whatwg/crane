@@ -92,6 +92,18 @@ pub const Storage = struct {
     /// Quota limit in bytes (default: 5 MiB)
     quota: u64,
 
+    /// A Browser of a Profile (GH #413, lane conc1 #413-5, #413-5b): `map`
+    /// is its cached copy of the Profile's shared area, whose writes the
+    /// area's record keeps until its checkpoint (storage.cached_area). Null
+    /// `cached`: `map` is all there is (a Browser with no Profile, session
+    /// storage). This Storage holds a reference in the area until its
+    /// `deinit`.
+    cached: ?*storage_standard.CachedArea = null,
+    cached_areas: ?*storage_standard.CachedAreas = null,
+    /// The storage key of the Window this Storage is for (OWNED), kept from
+    /// the getter so a write's broadcast parses none (GH #413, #413-5b).
+    storage_key: ?storage_standard.StorageKey = null,
+
     const Self = @This();
 
     /// Default quota per storage type (5 MiB per spec)
@@ -139,6 +151,10 @@ pub const Storage = struct {
         if (self.origin_owned) {
             self.allocator.free(self.origin);
         }
+        if (self.cached) |area| self.cached_areas.?.release(area);
+        self.cached = null;
+        if (self.storage_key) |*storage_key| storage_key.deinit();
+        self.storage_key = null;
     }
 
     /// Set the event broadcaster for cross-window notifications
@@ -494,7 +510,33 @@ pub fn getLocalStorage(
     const proxy_map = proxy_map_result orelse return error.SecurityError;
 
     // Step 4-5: Create and return Storage object
-    return Storage.init(allocator, proxy_map, .local, key.origin);
+    var key_copy = key.clone(allocator) catch return error.OutOfMemory;
+    errdefer key_copy.deinit();
+    var storage = try Storage.init(allocator, proxy_map, .local, key.origin);
+    storage.storage_key = key_copy;
+    return storage;
+}
+
+/// localStorage for a Browser of a Profile (GH #413, lane conc1 #413-5):
+/// a Storage over the Browser's cached copy of the Profile's shared area
+/// (`areas`, its own; storage.cached_area), its writes reaching the shared
+/// area at the area's checkpoint (#413-5b). HTML 12.2.3's steps as
+/// `getLocalStorage`'s: "obtain a storage key" failing is a SecurityError.
+pub fn getLocalStorageCached(
+    allocator: std.mem.Allocator,
+    user_agent_storage: *storage_standard.UserAgentStorage,
+    areas: *storage_standard.CachedAreas,
+    key: storage_standard.StorageKey,
+) StorageError!Storage {
+    const area = (areas.acquire(user_agent_storage, key) catch return error.OutOfMemory) orelse return error.SecurityError;
+    errdefer areas.release(area);
+    var key_copy = key.clone(allocator) catch return error.OutOfMemory;
+    errdefer key_copy.deinit();
+    var storage = try Storage.init(allocator, area.proxy(areas.allocator), .local, key.origin);
+    storage.cached = area;
+    storage.cached_areas = areas;
+    storage.storage_key = key_copy;
+    return storage;
 }
 
 /// Get sessionStorage for a storage key, in a top-level traversable's
@@ -518,7 +560,11 @@ pub fn getSessionStorage(
     const proxy_map = proxy_map_result orelse return error.SecurityError;
 
     // The Storage object reports the origin, not the key.
-    return Storage.init(allocator, proxy_map, .session, key.origin);
+    var key_copy = key.clone(allocator) catch return error.OutOfMemory;
+    errdefer key_copy.deinit();
+    var storage = try Storage.init(allocator, proxy_map, .session, key.origin);
+    storage.storage_key = key_copy;
+    return storage;
 }
 
 /// Storage "legacy-clone a traversable storage shed", steps 1.1-1.3: the

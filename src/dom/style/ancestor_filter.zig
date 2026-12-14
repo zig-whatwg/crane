@@ -29,6 +29,7 @@
 //! - the walk holds ancestors of document-tree elements only; an element
 //!   in a shadow tree, and every read outside the walk, uses no filter.
 const std = @import("std");
+const builtin = @import("builtin");
 const selector = @import("selector");
 const infra = @import("infra");
 const runtime = @import("runtime");
@@ -121,8 +122,15 @@ fn compoundAllowsFilter(compound: *const selector.CompoundSelector) bool {
 /// leaves them (Blink's SelectorFilter::PushParent and PopParent).
 pub const Walk = struct {
     allocator: std.mem.Allocator,
-    filter: Filter = .init(),
-    /// The elements whose names are in the filter, outermost first.
+    /// Allocated at the first `filterFor`: an update that matches no
+    /// candidate with ancestor hashes makes no 4 KB. Never inline: a safe
+    /// build fills an undefined field's bytes at every construction, and
+    /// the frame holding 4 KB needs a stack probe (the Linux shadow pair's
+    /// geometry-read-text-3000 and same-class-3000 rows: fastMemset and
+    /// zig_probe_stack, [ruling load119-42]).
+    filter: ?*Filter = null,
+    /// The elements whose names are in the filter, outermost first: a chain
+    /// from the document element down, each the parent of the next.
     stack: std.ArrayList(Entry) = .empty,
     /// Each entry's hashes, as added (so each comes out as it went in).
     hashes: std.ArrayList(u32) = .empty,
@@ -131,52 +139,112 @@ pub const Walk = struct {
     /// rule that matches. Every later element is resolved unfiltered
     /// ([ruling load119-40]).
     off: bool = false,
+    /// Debug builds: the elements pushed, which the update adds to its
+    /// document's count (engine Rare.ancestor_filter_pushes).
+    pushes: if (builtin.mode == .debug) usize else void = if (builtin.mode == .debug) 0 else {},
+    /// `resync`'s element ancestors, nearest first (kept for its capacity).
+    chain: std.ArrayList(*NodeBase) = .empty,
 
     const Entry = struct { node: *NodeBase, first_hash: usize };
 
     pub fn deinit(self: *Walk) void {
+        if (self.filter) |filter| self.allocator.destroy(filter);
         self.stack.deinit(self.allocator);
         self.hashes.deinit(self.allocator);
+        self.chain.deinit(self.allocator);
     }
 
-    /// The filter for resolving `node`, after the walk's elements that are
-    /// not its ancestors are removed; null for a node out of the document
-    /// tree (a shadow tree's: its ancestors are not the walk's), whose
+    /// The filter for resolving `node`: the ids, classes and type names of
+    /// its element ancestors in the document tree. Null for a node out of
+    /// it (a shadow tree's: its ancestors are not the walk's), whose
     /// candidates are matched unfiltered.
-    pub fn enter(self: *Walk, node: *NodeBase) ?*const Filter {
-        if (self.off or !inDocumentTree(node)) return null;
-        while (self.stack.items.len > 0 and self.stack.items[self.stack.items.len - 1].node != node.parent_node) self.pop();
-        if (self.stack.items.len == 0 and !parentIsDocument(node)) {
-            // The walk starts below the document element: its ancestors.
-            self.pushAncestors(node) catch {
+    ///
+    /// One walk serves a whole style update, every subtree it walks in
+    /// tree order, and is asked only for the elements a candidate with
+    /// ancestor hashes is matched for ([ruling load119-42]; Blink keeps one
+    /// SelectorFilter across a recalc, read for the idea only). The tree
+    /// does not change during an update, so the stack stays its elements'
+    /// chain: an element whose parent is the top, or the top's child, is
+    /// answered at once; any other re-syncs the stack (`resync`).
+    pub fn filterFor(self: *Walk, node: *NodeBase) ?*const Filter {
+        if (self.off) return null;
+        const parent = node.parent_node orelse return null;
+        const filter = self.filter orelse made: {
+            const made = self.allocator.create(Filter) catch {
+                self.off = true;
+                return null;
+            };
+            made.* = .init();
+            self.filter = made;
+            break :made made;
+        };
+        const len = self.stack.items.len;
+        if (len != 0) {
+            const top = self.stack.items[len - 1].node;
+            if (top == parent) {
+                if (builtin.mode == .debug) self.checkChain(parent);
+                return filter;
+            }
+            // Tree order's usual step: down to a child of the last parent.
+            if (parent.node_type == NodeBase.ELEMENT_NODE and parent.parent_node == top) {
+                self.pushOne(parent) catch {
+                    self.off = true;
+                    return null;
+                };
+                if (builtin.mode == .debug) self.checkChain(parent);
+                return filter;
+            }
+        } else if (parent.node_type == NodeBase.DOCUMENT_NODE) return filter;
+        return self.resync(node);
+    }
+
+    /// Make the stack `node`'s element ancestors, outermost first, keeping
+    /// the entries it shares with them: pop back to the deepest entry that
+    /// is one of them, push only the missing ones. Null, and nothing
+    /// changed, for a node out of the document tree.
+    fn resync(self: *Walk, node: *NodeBase) ?*const Filter {
+        self.chain.clearRetainingCapacity();
+        var at = node.parent_node;
+        while (at) |n| : (at = n.parent_node) {
+            switch (n.node_type) {
+                NodeBase.ELEMENT_NODE => self.chain.append(self.allocator, n) catch {
+                    self.off = true;
+                    return null;
+                },
+                NodeBase.DOCUMENT_NODE => break,
+                // A shadow root or a fragment: not the document tree.
+                else => return null,
+            }
+        } else return null; // No document at the root: a detached tree.
+        const chain = self.chain.items;
+        var keep: usize = 0;
+        while (keep < self.stack.items.len and keep < chain.len and self.stack.items[keep].node == chain[chain.len - 1 - keep]) keep += 1;
+        while (self.stack.items.len > keep) self.pop();
+        var i = chain.len - keep;
+        while (i > 0) {
+            i -= 1;
+            self.pushOne(chain[i]) catch {
                 self.off = true;
                 return null;
             };
         }
-        return &self.filter;
+        return self.filter.?;
     }
 
-    /// `node`, resolved, joins the ancestors of what follows it in the walk.
-    pub fn push(self: *Walk, node: *NodeBase) void {
-        if (self.off or !inDocumentTree(node)) return;
-        self.pushOne(node) catch {
-            self.off = true;
-        };
-    }
-
-    fn pushAncestors(self: *Walk, node: *NodeBase) std.mem.Allocator.Error!void {
-        var chain: std.ArrayList(*NodeBase) = .empty;
-        defer chain.deinit(self.allocator);
-        var at = node.parent_node;
-        while (at) |n| : (at = n.parent_node) {
-            if (n.node_type != NodeBase.ELEMENT_NODE) break;
-            try chain.append(self.allocator, n);
-        }
-        var i = chain.items.len;
+    /// Debug builds: the stack is exactly `parent` and its element
+    /// ancestors, outermost first - what the filter `filterFor` hands out
+    /// holds. A stale entry would be a false negative.
+    fn checkChain(self: *const Walk, parent: *NodeBase) void {
+        var at: ?*NodeBase = parent;
+        var i = self.stack.items.len;
         while (i > 0) {
             i -= 1;
-            try self.pushOne(chain.items[i]);
+            const n = at orelse @panic("the ancestor filter's stack is deeper than the element's ancestors");
+            if (self.stack.items[i].node != n) @panic("the ancestor filter's stack is not the element's ancestors");
+            at = n.parent_node;
         }
+        const top = at orelse @panic("the ancestor filter's stack ends below no document");
+        if (top.node_type != NodeBase.DOCUMENT_NODE) @panic("the ancestor filter's stack misses an ancestor of the element");
     }
 
     /// All or nothing: on an allocation failure the hashes list is as it
@@ -193,24 +261,14 @@ pub const Walk = struct {
             var classes = std.mem.tokenizeAny(u8, data.classValue(), " \t\n\x0c\r");
             while (classes.next()) |class| try self.hashes.append(self.allocator, hashOf(.class, class));
         };
-        for (self.hashes.items[first..]) |hash| self.filter.add(hash);
+        for (self.hashes.items[first..]) |hash| self.filter.?.add(hash);
         self.stack.appendAssumeCapacity(.{ .node = node, .first_hash = first });
+        if (builtin.mode == .debug) self.pushes += 1;
     }
 
     fn pop(self: *Walk) void {
         const entry = self.stack.pop().?;
-        for (self.hashes.items[entry.first_hash..]) |hash| self.filter.remove(hash);
+        for (self.hashes.items[entry.first_hash..]) |hash| self.filter.?.remove(hash);
         self.hashes.shrinkRetainingCapacity(entry.first_hash);
     }
 };
-
-fn inDocumentTree(node: *NodeBase) bool {
-    var root = node;
-    while (root.parent_node) |parent| root = parent;
-    return root.node_type == NodeBase.DOCUMENT_NODE;
-}
-
-fn parentIsDocument(node: *NodeBase) bool {
-    const parent = node.parent_node orelse return true;
-    return parent.node_type == NodeBase.DOCUMENT_NODE;
-}

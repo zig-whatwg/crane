@@ -284,17 +284,19 @@ const FailOnce = struct {
     }
 };
 
-/// Walks `nodes` as the update walk does: every filter `enter` hands out
-/// holds every ancestor of its element.
-fn walkChecked(walk: *Walk, nodes: []const *dom.NodeBase, fail_index: usize) !void {
-    for (nodes) |node| {
-        if (walk.enter(node)) |filter| {
+/// Asks `walk` for the filter of every `stride`th node of `nodes`, in tree
+/// order, as the update walk does for the elements it matches candidates
+/// with ancestor hashes for: every filter it hands out holds every ancestor
+/// of its element.
+fn walkChecked(walk: *Walk, nodes: []const *dom.NodeBase, fail_index: usize, stride: usize) !void {
+    for (nodes, 0..) |node, i| {
+        if (i % stride != 0) continue;
+        if (walk.filterFor(node)) |filter| {
             if (!holdsAncestors(filter, node)) {
-                std.debug.print("allocation {d} failing: a filter misses an ancestor of a <{s}>\n", .{ fail_index, dom.element_data.of(node.registeredInstance().?).?.localName() });
+                std.debug.print("allocation {d} failing (every {d}th): a filter misses an ancestor of a <{s}>\n", .{ fail_index, stride, dom.element_data.of(node.registeredInstance().?).?.localName() });
                 return error.FalseNegative;
             }
         }
-        walk.push(node);
     }
 }
 
@@ -305,21 +307,23 @@ fn sweepFailures(root: *dom.NodeBase) !void {
     var nodes: std.ArrayList(*dom.NodeBase) = .empty;
     defer nodes.deinit(testing.allocator);
     try elementsInOrder(root, &nodes);
-    var fail_index: usize = 0;
-    while (true) : (fail_index += 1) {
-        var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
-        var walk: Walk = .{ .allocator = failing.allocator() };
-        defer walk.deinit();
-        try walkChecked(&walk, nodes.items, fail_index);
-        if (!failing.has_induced_failure) break;
-    }
-    fail_index = 0;
-    while (true) : (fail_index += 1) {
-        var once: FailOnce = .{ .child = testing.allocator, .fail_at = fail_index };
-        var walk: Walk = .{ .allocator = once.allocator() };
-        defer walk.deinit();
-        try walkChecked(&walk, nodes.items, fail_index);
-        if (!once.failed) break;
+    for ([_]usize{ 1, 2, 3 }) |stride| {
+        var fail_index: usize = 0;
+        while (true) : (fail_index += 1) {
+            var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
+            var walk: Walk = .{ .allocator = failing.allocator() };
+            defer walk.deinit();
+            try walkChecked(&walk, nodes.items, fail_index, stride);
+            if (!failing.has_induced_failure) break;
+        }
+        fail_index = 0;
+        while (true) : (fail_index += 1) {
+            var once: FailOnce = .{ .child = testing.allocator, .fail_at = fail_index };
+            var walk: Walk = .{ .allocator = once.allocator() };
+            defer walk.deinit();
+            try walkChecked(&walk, nodes.items, fail_index, stride);
+            if (!once.failed) break;
+        }
     }
 }
 
@@ -340,4 +344,139 @@ fn allocationFailures() !void {
 
 test "an allocation failure at any point of the walk never hands out a filter that misses an ancestor, from the root or from below it" {
     try helpers.onFreshThread(allocationFailures);
+}
+
+// [ruling load119-42]: one update's marked subtrees share one ancestor
+// filter (Blink keeps one SelectorFilter across a recalc; ideas only), so a
+// marked root next to the last one pushes only the ancestors they do not
+// share - not its whole chain, nor a fresh 4 KB filter.
+
+fn filterPushes(page: helpers.Page) !usize {
+    const document = page.browser.current_context.?.document_instance.?;
+    const engine = dom.style.engine.engineOf(document) orelse return error.NoStyleEngine;
+    const rare = engine.rare orelse return error.NoRareState;
+    return rare.ancestor_filter_pushes;
+}
+
+fn markedSubtreesShareTheFilter() !void {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    const page = try helpers.Page.open();
+    defer page.close();
+    // 20 cards in one section (perf_bench's ancestorToggle shape): the
+    // toggle marks the 20 titles, each a marked root with 40 links inside -
+    // a subtree large enough for the filter (engine filtered_subtree_nodes).
+    try page.run(
+        \\window.mql = matchMedia('all');
+        \\document.head.innerHTML = '<style>.card { transition: opacity 0.2s } .section.zone .title { color: rgb(0, 120, 0) } .card a { margin-left: 1px }</style>';
+        \\let links = '';
+        \\for (let j = 0; j < 40; j++) links += '<a href="#a' + j + '">t' + j + '</a>';
+        \\let html = '<div id="host"><div class="section">';
+        \\for (let i = 0; i < 20; i++) html += '<div class="card"><h3 class="title">' + links + '</h3><p class="meta">m</p></div>';
+        \\document.body.innerHTML = html + '</div></div>';
+        \\document.body.clientHeight;
+    );
+    const before = try filterPushes(page);
+    try page.run(
+        \\document.querySelector('.section').classList.add('zone');
+        \\document.body.clientHeight;
+        \\if (getComputedStyle(document.querySelectorAll('.title')[17]).color !== 'rgb(0, 120, 0)') throw new Error('title 17');
+        \\const link = document.querySelectorAll('.title a')[17 * 40 + 9];
+        \\if (getComputedStyle(link).marginLeft !== '1px') throw new Error('title 17 link 9: ' + getComputedStyle(link).marginLeft);
+    );
+    const pushes = (try filterPushes(page)) - before;
+    // Shared, and asked for each link `.card a` is a candidate for: the
+    // first title's 6 ancestors, then per title its card and the title -
+    // about 46. One filter per title pushed each title's whole chain and
+    // every link: 46 a title, 920.
+    if (pushes > 100) std.debug.print("20 marked titles of 40 links: the ancestor filters pushed {d} elements\n", .{pushes});
+    try testing.expect(pushes > 0);
+    try testing.expect(pushes <= 100);
+}
+
+test "an update's marked subtrees share one ancestor filter, pushing only the ancestors the last one did not share" {
+    try helpers.onFreshThread(markedSubtreesShareTheFilter);
+}
+
+/// Marked roots in one update, in tree order: deep under `.a`, shallow
+/// under `.b`, deep under `.c`, inside a shadow tree (whose elements get no
+/// filter), and a shadow host's light child. Each root's colour change
+/// re-resolves its leaf, whose margin comes from an ancestor above the root:
+/// the shared filter must hold that ancestor after re-syncing.
+fn sharedFilterAcrossSubtrees() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.head.innerHTML = '<style>.w { transition: opacity 0.2s } .k { color: rgb(1, 1, 1) } .a .leaf { margin-left: 1px } .b .leaf { margin-left: 2px } .c .leaf { margin-left: 3px }</style>';
+        \\// 40 fillers in each root: a subtree large enough for the filter.
+        \\const fill = '<i>f</i>'.repeat(40);
+        \\document.body.innerHTML =
+        \\  '<div class="a"><div><div><div class="w" id="w1"><b class="leaf" id="l1">1</b>' + fill + '</div></div></div></div>' +
+        \\  '<div class="b"><div class="w" id="w2"><b class="leaf" id="l2">2</b>' + fill + '</div></div>' +
+        \\  '<div class="c"><section><div><div><div class="w" id="w3"><b class="leaf" id="l3">3</b>' + fill + '</div></div></div></section></div>' +
+        \\  '<div class="a" id="host"><div class="w" id="w5"><b class="leaf" id="l5">5</b>' + fill + '</div></div>';
+        \\const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        \\root.innerHTML = '<style>.leaf { margin-left: 4px } .k { color: rgb(4, 4, 4) }</style><div class="w" id="w4"><b class="leaf" id="l4">4</b>' + fill + '</div><slot></slot>';
+        \\globalThis.shadowLeaf = root.getElementById('l4');
+        \\globalThis.shadowWrap = root.getElementById('w4');
+        \\document.body.clientHeight;
+        \\const $ = (id) => document.getElementById(id);
+        \\globalThis.check = (what, element, color, margin) => {
+        \\  const s = getComputedStyle(element);
+        \\  if (s.color !== color || s.marginLeft !== margin) throw new Error(what + ': ' + s.color + ' ' + s.marginLeft + ', expected ' + color + ' ' + margin);
+        \\};
+        \\for (const w of [$('w1'), $('w2'), $('w3'), globalThis.shadowWrap, $('w5')]) w.classList.add('k');
+        \\document.body.clientHeight;
+        \\check('deep under .a', $('l1'), 'rgb(1, 1, 1)', '1px');
+        \\check('shallow under .b', $('l2'), 'rgb(1, 1, 1)', '2px');
+        \\check('deep under .c', $('l3'), 'rgb(1, 1, 1)', '3px');
+        \\check('in the shadow tree', globalThis.shadowLeaf, 'rgb(4, 4, 4)', '4px');
+        \\check("the host's light child", $('l5'), 'rgb(1, 1, 1)', '1px');
+        \\// Between two marks the root's ancestor chain changes: w2 moves
+        \\// from under .b to deep under .c.
+        \\document.querySelector('.c section div div').append($('w2'));
+        \\for (const w of [$('w1'), $('w2'), $('w3')]) w.classList.remove('k');
+        \\document.body.clientHeight;
+        \\check('moved under .c', $('l2'), 'rgb(0, 0, 0)', '3px');
+        \\check('deep under .a, again', $('l1'), 'rgb(0, 0, 0)', '1px');
+    );
+}
+
+test "one update's shared ancestor filter holds each marked root's ancestors - deeper, shallower, across a shadow boundary, after a move" {
+    try helpers.onFreshThread(sharedFilterAcrossSubtrees);
+}
+
+/// Two marked roots in one update, one just under the filter's threshold
+/// (engine filtered_subtree_nodes: 64 nodes) and one just over: 31 and 32
+/// children of an element and a text node each, with the root, 63 and 65
+/// nodes. The one under is matched unfiltered, the one over through the
+/// filter; their elements' styles are the same (Debug builds match every
+/// rejected candidate too).
+fn thresholdSidesAgree() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\window.mql = matchMedia('all');
+        \\document.head.innerHTML = '<style>.w { transition: opacity 0.2s } .k { color: rgb(1, 1, 1) } .a i { margin-left: 1px } .zz i { margin-left: 9px } .a .w > i:nth-child(2n) { margin-right: 2px }</style>';
+        \\document.body.innerHTML = '<div class="a"><div class="w" id="under">' + '<i>x</i>'.repeat(31) + '</div><div class="w" id="over">' + '<i>x</i>'.repeat(32) + '</div></div>';
+        \\document.body.clientHeight;
+    );
+    const before = if (builtin.mode == .debug) try rejections(page) else 0;
+    try page.run(
+        \\document.getElementById('under').classList.add('k');
+        \\document.getElementById('over').classList.add('k');
+        \\document.body.clientHeight;
+        \\const read = (id) => Array.from(document.getElementById(id).children).map((e) => { const s = getComputedStyle(e); return s.color + ' ' + s.marginLeft + ' ' + s.marginRight; });
+        \\const under = read('under');
+        \\const over = read('over');
+        \\for (let i = 0; i < under.length; i++) if (under[i] !== over[i]) throw new Error('child ' + i + ': under ' + under[i] + ', over ' + over[i]);
+        \\if (under[1] !== 'rgb(1, 1, 1) 1px 2px') throw new Error('child 1: ' + under[1]);
+        \\if (over[31] !== 'rgb(1, 1, 1) 1px 2px') throw new Error('over child 31: ' + over[31]);
+    );
+    // The subtree over the threshold went through the filter: `.zz i` was
+    // rejected for its 32 children.
+    if (builtin.mode == .debug) try testing.expect((try rejections(page)) - before >= 32);
+}
+
+test "a marked subtree just under the filter's threshold and one just over it give their elements the same styles" {
+    try helpers.onFreshThread(thresholdSidesAgree);
 }
