@@ -1,0 +1,12 @@
+# Architecture: Carry a session's state out before its end runs - its end clears what it set, wherever that lives
+
+**Date**: 2026-12-13
+**Lesson**: To keep a DevTools session's state across its renderer's crash (Chrome keeps it: the browser-side handlers and the renderer's session state cookie), copy each domain's logical state into session-owned memory on the dying Browser's thread BEFORE any `sessionEnded` runs, then re-apply it on the new Browser through the same paths a client's commands take.
+
+**Why**: A session's state is not all in `session.states`. Overrides it set live on the tab (`host_overrides`, keyed by the session as owner), subscriptions in Browser-scope tables (Log's violation thresholds), interception patterns in a shared door, virtual authenticators in the tab's scope, and the engine's inspector session keeps its own (V8InspectorSession::state()). And the end handlers clear across domains: Emulation's `clearOwnedBy` also clears the overrides Network set, so a snapshot taken after the first handler ran has already lost another domain's state. Once the Browser ends, all of it is unmapped with its heap.
+
+**What Happened**: Lane crash420 B2 (GH #420). A read-only survey of the 19 page domains (what each `sessionEnded` frees, what each `enable` re-applies, where each override lives) showed the ordering trap and the state outside `session.states`. The design: `page_domains.Carried` with one `Carry` per domain; each domain's `carryOut` runs for every attached session in the Browser's `crashed` host event, before the session links end and before `endWithCrashedBrowser`; `carryIn` runs in `PageSession.attach` on the new Browser, after `sessionStarted` (Runtime connects with the saved inspector state there: new engine operations `inspectorSessionState` / `inspectorConnectWithState`). The devtools thread writes the browser-side answers it gives while the tab is crashed (device metrics, geolocation, Fetch patterns) into the same `Carried`, so they apply after the reload as Chrome's do.
+
+**Fix**: see the above; tests/devtools/crash420_reload_after_crash_test.zig "B2" pins the state a reload finds (user agent, media, a new-document script, a binding, device metrics and a cookie set while crashed) and that a Runtime.enable which waited took no effect.
+
+**Takeaway**: **A session's state is wherever its commands put it; survey every store, and snapshot it all before the first end handler runs, because end handlers clear across domain lines.**
