@@ -703,3 +703,57 @@ test "B2: each session keeps its state across the crash, as Chrome's session sta
     try testing.expectEqualStrings("before", seen.probeHeader());
     try testing.expectEqualStrings("during=crash", seen.cookieHeader());
 }
+
+test "B2: while crashed, the browser answers from what it keeps - the window's bounds, a WebAuthn authenticator still there after the reload, Fetch's patterns still in force, and Page.close closes the crashed tab" {
+    // Chrome 157 (result2-chrome-window.txt, result-chrome-flat-reload-
+    // browser.txt): Browser.getWindowForTarget answers the window, the
+    // virtual authenticators stay in the browser, and Page.close on a
+    // crashed tab closes it: {}, then its detach and targetDestroyed.
+    const f = try Fixture.start(testing.allocator, 2);
+    defer f.stop();
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    const t = try f.newTarget(page_url, null);
+    defer testing.allocator.free(t);
+    const a = try attach(f.client, t);
+    defer testing.allocator.free(a);
+    try evaluateOn(f.client, a, "document.title", "page");
+    (try send(f.client, "WebAuthn.enable", "{}", a)).deinit();
+    const added = try send(f.client, "WebAuthn.addVirtualAuthenticator", "{\"options\":{\"protocol\":\"ctap2\",\"transport\":\"usb\"}}", a);
+    defer added.deinit();
+    const authenticator = cdp.stringAt(added.value, "result.authenticatorId").?;
+    _ = try f.crash(f.client, a, t, 1);
+    var buffer: [256]u8 = undefined;
+    const window = try sendOnly(f.client, "Browser.getWindowForTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\"}}", .{t}), "");
+    const fetch = try sendOnly(f.client, "Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*nomatch*\"}]}", a);
+    const info = try sendOnly(f.client, "Target.getTargetInfo", "{}", a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, info);
+        const got = log.answer(window) orelse return error.WindowUnanswered;
+        try testing.expect(cdp.at(got, "result.bounds.width") != null);
+        try testing.expect(isEmptyResult(log.answer(fetch) orelse return error.FetchUnanswered));
+    }
+    const reload = try sendOnly(f.client, "Page.reload", "{}", a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, reload);
+    }
+    try evaluateOn(f.client, a, "document.title", "page");
+    // The authenticator is still there, by its id.
+    const listed = try send(f.client, "WebAuthn.getCredentials", try std.fmt.bufPrint(&buffer, "{{\"authenticatorId\":\"{s}\"}}", .{authenticator}), a);
+    listed.deinit();
+    // Page.close on a crashed tab closes it.
+    _ = try f.crash(f.client, a, t, 1);
+    const close = try sendOnly(f.client, "Page.close", "{}", a);
+    var log: Log = .{};
+    defer log.deinit();
+    try log.until(f.client, close);
+    try testing.expect(isEmptyResult(log.answer(close).?));
+    while (true) {
+        const destroyed = try f.client.waitEvent("Target.targetDestroyed");
+        defer destroyed.deinit();
+        if (std.mem.eql(u8, cdp.stringAt(destroyed.value, "params.targetId").?, t)) break;
+    }
+}
