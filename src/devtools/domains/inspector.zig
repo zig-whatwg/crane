@@ -25,3 +25,18 @@ pub fn disable(session: *PageSession, params: I.disable.Params) !I.disable.Resul
     session.states.Inspector.enabled = false;
     return .{};
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// Whether the domain was enabled (the agent's state, restored).
+pub const Carry = struct { enabled: bool = false };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.Inspector.enabled;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    session.states.Inspector.enabled = carry.enabled;
+}

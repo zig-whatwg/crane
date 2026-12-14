@@ -2390,3 +2390,26 @@ pub fn scrollIntoViewIfNeeded(session: *PageSession, params: D.scrollIntoViewIfN
     // ancestors (Blink's ScrollRectToVisible) once a renderer lays out.
     return .{};
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// InspectorDOMAgent's state: enabled (with its whitespace mode) and the
+/// node stack traces setting. Its node ids name the crashed Browser's nodes:
+/// gone with them.
+pub const Carry = struct {
+    enabled: bool = false,
+    include_whitespace: bool = false,
+    capture_node_stack_traces: bool = false,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    const s = &session.states.DOM;
+    carry.* = .{ .enabled = s.enabled, .include_whitespace = s.include_whitespace, .capture_node_stack_traces = s.capture_node_stack_traces };
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    session.states.DOM.capture_node_stack_traces = carry.capture_node_stack_traces;
+    if (carry.enabled) _ = enable(session, .{ .includeWhitespace = if (carry.include_whitespace) .all else null }) catch {};
+}

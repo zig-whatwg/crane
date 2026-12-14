@@ -99,6 +99,12 @@ pub const Context = struct {
     /// its page targets stay listed as crashed (`Target.crashed`) until
     /// closed. No new tab is placed on it (Server.placeTab).
     crashed: bool = false,
+    /// While crashed (GH #420): the crashed Browser's cookies (browser_side.
+    /// CrashKeep.jar) - its Profile's, BORROWED, or a copy of its own,
+    /// OWNED when `crash_jar_owned`, which the Browser that replaces it
+    /// takes (Server.reviveRenderer).
+    crash_jar: ?*@import("cookiestore").CookieJar = null,
+    crash_jar_owned: bool = false,
 
     /// The context's first renderer, which keeps the context's own state.
     pub fn group(self: *Context) *Context {
@@ -178,6 +184,11 @@ pub const Target = struct {
     /// page half: what Chrome's browser answers is answered at once, the
     /// rest waits in the session's `crash_held` (Server.handleCrashed).
     crashed: bool = false,
+    /// Its tab's history and window as its crashed Browser had them
+    /// (browser_side.CrashKeep.Tab; GH #420): what Page.getNavigationHistory
+    /// and Browser.getWindowForTarget answer from while crashed, and the
+    /// reload restores. OWNED (the server's allocator).
+    crash_tab: ?@import("browser_side.zig").CrashKeep.Tab = null,
 };
 
 /// A page target made before its tab (GH #130, lane cdpworker1).

@@ -101,11 +101,15 @@ pub const BrowserDomain = struct {
     /// read on the tab's Browser thread.
     pub fn getWindowForTarget(session: *Session, params: B.getWindowForTarget.Params, reply: Reply(B.getWindowForTarget)) !void {
         const target = try targetOrOwn(session, params.targetId);
+        // A crashed tab's window as its Browser last had it: Chrome's browser
+        // keeps the window (result2-chrome-window.txt; GH #420).
+        if (crashedWindow(target)) |window| return reply.ok(.{ .windowId = target.window_id, .bounds = WindowTask.boundsOf(window) });
         try WindowTask.post(target, .{ .get_for_target = reply }, .{});
     }
 
     pub fn getWindowBounds(session: *Session, params: B.getWindowBounds.Params, reply: Reply(B.getWindowBounds)) !void {
         const target = windowTarget(session, params.windowId) orelse return session.fail("Browser window not found");
+        if (crashedWindow(target)) |window| return reply.ok(.{ .bounds = WindowTask.boundsOf(window) });
         try WindowTask.post(target, .{ .get_bounds = reply }, .{});
     }
 
@@ -145,6 +149,14 @@ pub const BrowserDomain = struct {
     pub fn setContentsSize(session: *Session, params: B.setContentsSize.Params, reply: Reply(B.setContentsSize)) !void {
         const target = windowTarget(session, params.windowId) orelse return session.fail("Browser window not found");
         try WindowTask.post(target, .{ .set_contents = .{ .reply = reply, .width = params.width, .height = params.height } }, .{});
+    }
+
+    /// The window bounds a crashed tab's Browser last had (GH #420).
+    fn crashedWindow(target: *targets.Target) ?WindowTask.viewport.WindowBounds {
+        const page = if (target.type == .tab) (target.partner orelse return null) else target;
+        if (!page.crashed) return null;
+        const kept = page.crash_tab orelse return null;
+        return kept.window;
     }
 
     fn narrow(value: ?i64) ?i32 {
@@ -203,11 +215,11 @@ const WindowTask = struct {
         switch (task.reply) {
             .get_for_target => |reply| {
                 const window = viewport.windowBounds(b.scope, task.tab) orelse return reply.fail(.server_error, "Browser window not found");
-                reply.ok(.{ .windowId = task.window_id, .bounds = boundsOf(window) });
+                reply.ok(.{ .windowId = task.window_id, .bounds = WindowTask.boundsOf(window) });
             },
             .get_bounds => |reply| {
                 const window = viewport.windowBounds(b.scope, task.tab) orelse return reply.fail(.server_error, "Browser window not found");
-                reply.ok(.{ .bounds = boundsOf(window) });
+                reply.ok(.{ .bounds = WindowTask.boundsOf(window) });
             },
             .set => |reply| {
                 viewport.setWindowBounds(b.scope, task.tab, task.change) catch |err| return switch (err) {
