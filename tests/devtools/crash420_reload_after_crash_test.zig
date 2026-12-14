@@ -97,9 +97,22 @@ const Log = struct {
         self.items.deinit(testing.allocator);
     }
 
-    /// Read until the answer to `id` - kept as the last item.
+    /// Read until the answer to `id` - kept as the last item - within a
+    /// minute: a wait past it prints what came and fails, naming the id.
     fn until(self: *Log, client: *cdp.Client, id: i64) !void {
+        const deadline = platform.monotonicMillis() + 60_000;
         while (true) {
+            if (client.queued.items.len == 0 and client.pending.items.len == 0) {
+                const left = deadline - platform.monotonicMillis();
+                if (left <= 0) {
+                    std.debug.print("no answer to #{d} in 60 s; the last messages:\n", .{id});
+                    const from = self.items.items.len -| 12;
+                    for (self.items.items[from..]) |p| std.debug.print("  {f}\n", .{std.json.fmt(p.value, .{})});
+                    return error.NoAnswerInTime;
+                }
+                var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+                if ((std.posix.poll(&ready, @intCast(@min(left, 200))) catch 0) == 0) continue;
+            }
             const text = (try client.receive()) orelse return error.ConnectionClosed;
             defer testing.allocator.free(text);
             const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, text, .{ .allocate = .alloc_always });
@@ -639,6 +652,7 @@ test "B2: each session keeps its state across the crash, as Chrome's session sta
         .{ "Network.setExtraHTTPHeaders", "{\"headers\":{\"x-probe\":\"before\"}}" },
     }) |c| (try send(f.client, c[0], c[1], a)).deinit();
 
+    std.debug.print("B2: enabled; crashing\n", .{});
     _ = try f.crash(f.client, a, t, 2);
     var buffer: [256]u8 = undefined;
     const metrics = try sendOnly(f.client, "Emulation.setDeviceMetricsOverride", "{\"width\":777,\"height\":555,\"deviceScaleFactor\":1,\"mobile\":false}", a);
@@ -663,10 +677,12 @@ test "B2: each session keeps its state across the crash, as Chrome's session sta
         try testing.expect(log.answer(enable_b) == null);
     }
 
+    std.debug.print("B2: crashed answers read; reloading\n", .{});
     const reload = try sendOnly(f.client, "Page.reload", "{}", a);
     var log: Log = .{};
     defer log.deinit();
     try log.until(f.client, reload);
+    std.debug.print("B2: reload answered; evaluating\n", .{});
     try testing.expect(isTargetCrashed(log.answer(enable_b).?));
     try evaluateOn(f.client, a, "[navigator.userAgent, matchMedia('print').matches, innerWidth, typeof probeBinding, window.__before, document.cookie].join('|')", "before-ua|true|777|function|1|during=crash");
     const end = try sendOnly(f.client, "Target.getTargetInfo", "{}", b);
