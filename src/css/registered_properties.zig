@@ -52,6 +52,8 @@ pub const Snapshot = struct {
 
     pub const Entry = struct {
         name: []u8,
+        /// custom_properties.nameHash(name): compared before the bytes.
+        hash: u32,
         inherits: bool,
         syntax: syntax.Definition,
         /// The computed initial value's serialization; null is the
@@ -99,7 +101,7 @@ pub const Snapshot = struct {
         const name = try allocator.dupe(u8, source.name);
         errdefer allocator.free(name);
         const initial: ?*custom.Text = if (source.initial_value) |value| try computeInitial(allocator, environment, value) else null;
-        return .{ .name = name, .inherits = source.inherits, .syntax = definition, .initial = initial };
+        return .{ .name = name, .hash = custom.nameHash(name), .inherits = source.inherits, .syntax = definition, .initial = initial };
     }
 
     /// §2.4 / §3: the initial value's computed value, serialized - with
@@ -135,6 +137,13 @@ pub const Snapshot = struct {
 
     /// The registration of `name`, or null when it is unregistered.
     pub fn find(self: *const Snapshot, name: []const u8) ?*const Entry {
+        // A document registers few properties: their hashes compared in
+        // turn, the bytes only on a match (GH #426); many, a binary search.
+        if (self.entries.len <= 32) {
+            const hash = custom.nameHash(name);
+            for (self.entries) |*e| if (e.hash == hash and std.mem.eql(u8, e.name, name)) return e;
+            return null;
+        }
         var lo: usize = 0;
         var hi = self.entries.len;
         while (lo < hi) {
