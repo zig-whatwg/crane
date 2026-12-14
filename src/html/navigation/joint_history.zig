@@ -295,6 +295,121 @@ pub const Entry = struct {
         allocator.destroy(activation);
         self.activation = null;
     }
+
+    /// A copy of the entry in `allocator` as `Saved` keeps it, past its
+    /// document: no document, no activation (both its document's), and no
+    /// not restored reasons (the back/forward cache's, which a saved
+    /// history does not model: 0.2, with the bfcache work, [ruling
+    /// crash420-7]). A state with an attachments sidecar is kept as null:
+    /// its sidecar's file handles end with their Browser's platform state
+    /// (`SerializedState.Attached`), which a saved history outlives - as
+    /// Chrome's PageState keeps wire bytes only, whose blobs never
+    /// deserialize again (V8ScriptValueSerializer::AttachBlob, chromium
+    /// a2f044cad5e0). Never pending: `saveTopLevel` saves listed entries.
+    fn cloneSaved(self: *const Entry, allocator: Allocator) !Entry {
+        var copy: Entry = .{
+            .id = self.id,
+            .navigable = self.navigable,
+            .step = self.step,
+            .url = &.{},
+            .document_state = self.document_state,
+            .document = null,
+            .api_key = self.api_key,
+            .api_id = self.api_id,
+            .scroll_restoration_manual = self.scroll_restoration_manual,
+            .scroll_position = self.scroll_position,
+            .protect_url = self.protect_url,
+            .keepable_response = self.keepable_response,
+        };
+        errdefer copy.deinit(allocator);
+        copy.url = try allocator.dupe(u8, self.url);
+        copy.origin = try allocator.dupe(u8, self.origin);
+        copy.state = try savedState(self.state, allocator);
+        copy.api_state = try savedState(self.api_state, allocator);
+        if (self.resource) |r| copy.resource = try allocator.dupe(u8, r);
+        if (self.about_base_url) |u| copy.about_base_url = try allocator.dupe(u8, u);
+        if (self.initiator_origin) |o| copy.initiator_origin = try allocator.dupe(u8, o);
+        if (self.request_referrer) |r| copy.request_referrer = try allocator.dupe(u8, r);
+        if (self.history_policy_container) |*container| copy.history_policy_container = try container.clone(allocator);
+        if (self.persisted_user_state) |bytes| copy.persisted_user_state = try allocator.dupe(u8, bytes);
+        if (self.navigation_entry) |record| copy.navigation_entry = try record.clone(allocator);
+        return copy;
+    }
+
+    fn savedState(state: SerializedState, allocator: Allocator) !SerializedState {
+        return switch (state) {
+            .attached => .null,
+            else => state.clone(allocator),
+        };
+    }
+};
+
+/// USER AGENT DATA: a traversable's top-level session history entries kept
+/// past their documents - what Chrome's NavigationController keeps of a tab
+/// whose renderer crashed, and a revived tab starts with (GH #420; lane
+/// crash420 B3, [rulings crash420-7, -8]). Saved by `saveTopLevel` on the
+/// crashed tab's Browser, restored by `restore` into the new tab's. Only the
+/// traversable's own entries: a child navigable's go with their parent's
+/// document here (the file comment), and Chrome keeps them - filed for 0.2
+/// with the back/forward cache work ([ruling crash420-7]). Owned, in the
+/// allocator it was saved with.
+pub const Saved = struct {
+    /// The entries in list order, each a `Entry.cloneSaved` copy.
+    entries: []Entry,
+    /// The current session history step.
+    current_step: u32,
+    /// The id the next entry takes: `restore` keeps every id, and the new
+    /// history's entries continue past them.
+    next_id: u64,
+
+    pub fn deinit(self: *Saved, allocator: Allocator) void {
+        for (self.entries) |*entry| entry.deinit(allocator);
+        allocator.free(self.entries);
+        self.entries = &.{};
+    }
+
+    /// The saved current entry: the one at the greatest step at or before
+    /// the current step ("get the target history entry").
+    fn currentIndex(self: *const Saved) ?usize {
+        var best: ?usize = null;
+        for (self.entries, 0..) |entry, i| {
+            if (entry.step > self.current_step) continue;
+            if (best == null or entry.step >= self.entries[best.?].step) best = i;
+        }
+        return best;
+    }
+
+    /// Every entry but the current one goes, which stays at the current
+    /// step with its record: the browser prunes a crashed tab's history -
+    /// CDP's Page.resetNavigationHistory, Chrome's NavigationController::
+    /// PruneAllButLastCommitted, which needs no renderer - as
+    /// `JointHistory.pruneAllButCurrent` prunes a live one. Out of memory,
+    /// nothing changes.
+    pub fn pruneToCurrent(self: *Saved, allocator: Allocator) void {
+        const current = self.currentIndex() orelse return;
+        const kept = allocator.alloc(Entry, 1) catch return;
+        kept[0] = self.entries[current];
+        kept[0].step = self.current_step;
+        for (self.entries, 0..) |*entry, i| if (i != current) entry.deinit(allocator);
+        allocator.free(self.entries);
+        self.entries = kept;
+    }
+};
+
+/// What `restore` does with the saved current entry.
+pub const RestoreCurrent = enum {
+    /// Restored in full, as every other entry is.
+    kept,
+    /// Its document state starts afresh - no classic history state, the
+    /// serialization of undefined as its navigation API state, a new
+    /// navigation API key and ID, no scroll position or persisted user
+    /// state - for the reload that brings the tab back. Chrome 157
+    /// (wpt-results/lanes/crash420/evidence/probe/result2-chrome-keys.txt):
+    /// two, with history.replaceState({kept}) before the crash, reads
+    /// history.state null under a new key after Page.reload, its
+    /// getNavigationHistory id kept; one's and three's keys stay
+    /// ([ruling crash420-8]).
+    afresh,
 };
 
 /// USER AGENT DATA, NOT HTML'S: the browser's own record of one step of the
@@ -1900,6 +2015,105 @@ pub const JointHistory = struct {
     pub fn recordReload(self: *JointHistory) void {
         const record = self.stepRecord(self.current_step) orelse return;
         record.transition = .reload;
+    }
+
+    /// The traversable's own entries, saved past their documents (`Saved`;
+    /// GH #420): what the browser keeps of a tab whose renderer crashed, on
+    /// that renderer's Browser before it ends. Its pending entries are not
+    /// saved (a synchronous navigation not listed yet), nor any child
+    /// navigable's.
+    pub fn saveTopLevel(self: *JointHistory, allocator: Allocator) !Saved {
+        const top = self.top_navigable orelse return error.NoTraversable;
+        var count: usize = 0;
+        var it = self.entriesOf(top);
+        while (it.next()) |index| {
+            if (!self.entries.items[index].pending) count += 1;
+        }
+        const entries = try allocator.alloc(Entry, count);
+        var made: usize = 0;
+        errdefer {
+            for (entries[0..made]) |*entry| entry.deinit(allocator);
+            allocator.free(entries);
+        }
+        it = self.entriesOf(top);
+        while (it.next()) |index| {
+            const entry = &self.entries.items[index];
+            if (entry.pending) continue;
+            entries[made] = try entry.cloneSaved(allocator);
+            made += 1;
+        }
+        return .{ .entries = entries, .current_step = self.current_step, .next_id = self.next_id };
+    }
+
+    /// `navigable`, a new traversable on its initial entry, takes the saved
+    /// history `saved` in place of that entry (GH #420): copies of its
+    /// entries, under their ids, steps, records and navigation API keys,
+    /// with no document - each is populated again when a traversal or the
+    /// reload reaches it, as Chrome loads a revived tab's entries afresh
+    /// (result2-chrome-history.txt: back after the reload loads one again)
+    /// - and its current step; entries sharing a document state still share
+    /// one. `current` says what the current entry keeps (`RestoreCurrent`).
+    /// The navigable's active document stays the one it has until the host
+    /// navigates, reloads or traverses. error.HistoryBusy, nothing changed,
+    /// when the navigable has more than its initial entry or an apply runs.
+    pub fn restore(self: *JointHistory, navigable: u64, saved: *const Saved, current: RestoreCurrent) !void {
+        if (self.apply != null or self.pending_count != 0 or self.entryCount(navigable) > 1) return error.HistoryBusy;
+        for (self.entries.items) |entry| if (entry.navigable != navigable) return error.HistoryBusy;
+        const copies = try self.allocator.alloc(Entry, saved.entries.len);
+        defer self.allocator.free(copies);
+        var made: usize = 0;
+        errdefer for (copies[0..made]) |*entry| entry.deinit(self.allocator);
+        for (saved.entries) |*entry| {
+            copies[made] = try entry.cloneSaved(self.allocator);
+            made += 1;
+        }
+        try self.entries.ensureTotalCapacity(self.allocator, copies.len);
+        const current_index = saved.currentIndex();
+        // New document state ids, one per saved state: they are this
+        // history's (the saved ones were another's).
+        const first_state = self.next_document_state;
+        var states: std.AutoArrayHashMapUnmanaged(u64, u64) = .empty;
+        defer states.deinit(self.allocator);
+        for (copies) |*entry| {
+            const slot = try states.getOrPut(self.allocator, entry.document_state);
+            if (!slot.found_existing) slot.value_ptr.* = first_state + slot.index;
+        }
+        var next_id = @max(self.next_id, saved.next_id);
+        for (copies) |entry| next_id = @max(next_id, entry.id + 1);
+
+        self.beginChange();
+        defer self.endChange();
+        // Nothing fails from here: the initial entry goes, the copies come.
+        _ = self.removeWhere(navigable, struct {
+            fn of(n: u64, entry: *const Entry) bool {
+                return entry.navigable == n;
+            }
+        }.of);
+        _ = self.update_only.remove(navigable);
+        self.next_document_state = first_state + states.count();
+        for (copies, 0..) |*entry, i| {
+            entry.navigable = navigable;
+            entry.document_state = states.get(entry.document_state).?;
+            if (current == .afresh and current_index != null and i == current_index.?) {
+                entry.state.deinit(self.allocator);
+                entry.api_state.deinit(self.allocator);
+                entry.api_state = .undefined;
+                entry.api_key = self.randomUuid();
+                entry.api_id = self.randomUuid();
+                entry.scroll_position = null;
+                if (entry.persisted_user_state) |bytes| self.allocator.free(bytes);
+                entry.persisted_user_state = null;
+                // A document state of its own: the reload makes a new one.
+                entry.document_state = self.next_document_state;
+                self.next_document_state += 1;
+            }
+            self.entries.appendAssumeCapacity(entry.*);
+        }
+        made = 0;
+        self.current_step = saved.current_step;
+        self.next_id = next_id;
+        self.top_navigable = navigable;
+        self.reindex();
     }
 
     /// The browser prunes the history to its current step - Chrome's

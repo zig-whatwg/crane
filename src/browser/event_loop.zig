@@ -951,7 +951,16 @@ pub const EventLoop = struct {
         // millisecond reads as a wait of 0 (whole milliseconds, rounded
         // down), and on a clock that stands still it would never come due.
         // A real clock never moves: the turn waits, as it always did.
-        if (!self.browser_clock.isReal() and
+        //
+        // Only a turn that may wait, though (`max_wait_ms` > 0): a
+        // non-blocking turn - the caller's single non-blocking check,
+        // Browser.runEventLoopBlocking(0) - never moves a virtual clock, as
+        // Chromium's MOCK_TIME advances only a run that would block, never
+        // a quit-when-idle one (base/test/task_environment.cc,
+        // MockTimeDomain::MaybeFastForwardToWakeUp: "if
+        // (quit_when_idle_requested) { return false; }"; GH #444, [ruling
+        // flk444-3]).
+        if (!self.browser_clock.isReal() and max_wait_ms > 0 and
             !(self.runnableQueued() or self.sink.hasPosted() or self.deferredPending()) and
             self.fastForwardToNextWakeUp(now))
         {
