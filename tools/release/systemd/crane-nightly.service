@@ -40,6 +40,11 @@ Environment=CRANE_RELEASE_ZIG=%h/crane-bin/zig
 # targets.zig, Root): its checkout is /opt/crane/src. Root makes /opt/crane
 # once: sudo install -d -o $USER /opt/crane.
 Environment=CRANE_RELEASE_ROOT=/opt/crane
+# The notes' written summary (tools/release/prose.zig) calls OpenRouter with
+# OPENROUTER_API_KEY from this file (mode 600, written once on the host by
+# hand; never in the repository). The `-` keeps a missing file harmless: the
+# notes then carry their facts alone.
+EnvironmentFile=-%h/.config/crane/release.env
 ExecStartPre=-%h/crane-release-assets/tool/bin/crane_release nightly-hold
 ExecStartPre=/bin/sh -c 'test -d /opt/crane/src/.git || git clone --depth 1 https://github.com/zig-whatwg/crane.git /opt/crane/src'
 ExecStartPre=/usr/bin/git -C /opt/crane/src fetch --depth 1 origin main
