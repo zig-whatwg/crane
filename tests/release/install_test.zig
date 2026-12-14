@@ -27,6 +27,9 @@ const give_up = @import("give_up");
 /// The launcher's per-test limit (300 s) stays the outer one.
 const terminal_give_up_ms = 120_000;
 
+/// POSIX getpgrp(2): this process's group (libc's; std.c does not declare it).
+extern "c" fn getpgrp() std.c.pid_t;
+
 /// Waits for the installer's terminal to have output or end - for as long
 /// as the run's give-up limit allows; error.TerminalTimedOut, with the
 /// screen so far, once it passes.
@@ -419,6 +422,8 @@ const Fixture = struct {
         const io = testing.io;
         try f.tmp.dir.writeFile(io, .{ .sub_path = "term.sh", .data =
             \\trap : INT
+            \\# The terminal session's process group, which a give-up kills whole.
+            \\ps -o pgid= -p $$ | tr -d ' ' >"$CRANE_TEST_DIR/term.pgid"
             \\stty rows "$CRANE_TEST_ROWS" cols "$CRANE_TEST_COLS"
             \\stty -g >"$CRANE_TEST_DIR/stty.before"
             \\rm -f "$CRANE_TEST_DIR/status" "$CRANE_TEST_DIR/stty.after"
@@ -461,7 +466,12 @@ const Fixture = struct {
         var from: usize = 0;
         const deadline: give_up.Deadline = .start(terminal_give_up_ms);
         while (true) {
-            try waitForOutput(out_fd, &deadline, step, out.items);
+            waitForOutput(out_fd, &deadline, step, out.items) catch |err| {
+                // A hung installer outlives script(1)'s kill: end its
+                // session's process group, so no test's leftovers run on.
+                f.killTerminalGroup();
+                return err;
+            };
             const n = std.c.read(out_fd, &chunk, chunk.len);
             if (n <= 0) break;
             try out.appendSlice(f.a, chunk[0..@intCast(n)]);
@@ -495,6 +505,16 @@ const Fixture = struct {
             .before = std.mem.trim(u8, f.tmp.dir.readFileAlloc(io, "stty.before", f.a, .limited(4096)) catch "", " \r\n"),
             .after = std.mem.trim(u8, f.tmp.dir.readFileAlloc(io, "stty.after", f.a, .limited(4096)) catch "", " \r\n"),
         };
+    }
+
+    /// SIGKILL to the process group runTerminal's wrapper recorded (term.pgid):
+    /// the installer and everything it started. Nothing when there is none.
+    fn killTerminalGroup(f: Fixture) void {
+        const text = f.tmp.dir.readFileAlloc(testing.io, "term.pgid", f.a, .limited(64)) catch return;
+        const pgid = std.fmt.parseInt(std.c.pid_t, std.mem.trim(u8, text, " \r\n"), 10) catch return;
+        // Never this test's own group: script(1) gives the session its own.
+        if (pgid <= 1 or pgid == getpgrp()) return;
+        _ = std.c.kill(-pgid, .KILL);
     }
 
     /// The curl calls the script made (CRANE_TEST_CURL_LOG), one line of
