@@ -1527,6 +1527,21 @@ pub const Browser = struct {
         return .{ .entries = out, .current = current };
     }
 
+    /// A traversable's top-level session history saved past its documents
+    /// (html.navigation.joint_history.Saved; GH #420): what the browser
+    /// keeps of a tab whose renderer crashed, for the tab that revives it
+    /// (`CreateTabOptions.restore`).
+    pub const SavedHistory = html_mod.navigation.joint_history.Saved;
+
+    /// Traversable `id`'s session history, saved in `allocator`
+    /// (`SavedHistory`, owned: its `deinit`): its own entries, without
+    /// their documents. On the crashed tab's Browser, before it ends.
+    pub fn saveSessionHistory(self: *Browser, id: u64, allocator: std.mem.Allocator) !SavedHistory {
+        const bc = self.openTraversable(id) orelse return error.NoSuchTraversable;
+        const history = try bc.ensureHistoryEntries(&historyDocumentInfo);
+        return history.saveTopLevel(allocator);
+    }
+
     /// The browser prunes traversable `id`'s history to its current step
     /// (Chrome's NavigationController::PruneAllButLastCommitted, CDP's
     /// Page.resetNavigationHistory): joint_history.pruneAllButCurrent. False
@@ -1707,7 +1722,19 @@ pub const Browser = struct {
         /// Target.createTarget answered before the tab is made (GH #130).
         /// Null: a new one.
         reserved_id: ?TabId = null,
+        /// A session history the tab takes in place of its initial entry
+        /// (`SavedHistory`, borrowed): a tab revived after its renderer
+        /// crashed (GH #420), whose entries Chrome's NavigationController
+        /// kept. `url` is then not navigated to: the tab waits for the
+        /// host's reload, navigation or traversal.
+        restore: ?*const SavedHistory = null,
+        /// What the restored current entry keeps (`RestoreCurrent`):
+        /// `afresh` for the tab the host reloads next (Page.reload of a
+        /// crashed tab).
+        restore_current: RestoreCurrent = .kept,
     };
+
+    pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
 
     /// Open a tab: HTML "create a fresh top-level traversable" - "create a
     /// new top-level traversable" with a null opener, so a browsing context
@@ -1767,9 +1794,27 @@ pub const Browser = struct {
         // parks at the observer's hold point, after beforeunload and before
         // its fetch (N3), until `releaseTab`.
         if (options.hold_first_navigation) try self.paused_tabs.append(self.allocator, id);
+        if (options.restore) |saved| {
+            try self.restoreHistory(bc, saved, options.restore_current);
+            return id;
+        }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
         try ctx.navigate(serialized);
         return id;
+    }
+
+    /// `CreateTabOptions.restore` for the new tab `bc`: its initial entry
+    /// gives way to the saved history, and its initial about:blank document
+    /// - which it shows until the host's reload, navigation or traversal
+    /// replaces it - is no longer "initial about:blank", so a navigation
+    /// from it pushes after the restored current entry (Chrome 157,
+    /// wpt-results/lanes/crash420/evidence/probe/result2-chrome-navnav.txt;
+    /// [ruling crash420-8]).
+    fn restoreHistory(self: *Browser, bc: *html_mod.BrowsingContext, saved: *const SavedHistory, current: RestoreCurrent) !void {
+        _ = self;
+        const history = try bc.ensureHistoryEntries(&historyDocumentInfo);
+        try history.restore(bc.id, saved, current);
+        if (bc.getActiveDocument()) |document| @import("dom").document_lifecycle.clearInitialAboutBlank(@ptrCast(@alignCast(document)));
     }
 
     pub const CloseTabOptions = struct {
