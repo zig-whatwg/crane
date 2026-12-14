@@ -40,6 +40,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -169,6 +170,20 @@ const Active = struct {
     /// Whether a sheet here has a style rule inside @starting-style
     /// (startingStyleRules); null until first asked.
     starting_style_rules: ?bool = null,
+    /// Whether a sheet here declares an @property rule whose condition
+    /// holds (propertyRegistry); null until first asked. A build is made
+    /// for one set of sheets, their contents and the media values, all an
+    /// @property rule's registration depends on (GitHub #436).
+    property_rules: ?bool = null,
+    /// Whether every sheet the build looked at reports a change of its
+    /// contents to this document (`sheetDocument`): such a change moves the
+    /// engine's sheets version (animationsSheetChanged), so the sheets
+    /// version alone says the build is current and no sheet is compared
+    /// (`contentsFresh`; GitHub #436). False when a sheet reports to
+    /// another document or to none - a constructed sheet a shadow tree kept
+    /// across documents (ShadowRoot's adopting steps keep a template's) -
+    /// whose changes only its contents version shows.
+    reported: bool = false,
     /// Every top-level sheet the build looked at - the disabled ones and
     /// those whose media did not match too - with the version it saw, held:
     /// a sheet enabled again or edited moves its version.
@@ -576,6 +591,10 @@ pub const StyleEngine = struct {
         if (self.rare) |rare| {
             if (rare.property_registry_generation == self.generation) return rare.property_registry;
         }
+        // No registration, script's or these sheets': the answer stands
+        // until the sheets are built again (GitHub #436). Before, every
+        // resolution read every scope's sheets for it.
+        if (active.property_rules == false and (self.rare == null or self.rare.?.property_registry == null)) return null;
         if (builtin.mode == .debug) if (self.rare) |rare| {
             rare.property_rule_scans += 1;
         };
@@ -602,6 +621,7 @@ pub const StyleEngine = struct {
             if (sheet.contents.conditionHolds(entry.condition, &active.media))
                 try declared.add(entry.rule.data.property);
         };
+        active.property_rules = declared.entries.count() != 0;
         const existing = if (self.rare) |rare| rare.property_registry else null;
         if (existing == null and declared.entries.count() == 0) return null;
         const registry = existing orelse try self.ensurePropertyRegistry();
@@ -1023,13 +1043,34 @@ pub const StyleEngine = struct {
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
-    /// Whether `active`'s sheets are the ones it was built from: each
-    /// sheet's contents version compared with the one the build saw.
+    /// Whether `active`'s sheets are the ones it was built from, the
+    /// sheets version already found unmoved. When every sheet reports its
+    /// changes here (`Active.reported`) that is the answer, O(1), as
+    /// Blink's CSSStyleSheet::DidMutate marks its tree scope's active style
+    /// dirty (StyleEngine::SetNeedsActiveStyleUpdate) and the update reads
+    /// that one flag, never the sheets (core/css/css_style_sheet.cc,
+    /// style_engine.cc; read for the design). Otherwise each sheet's
+    /// contents version is compared with the one the build saw: a stale
+    /// view's contents are freed, so this check is what keeps them unread.
+    /// Debug builds compare them on the O(1) path too (GitHub #436).
     fn contentsFresh(self: *StyleEngine, active: *const Active) bool {
+        if (active.reported) {
+            if (builtin.mode == .debug) invariant.assert(active.contentsCurrent(), @src());
+            return true;
+        }
         if (builtin.mode == .debug) if (self.rare) |rare| {
             rare.freshness_walks += 1;
         };
         return active.contentsCurrent();
+    }
+
+    /// Whether a change to each sheet `active` was built from reaches this
+    /// engine (`sheetDocument` is `document`).
+    fn sheetsReportHere(document: *runtime.Instance, active: *const Active) bool {
+        for (active.sheets.items) |s| if (sheetDocument(s.record) != document) return false;
+        for (active.scopes.items) |scope| for (scope.sheets.items) |s| if (sheetDocument(s.record) != document) return false;
+        for (active.watched.items) |w| if (sheetDocument(w.record) != document) return false;
+        return true;
     }
 
     /// The active sheets, rebuilt first if anything they depend on moved.
@@ -1313,6 +1354,7 @@ pub const StyleEngine = struct {
             try self.addSheet(document, record, null, &active.media, &layers, &pending, 0);
         };
         try self.finishSheets(&layers, &pending, &active.sheets);
+        active.reported = sheetsReportHere(document, active);
     }
 
     /// Order the layers of one tree's sheets, then make each sheet's map.
@@ -4693,6 +4735,18 @@ fn activeDeclaresAnimations(active: *const Active) bool {
     return false;
 }
 
+/// The document a change to `record` is reported to (animationsSheetChanged
+/// moves that document's sheets version): its outermost sheet's owner
+/// node's document, else that sheet's constructor document; null for a
+/// sheet with neither - one its owner let go, or an @import whose rule left
+/// its sheet.
+fn sheetDocument(record: *SheetRecord) ?*runtime.Instance {
+    var root = record;
+    while (root.parentSheet()) |parent| root = parent;
+    if (root.owner_node) |owner| return interfaces.Node.get_ownerDocument(owner) catch null;
+    return root.constructorDocument();
+}
+
 /// A sheet joined a document or changed (StyleEngine.addOwner,
 /// SheetRecord.changed): one that declares a transition or an animation
 /// opens its document's gate, and in a document already declaring them the
@@ -4701,13 +4755,20 @@ fn activeDeclaresAnimations(active: *const Active) bool {
 /// a @keyframes rule inserted later starts its animations there, CSS
 /// Animations 1 section 2).
 pub fn animationsSheetChanged(record: *SheetRecord) void {
-    var root = record;
-    while (root.parentSheet()) |parent| root = parent;
-    const document = if (root.owner_node) |owner|
-        (interfaces.Node.get_ownerDocument(owner) catch null) orelse return
-    else
-        root.constructorDocument() orelse return;
+    const document = sheetDocument(record) orelse return;
     const engine = hooks.engineOf(document) orelse return;
+    // The active sheets are brought up to date before the next style update
+    // reads its inputs (recalculateStyles' check of the sheets version), as
+    // for a sheet joining or leaving: Blink's CSSStyleSheet::DidMutate marks
+    // its tree scope dirty (StyleEngine::SetNeedsActiveStyleUpdate) and
+    // Document::UpdateStyleAndLayoutTree runs StyleEngine::UpdateActiveStyle
+    // before it recalculates (core/css/style_engine.cc; LGPL, read for the
+    // idea). Before, the update read inputs the change had not moved, took
+    // the marked branch, and its first resolution rebuilt the sheets and
+    // moved the generation under the walk (GitHub #427, [ruling walk2-5]).
+    // A build all of whose sheets report here reads only this version
+    // (StyleEngine.contentsFresh, GitHub #436).
+    engine.sheets_version +%= 1;
     if (engine.declaresAnimations()) {
         @import("../update_the_rendering.zig").requestFrame(document);
         return;
