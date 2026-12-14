@@ -14,7 +14,7 @@ const pages = [_]struct { name: []const u8, markup: []const u8 }{
     .{ .name = "links", .markup = "<!doctype html><title>links</title><a id=doc href=\"/two.html\">two</a> <a id=frag href=\"#lfrag\">frag</a>" },
     .{ .name = "form", .markup = "<!doctype html><title>form</title><form id=get action=\"/two.html\"><input name=q value=1></form><form id=post method=post action=\"/three.html\"><input name=p value=2></form>" },
     .{ .name = "frame", .markup = "<!doctype html><title>frame</title><iframe id=f src=\"/child.html\"></iframe>" },
-    .{ .name = "child", .markup = "<!doctype html><title>child</title><a id=cl href=\"/child-link.html\">l</a><script>addEventListener(\"message\", (e) => { const [k, v] = e.data; if (k === \"href\") location.href = v; else if (k === \"click\") document.getElementById(\"cl\").click(); else if (k === \"back\") history.back(); else if (k === \"push\") history.pushState(null, \"\", v); else if (k === \"replace\") history.replaceState(null, \"\", v); })</script>" },
+    .{ .name = "child", .markup = "<!doctype html><title>child</title><a id=cl href=\"/child-link.html\">l</a><script>addEventListener(\"message\", (e) => { const [k, v] = e.data; if (k === \"href\") location.href = v; else if (k === \"click\") document.getElementById(\"cl\").click(); else if (k === \"back\") history.back(); else if (k === \"push\") history.pushState(null, \"\", v); else if (k === \"replace\") history.replaceState(null, \"\", v); else if (k === \"lreplace\") location.replace(v); })</script>" },
     .{ .name = "refresh", .markup = "<!doctype html><title>refresh</title><meta http-equiv=refresh content=\"0; url=/two.html\">" },
 };
 

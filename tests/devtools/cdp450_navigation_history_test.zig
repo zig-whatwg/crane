@@ -4,7 +4,8 @@
 //! Chrome for Testing 160.0.8195.19 (@5a8465c2f0d8), headless, driven over
 //! raw CDP, each case in a tab of its own made by Target.createTarget
 //! (wpt-results/lanes/cdp450/evidence/probe/probe.mjs -> chrome160.txt, and
-//! chrome160-b.txt for the subframe and popup cases). Each step's history
+//! chrome160-b.txt for the subframe and popup cases, chrome160-c.txt for
+//! subframe-replace). Each step's history
 //! prints as "current <index>" and one line per entry: "<eN> <transition>
 //! <url> typed=<userTypedURL> title=<title>", the ids numbered by first
 //! appearance within the case, the site's origin as {site}. This test runs
@@ -503,6 +504,23 @@ test "a frame's navigations - its own script's, its parent's, its src, a link it
     }.steps);
 }
 
+test "a frame's replacements - cross-document by its own script or its parent's, or to a fragment - keep the entry's id; a Page.navigate to the page's own URL is a new typed entry" {
+    try runCase("subframe-replace", struct {
+        fn steps(p: *Probe, _: *Fixture) !void {
+            try p.openAt("{site}/frame.html", "createTarget frame (iframe child.html)");
+            _ = try p.until("String(frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/child.html')", "true");
+            try p.run("child navigates itself (push)", "frames[0].postMessage([\"href\", \"/child2.html\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child2.html' && frames[0].document.readyState === 'complete')", "true" } });
+            try p.navigate("Page.navigate frame (fresh child)", "{site}/frame.html", null, .load);
+            _ = try p.until("String(frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/child.html')", "true");
+            try p.run("child location.replace (cross-document, child script)", "frames[0].postMessage([\"lreplace\", \"/child-r2.html\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child-r2.html' && frames[0].document.readyState === 'complete')", "true" } });
+            try p.run("parent frames[0].location.replace (cross-document)", "frames[0].location.replace(\"/child-r3.html\")", .{ .value = .{ "String(frames[0].location.pathname === '/child-r3.html' && frames[0].document.readyState === 'complete')", "true" } });
+            try p.run("child navigates itself again (push)", "frames[0].location.href = \"/child.html\"", .{ .value = .{ "String(frames[0].location.pathname === '/child.html' && frames[0].document.readyState === 'complete')", "true" } });
+            try p.run("child location.replace #x (same-document)", "frames[0].postMessage([\"lreplace\", \"#x\"], \"*\")", .{ .value = .{ "frames[0].location.hash", "#x" } });
+            try p.run("child location.replace (cross-document) on its pushed entry", "frames[0].postMessage([\"lreplace\", \"/child-r4.html\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child-r4.html' && frames[0].document.readyState === 'complete')", "true" } });
+        }
+    }.steps);
+}
+
 test "a popup window.open makes is a link entry, a Page.navigate in it typed" {
     try runCase("popup", struct {
         fn steps(p: *Probe, _: *Fixture) !void {
@@ -560,7 +578,9 @@ test "a crashed tab's history keeps the ids and transitions a replaceState left,
             }
             p.dropEvents();
             try p.history("crashed");
-            try p.step("Page.reload (revive)", "Page.reload", "{}", .load);
+            // Not `.load`: its marker would be a command the crashed tab holds
+            // until the reload this step sends.
+            try p.step("Page.reload (revive)", "Page.reload", "{}", .{ .value = .{ "String(location.pathname === '/two-r.html' && document.readyState === 'complete')", "true" } });
             try p.run("history.forward", "history.forward()", .load);
         }
     }.steps);
@@ -600,7 +620,8 @@ fn sendOnly(client: *cdp.Client, method: []const u8, params: []const u8, session
 
 /// Chrome for Testing 160.0.8195.19's record of each case (probe.mjs on
 /// chat.local, 2026-12-14; chrome160.txt, the subframe and popup cases from
-/// chrome160-b.txt), with two changes, each stated:
+/// chrome160-b.txt, the subframe-replace case from chrome160-c.txt), with two
+/// changes, each stated:
 /// - createTarget-blank and createTarget-empty: Chrome's about:blank entry
 ///   set apart once a navigation pushed after it (`Probe.read`);
 /// - navigate-transitionType: Chrome 160 answers Page.navigate with an
@@ -1155,6 +1176,43 @@ const chrome_160 = [_]struct { []const u8, []const u8 }{
         \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
         \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
         \\e6 typed {site}/frame.html typed={site}/frame.html title=frame
+    },
+    .{
+        "subframe-replace",
+        \\-- createTarget frame (iframe child.html)
+        \\current 0
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\-- child navigates itself (push)
+        \\current 1
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\-- Page.navigate frame (fresh child)
+        \\current 1
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\-- child location.replace (cross-document, child script)
+        \\current 1
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\-- parent frames[0].location.replace (cross-document)
+        \\current 1
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\-- child navigates itself again (push)
+        \\current 2
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\-- child location.replace #x (same-document)
+        \\current 2
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\-- child location.replace (cross-document) on its pushed entry
+        \\current 2
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 typed {site}/frame.html typed={site}/frame.html title=frame
     },
     .{
         "popup",
