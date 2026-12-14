@@ -49,6 +49,13 @@ const memory_limit = 48 * mb;
 const page_url = "data:text/html,<title>page</title><p>page";
 const other_url = "data:text/html,<title>other</title><p>other";
 const runaway_chain = "function step() { return Promise.resolve().then(step) } step(); 1";
+/// The runaway as a command in flight at the crash: its evaluation awaits a
+/// promise that never settles, so its answer is still owed when the heap
+/// runs out - in Chrome and here alike. (A plain evaluation of the runaway
+/// is answered before its microtasks run here, and never in Chrome, whose
+/// inspector runs them inside the evaluation: V8InspectorSession's
+/// MicrotasksScope under Blink's scoped microtask policy.)
+const runaway_params = "{\"expression\":\"" ++ runaway_chain ++ "; new Promise(() => {})\",\"awaitPromise\":true}";
 
 /// `method`'s answer, OWNED; a CDP error fails the test, printed.
 fn send(client: *cdp.Client, method: []const u8, params: []const u8, session: []const u8) !Parsed {
@@ -157,6 +164,27 @@ fn expectAnsweredWith(log: *const Log, id: i64, what: []const u8, ok: bool) !voi
     return error.WrongAnswer;
 }
 
+/// `expression` evaluated on `session` until it gives the string
+/// `expected`: a loading page's commands wait for its navigation.
+fn evaluateOn(client: *cdp.Client, session: []const u8, expression: []const u8, expected: []const u8) !void {
+    var buffer: [512]u8 = undefined;
+    const params = try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{expression});
+    const deadline = platform.monotonicMillis() + 30_000;
+    var last_buffer: [512]u8 = undefined;
+    var last: []const u8 = "no answer";
+    while (true) {
+        const answer = try client.call("Runtime.evaluate", params, session);
+        defer answer.deinit();
+        if (std.mem.eql(u8, cdp.stringAt(answer.value, "result.result.value") orelse "", expected)) return;
+        last = std.fmt.bufPrint(&last_buffer, "{f}", .{std.json.fmt(answer.value, .{})}) catch "an answer too long to show";
+        if (platform.monotonicMillis() >= deadline) {
+            std.debug.print("{s} never evaluated to {s}; the last answer: {s}\n", .{ expression, expected, last });
+            return error.NeverEvaluated;
+        }
+        std.Io.sleep(std.testing.io, .fromMilliseconds(20), .awake) catch {};
+    }
+}
+
 /// A default Browser and a server whose contexts run `renderer_limit`
 /// renderers, every renderer with the small memory limit, and one client on
 /// the browser target.
@@ -218,26 +246,9 @@ const Fixture = struct {
         return self.allocator.dupe(u8, cdp.stringAt(made.value, "result.targetId").?);
     }
 
-    /// `expression` evaluated on `session` until it gives the string
-    /// `expected`: a loading page's commands wait for its navigation.
     fn evaluateUntil(self: *Fixture, client: *cdp.Client, session: []const u8, expression: []const u8, expected: []const u8) !void {
         _ = self;
-        var buffer: [512]u8 = undefined;
-        const params = try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{expression});
-        const deadline = platform.monotonicMillis() + 30_000;
-        var last_buffer: [512]u8 = undefined;
-        var last: []const u8 = "no answer";
-        while (true) {
-            const answer = try client.call("Runtime.evaluate", params, session);
-            defer answer.deinit();
-            if (std.mem.eql(u8, cdp.stringAt(answer.value, "result.result.value") orelse "", expected)) return;
-            last = std.fmt.bufPrint(&last_buffer, "{f}", .{std.json.fmt(answer.value, .{})}) catch "an answer too long to show";
-            if (platform.monotonicMillis() >= deadline) {
-                std.debug.print("{s} never evaluated to {s}; the last answer: {s}\n", .{ expression, expected, last });
-                return error.NeverEvaluated;
-            }
-            std.Io.sleep(std.testing.io, .fromMilliseconds(20), .awake) catch {};
-        }
+        return evaluateOn(client, session, expression, expected);
     }
 
     /// Crash `target`'s tab with the runaway sent on `session` (its id
@@ -245,8 +256,7 @@ const Fixture = struct {
     /// order: Inspector.targetCrashed on each of `told`, then the
     /// discoverers' Target.targetCrashed.
     fn crash(self: *Fixture, client: *cdp.Client, session: []const u8, target: []const u8, told: usize) !i64 {
-        var buffer: [256]u8 = undefined;
-        const id = try sendOnly(client, "Runtime.evaluate", try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\"}}", .{runaway_chain}), session);
+        const id = try sendOnly(client, "Runtime.evaluate", runaway_params, session);
         var heard: usize = 0;
         while (heard < told) : (heard += 1) (try client.waitEvent("Inspector.targetCrashed")).deinit();
         while (true) {
@@ -538,4 +548,47 @@ test "the default context's own renderer - the embedder's Browser - crashes and 
     try f.evaluateUntil(f.client, a, "document.title", "page");
     // The embedder's host is still the crashed one (Fixture.stop stops it).
     try testing.expect(f.host.crashReason() != null);
+}
+
+test "the default context's one renderer on a profile directory (the console's --user-data-dir, one renderer) crashes: its reload waits for the crashed Browser's whole end, then the new one opens the directory" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const profile = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(profile);
+    const config: browser.BrowserConfig = .{ .profile_dir = profile, .js_memory_limit = memory_limit };
+    const host = try browser.BrowserHost.start(testing.allocator, config);
+    defer host.stop();
+    const server = try devtools.Server.start(testing.allocator, .{ .port = 0, .default_host = host, .renderer_limit = 1, .context_config = config, .user_data_dir = profile });
+    defer server.stop();
+    var path_buffer: [96]u8 = undefined;
+    const client = try cdp.Client.openWebSocket(testing.allocator, server.port, try std.fmt.bufPrint(&path_buffer, "/devtools/browser/{s}", .{server.browser_id.slice()}), null);
+    defer client.close();
+    try testing.expectEqual(@as(u16, 101), client.upgrade_status);
+    (try send(client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    const t = blk: {
+        const listed = try send(client, "Target.getTargets", "{}", "");
+        defer listed.deinit();
+        for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+            if (std.mem.eql(u8, cdp.stringAt(info, "type").?, "page")) break :blk try testing.allocator.dupe(u8, cdp.stringAt(info, "targetId").?);
+        }
+        return error.NoTarget;
+    };
+    defer testing.allocator.free(t);
+    const a = try attach(client, t);
+    defer testing.allocator.free(a);
+    var buffer: [160]u8 = undefined;
+    (try send(client, "Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{page_url}), a)).deinit();
+    try evaluateOn(client, a, "document.title", "page");
+    const runaway = try sendOnly(client, "Runtime.evaluate", runaway_params, a);
+    (try client.waitEvent("Inspector.targetCrashed")).deinit();
+    const reload = try sendOnly(client, "Page.reload", "{}", a);
+    var log: Log = .{};
+    defer log.deinit();
+    try log.until(client, reload);
+    try testing.expect(isTargetCrashed(log.answer(runaway).?));
+    try expectAnsweredWith(&log, reload, "Page.reload", isEmptyResult(log.answer(reload).?));
+    try evaluateOn(client, a, "document.title", "page");
+    try testing.expect(host.crashReason() != null);
 }

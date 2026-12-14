@@ -173,9 +173,10 @@ pub const Target = struct {
     /// Inspector.targetCrashed and its discoverers Target.targetCrashed, as
     /// Chrome's RenderFrameDevToolsAgentHost::RenderProcessExited sends
     /// them. It stays listed, attached, until Target.closeTarget removes it
-    /// (Chrome keeps a crashed tab's target the same way); a session on it
-    /// has no page half, and every command it sends is answered -32000
-    /// "Target crashed" (Server.handleMessage).
+    /// or Page.reload / Page.navigate brings its tab back on a new renderer
+    /// (GH #420; Server.reviveTab). Meanwhile a session on it has no live
+    /// page half: what Chrome's browser answers is answered at once, the
+    /// rest waits in the session's `crash_held` (Server.handleCrashed).
     crashed: bool = false,
 };
 
@@ -195,9 +196,17 @@ pub const PendingTab = struct {
     queue: std.ArrayListUnmanaged(Queued) = .empty,
 
     pub const Queued = struct {
-        session: *Session,
-        /// Null: the session's attach. Else a message for its tab. OWNED.
+        /// Null only for a `revive` whose session went: the tab is let go
+        /// all the same.
+        session: ?*Session,
+        /// Null: the session's attach (or a `revive`). Else a message for
+        /// its tab. OWNED.
         raw: ?[]u8,
+        /// A crashed tab's Page.reload, its command id (GH #420): the tab,
+        /// made again held at its first navigation, is let go there - after
+        /// the attaches queued before it - and the reload answered on its
+        /// session (browser_side.ReviveReloadTask).
+        revive: ?i64 = null,
     };
 
     pub fn queueAttach(self: *PendingTab, allocator: Allocator, session: *Session) Allocator.Error!void {
@@ -210,12 +219,22 @@ pub const PendingTab = struct {
         try self.queue.append(allocator, .{ .session = session, .raw = copy });
     }
 
-    /// `session` goes: what it queued goes with it.
+    pub fn queueRevive(self: *PendingTab, allocator: Allocator, session: *Session, id: i64) Allocator.Error!void {
+        try self.queue.append(allocator, .{ .session = session, .raw = null, .revive = id });
+    }
+
+    /// `session` goes: what it queued goes with it - but a revive, which
+    /// lets the tab go, stays, unanswered.
     pub fn forget(self: *PendingTab, allocator: Allocator, session: *Session) void {
         var i: usize = 0;
         while (i < self.queue.items.len) {
-            const q = self.queue.items[i];
+            const q = &self.queue.items[i];
             if (q.session != session) {
+                i += 1;
+                continue;
+            }
+            if (q.revive != null) {
+                q.session = null;
                 i += 1;
                 continue;
             }
@@ -315,6 +334,20 @@ pub const Session = struct {
     discover: ?Filter = null,
     /// Whether this session was told waitingForDebugger: true.
     waiting: bool = false,
+    /// A page session told Inspector.targetCrashed - at its tab's crash, or
+    /// by its Inspector.enable while the tab is crashed - and not yet told
+    /// of the tab's reload: the reload sends it
+    /// Inspector.targetReloadedAfterCrash (GH #420; Chrome's
+    /// InspectorHandler target_crashed_, content/browser/devtools/protocol/
+    /// inspector_handler.cc TargetReloadedAfterCrash).
+    crash_told: bool = false,
+    /// The ids of its commands waiting for its crashed tab's reload, in the
+    /// order they came: those in flight at the crash, then those sent since
+    /// that Chrome's browser does not answer (held_commands.zig). The reload
+    /// answers each -32000 "Target crashed" (devtools_session.cc
+    /// ClearPendingMessages(did_crash)); the session's end drops them
+    /// unanswered. Devtools thread; OWNED.
+    crash_held: std.ArrayListUnmanaged(i64) = .empty,
     /// The server this session belongs to (for handlers).
     server: *anyopaque,
 
