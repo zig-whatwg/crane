@@ -2725,6 +2725,12 @@ pub const Options = struct {
     /// this file instead of the merge base's.
     ab_plan: bool = false,
     ab_dirs: ?[]const u8 = null,
+    /// `--verify-plan`: print the files test-verify must name and the OSes
+    /// its ThreadSanitizer run needs, and stop (lane gate2);
+    /// `--macos-paths=<file>`: the macOS list from this file instead of the
+    /// merge base's.
+    verify_plan: bool = false,
+    macos_paths: ?[]const u8 = null,
     /// Where the other lanes' evidence directories are (`<root>/<lane>/
     /// evidence/`): the per-suite floor's references (queue 284). Default:
     /// the main checkout's wpt-results/lanes.
@@ -3407,6 +3413,9 @@ pub const CostPolicy = struct {
     /// tools/merge_gate_ab_dirs.txt at the merge base (lane abfast1); null:
     /// a merge base from before the A/B map, whose A/B list nothing checks.
     ab_dirs: ?[]const u8 = null,
+    /// tools/merge_gate_macos_paths.txt at the merge base (lane gate2); null:
+    /// a merge base from before the list, where TSan verify runs on both OSes.
+    macos: ?[]const u8 = null,
 };
 
 /// What the A/B map at the merge base asks of a lane's diff (lane abfast1,
@@ -3601,6 +3610,62 @@ pub fn writeCostPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const
             } else try w.print("window options: --only={s} --steps={s}\n", .{ try mem.join(arena, ",", n.pages), steps });
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// ThreadSanitizer verify on macOS: only for a macOS-specific diff (the
+// user's decision of 2026-12-14 2:23 PM ET, "4 yes"; lane gate2, [ruling
+// gate2-1]).
+
+/// The macOS list (tools/merge_gate_macos_paths.txt), parsed.
+pub const MacosList = struct {
+    patterns: []const cost_rows.Entry,
+    tokens: []const cost_rows.Entry,
+};
+
+pub fn parseMacosList(arena: Allocator, text: []const u8, problem: *cost_rows.Problem) (Allocator.Error || error{BadLine})!MacosList {
+    _ = arena;
+    _ = text;
+    _ = problem;
+    return .{ .patterns = &.{}, .tokens = &.{} };
+}
+
+pub fn tokenRuleReads(path: []const u8) bool {
+    _ = path;
+    return false;
+}
+
+pub const TokenHit = struct { path: []const u8, line: []const u8, entry: *const cost_rows.Entry };
+
+pub fn tokenInDiff(list: MacosList, diff: []const u8) ?TokenHit {
+    _ = list;
+    _ = diff;
+    return null;
+}
+
+pub const MacosTsan = union(enum) {
+    bad: []const u8,
+    required: []const u8,
+    not_required,
+};
+
+pub fn deriveMacosTsan(arena: Allocator, git: Git, base: []const u8, tip: []const u8, paths: []const []const u8, policy: CostPolicy) !MacosTsan {
+    _ = arena;
+    _ = git;
+    _ = base;
+    _ = tip;
+    _ = paths;
+    _ = policy;
+    return .{ .required = "stub" };
+}
+
+pub fn writeVerifyPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
+    _ = arena;
+    _ = w;
+    _ = git;
+    _ = tip_rev;
+    _ = main_ref;
+    _ = policy;
 }
 
 pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, policy: CostPolicy) !Report {
@@ -7920,4 +7985,224 @@ test "the gate log: a red run is never the gate, and the newest gate-shaped run 
     try testing.expectEqual(@as(u32, 0), r5.problems);
     try testing.expect(reportHas(&r5, "OK zig build test on linux", "gate-linux.log"));
     try testing.expect(reportHas(&r5, "OK release console smoke on macos", "smoke.log"));
+}
+
+// ---------------------------------------------------------------------------
+// Lane gate2: ThreadSanitizer verify on macOS only for a macOS-specific diff
+// (the user's decision of 2026-12-14 2:23 PM ET, "4 yes"; [ruling gate2-1]).
+
+const macos_list_text = "# The macOS list (a test's).\n" ++
+    "src/platform/adapters/darwin/**\tthe macOS platform adapter\n" ++
+    "src/platform/memory.zig\tmach task_info, the darwin malloc_logger\n" ++
+    "@isDarwin\tan OS branch\n" ++
+    "@os.tag\tan OS branch\n";
+
+test "the macOS list: path patterns and tokens; a line that is neither is refused (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var problem: cost_rows.Problem = .{};
+    const list = try parseMacosList(ar, macos_list_text, &problem);
+    try testing.expectEqual(@as(usize, 2), list.patterns.len);
+    try testing.expectEqual(@as(usize, 2), list.tokens.len);
+    try testing.expectEqualStrings("src/platform/adapters/darwin/**", list.patterns[0].text);
+    try testing.expectEqualStrings("the macOS platform adapter", list.patterns[0].why);
+    try testing.expectEqualStrings("isDarwin", list.tokens[0].text);
+    try testing.expectEqualStrings("os.tag", list.tokens[1].text);
+    try testing.expectEqual(@as(usize, 5), list.tokens[1].line_no);
+    try testing.expectError(error.BadLine, parseMacosList(ar, "src/a.zig\twhy\n@\tan empty token\n", &problem));
+    try testing.expectEqual(@as(usize, 2), problem.line_no);
+    try testing.expectError(error.BadLine, parseMacosList(ar, "\twhy\n", &problem));
+    try testing.expectEqual(@as(usize, 1), problem.line_no);
+}
+
+test "the macOS list's token rule: an added or removed code line of a source file that names a token; never a comment, a doc, a WPT file or a header line (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var problem: cost_rows.Problem = .{};
+    const list = try parseMacosList(ar, macos_list_text, &problem);
+    try testing.expect(tokenRuleReads("src/platform/kit/posix/root.zig"));
+    try testing.expect(tokenRuleReads("src/runtime/engines/v8/v8_wrapper.cpp"));
+    try testing.expect(tokenRuleReads("tools/crash_handler.zig"));
+    try testing.expect(tokenRuleReads("tests/v8/worker_thread_state_test.zig"));
+    try testing.expect(!tokenRuleReads("tests/wpt/crane/a.zig"));
+    try testing.expect(!tokenRuleReads("docs/lessons/a.md"));
+    try testing.expect(!tokenRuleReads("tools/merge_gate_macos_paths.txt"));
+    // Same directory as root.zig, and no token in its code: nothing (a
+    // comment naming one does not count).
+    const quiet = "diff --git a/src/platform/kit/posix/meminfo.zig b/src/platform/kit/posix/meminfo.zig\n" ++
+        "index 1111111..2222222 100644\n" ++
+        "--- a/src/platform/kit/posix/meminfo.zig\n" ++
+        "+++ b/src/platform/kit/posix/meminfo.zig\n" ++
+        "@@ -10 +10 @@ fn read() void {\n" ++
+        "-    const x = 1; // not on os.tag\n" ++
+        "+    const x = 2; // nor isDarwin\n" ++
+        "diff --git a/docs/notes.md b/docs/notes.md\n" ++
+        "--- a/docs/notes.md\n" ++
+        "+++ b/docs/notes.md\n" ++
+        "@@ -1 +1 @@\n" ++
+        "+isDarwin in a document\n" ++
+        "diff --git a/tests/wpt/crane/x.zig b/tests/wpt/crane/x.zig\n" ++
+        "--- a/tests/wpt/crane/x.zig\n" ++
+        "+++ b/tests/wpt/crane/x.zig\n" ++
+        "@@ -1 +1 @@\n" ++
+        "+const y = builtin.os.tag;\n";
+    try testing.expect(tokenInDiff(list, quiet) == null);
+    // A removed branch counts as much as an added one.
+    const removed = quiet ++ "diff --git a/src/hr_time/clock.zig b/src/hr_time/clock.zig\n" ++
+        "--- a/src/hr_time/clock.zig\n" ++
+        "+++ b/src/hr_time/clock.zig\n" ++
+        "@@ -122,3 +121,0 @@\n" ++
+        "-    switch (builtin.os.tag) {\n";
+    const hit = tokenInDiff(list, removed).?;
+    try testing.expectEqualStrings("src/hr_time/clock.zig", hit.path);
+    try testing.expectEqualStrings("os.tag", hit.entry.text);
+    try testing.expectEqualStrings("-    switch (builtin.os.tag) {", hit.line);
+    // A deleted file: its path is the `---` line's.
+    const deleted = "diff --git a/src/platform/x.zig b/src/platform/x.zig\n" ++
+        "deleted file mode 100644\n" ++
+        "--- a/src/platform/x.zig\n" ++
+        "+++ /dev/null\n" ++
+        "@@ -1 +0,0 @@\n" ++
+        "-const d = builtin.target.isDarwin();\n";
+    const del = tokenInDiff(list, deleted).?;
+    try testing.expectEqualStrings("src/platform/x.zig", del.path);
+    try testing.expectEqualStrings("isDarwin", del.entry.text);
+    // A removed line that reads like a header stays a line of its file.
+    const lookalike = "diff --git a/docs/a.md b/docs/a.md\n" ++
+        "--- a/docs/a.md\n" ++
+        "+++ b/docs/a.md\n" ++
+        "@@ -1,2 +0,0 @@\n" ++
+        "--- a/src/z.zig\n" ++
+        "-isDarwin\n";
+    try testing.expect(tokenInDiff(list, lookalike) == null);
+}
+
+/// git's -U0 diff of the fake lane (fakeRepo: merge base sha_n, tip sha_b).
+const gate2_diff_key = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/ " ++ sha_n ++ " " ++ sha_b;
+const gate2_neutral_diff = "diff --git a/src/dom/a.zig b/src/dom/a.zig\n--- a/src/dom/a.zig\n+++ b/src/dom/a.zig\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n";
+const gate2_branch_diff = "diff --git a/src/dom/a.zig b/src/dom/a.zig\n--- a/src/dom/a.zig\n+++ b/src/dom/a.zig\n@@ -1 +1,2 @@\n-const a = 1;\n+const a = 2;\n+const native = builtin.os.tag == .macos;\n";
+
+/// A native gate that runs test-verify plain only, at `tree` on `os`.
+fn plainVerifyGate(comptime tree: []const u8, comptime os: []const u8, comptime files: []const u8) []const u8 {
+    return remoteLog("tree " ++ tree ++ " clean", os, "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=" ++ files ++ " --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\n", "0");
+}
+
+/// `files` without the one at `path`, and with `text` there when not null.
+fn withFile(ar: Allocator, files: []const EvidenceFile, path: []const u8, text: ?[]const u8) ![]const EvidenceFile {
+    var out: std.ArrayList(EvidenceFile) = .empty;
+    for (files) |f| if (!mem.eql(u8, f.path, path)) try out.append(ar, f);
+    if (text) |t| try out.append(ar, .{ .path = path, .text = t });
+    return out.items;
+}
+
+fn reportPrint(r: *const Report) void {
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+}
+
+test "the check: TSan verify on macOS only when the diff touches the macOS list, else Linux's TSan run satisfies it (the user, 2026-12-14; lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    var files = try evidenceFiles(ar, sha_b);
+    files = try withFile(ar, files, "gate-mac.log", plainVerifyGate(sha_b, "macos", "tests/dom/a_test.zig"));
+    files = try withFile(ar, files, "rulings.txt", rulings_text);
+    const listed: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .macos = macos_list_text };
+
+    // No path on the list, no token in a changed line: macOS runs verify
+    // plain only, Linux both.
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, gate2_diff_key, gate2_neutral_diff);
+    const r1 = try check(ar, g.git(), opts, try readEvidence(ar, files), held_text, listed);
+    reportPrint(&r1);
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "NOTE verify: TSan on macOS not required", "tools/merge_gate_macos_paths.txt"));
+    try testing.expect(reportHas(&r1, "OK test-verify (-Dsanitize-thread) on linux", "gate-linux.log"));
+    try testing.expect(reportHas(&r1, "OK test-verify (plain) on macos", "gate-mac.log"));
+    try testing.expect(!reportHas(&r1, "", "test-verify (-Dsanitize-thread) on macos"));
+
+    // Linux's TSan run is still required.
+    const no_linux_tsan = try withFile(ar, files, "gate-linux.log", plainVerifyGate(sha_b, "linux", "tests/dom/a_test.zig"));
+    const r2 = try check(ar, g.git(), opts, try readEvidence(ar, no_linux_tsan), held_text, listed);
+    try testing.expect(reportHas(&r2, "MISSING test-verify (-Dsanitize-thread) on linux", "no log of it"));
+    try testing.expectEqual(@as(u32, 1), r2.problems);
+
+    // No list at the merge base: both OSes, as before the decision.
+    const r3 = try check(ar, g.git(), opts, try readEvidence(ar, files), held_text, .{ .hot = "src/dom/**\twhy\n" });
+    try testing.expect(reportHas(&r3, "NOTE verify: TSan on macOS required", "tools/merge_gate_macos_paths.txt is not at the merge base"));
+    try testing.expect(reportHas(&r3, "MISSING test-verify (-Dsanitize-thread) on macos", "no log of it"));
+    try testing.expectEqual(@as(u32, 1), r3.problems);
+
+    // A path on the list: the branch also changes the macOS adapter.
+    var g4: FakeGit = .{};
+    try fakeRepo(ar, &g4);
+    const adapter = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00src/platform/adapters/darwin/fonts.zig\x00";
+    try g4.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, adapter);
+    try g4.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, adapter);
+    try g4.put(ar, gate2_diff_key, gate2_neutral_diff);
+    const r4 = try check(ar, g4.git(), opts, try readEvidence(ar, files), held_text, listed);
+    try testing.expect(reportHas(&r4, "NOTE verify: TSan on macOS required", "src/platform/adapters/darwin/fonts.zig (src/platform/adapters/darwin/**: the macOS platform adapter)"));
+    try testing.expect(reportHas(&r4, "MISSING test-verify (-Dsanitize-thread) on macos", "no log of it"));
+
+    // A token in a changed line of a file the list does not name: an OS
+    // branch added where there was none.
+    var g5: FakeGit = .{};
+    try fakeRepo(ar, &g5);
+    try g5.put(ar, gate2_diff_key, gate2_branch_diff);
+    const r5 = try check(ar, g5.git(), opts, try readEvidence(ar, files), held_text, listed);
+    try testing.expect(reportHas(&r5, "NOTE verify: TSan on macOS required", "src/dom/a.zig names os.tag (an OS branch): +const native = builtin.os.tag == .macos;"));
+    try testing.expect(reportHas(&r5, "MISSING test-verify (-Dsanitize-thread) on macos", "no log of it"));
+
+    // The diff cannot be read: required (the safe answer).
+    var g6: FakeGit = .{};
+    try fakeRepo(ar, &g6);
+    const r6 = try check(ar, g6.git(), opts, try readEvidence(ar, files), held_text, listed);
+    try testing.expect(reportHas(&r6, "NOTE verify: TSan on macOS required", "the branch's diff cannot be read"));
+
+    // A list that does not read is refused, and macOS TSan is required.
+    const r7 = try check(ar, g.git(), opts, try readEvidence(ar, files), held_text, .{ .hot = "src/dom/**\twhy\n", .macos = "@\twhy\n" });
+    try testing.expect(reportHas(&r7, "REFUSED verify: the macOS list at the merge base does not read", "tools/merge_gate_macos_paths.txt:1"));
+    try testing.expect(reportHas(&r7, "MISSING test-verify (-Dsanitize-thread) on macos", "no log of it"));
+}
+
+test "--verify-plan: the files test-verify must name, and whether macOS needs its ThreadSanitizer run (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, gate2_diff_key, gate2_neutral_diff);
+    var out: Io.Writer.Allocating = .init(ar);
+    try writeVerifyPlan(ar, &out.writer, g.git(), sha_b, "main", .{ .macos = macos_list_text });
+    const plan = out.written();
+    try testing.expect(mem.indexOf(u8, plan, "verify plan: tip bbbbbbbbbb, merge base 2222222222 with main: 3 paths changed\n") != null);
+    try testing.expect(mem.indexOf(u8, plan, "test-verify (plain): linux and macos\n") != null);
+    try testing.expect(mem.indexOf(u8, plan, "test-verify -Dsanitize-thread: linux; macos not required (the diff touches no macOS-specific code") != null);
+    try testing.expect(mem.indexOf(u8, plan, "options: -Dverify-files=tests/dom/a_test.zig\n") != null);
+
+    var g2: FakeGit = .{};
+    try fakeRepo(ar, &g2);
+    try g2.put(ar, gate2_diff_key, gate2_branch_diff);
+    var out2: Io.Writer.Allocating = .init(ar);
+    try writeVerifyPlan(ar, &out2.writer, g2.git(), sha_b, "main", .{ .macos = macos_list_text });
+    try testing.expect(mem.indexOf(u8, out2.written(), "test-verify -Dsanitize-thread: linux and macos (macos required - src/dom/a.zig names os.tag") != null);
+
+    // No test file changed: nothing to verify.
+    var g3: FakeGit = .{};
+    try fakeRepo(ar, &g3);
+    try g3.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00");
+    try g3.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00");
+    var out3: Io.Writer.Allocating = .init(ar);
+    try writeVerifyPlan(ar, &out3.writer, g3.git(), sha_b, "main", .{ .macos = macos_list_text });
+    try testing.expect(mem.indexOf(u8, out3.written(), "verify: not required (the branch adds or changes no test file") != null);
+
+    var why: []const u8 = "";
+    try testing.expect(parseArgs(&.{"--verify-plan"}, &why) == null);
+    try testing.expectEqualStrings("--verify-plan needs --tip", why);
+    const o = parseArgs(&.{ "--verify-plan", "--tip=abc", "--macos-paths=x.txt" }, &why).?;
+    try testing.expect(o.verify_plan);
+    try testing.expectEqualStrings("x.txt", o.macos_paths.?);
 }
