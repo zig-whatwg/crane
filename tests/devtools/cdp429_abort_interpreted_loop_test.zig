@@ -33,8 +33,8 @@
 //!     entry trampoline compares the stack pointer with the interrupt limit;
 //!     optimized code has its own entry check), so a loop that calls one
 //!     stops at once - while the call stays a call. Inlined, it checks only
-//!     on the loop's budget, as above. Traced (GH #441): in one run of 60
-//!     under load, the fifth callback ran in Maglev OSR code with `now()`
+//!     on the loop's budget, as above. Traced (GH #441; 2 of about 210 runs
+//!     under load failed): the fifth callback ran in Maglev OSR code with `now()`
 //!     inlined (its code-source-info lists now's function at both call
 //!     sites) and no Turbofan OSR code replaced it, as one had within 4-11
 //!     ms in the four callbacks before; the loop made 38,105 calls after the
