@@ -105,6 +105,22 @@
 //! but the test launcher's own files (tools/test_launcher/**: the launcher
 //! cannot verify itself; [ruling gatefix2-3]).
 //!
+//! Verify runs plain on both OSes and under ThreadSanitizer on Linux; under
+//! ThreadSanitizer on macOS too only when the branch touches macOS-specific
+//! code: a path on main's macOS list (tools/merge_gate_macos_paths.txt, read
+//! at the merge base), or a token of an OS branch that an added or removed
+//! code line names (the user's decision of 2026-12-14 2:23 PM ET, "4 yes";
+//! lane gate2, [ruling gate2-1]; `deriveMacosTsan`). With no list at the
+//! merge base, both OSes. `--verify-plan` prints a tip's files and OSes.
+//!
+//! A merge train (the same decision, "1 yes"): a `train.txt` in the evidence
+//! names a tree the integrator built from main and up to two ready lanes'
+//! tips. The macOS native gate, macOS plain verify (naming every member's
+//! changed tests) and the release smoke, run once at that tree, count for
+//! each member when git shows the tree is main plus exactly its members,
+//! their files and WPT areas disjoint (`checkTrain`): the tree that merges.
+//! Every other kind of evidence is the member's own, at its tip.
+//!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
 //! cost pair's (lane costfast1, [ruling costfast1-1]; tools/cost_rows.zig).
 //! The row map (tools/merge_gate_cost_rows.txt) says which changed paths
@@ -4990,7 +5006,9 @@ const usage =
     \\       merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
     \\       merge_gate --verify-plan --tip=<sha> [--main=<ref>] [--macos-paths=<file>]
     \\       (tools/merge_gate.zig says what it checks; --cost-plan prints the rows and passes a tip's
-    \\       cost window must run, from the row map and the memory list at its merge base)
+    \\       cost window must run, from the row map and the memory list at its merge base; --verify-plan
+    \\       the files test-verify names and whether macOS runs it under ThreadSanitizer, from the
+    \\       macOS list at its merge base)
     \\
 ;
 
