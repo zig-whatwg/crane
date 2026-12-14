@@ -2164,6 +2164,13 @@ fn makeTestExe(
             .target = target,
         }) }},
     }));
+    // give_up: the wall clock's two jobs left in a test, a give-up limit of
+    // 30 s or more and a lower bound (lint-test-clocks counts every other
+    // read).
+    test_exe.root_module.addImport("give_up", builder.createModule(.{
+        .root_source_file = builder.path("tests/support/give_up.zig"),
+        .target = target,
+    }));
 
     // Link the engine if requested (for the tests that run it)
     if (runs_engine) engine_link.into(builder, test_exe.root_module);
@@ -7013,6 +7020,40 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&lint_invariants_check.step);
     const lint_invariants_tests = b.addTest(.{ .root_module = lint_invariants_module });
     test_step.dependOn(&addSuiteRun(b, launch, lint_invariants_tests, "tools-lint_invariants", null).step);
+
+    // ========================================================================
+    // LINT: tests do not read the host's wall clock (lane count1)
+    // ========================================================================
+    // The user, 2026-12-14: tests check instruction counts, not time. A test
+    // asserts work as retired instructions (tests/support/instruction_count),
+    // order as counted events, a product deadline on a controlled clock; wall
+    // time only as a give-up limit (tests/support/give_up) or a marked lower
+    // bound. tools/lint_test_clocks.zig counts every other host-clock read in
+    // test code against tools/test_clocks_baseline.txt, which only goes down
+    // (`-- --update`; `-- --list` prints every site). `zig build test`
+    // depends on it.
+    const lint_test_clocks_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_test_clocks.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_test_clocks_exe = b.addExecutable(.{
+        .name = "lint_test_clocks",
+        .root_module = lint_test_clocks_module,
+    });
+    const lint_test_clocks_step = b.step("lint-test-clocks", "Fail on a read of the host's wall clock in test code above its baseline (use -- --update after converting some to instruction counts, event counts or a controlled clock, -- --list to see them)");
+    const lint_test_clocks = b.addRunArtifact(lint_test_clocks_exe);
+    // It reads tests/, src/ and the baseline, which the build graph does not track.
+    lint_test_clocks.has_side_effects = true;
+    lint_test_clocks.setCwd(b.path("."));
+    lint_test_clocks.addPassthruArgs();
+    lint_test_clocks_step.dependOn(&lint_test_clocks.step);
+    const lint_test_clocks_check = b.addRunArtifact(lint_test_clocks_exe);
+    lint_test_clocks_check.has_side_effects = true;
+    lint_test_clocks_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_test_clocks_check.step);
+    const lint_test_clocks_tests = b.addTest(.{ .root_module = lint_test_clocks_module });
+    test_step.dependOn(&addSuiteRun(b, launch, lint_test_clocks_tests, "tools-lint_test_clocks", null).step);
 
     // ========================================================================
     // LINT: @hasDecl probes that can never see their declaration
