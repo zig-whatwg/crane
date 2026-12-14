@@ -138,8 +138,8 @@ pub const Grant = struct {
 };
 
 /// [cage budget] The start of an agent whose own limit is `memory_limit`
-/// (null: V8's): the generous start while the budget allows it, else the
-/// floor; null when the budget cannot give even the floor - the agent is
+/// (null: V8's): V8's own ceiling while less than a quarter of the budget
+/// is granted (the process's first agent), else the floor; null when the budget cannot give even the floor - the agent is
 /// not made (createAgent's OutOfMemory). Any thread.
 pub fn grantAtStart(memory_limit: ?usize) ?Grant {
     const budget = cage_budget.process();

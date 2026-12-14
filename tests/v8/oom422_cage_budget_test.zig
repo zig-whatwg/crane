@@ -25,11 +25,11 @@ extern fn crane_test_cage_budget_granted() usize;
 extern fn crane_test_cage_budget_idle_admission() usize;
 
 const mb = 1024 * 1024;
-/// An idle agent's grant once a quarter of the budget is granted: an 8 MiB
+/// An idle agent's grant once a quarter of the budget is granted: a 6 MiB
 /// old-generation floor and its young generation at one growth step past
 /// V8's 1 MiB first semispace - two semispaces and a new large-object space
 /// of 2 MiB.
-const idle_grant = 14 * mb;
+const idle_grant = 12 * mb;
 
 fn createGlobal(realm: runtime.Context, _: runtime.JSValue, _: ?*anyopaque) ?*runtime.Instance {
     return interfaces.Window.init(realm.allocator, realm) catch null;
@@ -82,10 +82,10 @@ const Agent = struct {
     }
 };
 
-test "the production budget admits 204 idle agents, past the 200 the ruling asks for" {
-    // 8 at the generous start (128 MiB old, 6 MiB young) while under a
-    // quarter of 3,824 MiB is granted, then 196 at the floor (14 MiB).
-    try std.testing.expectEqual(@as(usize, 204), crane_test_cage_budget_idle_admission());
+test "the production budget admits 202 idle agents, past the 200 the ruling asks for" {
+    // The first at V8's own ceiling (1400 MiB old, 6 MiB young) while under
+    // a quarter of 3,824 MiB is granted, then 201 at the floor (12 MiB).
+    try std.testing.expectEqual(@as(usize, 202), crane_test_cage_budget_idle_admission());
 }
 
 test "an agent the budget cannot start is refused with OutOfMemory, and every grant comes back at its agent's end" {
@@ -135,7 +135,7 @@ test "an agent past its start is granted more while the budget holds; one the bu
         b_heard: u32 = 0,
     };
     const Run = struct {
-        /// A keeps 60 MiB - past its 8 MiB start, granted on the way - and
+        /// A keeps 60 MiB - past its 6 MiB start, granted on the way - and
         /// runs script again after B has been killed.
         fn a(shared: *Shared) void {
             shared.a_result = aSteps(shared);

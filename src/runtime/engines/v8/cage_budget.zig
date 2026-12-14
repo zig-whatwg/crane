@@ -34,13 +34,17 @@
 //! "Killing scripts"), and its Browser crashes as a Chrome renderer would.
 //!
 //! A grant is what the agent can commit next, never more:
-//! - its old generation's ceiling, which starts at `generous_old_bytes`
-//!   while less than a quarter of the budget is granted (a small process
-//!   pages as before: below 128 MiB, V8 clamps its next collection halfway to
-//!   the ceiling and the global limit, twice the ceiling, the same way -
-//!   heap-controller.cc:184-207 BoundAllocationLimit) and at
-//!   `floor_old_bytes` after (an idle Browser holds about 1 MiB), and doubles
-//!   at each ask, up to the agent's own cap;
+//! - its old generation's ceiling, which starts at V8's own ceiling while
+//!   less than a quarter of the budget is granted - the process's first
+//!   agent, so a process with one Browser pages exactly as before: under a
+//!   lower ceiling V8 clamps its next collection halfway to the ceiling and
+//!   the global limit, twice the ceiling, the same way
+//!   (heap-controller.cc:184-207 BoundAllocationLimit), and each ask at a
+//!   ceiling is a last-resort collection that also clears the compilation
+//!   cache (heap.cc:1265 FreeCachesOnMemoryPressure): at a 128 MiB start the
+//!   perf suite's streams.reader ran 36% more instructions (lane oom422,
+//!   Linux job 5bc7bd0b5) - and at `floor_old_bytes` after (an idle Browser
+//!   holds about 1 MiB), doubling at each ask, up to the agent's own cap;
 //! - its young generation at its current semispace and one growth step: V8
 //!   cannot cap the young generation after the isolate is made
 //!   (ResourceConstraints is read once, heap.cc ConfigureHeap), but grows it
@@ -80,11 +84,10 @@ pub const headroom_bytes: usize = 256 * mib;
 pub const production_capacity: usize = cage_bytes - read_only_bytes - headroom_bytes;
 
 /// The old generation's ceiling an agent starts at once a quarter of the
-/// budget is granted, and the least a ceiling is lowered to.
-pub const floor_old_bytes: usize = 8 * mib;
-/// The old generation's ceiling an agent starts at while less than a quarter
-/// of the budget is granted.
-pub const generous_old_bytes: usize = 128 * mib;
+/// budget is granted, and the least a ceiling is lowered to: 6 MiB, so that
+/// after a first agent at V8's own ceiling the budget still admits 200 idle
+/// agents ([ruling oom422-1]).
+pub const floor_old_bytes: usize = 6 * mib;
 /// V8's own old-generation ceiling when the isolate is given none: 700 MB
 /// times kSystemPointerSize / 4 (15.7.112.43 heap.cc ConfigureHeap), 1400 MiB
 /// on 64-bit - an agent's cap without an AgentOptions.memory_limit.
@@ -106,8 +109,8 @@ pub const young_spaces: usize = 3;
 /// NormalPage::kPageSize: semispace capacities are whole pages.
 pub const page_bytes: usize = 256 * 1024;
 
-/// Whether an agent starts, and grows, generously: less than a quarter of
-/// the budget is granted.
+/// Whether an agent starts, and grows, at V8's own ceiling: less than a
+/// quarter of the budget is granted (the process's first agent).
 pub fn generousAllowed(granted: usize, capacity: usize) bool {
     return granted < capacity / 4;
 }
@@ -122,15 +125,15 @@ pub fn underPressure(granted: usize, capacity: usize) bool {
 /// The old generation's ceiling an agent starts at: `cap` is its own
 /// (AgentOptions.memory_limit, or V8's).
 pub fn startOld(cap: usize, granted: usize, capacity: usize) usize {
-    return @min(cap, if (generousAllowed(granted, capacity)) generous_old_bytes else floor_old_bytes);
+    return @min(cap, if (generousAllowed(granted, capacity)) v8_default_old_bytes else floor_old_bytes);
 }
 
-/// The ceiling an agent at `current` asks for: twice it, and at least the
-/// generous start while the budget allows - never past `cap`.
+/// The ceiling an agent at `current` asks for: twice it, and V8's own while
+/// the budget allows - never past `cap`.
 pub fn raiseTarget(current: usize, cap: usize, granted: usize, capacity: usize) usize {
     if (current >= cap) return current;
     var target = current *| 2;
-    if (generousAllowed(granted, capacity)) target = @max(target, generous_old_bytes);
+    if (generousAllowed(granted, capacity)) target = @max(target, v8_default_old_bytes);
     return @min(cap, target);
 }
 
