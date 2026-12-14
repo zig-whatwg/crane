@@ -845,10 +845,20 @@ const TestHooks = struct {
     }
 };
 
-fn engineWakeTask(_: ?*anyopaque) void {}
+/// The engine queued a task for the agent - from any thread, under its
+/// queue's lock (v8_wrapper.cpp ForegroundTaskRunner::post): the host's loop
+/// recomputes its wait bound (engine.nextEngineTaskDelay). A bare notify,
+/// as the network thread's news of a fetch: the task is the engine's, run
+/// by engine.runEngineTasks, so the wake carries none. It allocates
+/// nothing and leaves nothing in the sink for the loop to take and run - a
+/// post here was a no-op task per engine task, and under an allocation
+/// failure the window loop's "out of memory taking posted tasks"
+/// ([ruling oom422-9]). A loop sees it through the wake word it read
+/// before its turn looked at anything (TaskSink.waitForWorkSince: the
+/// window's loop, runOnceBlocking; the worker's, WorkerEventLoop.turn).
 fn wakeEngineLoop(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));
-    _ = sink.post(.{ .run = engineWakeTask, .drop = engineWakeTask, .data = null, .source = .internal });
+    sink.notify();
 }
 fn releaseEngineSink(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));
