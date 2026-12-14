@@ -181,6 +181,12 @@ pub const Frames = struct {
     timer_due_ns: i64 = 0,
     /// How many rendering opportunities have begun.
     frame_number: u64 = 0,
+    /// The last update the rendering's start on the loop's clock, and its
+    /// cost when that cost paces the next opportunity (`pacesNext`: it
+    /// overran its frame while the top-level document loads), else 0
+    /// (GitHub #427, `schedule`).
+    last_update_start_ns: i64 = 0,
+    paced_cost_ns: i64 = 0,
     /// The queued rendering task, until it runs or is dropped: it names
     /// these frames through this record, which the frames' end detaches.
     rendering_task: ?*RenderingTask = null,
@@ -651,8 +657,10 @@ fn schedule(frames: *Frames) void {
     refreshIntervalFromPlatform(frames);
     const now = frames.nowNs();
     // The next refresh moment after the last rendering opportunity: at most
-    // one opportunity per refresh.
-    const due = frames.nextRefreshAtOrAfter(@max(now, frames.last_render_opportunity_ns + 1));
+    // one opportunity per refresh - and, after an update that overran its
+    // frame while the page loads, no sooner than 3 times its cost after its
+    // start (`pacedFrom`).
+    const due = frames.nextRefreshAtOrAfter(pacedFrom(@max(now, frames.last_render_opportunity_ns + 1), frames.last_update_start_ns, frames.paced_cost_ns));
     const wait_ns = due - now;
     const wait_ms: u64 = if (wait_ns <= 0) 0 else @intCast(std.math.divCeil(i64, wait_ns, std.time.ns_per_ms) catch |err| invariant.unexpected(err, @src()));
     const id = timers.setTimeout(wait_ms, frameTimerFired, frames);
@@ -683,6 +691,85 @@ fn realmMayRender(realm: runtime.Context) bool {
     const document: *runtime.Instance = @ptrCast(@alignCast(navigable.active_document orelse return true));
     if (runtime.SlabAllocator.generationOf(document) == runtime.SlabAllocator.dead_generation) return false;
     return (interfaces.Document.get_visibilityState(document) catch return true) != ._hidden_;
+}
+
+// ============================================================================
+// Pacing while the page loads (GitHub #427, [ruling walk2-3])
+// ============================================================================
+//
+// HTML leaves a navigable's rendering opportunities to the user agent: they
+// account for "hardware refresh rate constraints and user agent throttling
+// for performance reasons", and a browser that "finds that a navigable is not
+// able to sustain this rate ... might drop to a more sustainable 30 rendering
+// opportunities per second" (8.1.7.3, "rendering opportunity"). While the
+// top-level document loads, Gecko lowers its refresh driver's rate when other
+// work waits: from the first contentful paint until readyState "complete",
+// for at most page_load.deprioritization_period (5000 ms of the document's
+// time), each tick waits a growing multiple of the vsync interval, at idle
+// priority (layout/base/nsRefreshDriver.cpp, VsyncRefreshDriverTimer::
+// NotifyVsyncOnMainThread with layout.lower_priority_refresh_driver_during_load,
+// and nsPresContext::DidUseFrameRateMultiplier, 1 to 8; firefox 4a6d5e67e2d8,
+// MPL: the idea only, no code). Chrome sends one BeginMainFrame per begin
+// frame and one in flight (cc/scheduler/scheduler_state_machine.cc
+// ShouldSendBeginMainFrame) and only raises a starved frame
+// (main_thread_scheduler_impl.cc, kDefaultRenderingStarvationThreshold;
+// Chromium 461c62b66d), and WebKit throttles for its throttling reasons only
+// (Page::preferredRenderingUpdateFramesPerSecond: low power, thermal, outside
+// the viewport, visually idle; WebKit 911184db4978): outside the load no
+// browser paces by cost, and neither does Crane. Golden rule 2 mechanism by
+// mechanism ([ruling walk2-3]): Firefox's shipping behaviour.
+//
+// Crane's form of it: an update the rendering that took at least one refresh
+// interval, while the top-level document loads and is younger than 5000 ms,
+// puts the next opportunity no sooner than 3 times its cost after its start,
+// so its share of the loop stays at a third while updates overrun; an update
+// shorter than a frame changes nothing (a cheap page keeps the grid). Why
+// it matters: on nytimes.com full-document style updates of 430-480 ms ran
+// back to back before DOMContentLoaded, each finding the next refresh moment
+// already due and a trigger in its window (lane walk2's M5 census,
+// wpt-results/lanes/walk2/m5-before-4134da95e;
+// docs/lessons/debugging-a-full-walk-disappears-only-when-every-trigger-in-its-window-is-gone.md).
+
+/// The multiple of a long update's cost the next opportunity waits from its
+/// start.
+pub const load_pacing_factor: i64 = 3;
+
+/// How long into its document's life a load paces its frames (Gecko's
+/// page_load.deprioritization_period), in the document's time (ms).
+pub const load_pacing_period_ms: f64 = 5000;
+
+/// Whether an update the rendering that took `cost_ns` paces the next
+/// opportunity: it overran its frame (`interval_ns`) while the top-level
+/// document loads (`loading`) inside the pacing period
+/// (`document_time_ms`, the document's time at its end).
+pub fn pacesNext(cost_ns: i64, interval_ns: i64, loading: bool, document_time_ms: f64) bool {
+    return loading and cost_ns >= interval_ns and document_time_ms < load_pacing_period_ms;
+}
+
+/// The earliest moment for the next opportunity: `earliest` (the refresh
+/// grid's bound), or 3 times the last update's paced cost after its start
+/// (`start_ns`, `paced_cost_ns`: 0 when it paces nothing).
+pub fn pacedFrom(earliest: i64, start_ns: i64, paced_cost_ns: i64) i64 {
+    if (paced_cost_ns <= 0) return earliest;
+    return @max(earliest, start_ns + load_pacing_factor * paced_cost_ns);
+}
+
+/// An update the rendering that began at `start_ns` ended: its cost, when
+/// it paces the next opportunity (`pacesNext`), for `schedule`. The
+/// top-level document among `documents` decides whether the page loads.
+fn recordUpdate(frames: *Frames, start_ns: i64, documents: []const FrameDocument) void {
+    const end = frames.nowNs();
+    const cost = end - start_ns;
+    frames.last_update_start_ns = start_ns;
+    frames.paced_cost_ns = 0;
+    if (cost < frames.interval_ns) return;
+    for (documents) |document| {
+        if (!document.current()) continue;
+        if (html_mod.focus.topLevelDocumentOf(document.document) != document.document) continue;
+        const loading = (interfaces.Document.get_readyState(document.document) catch return) != ._complete_;
+        if (pacesNext(cost, frames.interval_ns, loading, relativeHighResolutionTime(document.realm, end))) frames.paced_cost_ns = cost;
+        return;
+    }
 }
 
 /// The refresh interval of the display the tab is on: the platform's
@@ -877,6 +964,9 @@ fn updateTheRendering(frames: *Frames) void {
     // the start Long Animation Frames' step 20 takes as the update the
     // rendering start time. One task serves the tab's documents here.
     const task_start: i64 = @intCast(platform.monotonicNow().ns);
+    // The update's cost for the load's pacing, on the loop's clock (a
+    // virtual clock gives an update no cost: `recordUpdate`).
+    const update_start = frames.nowNs();
     for (documents.items) |document| {
         if (!document.current()) continue;
         dom_mod.frame_timing.recordTaskStartTime(document.document, task_start);
@@ -902,6 +992,9 @@ fn updateTheRendering(frames: *Frames) void {
     defer if (dispatchState(frames, &token)) |current| {
         current.running = &.{};
         current.dispatch_token = null;
+        // Before the next opportunity is armed (`schedule`, below): whether
+        // this update paces it (GitHub #427).
+        recordUpdate(current, update_start, documents.items);
         // The requests this frame answered are spent; owners with work left
         // keep theirs (`ownersPending`).
         for (current.requests.items) |*request| {
@@ -1508,6 +1601,30 @@ fn releaseValue(value: runtime.JSValue) void {
 // ============================================================================
 // Tests
 // ============================================================================
+
+test "an update paces the next opportunity only when it overran its frame while the page loads, inside the period (GitHub #427)" {
+    const interval = update_the_rendering.default_refresh_interval_ns;
+    // Shorter than a frame: nothing, loading or not.
+    try std.testing.expect(!pacesNext(interval - 1, interval, true, 100));
+    // One interval, and three: while the page loads.
+    try std.testing.expect(pacesNext(interval, interval, true, 100));
+    try std.testing.expect(pacesNext(3 * interval, interval, true, 4999));
+    // After the load completed, or past the period (Gecko's 5000 ms).
+    try std.testing.expect(!pacesNext(3 * interval, interval, false, 100));
+    try std.testing.expect(!pacesNext(3 * interval, interval, true, load_pacing_period_ms));
+}
+
+test "a paced update puts the next opportunity 3 times its cost after its start, never before the grid's bound (GitHub #427)" {
+    const interval = update_the_rendering.default_refresh_interval_ns;
+    // Nothing paced: the grid's bound.
+    try std.testing.expectEqual(@as(i64, 1000), pacedFrom(1000, 0, 0));
+    // An update of one interval from 0: 3 intervals on.
+    try std.testing.expectEqual(3 * interval, pacedFrom(interval + 1, 0, interval));
+    // Of three intervals: nine on.
+    try std.testing.expectEqual(9 * interval, pacedFrom(3 * interval + 1, 0, 3 * interval));
+    // The grid's bound when it is later.
+    try std.testing.expectEqual(20 * interval, pacedFrom(20 * interval, 0, interval));
+}
 
 test "per-document frame batches include parent additions but defer their own additions" {
     const allocator = std.testing.allocator;
