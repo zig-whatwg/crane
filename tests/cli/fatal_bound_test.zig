@@ -20,7 +20,8 @@
 //! other hang (a lock another thread holds, a slow symbolization) ends with
 //! SIGALRM. The deadline first writes the report's first line, which the path
 //! kept before it armed it (GH #433), so a hang or stall before the report's
-//! first write still leaves the cause on stderr.
+//! first write still leaves the cause on stderr - even when the kernel holds
+//! that write past the deadline's one-second backstop (GH #457).
 //!
 //! Each test runs the fixture (tests/cli/crash_fixture.zig) as a child and
 //! waits for it with a bound. A child still alive at the bound is killed,
