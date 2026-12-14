@@ -558,6 +558,14 @@ pub fn pairCheck(arena: Allocator, tip: Console, base: Console, o: PairOptions) 
     return pairProblem(arena, t, base, false);
 }
 
+/// The window log's line on what kind of pair it is, or null where an earlier
+/// line said it (`--same-console`'s own check line).
+pub fn pairKindNote(arena: Allocator, tip: Console, base: Console, same_commit: bool, same_console: bool) Allocator.Error!?[]const u8 {
+    if (same_console) return null;
+    if (same_commit) return try std.fmt.allocPrint(arena, "check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) "one repl binary" else "two builds of it" });
+    return "check: two different repl binaries";
+}
+
 /// Why `tip` and `base` are not one console's bytes, or null: every file
 /// either SHA256SUMS lists, the harness (perf_bench) aside, must be listed by
 /// both with one sha256 ([ruling build435-7] guard (a): whole files, never a
@@ -1097,9 +1105,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         if (opts.same_console) w.say("check: --same-console: the tip ({s}) and the base ({s}) are ONE console's bytes (repl {s}): this pair measures the harness - the tip's perf_bench drives both - never the console", .{ tip.commit, base.?.commit, tip.repl_sha256 });
         if (opts.verdict == .instructions) if (hostOf(tip.build_info)) |built| if (!std.mem.eql(u8, built, host_name))
             w.say("check: both consoles were built on {s} and are timed on {s}: byte copies of that build (their SHA256SUMS hold here)", .{ built, host_name });
-        if (opts.same_commit) {
-            w.say("check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.repl_sha256, base.?.repl_sha256)) "one repl binary" else "two builds of it" });
-        } else w.say("check: two different repl binaries", .{});
+        if (try pairKindNote(arena, tip, base.?, opts.same_commit, opts.same_console)) |n| w.say("{s}", .{n});
     }
     // The mirror's tree is the tip's: the pages it serves are the tip's.
     if (opts.tree_head) |path| {
@@ -3007,6 +3013,20 @@ test "--same-console: a two-commit pair whose console bytes are one measures the
     try testing.expect(std.mem.indexOf(u8, try windowTail(a, plain, &.{"dom.a"}, .linux), "same_console") == null);
     // A shared window takes a member only with the head's choice.
     try testing.expect((try optionsProblem(a, plain, o)) != null);
+}
+
+test "the pair-kind line: two binaries, a base-vs-base pair, and nothing more for --same-console, whose own line said it (lane build443)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "r", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    var base = tip;
+    base.dir = "/b/main-1";
+    base.commit = "1111111aa";
+    try testing.expectEqualStrings("check: two different repl binaries", (try pairKindNote(a, tip, base, false, false)).?);
+    try testing.expect(std.mem.indexOf(u8, (try pairKindNote(a, tip, tip, true, false)).?, "BASE-VS-BASE pair, 2222222bb against itself (one repl binary)") != null);
+    // build435's pair (2026-12-14): the --same-console line, then "two different repl binaries" - which was false.
+    try testing.expectEqual(@as(?[]const u8, null), try pairKindNote(a, tip, base, false, true));
 }
 
 test "a pair's consoles from two hosts are one build environment when both name the same toolchain=; a missing or another toolchain is two" {
