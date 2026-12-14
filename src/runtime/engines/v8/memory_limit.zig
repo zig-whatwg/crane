@@ -59,6 +59,7 @@
 const std = @import("std");
 const engine = @import("engine");
 const ffi = @import("ffi.zig");
+const cage_budget = @import("cage_budget.zig");
 
 const log = std.log.scoped(.memory_limit);
 
@@ -106,6 +107,8 @@ pub const Agent = struct {
 /// Install the callback on `isolate`, with `data` (the agent's record, from
 /// which `agentOf` finds an `Agent`). On the agent's thread, once.
 pub fn install(isolate: *ffi.Isolate, state: *State, data: *anyopaque, comptime agentOf: fn (*anyopaque) Agent) void {
+    // [cage budget] The budget is there; no agent takes a grant of it yet.
+    _ = cage_budget.process();
     ffi.v8_Isolate_AddNearHeapLimitCallback(isolate, Callback(agentOf).call, data);
     state.installed = true;
 }
