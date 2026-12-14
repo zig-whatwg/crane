@@ -614,6 +614,15 @@ pub fn navigate(session: *PageSession, params: P.navigate.Params, reply: Reply(P
     const browser = session.browser orelse return session.fail("No frame for given id found");
     const bc = frames.frameNamed(session, params.frameId) orelse return session.fail("No frame with given id found");
     const navigable = bc.id;
+    // Chrome's PageHandler::Navigate maps transitionType to a page
+    // transition (absent: typed); a main frame must commit a main-frame
+    // one, so a subframe type is refused there (Chromium 8c826ff54421,
+    // 2026-12-07, "Reject subframe transitionType for main frames in
+    // Page.navigate": Chrome 160 answered and never committed - the newer
+    // Chrome is followed, [ruling cdp450-2]). A frame's own step takes its
+    // top-level step's transition whatever is named.
+    const transition = pageTransitionOf(params.transitionType);
+    if (bc.parent == null and transition == null) return session.failWithCode(.invalid_params, "Subframe transitionType cannot be used for a main frame");
     const s = state(session);
     // A same-document navigation's events wait until the answer has gone.
     s.navigating = true;
@@ -624,6 +633,7 @@ pub fn navigate(session: *PageSession, params: P.navigate.Params, reply: Reply(P
     const navigation_id = browser.navigateNavigable(navigable, params.url, .{
         .referrer = params.referrer,
         .referrer_policy = referrerPolicyOf(params.referrerPolicy),
+        .transition = transition,
     }) catch |err| switch (err) {
         error.InvalidUrl => return session.fail("Cannot navigate to invalid URL"),
         error.NoSuchTab => return session.fail("No frame with given id found"),
@@ -658,6 +668,44 @@ fn emitWithinDocument(session: *PageSession, navigable: u64, url: []const u8, ki
             .intercept => .other,
         },
     });
+}
+
+/// The page transition Page.navigate's `transitionType` names for the
+/// browser's record of the history step (PageHandler::Navigate, Chromium
+/// 5a8465c2f0d8): absent and `other` are typed; `address_bar` is
+/// PAGE_TRANSITION_FROM_ADDRESS_BAR, a qualifier, whose core type is LINK;
+/// the rest name their own core type. Null for a subframe type, which no
+/// top-level step takes.
+fn pageTransitionOf(transition_type: ?P.TransitionType) ?host_bridge.Browser.PageTransition {
+    const given = transition_type orelse return .typed;
+    return switch (given) {
+        .link, .address_bar => .link,
+        .typed, .other => .typed,
+        .auto_bookmark => .auto_bookmark,
+        .generated => .generated,
+        .auto_toplevel => .auto_toplevel,
+        .form_submit => .form_submit,
+        .reload => .reload,
+        .keyword => .keyword,
+        .keyword_generated => .keyword_generated,
+        .auto_subframe, .manual_subframe => null,
+    };
+}
+
+/// The browser's record of a history step's transition as CDP names it
+/// (TransitionTypeName in page_handler.cc: the core type).
+pub fn transitionTypeOf(transition: host_bridge.Browser.PageTransition) P.TransitionType {
+    return switch (transition) {
+        .link => .link,
+        .typed => .typed,
+        .auto_bookmark => .auto_bookmark,
+        .generated => .generated,
+        .auto_toplevel => .auto_toplevel,
+        .form_submit => .form_submit,
+        .reload => .reload,
+        .keyword => .keyword,
+        .keyword_generated => .keyword_generated,
+    };
 }
 
 /// CDP's ReferrerPolicy as Fetch's.
@@ -703,13 +751,7 @@ pub fn getNavigationHistory(session: *PageSession, params: P.getNavigationHistor
         .url = e.url,
         .userTypedURL = e.user_typed_url,
         .title = e.title,
-        .transitionType = switch (e.transition) {
-            .link => .link,
-            .typed => .typed,
-            .auto_toplevel => .auto_toplevel,
-            .form_submit => .form_submit,
-            .reload => .reload,
-        },
+        .transitionType = transitionTypeOf(e.transition),
     };
     return .{ .currentIndex = @intCast(history.current), .entries = entries };
 }
