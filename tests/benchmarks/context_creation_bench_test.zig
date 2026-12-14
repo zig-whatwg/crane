@@ -1,207 +1,103 @@
-//! Context Creation Performance Benchmarks
+//! Context Creation Work Benchmarks
 //!
-//! Benchmarks to measure and verify the performance improvement from the
-//! GlobalTemplateRegistry refactoring (epic whatwg-9joz4).
+//! How much work a Browser's creation and a navigation's new context take,
+//! counted in retired instructions (tests/support/instruction_count.zig),
+//! never in time: the user, 2026-12-14, "tests shouldn't be checking time,
+//! they should be checking instruction count" (tests/AGENTS.md, "Tests come
+//! first"). These files' millisecond guards had been raised from 10 to 30 to
+//! 500 ms because run-to-run time varied past every threshold; the work a
+//! navigation does is the same on a quiet host and a busy one.
 //!
 //! ## Key Metrics
 //!
-//! 1. **Browser.init() time**: One-time cost per browser instance (~40-100ms)
-//!    - This includes V8 isolate creation and GlobalTemplateRegistry initialization
-//!    - All 1231 WebIDL interfaces are registered once at this stage
+//! 1. **Browser.init()**: the one-time cost per browser instance - V8
+//!    isolate creation and GlobalTemplateRegistry initialization (all WebIDL
+//!    interfaces registered once).
+//! 2. **Context creation**: the per-navigation cost (contexts inherit the
+//!    pre-registered templates).
 //!
-//! 2. **Context creation time**: Per-navigation cost (should be < 5ms now)
-//!    - Before refactoring: ~40ms (re-registered all interfaces per context)
-//!    - After refactoring: ~2-5ms (contexts inherit pre-registered templates)
+//! Each bound is about ten times what the plain Debug build retires on the
+//! pool (Linux x86-64: this thread and the threads it starts, user space;
+//! macOS arm64: the process, kernel included), scaled for ThreadSanitizer by
+//! `instruction_count.budget`: a catastrophic-regression guard, as the time
+//! bounds were.
 //!
 //! ## Running Benchmarks
 //!
 //! ```bash
-//! zig build test -- --filter "context creation benchmark"
+//! zig build test -j2 -Dtest-filter='context_creation_bench_test*'
 //! ```
-//!
-//! ## Performance Goals
-//!
-//! | Operation           | Target    | Before Refactoring |
-//! |---------------------|-----------|-------------------|
-//! | Browser.init()      | < 150ms   | ~40ms (no templates) |
-//! | Context creation    | < 5ms     | ~40ms             |
-//! | Multiple contexts   | < 5ms avg | ~40ms each        |
-//!
-//! The key improvement is that GlobalTemplateRegistry moves template creation
-//! from per-context (~1231 interface registrations each time) to per-isolate
-//! (one-time cost amortized across all contexts).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const browser_mod = @import("browser");
-const clock = @import("clock");
+const instruction_count = @import("instruction_count");
 const Browser = browser_mod.Browser;
 const Context = browser_mod.Context;
+
+// The plain Debug build's counts on the pool (lane count1, 2026-12-14; Linux
+// server2 x86-64, this thread and the threads it starts / macOS chat3 arm64,
+// the process): Browser.init() 35,569,211 / 60,478,889; a navigation
+// 25,367,598 / 29,430,383; a navigation and a script 24,973,811 /
+// 29,383,443 (the fewest of three: a navigation's count moves by about a
+// million). Each bound is about ten times its count.
 
 // ============================================================================
 // Benchmark Utilities
 // ============================================================================
 
-const BenchmarkResult = struct {
-    name: []const u8,
-    iterations: u64,
-    total_ns: u64,
-    min_ns: u64,
-    max_ns: u64,
-
-    pub fn avgNs(self: BenchmarkResult) u64 {
-        if (self.iterations == 0) return 0;
-        return self.total_ns / self.iterations;
-    }
-
-    pub fn avgMs(self: BenchmarkResult) f64 {
-        return @as(f64, @floatFromInt(self.avgNs())) / 1_000_000.0;
-    }
-
-    pub fn opsPerSec(self: BenchmarkResult) u64 {
-        if (self.total_ns == 0) return 0;
-        return self.iterations * 1_000_000_000 / self.total_ns;
-    }
-};
-
-fn printResult(result: BenchmarkResult) void {
-    std.debug.print("\n{s}:\n", .{result.name});
-    std.debug.print("  Iterations: {d}\n", .{result.iterations});
-    std.debug.print("  Average: {d:.2}ms ({d}ns)\n", .{ result.avgMs(), result.avgNs() });
-    std.debug.print("  Min: {d:.2}ms, Max: {d:.2}ms\n", .{
-        @as(f64, @floatFromInt(result.min_ns)) / 1_000_000.0,
-        @as(f64, @floatFromInt(result.max_ns)) / 1_000_000.0,
-    });
-    std.debug.print("  Throughput: {d} ops/s\n", .{result.opsPerSec()});
+/// Fails when `count` is above this OS's bound - `linux` on Linux, `macos`
+/// on macOS, each scaled for ThreadSanitizer - printing the count, the
+/// test's record, either way.
+fn expectAtMost(name: []const u8, count: u64, linux: u64, macos: u64) !void {
+    const limit = instruction_count.budget(if (builtin.os.tag == .macos) macos else linux);
+    std.debug.print("\n{s}: {d} instructions (bound {d})\n", .{ name, count, limit });
+    if (count > limit) return error.TestExpectedAtMostBound;
 }
 
 // ============================================================================
 // Browser.init() Benchmark
 // ============================================================================
 
-test "context creation benchmark: Browser.init() time" {
+test "context creation benchmark: Browser.init() work" {
     const allocator = std.testing.allocator;
-
-    std.debug.print("\n\n=== Context Creation Benchmarks ===\n", .{});
-    std.debug.print("Testing Browser.init() performance (one-time cost)...\n", .{});
-
-    // Measure Browser.init() time across multiple iterations
-    // Note: We can only do a few iterations because each creates a full V8 isolate
-    const iterations: u64 = 3;
-    var total_ns: u64 = 0;
-    var min_ns: u64 = std.math.maxInt(u64);
-    var max_ns: u64 = 0;
-
-    for (0..iterations) |_| {
-        const start = clock.monotonicNanos();
-
-        var browser = Browser.init(allocator, .{
-            .snapshot_path = "", // Disable snapshots for consistent measurement
-        }) catch |err| {
-            if (err == error.V8InitFailed) {
-                std.debug.print("V8 not available in test environment, skipping benchmark\n", .{});
-                return;
-            }
-            return err;
-        };
-
-        const end = clock.monotonicNanos();
+    // The fewest of three: a Browser's creation and its end, counted whole.
+    var fewest: u64 = std.math.maxInt(u64);
+    for (0..3) |_| {
+        var counter = try instruction_count.Counter.start();
+        defer counter.deinit();
+        var browser = try Browser.init(allocator, .{
+            .snapshot_path = "", // No snapshot: the templates built here
+        });
+        fewest = @min(fewest, counter.read());
         browser.deinit();
-
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
-        max_ns = @max(max_ns, elapsed);
     }
-
-    const result = BenchmarkResult{
-        .name = "Browser.init() (includes GlobalTemplateRegistry)",
-        .iterations = iterations,
-        .total_ns = total_ns,
-        .min_ns = min_ns,
-        .max_ns = max_ns,
-    };
-
-    printResult(result);
-
-    // Browser.init() includes V8 platform init, isolate creation, and GlobalTemplateRegistry
-    // This is expected to be slower (one-time cost per browser)
-    // Target: < 200ms (generous, actual is often 40-100ms)
-    std.debug.print("  Target: < 200ms\n", .{});
-
-    try std.testing.expect(result.avgMs() < 200.0);
+    try expectAtMost("Browser.init() (includes GlobalTemplateRegistry)", fewest, 360_000_000, 610_000_000);
 }
 
 // ============================================================================
 // Context Creation Benchmark
 // ============================================================================
 
-test "context creation benchmark: Context.init() time (per-navigation)" {
+fn navigateBlank(browser: *Browser) !void {
+    try browser.navigate("about:blank", .window);
+}
+
+fn navigateAndEvaluate(browser: *Browser) !void {
+    try browser.navigate("about:blank", .window);
+    // Minimal test execution (the completion value is OWNED).
+    if (browser.evaluateScript("1 + 1")) |value| value.release() else |_| {}
+}
+
+test "context creation benchmark: Context.init() work (per-navigation)" {
     const allocator = std.testing.allocator;
-
-    std.debug.print("\n\nTesting Context creation time (per-navigation cost)...\n", .{});
-
-    // First, initialize the browser (one-time cost)
-    var browser = Browser.init(allocator, .{
-        .snapshot_path = "", // Disable snapshots for consistent measurement
-    }) catch |err| {
-        if (err == error.V8InitFailed) {
-            std.debug.print("V8 not available in test environment, skipping benchmark\n", .{});
-            return;
-        }
-        return err;
-    };
+    var browser = try Browser.init(allocator, .{
+        .snapshot_path = "", // No snapshot, as the Browser.init() benchmark
+    });
     defer browser.deinit();
-
-    // Now measure context creation time across multiple navigations
-    const iterations: u64 = 10;
-    var total_ns: u64 = 0;
-    var min_ns: u64 = std.math.maxInt(u64);
-    var max_ns: u64 = 0;
-
-    for (0..iterations) |_| {
-        // Navigate to a new page (creates new context)
-        // Note: Always use about:blank as it's the only "about:" scheme fully supported
-        const url = "about:blank";
-
-        const start = clock.monotonicNanos();
-        browser.navigate(url, .window) catch |err| {
-            std.debug.print("Navigation failed: {}\n", .{err});
-            return err;
-        };
-        const end = clock.monotonicNanos();
-
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
-        max_ns = @max(max_ns, elapsed);
-    }
-
-    const result = BenchmarkResult{
-        .name = "Context creation (navigate)",
-        .iterations = iterations,
-        .total_ns = total_ns,
-        .min_ns = min_ns,
-        .max_ns = max_ns,
-    };
-
-    printResult(result);
-
-    // Reference point, NOT a gate.
-    //
-    // ~20-25ms was measured on an idle machine in Dec 2025 (69cd1a159) under a
-    // Debug build with snapshots disabled. registerAllInterfaces() still runs
-    // per context, so ~25ms is the designed cost of the current architecture,
-    // not a defect. Measured here across several runs: 53-128ms avg, min 32ms,
-    // max 162ms - i.e. run-to-run variance exceeds the old 30ms threshold, and
-    // even the best sample of ten exceeded it. A fixed millisecond threshold
-    // cannot separate a real regression from scheduler noise, which is why the
-    // old `< 30.0` assertion is gone rather than retuned.
-    //
-    // Compare runs against each other on the SAME idle machine.
-    std.debug.print("  Reference: ~20-25ms on an idle machine (Debug build, no snapshot)\n", .{});
-
-    // Catastrophic-regression guard only, set far above anything load can cause.
-    try std.testing.expect(result.avgMs() < 500.0);
+    // A navigation to about:blank makes a new context and ends the old one.
+    const per_navigation = try instruction_count.perCall(10, 3, navigateBlank, .{browser});
+    try expectAtMost("Context creation (navigate)", per_navigation, 255_000_000, 300_000_000);
 }
 
 // ============================================================================
@@ -210,123 +106,34 @@ test "context creation benchmark: Context.init() time (per-navigation)" {
 
 test "context creation benchmark: Rapid context switching" {
     const allocator = std.testing.allocator;
-
-    std.debug.print("\n\nTesting rapid context switching (WPT simulation)...\n", .{});
-
-    var browser = Browser.init(allocator, .{
-        .snapshot_path = "", // Disable snapshots
-    }) catch |err| {
-        if (err == error.V8InitFailed) {
-            std.debug.print("V8 not available in test environment, skipping benchmark\n", .{});
-            return;
-        }
-        return err;
-    };
+    var browser = try Browser.init(allocator, .{
+        .snapshot_path = "", // No snapshot
+    });
     defer browser.deinit();
-
-    // Simulate WPT test execution: rapid context creation/destruction
-    // This is the primary use case for the optimization
-    const iterations: u64 = 20;
-    var total_ns: u64 = 0;
-    var min_ns: u64 = std.math.maxInt(u64);
-    var max_ns: u64 = 0;
-
-    for (0..iterations) |_| {
-        const start = clock.monotonicNanos();
-
-        // Navigate (create new context, destroy old one)
-        browser.navigate("about:blank", .window) catch |err| {
-            std.debug.print("Navigation failed: {}\n", .{err});
-            return err;
-        };
-
-        // Simulate minimal test execution (the completion value is OWNED).
-        if (browser.evaluateScript("1 + 1")) |value| value.release() else |_| {}
-
-        const end = clock.monotonicNanos();
-
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
-        max_ns = @max(max_ns, elapsed);
-    }
-
-    const result = BenchmarkResult{
-        .name = "Rapid context switch (navigate + eval)",
-        .iterations = iterations,
-        .total_ns = total_ns,
-        .min_ns = min_ns,
-        .max_ns = max_ns,
-    };
-
-    printResult(result);
-
-    // Reference point, NOT a gate.
-    //
-    // This assertion was `< 15.0` and had been UNSATISFIABLE since the day it
-    // was written. f34d490341 (2025-12-23 17:08) set navigate-only < 10ms and
-    // this one - navigate PLUS evaluateScript, a strict superset of that work -
-    // to < 15ms. Three hours later 69cd1a159 raised navigate-only to 30ms,
-    // stating context creation actually takes ~24ms, and left this sibling at
-    // half the budget. It could not pass on any machine, idle or loaded, and
-    // stayed red for nine months.
-    //
-    // Compare runs against each other on the SAME idle machine.
-    std.debug.print("  Reference: navigate + eval; strictly more work than the navigate-only benchmark above\n", .{});
-
-    // Catastrophic-regression guard only, set far above anything load can cause.
-    try std.testing.expect(result.avgMs() < 500.0);
+    // A WPT file's shape: a new context, a script run in it.
+    const per_switch = try instruction_count.perCall(20, 3, navigateAndEvaluate, .{browser});
+    try expectAtMost("Rapid context switch (navigate + eval)", per_switch, 255_000_000, 300_000_000);
 }
 
 // ============================================================================
 // Comparison: With vs Without Snapshot
 // ============================================================================
 
-test "context creation benchmark: Snapshot performance comparison" {
-    const allocator = std.testing.allocator;
+/// The instructions a Browser's creation retires with `snapshot_path`.
+fn initWork(snapshot_path: ?[]const u8) !struct { count: u64, used_snapshot: bool } {
+    var counter = try instruction_count.Counter.start();
+    defer counter.deinit();
+    var browser = try Browser.init(std.testing.allocator, .{ .snapshot_path = snapshot_path });
+    const count = counter.read();
+    const used = browser.isUsingSnapshot();
+    browser.deinit();
+    return .{ .count = count, .used_snapshot = used };
+}
 
-    std.debug.print("\n\nComparing performance with and without snapshots...\n", .{});
-
-    // Test WITHOUT snapshot (consistent baseline)
-    const no_snapshot_start = clock.monotonicNanos();
-    var browser_no_snap = Browser.init(allocator, .{
-        .snapshot_path = "", // Explicitly disable
-    }) catch |err| {
-        if (err == error.V8InitFailed) {
-            std.debug.print("V8 not available, skipping\n", .{});
-            return;
-        }
-        return err;
-    };
-    const no_snapshot_end = clock.monotonicNanos();
-    const no_snapshot_time = @as(f64, @floatFromInt(no_snapshot_end - no_snapshot_start)) / 1_000_000.0;
-    browser_no_snap.deinit();
-
-    // Test WITH snapshot (if available)
-    const with_snapshot_start = clock.monotonicNanos();
-    var browser_with_snap = Browser.init(allocator, .{
-        .snapshot_path = null, // Auto-detect snapshot
-    }) catch |err| {
-        if (err == error.V8InitFailed) {
-            return;
-        }
-        return err;
-    };
-    const with_snapshot_end = clock.monotonicNanos();
-    const with_snapshot_time = @as(f64, @floatFromInt(with_snapshot_end - with_snapshot_start)) / 1_000_000.0;
-    const used_snapshot = browser_with_snap.isUsingSnapshot();
-    browser_with_snap.deinit();
-
-    std.debug.print("\nResults:\n", .{});
-    std.debug.print("  Without snapshot: {d:.2}ms\n", .{no_snapshot_time});
-    std.debug.print("  With snapshot:    {d:.2}ms (used_snapshot: {})\n", .{ with_snapshot_time, used_snapshot });
-
-    if (used_snapshot) {
-        const speedup = no_snapshot_time / with_snapshot_time;
-        std.debug.print("  Speedup: {d:.1}x faster with snapshot\n", .{speedup});
-    } else {
-        std.debug.print("  (No snapshot file found - results are equivalent)\n", .{});
-    }
+test "context creation benchmark: Snapshot work comparison" {
+    const without = try initWork(""); // Explicitly no snapshot
+    const with = try initWork(null); // The build's snapshot
+    std.debug.print("\nBrowser.init() without a snapshot: {d} instructions; with ({s}): {d}\n", .{ without.count, if (with.used_snapshot) "used" else "none found", with.count });
 }
 
 // ============================================================================
