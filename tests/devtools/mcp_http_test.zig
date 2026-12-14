@@ -654,6 +654,62 @@ test "mcp http sessions: 300 initialize cycles - ended by DELETE, by DELETE afte
     }
 }
 
+// GitHub #437: the sessions test above failed once with error.ReadTimeout on
+// a DELETE, on a gate host that was swapping. The server answers a DELETE in
+// under 1 ms once its worker runs, but a new connection reaches that worker
+// through three steps that allocate: the acceptor's accept, the worker
+// thread's spawn and the new thread's first run. On a host short of memory
+// the kernel stalls each of them (a memory cgroup's census: about 2.05 s
+// apiece, the DELETE answered 6.1 s after it was sent). Here the server is
+// held busy for 6 s after the DELETE was sent - its acceptor admits under the
+// state lock, which a helper holds - and the client must still read the 200.
+test "mcp http sessions: a DELETE the server answers 6 s after it was sent is still read as 200 - the client waits for the server's answer, not for a bet on the host's speed (GH #437)" {
+    var debug_alloc: LeakChecked = .init;
+    defer testing.expect(debug_alloc.deinit() == .ok) catch {};
+    const allocator = debug_alloc.allocator();
+
+    var fx = try Fixture.start(allocator, .{});
+    defer fx.stop();
+    const srv = fx.mcp_http;
+    const port = srv.boundPort();
+    const token = srv.bearerToken();
+    const sid = try initSession(allocator, port, token, legacy_init);
+    defer allocator.free(sid);
+    try testing.expectEqual(@as(u16, 202), try sessionPost(allocator, port, token, sid, initialized_note));
+
+    const Hold = struct {
+        srv: *http_mcp.HttpServer,
+        held: std.atomic.Value(u32) = .init(0),
+        sent: std.atomic.Value(u32) = .init(0),
+
+        /// Hold the state lock from before the DELETE's connect until 6 s
+        /// after its send: nothing can answer it before then.
+        fn run(self: *@This()) void {
+            std.Io.Threaded.mutexLockUncancelable(&self.srv.state_mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.srv.state_mutex);
+            self.held.store(1, .release);
+            while (self.sent.load(.acquire) == 0) platform.sleepThread(std.time.ns_per_ms);
+            platform.sleepThread(6 * std.time.ns_per_s);
+        }
+    };
+    var hold: Hold = .{ .srv = srv };
+    const thread = try std.Thread.spawn(.{}, Hold.run, .{&hold});
+    defer thread.join();
+    // Every way out lets the helper's wait end (the join comes after).
+    defer hold.sent.store(1, .release);
+    while (hold.held.load(.acquire) == 0) platform.sleepThread(std.time.ns_per_ms);
+
+    const req = try std.fmt.allocPrint(allocator, "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2025-11-25\r\nMcp-Session-Id: {s}\r\nConnection: close\r\n\r\n", .{ port, token, sid });
+    defer allocator.free(req);
+    const fd = try connectV4(port);
+    defer _ = std.c.close(fd);
+    try sendAll(fd, req);
+    hold.sent.store(1, .release);
+    var res = try readHttpResponse(allocator, fd);
+    defer res.deinit(allocator);
+    try testing.expectEqual(@as(u16, 200), res.status);
+}
+
 test "mcp http slots: forty idle sockets that never authenticate cannot lock the agent out of 2 slots, and each ends by the auth deadline, TLS handshakes included (audit M3)" {
     var debug_alloc: LeakChecked = .init;
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};
