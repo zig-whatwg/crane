@@ -228,8 +228,16 @@ pub fn main(init: std.process.Init) !void {
         stall_before_report = true;
         triggerNullRead();
     } else if (std.mem.eql(u8, args[1], "panic-stalled-report")) {
+        // The CLI's panic path at the fixture's one-second deadline: the
+        // root panic's BuildInfo is comptime and keeps the default 30 s,
+        // which no stall inside the test's bound outlasts.
         stall_before_report = true;
-        triggerPanic();
+        const short_deadline = comptime info: {
+            var info = build_info;
+            info.fatal_deadline_s = 1;
+            break :info info;
+        };
+        crash_handler.PanicHandler(short_deadline).call("intentional crash fixture panic", null);
     } else if (std.mem.eql(u8, args[1], "tool-panic-stalled-report")) {
         // The pool tools' panic (their `pub const panic` is
         // FullPanic(BoundedStdHandler(n).panic)), called as FullPanic calls it.
