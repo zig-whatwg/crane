@@ -12,7 +12,7 @@ src/cookiestore/cookie.zig host-clock 2
 src/cookiestore/http_integration.zig host-clock 1
 src/cookiestore/jar.zig host-clock 1
 src/fetch/algorithms/main_fetch.zig host-clock 1
-src/runtime/browser_pause.zig host-clock 4
+src/runtime/browser_pause.zig host-clock 3
 src/storage/persistence.zig host-clock 3
 src/storage/profile.zig host-clock 1
 tests/browser/flk444_run_event_loop_blocking_test.zig js-clock 4
@@ -25,7 +25,7 @@ tests/browser/prof2_storage_sequence_test.zig host-clock 4
 tests/browser/profile_page.zig host-clock 2
 tests/cli/capture_server.zig host-clock 4
 tests/cli/cli3_crash_report_test.zig host-clock 6
-tests/cli/crash_fixture.zig host-clock 2
+tests/cli/crash_fixture.zig host-clock 3
 tests/cli/crash_handler_test.zig host-clock 2
 tests/cli/fatal_bound_test.zig host-clock 1
 tests/cli/report_fixture.zig host-clock 2
