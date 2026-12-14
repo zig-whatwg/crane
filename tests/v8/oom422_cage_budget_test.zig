@@ -103,11 +103,12 @@ test "an agent the budget cannot start is refused with OutOfMemory after the adm
         fn check() !void {
             test_process.start();
             const before = crane_test_cage_budget_granted();
-            // 40 MiB: the first starts at half of it (20 MiB old), the
-            // second at half of the 14 MiB left (7 MiB), and the third finds
-            // 1 MiB - less than the 6 MiB floor and its young generation.
-            // These agents run no event loop, so the nudge's collections
-            // never come: the admission waits its 2 s and refuses.
+            // 40 MiB past what is granted (the process's standalone agent,
+            // more than an eighth): each agent starts at an eighth of what
+            // is free, at least the 6 MiB floor, with its 6 MiB of young
+            // generation, so three fit and the fourth finds 4 MiB. These
+            // agents run no event loop, so the nudge's collections never
+            // come: the admission waits its 2 s and refuses.
             const previous = crane_test_set_cage_budget_capacity(before + 40 * mb);
             defer _ = crane_test_set_cage_budget_capacity(previous);
             var agents: [8]*engine.Agent = undefined;
@@ -121,9 +122,9 @@ test "an agent the budget cannot start is refused with OutOfMemory after the adm
                     agents[made] = engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .allocator = std.testing.allocator }) catch |err| break err;
                 } else return error.NoAgentWasRefused;
                 try std.testing.expect(refused == error.OutOfMemory);
-                try std.testing.expectEqual(@as(usize, 2), made);
-                // Two starts; the refused one took nothing.
-                try std.testing.expectEqual(before + (20 * mb + young_grant) + (7 * mb + young_grant), crane_test_cage_budget_granted());
+                try std.testing.expectEqual(@as(usize, 3), made);
+                // Three starts at the floor; the refused one took nothing.
+                try std.testing.expectEqual(before + 3 * (6 * mb + young_grant), crane_test_cage_budget_granted());
             }
             try std.testing.expectEqual(before, crane_test_cage_budget_granted());
         }
@@ -151,8 +152,9 @@ test "an agent past its start is granted what the budget holds; one the budget c
         }
     };
     const Run = struct {
-        /// A starts at half of the 200 MiB (100 MiB), keeps 60 MiB - no ask
-        /// - and runs script again after B has been killed.
+        /// A starts at an eighth of the 200 MiB (25 MiB), keeps 60 MiB -
+        /// granted on the way - and runs script again after B has been
+        /// killed.
         fn a(shared: *Shared) void {
             shared.a_result = aSteps(shared);
             shared.a_made.store(true, .release);
@@ -178,9 +180,9 @@ test "an agent past its start is granted what the budget holds; one the budget c
             try std.testing.expectEqual(@as(u32, 0), agent.heard.limit_calls.load(.monotonic));
         }
 
-        /// B starts at half of what A left (47 MiB) and would keep 200 MiB:
-        /// its first ask gets the rest of the budget, its second nothing,
-        /// so B is the asker the budget cannot hold.
+        /// B starts at an eighth of what A left and would keep 200 MiB: its
+        /// asks take the rest of the budget and the overdraft, and the next
+        /// gets nothing, so B is the asker the budget cannot hold.
         fn b(shared: *Shared) void {
             shared.b_result = bSteps(shared);
             shared.b_made.store(true, .release);

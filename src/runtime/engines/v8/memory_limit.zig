@@ -140,7 +140,7 @@ pub const Grant = struct {
 };
 
 /// [cage budget] The start of an agent whose own limit is `memory_limit`
-/// (null: V8's): half of what the budget has free, at most V8's own ceiling
+/// (null: V8's): its share of what the budget has free, at most V8's own ceiling
 /// and at least the floor (cage_budget.startOld). When the budget cannot
 /// give even the floor, the other agents are nudged (their collections give
 /// back what their ceilings hold above their live heaps) and the start

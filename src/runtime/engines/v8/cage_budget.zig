@@ -34,18 +34,19 @@
 //! "Killing scripts"), and its Browser crashes as a Chrome renderer would.
 //!
 //! A grant is what the agent can commit next, never more:
-//! - its old generation's ceiling, which starts at half of what the budget
-//!   has free, at most V8's own ceiling and at least `floor_old_bytes`
+//! - its old generation's ceiling, which starts at its share of what the
+//!   budget has free (`shareOfFree`: half for the process's first agent, an
+//!   eighth after), at most V8's own ceiling and at least `floor_old_bytes`
 //!   ([ruling oom422-4]): the process's first agent pages exactly as before,
-//!   and four Browsers loading at once all start far above what an ordinary
-//!   page holds, because an ask is expensive - under a ceiling V8 clamps its
+//!   and four Browsers loading at once all start well above what an
+//!   ordinary page holds, because an ask is expensive - under a ceiling V8 clamps its
 //!   next collection halfway to it, and the global limit (twice the ceiling)
 //!   the same way (heap-controller.cc:184-207 BoundAllocationLimit), and each
 //!   ask at a ceiling is V8's last-resort collection, which clears the
 //!   compilation cache (heap.cc:1265 FreeCachesOnMemoryPressure): at a
 //!   128 MiB start the perf suite's streams.reader ran 36% more
 //!   instructions (lane oom422, Linux job 5bc7bd0b5). An ask doubles the
-//!   ceiling, or takes half of what is free, up to the agent's own cap;
+//!   ceiling, or takes its share of what is free, up to the agent's own cap;
 //! - its young generation at its current semispace and one growth step: V8
 //!   cannot cap the young generation after the isolate is made
 //!   (ResourceConstraints is read once, heap.cc ConfigureHeap), but grows it
@@ -141,23 +142,33 @@ pub const young_spaces: usize = 3;
 /// NormalPage::kPageSize: semispace capacities are whole pages.
 pub const page_bytes: usize = 256 * 1024;
 
-/// Half of what the budget has free, at most V8's own ceiling.
-fn halfOfFree(granted: usize, capacity: usize) usize {
-    return @min(v8_default_old_bytes, (capacity -| granted) / 2);
+/// An agent's share of what the budget has free, at most V8's own ceiling:
+/// half of it while less than an eighth of the budget is granted (the
+/// process's first agent: its Browser pages as before #422), an eighth of
+/// it after - enough for an ordinary page (the seven-site mix's Browsers
+/// hold 20 to 150 MiB), while the starts of four Browsers and their pages'
+/// workers leave the budget room for their young generations' steps; at
+/// half, every agent took half of what was left, the young steps found the
+/// budget short, and the reclaims that answered lowered busy Browsers'
+/// ceilings - one youtube page ran 50 full collections (lane oom422's
+/// four-Browser measurement, 3dbbadf2e).
+fn shareOfFree(granted: usize, capacity: usize) usize {
+    const divisor: usize = if (granted < capacity / 8) 2 else 8;
+    return @min(v8_default_old_bytes, (capacity -| granted) / divisor);
 }
 
-/// The old generation's ceiling an agent starts at: half of what is free,
-/// at most V8's own and at least the floor - never past `cap`, its own
+/// The old generation's ceiling an agent starts at: its share of what is
+/// free, at least the floor - never past `cap`, its own
 /// (AgentOptions.memory_limit, or V8's) ([ruling oom422-4]).
 pub fn startOld(cap: usize, granted: usize, capacity: usize) usize {
-    return @min(cap, @max(floor_old_bytes, halfOfFree(granted, capacity)));
+    return @min(cap, @max(floor_old_bytes, shareOfFree(granted, capacity)));
 }
 
-/// The ceiling an agent at `current` asks for: twice it, or half of what is
-/// free when that is more - never past `cap`.
+/// The ceiling an agent at `current` asks for: twice it, or its share of
+/// what is free when that is more - never past `cap`.
 pub fn raiseTarget(current: usize, cap: usize, granted: usize, capacity: usize) usize {
     if (current >= cap) return current;
-    return @min(cap, @max(current *| 2, halfOfFree(granted, capacity)));
+    return @min(cap, @max(current *| 2, shareOfFree(granted, capacity)));
 }
 
 /// What a ceiling is lowered to after a full collection that left `live`
@@ -382,12 +393,13 @@ fn testIdleAdmission() callconv(.c) usize {
     return idleAdmission(production_capacity, buildMaxYoung());
 }
 
-test "an agent starts at half of what is free - the first at V8's own ceiling - never past its own limit or under the floor" {
+test "an agent starts at its share of what is free - the first at V8's own ceiling, later ones an eighth - never past its own limit or under the floor" {
     try std.testing.expectEqual(v8_default_old_bytes, startOld(v8_default_old_bytes, 0, production_capacity));
-    try std.testing.expectEqual((production_capacity - 1406 * mib) / 2, startOld(v8_default_old_bytes, 1406 * mib, production_capacity));
+    try std.testing.expectEqual((production_capacity - 1406 * mib) / 8, startOld(v8_default_old_bytes, 1406 * mib, production_capacity));
     try std.testing.expectEqual(floor_old_bytes, startOld(v8_default_old_bytes, production_capacity - 4 * mib, production_capacity));
     try std.testing.expectEqual(@as(usize, 48 * mib), startOld(48 * mib, 0, production_capacity));
-    // An ask: twice the ceiling, or half of what is free when that is more.
+    // An ask: twice the ceiling, or its share of what is free when that is
+    // more.
     try std.testing.expectEqual(@as(usize, 200 * mib), raiseTarget(100 * mib, v8_default_old_bytes, production_capacity - 100 * mib, production_capacity));
     try std.testing.expectEqual(v8_default_old_bytes, raiseTarget(100 * mib, v8_default_old_bytes, 0, production_capacity));
     try std.testing.expectEqual(@as(usize, 48 * mib), raiseTarget(48 * mib, 48 * mib, 0, production_capacity));

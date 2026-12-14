@@ -39,7 +39,7 @@ const mb = 1024 * 1024;
 /// each, a bystander, and little more.
 const capacity = 448 * mb;
 /// What each of the other Browsers keeps.
-const fill_mb = 100;
+const fill_mb = 150;
 /// The Browsers that try to keep `fill_mb`.
 const fillers = 4;
 /// How long one Browser's fill may take to end, at most.
@@ -151,15 +151,15 @@ test "Browsers that together outgrow the shared JavaScript heap reservation cras
 }
 
 test "more Browsers than their starts leave room for are admitted: a nudge has the idle ones give their starts back" {
-    // Each Browser starts at half of what the budget has free (at least the
-    // floor): 256 MiB is spent by the fourth, and every later start finds
-    // the budget short. Its admission nudges the others - V8's moderate
+    // The first Browser starts at half of the 160 MiB, each later one at an
+    // eighth of what is free (at least the 6 MiB floor, with 6 MiB of young
+    // generation): the seventh start finds the budget short. Its admission nudges the others - V8's moderate
     // memory-pressure notice - and waits; their collections give back what
     // their ceilings hold over their idle heaps ([ruling oom422-4]).
     const browsers = 8;
     const before = crane_test_cage_budget_granted();
     const nudges = crane_test_cage_budget_nudges();
-    const previous = crane_test_set_cage_budget_capacity(before + 256 * mb);
+    const previous = crane_test_set_cage_budget_capacity(before + 160 * mb);
     defer _ = crane_test_set_cage_budget_capacity(previous);
     {
         var gpas: [browsers]LeakChecked = @splat(LeakChecked.init);
@@ -172,7 +172,7 @@ test "more Browsers than their starts leave room for are admitted: a nudge has t
             hosts[i] = host;
             const tab = try firstTab(host, allocator);
             try bystanderStep(host, allocator, tab, i);
-            try testing.expect(crane_test_cage_budget_granted() <= before + 256 * mb);
+            try testing.expect(crane_test_cage_budget_granted() <= before + 160 * mb);
         }
         // The later starts were admitted through nudges.
         try testing.expect(crane_test_cage_budget_nudges() > nudges);
