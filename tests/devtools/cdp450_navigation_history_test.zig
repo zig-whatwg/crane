@@ -4,8 +4,8 @@
 //! Chrome for Testing 160.0.8195.19 (@5a8465c2f0d8), headless, driven over
 //! raw CDP, each case in a tab of its own made by Target.createTarget
 //! (wpt-results/lanes/cdp450/evidence/probe/probe.mjs -> chrome160.txt, and
-//! chrome160-b.txt for the subframe and popup cases, chrome160-c.txt for
-//! subframe-replace, chrome160-d.txt for crash). Each step's history
+//! chrome160-b.txt for popup, chrome160-d.txt for crash, chrome160-e.txt for
+//! subframe and subframe-replace). Each step's history
 //! prints as "current <index>" and one line per entry: "<eN> <transition>
 //! <url> typed=<userTypedURL> title=<title>", the ids numbered by first
 //! appearance within the case, the site's origin as {site}. This test runs
@@ -492,25 +492,25 @@ test "a frame's navigations - its own script's, its parent's, its src, a link it
             try p.run("child navigates itself (location.href, child script)", "frames[0].postMessage([\"href\", \"/child2.html\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child2.html' && frames[0].document.readyState === 'complete')", "true" } });
             try p.run("parent sets frames[0].location", "frames[0].location.href = \"/child3.html\"", .{ .value = .{ "String(frames[0].location.pathname === '/child3.html' && frames[0].document.readyState === 'complete')", "true" } });
             try p.run("iframe.src = child4", "document.getElementById(\"f\").src = \"/child4.html\"", .{ .value = .{ "String(frames[0].location.pathname === '/child4.html' && frames[0].document.readyState === 'complete')", "true" } });
-            try p.navigate("Page.navigate frame (fresh child)", "{site}/frame.html", null, .load);
+            try p.navigate("Page.navigate frame?b (fresh child)", "{site}/frame.html?b", null, .load);
             _ = try p.until("String(frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/child.html')", "true");
             try p.run("child pushState", "frames[0].postMessage([\"push\", \"/child-p.html\"], \"*\")", .{ .value = .{ "frames[0].location.pathname", "/child-p.html" } });
             try p.run("child replaceState", "frames[0].postMessage([\"replace\", \"/child-r.html\"], \"*\")", .{ .value = .{ "frames[0].location.pathname", "/child-r.html" } });
             try p.run("child clicks a link", "frames[0].postMessage([\"click\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child-link.html' && frames[0].document.readyState === 'complete')", "true" } });
             try p.run("new iframe appended (initial load)", "document.body.append(Object.assign(document.createElement(\"iframe\"), { src: \"/one.html\" }))", .{ .value = .{ "String(frames[1].location.pathname === '/one.html' && frames[1].document.readyState === 'complete')", "true" } });
             try p.run("history.back (top)", "history.back()", .{ .value = .{ "frames[0].location.pathname", "/child-r.html" } });
-            try p.run("history.back (top) again", "history.back()", .{ .value = .{ "frames[0].location.pathname", "/child-p.html" } });
+            try p.run("history.back (top) again", "history.back()", .{ .value = .{ "frames[0].location.pathname", "/child.html" } });
         }
     }.steps);
 }
 
-test "a frame's replacements - cross-document by its own script or its parent's, or to a fragment - keep the entry's id; a Page.navigate to the page's own URL is a new typed entry" {
+test "a frame's replacements - cross-document by its own script or its parent's, or to a fragment - keep the entry's id" {
     try runCase("subframe-replace", struct {
         fn steps(p: *Probe, _: *Fixture) !void {
             try p.openAt("{site}/frame.html", "createTarget frame (iframe child.html)");
             _ = try p.until("String(frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/child.html')", "true");
             try p.run("child navigates itself (push)", "frames[0].postMessage([\"href\", \"/child2.html\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child2.html' && frames[0].document.readyState === 'complete')", "true" } });
-            try p.navigate("Page.navigate frame (fresh child)", "{site}/frame.html", null, .load);
+            try p.navigate("Page.navigate frame?b (fresh child)", "{site}/frame.html?b", null, .load);
             _ = try p.until("String(frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/child.html')", "true");
             try p.run("child location.replace (cross-document, child script)", "frames[0].postMessage([\"lreplace\", \"/child-r2.html\"], \"*\")", .{ .value = .{ "String(frames[0].location.pathname === '/child-r2.html' && frames[0].document.readyState === 'complete')", "true" } });
             try p.run("parent frames[0].location.replace (cross-document)", "frames[0].location.replace(\"/child-r3.html\")", .{ .value = .{ "String(frames[0].location.pathname === '/child-r3.html' && frames[0].document.readyState === 'complete')", "true" } });
@@ -623,8 +623,8 @@ fn sendOnly(client: *cdp.Client, method: []const u8, params: []const u8, session
 
 /// Chrome for Testing 160.0.8195.19's record of each case (probe.mjs on
 /// chat.local, 2026-12-14; chrome160.txt, the subframe and popup cases from
-/// chrome160-b.txt, the subframe-replace case from chrome160-c.txt, the crash
-/// case from chrome160-d.txt), with two changes, each stated:
+/// chrome160-b.txt for popup, chrome160-d.txt for crash, chrome160-e.txt for
+/// subframe and subframe-replace), with two changes, each stated:
 /// - createTarget-blank and createTarget-empty: Chrome's about:blank entry
 ///   set apart once a navigation pushed after it (`Probe.read`);
 /// - navigate-transitionType: Chrome 160 answers Page.navigate with an
@@ -1127,58 +1127,65 @@ const chrome_160 = [_]struct { []const u8, []const u8 }{
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\-- Page.navigate frame (fresh child)
-        \\current 3
+        \\-- Page.navigate frame?b (fresh child)
+        \\current 4
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child pushState
-        \\current 4
+        \\current 5
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e5 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child replaceState
-        \\current 4
+        \\current 5
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e5 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child clicks a link
-        \\current 5
+        \\current 6
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e6 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e5 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e6 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- new iframe appended (initial load)
+        \\current 6
+        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e5 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e6 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\-- history.back (top)
         \\current 5
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e6 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\-- history.back (top)
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e5 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e6 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\-- history.back (top) again
         \\current 4
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e6 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\-- history.back (top) again
-        \\current 3
-        \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e4 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e5 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e6 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e3 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e4 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e5 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e6 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
     },
     .{
         "subframe-replace",
@@ -1189,33 +1196,39 @@ const chrome_160 = [_]struct { []const u8, []const u8 }{
         \\current 1
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
         \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\-- Page.navigate frame (fresh child)
-        \\current 1
+        \\-- Page.navigate frame?b (fresh child)
+        \\current 2
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child location.replace (cross-document, child script)
-        \\current 1
+        \\current 2
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- parent frames[0].location.replace (cross-document)
-        \\current 1
+        \\current 2
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child navigates itself again (push)
-        \\current 2
+        \\current 3
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e3 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e3 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child location.replace #x (same-document)
-        \\current 2
+        \\current 3
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e3 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e3 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
         \\-- child location.replace (cross-document) on its pushed entry
-        \\current 2
+        \\current 3
         \\e0 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
-        \\e2 typed {site}/frame.html typed={site}/frame.html title=frame
-        \\e3 typed {site}/frame.html typed={site}/frame.html title=frame
+        \\e1 auto_toplevel {site}/frame.html typed={site}/frame.html title=frame
+        \\e2 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
+        \\e3 typed {site}/frame.html?b typed={site}/frame.html?b title=frame
     },
     .{
         "popup",
