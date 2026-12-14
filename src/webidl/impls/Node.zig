@@ -1909,7 +1909,12 @@ pub fn setOwnerDocument(instance: *runtime.Instance, doc: ?*runtime.Instance) !v
     if (doc != previous) {
         // The node's reference - and, a detached root, its holds - move
         // to the new document's counts (refcount design 1.5, D6).
-        dom_module.refcount.nodeDocumentChanged(base, previous_counts, if (doc) |document| dom_module.refcount.documentCounts(document) else null, previous_base);
+        const new_counts = if (doc) |document| dom_module.refcount.documentCounts(document) else null;
+        dom_module.refcount.nodeDocumentChanged(base, previous_counts, new_counts, previous_base);
+        // The style side of the tree version moves it made: the node is out
+        // of every tree, so neither document's cached styles read it
+        // (GitHub #427).
+        dom_module.style.engine.nodeDocumentChanged(base, if (previous_counts != null) previous else null, if (new_counts != null) doc else null);
     }
 }
 
