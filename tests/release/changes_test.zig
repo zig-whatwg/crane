@@ -705,3 +705,18 @@ test "a number followed by an ordinary word has no unit" {
     var ok: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Sweep** (#119): 78 to 80 in 12 ms.\n")} };
     try testing.expect(prose.generate(a, ok.transport(), facts, issues, null) == .prose);
 }
+
+test "a number the facts give without a unit may take the unit of its run" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var facts = try sampleFacts(a);
+    const bodied = [_]changes.Commit{.{ .sha = "f", .subject = "Merge lane/z 1234567 (Refs #119): walk", .body = "the whole-document walk 78 -> 14 ms in one binary, 3.4 s total.\n" }};
+    facts.commits = try std.mem.concat(a, changes.Commit, &.{ facts.commits, &bodied });
+    const issues = try changes.parseIssues(a, gh_issues);
+    var ok: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Walk** (#119): 78 ms to 14 ms.\n")} };
+    try testing.expect(prose.generate(a, ok.transport(), facts, issues, null) == .prose);
+    // A unit the facts give for that number still has to match: 3.4 ms is not 3.4 s.
+    var wrong: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Walk** (#119): 3.4 ms total.\n")} };
+    try testing.expect(prose.generate(a, wrong.transport(), facts, issues, null) == .dropped);
+}

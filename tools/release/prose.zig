@@ -254,7 +254,8 @@ fn unknownNumber(prose: []const u8, facts: []const u8) ?Quantity {
         var found = false;
         var from: usize = 0;
         while (nextQuantity(facts, &from)) |f| {
-            if (std.mem.eql(u8, f.number, q.number) and std.mem.eql(u8, f.unit, q.unit)) {
+            // A fact's number with no unit ("78 -> 14 ms") takes the unit written after the run of numbers.
+            if (std.mem.eql(u8, f.number, q.number) and (std.mem.eql(u8, f.unit, q.unit) or f.unit.len == 0)) {
                 found = true;
                 break;
             }
