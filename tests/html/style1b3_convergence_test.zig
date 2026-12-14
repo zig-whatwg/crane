@@ -206,6 +206,9 @@ fn lifetimeBalances() !void {
             held_by_cache += 1;
         };
     };
+    // And the custom-property store's entries (GH #426): each holds its
+    // parent's records and its result records.
+    held_by_cache += cache.custom_store.holds(record);
     try testing.expectEqual(@as(u32, 200) + held_by_cache, record.refs);
     // Mutate one row's style after convergence (an inline write and an
     // animation): the others keep their values - no write reaches the

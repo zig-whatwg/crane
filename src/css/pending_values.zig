@@ -57,6 +57,11 @@ pub const Pending = struct {
     /// `makeImmortal` ran: the arguments' text values are uncounted, and
     /// the last reference frees them.
     immortal: bool = false,
+    /// The arbitrary substitution functions the value names anywhere - in
+    /// its arguments and fallbacks too - so what substituting it may read
+    /// is known without walking `nodes` (GH #426: the custom-property store
+    /// cache admits a value that names only var() and env()).
+    functions: std.EnumSet(substitution.Id) = .empty,
 
     /// HTML 15.5.16's base-appearance switch, `-internal-auto-base(<native>,
     /// <base>)`, as the WHOLE value of a UA declaration (every one in
@@ -119,6 +124,7 @@ pub const Pending = struct {
             error.Invalid, error.Unavailable => return null,
             error.OutOfMemory => return error.OutOfMemory,
         };
+        collectFunctions(self.nodes, &self.functions);
         // Capture possible URL strings while the original resolver is alive.
         // An image-set string can become a URL only AFTER substitution, so
         // capture strings too; none is exposed as a resource before selection.
@@ -145,6 +151,13 @@ pub const Pending = struct {
         };
         success = true;
         return self;
+    }
+
+    fn collectFunctions(nodes: []const Node, into: *std.EnumSet(substitution.Id)) void {
+        for (nodes) |node| {
+            if (node.function) |id| into.insert(id);
+            collectFunctions(node.children, into);
+        }
     }
 
     /// AutoBase for `nodes`, or null when they are not one

@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Style: custom properties on every element - the store cache's hit, all-miss and one-element rows</title>
+<script src="../harness.js"></script>
+<style>
+body { font: 14px sans-serif; }
+.c, .k { transition: opacity 0.2s; }
+</style>
+<body>
+<div id="host"></div>
+<script>
+// GH #426: a rule that gives every element many custom properties (Tailwind's `*` rule, nytimes.com's
+// `:root, :where(:root *)` with 180) - each element's custom properties are resolved again unless an
+// element with the same parent records and custom declarations resolved them already (the custom-property
+// store cache, css/custom_store_cache.zig). Each row changes a custom property and then reads geometry,
+// which updates style first (the page declares a transition; CSSOM View, as style-recalc.html).
+// `shared`: 3,000 elements that each run the cascade (a style attribute of their own) under one parent
+// record - the cache's hit row. `unique`: 1,500 parents each with a custom property of its own, so each
+// child's lookup misses and enters - the all-miss row, past the cache's 512-entry cap. `one`: one child
+// under a parent whose custom property changes every op - the smallest unit, a miss each time.
+(function () {
+  const host = document.getElementById('host');
+  let sheet = null;
+  function useSheet(text) {
+    sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.appendChild(sheet);
+  }
+  function clear() {
+    host.textContent = '';
+    if (sheet) sheet.remove();
+    sheet = null;
+    document.documentElement.style.removeProperty('--x');
+  }
+  // 50 custom properties on every element, 20 of them var() over the first ten.
+  function tailwindRule() {
+    const decls = [];
+    for (let i = 0; i < 10; i++) decls.push('--tw-b' + i + ': ' + i + 'px');
+    for (let i = 0; i < 20; i++) decls.push('--tw-v' + i + ': calc(var(--tw-b' + (i % 10) + ') + ' + i + 'px)');
+    for (let i = 0; i < 20; i++) decls.push('--tw-t' + i + ': t' + i);
+    return '*, ::before, ::after { ' + decls.join('; ') + ' }';
+  }
+  perf.add('style.custom-shared-3000', {
+    ops: 20,
+    setup() {
+      useSheet(tailwindRule() + ' .c { padding-left: var(--tw-v5); }');
+      let html = '';
+      for (let i = 0; i < 3000; i++) html += '<div class="c" style="margin-left: ' + i + 'px"></div>';
+      host.innerHTML = html;
+      this.last = host.lastChild;
+      this.last.clientHeight;
+    },
+    run(n) {
+      const root = document.documentElement.style;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        root.setProperty('--x', String(i));
+        k += this.last.clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  perf.add('style.custom-unique-3000', {
+    ops: 20,
+    setup() {
+      useSheet('.k { --d: calc(var(--i) * 2); --e: var(--d); padding-left: var(--d); }');
+      let html = '';
+      for (let i = 0; i < 1500; i++) html += '<div style="--i: ' + i + 'px"><span class="k"></span></div>';
+      host.innerHTML = html;
+      this.last = host.lastChild.firstChild;
+      this.last.clientHeight;
+    },
+    run(n) {
+      const root = document.documentElement.style;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        root.setProperty('--x', String(i));
+        k += this.last.clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  perf.add('style.custom-one', {
+    ops: 2000,
+    setup() {
+      useSheet('.k { --d: calc(var(--i) * 2); --e: var(--d); padding-left: var(--d); }');
+      host.innerHTML = '<div id="p" style="--i: 0px"><span class="k"></span></div>';
+      this.parent = host.firstChild;
+      this.child = this.parent.firstChild;
+      this.child.clientHeight;
+    },
+    run(n) {
+      const style = this.parent.style;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        style.setProperty('--i', i + 'px');
+        k += this.child.clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+})();
+</script>
