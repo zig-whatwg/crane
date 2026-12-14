@@ -55,7 +55,8 @@
 //! Several cages (one isolate group per Browser) would be Chrome's shape but
 //! not its blast radius - an exhausted group still ends the process - and
 //! need a V8 rebuild without the shared cage: a 0.2 capacity question, not
-//! built (lesson architecture-a-shared-pointer-compression-cage-...).
+//! built (docs/lessons/architecture-one-shared-pointer-compression-cage-is-
+//! one-budget-not-one-limit-per-agent.md).
 
 const std = @import("std");
 const builtin = @import("builtin");
