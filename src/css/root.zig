@@ -178,6 +178,9 @@ pub const substitution = @import("substitution.zig");
 pub const pending_values = @import("pending_values.zig");
 /// CSS Variables 1: custom property values, specified and computed.
 pub const custom_properties = @import("custom_properties.zig");
+/// GH #426: custom property records reused across elements with the same
+/// inputs (Ladybird's StoreCache design).
+pub const custom_store_cache = @import("custom_store_cache.zig");
 /// CSS Properties and Values API 1: matching and computing syntax values.
 pub const syntax_values = @import("syntax_values.zig");
 /// Registered custom properties as the cascade reads them: a per-document

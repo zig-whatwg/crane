@@ -1819,6 +1819,34 @@ fn detachedChangeHandled(node: *NodeBase) void {
     handled(engine);
 }
 
+/// DOM "adopt" set `node`'s node document, and refcount.nodeDocumentChanged
+/// moved the tree version of `document` - the old document or the new one -
+/// for it (GitHub #427, [ruling walk2-4]). The node is out of every tree:
+/// adopt removes it from its parent first (that removal is the child-list
+/// change, invalidated as any), and its descendants go with it. So no cached
+/// style of either document reads it, and the insertion that brings it into
+/// a tree marks it (`markInserted`): handled with nothing to invalidate, as
+/// a change in a detached tree (`detachedChangeHandled`). Blink restyles
+/// nothing when it adopts either: TreeScopeAdopter::MoveTreeToNewScope
+/// moves the donating document's DOM tree version for its collection caches
+/// only (core/dom/tree_scope_adopter.cc; LGPL, read for the idea). A node
+/// still connected - never so for adopt - leaves the move standing. On
+/// nytimes.com, forced full updates of 320-355 ms had nothing in their
+/// window but an adoption (lane walk2's census, wpt-results/lanes/walk2/
+/// census2-4134da95e).
+pub fn adoptionHandled(node: *NodeBase, document: *runtime.Instance) void {
+    if (node.is_connected) return;
+    const document_base = instance_bridge.getNodeBase(document) orelse return;
+    if (document_base.node_type != NodeBase.DOCUMENT_NODE) return;
+    // readEngine's conditions, for this document rather than the node's.
+    if (!document_base.documentBits().styles_read) return;
+    const engine = hooks.engineOf(document) orelse return;
+    if (!engine.hasActiveSheets()) return;
+    if (@import("../animations/registry.zig").of(document.ctx) == null) return;
+    if (engine.resolving) return;
+    handled(engine);
+}
+
 /// A document sheet's rules were added or removed (StyleEngine.ensureActive,
 /// `sheets` the added and the removed ones, no global rule among them):
 /// the elements of the document tree that carry one of those rules'
