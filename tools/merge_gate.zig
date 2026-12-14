@@ -2791,6 +2791,8 @@ pub const Evidence = struct {
     /// Other lanes' passing `zig build test -Dlaunch-seed=random` runs
     /// (`floorItems`): the per-suite floor's references (queue 284).
     floor: []const Item = &.{},
+    /// The merge trains the lane is in: each `train.txt` (lane gate2).
+    trains: []const TrainFile = &.{},
 };
 
 /// The passing whole-suite test runs among `files` (other lanes' evidence):
@@ -3780,6 +3782,38 @@ pub fn writeVerifyPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []con
         .not_required => try w.print("test-verify -Dsanitize-thread: linux; macos not required (the diff touches no macOS-specific code: tools/merge_gate_macos_paths.txt at the merge base)\n", .{}),
     }
     try w.print("options: -Dverify-files={s}\n", .{try mem.join(arena, ",", need.files)});
+}
+
+// ---------------------------------------------------------------------------
+// The merge train (the user's decision of 2026-12-14 2:23 PM ET, "1 yes";
+// lane gate2, [ruling gate2-1]).
+
+pub const train_max_members = 2;
+
+pub const TrainMember = struct { lane: []const u8, tip: []const u8 };
+
+pub const Train = struct {
+    tree: []const u8,
+    members: []const TrainMember,
+};
+
+pub const ParsedTrain = union(enum) { ok: Train, bad: []const u8 };
+
+pub fn parseTrain(arena: Allocator, text: []const u8) !ParsedTrain {
+    _ = arena;
+    _ = text;
+    return .{ .bad = "stub" };
+}
+
+pub const TrainFile = struct { path: []const u8, parsed: ParsedTrain };
+
+pub fn abAreasOverlap(arena: Allocator, a_lane: []const u8, a: ab_dirs.Plan, b_lane: []const u8, b: ab_dirs.Plan) !?[]const u8 {
+    _ = arena;
+    _ = a_lane;
+    _ = a;
+    _ = b_lane;
+    _ = b;
+    return null;
 }
 
 pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, policy: CostPolicy) !Report {
@@ -8376,4 +8410,262 @@ test "the committed macOS list parses, and names the macOS adapter and the OS-br
     for ([_][]const u8{ "tools/release/linkage.zig", "tools/thread_local_size.zig", "src/platform/kit/posix/meminfo.zig", "src/fetch/internal/user_agent.zig" }) |p| {
         for (list.patterns) |e| try testing.expect(!globMatch(e.text, p));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Lane gate2: the merge train (the user's decision of 2026-12-14 2:23 PM ET,
+// "1 yes"; [ruling gate2-1]).
+
+const sha_c = "cccccccccccccccccccccccccccccccccccccccc";
+const sha_t = "3333333333333333333333333333333333333333";
+const train_paths = "docs/lessons/l.md\x00src/css/c.zig\x00src/dom/a.zig\x00tests/css/c_test.zig\x00tests/dom/a_test.zig\x00";
+
+/// fakeRepo with a second lane and a train: lane2's tip sha_c (merge base
+/// sha_n) changes src/css/c.zig and tests/css/c_test.zig; the train tree
+/// sha_t is main (sha_n) with lane1's sha_b and lane2's sha_c merged.
+fn trainRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    for ([_][]const u8{ sha_c, sha_t }) |s| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s}), s);
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s[0..10]}), s);
+    }
+    try g.put(ar, "merge-base " ++ sha_c ++ " main", sha_n);
+    try g.put(ar, "merge-base " ++ sha_t ++ " main", sha_n);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_c, "src/css/c.zig\x00tests/css/c_test.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_t, train_paths);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_b ++ " " ++ sha_t, "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_c ++ " " ++ sha_t, "");
+    try g.put(ar, "merge-base --is-ancestor main " ++ sha_t, "");
+    try g.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_b ++ " " ++ sha_t, "src/css/c.zig\x00tests/css/c_test.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_c ++ " " ++ sha_t, "docs/lessons/l.md\x00src/dom/a.zig\x00tests/dom/a_test.zig\x00");
+    try g.put(ar, "show " ++ sha_c ++ ":tests/wpt_0_1_worklist.txt", "");
+    try g.put(ar, gate2_diff_key, gate2_neutral_diff);
+}
+
+const train_text = "# A merge train (a test's)\ntrain " ++ sha_t ++ "\nmember lane1 " ++ sha_b ++ "\nmember lane2 " ++ sha_c ++ "\n";
+const train_smoke = remoteLog("tree " ++ sha_t ++ " clean", "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", "Build Summary: 3/3 steps succeeded\nran 42\n", "0");
+const train_policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .macos = macos_list_text };
+const train_opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+
+/// lane1's evidence in a train: its own Linux gate, A/B and cost (at sha_a,
+/// as evidenceFiles makes them), and the train's macOS gate with the
+/// members' plain verify and the smoke at the train tree, `train` its
+/// train.txt; `extra` replaces or adds files by path.
+fn trainEvidence(ar: Allocator, train: []const u8, extra: []const EvidenceFile) !Evidence {
+    var files = try evidenceFiles(ar, sha_a);
+    files = try withFile(ar, files, "smoke.log", null);
+    files = try withFile(ar, files, "gate-mac.log", null);
+    files = try withFile(ar, files, "rulings.txt", rulings_text);
+    files = try withFile(ar, files, "train-3333333333/train.txt", train);
+    files = try withFile(ar, files, "train-3333333333/gate-mac.log", plainVerifyGate(sha_t, "macos", "tests/dom/a_test.zig,tests/css/c_test.zig"));
+    files = try withFile(ar, files, "train-3333333333/smoke.log", train_smoke);
+    for (extra) |e| files = try withFile(ar, files, e.path, e.text);
+    return readEvidence(ar, files);
+}
+
+test "a train file: the train tree and its members, each a full commit; anything else is refused (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    switch (try parseTrain(ar, train_text)) {
+        .ok => |t| {
+            try testing.expectEqualStrings(sha_t, t.tree);
+            try testing.expectEqual(@as(usize, 2), t.members.len);
+            try testing.expectEqualStrings("lane1", t.members[0].lane);
+            try testing.expectEqualStrings(sha_b, t.members[0].tip);
+            try testing.expectEqualStrings("lane2", t.members[1].lane);
+            try testing.expectEqualStrings(sha_c, t.members[1].tip);
+        },
+        .bad => |why| {
+            std.debug.print("{s}\n", .{why});
+            return error.TestUnexpectedResult;
+        },
+    }
+    const Bad = struct { text: []const u8, needle: []const u8 };
+    for ([_]Bad{
+        .{ .text = "train abc\nmember lane1 " ++ sha_b ++ "\n", .needle = "line 1: `train <tree>`" },
+        .{ .text = "member lane1 " ++ sha_b ++ "\n", .needle = "no `train <tree>` line" },
+        .{ .text = "train " ++ sha_t ++ "\n", .needle = "no `member <lane> <tip>` line" },
+        .{ .text = "train " ++ sha_t ++ "\nmember lane1\n", .needle = "line 2: `member <lane> <tip>`" },
+        .{ .text = "train " ++ sha_t ++ "\nmember lane1 " ++ sha_b[0..10] ++ "\n", .needle = "line 2: `member <lane> <tip>`" },
+        .{ .text = "train " ++ sha_t ++ "\nwagon x\n", .needle = "line 2: neither" },
+        .{ .text = "train " ++ sha_t ++ "\ntrain " ++ sha_t ++ "\nmember lane1 " ++ sha_b ++ "\n", .needle = "line 2: a second `train` line" },
+        .{ .text = "train " ++ sha_t ++ "\nmember lane1 " ++ sha_b ++ "\nmember lane1 " ++ sha_c ++ "\n", .needle = "line 3: lane1 is a member twice" },
+    }) |b| switch (try parseTrain(ar, b.text)) {
+        .ok => return error.TestUnexpectedResult,
+        .bad => |why| if (mem.indexOf(u8, why, b.needle) == null) {
+            std.debug.print("{s}\n  wanted: {s}\n", .{ why, b.needle });
+            return error.TestUnexpectedResult;
+        },
+    };
+}
+
+test "the check: a member's macOS native gate, its macOS plain verify and the smoke stand at its train's tree; its Linux gates, A/B and cost stay its own (the user, 2026-12-14; lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try trainRepo(ar, &g);
+    const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, train_policy);
+    reportPrint(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    const how = "the train 3333333333 (members lane1 bbbbbbbbbb, lane2 cccccccccc): the tree that merges";
+    try testing.expect(reportHas(&r, "OK zig build test on macos: train-3333333333/gate-mac.log", how));
+    try testing.expect(reportHas(&r, "OK zig build test-browser on macos: train-3333333333/gate-mac.log", how));
+    try testing.expect(reportHas(&r, "OK zig build wpt-runner on macos: train-3333333333/gate-mac.log", how));
+    try testing.expect(reportHas(&r, "OK test-verify (plain) on macos: train-3333333333/gate-mac.log", how));
+    try testing.expect(reportHas(&r, "OK release console smoke on macos: train-3333333333/smoke.log", how));
+    try testing.expect(reportHas(&r, "NOTE train 3333333333", "stands for lane1's macOS native gate, its macOS plain test-verify and the release smoke"));
+    try testing.expect(reportHas(&r, "NOTE train 3333333333", "no A/B map at the merge base: WPT areas not compared"));
+    try testing.expect(reportHas(&r, "OK zig build test on linux: gate-linux.log", ""));
+
+    // A Linux gate at the train tree is the lane's own kind of evidence:
+    // it never stands from a train.
+    const linux_at_train = try trainEvidence(ar, train_text, &.{.{ .path = "gate-linux.log", .text = plainVerifyGate(sha_t, "linux", "tests/dom/a_test.zig,tests/css/c_test.zig") }});
+    const r2 = try check(ar, g.git(), train_opts, linux_at_train, held_text, train_policy);
+    try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "at the train tree 3333333333: a train stands for a member's macOS native gate, macOS plain test-verify and release smoke only"));
+
+    // The train's verify must name the member's own changed tests.
+    const lane2_only = try trainEvidence(ar, train_text, &.{.{ .path = "train-3333333333/gate-mac.log", .text = plainVerifyGate(sha_t, "macos", "tests/css/c_test.zig") }});
+    const r3 = try check(ar, g.git(), train_opts, lane2_only, held_text, train_policy);
+    try testing.expect(reportHas(&r3, "MISSING test-verify (plain) on macos", "does not name tests/dom/a_test.zig"));
+    try testing.expect(reportHas(&r3, "OK zig build test on macos", how));
+
+    // A diff that needs TSan on macOS: the member runs it itself.
+    var g4: FakeGit = .{};
+    try trainRepo(ar, &g4);
+    try g4.put(ar, gate2_diff_key, gate2_branch_diff);
+    const tsan_at_train = try trainEvidence(ar, train_text, &.{.{ .path = "train-3333333333/tsan-mac.log", .text = remoteLog("tree " ++ sha_t ++ " clean", "macos", "zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", "test_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") }});
+    const r4 = try check(ar, g4.git(), train_opts, tsan_at_train, held_text, train_policy);
+    try testing.expect(reportHas(&r4, "MISSING test-verify (-Dsanitize-thread) on macos", "at the train tree 3333333333: a train stands for"));
+
+    // A red train run is the newest run of its kind: it decides for every
+    // member until it is moved out of the evidence.
+    const red_train = try trainEvidence(ar, train_text, &.{.{ .path = "train-3333333333/smoke.log", .text = remoteLog("tree " ++ sha_t ++ " clean", "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", "Build Summary: 2/3 steps succeeded (1 failed)\n", "1") }});
+    const r5 = try check(ar, g.git(), train_opts, red_train, held_text, train_policy);
+    try testing.expect(reportHas(&r5, "MISSING release console smoke on macos", "train-3333333333/smoke.log: the job exited 1"));
+}
+
+test "the check: a train counts for a member only when git shows it is main plus exactly its members, disjoint, a pair at most, holding this tip (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const Case = struct { train: []const u8 = train_text, put: []const [2][]const u8 = &.{}, drop: ?[]const u8 = null, needle: []const u8 };
+    const cases = [_]Case{
+        .{ .train = "train " ++ sha_t ++ "\nmember lane2 " ++ sha_c ++ "\n", .needle = "lane1 is not a member" },
+        .{ .train = "train " ++ sha_t ++ "\nmember lane1 " ++ sha_a ++ "\nmember lane2 " ++ sha_c ++ "\n", .needle = "names aaaaaaaaaa for lane1, not the tip bbbbbbbbbb" },
+        .{ .train = train_text ++ "member lane3 " ++ sha_m ++ "\n", .needle = "3 members: a train holds at most 2" },
+        .{ .drop = "merge-base --is-ancestor main " ++ sha_t, .needle = "main is not an ancestor of the train tree" },
+        .{ .drop = "merge-base --is-ancestor " ++ sha_c ++ " " ++ sha_t, .needle = "lane2's tip cccccccccc is not in the train tree" },
+        .{ .put = &.{.{ "diff --name-only --no-renames -z main " ++ sha_t, train_paths ++ "src/x/evil.zig\x00" }}, .needle = "src/x/evil.zig differs between main and the train tree, and no member changes it" },
+        .{ .put = &.{.{ "diff --name-only --no-renames -z " ++ sha_b ++ " " ++ sha_t, "src/css/c.zig\x00src/dom/a.zig\x00tests/css/c_test.zig\x00" }}, .needle = "src/dom/a.zig, a file lane1 changes, differs between its tip and the train tree" },
+        .{ .put = &.{.{ "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_c, "src/css/c.zig\x00src/dom/a.zig\x00tests/css/c_test.zig\x00" }}, .needle = "src/dom/a.zig is changed by both lane1 and lane2" },
+    };
+    for (cases) |cs| {
+        var g: FakeGit = .{};
+        try trainRepo(ar, &g);
+        for (cs.put) |kv| try g.put(ar, kv[0], kv[1]);
+        if (cs.drop) |k| _ = g.answers.remove(k);
+        const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, cs.train, &.{}), held_text, train_policy);
+        if (!reportHas(&r, "MISSING zig build test on macos", cs.needle) or !reportHas(&r, "MISSING release console smoke on macos", cs.needle) or !reportHas(&r, "NOTE train 3333333333", "counts for no gate of lane1")) {
+            reportPrint(&r);
+            std.debug.print("case: {s}\n", .{cs.needle});
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A train file that does not read is refused.
+    var g: FakeGit = .{};
+    try trainRepo(ar, &g);
+    const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, "train x\n", &.{}), held_text, train_policy);
+    try testing.expect(reportHas(&r, "REFUSED train file train-3333333333/train.txt", "line 1"));
+}
+
+test "WPT areas: two members' A/B plans overlap when either is WIDE, a directory nests in the other's, or they share a Crane test; a sample-only plan has no area of its own (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const P = ab_dirs.Plan;
+    const H = ab_dirs.Hit;
+    const dirs_hit: H = .{ .path = "src/x.zig", .line_no = 1, .pattern = "src/**", .reach = .{ .dirs = &.{"dom"} } };
+    const sample_hit: H = .{ .path = "src/y.zig", .line_no = 2, .pattern = "src/y.zig", .reach = .sample };
+    const wide_hit: H = .{ .path = "build.zig", .line_no = 3, .pattern = "build.zig", .reach = .wide };
+    const none_hit: H = .{ .path = "tools/z.zig", .line_no = 4, .pattern = "tools/**", .reach = .none };
+    const dom: P = .{ .hits = &.{dirs_hit}, .wide = false, .dirs = &.{"dom"}, .crane = &.{} };
+    const dom_nodes: P = .{ .hits = &.{dirs_hit}, .wide = false, .dirs = &.{"dom/nodes"}, .crane = &.{} };
+    const css: P = .{ .hits = &.{dirs_hit}, .wide = false, .dirs = &.{"css/css-cascade"}, .crane = &.{} };
+    const domparsing: P = .{ .hits = &.{dirs_hit}, .wide = false, .dirs = &.{"domparsing"}, .crane = &.{} };
+    const wide: P = .{ .hits = &.{wide_hit}, .wide = true, .dirs = &.{}, .crane = &.{} };
+    const sample: P = .{ .hits = &.{sample_hit}, .wide = false, .dirs = &.{}, .crane = &.{} };
+    const none: P = .{ .hits = &.{none_hit}, .wide = false, .dirs = &.{}, .crane = &.{} };
+    const crane_a: P = .{ .hits = &.{}, .wide = false, .dirs = &.{}, .crane = &.{"crane/a.html"} };
+    const crane_b: P = .{ .hits = &.{}, .wide = false, .dirs = &.{}, .crane = &.{"crane/b.html"} };
+    const crane_dir: P = .{ .hits = &.{dirs_hit}, .wide = false, .dirs = &.{"crane"}, .crane = &.{} };
+    // Disjoint.
+    try testing.expect(try abAreasOverlap(ar, "a", dom, "b", css) == null);
+    try testing.expect(try abAreasOverlap(ar, "a", dom, "b", domparsing) == null); // "dom" does not take "domparsing/"
+    try testing.expect(try abAreasOverlap(ar, "a", sample, "b", sample) == null);
+    try testing.expect(try abAreasOverlap(ar, "a", wide, "b", none) == null);
+    try testing.expect(try abAreasOverlap(ar, "a", sample, "b", dom) == null);
+    try testing.expect(try abAreasOverlap(ar, "a", crane_a, "b", crane_b) == null);
+    try testing.expect(try abAreasOverlap(ar, "a", crane_a, "b", dom) == null);
+    // Overlapping.
+    const nested = (try abAreasOverlap(ar, "a", dom, "b", dom_nodes)).?;
+    try testing.expect(mem.indexOf(u8, nested, "a's dom and b's dom/nodes") != null);
+    try testing.expect(mem.indexOf(u8, (try abAreasOverlap(ar, "a", dom_nodes, "b", dom)).?, "a's dom/nodes and b's dom") != null);
+    try testing.expect(mem.indexOf(u8, (try abAreasOverlap(ar, "a", wide, "b", sample)).?, "a's A/B is the whole worklist") != null);
+    try testing.expect(mem.indexOf(u8, (try abAreasOverlap(ar, "a", css, "b", wide)).?, "b's A/B is the whole worklist") != null);
+    try testing.expect(try abAreasOverlap(ar, "a", crane_a, "b", crane_a) != null);
+    try testing.expect(try abAreasOverlap(ar, "a", crane_a, "b", crane_dir) != null);
+    try testing.expect(try abAreasOverlap(ar, "a", dom, "b", dom) != null);
+}
+
+test "the check: a train whose members' WPT areas overlap counts for neither; the A/B map at the merge base decides (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try trainRepo(ar, &g);
+    var overlapping = train_policy;
+    overlapping.ab_dirs = "src/dom/**\tdom\twhy\nsrc/css/**\tdom/nodes\twhy\n";
+    const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, overlapping);
+    try testing.expect(reportHas(&r, "MISSING zig build test on macos", "the members' WPT areas overlap: lane1's dom and lane2's dom/nodes"));
+    var disjoint = train_policy;
+    disjoint.ab_dirs = "src/dom/**\tdom\twhy\nsrc/css/**\tcss\twhy\n";
+    const r2 = try check(ar, g.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, disjoint);
+    try testing.expect(reportHas(&r2, "OK zig build test on macos: train-3333333333/gate-mac.log", "the tree that merges"));
+    try testing.expect(reportHas(&r2, "NOTE train 3333333333", "WPT areas disjoint"));
+}
+
+test "the check: a FLAKY in a train's run clears only when no member of the train changes the test's file (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var fi: FakeIssues = .{ .open = &.{199} };
+    var opts = train_opts;
+    opts.issues = fi.issues();
+    const ruling = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#199\t" ++ sha_m[0..10] ++ "\n";
+    const held5 = held_text ++ "- 1:21 PM ET main: [ruling lane1-5] flaky: devtools G7, the known #199 crash, present at main\n";
+    const flaky_train = remoteLog("tree " ++ sha_t ++ " clean", "macos", "zig build test -Dlaunch-seed=random --summary line; zig build test-browser --summary line; zig build wpt-runner --summary line; zig build test-verify -Dverify-files=tests/dom/a_test.zig,tests/css/c_test.zig --summary line;", flaky_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\n", "0");
+    const extra = [_]EvidenceFile{
+        .{ .path = "train-3333333333/gate-mac.log", .text = flaky_train },
+        .{ .path = "rulings.txt", .text = rulings_text ++ ruling },
+    };
+    const devtools = "tests/devtools/cdpt2_target_lifecycle_test.zig";
+    // The test's file is no member's: main's ruling clears it.
+    var g: FakeGit = .{};
+    try trainRepo(ar, &g);
+    try g.put(ar, "ls-tree -r --name-only -z " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00" ++ devtools ++ "\x00");
+    const r = try check(ar, g.git(), opts, try trainEvidence(ar, train_text, &extra), held5, train_policy);
+    reportPrint(&r);
+    try testing.expect(reportHas(&r, "OK zig build test on macos: train-3333333333/gate-mac.log", "the tree that merges"));
+    // lane2 changes it: the flake may be the train's.
+    var g2: FakeGit = .{};
+    try trainRepo(ar, &g2);
+    try g2.put(ar, "ls-tree -r --name-only -z " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00" ++ devtools ++ "\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_c, "src/css/c.zig\x00tests/css/c_test.zig\x00" ++ devtools ++ "\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths ++ devtools ++ "\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_b ++ " " ++ sha_t, "src/css/c.zig\x00tests/css/c_test.zig\x00" ++ devtools ++ "\x00");
+    const r2 = try check(ar, g2.git(), opts, try trainEvidence(ar, train_text, &extra), held5, train_policy);
+    try testing.expect(reportHas(&r2, "MISSING zig build test on macos", "the train changes " ++ devtools));
 }
