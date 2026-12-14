@@ -721,13 +721,17 @@ pub fn holdStrong(instance: *runtime.Instance) void {
 /// fails rather than leave its object to the next collection (it dropped
 /// the failure: tests/v8/traceerr1_constructor_keep_test.zig). A realm with
 /// no cache left, or one being torn down, keeps nothing and needs nothing,
-/// as before.
+/// as before - nor does a realm the collector took (`endedWithRealm`).
 pub fn holdForPendingActivity(instance: *runtime.Instance) error{OutOfMemory}!void {
     // A node's keep is its agent's (node_wrappers: the keep table), as its
     // wrapper is.
     if (instance.vtable.counted != null) return node_wrappers.keepChecked(instance);
     const cache = cacheOf(instance) orelse return;
     const protocol_worlds = @import("protocol_worlds.zig");
+    if (endedWithRealm(cache)) {
+        if (protocol_worlds.realmMayHaveWorlds(instance.ctx)) protocol_worlds.holdPendingActivityInOtherWorlds(instance, cache);
+        return;
+    }
     if (cache.cache.get(instance)) |entry| {
         entry.bits.pending_activity +|= 1;
         syncEntry(entry);
@@ -753,10 +757,16 @@ pub fn holdForPendingActivity(instance: *runtime.Instance) error{OutOfMemory}!vo
 /// twice - would end ANOTHER owner's keep under a count; it changes nothing,
 /// and in Debug it is reported (an error log: fatal in unit tests, counted in
 /// a sweep - decision D9) and counted on the cache (`unmatched_releases`).
+/// In a realm the collector took, every keep ended with the realm's wrappers:
+/// a release there ends nothing and reports nothing (`endedWithRealm`).
 pub fn releasePendingActivity(instance: *runtime.Instance) void {
     if (instance.vtable.counted != null) return node_wrappers.release(instance);
     const cache = cacheOf(instance) orelse return;
     const protocol_worlds = @import("protocol_worlds.zig");
+    if (endedWithRealm(cache)) {
+        if (protocol_worlds.realmMayHaveWorlds(instance.ctx)) protocol_worlds.releasePendingActivityInOtherWorlds(instance, cache);
+        return;
+    }
     if (cache.cache.get(instance)) |entry| {
         if (entry.bits.pending_activity == 0) return cache.unmatchedRelease(instance);
         // A count that saturated stays: its keeps can no longer be told apart.
@@ -775,6 +785,40 @@ pub fn releasePendingActivity(instance: *runtime.Instance) void {
         if (cache.pending_before_wrap.remove(instance)) cache.pending_guard.noteRemoval(&cache.pending_before_wrap);
     }
     if (protocol_worlds.realmMayHaveWorlds(instance.ctx)) protocol_worlds.releasePendingActivityInOtherWorlds(instance, cache);
+}
+
+/// Whether `cache`'s pending-activity keeps all ended with its realm: the
+/// collector took the realm (`WrapperCache.realm_collected`, set in that
+/// collection's first pass by protocol_realms.realmCollected), and the realm's
+/// end has not run yet. A keep is a count on its wrapper's record. In a
+/// detached realm a kept record hangs from the realm's retained store, which
+/// the global object holds (`WrapperCache.detach`), so the collection that
+/// takes the global takes every kept record and its count with it (`died`),
+/// and no wrapper of the realm is made again. Its owners do not know: the
+/// realm's end frees its trees, and their teardown ends the keeps it took - an
+/// IntersectionObserver whose last target is torn down
+/// (dom.intersection_targets), a ResizeObserver likewise. Such a release ends
+/// nothing, and a keep taken there has no record to count on: both are
+/// no-ops, as in a cache being torn down (`cacheOf`). Before, the release
+/// found no record and nothing waiting and was reported as an owner's bug -
+/// "releasePlatformObject on IntersectionObserver ... with no
+/// keepPlatformObjectAlive left to end", 51 of 51 such reports on Linux and
+/// 134 of 134 on macOS in lane wrap456's traced four-Browser real-site mix
+/// (GH #456; tests/v8/wrap456_collected_realm_keep_test.zig, tests/html/
+/// wrap456_collected_realm_release_test.zig). Streams' Hold.give
+/// (`engineGone`) and same_object.Pin (`hasWrapper`) applied this rule for
+/// their own keeps; here it is every owner's.
+///
+/// The browsers keep nothing of a context that is gone for its pending
+/// activity: Blink's ActiveScriptWrappableManager (platform/bindings/
+/// active_script_wrappable_manager.cc, ScriptWrappableIsActive: `if
+/// (asw.IsContextDestroyed()) return false;`) and WebKit's generated
+/// isReachableFromOpaqueRoots (`!wrapped.isContextStopped() &&
+/// wrapped.hasPendingActivity()`). A realm the collector has not taken -
+/// attached, or detached with its global still reached - keeps counting, and
+/// a release with no keep left there is still reported.
+fn endedWithRealm(cache: *const WrapperCache) bool {
+    return cache.realm_collected;
 }
 
 /// `instance`'s realm's cache, or null when it has none or it is being torn
@@ -1593,7 +1637,8 @@ pub const WrapperCache = struct {
     /// (Supplementable<LocalDOMWindow>::Trace), and the supplement that
     /// holds the Performance traces it (core/timing/global_performance.cc,
     /// GlobalPerformanceImpl::Trace: `visitor->Trace(performance_)`; read at
-    /// chromium main, 2026-11-15).
+    /// chromium main, 2026-11-15). Its pending-activity keeps ended with its
+    /// records: a keep or release from here on is a no-op (`endedWithRealm`).
     realm_collected: bool = false,
 
     /// The pool the records are issued from (`allocCell`): its chunks, newest

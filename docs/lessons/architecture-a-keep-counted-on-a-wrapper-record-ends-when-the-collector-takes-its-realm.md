@@ -1,0 +1,12 @@
+# Architecture: A keep counted on a wrapper record ends when the collector takes its realm
+
+**Date**: 2026-12-14
+**Lesson**: A pending-activity keep that lives as a count on its wrapper's record dies with that record. When the collector takes a detached realm, every keep in it ends without its owner's release. The owner's release at the realm's end then finds nothing. Make keep and release in a collected realm no-ops in the engine, not in each owner.
+
+**Why**: Crane counts `keepPlatformObjectAlive` on the wrapper cache's record (`pending_activity`), not on the native object as WebKit's ActiveDOMObject does. In a detached realm a kept record hangs by an edge from the realm's retained store, which the global holds. So one full collection takes the global, the store and every kept record together (`WrapperCache.died`). The instances live on until the realm's end, a queued task (`realm_collected`). That end frees the trees, and the teardown hooks end the keeps their owners still think they hold.
+
+**What Happened**: GH #456 was reported as an unbalanced release on a Window in a four-Browser real-site mix. A scratch trace of every keep and release with its stack, per address, and of every kept record's death, named the frequent sibling first: an IntersectionObserver kept by `observe()` (keep_entry); its record dying in a MarkCompact's weak processing with count 1 (died_kept); then `Node.deinit -> intersection_targets.targetDestroyed -> holdWhileObserving` releasing at the realm's end (unmatched). That was 51 of 51 dumps on Linux and 134 of 134 on macOS. Streams' `Hold.give` (`engineGone`), `same_object.Pin` (`hasWrapper`) and coi2's ReportingObserver had each grown their own guard for the same state. IntersectionObserver and ResizeObserver had none.
+
+**Fix**: `wrapper_cache.endedWithRealm`. In a cache whose realm the collector took, `holdForPendingActivity` and `releasePendingActivity` record nothing and report nothing, as in a cache being torn down. They still forward to other worlds' records, which did not die. A live realm, and a detached realm whose global is still reached, keep counting and still report a release with no keep (a GUARD test, through `unmatched_expected_for_test`).
+
+**Takeaway**: **When an ownership count lives on a record the collector can take, the collector's sweep is an end of every count on it. Say so where the count is kept, once, rather than in each owner. Find the owners by tracing every acquire and release with its stack per address, plus the record's death, and dump on the first unmatched release.**
