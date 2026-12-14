@@ -83,3 +83,40 @@ fn heldPastTheDeadline() !void {
 test "a thread held past runEventLoopBlocking's deadline before its first turn still runs that turn, and only that one" {
     try onFreshThread(heldPastTheDeadline);
 }
+
+const platform = @import("platform");
+const is_testing = std.mem.eql(u8, platform.name, "testing");
+
+/// A virtual-clock Browser (the testing platform's: BrowserConfig.platform)
+/// whose page armed a timer 5 s ahead: the loop is idle and a wake-up is due
+/// later. A turn that may not wait (max_wait_ms 0: the non-blocking check)
+/// leaves the clock where it was - as Chromium's MOCK_TIME advances only a
+/// run that would block, never a quit-when-idle one
+/// (base/test/task_environment.cc, MockTimeDomain::MaybeFastForwardToWakeUp:
+/// "if (quit_when_idle_requested) { return false; }") - and the timer stays
+/// unfired; a turn that may wait moves the clock to the timer and fires it.
+fn virtualClockStandsForANonBlockingTurn() !void {
+    const b = try Browser.init(testing.allocator, .{ .snapshot_path = "", .platform = .{ .virtual_clock = true } });
+    defer b.deinit();
+    const loop = b.event_loop orelse return error.NoEventLoop;
+    const page = b.current_context orelse return error.NoPage;
+    const armed = try page.evaluateScriptToString("globalThis.t0 = performance.now(); globalThis.fired = false; setTimeout(() => fired = true, 5000); 'armed'", testing.allocator);
+    testing.allocator.free(armed);
+    const turns = loop.turns;
+    _ = loop.runOnceBlocking(0);
+    _ = try b.runEventLoopBlocking(0);
+    try testing.expectEqual(turns + 2, loop.turns);
+    const still = try page.evaluateScriptToString("String(performance.now() - t0) + ' ' + fired", testing.allocator);
+    defer testing.allocator.free(still);
+    try testing.expectEqualStrings("0 false", still);
+    // A turn that may wait: the clock moves to the timer, which fires.
+    _ = loop.runOnceBlocking(10);
+    const moved = try page.evaluateScriptToString("String(performance.now() - t0) + ' ' + fired", testing.allocator);
+    defer testing.allocator.free(moved);
+    try testing.expectEqualStrings("5000 true", moved);
+}
+
+test "a non-blocking turn never moves a virtual clock; a turn that may wait moves it to the due timer" {
+    if (comptime !is_testing) return error.SkipZigTest;
+    try onFreshThread(virtualClockStandsForANonBlockingTurn);
+}
