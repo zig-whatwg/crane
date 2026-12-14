@@ -69,6 +69,8 @@ const std = @import("std");
 const engine = @import("engine");
 const ffi = @import("ffi.zig");
 const cage_budget = @import("cage_budget.zig");
+const protocol_agents = @import("protocol_agents.zig");
+const builtin = @import("builtin");
 
 const log = std.log.scoped(.memory_limit);
 
@@ -138,16 +140,20 @@ pub const Grant = struct {
 };
 
 /// [cage budget] The start of an agent whose own limit is `memory_limit`
-/// (null: V8's): V8's own ceiling while less than a quarter of the budget
-/// is granted (the process's first agent), else the floor; null when the budget cannot give even the floor - the agent is
-/// not made (createAgent's OutOfMemory). Any thread.
+/// (null: V8's): half of what the budget has free, at most V8's own ceiling
+/// and at least the floor (cage_budget.startOld). When the budget cannot
+/// give even the floor, the other agents are nudged (their collections give
+/// back what their ceilings hold above their live heaps) and the start
+/// waits for them, up to cage_budget.admission_wait_ns; null after that -
+/// the agent is not made (createAgent's OutOfMemory). On the thread making
+/// the agent, outside any collection.
 pub fn grantAtStart(memory_limit: ?usize) ?Grant {
     const budget = cage_budget.process();
     const cap = memory_limit orelse cage_budget.v8_default_old_bytes;
     const young = cage_budget.startYoung(cage_budget.buildMaxYoung());
+    const floor = @min(cap, cage_budget.floor_old_bytes);
     const start = cage_budget.startOld(cap, budget.grantedBytes(), budget.capacityBytes());
     if (budget.take(start + young)) return .{ .old = start, .young = young, .cap = cap };
-    const floor = @min(cap, cage_budget.floor_old_bytes);
     if (floor < start and budget.take(floor + young)) return .{ .old = floor, .young = young, .cap = cap };
     log.warn("an agent was not made: the process's JavaScript heap budget ({d} MiB) holds no start for it", .{budget.capacityBytes() >> 20});
     return null;
@@ -185,6 +191,10 @@ pub fn install(isolate: *ffi.Isolate, state: *State, data: *anyopaque, comptime 
 /// raises gave.
 pub fn uninstall(isolate: *ffi.Isolate, state: *State, comptime agentOf: fn (*anyopaque) Agent) void {
     if (!state.installed) return;
+    // A test build checks here, in the middle of the agent's end - its end
+    // began (`ending`), its isolate not yet disposed - that a nudge skips it
+    // (tests/v8/oom422_cage_budget_test.zig reads the counts).
+    if (builtin.is_test) cage_budget.process().noteEndingNudge(protocol_agents.nudgeable(isolate));
     state.installed = false;
     ffi.v8_Isolate_RemoveCollectionEpilogue(isolate, Callback(agentOf).afterCollection, state.data);
     ffi.v8_Isolate_RemoveNearHeapLimitCallback(isolate, Callback(agentOf).call, 0);
@@ -216,11 +226,15 @@ fn chargeYoung(state: *State, semispace: usize, force: bool) bool {
 /// more: twice it (cage_budget.raiseTarget), or what is free if that is
 /// worth having; the new ceiling, or null - the budget cannot hold it, and
 /// the agent is the asker.
-fn askMore(state: *State, current: usize) ?usize {
+fn askMore(state: *State, isolate: *ffi.Isolate, current: usize) ?usize {
     const budget = cage_budget.process();
+    _ = budget.asks.fetchAdd(1, .monotonic);
     const target = cage_budget.raiseTarget(@max(current, state.old_ceiling), state.cap, budget.grantedBytes(), budget.capacityBytes());
     if (target <= state.old_ceiling) return null;
-    const got = budget.takeUpTo(target - state.old_ceiling, cage_budget.min_raise_bytes);
+    const want = target - state.old_ceiling;
+    const got = budget.takeUpTo(want, cage_budget.min_raise_bytes);
+    // (No nudge yet: the red.)
+    _ = isolate;
     if (got == 0) return null;
     state.old_ceiling += got;
     if (state.old_ceiling <= current) return null;
@@ -257,7 +271,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             // [cage budget] Below its own limit, the agent asks the budget
             // first; granted, it goes on with the higher ceiling.
             if (state.installed and !state.isExceeded()) {
-                if (askMore(state, current_heap_limit)) |limit| return limit;
+                if (askMore(state, agent.isolate, current_heap_limit)) |limit| return limit;
             }
             // The termination again on every call: one that has unwound
             // (V8 ends it at call depth zero) is asked anew while anything
@@ -275,11 +289,12 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
         /// collection (heap.cc ExpandNewSpaceSize), so this runs before it
         /// can grow again, and an agent whose step the budget cannot hold
         /// is killed; and, while the budget is under pressure, after a full
-        /// collection, a ceiling four times the live heap or more lowered
-        /// to twice it (Heap::RestoreHeapLimit through
+        /// collection, a ceiling over eight times the live heap lowered to
+        /// four times it (cage_budget.reclaimTarget; Heap::RestoreHeapLimit through
         /// RemoveNearHeapLimitCallback, as V8's inspector restores its own
         /// raise: src/inspector/v8-debugger.cc V8Debugger::disable), the
-        /// rest given back.
+        /// rest given back. A nudge (cage_budget.zig) asks exactly this
+        /// collection of an idle agent.
         pub fn afterCollection(isolate: *ffi.Isolate, gc_type: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
             const agent = agentOf(data.?);
             const state = agent.state;
@@ -294,9 +309,8 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             var heap_size_limit: usize = 0;
             var used: usize = 0;
             ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
-            const floor = @min(state.cap, cage_budget.floor_old_bytes);
-            if (state.old_ceiling <= @max(floor, used *| 4)) return;
-            ffi.v8_Isolate_RemoveNearHeapLimitCallback(isolate, call, @max(floor, used *| 2));
+            const target = cage_budget.reclaimTarget(state.old_ceiling, used, state.cap) orelse return;
+            ffi.v8_Isolate_RemoveNearHeapLimitCallback(isolate, call, target);
             ffi.v8_Isolate_AddNearHeapLimitCallback(isolate, call, data);
             ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
             const lowered = heap_size_limit -| state.young_max;

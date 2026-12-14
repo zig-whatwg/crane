@@ -34,17 +34,18 @@
 //! "Killing scripts"), and its Browser crashes as a Chrome renderer would.
 //!
 //! A grant is what the agent can commit next, never more:
-//! - its old generation's ceiling, which starts at V8's own ceiling while
-//!   less than a quarter of the budget is granted - the process's first
-//!   agent, so a process with one Browser pages exactly as before: under a
-//!   lower ceiling V8 clamps its next collection halfway to the ceiling and
-//!   the global limit, twice the ceiling, the same way
-//!   (heap-controller.cc:184-207 BoundAllocationLimit), and each ask at a
-//!   ceiling is a last-resort collection that also clears the compilation
-//!   cache (heap.cc:1265 FreeCachesOnMemoryPressure): at a 128 MiB start the
-//!   perf suite's streams.reader ran 36% more instructions (lane oom422,
-//!   Linux job 5bc7bd0b5) - and at `floor_old_bytes` after (an idle Browser
-//!   holds about 1 MiB), doubling at each ask, up to the agent's own cap;
+//! - its old generation's ceiling, which starts at half of what the budget
+//!   has free, at most V8's own ceiling and at least `floor_old_bytes`
+//!   ([ruling oom422-4]): the process's first agent pages exactly as before,
+//!   and four Browsers loading at once all start far above what an ordinary
+//!   page holds, because an ask is expensive - under a ceiling V8 clamps its
+//!   next collection halfway to it, and the global limit (twice the ceiling)
+//!   the same way (heap-controller.cc:184-207 BoundAllocationLimit), and each
+//!   ask at a ceiling is V8's last-resort collection, which clears the
+//!   compilation cache (heap.cc:1265 FreeCachesOnMemoryPressure): at a
+//!   128 MiB start the perf suite's streams.reader ran 36% more
+//!   instructions (lane oom422, Linux job 5bc7bd0b5). An ask doubles the
+//!   ceiling, or takes half of what is free, up to the agent's own cap;
 //! - its young generation at its current semispace and one growth step: V8
 //!   cannot cap the young generation after the isolate is made
 //!   (ResourceConstraints is read once, heap.cc ConfigureHeap), but grows it
@@ -52,9 +53,15 @@
 //!   (heap.cc:3752 ExpandNewSpaceSize, heap.cc:4944-4951 ConfigureHeap), so a collection's epilogue charges the next
 //!   step before V8 can take it - and an agent whose step cannot be charged
 //!   is the asker.
-//! A grant comes back at the agent's end, and - when more than three
-//! quarters of the budget is granted - after a full collection that leaves
-//! the ceiling four times the live heap or more.
+//! A grant comes back at the agent's end, and - while three quarters of the
+//! budget or more is granted - after a full collection that leaves the
+//! ceiling over eight times the live heap, lowered to four times it. An idle
+//! agent collects only when asked, so an ask or an admission the budget
+//! cannot answer NUDGES the other agents: V8's moderate memory-pressure
+//! notice, which V8 takes from any thread and answers on the agent's own
+//! with an incremental collection (memory_limit.zig, protocol_agents.zig
+//! nudgeAgents). An ask, inside a collection, cannot wait for the answer;
+//! an admission waits for it up to `admission_wait_ns`.
 //!
 //! Several cages (one isolate group per Browser) would be Chrome's shape but
 //! not its blast radius - an exhausted group still ends the process - and
@@ -83,11 +90,18 @@ pub const headroom_bytes: usize = 256 * mib;
 /// The budget of a process: 3,824 MiB.
 pub const production_capacity: usize = cage_bytes - read_only_bytes - headroom_bytes;
 
-/// The old generation's ceiling an agent starts at once a quarter of the
-/// budget is granted, and the least a ceiling is lowered to: 6 MiB, so that
-/// after a first agent at V8's own ceiling the budget still admits 200 idle
-/// agents ([ruling oom422-1]).
+/// The least old-generation ceiling an agent starts at or is lowered to:
+/// 6 MiB, so that after a first agent at V8's own ceiling the budget still
+/// holds 200 idle agents ([rulings oom422-1, oom422-4]).
 pub const floor_old_bytes: usize = 6 * mib;
+/// A ceiling more than this many times the live heap, after a full
+/// collection under pressure, is lowered ...
+pub const reclaim_above: usize = 8;
+/// ... to this many times it.
+pub const reclaim_to: usize = 4;
+/// How long an admission waits for the budget after a nudge before it
+/// refuses the agent.
+pub const admission_wait_ns: u64 = 2 * std.time.ns_per_s;
 /// V8's own old-generation ceiling when the isolate is given none: 700 MB
 /// times kSystemPointerSize / 4 (15.7.112.43 heap.cc ConfigureHeap), 1400 MiB
 /// on 64-bit - an agent's cap without an AgentOptions.memory_limit.
@@ -109,32 +123,38 @@ pub const young_spaces: usize = 3;
 /// NormalPage::kPageSize: semispace capacities are whole pages.
 pub const page_bytes: usize = 256 * 1024;
 
-/// Whether an agent starts, and grows, at V8's own ceiling: less than a
-/// quarter of the budget is granted (the process's first agent).
-pub fn generousAllowed(granted: usize, capacity: usize) bool {
-    return granted < capacity / 4;
-}
-
 /// Whether the budget is under pressure: three quarters of it or more is
 /// granted, and full collections give back what a ceiling holds far above
-/// its live heap.
+/// its live heap (`reclaimTarget`).
 pub fn underPressure(granted: usize, capacity: usize) bool {
     return granted >= capacity / 4 * 3;
 }
 
-/// The old generation's ceiling an agent starts at: `cap` is its own
-/// (AgentOptions.memory_limit, or V8's).
-pub fn startOld(cap: usize, granted: usize, capacity: usize) usize {
-    return @min(cap, if (generousAllowed(granted, capacity)) v8_default_old_bytes else floor_old_bytes);
+/// Half of what the budget has free, at most V8's own ceiling.
+fn halfOfFree(granted: usize, capacity: usize) usize {
+    return @min(v8_default_old_bytes, (capacity -| granted) / 2);
 }
 
-/// The ceiling an agent at `current` asks for: twice it, and V8's own while
-/// the budget allows - never past `cap`.
+/// The old generation's ceiling an agent starts at: half of what is free,
+/// at most V8's own and at least the floor - never past `cap`, its own
+/// (AgentOptions.memory_limit, or V8's) ([ruling oom422-4]).
+pub fn startOld(cap: usize, granted: usize, capacity: usize) usize {
+    return @min(cap, @max(floor_old_bytes, halfOfFree(granted, capacity)));
+}
+
+/// The ceiling an agent at `current` asks for: twice it, or half of what is
+/// free when that is more - never past `cap`.
 pub fn raiseTarget(current: usize, cap: usize, granted: usize, capacity: usize) usize {
     if (current >= cap) return current;
-    var target = current *| 2;
-    if (generousAllowed(granted, capacity)) target = @max(target, v8_default_old_bytes);
-    return @min(cap, target);
+    return @min(cap, @max(current *| 2, halfOfFree(granted, capacity)));
+}
+
+/// What a ceiling is lowered to after a full collection that left `live`
+/// bytes, while the budget is under pressure; null to keep it.
+pub fn reclaimTarget(ceiling: usize, live: usize, cap: usize) ?usize {
+    const floor = @min(cap, floor_old_bytes);
+    if (ceiling <= @max(floor, live *| reclaim_above)) return null;
+    return @max(floor, live *| reclaim_to);
 }
 
 /// The young generation's charge: what it can commit before V8 can grow it
@@ -167,33 +187,40 @@ pub fn buildMaxYoung() usize {
     return if (bytes != 0) bytes else 32 * mib * young_spaces;
 }
 
-/// How many idle agents - each at its start, nothing grown - the budget
-/// admits one after another: the admission the policy promises (the ruling's
-/// bar is 200).
+/// How many idle agents the budget holds: the first at its start, every
+/// other at the floor - where an idle agent ends once a nudge's collection
+/// has reclaimed its start (`reclaimTarget`: an idle Browser's live heap is
+/// about 1 MiB). The admission the policy promises; the ruling's bar is 200.
 pub fn idleAdmission(capacity: usize, max_young: usize) usize {
-    var granted: usize = 0;
-    var admitted: usize = 0;
     const young = startYoung(max_young);
-    while (true) {
-        const generous = startOld(v8_default_old_bytes, granted, capacity) + young;
-        const floor = @min(v8_default_old_bytes, floor_old_bytes) + young;
-        if (granted + generous <= capacity) {
-            granted += generous;
-        } else if (granted + floor <= capacity) {
-            granted += floor;
-        } else break;
-        admitted += 1;
-    }
-    return admitted;
+    const first = startOld(v8_default_old_bytes, 0, capacity) + young;
+    if (first > capacity) return 0;
+    return 1 + (capacity - first) / (floor_old_bytes + young);
 }
 
-/// One budget: its capacity, what is granted of it, and how many asks it
-/// refused. Shared by every agent of the process, from every thread, without
-/// a lock: a grant is one compare-and-swap.
+/// One budget: its capacity, what is granted of it, and its counts.
+/// Shared by every agent of the process, from every thread, without a lock:
+/// a grant is one compare-and-swap; an admission waits on `changes`.
 pub const Budget = struct {
     capacity: std.atomic.Value(usize),
     granted: std.atomic.Value(usize) = .init(0),
+    /// Asks and admissions it could not answer in full, cumulative.
     refusals: std.atomic.Value(usize) = .init(0),
+    /// Asks at a ceiling (each a last-resort collection), cumulative.
+    asks: std.atomic.Value(usize) = .init(0),
+    /// Nudges sent (each to every other live agent), cumulative.
+    nudges: std.atomic.Value(usize) = .init(0),
+    /// Moves at every give, for an admission's futex wait.
+    changes: std.atomic.Value(u32) = .init(0),
+    /// Test builds: agents checked in the middle of their end, and how many
+    /// of them a nudge would still have reached (memory_limit.uninstall).
+    ending_checks: std.atomic.Value(usize) = .init(0),
+    ending_nudgeable: std.atomic.Value(usize) = .init(0),
+
+    pub fn noteEndingNudge(self: *Budget, nudgeable: bool) void {
+        _ = self.ending_checks.fetchAdd(1, .monotonic);
+        if (nudgeable) _ = self.ending_nudgeable.fetchAdd(1, .monotonic);
+    }
 
     pub fn grantedBytes(self: *const Budget) usize {
         return self.granted.load(.monotonic);
@@ -225,11 +252,28 @@ pub const Budget = struct {
         }
     }
 
-    /// Give `bytes` back.
+    /// Give `bytes` back, and wake an admission waiting for them.
     pub fn give(self: *Budget, bytes: usize) void {
-        if (bytes != 0) _ = self.granted.fetchSub(bytes, .acq_rel);
+        if (bytes == 0) return;
+        _ = self.granted.fetchSub(bytes, .acq_rel);
+        _ = self.changes.fetchAdd(1, .release);
+        futexIo().futexWake(u32, &self.changes.raw, std.math.maxInt(u32));
+    }
+
+    /// Wait until a give after `seen` (`changes` read before), or about
+    /// `timeout_ns` (a spurious wake may return sooner).
+    pub fn waitForGive(self: *Budget, seen: u32, timeout_ns: u64) void {
+        if (self.changes.load(.acquire) != seen) return;
+        const timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromNanoseconds(timeout_ns), .clock = .awake } };
+        futexIo().futexWaitTimeout(u32, &self.changes.raw, seen, timeout) catch {};
     }
 };
+
+/// The futex calls' `Io`, as runtime/task_sink.zig's: a futex wait and wake
+/// are plain system calls on an address, the same through any Io.Threaded.
+fn futexIo() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
+}
 
 /// The process's budget: V8's one isolate group has one cage.
 // process-wide: V8's pointer-compression cage is one per process (one isolate group: V8_COMPRESS_POINTERS_IN_SHARED_CAGE), shared by every Browser's and worker's isolate on every thread; its fields are atomics, a grant one compare-and-swap, and its capacity is written only by the test-build hook below, which a test calls while it alone makes agents.
@@ -250,6 +294,10 @@ comptime {
         @export(&testSetCapacity, .{ .name = "crane_test_set_cage_budget_capacity" });
         @export(&testGranted, .{ .name = "crane_test_cage_budget_granted" });
         @export(&testIdleAdmission, .{ .name = "crane_test_cage_budget_idle_admission" });
+        @export(&testAsks, .{ .name = "crane_test_cage_budget_asks" });
+        @export(&testNudges, .{ .name = "crane_test_cage_budget_nudges" });
+        @export(&testEndingChecks, .{ .name = "crane_test_cage_budget_ending_checks" });
+        @export(&testEndingNudgeable, .{ .name = "crane_test_cage_budget_ending_nudgeable" });
     }
 }
 
@@ -263,7 +311,27 @@ fn testGranted() callconv(.c) usize {
     return budget.grantedBytes();
 }
 
-/// How many idle agents the PRODUCTION budget admits, with this build's
+/// Asks at a ceiling so far, process-wide.
+fn testAsks() callconv(.c) usize {
+    return budget.asks.load(.monotonic);
+}
+
+/// Nudges sent so far, process-wide.
+fn testNudges() callconv(.c) usize {
+    return budget.nudges.load(.monotonic);
+}
+
+/// Agents checked in the middle of their end so far.
+fn testEndingChecks() callconv(.c) usize {
+    return budget.ending_checks.load(.monotonic);
+}
+
+/// Of those, how many a nudge would have reached (0: every one skipped).
+fn testEndingNudgeable() callconv(.c) usize {
+    return budget.ending_nudgeable.load(.monotonic);
+}
+
+/// How many idle agents the PRODUCTION budget holds, with this build's
 /// young generation.
 fn testIdleAdmission() callconv(.c) usize {
     return idleAdmission(production_capacity, buildMaxYoung());

@@ -21475,6 +21475,21 @@ void v8_Isolate_RemoveCollectionEpilogue(Isolate* isolate, CraneCollectionEpilog
     if (isolate) isolate->RemoveGCEpilogueCallback(reinterpret_cast<Isolate::GCCallbackWithData>(callback), data);
 }
 
+/// [memory_limit] The cage budget's nudge (protocol_agents.zig nudgeAgents;
+/// [ruling oom422-4]): a MODERATE memory-pressure notice, sent from the
+/// thread of the agent that asked - never `isolate`'s own. V8 allows that:
+/// "It is allowed to call this function from another thread while the
+/// isolate is executing long running JavaScript code" (15.7.112.43
+/// include/v8-isolate.h:871-877), and off the isolate's thread it only
+/// requests a collection interrupt and posts a MemoryPressureInterruptTask to
+/// the isolate's own task runner (src/heap/heap.cc:4087
+/// Heap::MemoryPressureNotification), whose incremental collection then runs
+/// on the isolate's thread. So no CollectingScope (a current-thread notion,
+/// v8_Isolate_MemoryPressureNotification's): nothing collects here.
+void v8_Isolate_NudgeMemoryPressure(Isolate* isolate) {
+    if (isolate) isolate->MemoryPressureNotification(MemoryPressureLevel::kModerate);
+}
+
 bool v8_Isolate_IsExecutionTerminating(Isolate* isolate) {
     return isolate && isolate->IsExecutionTerminating();
 }

@@ -498,6 +498,33 @@ pub fn liveAgentCount() usize {
     return agents.count();
 }
 
+/// [memory_limit] The cage budget's nudge (cage_budget.zig; GH #422,
+/// [ruling oom422-4]): V8's moderate memory-pressure notice to every live
+/// agent but `except`, from this thread (v8_wrapper.cpp
+/// v8_Isolate_NudgeMemoryPressure: V8 allows another thread). An agent whose
+/// end began is skipped: `ending` is set under this lock (forgetAgent) and
+/// removeAgent takes it before the isolate is disposed, so every isolate
+/// nudged is alive. Never waits - it runs inside a collection's callbacks -
+/// so a busy lock sends nothing: false.
+pub fn nudgeAgents(except: ?*ffi.Isolate) bool {
+    if (!agents_lock.tryLock()) return false;
+    defer std.Io.Threaded.mutexUnlock(&agents_lock);
+    var records = agents.iterator();
+    while (records.next()) |entry| {
+        if (entry.key_ptr.* != except and !entry.value_ptr.*.ending) ffi.v8_Isolate_NudgeMemoryPressure(entry.key_ptr.*);
+    }
+    return true;
+}
+
+/// [memory_limit] Whether `nudgeAgents` would nudge `isolate` now: false for
+/// an isolate createAgent did not make or whose end began.
+pub fn nudgeable(isolate: *ffi.Isolate) bool {
+    std.Io.Threaded.mutexLockUncancelable(&agents_lock);
+    defer std.Io.Threaded.mutexUnlock(&agents_lock);
+    const record = agents.get(isolate) orelse return false;
+    return !record.ending;
+}
+
 /// The hooks of the agent whose isolate this is; null for an isolate
 /// createAgent did not make (a test's own), and for an agent whose end has
 /// begun (`AgentRecord.ending`).

@@ -4448,6 +4448,10 @@ pub const gc_type_mark_sweep_compact: c_int = 1 << 2;
 /// callback and data. On the isolate's thread.
 pub extern fn v8_Isolate_AddCollectionEpilogue(isolate: *Isolate, callback: CollectionEpilogue, data: ?*anyopaque) void;
 pub extern fn v8_Isolate_RemoveCollectionEpilogue(isolate: *Isolate, callback: CollectionEpilogue, data: ?*anyopaque) void;
+/// [memory_limit] The cage budget's nudge: Isolate::MemoryPressureNotification
+/// (kModerate) from ANY thread, with no current-thread scope (protocol_agents
+/// nudgeAgents; v8_wrapper.cpp says why it may be called so).
+pub extern fn v8_Isolate_NudgeMemoryPressure(isolate: *Isolate) void;
 /// Isolate::RequestInterrupt: any thread, no lock (engine.requestInterrupt).
 /// `callback` is V8's InterruptCallback: (Isolate*, void* data).
 pub extern fn v8_Isolate_RequestInterrupt(isolate: *Isolate, callback: *const fn (isolate: *Isolate, data: ?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;

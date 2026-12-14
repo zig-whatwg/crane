@@ -29,13 +29,14 @@ const platform = @import("platform");
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 });
 
 /// The test build's hook (cage_budget.zig): the budget's capacity (0: the
-/// production one) and what is granted.
+/// production one), what is granted, and the nudges sent so far.
 extern fn crane_test_set_cage_budget_capacity(bytes: usize) usize;
 extern fn crane_test_cage_budget_granted() usize;
+extern fn crane_test_cage_budget_nudges() usize;
 
 const mb = 1024 * 1024;
-/// The budget the test runs at: the bystander's start, two Browsers that
-/// hold `fill_mb` each, and little more.
+/// The budget the test runs at: room for two Browsers that hold `fill_mb`
+/// each, a bystander, and little more.
 const capacity = 448 * mb;
 /// What each of the other Browsers keeps.
 const fill_mb = 100;
@@ -146,5 +147,37 @@ test "Browsers that together outgrow the shared JavaScript heap reservation cras
         }
     }
     // Every Browser has ended: every grant came back.
+    try testing.expectEqual(before, crane_test_cage_budget_granted());
+}
+
+test "more Browsers than their starts leave room for are admitted: a nudge has the idle ones give their starts back" {
+    // Each Browser starts at half of what the budget has free (at least the
+    // floor): 256 MiB is spent by the fourth, and every later start finds
+    // the budget short. Its admission nudges the others - V8's moderate
+    // memory-pressure notice - and waits; their collections give back what
+    // their ceilings hold over their idle heaps ([ruling oom422-4]).
+    const browsers = 8;
+    const before = crane_test_cage_budget_granted();
+    const nudges = crane_test_cage_budget_nudges();
+    const previous = crane_test_set_cage_budget_capacity(before + 256 * mb);
+    defer _ = crane_test_set_cage_budget_capacity(previous);
+    {
+        var gpas: [browsers]LeakChecked = @splat(LeakChecked.init);
+        defer for (&gpas) |*gpa| testing.expect(gpa.deinit() == .ok) catch @panic("leak in an idle Browser");
+        var hosts: [browsers]?*BrowserHost = @splat(null);
+        defer for (hosts) |maybe| if (maybe) |host| host.stop();
+        for (0..browsers) |i| {
+            const allocator = gpas[i].allocator();
+            const host = try BrowserHost.start(allocator, .{});
+            hosts[i] = host;
+            const tab = try firstTab(host, allocator);
+            try bystanderStep(host, allocator, tab, i);
+            try testing.expect(crane_test_cage_budget_granted() <= before + 256 * mb);
+        }
+        // The later starts were admitted through nudges.
+        try testing.expect(crane_test_cage_budget_nudges() > nudges);
+        // Every Browser still answers.
+        for (hosts, 0..) |maybe, i| try bystanderStep(maybe.?, gpas[i].allocator(), try firstTab(maybe.?, gpas[i].allocator()), browsers + i);
+    }
     try testing.expectEqual(before, crane_test_cage_budget_granted());
 }

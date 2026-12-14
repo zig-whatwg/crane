@@ -16,20 +16,25 @@ const test_process = @import("test_process.zig");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
+const v8 = @import("v8");
 
 /// The test build's hook (cage_budget.zig): the budget's capacity (0: the
-/// production one), what is granted, and how many idle agents the production
-/// budget admits.
+/// production one), what is granted, how many idle agents the production
+/// budget holds, the asks and nudges so far, and the agents checked in the
+/// middle of their end (memory_limit.uninstall) with how many of them a
+/// nudge would have reached.
 extern fn crane_test_set_cage_budget_capacity(bytes: usize) usize;
 extern fn crane_test_cage_budget_granted() usize;
 extern fn crane_test_cage_budget_idle_admission() usize;
+extern fn crane_test_cage_budget_asks() usize;
+extern fn crane_test_cage_budget_nudges() usize;
+extern fn crane_test_cage_budget_ending_checks() usize;
+extern fn crane_test_cage_budget_ending_nudgeable() usize;
 
 const mb = 1024 * 1024;
-/// An idle agent's grant once a quarter of the budget is granted: a 6 MiB
-/// old-generation floor and its young generation at one growth step past
-/// V8's 1 MiB first semispace - two semispaces and a new large-object space
-/// of 2 MiB.
-const idle_grant = 12 * mb;
+/// An agent's young generation at one growth step past V8's 1 MiB first
+/// semispace: two semispaces and a new large-object space of 2 MiB.
+const young_grant = 6 * mb;
 
 fn createGlobal(realm: runtime.Context, _: runtime.JSValue, _: ?*anyopaque) ?*runtime.Instance {
     return interfaces.Window.init(realm.allocator, realm) catch null;
@@ -82,13 +87,14 @@ const Agent = struct {
     }
 };
 
-test "the production budget admits 202 idle agents, past the 200 the ruling asks for" {
-    // The first at V8's own ceiling (1400 MiB old, 6 MiB young) while under
-    // a quarter of 3,824 MiB is granted, then 201 at the floor (12 MiB).
+test "the production budget holds 202 idle agents, past the 200 the ruling asks for" {
+    // The first at V8's own ceiling (1400 MiB old, 6 MiB young), half of
+    // 3,824 MiB being more; every other idle agent at the floor its nudged
+    // collection lowers it to (6 MiB old, 6 MiB young).
     try std.testing.expectEqual(@as(usize, 202), crane_test_cage_budget_idle_admission());
 }
 
-test "an agent the budget cannot start is refused with OutOfMemory, and every grant comes back at its agent's end" {
+test "an agent the budget cannot start is refused with OutOfMemory after the admission's wait, and every grant comes back at its agent's end" {
     const Run = struct {
         fn thread(result: *anyerror!void) void {
             result.* = check();
@@ -97,8 +103,12 @@ test "an agent the budget cannot start is refused with OutOfMemory, and every gr
         fn check() !void {
             test_process.start();
             const before = crane_test_cage_budget_granted();
-            // Room for five idle agents and a half.
-            const previous = crane_test_set_cage_budget_capacity(before + 5 * idle_grant + idle_grant / 2);
+            // 40 MiB: the first starts at half of it (20 MiB old), the
+            // second at half of the 14 MiB left (7 MiB), and the third finds
+            // 1 MiB - less than the 6 MiB floor and its young generation.
+            // These agents run no event loop, so the nudge's collections
+            // never come: the admission waits its 2 s and refuses.
+            const previous = crane_test_set_cage_budget_capacity(before + 40 * mb);
             defer _ = crane_test_set_cage_budget_capacity(previous);
             var agents: [8]*engine.Agent = undefined;
             var made: usize = 0;
@@ -111,9 +121,9 @@ test "an agent the budget cannot start is refused with OutOfMemory, and every gr
                     agents[made] = engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .allocator = std.testing.allocator }) catch |err| break err;
                 } else return error.NoAgentWasRefused;
                 try std.testing.expect(refused == error.OutOfMemory);
-                try std.testing.expectEqual(@as(usize, 5), made);
-                // Five grants at the floor; the refused one took nothing.
-                try std.testing.expectEqual(before + 5 * idle_grant, crane_test_cage_budget_granted());
+                try std.testing.expectEqual(@as(usize, 2), made);
+                // Two starts; the refused one took nothing.
+                try std.testing.expectEqual(before + (20 * mb + young_grant) + (7 * mb + young_grant), crane_test_cage_budget_granted());
             }
             try std.testing.expectEqual(before, crane_test_cage_budget_granted());
         }
@@ -125,21 +135,28 @@ test "an agent the budget cannot start is refused with OutOfMemory, and every gr
     try result;
 }
 
-test "an agent past its start is granted more while the budget holds; one the budget cannot hold is killed - never the process - and the other runs on" {
+test "an agent past its start is granted what the budget holds; one the budget cannot hold is killed - never the process - and the other runs on" {
     const Shared = struct {
         before: usize = 0,
-        a_ready: std.atomic.Value(bool) = .init(false),
+        a_made: std.atomic.Value(bool) = .init(false),
+        b_made: std.atomic.Value(bool) = .init(false),
+        a_filled: std.atomic.Value(bool) = .init(false),
         b_done: std.atomic.Value(bool) = .init(false),
         a_result: anyerror!void = {},
         b_result: anyerror!void = {},
         b_heard: u32 = 0,
+
+        fn waitFor(flag: *const std.atomic.Value(bool)) void {
+            while (!flag.load(.acquire)) std.Thread.yield() catch {};
+        }
     };
     const Run = struct {
-        /// A keeps 60 MiB - past its 6 MiB start, granted on the way - and
-        /// runs script again after B has been killed.
+        /// A starts at half of the 200 MiB (100 MiB), keeps 60 MiB - no ask
+        /// - and runs script again after B has been killed.
         fn a(shared: *Shared) void {
             shared.a_result = aSteps(shared);
-            shared.a_ready.store(true, .release);
+            shared.a_made.store(true, .release);
+            shared.a_filled.store(true, .release);
         }
 
         fn aSteps(shared: *Shared) !void {
@@ -147,30 +164,36 @@ test "an agent past its start is granted more while the budget holds; one the bu
             var agent: Agent = undefined;
             try agent.init();
             defer agent.deinit();
+            shared.a_made.store(true, .release);
+            Shared.waitFor(&shared.b_made);
             var buffer: [256]u8 = undefined;
             const filled = try agent.run(try fillScript(&buffer, 60));
             defer std.testing.allocator.free(filled);
             try std.testing.expectEqualStrings("filled", filled);
-            try std.testing.expect(crane_test_cage_budget_granted() >= shared.before + 60 * mb);
-            shared.a_ready.store(true, .release);
-            while (!shared.b_done.load(.acquire)) std.Thread.yield() catch {};
+            shared.a_filled.store(true, .release);
+            Shared.waitFor(&shared.b_done);
             const kept = try agent.run("keep.length + ':' + keep[59].length");
             defer std.testing.allocator.free(kept);
             try std.testing.expectEqualStrings("60:1048576", kept);
             try std.testing.expectEqual(@as(u32, 0), agent.heard.limit_calls.load(.monotonic));
         }
 
-        /// B would keep 200 MiB: the budget holds what A has and little
-        /// more, so B is the asker it cannot hold.
+        /// B starts at half of what A left (47 MiB) and would keep 200 MiB:
+        /// its first ask gets the rest of the budget, its second nothing,
+        /// so B is the asker the budget cannot hold.
         fn b(shared: *Shared) void {
             shared.b_result = bSteps(shared);
+            shared.b_made.store(true, .release);
         }
 
         fn bSteps(shared: *Shared) !void {
             test_process.start();
+            Shared.waitFor(&shared.a_made);
             var agent: Agent = undefined;
             try agent.init();
             defer agent.deinit();
+            shared.b_made.store(true, .release);
+            Shared.waitFor(&shared.a_filled);
             var buffer: [256]u8 = undefined;
             if (agent.run(try fillScript(&buffer, 200))) |value| {
                 std.testing.allocator.free(value);
@@ -187,18 +210,49 @@ test "an agent past its start is granted more while the budget holds; one the bu
     if (engine.capabilities.memory_limit == .unsupported) return error.SkipZigTest;
     test_process.start();
     var shared: Shared = .{ .before = crane_test_cage_budget_granted() };
+    const asks_before = crane_test_cage_budget_asks();
     const previous = crane_test_set_cage_budget_capacity(shared.before + 200 * mb);
     defer _ = crane_test_set_cage_budget_capacity(previous);
     const a_thread = try std.Thread.spawn(.{ .stack_size = 16 * mb }, Run.a, .{&shared});
-    while (!shared.a_ready.load(.acquire)) std.Thread.yield() catch {};
     const b_thread = try std.Thread.spawn(.{ .stack_size = 16 * mb }, Run.b, .{&shared});
     b_thread.join();
     shared.b_done.store(true, .release);
     a_thread.join();
     try shared.a_result;
     try shared.b_result;
-    // B's host heard it once; A's never.
+    // B's host heard it once; A's never. B asked at least twice: granted
+    // the rest, then refused.
     try std.testing.expectEqual(@as(u32, 1), shared.b_heard);
+    try std.testing.expect(crane_test_cage_budget_asks() >= asks_before + 2);
     // Both ended: every grant came back.
     try std.testing.expectEqual(shared.before, crane_test_cage_budget_granted());
+}
+
+test "a nudge skips an agent whose end has begun" {
+    const Run = struct {
+        fn thread(result: *anyerror!void) void {
+            result.* = check();
+        }
+
+        fn check() !void {
+            test_process.start();
+            const checks = crane_test_cage_budget_ending_checks();
+            const nudgeable = crane_test_cage_budget_ending_nudgeable();
+            const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .allocator = std.testing.allocator });
+            const isolate: *v8.ffi.Isolate = @ptrCast(@alignCast(agent));
+            // Live: a nudge reaches it.
+            try std.testing.expect(v8.protocol_agents.nudgeable(isolate));
+            // Its end checks, in the middle (its end begun, its isolate not
+            // yet disposed - memory_limit.uninstall), whether a nudge would
+            // still reach it: it would not.
+            engine.destroyAgent(agent);
+            try std.testing.expectEqual(checks + 1, crane_test_cage_budget_ending_checks());
+            try std.testing.expectEqual(nudgeable, crane_test_cage_budget_ending_nudgeable());
+        }
+    };
+    if (engine.capabilities.memory_limit == .unsupported) return error.SkipZigTest;
+    var result: anyerror!void = {};
+    const thread = try std.Thread.spawn(.{ .stack_size = 16 * mb }, Run.thread, .{&result});
+    thread.join();
+    try result;
 }
