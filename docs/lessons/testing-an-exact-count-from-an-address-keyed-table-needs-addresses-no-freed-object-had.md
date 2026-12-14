@@ -1,0 +1,12 @@
+# Testing: An exact count from an address-keyed table needs addresses no freed object had
+
+**Date**: 2026-12-14
+**Lesson**: When a test asserts an exact count from a table keyed by object addresses (a cache key, a doorkeeper's tags, a seen-set), make the object it probes before the test frees anything it compares against, and keep it alive. Otherwise the allocator may hand the probe a freed object's address, and the count depends on what earlier tests in the same process left in the allocator.
+
+**Why**: GitHub #446. tests/css/cprop1_store_cache_test.zig's "a store whose entries never serve keeps first sightings out" churned 72 parents, each made and freed in turn, until the store's admission rule turned on. Then it made a new "lone" parent and expected its first sighting to get no entry (`added` unchanged). The store keys a lookup by its parent's record addresses (`StoreCache.keyHash` mixes `@intFromPtr(parent.custom)`, `custom_own`, the matched blocks), and the first-sighting tags remember those keys. When the lone parent's record landed at a churn parent's freed address, its first sighting read as that key's second, and the test saw `expected 64, found 65`.
+
+**What Happened**: The test passed alone and in the lane that wrote it. It failed ORDER-DEPENDENT in macOS gate runs of other lanes: in 2 of 2 runs on one host (seeds 0xc45fd0d8ad363cc1 and 0xf91fb628d65fa6ca) and in a third lane's run (0xb00bc9b0f6976893), always "alone: pass pass; after the tests before it in its process: fail". Whether the address repeats depends on the allocator's free lists, so on the tests that ran before it in its batch process, and on the OS's allocator.
+
+**Fix**: Make the lone parent before the churn and destroy it at the end of the test. A live object's address cannot be any churn parent's, so its key cannot match a tag the churn left. Replaying both failing seeds (`zig build test-launch -Dspec=css -Dlaunch-seed=<seed> -Dlaunch-batch=10`) fails on the old test and passes on the fixed one. No change to the store: its tags are advisory. A false second sighting admits one entry and nothing else (the Debug self-check verifies every hit's records), so address reuse costs at most an extra entry in the engine.
+
+**Takeaway**: **An exact count over an address-keyed structure is a claim about which addresses are distinct; make every object the assertion compares live at the same time, or the allocator decides the result.** When a test passes alone and fails after other tests in its process, look for a key built from `@intFromPtr` before anything else.
