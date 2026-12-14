@@ -639,6 +639,15 @@ pub const AgentOptions = struct {
     /// the figure less what its collection made dead, before it computes its
     /// next threshold. Null, the default: the engine sees only its own heap.
     external_memory: ?*runtime.gc.ExternalMemory = null,
+    /// The agent's memory limit in bytes - the ceiling of its engine heap's
+    /// long-lived objects (V8: ResourceConstraints::
+    /// set_max_old_generation_size_in_bytes, the per-isolate form of Node's
+    /// Worker resourceLimits.maxOldGenerationSizeMb) - honoured where
+    /// `memory_limit`. Script that reaches it is killed and the host told
+    /// (`HostHooks.scriptExceededMemoryLimit`). Null, the default: the
+    /// engine's own ceiling, which it sizes from the machine's memory - the
+    /// agent is still killed, not the process, when it reaches that one.
+    memory_limit: ?usize = null,
 };
 
 /// A host's wall clock for an agent (AgentOptions.clock): nanoseconds since
@@ -833,6 +842,24 @@ pub const HostHooks = struct {
     /// "resolve a promise" and calls no hook, as Blink's ScriptPromise::
     /// CastUndefined and RejectWith* never reach WillHandlePromise.
     recordTimingInfoForPromiseResolver: ?*const fn (host: ?*anyopaque, realm: Context, kind: PromiseResolverKind) void = null,
+    /// HTML 8.1.4.5 "Killing scripts" [memory_limit]: `agent`'s script
+    /// reached the agent's memory limit (AgentOptions.memory_limit, or the
+    /// engine's own ceiling), and the engine has aborted it without an
+    /// exception - for good: from now on every script, callback and
+    /// microtask the host asks the agent to run is aborted before its first
+    /// statement, and the agent's end drops its microtask queues unrun. The
+    /// agent is dead; its host ends it (a Browser crashes: every document of
+    /// the agent goes, as a renderer process's crash takes the tabs it ran;
+    /// a worker host kills the worker). Called once per agent.
+    ///
+    /// RECORD AND POST ONLY. It is called on the agent's thread from inside
+    /// the engine's collection that found the limit: it must not run
+    /// script, enter or leave a realm, call any operation of the protocol,
+    /// allocate on the engine's heap, or wait for anything another thread
+    /// may hold. Setting a flag, waking a loop and posting a task are all it
+    /// may do. Not installed: the agent is killed all the same, and its host
+    /// finds out only from its script ending abruptly.
+    scriptExceededMemoryLimit: ?*const fn (host: ?*anyopaque, agent: *Agent) void = null,
 };
 
 /// Which WebIDL algorithm settles a promise (HostHooks.
@@ -1318,6 +1345,20 @@ pub const Capabilities = struct {
     /// inside itself once one is public). The console's REPL mode keeps its
     /// own capability (`repl_mode`) and works without this one.
     inspector_protocol: Support,
+    /// A memory limit on each agent's script (HTML 8.1.4.5 "Killing
+    /// scripts": a user agent may impose memory limits, and abort a script
+    /// that exceeds one without an exception): `AgentOptions.memory_limit`
+    /// is the agent's heap ceiling, and an agent whose script reaches its
+    /// ceiling is killed - its script aborted for good - and the host told
+    /// through `HostHooks.scriptExceededMemoryLimit`, instead of the engine
+    /// ending the process. Native: V8's NearHeapLimitCallback with
+    /// Isolate::TerminateExecution, as Node ends a worker whose isolate
+    /// reaches its resourceLimits (GH #418). Unsupported: the option is
+    /// ignored and the hook is never called - an agent that exhausts the
+    /// engine's heap ends as the engine ends it (JavaScriptCore's public C
+    /// API sets no heap limit and reports none; QuickJS's JS_SetMemoryLimit
+    /// is not wired).
+    memory_limit: Support,
 };
 
 /// The capabilities of the engine this build selected.

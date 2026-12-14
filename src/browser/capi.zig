@@ -113,6 +113,16 @@ pub const EventKind = enum(u32) {
     window_open = 16,
     /// document.open() ran on the navigable's document: `url` its URL now.
     document_opened = 17,
+    /// The Browser crashed (host_events `crashed`; GH #418): every tab of it
+    /// is gone - no tab_destroyed is promised for them - and every later
+    /// call on it fails. `detail` a CrashReason.
+    crashed = 18,
+};
+
+/// Why a Browser crashed (`EventKind.crashed`'s `detail`).
+pub const CrashReason = enum(u32) {
+    /// A page's script reached its memory limit (HTML 8.1.4.5).
+    out_of_memory = 0,
 };
 
 pub const NavigationInitiator = enum(u32) { browser_ui = 0, document = 1 };
@@ -184,6 +194,11 @@ pub const BrowserOptions = extern struct {
     /// default on every OS, never the OS appearance. Read when struct_size
     /// covers it.
     color_scheme: u32 = 0,
+    /// The memory limit of each of the Browser's agents' script, in bytes
+    /// (BrowserConfig.js_memory_limit): script that reaches it crashes the
+    /// Browser (CRANE_EVENT_CRASHED) or kills its worker, never the
+    /// process. 0: the engine's own ceiling. Read when struct_size covers it.
+    js_memory_limit: u64 = 0,
 };
 
 pub const FocusMode = enum(u32) { every_tab = 0, active_tab = 1 };
@@ -334,6 +349,14 @@ const CBrowser = struct {
             // A host's own bookkeeping (CDP's lazy contexts and file chooser
             // interception): not C events.
             .frame_touched, .file_chooser_opening => return,
+            // The Browser crashed (GH #418, [ruling oom418-5]): an embedder's
+            // pages are gone, and it hears so before their tab_destroyed.
+            .crashed => |crash| {
+                out.kind = @backingInt(EventKind.crashed);
+                out.detail = switch (crash.reason) {
+                    .out_of_memory => @backingInt(CrashReason.out_of_memory),
+                };
+            },
             .window_open => |opened| {
                 out.kind = @backingInt(EventKind.window_open);
                 out.tab = opened.tab;
@@ -540,6 +563,7 @@ pub export fn crane_browser_create(options: ?*const BrowserOptions, out: ?*?*CBr
             .light => .light,
             .dark => .dark,
         };
+        if (o.js_memory_limit != 0) config.js_memory_limit = std.math.cast(usize, o.js_memory_limit) orelse break :blk .invalid_argument;
         // Kept for the Browser's life, as every string the options borrow.
         config.profile_dir = self.keep(o.profile_dir) catch break :blk .out_of_memory;
         config.user_agent = self.keep(o.user_agent) catch break :blk .out_of_memory;

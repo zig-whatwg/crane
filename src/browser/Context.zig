@@ -1810,6 +1810,9 @@ pub fn spinEventLoopUntil(event_loop: *EventLoop, goal: SpinGoal, timeout_ms: u6
     const deadline_ns = platform.monotonicNow().ns +| timeout_ms *| std.time.ns_per_ms;
     while (true) {
         if (goal.met(goal.context)) return .met;
+        // The agent's script reached its memory limit: the Browser has
+        // crashed, and no turn will meet the goal (Browser.crashed; GH #418).
+        if (event_loop.agentKilled()) return error.RendererCrashed;
         const now_ns = platform.monotonicNow().ns;
         if (now_ns >= deadline_ns) return .timed_out;
         _ = event_loop.runOnceBlocking(std.math.divCeil(u64, deadline_ns - now_ns, std.time.ns_per_ms) catch 1);

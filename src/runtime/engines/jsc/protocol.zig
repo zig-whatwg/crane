@@ -99,6 +99,8 @@ pub const capabilities: engine.Capabilities = .{
     // Node wrapper reachability (the wrapper redesign's P5): JavaScriptCore placeholder: no engine is linked, so no collector ever calls the hook.
     .wrapper_tracing = .unsupported,
     .inspector_protocol = .unsupported,
+    // No heap limit in JavaScriptCore's public C API.
+    .memory_limit = .unsupported,
 };
 
 /// No engine is linked yet: every operation answers without one.

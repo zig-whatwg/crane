@@ -140,6 +140,8 @@ const Heard = struct {
     window_features: [128]u8 = undefined,
     window_features_len: usize = 0,
     window_gesture: bool = false,
+    crashes: std.atomic.Value(u32) = .init(0),
+    crash_detail: u32 = std.math.maxInt(u32),
 
     fn copy(into: []u8, text: ?[*:0]const u8) usize {
         const t = std.mem.span(text orelse return 0);
@@ -165,6 +167,11 @@ const Heard = struct {
                 if (self.answer_inside) |text| _ = capi.crane_tab_answer_dialog(self.handle, event.tab, true, text);
             },
             @backingInt(capi.EventKind.dialog_closed) => self.dialog_closed_accepted.store(event.flag, .release),
+            @backingInt(capi.EventKind.crashed) => {
+                self.crash_detail = event.detail;
+                _ = self.crashes.fetchAdd(1, .acq_rel);
+                testing.io.futexWake(u32, &self.crashes.raw, std.math.maxInt(u32));
+            },
             @backingInt(capi.EventKind.window_open) => {
                 self.window_url_len = copy(&self.window_url, event.url);
                 self.window_name_len = copy(&self.window_name, event.message);
@@ -307,4 +314,51 @@ test "an embedder's older, shorter options struct keeps the newer fields' defaul
     defer capi.crane_evaluate_result_free(&result);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"null\"}", std.mem.span(result.json.?));
     try testing.expectEqual(capi.Status.no_such_dialog, capi.crane_tab_answer_dialog(handle, tab, true, null));
+}
+
+test "a C embedder hears its Browser crash when a page's script reaches its memory limit, before its tabs go; another Browser runs on" {
+    // GH #418, [ruling oom418-5]: a Browser whose page exhausts its heap
+    // crashes - every tab of it - and the process lives; the embedder hears
+    // CRANE_EVENT_CRASHED with its reason, once, and the Browser answers no
+    // command after it.
+    var heard: Heard = .{};
+    try testing.expectEqual(capi.Status.ok, capi.crane_process_init(null));
+    const options: capi.BrowserOptions = .{
+        .struct_size = @sizeOf(capi.BrowserOptions),
+        .on_event = Heard.onEvent,
+        .event_context = &heard,
+        .js_memory_limit = 48 * 1024 * 1024,
+    };
+    try testing.expectEqual(capi.Status.ok, capi.crane_browser_create(&options, &heard.handle));
+    defer capi.crane_browser_destroy(heard.handle);
+    var bystander: Heard = .{};
+    try startHeard(&bystander, false);
+    defer capi.crane_browser_destroy(bystander.handle);
+
+    var tab: u64 = 0;
+    try testing.expectEqual(capi.Status.ok, capi.crane_tab_create(heard.handle, null, false, &tab));
+    // The issue's page: its clean up's checkpoint runs away.
+    const source = "function step() { return Promise.resolve().then(step) } step(); 1";
+    var result: capi.EvaluateResult = .{};
+    if (capi.crane_tab_evaluate(heard.handle, tab, source.ptr, source.len, 0, &result) == .ok) capi.crane_evaluate_result_free(&result);
+    var tries: u32 = 0;
+    while (heard.crashes.load(.acquire) == 0 and tries < 300) : (tries += 1) {
+        const timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } };
+        testing.io.futexWaitTimeout(u32, &heard.crashes.raw, 0, timeout) catch {};
+    }
+    try testing.expectEqual(@as(u32, 1), heard.crashes.load(.acquire));
+    try testing.expectEqual(@backingInt(capi.CrashReason.out_of_memory), heard.crash_detail);
+    // Its tab was told before: the crash is the Browser's, not a tab's.
+    const crashed_at = heard.indexOf(.crashed, 0, 0) orelse return error.NoCrashEvent;
+    const created_at = heard.indexOf(.tab_created, tab, 0) orelse return error.NoTabCreated;
+    try testing.expect(created_at < crashed_at);
+    // The crashed Browser answers no more; the other one does.
+    const probe = "1 + 1";
+    try testing.expect(capi.crane_tab_evaluate(heard.handle, tab, probe.ptr, probe.len, 0, &result) != .ok);
+    var other_tab: u64 = 0;
+    try testing.expectEqual(capi.Status.ok, capi.crane_tab_create(bystander.handle, "data:text/html,<title>b</title>", false, &other_tab));
+    const read = "[1, 2, 3].map((x) => x * 2).join()";
+    try testing.expectEqual(capi.Status.ok, capi.crane_tab_evaluate(bystander.handle, other_tab, read.ptr, read.len, 0, &result));
+    defer capi.crane_evaluate_result_free(&result);
+    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"2,4,6\"}", std.mem.span(result.json.?));
 }

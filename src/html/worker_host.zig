@@ -1054,6 +1054,8 @@ pub const WorkerHost = struct {
             // loop to run between tasks (runtime.gc.DeferredTeardown).
             .deferred_teardown = &self.agent_host.deferred_teardown,
             .engine_task_sink = thread.loop.sink,
+            // The Browser's memory limit for its agents (GH #418).
+            .memory_limit = workerMemoryLimit(start.browser_scope),
         }));
         self.agent = agent;
         thread.loop.agent = agent;
@@ -1155,6 +1157,7 @@ pub const WorkerHost = struct {
             .allocator = allocator,
             .deferred_teardown = &self.agent_host.deferred_teardown,
             .engine_task_sink = thread.loop.sink,
+            .memory_limit = workerMemoryLimit(start.browser_scope),
         }));
         self.agent = agent;
         thread.loop.agent = agent;
@@ -3486,6 +3489,17 @@ fn creatorCookieJar(realm: runtime.Context) ?*CookieJar {
 // import() in a worker - the agent's host hooks
 // ============================================================================
 
+/// The scope supplement that carries a Browser's
+/// BrowserConfig.js_memory_limit to its worker agents (agent_memory_limit.zig;
+/// GH #418): Browser.init writes it.
+pub const AgentMemoryLimit = @import("agent_memory_limit.zig").AgentMemoryLimit;
+
+/// The memory limit a worker agent made in `scope` gets: its Browser's
+/// BrowserConfig.js_memory_limit, or null for the engine's own ceiling.
+fn workerMemoryLimit(scope: ?*runtime.BrowserScope) ?usize {
+    return @import("agent_memory_limit.zig").forWorkersOf(scope orelse return null);
+}
+
 /// A worker agent's host hooks (HTML "obtain a dedicated/shared worker
 /// agent", which `WorkerHost.initOnThread` does): HostLoadImportedModule for
 /// import() and HostGetImportMetaProperties for the modules it loads. The
@@ -3514,7 +3528,31 @@ const worker_hooks: engine.HostHooks = .{
     // WebAssembly Web API 2: compileStreaming and instantiateStreaming
     // ([Exposed=(Window,Worker)]), as a window agent's.
     .compilePotentialWebAssemblyResponse = if (webassembly_streaming.supported) webassembly_streaming.compilePotentialWebAssemblyResponse else null,
+    // HTML 8.1.4.5: the worker's script reached its memory limit - the
+    // worker is killed, never its owner or the process (GH #418).
+    .scriptExceededMemoryLimit = if (engine.capabilities.memory_limit != .unsupported) scriptExceededMemoryLimit else null,
 };
+
+/// engine.HostHooks.scriptExceededMemoryLimit for a worker agent: HTML "kill
+/// a worker" - the user agent may run it "at any time" - for a worker whose
+/// script reached its memory limit ([ruling oom418-1] R2, Node's model:
+/// v24.12.0 src/node_worker.cc Worker::NearHeapLimit ends only that worker;
+/// in Chrome the whole renderer process, its owner's tabs with it, ends).
+/// Record and post only, from inside the engine's collection on the worker's
+/// thread: step 1, the closing flag (WorkerLink.requestClose - an atomic,
+/// no wait), noted on the agent's host too. Step 3 is the engine's own (the
+/// script is terminated, for good). The worker's loop sees the flag as the
+/// script unwinds into it - every wait of that loop checks it first - and
+/// step 2 discards the worker's tasks as its thread ends (WorkerThread step
+/// a). Step 4, emptying the owner side's port message queue, is the owner's
+/// terminate() alone: a killed worker's messages already posted may still
+/// arrive.
+fn scriptExceededMemoryLimit(host: ?*anyopaque, _: *engine.Agent) void {
+    const agent_host: *html_core.agent_host.AgentHost = @ptrCast(@alignCast(host orelse return));
+    agent_host.noteMemoryLimitExceeded();
+    const worker: *WorkerHost = @alignCast(@fieldParentPtr("agent_host", agent_host));
+    _ = worker.link.requestClose();
+}
 
 /// A worker's module evaluation promise, waiting to settle. Its host is
 /// read only while it still runs the realm (`forScope`): its reactions run in
