@@ -458,6 +458,14 @@ pub fn inspectorConnect(agent: *Agent, group: engine.InspectorGroup, channel: en
     return protocol_inspector.inspectorConnect(agent, group, channel);
 }
 
+pub fn inspectorConnectWithState(agent: *Agent, group: engine.InspectorGroup, channel: engine.InspectorChannel, state: []const u8) Error!*engine.InspectorSession {
+    return protocol_inspector.inspectorConnectWithState(agent, group, channel, state);
+}
+
+pub fn inspectorSessionState(session: *engine.InspectorSession, allocator: std.mem.Allocator) Error![]u8 {
+    return protocol_inspector.inspectorSessionState(session, allocator);
+}
+
 pub fn inspectorDisconnect(session: *engine.InspectorSession) void {
     protocol_inspector.inspectorDisconnect(session);
 }

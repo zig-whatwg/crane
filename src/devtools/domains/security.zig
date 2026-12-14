@@ -17,7 +17,11 @@ const BrowserSide = @import("../browser_side.zig").BrowserSide;
 const S = protocol.Security;
 
 /// Per-session state of the domain.
-pub const State = struct {};
+pub const State = struct {
+    /// This session's Security.setIgnoreCertificateErrors, last given: what
+    /// a crashed tab's reload sets again (GH #420).
+    ignore: ?bool = null,
+};
 
 pub fn enable(_: *PageSession, _: S.enable.Params) !S.enable.Result {
     return .{};
@@ -30,6 +34,7 @@ pub fn disable(_: *PageSession, _: S.disable.Params) !S.disable.Result {
 pub fn setIgnoreCertificateErrors(session: *PageSession, params: S.setIgnoreCertificateErrors.Params) !S.setIgnoreCertificateErrors.Result {
     const b = session.browser orelse return session.fail("Target closed");
     try setIgnore(b, params.ignore);
+    session.states.Security.ignore = params.ignore;
     return .{};
 }
 
@@ -72,3 +77,21 @@ pub const InsecureCertsTask = struct {
         side.release();
     }
 };
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// SecurityHandler's certificate errors setting, the browser's.
+pub const Carry = struct { ignore: ?bool = null };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.ignore = session.states.Security.ignore;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    const ignore = carry.ignore orelse return;
+    const b = session.browser orelse return;
+    setIgnore(b, ignore) catch return;
+    session.states.Security.ignore = ignore;
+}
