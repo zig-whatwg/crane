@@ -298,6 +298,71 @@ test "a CLI panic whose banner stalls past its deadline before the first write s
     try testing.expect(std.mem.indexOf(u8, out, "panic: intentional crash fixture panic") != null);
 }
 
+// GH #457: the deadline's own write of that line must land even when the
+// kernel holds it. In full Linux test runs on a loaded host the two tests
+// above sometimes printed nothing: the child ended by SIGALRM within the
+// bound with an empty output. A traced census (131 of 4,820 runs under the
+// host's own load) showed the deadline's handler armed its one-second
+// backstop, poll said stderr took a write, and the write of the line then
+// waited in the ext4 journal (state D) for 1.0-3.2 s. The backstop's
+// SIGALRM, at its default action, could not cut that wait; when the wait
+// ended the kernel saw a fatal signal pending and copied nothing. The
+// fixture's `*-deadline-write-held` modes hold that write as the kernel did
+// (every signal pending for 1.5 s; then, with a signal pending at a fatal
+// default action, nothing is copied). The CLI's fault and panic paths are
+// the ones that failed; the pool tools' path shares the deadline's handler,
+// and its two-second deadline plus the hold would sit at the bound.
+
+test "a CLI fault whose deadline line's write the kernel holds past the backstop still prints the cause, and ends by SIGALRM" {
+    var s: Scratch = try .init();
+    defer s.deinit();
+    const log_path = try s.path("crashes.log");
+    defer testing.allocator.free(log_path);
+    const out_path = try s.path("out.txt");
+    defer testing.allocator.free(out_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    const e = try runBounded("fault-deadline-write-held", &.{flag}, out_path);
+    try expectEnded(e, "fault-deadline-write-held", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    // The path the test aims at ran: the one-second deadline, then the
+    // held write (1.5 s).
+    try testing.expect(e.ran_ms >= 2_400);
+    const log = try readFile(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    try testing.expect(std.mem.indexOf(u8, log, "signal: SIGSEGV") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "SIGSEGV (Segmentation fault) at address 0x10") != null);
+}
+
+test "a CLI panic whose deadline line's write the kernel holds past the backstop still prints the cause, and ends by SIGALRM" {
+    var s: Scratch = try .init();
+    defer s.deinit();
+    const log_path = try s.path("crashes.log");
+    defer testing.allocator.free(log_path);
+    const out_path = try s.path("out.txt");
+    defer testing.allocator.free(out_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    const e = try runBounded("panic-deadline-write-held", &.{flag}, out_path);
+    try expectEnded(e, "panic-deadline-write-held", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    try testing.expect(e.ran_ms >= 2_400);
+    const log = try readFile(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    try testing.expect(std.mem.indexOf(u8, log, "intentional crash fixture panic") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "panic: intentional crash fixture panic") != null);
+}
+
 test "a pool tool whose stderr is a full pipe still ends at its deadline" {
     // A pipe nobody drains, filled before the crash: the report's writes
     // and the deadline's line all find it full. The line is lost, but

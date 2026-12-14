@@ -38,6 +38,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const root = @import("root");
 
 pub const issues_url = "https://github.com/zig-whatwg/crane/issues";
 pub const issue_url = "https://github.com/zig-whatwg/crane/issues/new";
@@ -1585,11 +1586,19 @@ fn writeDeadlineLine(_: std.posix.SIG) callconv(.c) void {
     setAlarm(1);
     const len = deadline_line.len.load(.acquire);
     if (len != 0 and len != DeadlineLine.claimed and stderrTakesAWrite()) {
-        _ = std.posix.system.write(std.posix.STDERR_FILENO, &deadline_line.bytes, len);
-        _ = std.posix.system.write(std.posix.STDERR_FILENO, deadline_note.ptr, deadline_note.len);
+        _ = deadlineWrite(std.posix.STDERR_FILENO, &deadline_line.bytes, len);
+        _ = deadlineWrite(std.posix.STDERR_FILENO, deadline_note.ptr, deadline_note.len);
     }
     std.posix.raise(.ALRM) catch {};
 }
+
+/// The deadline's writes: write(2) itself, unless the program's root declares
+/// `crash_handler_deadline_write` - a test seam, as std's own
+/// `std_options_debug_io` is. tests/cli/crash_fixture.zig declares it to hold
+/// the line's write as a loaded host's kernel held it (GH #457). Chosen at
+/// compile time: no program Crane ships declares it.
+// hasdecl: the root module; tests/cli/crash_fixture.zig declares crash_handler_deadline_write pub, and no shipped program's root declares it
+const deadlineWrite = if (@hasDecl(root, "crash_handler_deadline_write")) root.crash_handler_deadline_write else std.posix.system.write;
 
 /// Whether stderr takes a write without waiting: poll's POLLOUT with no error
 /// or hang-up (a write to a pipe whose reader is gone raises SIGPIPE).
