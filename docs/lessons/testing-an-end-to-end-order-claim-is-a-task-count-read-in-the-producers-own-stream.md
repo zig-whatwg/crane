@@ -20,6 +20,13 @@
    - No task runs after the commit.
 5. The test starts its navigation when it reads chain 0's log, not after a sleep. The step being tested then lands at the start of a round of the page's queue. A sabotage that makes a step wait for the queue counts the round's other 11 tasks, so each red fails deterministically.
 6. A Runtime.evaluate on the page's session fences the stream. Its answer comes after everything the Browser sent that session before it ran. A test that ends on a back/forward-cache restore, with no load event, still knows it has read everything.
-7. Every claim got a red: a sabotage per order (the command FIFO, the response's news pumped only after the drain, the commit queued twice, the commit run between tasks, the hang watch off or stopping any tab's script, the between-task lane only when idle), each failing its own count.
+7. Every claim got a red, one sabotage per order, each failing its own count (wpt-results/lanes/flk453/evidence/red-*.log):
+   - the command posted FIFO: command leg 11;
+   - the response's news pumped only after the drain: response leg 11;
+   - the commit queued twice: commit leg 24;
+   - the commit run between tasks: busy page 7's commit leg 0;
+   - the hang watch off: the hung pages give up;
+   - the hang watch stopping any tab's script: hung page 4.
+   The pages of short tasks make only a liveness claim. Their red starves the between-task lane: work runs only when nothing is queued and no fetch is in flight. That held the mixed page for good. The infinite scroll needed "and no frame armed" too, because it idles between its frames.
 
 **Takeaway**: **Read an order claim in the order the producer made it: log each task's start into the same FIFO stream as the events the claim names, place the test's action by an event, and assert counts. A thread outside the producer's can only add margin, never change the order, and wall time is only the give-up.**
