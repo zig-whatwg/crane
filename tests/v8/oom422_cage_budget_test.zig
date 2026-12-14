@@ -36,6 +36,14 @@ const mb = 1024 * 1024;
 /// semispace: two semispaces and a new large-object space of 2 MiB.
 const young_grant = 6 * mb;
 
+/// The rule's start, restated (cage_budget.zig shareOfFree): half of what
+/// is free while less than an eighth of the budget is granted, an eighth
+/// after; the floor is applied by the caller.
+fn expectedStart(granted: usize, capacity: usize) usize {
+    const divisor: usize = if (granted < capacity / 8) 2 else 8;
+    return @min(1400 * mb, (capacity - granted) / divisor);
+}
+
 fn createGlobal(realm: runtime.Context, _: runtime.JSValue, _: ?*anyopaque) ?*runtime.Instance {
     return interfaces.Window.init(realm.allocator, realm) catch null;
 }
@@ -103,13 +111,14 @@ test "an agent the budget cannot start is refused with OutOfMemory after the adm
         fn check() !void {
             test_process.start();
             const before = crane_test_cage_budget_granted();
-            // 40 MiB past what is granted (the process's standalone agent,
-            // more than an eighth): each agent starts at an eighth of what
-            // is free, at least the 6 MiB floor, with its 6 MiB of young
-            // generation, so three fit and the fourth finds 4 MiB. These
-            // agents run no event loop, so the nudge's collections never
-            // come: the admission waits its 2 s and refuses.
-            const previous = crane_test_set_cage_budget_capacity(before + 40 * mb);
+            // 40 MiB past what is granted. Each agent starts at its share of
+            // what is free (`expectedStart`), with its 6 MiB of young
+            // generation, until one finds less than the 6 MiB floor and its
+            // young generation. These agents run no event loop, so the
+            // nudge's collections never come: the admission waits its 2 s
+            // and refuses.
+            const capacity = before + 40 * mb;
+            const previous = crane_test_set_cage_budget_capacity(capacity);
             defer _ = crane_test_set_cage_budget_capacity(previous);
             var agents: [8]*engine.Agent = undefined;
             var made: usize = 0;
@@ -122,9 +131,15 @@ test "an agent the budget cannot start is refused with OutOfMemory after the adm
                     agents[made] = engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .allocator = std.testing.allocator }) catch |err| break err;
                 } else return error.NoAgentWasRefused;
                 try std.testing.expect(refused == error.OutOfMemory);
-                try std.testing.expectEqual(@as(usize, 3), made);
-                // Three starts at the floor; the refused one took nothing.
-                try std.testing.expectEqual(before + 3 * (6 * mb + young_grant), crane_test_cage_budget_granted());
+                // The starts the rule gives; the refused one took nothing.
+                var granted = before;
+                var expected_made: usize = 0;
+                while (granted + @max(6 * mb, expectedStart(granted, capacity)) + young_grant <= capacity) : (expected_made += 1) {
+                    granted += @max(6 * mb, expectedStart(granted, capacity)) + young_grant;
+                }
+                try std.testing.expect(expected_made >= 1);
+                try std.testing.expectEqual(expected_made, made);
+                try std.testing.expectEqual(granted, crane_test_cage_budget_granted());
             }
             try std.testing.expectEqual(before, crane_test_cage_budget_granted());
         }
