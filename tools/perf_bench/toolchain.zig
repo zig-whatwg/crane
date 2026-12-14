@@ -37,15 +37,15 @@ pub const Inputs = struct {
     /// "aarch64-macos.27.2.1...27.2.1-none", "x86_64-linux.7.0...7.0-gnu.2.43".
     target: []const u8,
     /// `treeDigest` (64 hex) of the V8 archive root the build links.
-    v8_files: []const u8,
+    engine_files: []const u8,
     /// macOS: `xcrun --show-sdk-version`; "-" elsewhere.
     sdk: []const u8,
     /// macOS: the linker's version (`ld -v`); "-" elsewhere.
     ld: []const u8,
     /// The V8 archive root's directory name (`v8_root=`, for a copy's check
     /// on the destination, which digests the same root there). Not part of
-    /// the fingerprint: `v8_files` is the root's bytes.
-    v8_root: []const u8 = "-",
+    /// the fingerprint: `engine_files` is the root's bytes.
+    engine_root: []const u8 = "-",
     /// The CPU this perf_bench was compiled for (`tools_cpu=`): perf_bench
     /// ships in a frozen console dir, and a copy's destination must run it.
     /// The portable model (apple_m1, x86_64) runs on every sibling; the
@@ -69,7 +69,7 @@ pub fn fingerprint(in: Inputs) [16]u8 {
         .{ "zig_version", in.zig_version },
         .{ "zig_sha256", in.zig_sha256 },
         .{ "target", in.target },
-        .{ "v8_files", in.v8_files },
+        .{ "v8_files", in.engine_files },
         .{ "sdk", in.sdk },
         .{ "ld", in.ld },
     };
@@ -88,7 +88,7 @@ pub fn fingerprint(in: Inputs) [16]u8 {
 /// The BUILD_INFO tokens the freeze writes (one line, no spaces in a value).
 pub fn tokens(arena: Allocator, in: Inputs) Allocator.Error![]const u8 {
     const fp = fingerprint(in);
-    return std.fmt.allocPrint(arena, "toolchain={s} zig_sha={s} v8_files={s} target={s} sdk={s} ld={s} v8_root={s} tools_cpu={s}", .{ &fp, in.zig_sha256[0..@min(12, in.zig_sha256.len)], in.v8_files[0..@min(12, in.v8_files.len)], in.target, in.sdk, in.ld, in.v8_root, in.tools_cpu });
+    return std.fmt.allocPrint(arena, "toolchain={s} zig_sha={s} v8_files={s} target={s} sdk={s} ld={s} v8_root={s} tools_cpu={s}", .{ &fp, in.zig_sha256[0..@min(12, in.zig_sha256.len)], in.engine_files[0..@min(12, in.engine_files.len)], in.target, in.sdk, in.ld, in.engine_root, in.tools_cpu });
 }
 
 /// A string field of `zig env`'s output (ZON): `.<name> = "<value>",`.
@@ -180,14 +180,14 @@ pub const GatherError = error{ ZigEnvFailed, ZigEnvUnreadable, XcrunFailed, LdUn
 /// which hands `env` to the pinned Zig), the bytes of the Zig executable it
 /// names, the V8 archive root's digest, and on macOS the SDK and ld64 that
 /// `xcrun` resolves.
-pub fn gather(arena: Allocator, io: Io, zig: []const u8, v8_dir: []const u8) !Inputs {
+pub fn gather(arena: Allocator, io: Io, zig: []const u8, engine_dir: []const u8) !Inputs {
     const env = try std.process.run(arena, io, .{ .argv = &.{ zig, "env" } });
     if (!env.term.success()) return error.ZigEnvFailed;
     const exe = zigEnvField(env.stdout, "zig_exe") orelse return error.ZigEnvUnreadable;
     const version = zigEnvField(env.stdout, "version") orelse return error.ZigEnvUnreadable;
     const target = zigEnvField(env.stdout, "target") orelse return error.ZigEnvUnreadable;
     const zig_sha = try sha256In(io, Io.Dir.cwd(), exe);
-    const v8 = try treeDigest(arena, io, v8_dir);
+    const v8 = try treeDigest(arena, io, engine_dir);
     var sdk: []const u8 = "-";
     var ld: []const u8 = "-";
     if (builtin.os.tag == .macos) {
@@ -198,7 +198,7 @@ pub fn gather(arena: Allocator, io: Io, zig: []const u8, v8_dir: []const u8) !In
         const l = try std.process.run(arena, io, .{ .argv = &.{ "xcrun", "ld", "-v" } });
         ld = ldVersion(l.stderr) orelse ldVersion(l.stdout) orelse return error.LdUnreadable;
     }
-    return .{ .zig_version = version, .zig_sha256 = try arena.dupe(u8, &zig_sha), .target = target, .v8_files = try arena.dupe(u8, &v8), .sdk = sdk, .ld = ld, .v8_root = std.fs.path.basename(std.mem.trimEnd(u8, v8_dir, "/")), .tools_cpu = toolsCpu() };
+    return .{ .zig_version = version, .zig_sha256 = try arena.dupe(u8, &zig_sha), .target = target, .engine_files = try arena.dupe(u8, &v8), .sdk = sdk, .ld = ld, .engine_root = std.fs.path.basename(std.mem.trimEnd(u8, engine_dir, "/")), .tools_cpu = toolsCpu() };
 }
 
 const testing = std.testing;
@@ -244,7 +244,7 @@ test "the fingerprint: one value per toolchain, another when any part differs, a
         .zig_version = "0.17.1-dev+77c319a0f0",
         .zig_sha256 = "b5e0cf979f1efdc9000000000000000000000000000000000000000000000000",
         .target = "aarch64-macos.27.2.1...27.2.1-none",
-        .v8_files = "61d71d051ad9c81d111111111111111111111111111111111111111111111111",
+        .engine_files = "61d71d051ad9c81d111111111111111111111111111111111111111111111111",
         .sdk = "27.2",
         .ld = "27106.1",
     };
@@ -263,7 +263,7 @@ test "the fingerprint: one value per toolchain, another when any part differs, a
     chat2.ld = "27037.1";
     try testing.expect(!std.mem.eql(u8, &fingerprint(chat3), &fingerprint(chat2)));
     var other_v8 = chat3;
-    other_v8.v8_files = "2222222222222222222222222222222222222222222222222222222222222222";
+    other_v8.engine_files = "2222222222222222222222222222222222222222222222222222222222222222";
     try testing.expect(!std.mem.eql(u8, &fingerprint(chat3), &fingerprint(other_v8)));
     var other_zig = chat3;
     other_zig.zig_sha256 = "3333333333333333333333333333333333333333333333333333333333333333";
@@ -271,7 +271,7 @@ test "the fingerprint: one value per toolchain, another when any part differs, a
     try testing.expectEqualStrings("toolchain=bb55164c8d4d9856 zig_sha=b5e0cf979f1e v8_files=61d71d051ad9 target=aarch64-macos.27.2.1...27.2.1-none sdk=27.2 ld=27106.1 v8_root=- tools_cpu=-", try tokens(a, chat3));
     // The root's name rides along for a copy's check; it is not part of the fingerprint.
     var named = chat3;
-    named.v8_root = "15.7.112.43-icu";
+    named.engine_root = "15.7.112.43-icu";
     try testing.expectEqualStrings(&fingerprint(chat3), &fingerprint(named));
     try testing.expect(std.mem.endsWith(u8, try tokens(a, named), " v8_root=15.7.112.43-icu tools_cpu=-"));
     // The harness's own CPU rides along too, outside the fingerprint: a copy checks that its destination runs it.
