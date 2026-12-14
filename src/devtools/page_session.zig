@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const invariant = @import("invariant");
 const json_rpc = @import("json_rpc.zig");
 const dispatch_mod = @import("dispatch.zig");
 const ids = @import("ids.zig");
@@ -67,6 +68,13 @@ pub const PageSession = struct {
     /// The posted session message that sends them on, if one is posted; a
     /// detach cancels it.
     release: ?*ReleaseTask = null,
+    /// What the session kept of its state when its Browser crashed (GH #420;
+    /// page_domains.Carried): made on the crashed Browser's thread before
+    /// the crash is posted (`carryOut`), then the devtools thread's - it
+    /// answers a crashed tab's browser-side commands into it - until the
+    /// session attaches to the tab's new Browser, which applies it
+    /// (`attach`). OWNED.
+    carried: ?*page_domains.Carried = null,
 
     /// Devtools thread: a session for `tab`, not yet attached. `link` is
     /// retained.
@@ -79,9 +87,57 @@ pub const PageSession = struct {
     /// Free a session that never attached (its Browser went first).
     pub fn discard(self: *PageSession) void {
         std.debug.assert(!self.attached);
+        self.freeCarried();
         self.link.end();
         self.link.release();
         self.allocator.destroy(self);
+    }
+
+    /// Browser thread, its Browser crashed (GH #420): each domain's state as
+    /// its `carryOut` keeps it, before the session's end frees it.
+    pub fn carryOut(self: *PageSession) void {
+        if (!self.attached or self.carried != null) return;
+        const carried = self.allocator.create(page_domains.Carried) catch return;
+        carried.* = .{};
+        inline for (@typeInfo(page_domains.Handlers).@"struct".decl_names) |name| {
+            const H = @field(page_domains.Handlers, name);
+            // hasdecl: a handler module of page_domains.Handlers declares
+            // `carryOut` pub when it keeps something across a crash.
+            if (comptime @hasDecl(H, "carryOut")) H.carryOut(self, &@field(carried, name));
+        }
+        self.carried = carried;
+    }
+
+    fn freeCarried(self: *PageSession) void {
+        const carried = self.carried orelse return;
+        self.carried = null;
+        inline for (@typeInfo(page_domains.Handlers).@"struct".decl_names) |name| {
+            const H = @field(page_domains.Handlers, name);
+            // hasdecl: as `carryOut`'s.
+            if (comptime @hasDecl(H, "freeCarry")) H.freeCarry(self.allocator, &@field(carried, name));
+        }
+        self.allocator.destroy(carried);
+    }
+
+    /// Devtools thread, the crashed Browser ended (GH #420): the session,
+    /// ended with it, made ready to attach to the tab's new Browser with a
+    /// new link of its own (retained) - its domains' state cleared, what it
+    /// carried kept for `attach`.
+    pub fn renew(self: *PageSession, link: *outbound.SessionLink) void {
+        invariant.assert(!self.attached, @src());
+        self.link.end();
+        self.link.release();
+        self.link = link.retain();
+        self.side = null;
+        self.browser = null;
+        self.failure = .{};
+        self.arena = null;
+        // What the session's end left is plain data (its handlers freed the
+        // rest) - and the Input domain's node references point into the
+        // crashed Browser's heap: all of it starts afresh.
+        self.states = .{};
+        self.fetch_enabled.store(false, .release);
+        self.closing.store(false, .release);
     }
 
     /// Browser thread: attach to `side`'s Browser. Each handler module's
@@ -95,6 +151,17 @@ pub const PageSession = struct {
             const H = @field(page_domains.Handlers, name);
             if (comptime @hasDecl(H, "sessionStarted")) H.sessionStarted(self);
         }
+        // A session that crashed with its tab's Browser and attaches to the
+        // Browser of the tab's reload: what it carried applies here, as a
+        // Blink agent's Restore() does (GH #420).
+        if (self.carried) |carried| {
+            inline for (@typeInfo(page_domains.Handlers).@"struct".decl_names) |name| {
+                const H = @field(page_domains.Handlers, name);
+                // hasdecl: as `carryOut`'s.
+                if (comptime @hasDecl(H, "carryIn")) H.carryIn(self, &@field(carried, name));
+            }
+            self.freeCarried();
+        }
     }
 
     /// Browser thread: detach and free. Each handler module's
@@ -103,6 +170,7 @@ pub const PageSession = struct {
     /// replies it kept.
     pub fn detach(self: *PageSession) void {
         self.endWithBrowser();
+        self.freeCarried();
         self.link.end();
         self.link.release();
         self.allocator.destroy(self);

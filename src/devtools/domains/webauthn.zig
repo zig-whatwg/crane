@@ -367,3 +367,55 @@ pub fn setCredentialProperties(session: *PageSession, params: W.setCredentialPro
     }
     return .{};
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// WebAuthnHandler's state, the browser's: its virtual environment enabled,
+/// with its authenticators and their credentials (a copy of the tab's
+/// credentials.virtual.TabState, restored on the tab's new Browser once - by
+/// the first session that carries it), and the authenticators whose events
+/// this session hears.
+pub const Carry = struct {
+    enabled: bool = false,
+    environment: ?virtual.TabState.Snapshot = null,
+    /// OWNED.
+    observed: std.ArrayListUnmanaged([36]u8) = .empty,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.WebAuthn.enabled;
+    if (!carry.enabled) return;
+    const tab = (tabStateOf(session) catch null) orelse return;
+    carry.environment = tab.snapshot(session.allocator) catch null;
+    const env = tab.environment orelse return;
+    for (env.authenticators.items) |va| {
+        if (va.observer) |o| if (o.context == @as(*anyopaque, session)) {
+            carry.observed.append(session.allocator, va.id) catch {};
+        };
+    }
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    if (!carry.enabled) return;
+    const tab = (tabStateOf(session) catch null) orelse return;
+    if (tab.environment == null) {
+        if (carry.environment) |*kept| {
+            tab.restore(credentials.client.random, kept, session.allocator) catch {};
+        } else _ = tab.enable(credentials.client.random, false) catch return;
+    }
+    session.states.WebAuthn.enabled = true;
+    const env = tab.environment orelse return;
+    for (carry.observed.items) |id| {
+        for (env.authenticators.items) |va| if (std.mem.eql(u8, &va.id, &id)) {
+            va.observer = observerOf(session);
+        };
+    }
+}
+
+pub fn freeCarry(allocator: std.mem.Allocator, carry: *Carry) void {
+    if (carry.environment) |*kept| kept.deinit(allocator);
+    carry.observed.deinit(allocator);
+    carry.* = .{};
+}

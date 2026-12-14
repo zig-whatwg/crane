@@ -438,6 +438,47 @@ pub fn inspectorConnect(agent: *engine.Agent, group: engine.InspectorGroup, chan
     return @ptrCast(session);
 }
 
+/// engine.inspectorConnectWithState: V8's session made from `state` (V8Inspector::
+/// connect's savedState), so its agents restore themselves; the agent's own
+/// near-heap-limit callback goes back on top after it, as after a dispatched
+/// Debugger.enable - a restored debugger adds V8's (memory_limit.zig, GH #418).
+pub fn inspectorConnectWithState(agent: *engine.Agent, group: engine.InspectorGroup, channel: engine.InspectorChannel, state: []const u8) Error!*engine.InspectorSession {
+    if (group == 0) return error.OperationFailed;
+    const inspector = protocol_agents.inspectorOf(isolateOfAgent(agent)) orelse return error.OperationFailed;
+    if (inspector.ended) return error.OperationFailed;
+    const session = try inspector.allocator.create(Session);
+    errdefer inspector.allocator.destroy(session);
+    try inspector.sessions.ensureUnusedCapacity(inspector.allocator, 1);
+    const v8_group = try inspector.v8Group(group);
+    session.* = .{ .inspector = inspector, .native = null, .channel = channel, .group = v8_group };
+    session.native = ffi.v8_InspectorSession_NewWithState(inspector.native, v8_group, onSend, session, state.ptr, state.len) orelse return error.OperationFailed;
+    inspector.sessions.appendAssumeCapacity(session);
+    protocol_agents.raiseMemoryLimitCallback(inspector.isolate);
+    return @ptrCast(session);
+}
+
+/// engine.inspectorSessionState: V8InspectorSession::state(), copied.
+pub fn inspectorSessionState(opaque_session: *engine.InspectorSession, allocator: std.mem.Allocator) Error![]u8 {
+    const session = sessionOf(opaque_session);
+    const native = session.native orelse return error.OperationFailed;
+    const Sink = struct {
+        allocator: std.mem.Allocator,
+        copy: ?[]u8 = null,
+        failed: bool = false,
+        fn take(host: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(host.?));
+            self.copy = self.allocator.dupe(u8, bytes[0..length]) catch {
+                self.failed = true;
+                return;
+            };
+        }
+    };
+    var sink: Sink = .{ .allocator = allocator };
+    ffi.v8_InspectorSession_State(native, Sink.take, &sink);
+    if (sink.failed) return error.OutOfMemory;
+    return sink.copy orelse error.OperationFailed;
+}
+
 /// engine.inspectorDisconnect.
 pub fn inspectorDisconnect(opaque_session: *engine.InspectorSession) void {
     const session = sessionOf(opaque_session);

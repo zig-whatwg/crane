@@ -545,6 +545,27 @@ fn findPage(door: *WorkerDoor, session: *const PageSession) ?usize {
     return null;
 }
 
+/// The Browser's thread: a copy of `session`'s Fetch.enable patterns and
+/// handleAuthRequests (OWNED by `allocator`), or null when it has none - what
+/// its tab's crash carries to the tab's new Browser (GH #420).
+pub fn pageFetchCopy(side: *BrowserSide, session: *PageSession, allocator: Allocator) ?struct { patterns: []fetch_domain.Pattern, handle_auth: bool } {
+    const door = side.worker_door orelse return null;
+    door.lock();
+    defer door.unlock();
+    const i = findPage(door, session) orelse return null;
+    const entry = door.page_fetch.items[i];
+    const copy = allocator.alloc(fetch_domain.Pattern, entry.patterns.len) catch return null;
+    var made: usize = 0;
+    for (entry.patterns, copy) |p, *out| {
+        out.* = .{ .url_pattern = allocator.dupe(u8, p.url_pattern) catch {
+            fetch_domain.freePatterns(allocator, copy[0..made]);
+            return null;
+        }, .resource_type = p.resource_type, .stage = p.stage };
+        made += 1;
+    }
+    return .{ .patterns = copy, .handle_auth = entry.handle_auth };
+}
+
 /// The Browser's thread: `session`'s Fetch.enable - its patterns (taken,
 /// OWNED by the session's allocator) replace any it had; a new entry goes
 /// last (the chain's order is the order the sessions enabled Fetch). A side

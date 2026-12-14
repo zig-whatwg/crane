@@ -19,6 +19,7 @@
 //!   document-start hook (page.zig).
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const engine = @import("engine");
 const PageSession = @import("../page_session.zig").PageSession;
 const protocol = @import("../protocol/root.zig");
@@ -53,7 +54,20 @@ fn sessionStartedLive(session: *PageSession) void {
     contexts.watchWorlds(session);
     const browser = session.browser orelse return;
     const agent = browser.agent orelse return;
-    session.states.Runtime.inspector = engine.inspectorConnect(agent, contexts.groupOf(session.tab), .{ .context = session, .send = sendToClient }) catch |err| blk: {
+    const channel: engine.InspectorChannel = .{ .context = session, .send = sendToClient };
+    // A session its tab's crash carried here (GH #420): it takes up its
+    // saved state - Runtime enabled again tells executionContextsCleared and
+    // the tab's realms, made known to the inspector first as Runtime.enable
+    // makes them.
+    if (comptime @hasDecl(engine, "inspectorConnectWithState")) if (session.carried) |carried| if (carried.Runtime.state) |saved| {
+        if (frames.navigable(session, session.tab)) |top| contexts.registerTree(session, top);
+        session.states.Runtime.inspector = engine.inspectorConnectWithState(agent, contexts.groupOf(session.tab), channel, saved) catch |err| blk: {
+            log.warn("devtools: no inspector session for a page session carried across a crash: {}", .{err});
+            break :blk null;
+        };
+        return;
+    };
+    session.states.Runtime.inspector = engine.inspectorConnect(agent, contexts.groupOf(session.tab), channel) catch |err| blk: {
         log.warn("devtools: no inspector session for a page session: {}", .{err});
         break :blk null;
     };
@@ -151,3 +165,26 @@ pub const DevtoolsThread = struct {
         return .{};
     }
 };
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// The engine's inspector session's state (engine.inspectorSessionState:
+/// V8InspectorSession::state() - Runtime, Debugger, Profiler and
+/// HeapProfiler, what is enabled, bindings, breakpoints), which the session
+/// on the tab's new Browser connects with (`sessionStartedLive`), as Chrome
+/// hands a new renderer the session's state cookie. OWNED.
+pub const Carry = struct { state: ?[]u8 = null };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    if (comptime have_sessions and @hasDecl(engine, "inspectorSessionState")) {
+        const inspector = session.states.Runtime.inspector orelse return;
+        carry.state = engine.inspectorSessionState(inspector, session.allocator) catch null;
+    }
+}
+
+pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
+    if (carry.state) |s| allocator.free(s);
+    carry.* = .{};
+}

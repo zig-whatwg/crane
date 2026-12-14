@@ -1471,3 +1471,19 @@ fn skipString(text: []const u8, start: usize, end: usize) usize {
     }
     return end;
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// InspectorCSSAgent's state: enabled. Restored, the new document's sheets
+/// are announced as CSS.enable announces them.
+pub const Carry = struct { enabled: bool = false };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.CSS.enabled;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    if (carry.enabled) _ = enable(session, .{}) catch {};
+}
