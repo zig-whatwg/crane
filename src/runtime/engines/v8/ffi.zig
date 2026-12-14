@@ -4686,6 +4686,12 @@ pub extern fn v8_Inspector_ExceptionRevoked(inspector: *Inspector, context: *Con
 pub extern fn v8_Inspector_StackTrace(inspector: *Inspector, max_frames: c_uint, sink: InspectorSend, sink_host: ?*anyopaque) bool;
 pub extern fn v8_InspectorSession_New(inspector: *Inspector, group: c_int, send: InspectorSend, host: ?*anyopaque) ?*InspectorSession;
 pub extern fn v8_InspectorSession_Delete(session: ?*InspectorSession) void;
+/// A session made from a saved state (V8Inspector::connect's savedState: CBOR
+/// bytes, BORROWED for the call).
+pub extern fn v8_InspectorSession_NewWithState(inspector: *Inspector, group: c_int, send: InspectorSend, host: ?*anyopaque, state: [*]const u8, state_length: usize) ?*InspectorSession;
+/// The session's state (V8InspectorSession::state()), handed to `sink`
+/// (BORROWED for the call).
+pub extern fn v8_InspectorSession_State(session: *InspectorSession, sink: *const fn (host: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.c) void, host: ?*anyopaque) void;
 pub extern fn v8_InspectorSession_Dispatch(session: *InspectorSession, json: [*]const u8, length: usize) void;
 /// `value` (BORROWED) of context `context_id` as the session's RemoteObject:
 /// the Runtime.evaluate response's JSON to `sink`.
