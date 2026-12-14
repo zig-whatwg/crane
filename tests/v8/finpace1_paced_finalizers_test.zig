@@ -580,22 +580,23 @@ test "inside a callback, a look's cost does not grow with the records that wait"
     // (finflake1: 36 ms on chat2 in 1 of 32 loaded launches) moves no count.
     page.slicing(.{ .in_script_ns = 0, .gap_ns = 0, .skip_exits = 0 });
     const looks = 5;
-    var cheapest: u64 = std.math.maxInt(u64);
+    var costliest: u64 = 0;
     for (0..looks) |_| {
         var counter = try instruction_count.Counter.start();
         defer counter.deinit();
         try invoke(page, "look");
-        cheapest = @min(cheapest, counter.read());
+        costliest = @max(costliest, counter.read());
     }
     const stats = page.stats();
-    // Plain Debug, the pool (lane count1, 2026-12-14): the cheapest look
-    // 120,844 instructions on Linux x86-64, 163,782 on macOS arm64; a pass
-    // over the 100,000 records is tens of millions.
+    // Plain Debug, the pool (lane count1, 2026-12-14): a look 120,844
+    // instructions on Linux x86-64, 163,782 on macOS arm64; a pass over the
+    // 100,000 records is tens of millions. Every look is held to it: a count,
+    // unlike a time, has no descheduled look to forgive.
     const limit = instruction_count.budget(if (builtin.os.tag == .macos) 1_600_000 else 1_200_000);
-    std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the cheapest {d} instructions (bound {d}), {d} forced finishes\n", .{ stats.in_script_slices, cheapest, limit, stats.forced_finishes });
+    std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the costliest {d} instructions (bound {d}), {d} forced finishes\n", .{ stats.in_script_slices, costliest, limit, stats.forced_finishes });
+    try testing.expect(costliest <= limit);
     try testing.expectEqual(@as(u64, looks), stats.in_script_slices);
     try testing.expectEqual(@as(u64, 0), stats.forced_finishes);
-    try testing.expect(cheapest <= limit);
     // None of them was fresh: all wait, for depth zero.
     try testing.expectEqual(@as(usize, 0), self.finalized);
     try testing.expectEqual(@as(usize, 100_000), page.queued());
