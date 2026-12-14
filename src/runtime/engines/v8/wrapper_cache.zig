@@ -797,7 +797,9 @@ pub fn releasePendingActivity(instance: *runtime.Instance) void {
 /// and no wrapper of the realm is made again. Its owners do not know: the
 /// realm's end frees its trees, and their teardown ends the keeps it took - an
 /// IntersectionObserver whose last target is torn down
-/// (dom.intersection_targets), a ResizeObserver likewise. Such a release ends
+/// (dom.intersection_targets). (A ResizeObserver ends its keeps earlier, at
+/// its document's unloading cleanup - ResizeObserver.endObservationsIn -
+/// while the realm still counts them.) Such a release ends
 /// nothing, and a keep taken there has no record to count on: both are
 /// no-ops, as in a cache being torn down (`cacheOf`). Before, the release
 /// found no record and nothing waiting and was reported as an owner's bug -

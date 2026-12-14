@@ -106,10 +106,12 @@ fn observerOfCollectedRealm() !void {
 }
 
 fn twoObserversOfCollectedRealm() !void {
-    // Two owners' keeps in the same collected realm, ended by its end in turn: neither reports anything,
-    // and the second is not taken for the first's (each owner's release is a no-op there).
+    // Two owners' keeps in the same collected realm, each ended by its end: neither reports anything, and
+    // neither release is taken for the other's (each is a no-op there). On main both logged an unmatched
+    // release. (A ResizeObserver never reaches this state: it ends its keeps at its document's unloading
+    // cleanup, ResizeObserver.endObservationsIn, while the realm still counts them.)
     const page = try h.Page.open(comptime pageHtml(
-        "<script>const target = document.getElementById('target'); globalThis.a = new IntersectionObserver(() => {}); a.observe(target); globalThis.b = new ResizeObserver(() => {}); b.observe(target); globalThis.ready = true;</script>",
+        "<div id=other>other</div><script>const target = document.getElementById('target'); globalThis.a = new IntersectionObserver(() => {}); a.observe(target); globalThis.b = new IntersectionObserver(() => {}); b.observe(target); b.observe(document.getElementById('other')); globalThis.ready = true;</script>",
     ), "http://127.0.0.1:65533/start");
     defer page.close();
     const realm = try collectedFrameRealm(page);
@@ -120,6 +122,6 @@ test "wrap456 RED: an IntersectionObserver whose realm the collector took ends i
     try h.onFreshThread(observerOfCollectedRealm);
 }
 
-test "wrap456: an IntersectionObserver and a ResizeObserver of one collected realm both end their keeps at its end, reporting nothing" {
+test "wrap456 RED: two IntersectionObservers of one collected realm both end their keeps at its end, reporting nothing" {
     try h.onFreshThread(twoObserversOfCollectedRealm);
 }
