@@ -1,0 +1,15 @@
+# Performance: A large `= undefined` field is a fill on every construction in ReleaseSafe
+
+**Date**: 2026-12-13
+**Lesson**: In Debug and ReleaseSafe, Zig fills undefined memory with 0xaa. Crane's production build is ReleaseSafe. A struct field such as `filter: Filter = undefined` with a 4 KB `Filter` is therefore filled byte by byte every time the struct is built. The function holding the struct on its stack also gets a 4 KB frame and a stack probe. "Undefined" is not free in the shipping build. Keep large buffers out of structs that are built often: allocate them on first use (`?*T`), or reuse one owned elsewhere.
+
+**Why**: In a profile the cost does not show up where the struct is used. It shows up as `compiler_rt.fastMemset` and `zig_probe_stack` under whichever caller builds the struct. Its size also differs by platform. On x86_64 baseline the fill is SSE2 stores, about 256 per 4 KB. On Apple silicon, zeroing uses `dc zva` and takes a few dozen instructions, but a 0xaa fill cannot. So one tree can read 1.000 on the Mac and +4% on Linux.
+
+**What Happened**: Lane load119's ancestor filter for the update walk ([ruling load119-42]) moved from `filter: Filter = .init()`, which zeroes, to `filter: Filter = undefined` made on demand. The aim was to stop clearing 4 KB per update. The Linux shadow pair then read geometry-read-text-3000 at 1.041 and same-class-3000 at 1.039 on instructions. Neither number moved across three filter changes. perf_bench was run on scratch pages holding only those workloads, under perf record of every repl process. text-3000 read 224.0 M on base and 233.2 M on tip, deterministically. The diff was `compiler_rt.fastMemset` +468 M (254 M to 721 M) and `zig_probe_stack` +31 M (3.1 M to 34.1 M) over 10 launches. The Walk is built at least once per update that walks a subtree, and each build filled the inline 4 KB with 0xaa. Fixed in 78d9102d5: `filter: ?*Filter`, allocated at the first `filterFor` and freed in `deinit` (wpt-results/lanes/load119/evidence/; the scratch pages: costprof-358232feb/ and the server2 load119-costprof perfroot). Lane conc1 found the same pattern the same day in the heap engine's bucket arrays (#413-4).
+
+**Fix**:
+1. Any field of 1 KB or more in a struct built per call, per update or per element must not have an inline `= undefined` or zero default. Use `?*T` allocated at first use, or a buffer the owner keeps across calls.
+2. To isolate a small row whose ratio does not move, copy the workload page with only that `perf.add` into a scratch perf root and run `perf_bench run` on it under `perf record -e instructions:u` for each console. Then diff absolute periods per symbol. Whole-process `perf stat` with an idle tail is too noisy for a 4% row.
+3. Compare cost on the platform that reads it. A Mac 1.000 on another tree says nothing about a Linux +4% on this one.
+
+**Takeaway**: **In ReleaseSafe a large `= undefined` field is a byte fill on every construction (fastMemset plus zig_probe_stack in the profile); put large buffers behind a pointer made on first use.**

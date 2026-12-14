@@ -1611,12 +1611,13 @@ peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
 **A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
 the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.
 
-**What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): through the shadow week `shadow` - a Linux
-instruction window is noted (`cost (shadow): ...`) and never read as the pair; the Mac pair is the evidence as
-before. Main sets `accepted` after the shadow week: then a Linux instruction window is the pair where no Mac
-pair is, and a memory-relevant diff takes its memory pass from a Mac window of the same tip and base.
+**What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): `accepted` since 2026-12-13 ([ruling shadow2-2]):
+a Linux instruction window is the pair for time and instructions where no Mac pair is, and a memory-relevant diff
+takes its memory pass from a Mac window of the same tip and base (the split pair). Through the shadow week it was
+`shadow` - a Linux instruction window was noted (`cost (shadow): ...`) and never read as the pair; the mode stays
+in the code (`Options.linux_verdicts`) for the tests and for a spot check.
 
-**How a lane runs its Linux job** (the shadow week; after it, in place of the Mac pair for time and instructions):
+**How a lane runs its Linux job** (in place of the Mac pair for time and instructions since 2026-12-13):
 
 ```bash
 # 1. the tip's console, on server2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
@@ -1646,9 +1647,16 @@ held-files.md:
 - a Mac time row over the bar with the Mac's instructions within is a METHOD GAP: listed, every one, for main
   and the user, never a disagreement ([ruling linperf1-1] point 5). The daily full run on chat3 is the net
   under it;
-- memory is not compared.
-Main switches lane cost checks to Linux when ten pairs or more show no disagreement that a macOS-only cause
-or a two-level row does not explain.
+- memory is not compared;
+- both outs are read whole: `shadow-pair.sh` copies every `journal.jsonl` of the Mac out's `default/` and
+  `second/`, `more/` (an adaptive pass's launches past the third) included - a copy of the first journal alone
+  reads every row on three launches and reports a disagreement the Mac window's own verdict never made (oom418,
+  2026-12-13; lesson testing-a-comparison-of-two-runs-reads-every-journal-of-a-pass-not-the-first.md).
+**The week ended 2026-12-13** ([ruling shadow2-2], [ruling linperf1-7]): 12 pairs agreed with no disagreement (gcs424,
+oom418, cdp417, leak325, cookie2, conf3, crt1, survey1-d, nyt1, dialog396, sweep414, conf5) and the positive pair (load119
+358232feb against 83955295f: Mac and Linux both read `style.geometry-read-ancestor-toggle-100` and `-3000` over; the one
+disagreement, `streams.enqueue-read` Mac 1.085 against Linux 1.000, is the Mac's GC placement, and Linux is the steadier
+reader). That is 12 + 1 pairs; lane cost checks run on Linux. `shadow-pair.sh` and `perf_bench shadow` stay for a spot check.
 
 ## Concurrent page loads: `perf_bench load`
 

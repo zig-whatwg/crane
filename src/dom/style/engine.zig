@@ -85,6 +85,7 @@ const smil_animations = @import("../smil/document_animations.zig");
 pub const available_images = @import("available_images.zig");
 const matched_properties_cache = @import("matched_properties_cache.zig");
 const invalidation = @import("invalidation.zig");
+const ancestor_filter = @import("ancestor_filter.zig");
 
 const ComputedStyle = css.computed_style.ComputedStyle;
 const MediaValues = css.media_queries.MediaValues;
@@ -345,6 +346,16 @@ pub const StyleEngine = struct {
         /// step-16 update has walked (`UpdateWalk.update`) while this Rare
         /// exists. A test reads it (tests/html/load119_kept_serial_read_test.zig).
         update_walk_visits: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-34] (iv)): the
+        /// candidate rules the update walk's ancestor filter rejected
+        /// (matchContents) while this Rare exists. A test reads it
+        /// (tests/html/load119_ancestor_filter_walk_test.zig).
+        ancestor_filter_rejections: usize = 0,
+        /// Debug builds (GitHub #119, [ruling load119-42]): the elements
+        /// the update walks' ancestor filters pushed while this Rare
+        /// exists. A test reads it
+        /// (tests/html/load119_ancestor_filter_walk_test.zig).
+        ancestor_filter_pushes: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -1772,6 +1783,14 @@ fn singletonKey(document: *runtime.Instance) [5]u64 {
 
 /// What resolving one lineage shares.
 const Resolution = struct {
+    /// The update walk's ancestor filter (ancestor_filter.Walk) for
+    /// `ancestor_node`, the element being resolved: a candidate it rules out
+    /// is not matched. Asked for only when a candidate has ancestor hashes
+    /// (matchContents), so a resolution that matches none costs the walk
+    /// nothing ([ruling load119-42]). Null for every other resolution,
+    /// whose candidates are all matched.
+    ancestor_walk: ?*ancestor_filter.Walk = null,
+    ancestor_node: ?*NodeBase = null,
     allocator: Allocator,
     document: *runtime.Instance,
     engine: *StyleEngine,
@@ -2008,6 +2027,13 @@ pub fn baseStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?HeldSty
 /// released, on every read. Private to this file: everything else reads
 /// through `computedStyle`, which holds it (lane cs1).
 fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const ComputedStyle {
+    return resolvedStyleIn(element, pseudo, null);
+}
+
+/// resolvedStyle, with the update walk's ancestor filter for `element`
+/// itself (UpdateWalk.update): the lineage above it, resolved here when its
+/// caches are stale, is matched unfiltered.
+fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk) Error!?*const ComputedStyle {
     const node = instance_bridge.getNodeBase(element) orelse return null;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
@@ -2096,6 +2122,12 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         const entry = lineage.items[i];
         const e = instanceOf(entry.node) orelse return null;
         const state = element_style.of(e) orelse return null;
+        // The walk's filter holds the ancestors of the element it visits,
+        // the lineage's first entry (index 0; the root is the last): only
+        // that element's candidates, and its pseudo-elements' after the
+        // loop, are filtered.
+        res.ancestor_walk = if (i == 0) walk else null;
+        res.ancestor_node = entry.node;
         // H-R3-ENGINE-KEY: the element's own animation component, and its
         // parent's style serial (an animated parent resolves alone).
         const animated = animation_reader.component(e, null);
@@ -4329,8 +4361,30 @@ fn matchContents(res: *Resolution, matcher: *selector_matching.StyleMatcher, ele
             return m.matches(args.element, args.complex, args.pseudo);
         }
     };
+    // The walk's ancestor filter, asked for at the first candidate with
+    // ancestor hashes.
+    var filter: ?*const ancestor_filter.Filter = null;
+    var filter_asked = false;
     for (res.candidates.items) |index| {
         const rule = &contents.rules.items[index];
+        // The walk's ancestor filter: a hash of the rule's ancestor
+        // compounds no ancestor carries ([ruling load119-34]; Blink's
+        // SelectorFilter::FastRejectSelector). Debug builds match every
+        // rejected candidate too: a rejection of a matching rule is a wrong
+        // style, and panics there.
+        if (rule.ancestor_hashes.len != 0) if (res.ancestor_walk) |walk| if (!filter_asked) {
+            filter_asked = true;
+            filter = walk.filterFor(res.ancestor_node.?);
+        };
+        if (filter) |f| if (rule.ancestor_hashes.len != 0 and rule.ancestor_hashes.rejectedBy(f)) {
+            if (builtin.mode == .debug) {
+                if (res.engine.rare) |rare| rare.ancestor_filter_rejections += 1;
+                var check = matcher.*;
+                check.matcher.state_reads = null;
+                if (check.matches(element, rule.complex, pseudo)) @panic("the ancestor filter rejected a rule that matches");
+            }
+            continue;
+        };
         // CSS Transitions 2 3.3: "Style rules in @starting-style do not
         // apply to after-change style."
         if (rule.starting and !res.starting) continue;
@@ -4771,6 +4825,15 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     try collectMarked(allocator, root, true, &subtrees);
     var walk: UpdateWalk = .{ .allocator = allocator };
     defer walk.deinit();
+    // One ancestor filter for every subtree this update walks: a root next
+    // to the last pushes only the ancestors they do not share, not its
+    // whole chain and a fresh 4 KB filter ([ruling load119-42]). Made at
+    // the first subtree: an update that walks none pays nothing for it.
+    var filter: ?ancestor_filter.Walk = null;
+    defer if (filter) |*f| {
+        if (builtin.mode == .debug) countFilterPushes(root, f.pushes);
+        f.deinit();
+    };
     var any_volatile = false;
     var i: usize = 0;
     while (i < subtrees.items.len) : (i += 1) {
@@ -4798,7 +4861,8 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
             try collectMarked(allocator, node, false, &subtrees);
             continue;
         }
-        if (try updateSubtree(allocator, node)) any_volatile = true;
+        if (filter == null) filter = .{ .allocator = allocator };
+        if (try updateSubtreeWith(allocator, node, &filter.?)) any_volatile = true;
         // Bounded: past it the rest resolve when read, or at the next full
         // update.
         if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
@@ -4898,9 +4962,32 @@ fn shadowIncludingInclusiveAncestor(ancestor: *NodeBase, node: *NodeBase) bool {
 /// `root` (and the pseudo-element styles each has cached). Returns whether
 /// any resolved style is volatile.
 fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
+    var filter: ancestor_filter.Walk = .{ .allocator = allocator };
+    defer filter.deinit();
+    defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
+    return updateSubtreeWith(allocator, root, &filter);
+}
+
+/// updateSubtree with the ancestor filter of the update it is part of:
+/// one update's subtrees share one, which re-syncs to each subtree's root
+/// (ancestor_filter.Walk.enter; [ruling load119-42]).
+fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_filter.Walk) !bool {
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
     defer nodes.deinit();
-    var walk: UpdateWalk = .{ .allocator = allocator };
+    // In tree order: the ancestor filter follows the walk down and up - for
+    // a subtree large enough to repay it ([ruling load119-42]). Its fixed
+    // cost per update is the 4 KB made and zeroed and the root's ancestors
+    // pushed: perf_bench's style.geometry-read-toggle-300 re-walks one
+    // card's subtree (12 elements, about 25 nodes) 2,600 times a launch and
+    // read +11.9 M instructions with the filter on the Linux shadow pair -
+    // about 4,600 an update. A rejected candidate saves one failed ancestor
+    // match, a few hundred instructions (the saved espn.com copy: 361,201
+    // rejections took a walk from 78 to 14 ms), and a page's elements
+    // reject a handful each, so the filter breaks even somewhere around 10
+    // to 25 elements; 64 nodes (about 30 elements with their text) is on
+    // the safe side of that. Matching gives the same result either way.
+    const filtered = nodes.items().len >= filtered_subtree_nodes;
+    var walk: UpdateWalk = .{ .allocator = allocator, .filter = if (filtered) filter else null };
     defer walk.deinit();
     var any_volatile = false;
     for (nodes.items()) |node| {
@@ -4910,9 +4997,27 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
     return any_volatile;
 }
 
+/// The nodes (elements and others) a subtree walk needs before it uses the
+/// ancestor filter (`updateSubtreeWith`).
+const filtered_subtree_nodes = 64;
+
+/// Debug builds: `pushes` elements an update's ancestor filter pushed,
+/// counted on the document's engine (Rare.ancestor_filter_pushes) when that
+/// has its Rare state.
+fn countFilterPushes(node: *NodeBase, pushes: usize) void {
+    const instance = node.registeredInstance() orelse return;
+    const document = if (node.node_type == NodeBase.DOCUMENT_NODE) instance else (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
+    const engine = hooks.engineOf(document) orelse return;
+    const rare = engine.rare orelse return;
+    rare.ancestor_filter_pushes += pushes;
+}
+
 /// One update's per-element step (updateSubtree, updateInvalidated).
 const UpdateWalk = struct {
     allocator: Allocator,
+    /// The ancestor filter of a walk over a subtree in tree order
+    /// (updateSubtree); null for single elements.
+    filter: ?*ancestor_filter.Walk = null,
     names: std.ArrayList([]u8) = .empty,
     /// Asked after the first resolution: the active sheets exist then.
     generated: ?bool = null,
@@ -4931,7 +5036,7 @@ const UpdateWalk = struct {
         if (builtin.mode == .debug) countWalkVisit(element);
         // Walked: no mark of the invalidation's is left on it.
         if (element_style.existingOf(element)) |state| state.walk = .{};
-        _ = resolvedStyle(element, null) catch return false;
+        _ = resolvedStyleIn(element, null, self.filter) catch return false;
         if (self.generated == null) self.generated = generatedPseudoRules(node);
         const state = element_style.existingOf(element) orelse return false;
         const any_volatile = if (state.cached) |cached| cached.@"volatile" else false;
@@ -4957,7 +5062,7 @@ const UpdateWalk = struct {
         // starting-style.html, Chrome 157 1/1).
         if (selectKind(element) == .drop_down) try addPseudo(allocator, &self.names, "picker");
         try addViewTransitionPseudos(allocator, &self.names, node);
-        for (self.names.items) |n| _ = resolvedStyle(element, n) catch continue;
+        for (self.names.items) |n| _ = resolvedStyleIn(element, n, self.filter) catch continue;
         return any_volatile;
     }
 };
