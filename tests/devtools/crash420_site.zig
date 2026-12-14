@@ -37,7 +37,7 @@ pub const Site = struct {
     listener: LoopbackListener,
     thread: ?std.Thread = null,
     active: std.atomic.Value(u32) = .init(0),
-    lock: std.Thread.Mutex = .{},
+    lock: std.Io.Mutex = .init,
     /// The last request for a page (/<name>.html).
     seen: Seen = .{},
 
@@ -65,8 +65,8 @@ pub const Site = struct {
 
     /// The last page request's headers.
     pub fn last(self: *Site) Seen {
-        self.lock.lock();
-        defer self.lock.unlock();
+        std.Io.Threaded.mutexLockUncancelable(&self.lock);
+        defer std.Io.Threaded.mutexUnlock(&self.lock);
         return self.seen;
     }
 
@@ -122,8 +122,8 @@ pub const Site = struct {
             const name = path[1 .. path.len - 5];
             status = "200 OK";
             body = try std.fmt.bufPrint(&body_buffer, "<!doctype html><title>{s}</title><p>{s}<script>console.log('{s} ran')</script>", .{ name, name, name });
-            self.lock.lock();
-            defer self.lock.unlock();
+            std.Io.Threaded.mutexLockUncancelable(&self.lock);
+            defer std.Io.Threaded.mutexUnlock(&self.lock);
             var seen: Seen = .{};
             keep(&seen.path, &seen.path_len, path);
             keep(&seen.user_agent, &seen.user_agent_len, headerValue(head, "user-agent"));

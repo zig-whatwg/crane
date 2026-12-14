@@ -135,7 +135,7 @@ pub const CrashKeep = struct {
             };
         }
         // A Profile's jar outlives the Browser; a Browser's own is copied.
-        if (browser.profile != null) {
+        if (browser.scope.profile != null) {
             self.jar = browser.cookie_jar;
         } else {
             self.jar = copyJar(allocator, browser.cookie_jar);
