@@ -786,6 +786,12 @@ mirror of one Mac (148 min) - chat.local's cost store built again after chat3's,
 pairs built on both Macs. A Mac release console with perf_bench took 22-43 min (median 32.5) and waited for a
 slot a median 10 min (mean 43, worst 223 on chat3); a Linux one 13-30 min (median 18).
 
+**After** (lane build435's proof, 12-13/14): a copy replaces each of those rebuilds. server2 to server1 moved a
+335 MB console dir in 65 s (the servers talk over Wi-Fi, about 5.5 MB/s), its SHA256SUMS and toolchain checked on
+server1; chat.local to chat3 moved a 118 MB console in 23 s, its toolchain fingerprint (fdd3fac971c07e6b) the same
+on both Macs. Against a 13-43 minute build and its slot wait, the 13 Mac rebuilds of the before figure (576 build-
+min, 404 min of wait) become about 13 copies of under half a minute each where the two Macs share a toolchain.
+
 ## A lane's cost pair
 
 **The 3% memory bar in full** (Moved here from AGENTS.md on 2026-11-27 so that file stays under the 24 KB cap some agent harnesses put on rules files; AGENTS.md keeps the one-line rule.)
