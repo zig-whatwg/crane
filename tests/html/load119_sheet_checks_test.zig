@@ -100,8 +100,9 @@ fn editsAreSeen() !void {
         \\document.getElementById('host3').shadowRoot.styleSheets[0].insertRule('.inner span { color: rgb(10, 11, 12) }', 2);
         \\if (color(span(3)) !== 'rgb(10, 11, 12)') throw new Error('shadow insertRule: ' + color(span(3)));
         \\if (color(span(4)) !== 'rgb(7, 8, 9)') throw new Error('other tree: ' + color(span(4)));
-        \\// The document's sheet edited in place.
-        \\document.styleSheets[0].cssRules[1].style.color = 'rgb(13, 14, 15)';
+        \\// The document's sheet edited in place: the hosts' rule, which
+        \\// each shadow tree's unstyled <p> inherits from.
+        \\document.styleSheets[0].cssRules[0].style.color = 'rgb(13, 14, 15)';
         \\const q = document.getElementById('host5').shadowRoot.querySelectorAll('p')[1];
         \\if (color(q) !== 'rgb(13, 14, 15)') throw new Error('document rule edit: ' + color(q));
         \\// A constructed sheet adopted by a shadow tree, then replaced.
@@ -113,9 +114,9 @@ fn editsAreSeen() !void {
         \\if (color(span(6)) !== 'rgb(19, 20, 21)') throw new Error('adopted replaced: ' + color(span(6)));
         \\// A sheet's media changed, and a sheet disabled.
         \\document.getElementById('host8').shadowRoot.styleSheets[0].media.mediaText = 'print';
-        \\if (color(span(8)) !== 'rgb(1, 2, 3)' && color(span(8)) !== 'rgb(13, 14, 15)') throw new Error('print media: ' + color(span(8)));
+        \\if (color(span(8)) !== 'rgb(13, 14, 15)') throw new Error('print media: ' + color(span(8)));
         \\document.getElementById('host9').shadowRoot.styleSheets[0].disabled = true;
-        \\if (color(span(9)) === 'rgb(7, 8, 9)') throw new Error('disabled: ' + color(span(9)));
+        \\if (color(span(9)) !== 'rgb(13, 14, 15)') throw new Error('disabled: ' + color(span(9)));
         \\// A rule of an adopted sheet edited through its declaration block
         \\// (CSSStyleDeclaration's owner rule: the sheet's contents change).
         \\const imported = new CSSStyleSheet();
