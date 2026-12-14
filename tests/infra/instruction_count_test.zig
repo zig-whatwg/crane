@@ -36,6 +36,16 @@ test "a spin of N rounds counts at least N instructions, and twice the rounds ab
     try testing.expect(two * 10 <= one * 22);
 }
 
+test "a call too small to count alone is counted many at once and divided" {
+    // 1,000 rounds of the spin: at least 1,000 instructions a call, and far
+    // under the 2,000 rounds' count.
+    const one = try instruction_count.perCall(200, 3, spin, .{1_000});
+    try testing.expect(one >= 1_000);
+    const two = try instruction_count.perCall(200, 3, spin, .{2_000});
+    try testing.expect(two * 10 >= one * 18);
+    try testing.expect(two * 10 <= one * 22);
+}
+
 test "a counter counts from its start: what ran before it is not in it" {
     _ = spin(4_000_000);
     var counter = try instruction_count.Counter.start();
@@ -115,7 +125,7 @@ test "a host that cannot count says why, and the test skips: never a time instea
     try testing.expect(std.mem.indexOf(u8, instruction_count.reason(.many_browsers), "busy Browser") != null);
     try testing.expect(std.mem.indexOf(u8, instruction_count.reason(.unsupported_os), "no instruction counter") != null);
     // And skipping is the test's answer for each.
-    try testing.expectError(error.SkipZigTest, instruction_count.skip(.no_counter));
+    try testing.expectEqual(error.SkipZigTest, instruction_count.skip(.no_counter));
 }
 
 test "a budget is the plain Debug build's, scaled for ThreadSanitizer's instrumentation" {

@@ -154,3 +154,26 @@ pub fn of(comptime function: anytype, args: anytype) !u64 {
     if (@typeInfo(@TypeOf(result)) == .error_union) _ = try result;
     return counter.read();
 }
+
+/// The instructions one call of `function(args...)` retires, for work too
+/// small to count alone: `calls` calls counted together and divided, the
+/// fewest of `runs` such counts (a count holds what else the process did
+/// meanwhile on macOS, and a first call's page faults on both), after
+/// `calls / 10` (at most 100) calls of warm-up. Skips where it cannot count.
+pub fn perCall(calls: u64, runs: u64, comptime function: anytype, args: anytype) !u64 {
+    std.debug.assert(calls > 0 and runs > 0);
+    for (0..@min(calls / 10, 100)) |_| try callOnce(function, args);
+    var fewest: u64 = std.math.maxInt(u64);
+    for (0..runs) |_| {
+        var counter = try Counter.start();
+        defer counter.deinit();
+        for (0..calls) |_| try callOnce(function, args);
+        fewest = @min(fewest, counter.read() / calls);
+    }
+    return fewest;
+}
+
+fn callOnce(comptime function: anytype, args: anytype) !void {
+    const result = @call(.never_inline, function, args);
+    if (@typeInfo(@TypeOf(result)) == .error_union) _ = try result;
+}
