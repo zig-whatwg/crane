@@ -817,6 +817,11 @@ pub fn releasePendingActivity(instance: *runtime.Instance) void {
 /// wrapped.hasPendingActivity()`). A realm the collector has not taken -
 /// attached, or detached with its global still reached - keeps counting, and
 /// a release with no keep left there is still reported.
+///
+/// Asked at the two keep entry points, not by `cacheOf` ([ruling wrap456-2]):
+/// cacheOf's other callers read its null as something else. One is
+/// `detachedHolderOf`, whose null means "attached" to node_wrappers, which
+/// would then hold a collected realm's kept nodes strongly.
 fn endedWithRealm(cache: *const WrapperCache) bool {
     return cache.realm_collected;
 }
@@ -1571,8 +1576,10 @@ pub const WrapperCache = struct {
     /// Tests that make an unmatched release on purpose, to pin that one is
     /// still reported: that many are counted in `unmatched_releases` without
     /// the error log, which would fail the test (tests/v8/
-    /// wrap456_collected_realm_keep_test.zig). Zero outside such a test.
-    unmatched_expected_for_test: u32 = 0,
+    /// wrap456_collected_realm_keep_test.zig). A test build's field only
+    /// ([ruling wrap456-2]): no byte of a release build's cache, nor of its
+    /// code, changes for it.
+    unmatched_expected_for_test: if (builtin.is_test) u32 else void = if (builtin.is_test) 0 else {},
 
     /// Edges `traceChild` drew from an owner script had not seen yet
     /// (protocol_tracing.zig): each child's wrapper held strongly here until
@@ -1728,9 +1735,11 @@ pub const WrapperCache = struct {
     /// A release of pending activity found no keep to end.
     fn unmatchedRelease(self: *Self, instance: *runtime.Instance) void {
         self.unmatched_releases += 1;
-        if (self.unmatched_expected_for_test != 0) {
-            self.unmatched_expected_for_test -= 1;
-            return;
+        if (comptime builtin.is_test) {
+            if (self.unmatched_expected_for_test != 0) {
+                self.unmatched_expected_for_test -= 1;
+                return;
+            }
         }
         if (builtin.mode == std.builtin.OptimizeMode.Debug) log.err("releasePlatformObject on {s} {*} with no keepPlatformObjectAlive left to end: an owner released what it did not keep", .{ instance.vtable.name, instance });
     }
