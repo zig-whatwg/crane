@@ -1114,6 +1114,9 @@ pub const Browser = struct {
     /// - A task is posted from another thread
     /// - The timeout expires
     ///
+    /// At least one turn runs, whatever the clock says when it starts: the
+    /// deadline is checked after each turn, never before the first.
+    ///
     /// @param timeout_ms Maximum time to run the loop. Pass 0 for single non-blocking check.
     /// @return true if work was performed, false if timeout with no work
     pub fn runEventLoopBlocking(self: *Browser, timeout_ms: u64) !bool {
@@ -1126,24 +1129,33 @@ pub const Browser = struct {
         // A test build's hold at this step (`run_probe`).
         if (comptime builtin.is_test) if (self.run_probe.before_first_turn) |hold| hold.call(hold.context, timeout_ms);
 
+        // The first turn runs before any deadline check (GH #444, [ruling
+        // flk444-1]): (0) is the single non-blocking check its doc promises,
+        // and a thread that lost its whole budget between the clock read
+        // above and the turn - descheduled on a loaded host - still ends the
+        // task its caller meant to end. Checked first, the deadline let such
+        // a call run no turn at all: (0) never ran one, and oom418's
+        // reservations test found a write's storage reservation still held,
+        // once in about 20,000 loaded runs.
+        var now = start_time;
         while (true) {
             // A crashed Browser's loop runs nothing more (`crashed`).
             if (event_loop.agentKilled()) break;
-            const now = clock.monotonicMillis();
-            if (now >= deadline) {
-                break;
-            }
 
-            const remaining: u64 = @intCast(deadline - now);
-
-            // Run one iteration of the event loop with blocking
-            // This will block up to `remaining` ms waiting for work
+            // Run one iteration of the event loop with blocking. This will
+            // block up to `remaining` ms waiting for work - not at all once
+            // the deadline has passed: a non-blocking check.
+            const remaining: u64 = if (now >= deadline) 0 else @intCast(deadline - now);
             if (event_loop.runOnceBlocking(remaining)) {
                 did_work = true;
             }
 
             // If no more pending work, exit early
             if (!event_loop.hasPendingWork()) {
+                break;
+            }
+            now = clock.monotonicMillis();
+            if (now >= deadline) {
                 break;
             }
         }
