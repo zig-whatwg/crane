@@ -222,6 +222,88 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
   workflow-timed-windows-go-through-the-window-queue.md). `crane-measure.sh mirror <runner>` tells you which
   mirror a sweep will read as.
 
+## Pool admission: memory, disk and the hosts' shared resources (GH #440, 2026-12-14)
+
+Slots bound how many jobs a host runs. Three budgets bound what those jobs may hold. Lane pool440 measured all three
+([rulings pool440-1, -2]; lesson
+[workflow-a-hosts-swap-is-three-budgets-...](../lessons/workflow-a-hosts-swap-is-three-budgets-memory-reserved-disk-written-and-cleanup-that-ran.md)).
+The scripts are in tmp/remote, and each has a dry self-test.
+
+### Memory: the zig shim's ledger
+
+- **Every `zig build` reserves memory.** That covers a pool job, CI and the daily builds, since all of them go through
+  `~/crane-bin/zig`. The reservation is a file `~/crane-mem/<pid>`, which lives exactly as long as the build:
+  `heavy roots x HEAVY_GB + j x ROOT_GB`.
+  - A heavy root is a release compile that one process holds whole: wpt-runner, wpt-runner-bug-finding, gc-bench,
+    install, crane-release, crane-lib-release and wpt. Under `-Dwpt-runner-release` or `-Doptimize=Release*`, the
+    console steps count too.
+  - `-Dsanitize-thread` sizes every root as ROOT_GB_TSAN.
+- **The build's -j is what fits.** It gets the fair share (at most JOB_J_MAX), or less when that is all that fits
+  beside the other live reservations and the memory already in use.
+- **When it waits.** A build waits, oldest first, only while not one root fits, or while its heavy part does not
+  fit. Its stderr and `~/crane-waits.log` (`mem-wait`) say so. A build never waits when nothing else is reserved.
+- **Starting sizes** (main's values in `~/crane-zig.conf`, measured on 12-14):
+
+  | | ROOT_GB | ROOT_GB_TSAN | HEAVY_GB | HEADROOM_GB | JOB_J_MAX |
+  |---|---|---|---|---|---|
+  | Linux | 2.5 | 14 | 15 | 12 | 16 |
+  | macOS | 8 | 12 | 18 | 8 | 4 |
+
+  The measurements behind them:
+  - Linux Debug roots average 1.5 GB at a build's peak; the largest is 5.1 GB.
+  - TSan roots are 9.4-13.4 GB.
+  - Linux release roots are 13.1-15.0 GB; macOS release roots are 15.5-17.4 GB.
+  - macOS Debug roots are 6.6-9.6 GB.
+- **Re-deriving the sizes.** Every job's line in `pool/jobs.log` carries its measured memory in columns 10-13: the
+  peak resident sum of its process tree, its largest process, the ledger's j, and its mode.
+  - The integrator runs `bash -c '. tmp/remote/pool-lib.sh; pool_mem_sizes 7'`:
+    - every Monday;
+    - after a toolchain, V8 or build-graph change that adds roots;
+    - whenever a host swaps (see the keeper's events and sar).
+  - It prints, per OS: HEAVY_GB as the p95 of release jobs' largest process; ROOT_GB_TSAN as the same for TSan jobs;
+    ROOT_GB as the p90 of a Debug build's peak over its j.
+  - A size off by more than 10% from `~/crane-zig.conf` is changed there, on every host of that OS, and the change is
+    named in held-files.md.
+- **The proof** that the ledger holds is a full gate round on server2 at the admitted maximum:
+  - no swap-out;
+  - no major-fault spike;
+  - no direct reclaim in the gate jobs' own cgroups.
+  sar's host-wide figures are read beside these. Host-wide direct reclaim also comes from page-cache fragmentation
+  (compaction stalls at 70+ GB available). Only the kernel's watermarks fix that: tmp/remote/server-memory-sysctl-root.sh,
+  the user's to run.
+
+### Disk: the budget trim
+
+- **What runs it.** `~/crane-cache-trim.sh` replaces the free-space wipe, and `~/crane-cache-wipe.sh` is now a stub
+  that runs it. The keeper's host guard runs it every hour, never while the host is closed for a timed window. Its
+  log is `~/crane-cache-trim.log`, with free disk measured before and after every run.
+- **Its rules:**
+  1. A cache not built on this host for 3 days goes.
+  2. Over the host's budget, the least recently used cache goes first. A cache used in the last 6 h is spared,
+     unless free disk is under 15%. Budgets: server1 150 GB, server2 800, chat3 350, chat.local 200, chat2 150.
+  3. A warm slot's cache over the mirror cap (200 GB Linux, 150 macOS) is reset between jobs: at `warm-slot.sh
+     release`, and at a job's start.
+  4. A mirror's tree and -bins go from a host it does not live on (`~/crane-trim-away`, written from pool/home on the
+     Mac) once they are untouched for 7 days.
+- **What it never touches:** a cache in use (a slot or its lease, a window of its mirror, a process that names it or
+  works in it), main, costbase-*, abbase-*, daily-*, safari-weekly, and a pinned mirror on its pin host
+  (`~/crane-trim-keep`).
+- **`crane-cache-trim.sh plan`** prints what a run would remove.
+
+### Shared kernel resources: conntrack
+
+- **The guard.** The keeper writes the host's conntrack count to `~/crane-wq/conntrack`, and the probe reports it as
+  `ct=`.
+  - Over 60,000 the probe says `serve=conntrack`, so WPT placement starts no run there.
+  - The keeper raises an ALERT that names the processes with the most sockets. Every new "table full" kernel line
+    raises one too.
+- **A census runs through `~/crane-census.sh`,** which carries the af-common census rule:
+  - one connection-heavy (`--net`) census per host;
+  - conntrack and available memory checked before every round, stopping above 60,000;
+  - a time bound checked each round;
+  - memory-pressure rounds (`--mem-high`) in their own scope with no swap;
+  - the kernel log read at the end.
+
 ## Generated files go in `tmp/`
 
 Everything you generate that isn't source or a committed doc goes in `tmp/`
