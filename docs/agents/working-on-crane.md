@@ -92,6 +92,75 @@ ReleaseSafe runner build about 12, and a sweep over an hour. Never pay those for
 - **Merge current main into your branch before you report.** If your gated tip's tree is the tree the
   integrator would merge, your gates stand and the merge needs no re-run.
 
+### The merge train (the user, 2026-12-14)
+
+The user decided this at 2:23 PM ET on 2026-12-14 ("1 yes"), on the scheduling research (tmp/research/sched/report-reconciled.md); [ruling gate2-1].
+
+The Macs are the pool's binding constraint. A macOS gate takes 24-36 min alone and 51-104 min beside other jobs. So when lanes are ready together, the integrator builds their combined merge tree and runs three things ONCE on it:
+- the macOS native gate (test, test-browser, the wpt-runner build);
+- macOS plain test-verify;
+- the release-console smoke.
+
+That evidence counts for every member, because the combined tree is exactly the tree that merges: main fast-forwards to it. merge_gate checks this against git (tools/merge_gate.zig, `checkTrain`).
+
+**What stays each lane's own, at its own tip, passing before it joins:**
+- its Linux gates: test, test-browser, wpt-runner, and verify plain and under ThreadSanitizer;
+- its macOS TSan verify, when its diff touches macOS-specific code (`merge_gate --verify-plan`);
+- check-cross-links;
+- its A/B with the bug-finding run;
+- its cost pair.
+
+merge_gate never counts a run of these kinds from a train.
+
+**Who qualifies:**
+- merge_gate refuses the lane for nothing but the macOS native gate, macOS plain verify and the smoke.
+- The members' files are disjoint: no path is changed by both. Docs are the exception, because no gate reads them (merge_gate's `isDocsPath`). Two members may each change a section of one AGENTS.md, and the integrator resolves that while building the train.
+- Their WPT areas are disjoint. Run `merge_gate --ab-plan --tip=<tip>` for each: a `--full` plan meets every other plan, and the two plans' `--dirs` must not nest. merge_gate reads the same A/B map at the merge base.
+- Main has changed none of a member's files since that member last merged main. If it has, that member merges main first.
+- At most two members: start with pairs (`train_max_members`). More only by main's ruling, once pairs run clean.
+
+**The integrator's procedure:**
+1. Pick a pair that qualifies, and note each tip.
+2. Build the train tree in the integrate worktree. Each member keeps its own merge commit and message, `Fixes #N` included, and its lessons index line goes into its merge commit as usual, BEFORE the train's jobs run. The jobs must run on the tree that merges, and merge_gate lets docs differ from main only in the train tree itself. The merges are clean because the code files are disjoint; a conflict outside docs means the pair does not qualify.
+   ```
+   cd /Users/bcardarella/projects/crane/.claude/worktrees/integrate
+   git merge -q --ff-only main
+   git merge --no-ff -q <tipA> -m "Merge lane/<a> <tipA>: ..."
+   git merge --no-ff -q <tipB> -m "Merge lane/<b> <tipB>: ..."
+   git rev-parse HEAD        # T, the train tree
+   ```
+3. Write `wpt-results/lanes/train-<T10>/evidence/train.txt` (full commit ids):
+   ```
+   train <T>
+   member <a> <tipA>
+   member <b> <tipB>
+   ```
+4. Run the train's jobs from the integrate worktree, on a clean tree. Write each log whole into `wpt-results/lanes/train-<T10>/evidence/`.
+   - The macOS gate and plain verify, as one job. `-Dverify-files` names every member's files: the `options:` line of `merge_gate --verify-plan --tip=<tip>`, joined.
+     ```
+     crane-remote.sh --os macos <mirror> 'zig build test -j2 -Dlaunch-seed=random --summary line && zig build test-browser -j2 --summary line && zig build wpt-runner -j2 --summary line && zig build test-verify -j2 -Dverify-files=<a's files>,<b's files> --summary line'
+     ```
+   - The release smoke, as one macOS job whose last command is the repl. The job's command:
+     ```
+     zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log("ran", 6*7)</script>'
+     ```
+   - Merge nothing into main while they run. If main moves past the train, the train stands for nobody: rebuild it on main and run its jobs again.
+5. Copy the train's directory into each member's evidence, for example `cp -R wpt-results/lanes/train-<T10>/evidence wpt-results/lanes/<a>/evidence/train-<T10>`, and the same for b.
+6. Run merge_gate for each member: `merge_gate --lane=<a> --tip=<tipA>`, then b. Each must PASS. Its NOTE line says how the train stands, and the OK lines of the macOS gate, macOS plain verify and the smoke name "the train <T10> (members ...): the tree that merges".
+7. Merge the train as its tree: `cd /Users/bcardarella/projects/crane && git merge -q --ff-only lane/integrate && git push -q origin main`. Never merge one member alone on train evidence: the train's tree is the only tree that evidence stands for.
+
+**A red train is split and re-run:**
+1. Move the red train's directory out of each member's evidence, to `superseded/train-<T10>/` beside `evidence/`. The newest run of a gate decides, so while the red run is there it refuses every member.
+2. Read the failure. If it names one member's file or test, that member is out: it fixes the failure and gates again. The other member runs its own macOS gate and smoke, or joins the next train.
+3. If it names neither member, split the pair: each member runs the macOS gate and smoke on its own, at its tip.
+   - Red alone: that member owns the failure.
+   - Both green alone: re-run the pair once.
+     - Red again: the two members interact. Merge one; the other merges main and gates again on its own.
+     - Green: the first red was a flake. File it as a bug with an owner (flakes are bugs), and the train merges on its green run.
+4. A known flake in a train's run clears only when each member's rulings.txt has the `flaky` ruling, and only when no member changes the test's file.
+
+**Measure it.** Count macOS gate jobs per merge and red trains. If red trains pass 15%, stay at pairs and fix the flakes first (the research's rule).
+
 ### The real-site survey before merge (the user, GH #306, 2026-12-10)
 
 WPT does not see what a real page does with a member it calls without feature detection. On 2026-12-10
