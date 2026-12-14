@@ -23,3 +23,18 @@ pub fn disable(session: *PageSession, params: A.disable.Params) !A.disable.Resul
     session.states.Audits.enabled = false;
     return .{};
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// Whether the domain was enabled (the agent's state, restored).
+pub const Carry = struct { enabled: bool = false };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.Audits.enabled;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    session.states.Audits.enabled = carry.enabled;
+}

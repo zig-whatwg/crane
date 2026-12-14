@@ -572,6 +572,14 @@ const crashed_answers = std.StaticStringMap(CrashedAnswer).initComptime(.{
     .{ "Network.canEmulateNetworkConditions", CrashedAnswer{ .result = "{\"result\":true}" } },
     .{ "Page.bringToFront", CrashedAnswer.empty },
     .{ "Page.captureScreenshot", CrashedAnswer{ .failure = .{ .code = -32603, .message = "Internal error" } } },
+    // A screencast needs a renderer Crane has none of, crashed or not
+    // (domains/page.zig startScreencast's answer); stopping or acknowledging
+    // one is {} in Chrome too.
+    .{ "Page.startScreencast", CrashedAnswer{ .failure = .{ .code = -32000, .message = "Screencast is not supported without a renderer" } } },
+    .{ "Page.stopScreencast", CrashedAnswer.empty },
+    .{ "Page.screencastFrameAck", CrashedAnswer.empty },
+    .{ "Security.enable", CrashedAnswer.empty },
+    .{ "Security.disable", CrashedAnswer.empty },
 });
 
 fn setOf(comptime names: []const []const u8) std.StaticStringMap(void) {

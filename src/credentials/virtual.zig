@@ -209,6 +209,51 @@ pub const TabState = struct {
         self.environment = null;
     }
 
+    /// What a tab's virtual environment holds, copied into `allocator`: what a
+    /// crashed tab's reload restores (`restore`; GH #420 - Chrome keeps
+    /// virtual authenticators and their credentials in the browser across a
+    /// renderer's crash). Null: no environment.
+    pub fn snapshot(self: *const TabState, allocator: Allocator) Allocator.Error!?Snapshot {
+        const env = self.environment orelse return null;
+        var kept: Snapshot = .{ .enable_ui = env.enable_ui };
+        errdefer kept.deinit(allocator);
+        for (env.authenticators.items) |va| {
+            var model = try va.model.clone(allocator);
+            errdefer model.deinit();
+            try kept.authenticators.append(allocator, .{ .id = va.id, .model = model });
+        }
+        return kept;
+    }
+
+    /// The environment `kept` describes, enabled again with its
+    /// authenticators (their ids and credentials), each taken from it.
+    pub fn restore(self: *TabState, random: Random, kept: *Snapshot, allocator: Allocator) Allocator.Error!void {
+        const env = try self.enable(random, kept.enable_ui);
+        while (kept.authenticators.items.len > 0) {
+            const item = kept.authenticators.items[0];
+            const va = try self.allocator.create(VirtualAuthenticator);
+            errdefer self.allocator.destroy(va);
+            var model = item.model.clone(self.allocator) catch |err| return err;
+            errdefer model.deinit();
+            va.* = .{ .id = item.id, .model = model };
+            try env.authenticators.append(self.allocator, va);
+            var gone = kept.authenticators.orderedRemove(0);
+            gone.model.deinit();
+        }
+        _ = allocator;
+    }
+
+    pub const Snapshot = struct {
+        enable_ui: bool = false,
+        authenticators: std.ArrayListUnmanaged(struct { id: [36]u8, model: Authenticator }) = .empty,
+
+        pub fn deinit(self: *Snapshot, allocator: Allocator) void {
+            for (self.authenticators.items) |*a| a.model.deinit();
+            self.authenticators.deinit(allocator);
+            self.* = .{};
+        }
+    };
+
     /// CDP WebAuthn.enable / the WebDriver extension's implicit enable:
     /// the environment, made when there is none (Chromium's
     /// EnableVirtualAuthenticatorFor "does not have any effect if the node
@@ -407,4 +452,27 @@ test "waiters hear of new authenticators and of the tab's end" {
     try std.testing.expect(probe.ended);
     try std.testing.expect(!removed.ended);
     try std.testing.expectEqual(@as(usize, 0), removed.available);
+}
+
+test "a tab's virtual environment survives a snapshot and its restore: the same authenticator ids and credentials (GH #420)" {
+    const allocator = std.testing.allocator;
+    var stream: keys.TestRandom = .{ .seed = 42 };
+    var tab = TabState.init(allocator);
+    defer tab.deinit();
+    const env = try tab.enable(stream.random(), false);
+    const va = try tab.addAuthenticator(env, .{ .has_resident_key = true });
+    const credential = try allocator.create(authenticator.Credential);
+    credential.* = .{ .id = try allocator.dupe(u8, "cred-1"), .key = undefined, .rp_id = try allocator.dupe(u8, "example.test"), .user_handle = null, .user_name = try allocator.dupe(u8, "u"), .user_display_name = try allocator.dupe(u8, "U"), .resident = true, .sign_count = 3, .backup_eligible = false, .backup_state = false };
+    @memset(std.mem.asBytes(&credential.key), 7);
+    try va.model.credentials.append(allocator, credential);
+    var kept = (try tab.snapshot(allocator)).?;
+    defer kept.deinit(allocator);
+    var other = TabState.init(allocator);
+    defer other.deinit();
+    try other.restore(stream.random(), &kept, allocator);
+    const restored = other.environment.?.authenticators.items;
+    try std.testing.expectEqual(@as(usize, 1), restored.len);
+    try std.testing.expectEqualStrings(&va.id, &restored[0].id);
+    try std.testing.expectEqualStrings("cred-1", restored[0].model.credentials.items[0].id);
+    try std.testing.expectEqual(@as(?u32, 3), restored[0].model.credentials.items[0].sign_count);
 }

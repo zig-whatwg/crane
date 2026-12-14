@@ -92,6 +92,11 @@ fn emptyWithAuth(params: F.enable.Params) bool {
 
 const empty_with_auth = "Can't specify empty patterns with handleAuth set";
 
+/// FetchHandler::Enable's refusal of `params`, if it refuses them.
+pub fn refusesEnable(params: F.enable.Params) ?[]const u8 {
+    return if (emptyWithAuth(params)) empty_with_auth else null;
+}
+
 /// FetchHandler::Enable (ToInterceptionPatterns): no patterns is "*" at
 /// the request stage; an empty list with handleAuthRequests is refused.
 pub fn enable(session: *PageSession, params: F.enable.Params) !F.enable.Result {
@@ -451,4 +456,38 @@ test "a header's name is a token and its value has no CR, LF or NUL" {
     try std.testing.expect(!DevtoolsThread.validHeader("bad name", "v"));
     try std.testing.expect(!DevtoolsThread.validHeader("x", "a\r\nb"));
     try std.testing.expect(!DevtoolsThread.validHeader("", "v"));
+}
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// FetchHandler's state, the browser's: Fetch enabled with its patterns and
+/// handleAuthRequests (a copy of the door's: fetch_interception.
+/// pageFetchCopy), enabled again on the tab's new Browser.
+pub const Carry = struct {
+    /// OWNED (the session's allocator); null: Fetch was not enabled.
+    patterns: ?[]Pattern = null,
+    handle_auth: bool = false,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    if (!session.fetch_enabled.load(.acquire)) return;
+    const side = session.side orelse return;
+    const copy = fetch_interception.pageFetchCopy(side, session, session.allocator) orelse return;
+    carry.* = .{ .patterns = copy.patterns, .handle_auth = copy.handle_auth };
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    const patterns = carry.patterns orelse return;
+    carry.patterns = null;
+    const side = session.side orelse return freePatterns(session.allocator, patterns);
+    fetch_interception.enablePage(side, session, patterns, carry.handle_auth);
+    session.fetch_enabled.store(true, .release);
+    fetch_interception.remakeFactories(side, session.tab);
+}
+
+pub fn freeCarry(allocator: std.mem.Allocator, carry: *Carry) void {
+    if (carry.patterns) |patterns| freePatterns(allocator, patterns);
+    carry.* = .{};
 }

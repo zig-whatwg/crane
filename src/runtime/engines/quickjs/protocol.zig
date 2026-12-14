@@ -238,6 +238,12 @@ pub fn installInspectorClient(_: *Agent, _: ?*const engine.InspectorClient) void
 pub fn inspectorConnect(_: *Agent, _: engine.InspectorGroup, _: engine.InspectorChannel) Error!*engine.InspectorSession {
     return error.NotSupported;
 }
+pub fn inspectorConnectWithState(_: *Agent, _: engine.InspectorGroup, _: engine.InspectorChannel, _: []const u8) Error!*engine.InspectorSession {
+    return error.NotSupported;
+}
+pub fn inspectorSessionState(_: *engine.InspectorSession, _: std.mem.Allocator) Error![]u8 {
+    return error.NotSupported;
+}
 pub fn inspectorDisconnect(_: *engine.InspectorSession) void {}
 pub fn inspectorDispatch(_: *engine.InspectorSession, _: []const u8) void {}
 pub fn inspectorCanDispatch(_: []const u8) bool {
