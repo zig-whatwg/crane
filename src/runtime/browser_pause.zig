@@ -333,14 +333,13 @@ test "a throttle's debt runs the session messages posted meanwhile, each followe
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
     const after: AfterMessage = .{ .context = &ran, .run = Ran.after };
-    const start = platform.monotonicNow().ns;
-    pause.pauseUntilDeadline(start + 30 * std.time.ns_per_ms, after);
-    // Each message, then its end of a task.
+    pause.pauseUntilDeadline(platform.monotonicNow().ns + 30 * std.time.ns_per_ms, after);
+    // Each message, then its end of a task; then the pause ended at its
+    // deadline. The pause's record, not a time: a test checks no elapsed
+    // time, which only measures its host (GH #454; [ruling tests-1]).
     try testing.expectEqualStrings("mama", ran.log[0..ran.len]);
-    try testing.expect(platform.monotonicNow().ns >= start + 30 * std.time.ns_per_ms);
     try testing.expectEqual(1, record.count(.deadline));
-    // Interrupted: it ends before it waits - the pause's record, not a
-    // time (GH #454: a loaded host stretches any time bound).
+    // Interrupted: it ends before it waits.
     pause.interruptThrottle();
     const waits = record.count(.wait);
     pause.pauseUntilDeadline(platform.monotonicNow().ns + 10 * std.time.ns_per_s, after);
