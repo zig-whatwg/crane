@@ -157,6 +157,49 @@ tests/infra/test_log_level_test.zig pins the defaults.
   Results: `tmp/test-launch/<suite>.jsonl` (+ `.log`, the output of each
   non-pass); they also order the next run, longest batches first.
 
+**Tests check instruction counts and events, never elapsed time** (the user,
+2026-12-14 9:13 AM ET: "tests shouldn't be checking time, they should be
+checking instruction count"; lane count1, [ruling count1-1]). A loaded pool
+host lengthens wall time by seconds - paging, a starved thread, a disk held
+in fsync - and an upper bound on elapsed time was the cause of most of the 28
+flaky-test issues of the week before the rule. So:
+
+- **A claim about WORK** ("cheap", "does not grow with N", "the limit stops
+  it") is asserted as retired instructions of the code under test,
+  `@import("instruction_count")` (tests/support/instruction_count.zig, over
+  perf_bench's own readers): `of(f, args)`, `perCall(calls, runs, f, args)`
+  for work too small to count alone, `Counter` around a span. Linux counts
+  this thread and the threads it starts after the counter (perf_event_open,
+  user space); macOS counts the process (proc_pid_rusage, kernel included -
+  its per-thread counts are private SPI). A count does not carry between
+  instruction sets or into a ThreadSanitizer build: assert a RATIO of two
+  counts of one build where the claim is about scaling, else a per-OS bound
+  through `budget()`. Where the host cannot count (paranoid above 2, a VM,
+  macOS under -Dmany-browsers) the test skips with the reason; it never
+  falls back to time.
+- **A claim about ORDER** ("before the next task", "at once", "without
+  waiting for the timer") is asserted by counting events - tasks, turns,
+  records, binding entries (a test-build probe typed `if (builtin.is_test) T
+  else void`, as flk441's binding-entry count and flk454's ThrottleRecord) -
+  or by waiting for the event itself.
+- **A product's own deadline** (a timer, a timeout option, an activation
+  window, a throttle) runs on a CONTROLLED clock: the Browser's virtual clock
+  (`.platform = .{ .virtual_clock = true }`, moved by the testing
+  platform's `advanceClock`) or an injected one, never the host's.
+- **Wall time stays for two jobs only**, both in `@import("give_up")`
+  (tests/support/give_up.zig): a GIVE-UP limit that turns a hang into a
+  failure (`Deadline`, never under 30 s, a compile error below), and a LOWER
+  bound the product must honour (`Elapsed.expectAtLeast`: a timer never
+  fires before its delay). Load cannot break a lower bound.
+- `zig build lint-test-clocks` (part of `zig build test`) counts every other
+  read of the host clock in test code - tests/ outside tests/wpt/, and the
+  test blocks of src/ and the runners - and JS `performance.now()` /
+  `Date.now()` in a test's scripts, against tools/test_clocks_baseline.txt,
+  which only goes down. A lower bound read by hand sits under a
+  `// wall-clock: lower bound: <why>` line. A WPT page under tests/wpt/crane/
+  drops an upper bound and lets the harness timeout be the give-up, or awaits
+  the event ([ruling count1-1] Q4).
+
 **Wait for asynchronous work, never for wall time** (lane mem1, 2026-11-22;
 main's approval). A native test that asserts what a fetch, an import(), a
 force-async script or a queued task did waits for the event loop to go idle
