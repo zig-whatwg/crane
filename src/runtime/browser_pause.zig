@@ -26,6 +26,7 @@
 //! only the Browser's thread takes and pauses.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
 const task_sink = @import("task_sink.zig");
@@ -73,6 +74,9 @@ pub const BrowserPause = struct {
     /// the paused script into the agent's termination and it unwinds; the
     /// Browser's loop then sees the crash. Null: no such flag.
     agent_killed: ?*const std.atomic.Value(bool) = null,
+    /// A test build's record of the CPU throttle's pauses (`ThrottleRecord`);
+    /// void in any other, where nothing names the record's type.
+    throttle_record: if (builtin.is_test) ?*ThrottleRecord else void = if (builtin.is_test) null else {},
 
     pub fn init(allocator: Allocator) BrowserPause {
         return .{ .allocator = allocator };
@@ -187,21 +191,45 @@ pub const BrowserPause = struct {
         defer self.depth -= 1;
         while (true) {
             const seen = self.wake.load(.acquire);
-            if (self.throttle_interrupted.load(.acquire)) return;
+            if (self.throttle_interrupted.load(.acquire)) {
+                if (comptime builtin.is_test) self.noteThrottle(.interrupted);
+                return;
+            }
             const now = platform.monotonicNow().ns;
-            if (now >= deadline_ns) return;
+            if (now >= deadline_ns) {
+                if (comptime builtin.is_test) self.noteThrottle(.deadline);
+                return;
+            }
             if (self.takeMessage()) |message| {
                 message.run(message.data);
-                if (self.agentKilled()) return;
+                if (self.agentKilled()) {
+                    if (comptime builtin.is_test) self.noteThrottle(.killed_by_message);
+                    return;
+                }
                 after_message.run(after_message.context);
                 continue;
             }
             // The agent was killed: the debt ends with it (`agent_killed`).
-            if (self.agentKilled()) return;
-            if (self.isClosed()) return;
+            if (self.agentKilled()) {
+                if (comptime builtin.is_test) self.noteThrottle(.killed);
+                return;
+            }
+            if (self.isClosed()) {
+                if (comptime builtin.is_test) self.noteThrottle(.closed);
+                return;
+            }
             const left_ms: i64 = @intCast(@max((deadline_ns - now) / std.time.ns_per_ms, 1));
+            if (comptime builtin.is_test) self.noteThrottle(.wait);
             futexIo().futexWaitTimeout(u32, &self.wake.raw, seen, .{ .duration = .{ .raw = .fromMilliseconds(left_ms), .clock = .awake } }) catch {};
         }
+    }
+
+    /// A test build's note in `throttle_record`, on the Browser's thread.
+    /// Called only under `comptime builtin.is_test`, so no other build
+    /// analyzes it or names the record's type.
+    fn noteThrottle(self: *BrowserPause, what: ThrottleRecord.What) void {
+        const record = self.throttle_record orelse return;
+        _ = record.counts[@backingInt(what)].fetchAdd(1, .release);
     }
 
     /// The host stops the Browser: a debt being paid ends at once. Any
@@ -229,6 +257,47 @@ pub const BrowserPause = struct {
         queued.deinit(self.allocator);
         self.notify();
     }
+
+    /// A test build's record of the CPU throttle's pauses (`BrowserPause.
+    /// pauseUntilDeadline`): how many began to wait, and how each ended - at its
+    /// debt's deadline, or by an event (the host's stop, the agent's kill, the
+    /// close). Its subject is that a pause ends BY THE KILL when a session message
+    /// it runs reaches the agent's memory limit, and a test pins that by these
+    /// counts, not by a time: what comes before the kill - the heap filling up to
+    /// the limit - is the Browser thread's own work, which a loaded host stretched
+    /// past the time bound the test had (GH #454; tests/devtools/
+    /// oom418_target_crashed_test.zig). The test owns the record, so it outlives
+    /// the Browser whose crash ends the pause, and points the pause at it on the
+    /// Browser's thread (BrowserHost.call); the counts are atomics because the
+    /// test reads them on its own. Named only in the field's test-build type and
+    /// in a function called only under `comptime builtin.is_test`, so a release
+    /// build never analyzes it and its loaded bytes stay the same (docs/lessons/
+    /// testing-a-test-only-type-in-a-release-build-renumbers-zigs-generic-names.md).
+    pub const ThrottleRecord = struct {
+        pub const What = enum {
+            /// About to wait: no message queued, the agent alive, the deadline
+            /// ahead.
+            wait,
+            /// Ended at its deadline: the debt paid.
+            deadline,
+            /// Ended by the host's stop (`interruptThrottle`).
+            interrupted,
+            /// Ended right after a session message it ran killed the agent.
+            killed_by_message,
+            /// Ended on finding the agent killed when no message of its own had
+            /// just killed it (a kill that came before the pause, or outside it).
+            killed,
+            /// Ended by the pause's close.
+            closed,
+        };
+
+        counts: [@typeInfo(What).@"enum".field_names.len]std.atomic.Value(u32) = @splat(.init(0)),
+
+        /// How many times `what` happened, read on any thread.
+        pub fn count(self: *const ThrottleRecord, what: What) u32 {
+            return self.counts[@backingInt(what)].load(.acquire);
+        }
+    };
 };
 
 fn futexIo() std.Io {
@@ -259,18 +328,81 @@ test "a throttle's debt runs the session messages posted meanwhile, each followe
         }
     };
     var ran: Ran = .{};
+    var record: BrowserPause.ThrottleRecord = .{};
+    pause.throttle_record = &record;
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
     const after: AfterMessage = .{ .context = &ran, .run = Ran.after };
-    const start = platform.monotonicNow().ns;
-    pause.pauseUntilDeadline(start + 30 * std.time.ns_per_ms, after);
-    // Each message, then its end of a task.
+    pause.pauseUntilDeadline(platform.monotonicNow().ns + 30 * std.time.ns_per_ms, after);
+    // Each message, then its end of a task; then the pause ended at its
+    // deadline. The pause's record, not a time: a test checks no elapsed
+    // time, which only measures its host (GH #454; [ruling tests-1]).
     try testing.expectEqualStrings("mama", ran.log[0..ran.len]);
-    try testing.expect(platform.monotonicNow().ns >= start + 30 * std.time.ns_per_ms);
+    try testing.expectEqual(1, record.count(.deadline));
+    // Interrupted: it ends before it waits.
     pause.interruptThrottle();
-    const again = platform.monotonicNow().ns;
-    pause.pauseUntilDeadline(again + 10 * std.time.ns_per_s, after);
-    try testing.expect(platform.monotonicNow().ns - again < std.time.ns_per_s);
+    const waits = record.count(.wait);
+    pause.pauseUntilDeadline(platform.monotonicNow().ns + 10 * std.time.ns_per_s, after);
+    try testing.expectEqual(1, record.count(.interrupted));
+    try testing.expectEqual(waits, record.count(.wait));
+    try testing.expectEqual(1, record.count(.deadline));
+}
+
+test "a session message posted while a throttle's pause waits wakes it, and one whose script kills the agent ends the pause by the kill, not at its deadline (GH #454)" {
+    const testing = std.testing;
+    var pause = BrowserPause.init(testing.allocator);
+    defer pause.deinit();
+    var killed: std.atomic.Value(bool) = .init(false);
+    pause.agent_killed = &killed;
+    var record: BrowserPause.ThrottleRecord = .{};
+    pause.throttle_record = &record;
+    const Poster = struct {
+        pause: *BrowserPause,
+        record: *const BrowserPause.ThrottleRecord,
+        killed: *std.atomic.Value(bool),
+        /// The loop's end of a task: never after a message that killed the
+        /// agent (the pause returns first).
+        afters: u32 = 0,
+        /// The message: its script reaches the memory limit, and the engine's
+        /// hook marks the agent killed (AgentHost.noteMemoryLimitExceeded).
+        fn kill(data: ?*anyopaque) void {
+            const flag: *std.atomic.Value(bool) = @ptrCast(@alignCast(data.?));
+            flag.store(true, .release);
+        }
+        fn drop(data: ?*anyopaque) void {
+            _ = data;
+        }
+        fn after(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.afters += 1;
+        }
+        /// Posts once the pause has begun to wait, so the post must wake it;
+        /// gives up, posting nothing, if the pause ends first (the asserts
+        /// below then say how it ended).
+        fn post(self: *@This()) void {
+            while (self.record.count(.wait) == 0) {
+                if (self.ended()) return;
+                platform.sleepThread(std.time.ns_per_ms);
+            }
+            _ = self.pause.postMessage(.{ .run = kill, .drop = drop, .data = self.killed, .source = .internal });
+        }
+        fn ended(self: *const @This()) bool {
+            inline for (.{ .deadline, .interrupted, .killed_by_message, .killed, .closed }) |how| {
+                if (self.record.count(how) > 0) return true;
+            }
+            return false;
+        }
+    };
+    var poster: Poster = .{ .pause = &pause, .record = &record, .killed = &killed };
+    const thread = try std.Thread.spawn(.{}, Poster.post, .{&poster});
+    // A debt of 10 s, as a 30 ms task at rate 1000 owes once capped
+    // (EventLoop.max_throttle_debt_ns).
+    pause.pauseUntilDeadline(platform.monotonicNow().ns + 10 * std.time.ns_per_s, .{ .context = &poster, .run = Poster.after });
+    thread.join();
+    try testing.expect(record.count(.wait) >= 1);
+    try testing.expectEqual(1, record.count(.killed_by_message));
+    try testing.expectEqual(0, record.count(.deadline));
+    try testing.expectEqual(0, poster.afters);
 }
 
 test "a dialog pause leaves session messages queued; a debugger pause runs them in order until its goal" {
