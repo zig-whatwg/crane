@@ -8959,3 +8959,42 @@ test "the check: a FLAKY in a train's run clears only when no member of the trai
     const r2 = try check(ar, g2.git(), opts, try trainEvidence(ar, train_text, &extra), held5, train_policy);
     try testing.expect(reportHas(&r2, "MISSING zig build test on macos", "the train changes " ++ devtools));
 }
+
+test "the check: a train's docs are no gate's: the lessons index lines its merge commits add, and a doc both members change, leave it standing; code still may not (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // The integrator adds each member's lessons index line in its merge
+    // commit (10 of main's last 12 merges did, 2026-12-14): a path that
+    // differs between main and the train and no member changes.
+    var g: FakeGit = .{};
+    try trainRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths ++ "docs/lessons/README.md\x00");
+    const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, train_policy);
+    reportPrint(&r);
+    try testing.expect(reportHas(&r, "OK zig build test on macos: train-3333333333/gate-mac.log", "the tree that merges"));
+    try testing.expect(reportHas(&r, "NOTE train 3333333333", "docs, which no gate reads, aside: 1 docs path(s) no member changes"));
+
+    // Both members change one doc (an AGENTS.md section each), and the
+    // train's merge joins them: the doc differs from each tip.
+    var g2: FakeGit = .{};
+    try trainRepo(ar, &g2);
+    const lane1 = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tests/AGENTS.md\x00";
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, lane1);
+    try g2.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, lane1);
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_c, "src/css/c.zig\x00tests/css/c_test.zig\x00tests/AGENTS.md\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths ++ "tests/AGENTS.md\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_b ++ " " ++ sha_t, "src/css/c.zig\x00tests/css/c_test.zig\x00tests/AGENTS.md\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_c ++ " " ++ sha_t, "docs/lessons/l.md\x00src/dom/a.zig\x00tests/dom/a_test.zig\x00tests/AGENTS.md\x00");
+    const r2 = try check(ar, g2.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, train_policy);
+    reportPrint(&r2);
+    try testing.expect(reportHas(&r2, "OK zig build test on macos: train-3333333333/gate-mac.log", "the tree that merges"));
+    try testing.expect(reportHas(&r2, "OK release console smoke on macos: train-3333333333/smoke.log", "the tree that merges"));
+
+    // A file a build reads that no member changes is still refused.
+    var g3: FakeGit = .{};
+    try trainRepo(ar, &g3);
+    try g3.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths ++ "docs/lessons/README.md\x00src/x/evil.zig\x00");
+    const r3 = try check(ar, g3.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, train_policy);
+    try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "src/x/evil.zig differs between main and the train tree, and no member changes it"));
+}
