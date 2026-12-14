@@ -2123,8 +2123,9 @@ fn addAloneCheck(
 /// -fno-emit-bin and never reaches the linker - and never run, so built
 /// without debug information (GitHub #445). Stripping changes no symbol the
 /// link resolves, so a check fails exactly where it failed before; what it
-/// drops is what nobody reads: a gate's 16 link checks wrote 2.9 GB on Linux
-/// (each 196 MB, 140 MB stripped), every gate after a src/ change.
+/// drops is what nobody reads: a gate's 16 link checks wrote 2.9 GB on the
+/// pool's build host (each 196 MB, 140 MB stripped), every gate after a src/
+/// change.
 fn linkCheck(exe: *std.Build.Step.Compile) void {
     exe.root_module.strip = true;
     _ = exe.getEmittedBin();
