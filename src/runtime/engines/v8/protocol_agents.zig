@@ -806,20 +806,26 @@ pub fn drainDeferredTeardown(agent: *Agent) void {
 // the agent's next queued engine deadline
 // (tests/browser/oom422_window_agent_wake_test.zig, GH #469). C symbols, so
 // a test of the Browser - which reaches no adapter module - can call them.
-// Comptime-gated: TestHooks is a plain decl named only in the test branch
-// below, so a build that is not a test never analyzes it and interns no type
-// for it (docs/lessons/testing-a-test-only-type-in-a-release-build-renumbers-
-// zigs-generic-names.md).
-comptime {
-    if (@import("builtin").is_test) {
-        @export(&TestHooks.engineTaskRunner, .{ .name = "crane_test_engine_task_runner" });
-        @export(&TestHooks.releaseEngineTaskRunner, .{ .name = "crane_test_release_engine_task_runner" });
-        @export(&TestHooks.postEngineTask, .{ .name = "crane_test_post_engine_task" });
-        @export(&TestHooks.nextEngineTaskDelay, .{ .name = "crane_test_next_engine_task_delay" });
-    }
-}
-
+// Exported from createAgentWithYoungGeneration's test branch (`exported`),
+// not from a container-level comptime block: a function's comptime export
+// is made only where the function is analyzed, so only a test executable
+// that makes agents - and so links the engine - has them. At container
+// level they were made in every test executable that compiles this file,
+// and those that link no engine (the adapter's inline tests, src-v8;
+// src-html_core) failed to link on the V8 symbols they call. TestHooks is a
+// plain decl named only in that test branch, so a build that is not a test
+// never analyzes it and interns no type for it (docs/lessons/testing-a-
+// test-only-type-in-a-release-build-renumbers-zigs-generic-names.md).
 const TestHooks = struct {
+    fn exported() void {
+        comptime {
+            @export(&engineTaskRunner, .{ .name = "crane_test_engine_task_runner" });
+            @export(&releaseEngineTaskRunner, .{ .name = "crane_test_release_engine_task_runner" });
+            @export(&postEngineTask, .{ .name = "crane_test_post_engine_task" });
+            @export(&nextEngineTaskDelay, .{ .name = "crane_test_next_engine_task_delay" });
+        }
+    }
+
     fn dropNothing(_: ?*anyopaque) callconv(.c) void {}
 
     /// The runner V8 asked for at `agent`'s start, retained for the caller
@@ -913,6 +919,7 @@ pub fn createAgent(options: engine.AgentOptions) Error!*Agent {
 /// `createAgent`; this is the seam tests/v8/young_generation_limit_test.zig
 /// pins other values through, since a test binary is one build.
 pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_generation_limit: ?usize) Error!*Agent {
+    if (comptime @import("builtin").is_test) TestHooks.exported();
     // [seeded_random] and [host_clock]: in the isolate's record before it
     // initializes - V8 may make its random number generator then. None of
     // either: an isolate exactly as before (v8_wrapper.cpp IsolateData).
