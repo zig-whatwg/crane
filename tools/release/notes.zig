@@ -167,3 +167,23 @@ pub fn libraryNotes(a: Allocator, tag: []const u8, short_sha: []const u8, full_s
     , .{ built_at, tag, tag });
     return out.toOwnedSlice(a);
 }
+
+/// `releaseNotes` with the "Changes since" section (tools/release/changes.zig)
+/// ahead of the rest, which follows it unchanged; null leaves the body as it
+/// was.
+pub fn releaseNotesWith(a: Allocator, tag: []const u8, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8, changes: ?[]const u8) ![]u8 {
+    const body = try releaseNotes(a, tag, short_sha, full_sha, entries, built_at);
+    return prefixed(a, changes, body);
+}
+
+/// `libraryNotes` with the one-line pointer to the program release's section.
+pub fn libraryNotesWith(a: Allocator, tag: []const u8, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8, pointer: ?[]const u8) ![]u8 {
+    const body = try libraryNotes(a, tag, short_sha, full_sha, entries, built_at);
+    return prefixed(a, pointer, body);
+}
+
+fn prefixed(a: Allocator, head: ?[]const u8, body: []u8) ![]u8 {
+    const text = head orelse return body;
+    defer a.free(body);
+    return std.mem.concat(a, u8, &.{ text, body });
+}

@@ -318,6 +318,7 @@ pub fn installHooks() void {
         .is_initial_about_blank = &lifecycleIsInitialAboutBlank,
         .mark_initial_about_blank = &lifecycleMarkInitialAboutBlank,
         .set_is_initial_about_blank = &lifecycleSetIsInitialAboutBlank,
+        .clear_initial_about_blank = &lifecycleClearInitialAboutBlank,
         .is_unloading = &lifecycleIsUnloading,
         .fire_beforeunload = &lifecycleFireBeforeUnload,
         .unload = &lifecycleUnload,
@@ -4997,6 +4998,13 @@ fn lifecycleIsIframeLoadMuted(document: *runtime.Instance) bool {
 fn lifecycleSetIsInitialAboutBlank(document: *runtime.Instance) void {
     const internal = getInternal(document) orelse return;
     internal.is_initial_about_blank = true;
+}
+
+/// document_lifecycle.clearInitialAboutBlank: a revived tab's placeholder
+/// document is not "initial about:blank" (GH #420, [ruling crash420-8]).
+fn lifecycleClearInitialAboutBlank(document: *runtime.Instance) void {
+    const internal = getInternal(document) orelse return;
+    internal.is_initial_about_blank = false;
 }
 
 fn lifecycleMarkInitialAboutBlank(document: *runtime.Instance) void {

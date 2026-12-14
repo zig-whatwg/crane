@@ -507,14 +507,29 @@ fn openDirect(profile: ?*browser_mod.Profile) !*Browser {
     return b;
 }
 
-/// `source` on `b`'s page, outside a task, then the end of a task: one turn
-/// of the loop, whose first step it is (EventLoop.runOnceBlocking step 1) -
-/// its localStorage writes reach the Profile's area there.
+/// `source` on `b`'s page, outside a task, then the end of a task: exactly
+/// one turn of the loop, whose first step it is (EventLoop.runOnceBlocking
+/// step 1: the microtask checkpoint, then the storage checkpoint) - its
+/// localStorage writes reach the Profile's area there, and its reservations
+/// go back.
+///
+/// One turn, and no deadline (GH #444): this ended with
+/// Browser.runEventLoopBlocking(10), a wall-time wait that then checked its
+/// deadline before its first turn, so a thread that lost 10 ms between the
+/// wait's first clock read and that check ran no turn, and the write's
+/// reservation (the coalesced record's 64 KiB slack plus 'kept'='1') was
+/// still held when the test read the bottle - once in about 20,000 loaded
+/// runs. The wait now runs its first turn first; this helper needs no wait
+/// at all. A turn that returns before its first step - a killed or frozen
+/// loop - ends no task, and says so here instead of in the bottle.
 fn writeAndEnd(b: *Browser, source: []const u8) !void {
     const page = b.current_context orelse return error.NoPage;
     const text = try page.evaluateScriptToString(source, testing.allocator);
     testing.allocator.free(text);
-    _ = try b.runEventLoopBlocking(10);
+    const loop = b.event_loop orelse return error.NoEventLoop;
+    const turns = loop.turns;
+    _ = loop.runOnceBlocking(0);
+    if (loop.turns == turns) return error.NoTurnRan;
 }
 
 /// A page's script that reaches the memory limit: its array grows without
