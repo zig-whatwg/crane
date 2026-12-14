@@ -8245,8 +8245,10 @@ test "the check: TSan verify on macOS only when the diff touches the macOS list,
     defer arena.deinit();
     const ar = arena.allocator();
     const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
-    var files = try evidenceFiles(ar, sha_b);
-    files = try withFile(ar, files, "gate-mac.log", plainVerifyGate(sha_b, "macos", "tests/dom/a_test.zig"));
+    // The evidence at the lane's last tree before a docs commit and main's
+    // merge (fakeRepo): it stands for the tip.
+    var files = try evidenceFiles(ar, sha_a);
+    files = try withFile(ar, files, "gate-mac.log", plainVerifyGate(sha_a, "macos", "tests/dom/a_test.zig"));
     files = try withFile(ar, files, "rulings.txt", rulings_text);
     const listed: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .macos = macos_list_text };
 
@@ -8264,7 +8266,7 @@ test "the check: TSan verify on macOS only when the diff touches the macOS list,
     try testing.expect(!reportHas(&r1, "", "test-verify (-Dsanitize-thread) on macos"));
 
     // Linux's TSan run is still required.
-    const no_linux_tsan = try withFile(ar, files, "gate-linux.log", plainVerifyGate(sha_b, "linux", "tests/dom/a_test.zig"));
+    const no_linux_tsan = try withFile(ar, files, "gate-linux.log", plainVerifyGate(sha_a, "linux", "tests/dom/a_test.zig"));
     const r2 = try check(ar, g.git(), opts, try readEvidence(ar, no_linux_tsan), held_text, listed);
     try testing.expect(reportHas(&r2, "MISSING test-verify (-Dsanitize-thread) on linux", "no log of it"));
     try testing.expectEqual(@as(u32, 1), r2.problems);
@@ -8344,4 +8346,34 @@ test "--verify-plan: the files test-verify must name, and whether macOS needs it
     const o = parseArgs(&.{ "--verify-plan", "--tip=abc", "--macos-paths=x.txt" }, &why).?;
     try testing.expect(o.verify_plan);
     try testing.expectEqualStrings("x.txt", o.macos_paths.?);
+}
+
+test "the committed macOS list parses, and names the macOS adapter and the OS-branch tokens (lane gate2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var problem: cost_rows.Problem = .{};
+    const list = try parseMacosList(ar, @embedFile("merge_gate_macos_paths.txt"), &problem);
+    const adapter = for (list.patterns) |e| {
+        if (mem.eql(u8, e.text, "src/platform/adapters/darwin/**")) break true;
+    } else false;
+    try testing.expect(adapter);
+    for ([_][]const u8{ "isDarwin", "os.tag", "__APPLE__", "linkFramework" }) |want| {
+        const has = for (list.tokens) |e| {
+            if (mem.eql(u8, e.text, want)) break true;
+        } else false;
+        try testing.expect(has);
+    }
+    // Every line says why.
+    for (list.patterns) |e| try testing.expect(e.why.len > 0);
+    for (list.tokens) |e| try testing.expect(e.why.len > 0);
+    // A file of the adapter needs macOS's run; the Mach-O file parsers do
+    // not ([ruling gate2-1]).
+    const hit = for (list.patterns) |e| {
+        if (globMatch(e.text, "src/platform/adapters/darwin/fonts.zig")) break true;
+    } else false;
+    try testing.expect(hit);
+    for ([_][]const u8{ "tools/release/linkage.zig", "tools/thread_local_size.zig", "src/platform/kit/posix/meminfo.zig", "src/fetch/internal/user_agent.zig" }) |p| {
+        for (list.patterns) |e| try testing.expect(!globMatch(e.text, p));
+    }
 }
