@@ -242,6 +242,9 @@ The scripts are in tmp/remote, and each has a dry self-test.
   beside the other live reservations and the memory already in use.
 - **When it waits.** A build waits, oldest first, only while not one root fits, or while its heavy part does not
   fit. Its stderr and `~/crane-waits.log` (`mem-wait`) say so. A build never waits when nothing else is reserved.
+- **Every admission is on record:** `~/crane-waits.log` gets a `mem-admit` line for each build: its j, heavy roots,
+  the reservations and memory in use it saw, the room left, and how long it waited. A zig build started inside one
+  gets a `mem-nested` line.
 - **Starting sizes** (main's values in `~/crane-zig.conf`, measured on 12-14):
 
   | | ROOT_GB | ROOT_GB_TSAN | HEAVY_GB | HEADROOM_GB | JOB_J_MAX |
@@ -255,7 +258,8 @@ The scripts are in tmp/remote, and each has a dry self-test.
   - Linux release roots are 13.1-15.0 GB; macOS release roots are 15.5-17.4 GB.
   - macOS Debug roots are 6.6-9.6 GB.
 - **Re-deriving the sizes.** Every job's line in `pool/jobs.log` carries its measured memory in columns 10-13: the
-  peak resident sum of its process tree, its largest process, the ledger's j, and its mode.
+  peak resident sum of its process tree, its largest process, the ledger's j, and its mode. crane-remote's helper
+  samples the tree every 5 s, and the job log's trailer says it: `crane-remote: memory: peak <N> MB resident ...`.
   - The integrator runs `bash -c '. tmp/remote/pool-lib.sh; pool_mem_sizes 7'`:
     - every Monday;
     - after a toolchain, V8 or build-graph change that adds roots;
@@ -281,8 +285,9 @@ The scripts are in tmp/remote, and each has a dry self-test.
   1. A cache not built on this host for 3 days goes.
   2. Over the host's budget, the least recently used cache goes first. A cache used in the last 6 h is spared,
      unless free disk is under 15%. Budgets: server1 150 GB, server2 800, chat3 350, chat.local 200, chat2 150.
-  3. A warm slot's cache over the mirror cap (200 GB Linux, 150 macOS) is reset between jobs: at `warm-slot.sh
-     release`, and at a job's start.
+  3. A warm slot's cache over the mirror cap (200 GB Linux, 150 macOS) is reset between lanes, at `warm-slot.sh
+     release`. At a job's start the reset is only a backstop: crane-remote's helper resets a mirror's cache past 1.5x
+     the cap ([ruling pool440-5]), so an active lane just over the line is not sent cold mid-gate.
   4. A mirror's tree and -bins go from a host it does not live on (`~/crane-trim-away`, written from pool/home on the
      Mac) once they are untouched for 7 days.
 - **What it never touches:** a cache in use (a slot or its lease, a window of its mirror, a process that names it or
