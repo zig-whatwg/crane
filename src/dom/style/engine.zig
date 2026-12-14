@@ -356,6 +356,16 @@ pub const StyleEngine = struct {
         /// exists. A test reads it
         /// (tests/html/load119_ancestor_filter_walk_test.zig).
         ancestor_filter_pushes: usize = 0,
+        /// Debug builds (GitHub #436): the freshness checks of the active
+        /// sheets that compared each sheet's contents version
+        /// (`contentsFresh`), while this Rare exists. A test reads it
+        /// (tests/html/load119_sheet_checks_test.zig).
+        freshness_walks: usize = 0,
+        /// Debug builds (GitHub #436): the registry lookups that read the
+        /// active sheets' @property rules (`propertyRegistry`), while this
+        /// Rare exists. A test reads it
+        /// (tests/html/load119_sheet_checks_test.zig).
+        property_rule_scans: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -444,7 +454,7 @@ pub const StyleEngine = struct {
         // built, its old contents freed - is never read (ensureActive's own
         // test): the next read rebuilds it and moves the generation, so until
         // then every change is the whole document's.
-        if (active.sheets_version != self.sheets_version or !active.contentsCurrent()) return null;
+        if (active.sheets_version != self.sheets_version or !self.contentsFresh(active)) return null;
         const features = try self.allocator.create(invalidation.Features);
         features.* = .{ .allocator = self.allocator };
         errdefer {
@@ -566,6 +576,9 @@ pub const StyleEngine = struct {
         if (self.rare) |rare| {
             if (rare.property_registry_generation == self.generation) return rare.property_registry;
         }
+        if (builtin.mode == .debug) if (self.rare) |rare| {
+            rare.property_rule_scans += 1;
+        };
         var declared = css.property_registry.Declared.init(self.allocator);
         defer declared.deinit();
         // §2.8: "All registrations, whether they appear in the outermost
@@ -1010,6 +1023,15 @@ pub const StyleEngine = struct {
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
+    /// Whether `active`'s sheets are the ones it was built from: each
+    /// sheet's contents version compared with the one the build saw.
+    fn contentsFresh(self: *StyleEngine, active: *const Active) bool {
+        if (builtin.mode == .debug) if (self.rare) |rare| {
+            rare.freshness_walks += 1;
+        };
+        return active.contentsCurrent();
+    }
+
     /// The active sheets, rebuilt first if anything they depend on moved.
     fn ensureActive(self: *StyleEngine, document: *runtime.Instance) Error!*Active {
         try self.observeEnvironment(hooks.environmentRevision(document));
@@ -1023,7 +1045,7 @@ pub const StyleEngine = struct {
         var previous: ?Active = null;
         defer if (previous) |*p| p.deinit(self.allocator);
         if (self.active) |*a| {
-            if (a.sheets_version == self.sheets_version and a.quirks == quirks and a.media.eql(media) and a.contentsCurrent()) return a;
+            if (a.sheets_version == self.sheets_version and a.quirks == quirks and a.media.eql(media) and self.contentsFresh(a)) return a;
             previous = a.*;
             self.active = null;
         }
