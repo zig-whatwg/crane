@@ -53,11 +53,16 @@
 //!   (heap.cc:3752 ExpandNewSpaceSize, heap.cc:4944-4951 ConfigureHeap), so a collection's epilogue charges the next
 //!   step before V8 can take it - and an agent whose step cannot be charged
 //!   is the asker.
-//! A grant comes back at the agent's end, and - while three quarters of the
-//! budget or more is granted - after a full collection that leaves the
-//! ceiling over eight times the live heap, lowered to four times it. An idle
-//! agent collects only when asked, so an ask or an admission the budget
-//! cannot answer NUDGES the other agents: V8's moderate memory-pressure
+//! A grant comes back at the agent's end, and - while the budget is SHORT -
+//! after a full collection that leaves the ceiling over eight times the live
+//! heap, lowered to four times it. Short is a demand, not a ratio: an ask or
+//! an admission the budget could not answer in full sets it, and a give that
+//! leaves a quarter of the budget free clears it - with a 75% ratio, four
+//! Browsers' starts put the process under pressure at once, every later full
+//! collection lowered their ceilings, and the seven-site mix asked 16 times
+//! (lane oom422's four-Browser measurement, 57e9c7b3c). An idle agent
+//! collects only when asked, so an ask or an admission the budget cannot
+//! answer also NUDGES the other agents: V8's moderate memory-pressure
 //! notice, which V8 takes from any thread and answers on the agent's own
 //! with an incremental collection (memory_limit.zig, protocol_agents.zig
 //! nudgeAgents). An ask, inside a collection, cannot wait for the answer;
@@ -95,7 +100,7 @@ pub const production_capacity: usize = cage_bytes - read_only_bytes - headroom_b
 /// holds 200 idle agents ([rulings oom422-1, oom422-4]).
 pub const floor_old_bytes: usize = 6 * mib;
 /// A ceiling more than this many times the live heap, after a full
-/// collection under pressure, is lowered ...
+/// collection while the budget is short, is lowered ...
 pub const reclaim_above: usize = 8;
 /// ... to this many times it.
 pub const reclaim_to: usize = 4;
@@ -123,13 +128,6 @@ pub const young_spaces: usize = 3;
 /// NormalPage::kPageSize: semispace capacities are whole pages.
 pub const page_bytes: usize = 256 * 1024;
 
-/// Whether the budget is under pressure: three quarters of it or more is
-/// granted, and full collections give back what a ceiling holds far above
-/// its live heap (`reclaimTarget`).
-pub fn underPressure(granted: usize, capacity: usize) bool {
-    return granted >= capacity / 4 * 3;
-}
-
 /// Half of what the budget has free, at most V8's own ceiling.
 fn halfOfFree(granted: usize, capacity: usize) usize {
     return @min(v8_default_old_bytes, (capacity -| granted) / 2);
@@ -150,7 +148,7 @@ pub fn raiseTarget(current: usize, cap: usize, granted: usize, capacity: usize) 
 }
 
 /// What a ceiling is lowered to after a full collection that left `live`
-/// bytes, while the budget is under pressure; null to keep it.
+/// bytes, while the budget is short; null to keep it.
 pub fn reclaimTarget(ceiling: usize, live: usize, cap: usize) ?usize {
     const floor = @min(cap, floor_old_bytes);
     if (ceiling <= @max(floor, live *| reclaim_above)) return null;
@@ -212,6 +210,9 @@ pub const Budget = struct {
     nudges: std.atomic.Value(usize) = .init(0),
     /// Moves at every give, for an admission's futex wait.
     changes: std.atomic.Value(u32) = .init(0),
+    /// An ask or an admission got less than it wanted, and no give has left
+    /// a quarter of the budget free since: full collections reclaim.
+    short: std.atomic.Value(bool) = .init(false),
     /// Test builds: agents checked in the middle of their end, and how many
     /// of them a nudge would still have reached (memory_limit.uninstall).
     ending_checks: std.atomic.Value(usize) = .init(0),
@@ -235,6 +236,15 @@ pub const Budget = struct {
         return self.takeUpTo(bytes, bytes) == bytes;
     }
 
+    /// Mark the budget short: an ask or an admission got less than it wanted.
+    pub fn markShort(self: *Budget) void {
+        self.short.store(true, .monotonic);
+    }
+
+    pub fn isShort(self: *const Budget) bool {
+        return self.short.load(.monotonic);
+    }
+
     /// Take `want`, or as much of it as is free if that is `at_least` or
     /// more: what was taken, 0 when refused (a refusal is counted).
     pub fn takeUpTo(self: *Budget, want: usize, at_least: usize) usize {
@@ -255,7 +265,9 @@ pub const Budget = struct {
     /// Give `bytes` back, and wake an admission waiting for them.
     pub fn give(self: *Budget, bytes: usize) void {
         if (bytes == 0) return;
-        _ = self.granted.fetchSub(bytes, .acq_rel);
+        const granted = self.granted.fetchSub(bytes, .acq_rel) - bytes;
+        const capacity = self.capacity.load(.monotonic);
+        if (capacity -| granted >= capacity / 4) self.short.store(false, .monotonic);
         _ = self.changes.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.changes.raw, std.math.maxInt(u32));
     }

@@ -159,6 +159,7 @@ pub fn grantAtStart(memory_limit: ?usize) ?Grant {
         const start = cage_budget.startOld(cap, budget.grantedBytes(), budget.capacityBytes());
         if (budget.take(start + young)) return .{ .old = start, .young = young, .cap = cap };
         if (floor < start and budget.take(floor + young)) return .{ .old = floor, .young = young, .cap = cap };
+        budget.markShort();
         if (waited >= cage_budget.admission_wait_ns) break;
         if (protocol_agents.nudgeAgents(null)) _ = budget.nudges.fetchAdd(1, .monotonic);
         budget.waitForGive(seen, slice_ns);
@@ -245,7 +246,10 @@ fn askMore(state: *State, isolate: *ffi.Isolate, current: usize) ?usize {
     // Short: the other agents give back what their ceilings hold above
     // their live heaps, for this agent's next ask - this one, inside a
     // collection, cannot wait for them.
-    if (got < want and protocol_agents.nudgeAgents(isolate)) _ = budget.nudges.fetchAdd(1, .monotonic);
+    if (got < want) {
+        budget.markShort();
+        if (protocol_agents.nudgeAgents(isolate)) _ = budget.nudges.fetchAdd(1, .monotonic);
+    }
     if (got == 0) return null;
     state.old_ceiling += got;
     if (state.old_ceiling <= current) return null;
@@ -299,7 +303,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
         /// at its new size and one growth step - V8 grows it only at a
         /// collection (heap.cc ExpandNewSpaceSize), so this runs before it
         /// can grow again, and an agent whose step the budget cannot hold
-        /// is killed; and, while the budget is under pressure, after a full
+        /// is killed; and, while the budget is short, after a full
         /// collection, a ceiling over eight times the live heap lowered to
         /// four times it (cage_budget.reclaimTarget; Heap::RestoreHeapLimit through
         /// RemoveNearHeapLimitCallback, as V8's inspector restores its own
@@ -316,7 +320,7 @@ pub fn Callback(comptime agentOf: fn (*anyopaque) Agent) type {
             }
             if (gc_type & ffi.gc_type_mark_sweep_compact == 0) return;
             const budget = cage_budget.process();
-            if (!cage_budget.underPressure(budget.grantedBytes(), budget.capacityBytes())) return;
+            if (!budget.isShort()) return;
             var heap_size_limit: usize = 0;
             var used: usize = 0;
             ffi.v8_Isolate_HeapSizeLimit(isolate, &heap_size_limit, &used);
