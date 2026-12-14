@@ -134,6 +134,10 @@ pub const Options = struct {
     /// `--same-commit`: a base-vs-base pair, the base console against itself
     /// or another build of its commit (`pairProblem`).
     same_commit: bool = false,
+    /// `--same-console` (lane build435, [ruling build435-7]): a two-commit
+    /// pair whose console bytes are one - the change touches no console byte,
+    /// only the harness - so the pair measures the harness (`pairCheck`).
+    same_console: bool = false,
     dry_run: bool = false,
     /// Adaptive launches (lane costfast1, [ruling costfast1-1]): every page
     /// starts at cost.start_launches a side and only a page whose verdict is
@@ -447,6 +451,8 @@ pub const Console = struct {
     build_info: []const u8,
     /// The OS its CPU target is for (`targetOs`).
     os: TimingOs = .macos,
+    /// Its SHA256SUMS lines (`checkConsole`), every file the dir holds.
+    files: []const common.SumLine = &.{},
 };
 
 /// A check's answer: the value, or why not.
@@ -526,6 +532,17 @@ pub fn fileContains(gpa: Allocator, io: Io, path: []const u8, needle: []const u8
 /// 2026-11-29, lane gatefix2) it is a base-vs-base pair: one commit against
 /// itself - the same console dir twice, or two builds of it - which measures
 /// the pair's own noise, never a change's cost; two commits are refused.
+/// How a pair's two consoles may relate (`pairCheck`).
+pub const PairOptions = struct {
+    same_commit: bool = false,
+    same_console: bool = false,
+};
+
+/// `pairProblem` with the window's pairing options.
+pub fn pairCheck(arena: Allocator, tip: Console, base: Console, o: PairOptions) !?[]const u8 {
+    return pairProblem(arena, tip, base, o.same_commit);
+}
+
 pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: bool) !?[]const u8 {
     // A pair's two consoles come from one build environment (docs/
     // performance.md, "A micro row is one build's layout"), base-vs-base
@@ -1356,7 +1373,7 @@ const option_keys = [_][]const u8{
     "tip",       "tip-commit",   "base",      "base-commit", "alone",        "out",          "out-exists",
     "tree-head", "tree-differs", "steps",     "runs",        "memory-runs",  "round",        "suite",
     "root",      "only",         "stop-file", "load-max",    "quiet-wait-s", "max-timeouts", "check-timeout-s",
-    "any-host",  "same-commit",  "dry-run",   "launches",    "verdict",      "tip-args",
+    "any-host",  "same-commit",  "dry-run",   "launches",    "verdict",      "tip-args",     "same-console",
 };
 
 pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) Allocator.Error!ParsedOptions {
@@ -2902,6 +2919,57 @@ test "a byte copy is timed on the host it was copied to: BUILD_INFO names copied
     try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "crane-pool.sh copy") != null);
     // The group window's check is the same function; an instruction verdict is unchanged.
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, c, "chat3", .full));
+}
+
+test "--same-console: a two-commit pair whose console bytes are one measures the harness; any console byte that differs is refused ([ruling build435-7])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = "1111111111111111111111111111111111111111111111111111111111111111";
+    const m = "2222222222222222222222222222222222222222222222222222222222222222";
+    const pb_tip = "3333333333333333333333333333333333333333333333333333333333333333";
+    const pb_base = "4444444444444444444444444444444444444444444444444444444444444444";
+    const snap = "5555555555555555555555555555555555555555555555555555555555555555";
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = r, .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=server2 commit=2222222bb", .os = .linux, .files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = pb_tip, .file = "perf_bench" } } };
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = r, .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=server2 commit=1111111aa", .os = .linux, .files = &.{ .{ .sha256 = pb_base, .file = "perf_bench" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = r, .file = "repl" } } };
+    // Without the option, one repl binary under two commits compares nothing.
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, base, .{})).?, "one binary") != null);
+    // With it: the console's bytes are one; the harness (perf_bench) may differ, which is what the pair measures.
+    try testing.expectEqual(@as(?[]const u8, null), try pairCheck(a, tip, base, .{ .same_console = true }));
+    // Any console byte that differs is refused: repl.modes ...
+    var other_modes = base;
+    other_modes.files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = pb_tip, .file = "repl.modes" } };
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, other_modes, .{ .same_console = true })).?, "repl.modes") != null);
+    // ... a snapshot one side has and the other has not, or two snapshots ...
+    var with_snap = tip;
+    with_snap.files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = snap, .file = "whatwg_snapshot.bin" } };
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, with_snap, base, .{ .same_console = true })).?, "whatwg_snapshot.bin") != null);
+    var with_snap2 = base;
+    with_snap2.files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = pb_tip, .file = "whatwg_snapshot.bin" } };
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, with_snap, with_snap2, .{ .same_console = true })).?, "whatwg_snapshot.bin") != null);
+    // ... and the repl itself.
+    var other_repl = base;
+    other_repl.repl_sha256 = snap;
+    other_repl.files = &.{ .{ .sha256 = snap, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" } };
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, other_repl, .{ .same_console = true })).?, "repl") != null);
+    // One commit is --same-commit's pair, not this one.
+    tip.commit = "1111111aa";
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, base, .{ .same_console = true })).?, "--same-commit") != null);
+    // The host and toolchain rules hold as for any pair.
+    tip.commit = "2222222bb";
+    tip.build_info = "host=server1 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, base, .{ .same_console = true })).?, "two hosts") != null);
+    // The option, its exclusion with --same-commit, and WINDOW's line.
+    const words = [_][]const u8{ "--tip=/w/t", "--tip-commit=2222222bb", "--base=/w/b", "--base-commit=1111111aa", "--out=/w/o", "--same-console" };
+    const o = (try parseOptions(a, &words, true)).ok;
+    try testing.expect(o.same_console);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &(words ++ [_][]const u8{"--same-commit"}), true)).problem, "--same-console and --same-commit") != null);
+    try testing.expect(std.mem.indexOf(u8, try windowTail(a, o, &.{"dom.a"}, .linux), "same_console=1\n") != null);
+    var plain = o;
+    plain.same_console = false;
+    try testing.expect(std.mem.indexOf(u8, try windowTail(a, plain, &.{"dom.a"}, .linux), "same_console") == null);
+    // A shared window takes a member only with the head's choice.
+    try testing.expect((try optionsProblem(a, plain, o)) != null);
 }
 
 test "a pair's consoles from two hosts are one build environment when both name the same toolchain=; a missing or another toolchain is two" {
