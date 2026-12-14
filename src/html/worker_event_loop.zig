@@ -22,9 +22,9 @@
 //! 3. the engine's own posted tasks for the agent (V8's platform tasks: an
 //!    asynchronous WebAssembly compile settling its promise);
 //! 4. this thread's fetches in flight;
-//! 5. with nothing queued, a wait: until the next timer, a post, or - while
-//!    the engine or the network has work in flight that will not post - at
-//!    most a millisecond;
+//! 5. with nothing queued, a wait: until the next timer, a post or a notify
+//!    since the turn began, or - while the engine or the network has work
+//!    in flight that will not post - at most a millisecond;
 //! 6. the timers that came due, then a checkpoint.
 //!
 //! Before step 1, the worker's DevTools sessions' tasks run, from its
@@ -201,6 +201,16 @@ pub const WorkerEventLoop = struct {
         if (self.in_turn) return false;
         self.in_turn = true;
         defer self.in_turn = false;
+        // The sink's wake word before the turn looks at anything, for step
+        // 5's wait: a bare notify - the network thread's news of a fetch,
+        // the engine's task posted from another thread (GH #469) - carries
+        // no task for the wait to find, so one that lands after the turn's
+        // look and before the wait is seen only as the word having moved
+        // since this read (TaskSink.waitForWorkSince). Read at the wait
+        // itself, it was taken as already seen and slept through. The
+        // window's loop reads its word at the same point (browser/
+        // event_loop.zig runOnceBlocking).
+        const wake_seen = self.sink.wakeWord();
         var did_work = false;
 
         // A suspended worker runs nothing until it is resumed or closing.
@@ -259,8 +269,8 @@ pub const WorkerEventLoop = struct {
             const wait_bound = self.waitBound();
             if (comptime builtin.is_test) if (self.probe.before_wait) |hold| hold.call(hold.context);
             if (wait_bound) |bound| {
-                if (bound > 0) self.sink.waitForWork(bound);
-            } else self.sink.waitForWork(null);
+                if (bound > 0) self.sink.waitForWorkSince(wake_seen, bound);
+            } else self.sink.waitForWorkSince(wake_seen, null);
         }
 
         // 6. The timers that came due - each a task, followed by a
