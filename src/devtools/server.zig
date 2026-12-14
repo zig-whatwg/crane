@@ -998,7 +998,7 @@ pub const Server = struct {
             if (q.revive) |id| {
                 const page = if (q.session) |session| session.page else null;
                 if (page) |p| _ = p.link.expect(id);
-                browser_side.ReviveReloadTask.post(side, target.tab, page, id) catch {
+                browser_side.ReviveReloadTask.post(side, target.tab, page, id, q.revive_reloads) catch {
                     if (page) |p| p.link.answered(id);
                     if (q.session) |session| dispatch.sendError(session.link, id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
                 };
@@ -2164,6 +2164,7 @@ pub const Server = struct {
             if (keep) |k| if (k.tabOf(t.tab)) |kept| {
                 t.crash_tab = kept.*;
                 kept.entries = &.{};
+                kept.history = null;
             };
             // A tab not made yet (Target.createTarget): it never will be on
             // this renderer. What its sessions queued for it waits like the
@@ -2209,6 +2210,17 @@ pub const Server = struct {
         const method = command.method;
         // Page.reload and Page.navigate bring the tab back.
         if (std.mem.eql(u8, method, protocol.Page.reload.method) or std.mem.eql(u8, method, protocol.Page.navigate.method)) {
+            self.reviveTab(session, target, command, raw);
+            return true;
+        }
+        // Page.navigateToHistoryEntry too, to an entry other than the
+        // current one: a traversal (result2-chrome-navhistory.txt). To the
+        // current entry it is answered {} and the tab stays crashed
+        // (result2-chrome-navcurrent.txt: no targetReloadedAfterCrash, its
+        // later commands wait); an id the tab never had, InvalidParams
+        // (`answerFromKept`).
+        if (std.mem.eql(u8, method, protocol.Page.navigateToHistoryEntry.method)) {
+            if (self.answerFromKept(session, target, command, raw)) return true;
             self.reviveTab(session, target, command, raw);
             return true;
         }
@@ -2259,8 +2271,7 @@ pub const Server = struct {
             // What the browser keeps (result2-chrome-state.txt, -history.txt,
             // -window.txt; result-chrome-flat-reload-browser.txt).
             if (self.answerFromKept(session, target, command, raw)) return true;
-            // TODO(crash420 B2): WebAuthn's environment, and a valid
-            // navigateToHistoryEntry (B3); until then, "Target crashed".
+            // One the browser has nothing kept for: "Target crashed".
             dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
             return true;
         }
@@ -2324,18 +2335,27 @@ pub const Server = struct {
                 return true;
             }
             if (std.mem.eql(u8, method, Pg.resetNavigationHistory.method)) {
-                // NavigationController::PruneAllButLastCommitted.
+                // NavigationController::PruneAllButLastCommitted: the listed
+                // entries and the saved history the revived tab takes.
                 for (kept.entries, 0..) |e, i| if (i != kept.current) browser_side.CrashKeep.freeEntryOf(self.allocator, e);
                 if (kept.entries.len > 0) {
                     kept.entries[0] = kept.entries[kept.current];
                     kept.entries = self.allocator.realloc(kept.entries, 1) catch kept.entries[0..1];
                     kept.current = 0;
                 }
+                if (kept.history) |*history| history.pruneToCurrent(self.allocator);
                 empty.ok(link, command.id);
                 return true;
             }
             const params = std.json.parseFromValueLeaky(Pg.navigateToHistoryEntry.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch return false;
-            for (kept.entries) |e| if (@as(i64, @intCast(e.id)) == params.entryId) return false;
+            for (kept.entries, 0..) |e, i| if (@as(i64, @intCast(e.id)) == params.entryId) {
+                // The current entry: Chrome's NavigateToExistingPendingEntry
+                // drops it and answers success, the tab still crashed
+                // (result2-chrome-navcurrent.txt). Another: the revive.
+                if (i != kept.current) return false;
+                empty.ok(link, command.id);
+                return true;
+            };
             dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "No entry with passed id", null);
             return true;
         }
@@ -2443,8 +2463,13 @@ pub const Server = struct {
         }
         target.crashed = false;
         target.pending = pending;
-        // TODO(crash420 B3): the kept history restored into the new tab.
-        if (target.crash_tab) |kept| browser_side.CrashKeep.freeTab(self.allocator, kept);
+        // The history the browser kept goes to the new tab (B3).
+        var history: ?host_bridge.Browser.SavedHistory = null;
+        if (target.crash_tab) |*kept| {
+            history = kept.history;
+            kept.history = null;
+            browser_side.CrashKeep.freeTab(self.allocator, kept.*);
+        }
         target.crash_tab = null;
         // Every session's page half attaches to the new tab, in the order the
         // sessions attached. A session attached when the tab crashed goes on
@@ -2473,17 +2498,22 @@ pub const Server = struct {
             s.page = half;
         }
         const reload = std.mem.eql(u8, command.method, protocol.Page.reload.method);
-        const queued = if (reload) pending.queueRevive(self.allocator, session, command.id) else pending.queueMessage(self.allocator, session, raw);
+        const queued = if (reload) pending.queueRevive(self.allocator, session, command.id, history != null) else pending.queueMessage(self.allocator, session, raw);
         queued catch dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
-        // The tab: a reload makes it at the crashed tab's URL, held at its
-        // first navigation until the attaches have run (the revive lets it
-        // go); a navigation makes it on its initial about:blank and
-        // navigates it as Page.navigate does.
-        // TODO(crash420 B3): the crashed tab's history, kept at the crash,
-        // restored into the new tab and its current entry reloaded, as
-        // Chrome's NavigationController outlives the renderer - until then a
-        // reload loads the current entry's URL as a new navigation.
-        browser_target.makeTab(self, context, if (reload) target.url else null, false, reload, target.tab) catch {
+        // The tab, with the crashed tab's session history - which Chrome's
+        // NavigationController keeps past its renderer
+        // (result2-chrome-history.txt, -keys.txt, -navnav.txt,
+        // -navhistory.txt) - in place of its initial entry, navigating
+        // nowhere until its sessions have attached: then the revive
+        // reloads its current entry (ReviveReloadTask), or the queued
+        // Page.navigate or Page.navigateToHistoryEntry runs as on a live
+        // tab. With no history kept, a reload loads the crashed tab's URL
+        // anew, held before its fetch until the revive lets it go.
+        const made = if (history) |h|
+            browser_target.reviveTab(self, context, h, if (reload) .afresh else .kept, target.tab)
+        else
+            browser_target.makeTab(self, context, if (reload) target.url else null, false, reload, target.tab);
+        made catch {
             // Its renderer went again: the tab is crashed once more, and
             // what was queued waits for the next reload.
             log.warn("devtools: a crashed tab's new renderer took no tab", .{});

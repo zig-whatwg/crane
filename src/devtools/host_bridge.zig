@@ -121,12 +121,17 @@ pub const CreateTabOptions = struct {
     /// The id the tab takes, reserved earlier (`reserveTabId`): its target
     /// was made and announced before the tab (GH #130).
     reserved_id: ?TabId = null,
+    /// A crashed tab's saved session history, restored in place of the new
+    /// tab's initial entry, and what its current entry keeps (GH #420 B3;
+    /// Browser.CreateTabOptions.restore). Borrowed.
+    restore: ?*const Browser.SavedHistory = null,
+    restore_current: Browser.RestoreCurrent = .kept,
 };
 
 /// Browser thread. A host-opened tab in a new browsing context group.
 pub fn createTab(b: *Browser, options: CreateTabOptions) !TabId {
     if (comptime @hasDecl(Browser, "createTab")) {
-        return b.createTab(.{ .url = options.url, .background = options.background, .hold_first_navigation = options.hold_first_navigation, .reserved_id = options.reserved_id });
+        return b.createTab(.{ .url = options.url, .background = options.background, .hold_first_navigation = options.hold_first_navigation, .reserved_id = options.reserved_id, .restore = options.restore, .restore_current = options.restore_current });
     }
     return error.HostApiMissing;
 }

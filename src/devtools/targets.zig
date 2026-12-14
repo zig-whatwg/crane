@@ -218,6 +218,9 @@ pub const PendingTab = struct {
         /// the attaches queued before it - and the reload answered on its
         /// session (browser_side.ReviveReloadTask).
         revive: ?i64 = null,
+        /// The revived tab took the crashed tab's session history and
+        /// navigates nowhere yet: the revive reloads it (B3).
+        revive_reloads: bool = false,
     };
 
     pub fn queueAttach(self: *PendingTab, allocator: Allocator, session: *Session) Allocator.Error!void {
@@ -230,8 +233,8 @@ pub const PendingTab = struct {
         try self.queue.append(allocator, .{ .session = session, .raw = copy });
     }
 
-    pub fn queueRevive(self: *PendingTab, allocator: Allocator, session: *Session, id: i64) Allocator.Error!void {
-        try self.queue.append(allocator, .{ .session = session, .raw = null, .revive = id });
+    pub fn queueRevive(self: *PendingTab, allocator: Allocator, session: *Session, id: i64, reloads: bool) Allocator.Error!void {
+        try self.queue.append(allocator, .{ .session = session, .raw = null, .revive = id, .revive_reloads = reloads });
     }
 
     /// `session` goes: what it queued goes with it - but a revive, which
