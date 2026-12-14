@@ -1254,11 +1254,11 @@ fn writeSeparateLevels(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Rea
     const counts = "tip {d} low / {d} high, base {d} low / {d} high, the chance of these shares from one coin {d:.3}";
     const args = .{ l.tip_low, l.tip_high, l.base_low, l.base_high, l.share_chance };
     if (g.signature) {
-        try w.print("      OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE: {d:.1} M of the levels' gap of {d:.1} M ({d:.0}%) is off the main thread; ", .{ g.off_main_gap / 1e6, g.gap / 1e6, g.off_main_share * 100 });
+        try w.print("      OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE: {d:.1} M ({d:.0}%) of the levels' gap is off the main thread (the gap {d:.1} M); ", .{ g.off_main_gap / 1e6, g.off_main_share * 100, g.gap / 1e6 });
         try w.print(counts, args);
         try w.writeAll(". A V8 concurrent major collection that lands inside the timed loop in one side's launches and not the other's reads so (docs/lessons/testing-a-bimodal-instruction-row-is-a-gc-landing-in-the-timed-loop.md); a real change that allocates more reads so too: it stays over, for a ruling to read\n");
     } else {
-        try w.print("      OVER - SEPARATE LEVELS: {d:.0}% of the levels' gap of {d:.1} M is off the main thread (no GC placement signature); ", .{ g.off_main_share * 100, g.gap / 1e6 });
+        try w.print("      OVER - SEPARATE LEVELS: {d:.1} M ({d:.0}%) of the levels' gap is off the main thread (the gap {d:.1} M), no GC placement signature; ", .{ g.off_main_gap / 1e6, g.off_main_share * 100, g.gap / 1e6 });
         try w.print(counts, args);
         try w.writeAll("\n");
     }

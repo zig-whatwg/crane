@@ -20,8 +20,8 @@ The record's own counters, high launch against low (`style.adopted-array-constru
 - A row split by real main-thread work does not carry the signature. In lane load119's da53e6c70 pair, `style.geometry-read-atomic-insert` read 18 M against 135-150 M (testdata/split-main-thread-atomic-insert.jsonl). Its off-main counts were 0.22 M against 1.2-1.5 M: about 1% of the gap.
 
 **Fix**: `perf_bench cost` (tools/perf_bench/cost.zig `gcPlacement`, `writeSeparateLevels`) prints one more line under an instruction row OVER the bar whose sides share no level:
-- **Half or more of the gap off the main thread:** `OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE: <off> M of the levels' gap of <gap> M (<share>%) is off the main thread; tip a low / b high, base c low / d high, the chance of these shares from one coin p`, with this lesson's path.
-- **Otherwise:** `OVER - SEPARATE LEVELS: <share>% of the levels' gap ... is off the main thread (no GC placement signature)`.
+- **Half or more of the gap off the main thread:** `OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE: <off> M (<share>%) of the levels' gap is off the main thread (the gap <gap> M); tip a low / b high, base c low / d high, the chance of these shares from one coin p`, with this lesson's path.
+- **Otherwise:** `OVER - SEPARATE LEVELS: <off> M (<share>%) of the levels' gap is off the main thread (the gap <gap> M), no GC placement signature`.
 - **Nothing:** where a launch has no main-thread count (a Mac record, an older journal).
 
 The row stays OVER, and the near-bar second read (within the 1.065 cap) applies as before. A path-length fix ("A" in #443's first plan) was not built, because path length was never the cause.
