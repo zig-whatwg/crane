@@ -33,6 +33,12 @@ const Pending = @import("pending_values.zig").Pending;
 /// (docs/instances.md), as for style_values.SharedText.
 pub const Text = struct {
     refs: u32 = 1,
+    /// GH #426: `nameHash(bytes)`, set by `create` - for a name, what a
+    /// record's lookup and the cascade's candidate sort compare before any
+    /// byte. 0 for a text made by `adopt` (a substitution's result), never
+    /// looked up by name. It sits in the padding after `refs`: a Text stays
+    /// 56 bytes.
+    hash: u32 = 0,
     allocator: Allocator,
     bytes: []u8,
     /// CSS Values 5 §8.7.2: where substitution brought tainted tokens into
@@ -42,7 +48,7 @@ pub const Text = struct {
     pub fn create(allocator: Allocator, bytes: []const u8) Allocator.Error!*Text {
         const self = try allocator.create(Text);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .bytes = try allocator.dupe(u8, bytes) };
+        self.* = .{ .allocator = allocator, .bytes = try allocator.dupe(u8, bytes), .hash = nameHash(bytes) };
         return self;
     }
 
@@ -77,6 +83,15 @@ pub const Text = struct {
         return .{ .text = self.bytes, .taint = self.taint };
     }
 };
+
+/// A custom property name's hash (Text.hash): integers compared before
+/// bytes, as Blink's AtomicString, WebKit's AtomString and Gecko's Atom
+/// compare names by a precomputed hash (lane cprop1 1d; a hash in the text
+/// rather than an interned id keeps the UA sheet's immutable, thread-shared
+/// texts valid with no table to own).
+pub fn nameHash(bytes: []const u8) u32 {
+    return @truncate(std.hash.Wyhash.hash(0x6e616d65, bytes));
+}
 
 /// A custom property declaration's value.
 pub const Specified = union(enum) {
@@ -210,13 +225,63 @@ pub const CustomProperties = struct {
     parent: ?*CustomProperties = null,
     /// The number of records `parent` chains through.
     ancestors: u8 = 0,
+    /// GH #426: the references caches hold on this record - the custom-
+    /// property store's entries and the matched-properties cache's kept
+    /// styles - each one also in `refs` (noteCacheHold). A record whose
+    /// `refs` equals it (links from records only caches hold aside) is held
+    /// by no element: none can present it as a parent again, so a store
+    /// entry keyed by it is dead (custom_store_cache.zig). Saturating: at
+    /// its maximum it stays there, and the store never takes it for dead.
+    cache_holds: u16 = 0,
     /// This record's own values, sorted by name (code units).
     entries: []Entry,
+    /// The entries' name hashes (Text.hash) in hash order, then each one's
+    /// entry index: `index[0..n]` hashes, `index[n..2n]` slots - what `find`
+    /// binary-searches before it compares any bytes, the entries keeping the
+    /// code-point order `merge` and `names` read (GH #426; +8 bytes an
+    /// entry; measured fastest at 16, 64 and 529 entries against a hash scan
+    /// and today's byte search, lane cprop1 1d).
+    index: []u32,
 
     pub const Entry = struct {
         name: *Text,
         value: ?*Text,
     };
+
+    comptime {
+        // `cache_holds` sits in the padding after `refs` and `ancestors`: a
+        // record stays 64 bytes on 64-bit targets.
+        if (@sizeOf(usize) == 8 and @sizeOf(CustomProperties) != 64) @compileError("CustomProperties grew past 64 bytes");
+    }
+
+    /// What this record alone keeps alive: its header, its entries and
+    /// index, and the value texts nothing else holds (a value shared with a
+    /// declaration or another record lives on without it).
+    pub fn byteSize(self: *const CustomProperties) usize {
+        var total = @sizeOf(CustomProperties) + self.entries.len * @sizeOf(Entry) + self.index.len * @sizeOf(u32);
+        for (self.entries) |e| if (e.value) |v| if (v.refs == 1) {
+            total += @sizeOf(Text) + v.bytes.len + v.taint.len * @sizeOf(substitution.TaintRange);
+        };
+        return total;
+    }
+
+    /// A cache took one of `record`'s references (it took the reference
+    /// itself too).
+    pub fn noteCacheHold(record: ?*CustomProperties) void {
+        const r = record orelse return;
+        if (r.cache_holds != std.math.maxInt(u16)) r.cache_holds += 1;
+    }
+
+    /// A cache is about to release one of `record`'s references.
+    pub fn noteCacheRelease(record: ?*CustomProperties) void {
+        const r = record orelse return;
+        if (r.cache_holds != std.math.maxInt(u16)) r.cache_holds -= 1;
+    }
+
+    /// Whether `cache_holds` is exact (it has never saturated).
+    pub fn cacheHoldsExact(self: *const CustomProperties) bool {
+        return self.cache_holds != std.math.maxInt(u16);
+    }
 
     /// WebKit Style::CustomPropertyData's limits.
     pub const max_ancestors = 4;
@@ -247,14 +312,51 @@ pub const CustomProperties = struct {
             }
         }
         const merged = try merge(allocator, inherited, changes);
+        errdefer releaseEntries(allocator, merged);
+        const index = try makeIndex(allocator, merged);
         if (base) |b| b.retain();
         self.* = .{
             .allocator = allocator,
             .parent = base,
             .ancestors = if (base) |b| b.ancestors + 1 else 0,
             .entries = merged,
+            .index = index,
         };
         return self;
+    }
+
+    /// `index` for `entries`: their name hashes sorted, each with its entry's
+    /// slot.
+    fn makeIndex(allocator: Allocator, entries: []const Entry) Allocator.Error![]u32 {
+        const n = entries.len;
+        const index = try allocator.alloc(u32, 2 * n);
+        for (entries, 0..) |e, i| {
+            // Every name is a Text.create'd one, its hash set.
+            if (comptime builtin.mode == .debug) invariant.assert(e.name.hash == nameHash(e.name.bytes), @src());
+            index[i] = e.name.hash;
+            index[n + i] = @intCast(i);
+        }
+        const Pairs = struct {
+            index: []u32,
+            n: usize,
+            pub fn lessThan(ctx: @This(), a: usize, b: usize) bool {
+                return ctx.index[a] < ctx.index[b];
+            }
+            pub fn swap(ctx: @This(), a: usize, b: usize) void {
+                std.mem.swap(u32, &ctx.index[a], &ctx.index[b]);
+                std.mem.swap(u32, &ctx.index[ctx.n + a], &ctx.index[ctx.n + b]);
+            }
+        };
+        std.sort.pdqContext(0, n, Pairs{ .index = index, .n = n });
+        return index;
+    }
+
+    fn releaseEntries(allocator: Allocator, entries: []Entry) void {
+        for (entries) |e| {
+            e.name.release();
+            if (e.value) |v| v.release();
+        }
+        allocator.free(entries);
     }
 
     /// `a` and `b` (both sorted) merged, `b` winning a shared name; every
@@ -312,11 +414,8 @@ pub const CustomProperties = struct {
     pub fn release(self: *CustomProperties) void {
         self.refs -= 1;
         if (self.refs != 0) return;
-        for (self.entries) |e| {
-            e.name.release();
-            if (e.value) |v| v.release();
-        }
-        self.allocator.free(self.entries);
+        releaseEntries(self.allocator, self.entries);
+        self.allocator.free(self.index);
         if (self.parent) |p| p.release();
         self.allocator.destroy(self);
     }
@@ -331,9 +430,14 @@ pub const CustomProperties = struct {
     };
 
     pub fn lookup(self: *const CustomProperties, name: []const u8) Lookup {
+        return self.lookupHashed(name, nameHash(name));
+    }
+
+    /// `lookup` for a name whose hash the caller holds (Text.hash).
+    pub fn lookupHashed(self: *const CustomProperties, name: []const u8, hash: u32) Lookup {
         var record: ?*const CustomProperties = self;
         while (record) |r| : (record = r.parent) {
-            if (r.find(name)) |e| return if (e.value) |v| .{ .value = v } else .invalid;
+            if (r.find(name, hash)) |e| return if (e.value) |v| .{ .value = v } else .invalid;
         }
         return .absent;
     }
@@ -346,16 +450,20 @@ pub const CustomProperties = struct {
         };
     }
 
-    fn find(self: *const CustomProperties, name: []const u8) ?*const Entry {
+    /// The entry for `name` (whose hash is `hash`): a binary search of the
+    /// sorted hashes, the bytes compared only where a hash matches.
+    fn find(self: *const CustomProperties, name: []const u8, hash: u32) ?*const Entry {
+        const n = self.entries.len;
+        const hashes = self.index[0..n];
         var lo: usize = 0;
-        var hi = self.entries.len;
+        var hi = n;
         while (lo < hi) {
             const mid = lo + (hi - lo) / 2;
-            switch (std.mem.order(u8, self.entries[mid].name.bytes, name)) {
-                .eq => return &self.entries[mid],
-                .lt => lo = mid + 1,
-                .gt => hi = mid,
-            }
+            if (hashes[mid] < hash) lo = mid + 1 else hi = mid;
+        }
+        while (lo < n and hashes[lo] == hash) : (lo += 1) {
+            const e = &self.entries[self.index[n + lo]];
+            if (std.mem.eql(u8, e.name.bytes, name)) return e;
         }
         return null;
     }

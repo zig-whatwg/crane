@@ -103,7 +103,15 @@ const crane_channel = @import("crane_channel");
 /// it. The platform maps each thread's alternate stack instead
 /// (platform.attachSignalStack, src/platform/kit/posix/signal_stack.zig);
 /// build.zig's thread-local block check (tools/thread_local_size.zig) holds it.
-pub const std_options: std.Options = .{ .log_level = .warn, .signal_stack_size = null };
+///
+/// The style update trace (GitHub #427, src/browser/style_updates.zig) logs
+/// at info in its own scope: compiled in, and printed only for a Browser
+/// whose trace CRANE_STYLE_UPDATE_TRACE=1 turned on (one branch otherwise).
+pub const std_options: std.Options = .{
+    .log_level = .warn,
+    .log_scope_levels = &.{.{ .scope = .style_updates, .level = .info }},
+    .signal_stack_size = null,
+};
 
 // ============================================================================
 // The crash report (GitHub #113)
@@ -2374,6 +2382,11 @@ pub fn main(init: std.process.Init) !u8 {
     const console_config = browser_cli.browserConfigWith(consoleOptions(options), if (proxy_rules) |*rules| rules else null, console_profile);
     const browser = try Browser.init(allocator, console_config);
     defer browser.deinit();
+    // CRANE_STYLE_UPDATE_TRACE=1: one stderr line per non-clean style update
+    // and per style generation move (GitHub #427), before the first page.
+    if (init.environ_map.get("CRANE_STYLE_UPDATE_TRACE")) |v| if (v.len != 0 and v[0] != '0') {
+        browser_mod.style_updates.enableTrace(browser) catch {};
+    };
     browser_cli.countTabs(browser);
     if (options.viewport) |vp| {
         if (browser.hostTraversableId()) |id| {
