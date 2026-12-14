@@ -112,9 +112,9 @@ pub const CrashKeep = struct {
     pub fn make(allocator: Allocator, browser: *host_bridge.Browser) ?*CrashKeep {
         const self = allocator.create(CrashKeep) catch return null;
         self.* = .{ .allocator = allocator };
-        const tabs = host_bridge.listTabs(browser, allocator) catch &.{};
-        defer if (tabs.len > 0) host_bridge.freeTabs(allocator, tabs);
-        for (tabs) |t| {
+        const listed: ?[]host_bridge.TabInfo = host_bridge.listTabs(browser, allocator) catch null;
+        defer if (listed) |tabs| host_bridge.freeTabs(allocator, tabs);
+        for (listed orelse &.{}) |t| {
             var arena_state = std.heap.ArenaAllocator.init(allocator);
             defer arena_state.deinit();
             const history = browser.navigationHistory(t.id, arena_state.allocator()) catch continue;
