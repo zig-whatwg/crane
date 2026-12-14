@@ -757,3 +757,211 @@ test "B2: while crashed, the browser answers from what it keeps - the window's b
         if (std.mem.eql(u8, cdp.stringAt(destroyed.value, "params.targetId").?, t)) break;
     }
 }
+
+/// `expression`'s string value on `session`, OWNED.
+fn evaluateString(client: *cdp.Client, session: []const u8, expression: []const u8) ![]u8 {
+    var buffer: [512]u8 = undefined;
+    const params = try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{expression});
+    const answer = try send(client, "Runtime.evaluate", params, session);
+    defer answer.deinit();
+    return testing.allocator.dupe(u8, cdp.stringAt(answer.value, "result.result.value") orelse return error.NotAString);
+}
+
+/// The navigation API keys of the tab's entries, "/"-joined.
+const keys_expression = "navigation.entries().map((e) => e.key).join('/')";
+
+/// One "/"-separated part of `keys`.
+fn keyAt(keys: []const u8, index: usize) []const u8 {
+    var it = std.mem.splitScalar(u8, keys, '/');
+    var i: usize = 0;
+    while (it.next()) |key| : (i += 1) if (i == index) return key;
+    return "";
+}
+
+/// Page.getNavigationHistory on `session`: the current index and each
+/// entry's id, url and transition type, as one line
+/// ("1|8 one.html typed|...").
+fn historyLine(client: *cdp.Client, session: []const u8, out: []u8) ![]const u8 {
+    const listed = try send(client, "Page.getNavigationHistory", "{}", session);
+    defer listed.deinit();
+    var w: std.Io.Writer = .fixed(out);
+    try w.print("{d}", .{cdp.at(listed.value, "result.currentIndex").?.integer});
+    for (cdp.at(listed.value, "result.entries").?.array.items) |e| {
+        const url = cdp.stringAt(e, "url").?;
+        try w.print("|{d} {s} {s}", .{ cdp.at(e, "id").?.integer, url[std.mem.lastIndexOfScalar(u8, url, '/').? + 1 ..], cdp.stringAt(e, "transitionType").? });
+    }
+    return w.buffered();
+}
+
+/// A tab of `site` with three entries - one, two, three - gone back to
+/// two, whose classic history state is {kept: 'two-state'}: Chrome's probe
+/// sequence (probe2.mjs "keys"/"navnav"). Its target and session, OWNED.
+fn threeEntries(f: *Fixture, site: *site_mod.Site) !struct { target: []u8, session: []u8 } {
+    var url_buffer: [96]u8 = undefined;
+    const target = try f.newTarget(try site.url(&url_buffer, "one"), null);
+    errdefer testing.allocator.free(target);
+    const session = try attach(f.client, target);
+    errdefer testing.allocator.free(session);
+    try evaluateOn(f.client, session, "document.title", "one");
+    for ([_][]const u8{ "two", "three" }) |name| {
+        var buffer: [160]u8 = undefined;
+        (try send(f.client, "Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, name)}), session)).deinit();
+        try evaluateOn(f.client, session, "document.title", name);
+    }
+    (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.back()\"}", session)).deinit();
+    try evaluateOn(f.client, session, "document.title", "two");
+    (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.replaceState({ kept: 'two-state' }, '')\"}", session)).deinit();
+    try evaluateOn(f.client, session, "[location.pathname, history.length, JSON.stringify(history.state), navigation.entries().length, navigation.currentEntry.index].join('|')", "/two.html|3|{\"kept\":\"two-state\"}|3|1");
+    return .{ .target = target, .session = session };
+}
+
+test "B3: Page.reload brings back the crashed tab's session history - its entries and their ids kept, the reloaded entry's document state started afresh (no classic state, a new navigation API key) and the rest kept, the navigation a reload - and back and forward go on through it" {
+    // Chrome 157 (wpt-results/lanes/crash420/evidence/probe/
+    // result2-chrome-keys.txt, result2-chrome-history.txt): after the reload
+    // two is /two.html of 3 at index 1 with history.state null, a new key in
+    // place of two's, one's and three's keys kept, navigation.activation
+    // "reload", the navigation timing type "reload" (performance.navigation
+    // .type 1); getNavigationHistory keeps every id and records two's
+    // transition as "reload"; back goes to one, then forward twice to three.
+    const site = try site_mod.Site.start(testing.allocator);
+    defer site.stop();
+    const f = try Fixture.start(testing.allocator, 2);
+    defer f.stop();
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    const tab = try threeEntries(f, site);
+    defer testing.allocator.free(tab.target);
+    defer testing.allocator.free(tab.session);
+    const a = tab.session;
+    const before = try evaluateString(f.client, a, keys_expression);
+    defer testing.allocator.free(before);
+    var before_buffer: [512]u8 = undefined;
+    const history_before = try historyLine(f.client, a, &before_buffer);
+
+    _ = try f.crash(f.client, a, tab.target, 1);
+    const reload = try sendOnly(f.client, "Page.reload", "{}", a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, reload);
+    }
+    try evaluateOn(f.client, a, "[location.pathname, history.length, JSON.stringify(history.state), navigation.entries().length, navigation.currentEntry.index, navigation.activation.navigationType, performance.getEntriesByType('navigation')[0].type, performance.navigation.type].join('|')", "/two.html|3|null|3|1|reload|reload|1");
+    const after = try evaluateString(f.client, a, keys_expression);
+    defer testing.allocator.free(after);
+    try testing.expectEqualStrings(keyAt(before, 0), keyAt(after, 0));
+    try testing.expect(!std.mem.eql(u8, keyAt(before, 1), keyAt(after, 1)));
+    try testing.expectEqual(@as(usize, 36), keyAt(after, 1).len);
+    try testing.expectEqualStrings(keyAt(before, 2), keyAt(after, 2));
+    // The same ids; two's transition is now "reload".
+    var expected_buffer: [512]u8 = undefined;
+    const expected = try std.mem.replaceOwned(u8, testing.allocator, history_before, "two.html typed", "two.html reload");
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, try historyLine(f.client, a, &expected_buffer));
+
+    (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.back()\"}", a)).deinit();
+    try evaluateOn(f.client, a, "[location.pathname, history.length, navigation.currentEntry.index, navigation.currentEntry.key === navigation.entries()[0].key, performance.getEntriesByType('navigation')[0].type].join('|')", "/one.html|3|0|true|back_forward");
+    const back = try evaluateString(f.client, a, "navigation.currentEntry.key");
+    defer testing.allocator.free(back);
+    try testing.expectEqualStrings(keyAt(before, 0), back);
+    (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.forward()\"}", a)).deinit();
+    try evaluateOn(f.client, a, "location.pathname", "/two.html");
+    (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.forward()\"}", a)).deinit();
+    try evaluateOn(f.client, a, "[location.pathname, history.length, navigation.currentEntry.index].join('|')", "/three.html|3|2");
+}
+
+test "B3: Page.navigate on a crashed tab pushes onto its kept session history after the current entry - the forward entry goes, the entries before it keep their ids, keys and classic state - as Chrome does (a crashed tab is not on its initial empty document)" {
+    // Chrome 157 (result2-chrome-navnav.txt): one, two, three, back to two
+    // with history.state {kept}, crash, Page.navigate four: /four.html of 3
+    // at index 2, history.state null, navigation.activation "push", one's
+    // and two's keys kept and a new one for four; getNavigationHistory
+    // lists one and two under their ids and four under a new one; back is
+    // two again, its state and key kept, activation "traverse".
+    const site = try site_mod.Site.start(testing.allocator);
+    defer site.stop();
+    const f = try Fixture.start(testing.allocator, 2);
+    defer f.stop();
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    const tab = try threeEntries(f, site);
+    defer testing.allocator.free(tab.target);
+    defer testing.allocator.free(tab.session);
+    const a = tab.session;
+    const before = try evaluateString(f.client, a, keys_expression);
+    defer testing.allocator.free(before);
+    var before_buffer: [512]u8 = undefined;
+    const history_before = try historyLine(f.client, a, &before_buffer);
+
+    _ = try f.crash(f.client, a, tab.target, 1);
+    var url_buffer: [96]u8 = undefined;
+    var buffer: [160]u8 = undefined;
+    const navigate = try sendOnly(f.client, "Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, "four")}), a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, navigate);
+    }
+    try evaluateOn(f.client, a, "[location.pathname, history.length, JSON.stringify(history.state), navigation.entries().length, navigation.currentEntry.index, navigation.activation.navigationType].join('|')", "/four.html|3|null|3|2|push");
+    const after = try evaluateString(f.client, a, keys_expression);
+    defer testing.allocator.free(after);
+    try testing.expectEqualStrings(keyAt(before, 0), keyAt(after, 0));
+    try testing.expectEqualStrings(keyAt(before, 1), keyAt(after, 1));
+    try testing.expect(!std.mem.eql(u8, keyAt(before, 2), keyAt(after, 2)));
+    // one and two under their ids, four under a new one at index 2.
+    var after_buffer: [512]u8 = undefined;
+    const history_after = try historyLine(f.client, a, &after_buffer);
+    try testing.expectEqualStrings("2", history_after[0..1]);
+    const kept_end = std.mem.indexOf(u8, history_before, "three.html").?;
+    const kept = history_before[1..std.mem.lastIndexOfScalar(u8, history_before[0..kept_end], '|').?];
+    try testing.expect(std.mem.indexOf(u8, history_after, kept) == 1);
+    try testing.expect(std.mem.endsWith(u8, history_after, "four.html typed"));
+    try testing.expect(std.mem.indexOf(u8, history_after, "three.html") == null);
+
+    (try send(f.client, "Runtime.evaluate", "{\"expression\":\"history.back()\"}", a)).deinit();
+    try evaluateOn(f.client, a, "[location.pathname, history.length, JSON.stringify(history.state), navigation.entries().length, navigation.currentEntry.index, navigation.activation.navigationType].join('|')", "/two.html|3|{\"kept\":\"two-state\"}|3|1|traverse");
+    const back = try evaluateString(f.client, a, "navigation.currentEntry.key");
+    defer testing.allocator.free(back);
+    try testing.expectEqualStrings(keyAt(before, 1), back);
+}
+
+test "B3: Page.navigateToHistoryEntry on a crashed tab brings it back at that entry - a traversal (back_forward) through its kept session history, its ids kept" {
+    // Chrome 157 (result2-chrome-navhistory.txt): one, two, three, crash,
+    // Page.navigateToHistoryEntry one's id: "Target crashed" for the waiting
+    // command, Inspector.targetReloadedAfterCrash, then /one.html of 3 with
+    // the navigation timing type back_forward; getNavigationHistory has the
+    // same ids at index 0.
+    const site = try site_mod.Site.start(testing.allocator);
+    defer site.stop();
+    const f = try Fixture.start(testing.allocator, 2);
+    defer f.stop();
+    (try send(f.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    var url_buffer: [96]u8 = undefined;
+    const t = try f.newTarget(try site.url(&url_buffer, "one"), null);
+    defer testing.allocator.free(t);
+    const a = try attach(f.client, t);
+    defer testing.allocator.free(a);
+    try evaluateOn(f.client, a, "document.title", "one");
+    for ([_][]const u8{ "two", "three" }) |name| {
+        var buffer: [160]u8 = undefined;
+        (try send(f.client, "Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, name)}), a)).deinit();
+        try evaluateOn(f.client, a, "document.title", name);
+    }
+    var before_buffer: [512]u8 = undefined;
+    const history_before = try historyLine(f.client, a, &before_buffer);
+    const first_id = history_before[2..std.mem.indexOfScalarPos(u8, history_before, 2, ' ').?];
+
+    const runaway = try f.crash(f.client, a, t, 1);
+    var buffer: [96]u8 = undefined;
+    const go = try sendOnly(f.client, "Page.navigateToHistoryEntry", try std.fmt.bufPrint(&buffer, "{{\"entryId\":{s}}}", .{first_id}), a);
+    {
+        var log: Log = .{};
+        defer log.deinit();
+        try log.until(f.client, go);
+        try testing.expect(isTargetCrashed(log.answer(runaway) orelse return error.HeldUnanswered));
+        const reloaded = log.indexOfEvent("Inspector.targetReloadedAfterCrash", a, 0) orelse return error.NoReloaded;
+        try testing.expect(reloaded > log.indexOfAnswer(runaway).?);
+        try testing.expect(isEmptyResult(log.answer(go).?));
+    }
+    try evaluateOn(f.client, a, "[location.pathname, history.length, performance.getEntriesByType('navigation')[0].type].join()", "/one.html,3,back_forward");
+    var after_buffer: [512]u8 = undefined;
+    const expected = try std.fmt.allocPrint(testing.allocator, "0{s}", .{history_before[1..]});
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, try historyLine(f.client, a, &after_buffer));
+}
