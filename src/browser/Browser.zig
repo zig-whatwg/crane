@@ -48,6 +48,7 @@
 //! - HTML Standard: Navigation and session history https://html.spec.whatwg.org/multipage/nav-history-apis.html
 
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const log = std.log.scoped(.browser);
 const engine = @import("engine");
@@ -323,9 +324,31 @@ pub const Browser = struct {
     /// await_promise): each is told its result when the promise settles, or
     /// that the Browser ended first.
     pending_evaluations: std.ArrayListUnmanaged(*PendingEvaluation) = .empty,
+    /// A test build's hold on `runEventLoopBlocking` (RunProbe), its type
+    /// chosen in the field: `void` in any other build - no byte, no
+    /// instruction, and nothing more for a release build to analyze ([ruling
+    /// flk441-1]'s form).
+    run_probe: if (builtin.is_test) RunProbe else void = if (builtin.is_test) .{} else {},
 
     /// A tab: its top-level traversable's browsing context id.
     pub const TabId = host_events.TabId;
+
+    /// What a test build holds `runEventLoopBlocking` with (`run_probe`;
+    /// named only in that field's test-build type): a thread held at the
+    /// wait's named step - after its first clock read, before its first turn
+    /// - as a thread descheduled on a loaded host is held there
+    /// (tests/browser/flk444_run_event_loop_blocking_test.zig, GH #444).
+    pub const RunProbe = struct {
+        /// Called with the call's `timeout_ms` at that step, on the
+        /// Browser's thread. Set before the call.
+        before_first_turn: ?RunHold = null,
+    };
+
+    /// `RunProbe.before_first_turn`.
+    pub const RunHold = struct {
+        context: *anyopaque,
+        call: *const fn (context: *anyopaque, timeout_ms: u64) void,
+    };
 
     fn logHeapAllocCallback(_: ?*anyopaque, partition: runtime.heap.PartitionId, size: usize, address: usize) void {
         platform.logHeapAlloc(platform.heap_zone_tag_base + @backingInt(partition), size, address);
@@ -1091,6 +1114,9 @@ pub const Browser = struct {
     /// - A task is posted from another thread
     /// - The timeout expires
     ///
+    /// At least one turn runs, whatever the clock says when it starts: the
+    /// deadline is checked after each turn, never before the first.
+    ///
     /// @param timeout_ms Maximum time to run the loop. Pass 0 for single non-blocking check.
     /// @return true if work was performed, false if timeout with no work
     pub fn runEventLoopBlocking(self: *Browser, timeout_ms: u64) !bool {
@@ -1100,25 +1126,36 @@ pub const Browser = struct {
         const start_time = clock.monotonicMillis();
         const deadline = start_time + @as(i64, @intCast(timeout_ms));
         var did_work = false;
+        // A test build's hold at this step (`run_probe`).
+        if (comptime builtin.is_test) if (self.run_probe.before_first_turn) |hold| hold.call(hold.context, timeout_ms);
 
+        // The first turn runs before any deadline check (GH #444, [ruling
+        // flk444-1]): (0) is the single non-blocking check its doc promises,
+        // and a thread that lost its whole budget between the clock read
+        // above and the turn - descheduled on a loaded host - still ends the
+        // task its caller meant to end. Checked first, the deadline let such
+        // a call run no turn at all: (0) never ran one, and oom418's
+        // reservations test found a write's storage reservation still held,
+        // once in about 20,000 loaded runs.
+        var now = start_time;
         while (true) {
             // A crashed Browser's loop runs nothing more (`crashed`).
             if (event_loop.agentKilled()) break;
-            const now = clock.monotonicMillis();
-            if (now >= deadline) {
-                break;
-            }
 
-            const remaining: u64 = @intCast(deadline - now);
-
-            // Run one iteration of the event loop with blocking
-            // This will block up to `remaining` ms waiting for work
+            // Run one iteration of the event loop with blocking. This will
+            // block up to `remaining` ms waiting for work - not at all once
+            // the deadline has passed: a non-blocking check.
+            const remaining: u64 = if (now >= deadline) 0 else @intCast(deadline - now);
             if (event_loop.runOnceBlocking(remaining)) {
                 did_work = true;
             }
 
             // If no more pending work, exit early
             if (!event_loop.hasPendingWork()) {
+                break;
+            }
+            now = clock.monotonicMillis();
+            if (now >= deadline) {
                 break;
             }
         }
@@ -1490,6 +1527,21 @@ pub const Browser = struct {
         return .{ .entries = out, .current = current };
     }
 
+    /// A traversable's top-level session history saved past its documents
+    /// (html.navigation.joint_history.Saved; GH #420): what the browser
+    /// keeps of a tab whose renderer crashed, for the tab that revives it
+    /// (`CreateTabOptions.restore`).
+    pub const SavedHistory = html_mod.navigation.joint_history.Saved;
+
+    /// Traversable `id`'s session history, saved in `allocator`
+    /// (`SavedHistory`, owned: its `deinit`): its own entries, without
+    /// their documents. On the crashed tab's Browser, before it ends.
+    pub fn saveSessionHistory(self: *Browser, id: u64, allocator: std.mem.Allocator) !SavedHistory {
+        const bc = self.openTraversable(id) orelse return error.NoSuchTraversable;
+        const history = try bc.ensureHistoryEntries(&historyDocumentInfo);
+        return history.saveTopLevel(allocator);
+    }
+
     /// The browser prunes traversable `id`'s history to its current step
     /// (Chrome's NavigationController::PruneAllButLastCommitted, CDP's
     /// Page.resetNavigationHistory): joint_history.pruneAllButCurrent. False
@@ -1670,7 +1722,19 @@ pub const Browser = struct {
         /// Target.createTarget answered before the tab is made (GH #130).
         /// Null: a new one.
         reserved_id: ?TabId = null,
+        /// A session history the tab takes in place of its initial entry
+        /// (`SavedHistory`, borrowed): a tab revived after its renderer
+        /// crashed (GH #420), whose entries Chrome's NavigationController
+        /// kept. `url` is then not navigated to: the tab waits for the
+        /// host's reload, navigation or traversal.
+        restore: ?*const SavedHistory = null,
+        /// What the restored current entry keeps (`RestoreCurrent`):
+        /// `afresh` for the tab the host reloads next (Page.reload of a
+        /// crashed tab).
+        restore_current: RestoreCurrent = .kept,
     };
+
+    pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
 
     /// Open a tab: HTML "create a fresh top-level traversable" - "create a
     /// new top-level traversable" with a null opener, so a browsing context
@@ -1730,9 +1794,27 @@ pub const Browser = struct {
         // parks at the observer's hold point, after beforeunload and before
         // its fetch (N3), until `releaseTab`.
         if (options.hold_first_navigation) try self.paused_tabs.append(self.allocator, id);
+        if (options.restore) |saved| {
+            try self.restoreHistory(bc, saved, options.restore_current);
+            return id;
+        }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
         try ctx.navigate(serialized);
         return id;
+    }
+
+    /// `CreateTabOptions.restore` for the new tab `bc`: its initial entry
+    /// gives way to the saved history, and its initial about:blank document
+    /// - which it shows until the host's reload, navigation or traversal
+    /// replaces it - is no longer "initial about:blank", so a navigation
+    /// from it pushes after the restored current entry (Chrome 157,
+    /// wpt-results/lanes/crash420/evidence/probe/result2-chrome-navnav.txt;
+    /// [ruling crash420-8]).
+    fn restoreHistory(self: *Browser, bc: *html_mod.BrowsingContext, saved: *const SavedHistory, current: RestoreCurrent) !void {
+        _ = self;
+        const history = try bc.ensureHistoryEntries(&historyDocumentInfo);
+        try history.restore(bc.id, saved, current);
+        if (bc.getActiveDocument()) |document| @import("dom").document_lifecycle.clearInitialAboutBlank(@ptrCast(@alignCast(document)));
     }
 
     pub const CloseTabOptions = struct {
@@ -2456,4 +2538,11 @@ test "Browser - basic lifecycle" {
 
     try testing.expect(browser.isInitialized());
     try testing.expect(browser.getAgent() != null);
+}
+
+comptime {
+    // No byte of a Browser outside a test build (`Browser.run_probe`), and
+    // no instruction: its hold is called only under `comptime
+    // builtin.is_test` (`Browser.runEventLoopBlocking`).
+    if (!builtin.is_test) std.debug.assert(@sizeOf(@FieldType(Browser, "run_probe")) == 0);
 }

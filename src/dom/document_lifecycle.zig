@@ -54,6 +54,8 @@ pub const Implementation = struct {
     mark_initial_about_blank: *const fn (document: *runtime.Instance) void,
     /// `document` "is initial about:blank" - the flag alone (`setIsInitialAboutBlank`).
     set_is_initial_about_blank: *const fn (document: *runtime.Instance) void,
+    /// `document` is not "initial about:blank" (`clearInitialAboutBlank`).
+    clear_initial_about_blank: *const fn (document: *runtime.Instance) void,
     is_unloading: *const fn (document: *runtime.Instance) bool,
     fire_beforeunload: *const fn (document: *runtime.Instance, unload_prompt_shown: bool) BeforeUnloadResult,
     unload: *const fn (document: *runtime.Instance, destroy: UnloadDestroy, timing: ?*UnloadTimingInfo) void,
@@ -279,6 +281,23 @@ pub fn markInitialAboutBlank(document: *runtime.Instance) void {
 pub fn setIsInitialAboutBlank(document: *runtime.Instance) void {
     const impl = implementation.get() orelse return;
     impl.set_is_initial_about_blank(document);
+}
+
+/// USER AGENT, not HTML: a tab revived after its renderer crashed (GH #420)
+/// shows a new traversable's initial about:blank `document` while its
+/// session history is the crashed tab's restored one
+/// (Browser.CreateTabOptions.restore) - which is not "initial about:blank"
+/// for "navigate" step 13: a navigation from it pushes after the restored
+/// current entry. Chrome 157 (wpt-results/lanes/crash420/evidence/probe/
+/// result2-chrome-navnav.txt): a tab at two of one, two, three crashes, and
+/// Page.navigate four makes one, two, four at index 2, navigationType
+/// "push" - a crashed frame is not on its initial empty document
+/// (FrameTreeNode::is_on_initial_empty_document stays false). The flag
+/// alone. Only Browser.createTab's restore path calls it ([ruling
+/// crash420-8]).
+pub fn clearInitialAboutBlank(document: *runtime.Instance) void {
+    const impl = implementation.get() orelse return;
+    impl.clear_initial_about_blank(document);
 }
 
 /// Whether `document`'s unload counter is above zero - it is firing
