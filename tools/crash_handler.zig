@@ -22,7 +22,8 @@
 //!   line before it arms the deadline, and the deadline writes that line
 //!   before it ends the process (`keepDeadlineLine`, GH #433): a stall
 //!   longer than the deadline before the report's first write no longer
-//!   erases the whole report.
+//!   erases the whole report. The deadline's own backstops never abort that
+//!   write while the kernel holds it (`armBackstops`, GH #457).
 //! - Chrome's crash model (queue 268a, 270; [ruling infra1-6], -7, -8): at
 //!   start-up `installSignalHandlers` records every loaded module (start,
 //!   span, build ID, Crane's or not: `recordImages`, never asked of the
@@ -38,6 +39,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const root = @import("root");
 
 pub const issues_url = "https://github.com/zig-whatwg/crane/issues";
 pub const issue_url = "https://github.com/zig-whatwg/crane/issues/new";
@@ -1484,7 +1486,8 @@ pub fn armFatalDeadline(seconds: u32) void {
     if (len != 0 and len != DeadlineLine.claimed) {
         // SA_RESETHAND: SIGALRM has its default action again while the
         // handler runs, and SA_NODEFER leaves it unblocked, so the handler's
-        // backstop alarm and its closing raise both end the process.
+        // hard backstop and its closing raise both end the process
+        // (`armBackstops`).
         const act: std.posix.Sigaction = .{
             .handler = .{ .handler = writeDeadlineLine },
             .mask = std.posix.sigemptyset(),
@@ -1575,21 +1578,116 @@ fn keepCrashLine(info: BuildInfo, kind: CrashKind) void {
 }
 
 /// The deadline's SIGALRM handler (installed by `armFatalDeadline` when a
-/// line is kept), on whichever thread the signal reaches. It arms a
-/// one-second backstop first, so nothing here waits without a bound; writes
-/// the kept line and the note only if stderr takes a write now - a full pipe
-/// loses the line but never holds the process; then raises SIGALRM, whose
-/// default action ends the process as the deadline always has.
-/// Async-signal-safe: alarm/setitimer, poll, write, raise.
+/// line is kept), on whichever thread the signal reaches. It arms its
+/// backstops first (`armBackstops`), so nothing here waits without a bound;
+/// writes the kept line and the note only if stderr takes a write now - a
+/// full pipe loses the line but never holds the process; then raises
+/// SIGALRM, whose default action ends the process as the deadline always
+/// has. Async-signal-safe: sigaction, sigprocmask, alarm/setitimer,
+/// timer_create/timer_settime, poll, write, raise.
 fn writeDeadlineLine(_: std.posix.SIG) callconv(.c) void {
-    setAlarm(1);
+    armBackstops();
     const len = deadline_line.len.load(.acquire);
     if (len != 0 and len != DeadlineLine.claimed and stderrTakesAWrite()) {
-        _ = std.posix.system.write(std.posix.STDERR_FILENO, &deadline_line.bytes, len);
-        _ = std.posix.system.write(std.posix.STDERR_FILENO, deadline_note.ptr, deadline_note.len);
+        _ = deadlineWrite(std.posix.STDERR_FILENO, &deadline_line.bytes, len);
+        _ = deadlineWrite(std.posix.STDERR_FILENO, deadline_note.ptr, deadline_note.len);
     }
     std.posix.raise(.ALRM) catch {};
 }
+
+/// The deadline handler's backstops (GH #457, [rulings flk457-1, -2]).
+///
+/// The line's write can wait in the kernel. On a loaded Linux host it waited
+/// in the ext4 journal (state D, wchan wait_transaction_locked or
+/// do_get_write_access: the mtime update's journal handle) for up to 3.2 s.
+/// No signal cuts such a wait, and when it ends a write with a FATAL signal
+/// pending copies nothing (generic_perform_write's fatal_signal_pending,
+/// Linux mm/filemap.c). The one backstop this handler had - SIGALRM at its
+/// default action after one second - so lost the line in 131 of 4,820 runs
+/// of a loaded census and ended none of them sooner. Now:
+/// - the HARD backstop, `hard_backstop_s`: SIGALRM at its default action
+///   (SA_RESETHAND restored it on entry), by ITIMER_REAL, on both systems.
+///   A fatal signal ends a killable wait too (dirty-page throttling in
+///   balance_dirty_pages, a dead NFS server), so nothing outlives it; a line
+///   the kernel holds longer than it is lost.
+/// - the SOFT backstop, one second, Linux only: a POSIX timer that raises
+///   SIGVTALRM at this thread alone, caught by `endAtBackstop`, which raises
+///   SIGALRM. A caught signal never aborts a write the kernel holds: the
+///   write lands when the wait ends, and the process ends then. It still
+///   interrupts an interruptible wait (a terminal, a socket) at one second.
+///   SIGVTALRM because nothing else in Crane's processes raises it: no
+///   ITIMER_VIRTUAL and no SIGVTALRM in src/, tools/, V8 (its sampler uses
+///   SIGPROF) or the C libraries Crane builds (curl, BoringSSL, mbedTLS,
+///   zlib, zstd and the rest under zig-pkg/).
+/// macOS has the hard backstop only: it has no second wall-clock timer that
+/// raises a signal (no timer_create; ITIMER_VIRTUAL and ITIMER_PROF count
+/// CPU time, which a thread asleep in the kernel never spends), so there an
+/// interruptible wait ends at `hard_backstop_s`, not at one second. XNU
+/// splits the waits as Linux does (bsd/kern/kern_sig.c psignal_internal): a
+/// signal whose default action kills "needs to act like SIGKILL" and calls
+/// thread_abort, which aborts interruptible and abort-safe waits but not
+/// THREAD_UNINT ones; a caught signal calls thread_abort_safely, which
+/// aborts abort-safe (PCATCH) sleeps only.
+fn armBackstops() void {
+    setAlarm(hard_backstop_s);
+    if (comptime is_linux) armSoftBackstop();
+}
+
+/// The hard backstop's delay after the deadline (`armBackstops`): above
+/// every hold of the line's write that two loaded censuses on a Linux build
+/// host saw (GH #457: 188 of 10,132 runs held it past one second; median
+/// 1.5 s, 11 past 2 s, the longest 3.24 s). A line the kernel holds longer
+/// is lost, and a killable wait lasts at most this long past the deadline.
+const hard_backstop_s: u32 = 4;
+
+/// The soft backstop (`armBackstops`): SIGVTALRM at this thread
+/// (SIGEV_THREAD_ID: a process-directed signal could reach another thread,
+/// whose ending would make the held write copy nothing) in one second.
+fn armSoftBackstop() void {
+    const linux = std.os.linux;
+    const act: std.posix.Sigaction = .{
+        .handler = .{ .handler = endAtBackstop },
+        .mask = std.posix.sigemptyset(),
+        .flags = std.posix.SA.RESETHAND | std.posix.SA.NODEFER,
+    };
+    std.posix.sigaction(.VTALRM, &act, null);
+    var vtalrm = std.posix.sigemptyset();
+    std.posix.sigaddset(&vtalrm, .VTALRM);
+    std.posix.sigprocmask(std.posix.SIG.UNBLOCK, &vtalrm, null);
+    // The kernel's struct sigevent (64 bytes): the value, the signal, the
+    // notification, then the union whose first int is SIGEV_THREAD_ID's tid.
+    const KernelSigevent = extern struct {
+        value: usize = 0,
+        signo: i32,
+        notify: i32,
+        tid: i32,
+        pad: [11]i32 = @splat(0),
+    };
+    const sigev_thread_id = 4;
+    var event: KernelSigevent = .{ .signo = @intCast(@backingInt(std.posix.SIG.VTALRM)), .notify = sigev_thread_id, .tid = linux.gettid() };
+    var timer: i32 = 0;
+    if (linux.errno(linux.syscall3(.timer_create, @backingInt(linux.CLOCK.MONOTONIC), @intFromPtr(&event), @intFromPtr(&timer))) != .SUCCESS) return;
+    const one_second: linux.itimerspec = .{ .it_interval = .{ .sec = 0, .nsec = 0 }, .it_value = .{ .sec = 1, .nsec = 0 } };
+    _ = linux.syscall4(.timer_settime, @as(usize, @bitCast(@as(isize, timer))), 0, @intFromPtr(&one_second), 0);
+}
+
+/// The soft backstop's handler: ends the process by SIGALRM, at its default
+/// action (the deadline's handler was installed with SA_RESETHAND) and
+/// unblocked here (a thread may block it).
+fn endAtBackstop(_: std.posix.SIG) callconv(.c) void {
+    var alrm = std.posix.sigemptyset();
+    std.posix.sigaddset(&alrm, .ALRM);
+    std.posix.sigprocmask(std.posix.SIG.UNBLOCK, &alrm, null);
+    std.posix.raise(.ALRM) catch {};
+}
+
+/// The deadline's writes: write(2) itself, unless the program's root declares
+/// `crash_handler_deadline_write` - a test seam, as std's own
+/// `std_options_debug_io` is. tests/cli/crash_fixture.zig declares it to hold
+/// the line's write as a loaded host's kernel held it (GH #457). Chosen at
+/// compile time: no program Crane ships declares it.
+// hasdecl: the root module; tests/cli/crash_fixture.zig declares crash_handler_deadline_write pub, and no shipped program's root declares it
+const deadlineWrite = if (@hasDecl(root, "crash_handler_deadline_write")) root.crash_handler_deadline_write else std.posix.system.write;
 
 /// Whether stderr takes a write without waiting: poll's POLLOUT with no error
 /// or hang-up (a write to a pipe whose reader is gone raises SIGPIPE).
