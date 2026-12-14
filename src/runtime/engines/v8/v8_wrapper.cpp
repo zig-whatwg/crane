@@ -24045,13 +24045,29 @@ class CraneInspectorSession final : public v8_inspector::V8Inspector::Channel {
 public:
     using Send = void (*)(void* host, const uint8_t* utf8, size_t length);
 
-    CraneInspectorSession(CraneInspector* owner, int group, Send send, void* host)
+    /// `state` and `state_length` default to no saved state, so the existing
+    /// call (v8_InspectorSession_New, engine.inspectorConnect) is unchanged:
+    /// it still connects with an empty StringView, as before GH #420; only
+    /// v8_InspectorSession_NewWithState passes a state ([ruling crash420-6]).
+    CraneInspectorSession(CraneInspector* owner, int group, Send send, void* host,
+                          const uint8_t* state = nullptr, size_t state_length = 0)
         : owner_(owner), group_(group), send_(send), host_(host) {
         if (owner->inspector()) {
-            session_ = owner->inspector()->connect(group, this, v8_inspector::StringView(),
+            // A saved state (engine.inspectorConnectWithState): V8's session
+            // restores its agents from it (V8InspectorSessionImpl's
+            // savedState; GH #420).
+            v8_inspector::StringView saved = state ? v8_inspector::StringView(state, state_length) : v8_inspector::StringView();
+            session_ = owner->inspector()->connect(group, this, saved,
                                                    v8_inspector::V8Inspector::kFullyTrusted,
                                                    v8_inspector::V8Inspector::kNotWaitingForDebugger);
         }
+    }
+
+    /// The session's state (V8InspectorSession::state()), to `sink`.
+    void State(Send sink, void* sink_host) {
+        if (!session_) return;
+        std::vector<uint8_t> state = session_->state();
+        sink(sink_host, state.data(), state.size());
     }
 
     ~CraneInspectorSession() override {
@@ -24414,6 +24430,24 @@ CraneInspectorSession* v8_InspectorSession_New(CraneInspector* inspector, int gr
 
 void v8_InspectorSession_Delete(CraneInspectorSession* session) {
     delete session;
+}
+
+/// engine.inspectorConnectWithState: a session restored from `state` (CBOR,
+/// BORROWED for the call).
+CraneInspectorSession* v8_InspectorSession_NewWithState(CraneInspector* inspector, int group, CraneInspectorSession::Send send, void* host,
+                                                       const uint8_t* state, size_t state_length) {
+    if (!inspector || !send || !state) return nullptr;
+    auto* session = new CraneInspectorSession(inspector, group, send, host, state, state_length);
+    if (!session->ok()) {
+        delete session;
+        return nullptr;
+    }
+    return session;
+}
+
+/// engine.inspectorSessionState: the session's state, to `sink`.
+void v8_InspectorSession_State(CraneInspectorSession* session, CraneInspectorSession::Send sink, void* sink_host) {
+    if (session && sink) session->State(sink, sink_host);
 }
 
 void v8_InspectorSession_Dispatch(CraneInspectorSession* session, const uint8_t* json, size_t length) {

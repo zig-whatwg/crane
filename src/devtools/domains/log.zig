@@ -26,7 +26,13 @@ pub const State = struct {
     enabled: bool = false,
     /// Log.startViolationsReport's thresholds were asked for.
     violations: bool = false,
+    /// Those thresholds, as subscribed: what a crashed tab's reload
+    /// subscribes again (GH #420; Blink keeps them in the agent's state).
+    /// OWNED.
+    settings: std.ArrayListUnmanaged(Setting) = .empty,
 };
+
+pub const Setting = struct { violation: perf.Violation, threshold_ns: i64 };
 
 /// InspectorLogAgent::enable (third_party/blink/renderer/core/inspector/
 /// inspector_log_agent.cc, BSD): already enabled, nothing more; otherwise
@@ -51,6 +57,7 @@ pub fn sessionEnded(session: *PageSession) void {
 }
 
 fn unsubscribe(session: *PageSession) void {
+    session.states.Log.settings.clearAndFree(session.allocator);
     if (!session.states.Log.violations) return;
     session.states.Log.violations = false;
     const browser = session.browser orelse return;
@@ -76,10 +83,12 @@ pub fn startViolationsReport(session: *PageSession, params: L.startViolationsRep
     const monitor = perf.Monitor.of(browser.scope) catch return session.fail("Violations are not supported for this target");
     monitor.unsubscribeAll(session);
     session.states.Log.violations = true;
+    session.states.Log.settings.clearRetainingCapacity();
     for (params.config) |setting| {
         const violation = perf.Violation.ofName(@tagName(setting.name)) orelse continue;
         const threshold_ns: i64 = @intFromFloat(setting.threshold * std.time.ns_per_ms);
         try monitor.subscribe(.{ .context = session, .tab = session.tab, .report = onViolation }, violation, threshold_ns);
+        try session.states.Log.settings.append(session.allocator, .{ .violation = violation, .threshold_ns = threshold_ns });
     }
     return .{};
 }
@@ -541,4 +550,43 @@ test "parked pages are as many as the back/forward cache keeps, the oldest leavi
     storage.committed(allocator, 1, .{ .document = &docs[1], .generation = 2 }, .regular, false, 1);
     storage.committed(allocator, 1, .{ .document = &docs[1], .generation = 3 }, .regular, true, 1);
     try std.testing.expectEqual(@as(usize, 0), Seen.of(&storage, 1).count);
+}
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// InspectorLogAgent's state: enabled, and the violation thresholds
+/// subscribed.
+pub const Carry = struct {
+    enabled: bool = false,
+    violations: bool = false,
+    /// OWNED.
+    settings: std.ArrayListUnmanaged(Setting) = .empty,
+};
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    const s = &session.states.Log;
+    carry.* = .{ .enabled = s.enabled, .violations = s.violations, .settings = s.settings };
+    s.settings = .empty;
+}
+
+/// Enabled again - the new Browser's tab has no kept entries to replay - and
+/// subscribed to the same thresholds.
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    session.states.Log.enabled = carry.enabled;
+    if (!carry.violations) return;
+    const browser = session.browser orelse return;
+    const monitor = perf.Monitor.of(browser.scope) catch return;
+    session.states.Log.violations = true;
+    for (carry.settings.items) |setting| {
+        monitor.subscribe(.{ .context = session, .tab = session.tab, .report = onViolation }, setting.violation, setting.threshold_ns) catch continue;
+    }
+    session.states.Log.settings = carry.settings;
+    carry.settings = .empty;
+}
+
+pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
+    carry.settings.deinit(allocator);
+    carry.* = .{};
 }

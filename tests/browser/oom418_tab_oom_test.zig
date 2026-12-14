@@ -26,6 +26,7 @@ const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
 const platform = @import("platform");
 const storage = @import("storage");
+const host_events = browser_mod.host_events;
 
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 });
 
@@ -151,12 +152,11 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
     try testing.expect(n > 0);
 }
 
-/// Script on a Browser's own thread (`BrowserHost.call`), its page made on an
-/// http origin first when `html` is given (conc1_profile_storage_checkpoint_
-/// test's shape): `source`'s completion value as a boolean.
+/// Script on a Browser's own thread (`BrowserHost.call`), in the page
+/// `openPage` made on an http origin: `source`'s completion value as a
+/// boolean.
 const StorageJob = struct {
     source: []const u8 = "true",
-    html: ?[]const u8 = null,
     result: bool = false,
     failure: ?anyerror = null,
 
@@ -170,11 +170,6 @@ const StorageJob = struct {
     }
 
     fn steps(self: *StorageJob, b: *Browser) !void {
-        if (self.html) |html| {
-            try b.navigateWithOptions(page_url, .window, .{ .skip_load = true });
-            const page = b.current_context orelse return error.NoPage;
-            try page.loadHTML(html, .{ .base_url = page_url });
-        }
         const page = b.current_context orelse return error.NoPage;
         const text = try page.evaluateScriptToString(self.source, testing.allocator);
         defer testing.allocator.free(text);
@@ -185,6 +180,210 @@ const StorageJob = struct {
 fn storageCall(host: *BrowserHost, job: *StorageJob) !void {
     try host.call(job, StorageJob.run);
     if (job.failure) |err| return err;
+}
+
+/// `host`'s Browser shows a page at `StorageJob.page_url`, made from an empty
+/// document, once this returns: its document committed and its load event
+/// ran. `hold`: the adversary of the test that proves it waits
+/// (`CommitHold`), null everywhere else.
+///
+/// The command (`PageOpen.start`) only starts the page's navigation: its job
+/// runs inside a task of the Browser's loop, where Context.loadHTML does not
+/// spin the loop ("A load asked for from inside a task of the page's loop ...
+/// only starts the navigation: its tasks run after the one that asked",
+/// Context.loadByNavigating), and the commit is a later step. A command
+/// posted before that step runs ran in the initial about:blank document,
+/// whose opaque origin has no storage key, so its localStorage threw
+/// SecurityError (HTML 12.2.3 step 3) - GH #442, on a loaded host. So the
+/// command's job listens to the Browser's navigation milestones
+/// (host_events `navigation`), and this thread waits on the futex the page's
+/// load sets - no sleep, the deadline a failure guard only - then takes the
+/// listener off with one more command, after which every later command runs
+/// in the page.
+fn openPage(host: *BrowserHost, hold: ?*CommitHold) !void {
+    var open: PageOpen = .{};
+    try host.call(&open, PageOpen.start);
+    defer if (open.listening) host.call(&open, PageOpen.stop) catch {};
+    if (open.failure) |err| return err;
+    if (hold) |adversary| {
+        adversary.opener_waiting.store(1, .release);
+        testing.io.futexWake(u32, &adversary.opener_waiting.raw, std.math.maxInt(u32));
+    }
+    try open.waitForLoad();
+}
+
+/// `openPage`'s command and its listener. The listener runs on the Browser's
+/// thread; `state` is the futex word the test thread waits on.
+const PageOpen = struct {
+    /// The fresh traversable the command made (Browser thread).
+    navigable: u64 = 0,
+    /// The listener is on the Browser's list: `stop` takes it off.
+    listening: bool = false,
+    failure: ?anyerror = null,
+    /// The document the page's navigation committed at `StorageJob.page_url`,
+    /// and its slab generation (the Browser's thread only).
+    committed: ?*anyopaque = null,
+    committed_generation: u64 = 0,
+    state: std.atomic.Value(u32) = .init(loading),
+
+    const loading: u32 = 0;
+    const loaded: u32 = 1;
+    /// The navigation ended without the page: aborted, or an error page.
+    const not_shown: u32 = 2;
+
+    /// The most a page's load may take: a guard only.
+    const load_guard_ms: u64 = 30_000;
+
+    fn listener(self: *PageOpen) host_events.Listener {
+        return .{ .context = self, .on_event = onEvent };
+    }
+
+    fn start(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *PageOpen = @ptrCast(@alignCast(ctx.?));
+        self.startSteps(b) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn startSteps(self: *PageOpen, b: *Browser) !void {
+        try b.navigateWithOptions(StorageJob.page_url, .window, .{ .skip_load = true });
+        const page = b.current_context orelse return error.NoPage;
+        const traversable = page.browsing_context orelse return error.NoPage;
+        self.navigable = traversable.id;
+        try b.addListener(self.listener());
+        self.listening = true;
+        try page.loadHTML("<!doctype html><body></body>", .{ .base_url = StorageJob.page_url });
+    }
+
+    fn stop(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *PageOpen = @ptrCast(@alignCast(ctx.?));
+        b.removeListener(self.listener());
+    }
+
+    fn onEvent(context: *anyopaque, event: *const host_events.Event) void {
+        const self: *PageOpen = @ptrCast(@alignCast(context));
+        const milestone = switch (event.*) {
+            .navigation => |milestone| milestone,
+            else => return,
+        };
+        if (milestone.navigable_id != self.navigable) return;
+        switch (milestone.event) {
+            .committed => |committed| {
+                // The traversable's initial about:blank, made with it.
+                if (committed.kind == .initialization) return;
+                if (committed.error_page or !std.mem.eql(u8, committed.url, StorageJob.page_url)) return self.finish(not_shown);
+                self.committed = committed.document.document;
+                self.committed_generation = committed.document.generation;
+            },
+            .load => |load| if (self.committed) |document| {
+                if (document == load.document.document and self.committed_generation == load.document.generation) self.finish(loaded);
+            },
+            .aborted => self.finish(not_shown),
+            else => {},
+        }
+    }
+
+    fn finish(self: *PageOpen, state: u32) void {
+        self.state.store(state, .release);
+        testing.io.futexWake(u32, &self.state.raw, std.math.maxInt(u32));
+    }
+
+    /// Until the page's load, woken by `finish`.
+    fn waitForLoad(self: *PageOpen) !void {
+        const deadline = platform.monotonicNow().ns + load_guard_ms * std.time.ns_per_ms;
+        while (self.state.load(.acquire) == loading) {
+            if (platform.monotonicNow().ns >= deadline) return error.PageNotLoaded;
+            const slice: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } };
+            testing.io.futexWaitTimeout(u32, &self.state.raw, loading, slice) catch {};
+        }
+        if (self.state.load(.acquire) != loaded) return error.PageNotShown;
+    }
+};
+
+/// A Browser thread that gets to its page's commit late, made deterministic
+/// (GH #442): a listener of the Browser's navigation milestones (host_events
+/// `navigation`) holds the thread at the page's `ready_to_commit` until
+/// another command has been posted to the Browser - the next command, which
+/// a loaded host lets the test thread post before the Browser's thread runs
+/// the commit - or until the opener waits for the page (`openPage`).
+const CommitHold = struct {
+    /// The Browser it listens to (`add`, on its thread).
+    browser: ?*Browser = null,
+    /// Set by `openPage` as it starts waiting for the page; the hold's wake.
+    opener_waiting: std.atomic.Value(u32) = .init(0),
+    /// It heard the page's ready_to_commit (the Browser's thread; read after
+    /// a later command on it).
+    saw_ready: bool = false,
+    /// Nothing ended the hold within `hold_guard_ms`: a failure.
+    expired: bool = false,
+
+    /// The most the hold lasts: a guard only - a command or the opener's
+    /// wait ends it at once.
+    const hold_guard_ms: u64 = 10_000;
+
+    fn listener(self: *CommitHold) host_events.Listener {
+        return .{ .context = self, .on_event = onEvent };
+    }
+
+    fn add(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *CommitHold = @ptrCast(@alignCast(ctx.?));
+        self.browser = b;
+        b.addListener(self.listener()) catch {};
+    }
+
+    fn remove(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *CommitHold = @ptrCast(@alignCast(ctx.?));
+        b.removeListener(self.listener());
+    }
+
+    fn onEvent(context: *anyopaque, event: *const host_events.Event) void {
+        const self: *CommitHold = @ptrCast(@alignCast(context));
+        const milestone = switch (event.*) {
+            .navigation => |milestone| milestone,
+            else => return,
+        };
+        const ready = switch (milestone.event) {
+            .ready_to_commit => |ready| ready,
+            else => return,
+        };
+        if (!std.mem.eql(u8, ready.url, StorageJob.page_url)) return;
+        self.saw_ready = true;
+        const sink = self.browser.?.event_loop.?.taskSink();
+        const deadline = platform.monotonicNow().ns + hold_guard_ms * std.time.ns_per_ms;
+        // Each millisecond the sink is looked at: a post wakes no futex the
+        // hold can wait on, the opener's wait does.
+        while (!sink.hasPosted() and self.opener_waiting.load(.acquire) == 0) {
+            if (platform.monotonicNow().ns >= deadline) {
+                self.expired = true;
+                return;
+            }
+            const slice: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(1), .clock = .awake } };
+            testing.io.futexWaitTimeout(u32, &self.opener_waiting.raw, 0, slice) catch {};
+        }
+    }
+};
+
+test "a page opened on a Browser's thread is the one its next command runs in, however late that thread gets to the page's commit" {
+    // GH #442: a command's job runs inside a task of the Browser's loop,
+    // where Context.loadHTML only starts the navigation - its commit is a
+    // later step. On a loaded host the test thread's next command reached
+    // the Browser before it, and ran in the initial about:blank document,
+    // whose opaque origin has no storage key: localStorage threw
+    // SecurityError (HTML 12.2.3 step 3). The hold makes that order happen
+    // every run.
+    const profile = try browser_mod.Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const a = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
+    defer a.stop();
+    var hold: CommitHold = .{};
+    try a.call(&hold, CommitHold.add);
+    defer a.call(&hold, CommitHold.remove) catch {};
+    try openPage(a, &hold);
+    var next: StorageJob = .{ .source = "localStorage.setItem('kept', '1'); location.href === '" ++ StorageJob.page_url ++ "'" };
+    try storageCall(a, &next);
+    try testing.expect(next.result);
+    try testing.expect(hold.saw_ready);
+    try testing.expect(!hold.expired);
 }
 
 test "a crashed Browser's localStorage writes - its earlier tasks' and its crashing task's before the kill - reach its Profile and the other Browsers, as the browsers keep a dead renderer's writes" {
@@ -200,10 +399,8 @@ test "a crashed Browser's localStorage writes - its earlier tasks' and its crash
     defer if (!a_stopped) a.stop();
     const b = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
     defer b.stop();
-    var open_a: StorageJob = .{ .html = "<!doctype html><body></body>" };
-    try storageCall(a, &open_a);
-    var open_b: StorageJob = .{ .html = "<!doctype html><body></body>" };
-    try storageCall(b, &open_b);
+    try openPage(a, null);
+    try openPage(b, null);
     // A task that ends: its write reaches the Profile's area.
     var kept: StorageJob = .{ .source = "localStorage.setItem('kept', '1'); true" };
     try storageCall(a, &kept);
@@ -420,8 +617,7 @@ const Pair = struct {
         errdefer profile.release();
         const b = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile });
         errdefer b.stop();
-        var open_b: StorageJob = .{ .html = "<!doctype html><body></body>" };
-        try storageCall(b, &open_b);
+        try openPage(b, null);
         const a = try openDirect(profile);
         errdefer a.deinit();
         try writeAndEnd(a, "localStorage.setItem('kept', '1'); true");

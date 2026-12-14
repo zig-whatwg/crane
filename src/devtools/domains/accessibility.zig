@@ -856,3 +856,18 @@ test "numbers serialize as integers when they are whole" {
     try std.testing.expectEqual(@as(i64, 40), numberJson(40).integer);
     try std.testing.expectEqual(@as(f64, 0.5), numberJson(0.5).float);
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// InspectorAccessibilityAgent's state: enabled.
+pub const Carry = struct { enabled: bool = false };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.Accessibility.enabled;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    if (carry.enabled) _ = enable(session, .{}) catch {};
+}

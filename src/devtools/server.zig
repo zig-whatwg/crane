@@ -42,6 +42,11 @@ const storage_domain = @import("domains/storage.zig");
 const protocol = @import("protocol/root.zig");
 const PageSession = @import("page_session.zig").PageSession;
 const fetch_interception = @import("fetch_interception.zig");
+const held_commands = @import("held_commands.zig");
+const page_domains = @import("domains/page_domains.zig");
+const fetch_domain = @import("domains/fetch.zig");
+const emulation_domain = @import("domains/emulation.zig");
+const network_domain = @import("domains/network.zig");
 const worker_relay = @import("worker_relay.zig");
 const worker_session = @import("worker_session.zig");
 const BrowserSide = browser_side.BrowserSide;
@@ -708,7 +713,12 @@ pub const Server = struct {
     /// no Profile to share keeps its first renderer.
     pub fn placeTab(self: *Server, context: *targets.Context) !*targets.Context {
         invariant.assert(context.primary == null, @src());
-        if (context.profile == null or context.limit <= 1) return context;
+        if (context.profile == null or context.limit <= 1) {
+            // Its one renderer crashed (GH #420): a new one replaces it, as
+            // Chrome starts a renderer for a new tab when none is live.
+            if (context.crashed) try self.reviveRenderer(context);
+            return context;
+        }
         var renderers: std.ArrayList(*targets.Context) = .empty;
         defer renderers.deinit(self.allocator);
         var tabs: std.ArrayList(u32) = .empty;
@@ -837,6 +847,7 @@ pub const Server = struct {
         // that names the side holds it until it has run (GH #199).
         context.side.release();
         context.door.release();
+        if (context.crash_jar_owned) if (context.crash_jar) |jar| browser_side.CrashKeep.freeJar(self.allocator, jar);
         if (context.download_path) |p| self.allocator.free(p);
         if (context.proxy_server) |p| self.allocator.free(p);
         if (context.proxy_bypass) |p| self.allocator.free(p);
@@ -982,15 +993,31 @@ pub const Server = struct {
         defer pending.destroy(self.allocator);
         const side = target.context.side;
         for (pending.queue.items) |q| {
-            const page = q.session.page orelse continue;
+            // A crashed tab's reload (GH #420): the tab is let go after the
+            // attaches before it, its session (if it stays) answered.
+            if (q.revive) |id| {
+                const page = if (q.session) |session| session.page else null;
+                if (page) |p| _ = p.link.expect(id);
+                browser_side.ReviveReloadTask.post(side, target.tab, page, id) catch {
+                    if (page) |p| p.link.answered(id);
+                    if (q.session) |session| dispatch.sendError(session.link, id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
+                };
+                continue;
+            }
+            const session = q.session orelse continue;
+            const page = session.page orelse continue;
             if (q.raw) |raw| {
+                // Its answer is awaited on the half's link (`rendererCrashed`).
+                const id = self.messageId(raw);
+                if (id) |i| _ = page.link.expect(i);
                 browser_side.MessageTask.post(side, page, raw) catch {
-                    dispatch.sendError(q.session.link, self.messageId(raw), @backingInt(json_rpc.Code.server_error), "Target closed", null);
+                    if (id) |i| page.link.answered(i);
+                    dispatch.sendError(session.link, id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
                 };
             } else {
                 browser_side.AttachTask.post(side, page) catch {
                     page.discard();
-                    q.session.page = null;
+                    session.page = null;
                 };
             }
         }
@@ -1180,6 +1207,7 @@ pub const Server = struct {
     }
 
     fn freeTarget(self: *Server, target: *targets.Target) void {
+        if (target.crash_tab) |kept| browser_side.CrashKeep.freeTab(self.allocator, kept);
         if (target.relay) |relay| relay.release();
         if (target.pending) |pending| pending.destroy(self.allocator);
         self.allocator.free(target.url);
@@ -1303,11 +1331,23 @@ pub const Server = struct {
 
     fn attachPage(self: *Server, session: *targets.Session, target: *targets.Target) void {
         // A crashed tab has no Browser to attach on: the session has no page
-        // half, and its commands are answered "Target crashed"
-        // (`handleMessage`) - Chrome attaches a session to a crashed tab
-        // all the same (probe result-chrome-attach.txt).
-        if (target.crashed) return;
-        const page = PageSession.allocate(self.allocator, session.link, target.tab, target.id) catch return;
+        // half until the tab is reloaded (`reviveTab`), and its commands are
+        // answered or wait as Chrome's (`handleCrashed`) - Chrome attaches a
+        // session to a crashed tab all the same (probe result-chrome-
+        // attach.txt).
+        if (target.crashed) {
+            // Its own state from now on is kept for the reload (GH #420): a
+            // half, not attached, with nothing carried yet.
+            const page = self.pageHalf(session, target) catch return;
+            page.carried = self.allocator.create(page_domains.Carried) catch {
+                page.discard();
+                return;
+            };
+            page.carried.?.* = .{};
+            session.page = page;
+            return;
+        }
+        const page = self.pageHalf(session, target) catch return;
         // Its tab not made yet: the attach waits with the target's queue.
         if (target.pending) |pending| {
             pending.queueAttach(self.allocator, session) catch {
@@ -1322,6 +1362,26 @@ pub const Server = struct {
             return;
         };
         session.page = page;
+    }
+
+    /// A page half for `session` on `target`'s tab, not attached, with a
+    /// link of its own on the session's connection (GH #420): it notes the
+    /// commands sent to the page until their answers pass, and the page's
+    /// crash ends it - nothing more of a dead renderer reaches the client -
+    /// while the session's own link goes on (`rendererCrashed`).
+    fn pageHalf(self: *Server, session: *targets.Session, target: *targets.Target) Allocator.Error!*PageSession {
+        const link = try self.halfLink(session);
+        // PageSession.allocate takes its own reference.
+        defer link.release();
+        return PageSession.allocate(self.allocator, link, target.tab, target.id);
+    }
+
+    /// A page half's link on `session`'s connection (`pageHalf`). OWNED.
+    fn halfLink(self: *Server, session: *targets.Session) Allocator.Error!*outbound.SessionLink {
+        const link = try outbound.SessionLink.create(self.allocator, session.link.outbound, session.link.sessionId());
+        link.is_local = session.link.is_local;
+        link.tracks = true;
+        return link;
     }
 
     /// Detach `session`: its Browser-thread half goes, detachedFromTarget
@@ -1513,6 +1573,9 @@ pub const Server = struct {
         };
         session.link.end();
         session.link.release();
+        // What it waited on for its crashed tab's reload: never answered
+        // (Chrome 157: result-chrome-flat-detach.txt, -close.txt).
+        session.crash_held.deinit(self.allocator);
         if (session.discover) |*f| f.deinit(self.allocator);
         session.auto_attach.filter.deinit(self.allocator);
         self.allocator.destroy(session);
@@ -1875,25 +1938,11 @@ pub const Server = struct {
             _ = worker_session.MessageTask.post(half, raw);
             return;
         }
-        // A crashed tab (GH #418): its renderer is gone. Inspector.enable is
-        // answered and tells the crash again, as Chrome's InspectorHandler::
-        // Enable does for a frame that is not live (probe result-chrome-
-        // attach.txt: {} and Inspector.targetCrashed on a session attached
-        // after the crash). Every other command is answered -32000 "Target
-        // crashed" at once ([ruling oom418-1] R3): Chrome holds them until a
-        // reload brings a new renderer and answers them "Target crashed"
-        // then (DevToolsSession::ClearPendingMessages with did_crash), and
-        // Crane has no reload after a crash yet - holding them would hang the
-        // client for good. This switches to Chrome's behaviour when reload
-        // after a crash lands.
+        // A crashed tab (GH #418, #420): its renderer is gone, and its
+        // commands are answered as Chrome's browser answers them with no
+        // renderer, or wait for the tab's reload (`handleCrashed`).
         if (session.kind == .page) if (session.target) |t| if (t.crashed) {
-            if (std.mem.eql(u8, command.method, protocol.Inspector.enable.method)) {
-                const reply: dispatch.Reply(protocol.Inspector.enable) = .{ .link = session.link.retain(), .id = command.id };
-                reply.ok(.{});
-                session.emit(protocol.Inspector.targetCrashed, .{});
-                return;
-            }
-            return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
+            if (self.handleCrashed(session, t, &command, raw)) return;
         };
         // Page.handleJavaScriptDialog: answered here, by completing the
         // dialog the Browser thread waits in - Chrome's browser process
@@ -1946,6 +1995,10 @@ pub const Server = struct {
             };
             return;
         }
+        // Its answer is awaited on the half's link: a crash of the page
+        // leaves it waiting for the tab's reload, as Chrome's pending
+        // messages wait (`rendererCrashed`; GH #420).
+        _ = page.link.expect(command.id);
         // A navigation the browser starts goes between tasks (GH #220):
         // Chrome's browser process answers these without the renderer.
         const posted = if (startsNavigation(command.method))
@@ -1953,6 +2006,11 @@ pub const Server = struct {
         else
             browser_side.MessageTask.post(target.context.side, page, raw);
         posted catch {
+            // The Browser crashed and this thread has not heard it yet: the
+            // command waits with those in flight (its `crashed` event takes
+            // it from the link).
+            if (host_bridge.hostCrashed(target.context.host)) return;
+            page.link.answered(command.id);
             dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
         };
     }
@@ -1972,7 +2030,11 @@ pub const Server = struct {
         const params = std.json.parseFromValueLeaky(P.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
             return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
         };
-        const target = session.target orelse return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "No dialog is showing", null);
+        // Chrome's PageHandler::HandleJavaScriptDialog answers InvalidParams
+        // "No dialog is showing" (content/browser/devtools/protocol/
+        // page_handler.cc; a crashed tab's too: result-chrome-flat-reload-
+        // browser.txt).
+        const target = session.target orelse return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "No dialog is showing", null);
         const text = params.promptText orelse "";
         // The host's answer for the tab's open dialog (the DialogAnswer the
         // paused Browser thread waits on); before the host API has it, the
@@ -1982,7 +2044,7 @@ pub const Server = struct {
             break :blk dialog.answer(dialog.context, params.accept, text);
         };
         target.dialog = null;
-        if (!answered) return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "No dialog is showing", null);
+        if (!answered) return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.invalid_params), "No dialog is showing", null);
         const reply: dispatch.Reply(P) = .{ .link = session.link.retain(), .id = command.id };
         reply.ok(.{});
     }
@@ -1997,8 +2059,8 @@ pub const Server = struct {
     }
 
     fn handleTargetEvent(self: *Server, side: *BrowserSide, event: browser_side.TargetEvent) void {
-        const context = self.contextOfSide(side) orelse return;
-        if (context.disposed) return;
+        const context = self.contextOfSide(side) orelse return dropEvent(event);
+        if (context.disposed) return dropEvent(event);
         switch (event) {
             .tab_created => |e| self.addTab(context, e.tab, e.opener, e.opened_by_page, false),
             .tab_destroyed => |e| if (self.pageTargetOf(context, e.tab)) |t| self.removeTarget(t, true),
@@ -2041,7 +2103,7 @@ pub const Server = struct {
             .dialog_closed => |e| if (self.pageTargetOf(context, e.tab)) |t| {
                 t.dialog = null;
             },
-            .crashed => self.rendererCrashed(context),
+            .crashed => |keep| self.rendererCrashed(context, keep),
             .run_if_waiting => |e| if (self.pageTargetOf(context, e.tab)) |t| {
                 for (self.sessions.items) |s| {
                     if (s.target == t and std.mem.eql(u8, s.id.slice(), std.mem.sliceTo(&e.session_id, 0)) and s.waiting) {
@@ -2051,6 +2113,14 @@ pub const Server = struct {
                     }
                 }
             },
+        }
+    }
+
+    /// An event no context takes: what it carries goes.
+    fn dropEvent(event: browser_side.TargetEvent) void {
+        switch (event) {
+            .crashed => |keep| if (keep) |k| k.destroy(),
+            else => {},
         }
     }
 
@@ -2067,21 +2137,427 @@ pub const Server = struct {
     /// errorCode, 5 - both as Chrome 157.0.8103.51 on macOS sends them for a
     /// page that exhausts its heap (tmp/oom418-probe result-chrome-promise.txt,
     /// [ruling oom418-1] R4). The targets stay listed, attached, until
-    /// closed; no detach and no targetDestroyed follow (the same probe).
-    fn rendererCrashed(self: *Server, context: *targets.Context) void {
+    /// closed or reloaded (`reviveTab`); no detach and no targetDestroyed
+    /// follow (the same probe).
+    ///
+    /// What each session sent the page and has no answer for - Chrome's
+    /// DevToolsSession pending_messages_, which a dead renderer never
+    /// answers - waits for the reload from now on, first in its
+    /// `crash_held` (GH #420): its page half's link ended before the
+    /// Browser's thread posted the crash (browser_side.zig), so the ids it
+    /// still awaits are final.
+    fn rendererCrashed(self: *Server, context: *targets.Context, keep: ?*browser_side.CrashKeep) void {
+        defer if (keep) |k| k.destroy();
         if (context.crashed) return;
         context.crashed = true;
+        // What the browser keeps of the renderer (GH #420): the cookies on
+        // the renderer's record, each tab's history and window on its target.
+        if (keep) |k| {
+            context.crash_jar = k.jar;
+            context.crash_jar_owned = k.jar_owned;
+            k.jar = null;
+            k.jar_owned = false;
+        }
         for (self.target_list.items) |t| {
             if (t.context != context or t.type != .page or t.crashed) continue;
             t.crashed = true;
+            if (keep) |k| if (k.tabOf(t.tab)) |kept| {
+                t.crash_tab = kept.*;
+                kept.entries = &.{};
+            };
+            // A tab not made yet (Target.createTarget): it never will be on
+            // this renderer. What its sessions queued for it waits like the
+            // rest; their halves were never posted.
+            if (t.pending) |pending| {
+                t.pending = null;
+                for (pending.queue.items) |q| {
+                    const session = q.session orelse continue;
+                    if (q.revive) |id| {
+                        session.crash_held.append(self.allocator, id) catch {};
+                    } else if (q.raw) |raw| {
+                        if (self.messageId(raw)) |id| session.crash_held.append(self.allocator, id) catch {};
+                    }
+                }
+                pending.destroy(self.allocator);
+                for (self.sessions.items) |s| {
+                    if (s.target != t) continue;
+                    if (s.page) |page| page.discard();
+                    s.page = null;
+                }
+            }
             for (self.sessions.items) |s| {
-                if (s.target == t) s.emit(protocol.Inspector.targetCrashed, .{});
+                if (s.target != t) continue;
+                if (s.page) |page| page.link.takeExpected(self.allocator, &s.crash_held) catch {};
+                s.emit(protocol.Inspector.targetCrashed, .{});
+                s.crash_told = true;
             }
             for (self.sessions.items) |s| {
                 const filter = s.discover orelse continue;
                 if (filter.matches(t.type)) s.emit(protocol.Target.targetCrashed, .{ .targetId = t.id.slice(), .status = "crashed", .errorCode = 5 });
             }
         }
+    }
+
+    /// A command of a page session whose tab crashed (GH #420), answered as
+    /// Chrome's browser answers it with no renderer behind the tab - raw-CDP
+    /// probe, Chrome 157.0.8103.51, flat sessions and the page socket alike
+    /// (wpt-results/lanes/crash420/evidence/probe/result-chrome-{flat,page}-
+    /// reload.txt, result-chrome-flat-reload-browser.txt). True when it was
+    /// answered or kept here; false for a command this thread answers for a
+    /// live tab too, which `handleMessage` goes on to.
+    fn handleCrashed(self: *Server, session: *targets.Session, target: *targets.Target, command: *const json_rpc.Command, raw: []const u8) bool {
+        const method = command.method;
+        // Page.reload and Page.navigate bring the tab back.
+        if (std.mem.eql(u8, method, protocol.Page.reload.method) or std.mem.eql(u8, method, protocol.Page.navigate.method)) {
+            self.reviveTab(session, target, command, raw);
+            return true;
+        }
+        // Inspector.enable tells the crash again, then is answered
+        // (content/browser/devtools/protocol/inspector_handler.cc,
+        // InspectorHandler::Enable: TargetCrashed() before Success()).
+        if (std.mem.eql(u8, method, protocol.Inspector.enable.method)) {
+            session.emit(protocol.Inspector.targetCrashed, .{});
+            session.crash_told = true;
+            const reply: dispatch.Reply(protocol.Inspector.enable) = .{ .link = session.link.retain(), .id = command.id };
+            reply.ok(.{});
+            return true;
+        }
+        // The dialog's answer and the Fetch commands that decide a held
+        // request: this thread's, as for a live tab.
+        if (std.mem.eql(u8, method, protocol.Page.handleJavaScriptDialog.method) or fetch_interception.isDevtoolsThreadCommand(method)) return false;
+        if (held_commands.crashedAnswer(method)) |answer| {
+            const reply: dispatch.Reply(protocol.Inspector.disable) = .{ .link = session.link.retain(), .id = command.id };
+            switch (answer) {
+                .empty => reply.okRaw("{}"),
+                .result => |json| reply.okRaw(json),
+                .failure => |f| {
+                    reply.drop();
+                    dispatch.sendError(session.link, command.id, f.code, f.message, null);
+                },
+                // Input.insertText: Chrome keeps it unanswered for good
+                // (result-chrome-flat-reload-browser.txt).
+                .never => reply.drop(),
+            }
+            return true;
+        }
+        // A command the browser hands the renderer, but whose handler
+        // answers a crashed renderer's itself: EmulationHandler's device
+        // metrics, "Unless the renderer has crashed" (content/browser/
+        // devtools/protocol/emulation_handler.cc SetDeviceMetricsOverride,
+        // ClearDeviceMetricsOverride: Response::Success() when
+        // GetWebContents()->IsCrashed()).
+        if (std.mem.eql(u8, method, protocol.Emulation.setDeviceMetricsOverride.method) or std.mem.eql(u8, method, protocol.Emulation.clearDeviceMetricsOverride.method)) {
+            if (self.answerFromKept(session, target, command, raw)) return true;
+        }
+        if (held_commands.answeredInBrowser(method)) {
+            // A command no page domain here takes: answered as for a live
+            // tab.
+            if (!dispatch.handles(page_domains.Handlers, method)) {
+                dispatch.sendNotFound(session.link, command);
+                return true;
+            }
+            // What the browser keeps (result2-chrome-state.txt, -history.txt,
+            // -window.txt; result-chrome-flat-reload-browser.txt).
+            if (self.answerFromKept(session, target, command, raw)) return true;
+            // TODO(crash420 B2): WebAuthn's environment, and a valid
+            // navigateToHistoryEntry (B3); until then, "Target crashed".
+            dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
+            return true;
+        }
+        // Chrome's browser hands it to the renderer, and there is none: it
+        // waits in the session's pending messages for the reload
+        // (devtools_session.cc DevToolsSession::FallThrough), the commands
+        // sent on the IO thread too (Runtime.terminateExecution,
+        // Debugger.pause: result-chrome-flat-reload-browser.txt).
+        session.crash_held.append(self.allocator, command.id) catch {
+            dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
+        };
+        return true;
+    }
+
+    /// A crashed tab's command that Chrome's browser answers from what it
+    /// keeps of the tab (GH #420): the session's state the crash carried
+    /// (PageSession.carried - applied by the reload), the tab's history and
+    /// the renderer's cookies (browser_side.CrashKeep). True when answered.
+    fn answerFromKept(self: *Server, session: *targets.Session, target: *targets.Target, command: *const json_rpc.Command, raw: []const u8) bool {
+        const method = command.method;
+        const link = session.link;
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        // The renderer's cookies, the browser context's.
+        if (target.context.crash_jar) |jar| {
+            if (network_domain.answerWithJar(link, jar, method, raw, self.allocator)) return true;
+        } else if (std.mem.startsWith(u8, method, "Network.") and std.mem.endsWith(u8, method, "ookies")) {
+            dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.internal_error), "Internal error", null);
+            return true;
+        }
+        const E = protocol.Emulation;
+        const Pg = protocol.Page;
+        const empty = struct {
+            fn ok(l: *outbound.SessionLink, id: i64) void {
+                const reply: dispatch.Reply(protocol.Inspector.disable) = .{ .link = l.retain(), .id = id };
+                reply.okRaw("{}");
+            }
+        };
+        // Page.close: the crashed tab closes (result2-chrome-window.txt:
+        // {}, then its detach and targetDestroyed).
+        if (std.mem.eql(u8, method, Pg.close.method)) {
+            empty.ok(link, command.id);
+            self.removeTarget(target, true);
+            return true;
+        }
+        // The tab's history as the crashed Browser had it.
+        if (std.mem.eql(u8, method, Pg.getNavigationHistory.method) or std.mem.eql(u8, method, Pg.resetNavigationHistory.method) or std.mem.eql(u8, method, Pg.navigateToHistoryEntry.method)) {
+            const kept = if (target.crash_tab) |*k| k else return false;
+            if (std.mem.eql(u8, method, Pg.getNavigationHistory.method)) {
+                const entries = arena.alloc(Pg.NavigationEntry, kept.entries.len) catch return false;
+                for (kept.entries, entries) |e, *out| out.* = .{ .id = @intCast(e.id), .url = e.url, .userTypedURL = e.user_typed_url, .title = e.title, .transitionType = switch (e.transition) {
+                    .link => .link,
+                    .typed => .typed,
+                    .auto_toplevel => .auto_toplevel,
+                    .form_submit => .form_submit,
+                    .reload => .reload,
+                } };
+                const reply: dispatch.Reply(Pg.getNavigationHistory) = .{ .link = link.retain(), .id = command.id };
+                reply.ok(.{ .currentIndex = @intCast(kept.current), .entries = entries });
+                return true;
+            }
+            if (std.mem.eql(u8, method, Pg.resetNavigationHistory.method)) {
+                // NavigationController::PruneAllButLastCommitted.
+                for (kept.entries, 0..) |e, i| if (i != kept.current) browser_side.CrashKeep.freeEntryOf(self.allocator, e);
+                if (kept.entries.len > 0) {
+                    kept.entries[0] = kept.entries[kept.current];
+                    kept.entries = self.allocator.realloc(kept.entries, 1) catch kept.entries[0..1];
+                    kept.current = 0;
+                }
+                empty.ok(link, command.id);
+                return true;
+            }
+            const params = std.json.parseFromValueLeaky(Pg.navigateToHistoryEntry.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch return false;
+            for (kept.entries) |e| if (@as(i64, @intCast(e.id)) == params.entryId) return false;
+            dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "No entry with passed id", null);
+            return true;
+        }
+        // The rest is the session's own state, kept on its page half.
+        const page = session.page orelse return false;
+        const carried = page.carried orelse return false;
+        if (std.mem.eql(u8, method, E.setDeviceMetricsOverride.method)) {
+            const params = std.json.parseFromValueLeaky(E.setDeviceMetricsOverride.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            };
+            if (emulation_domain.keepDeviceMetrics(&carried.Emulation, params)) |refusal| {
+                dispatch.sendError(link, command.id, @backingInt(refusal.code), refusal.message, null);
+                return true;
+            }
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, E.clearDeviceMetricsOverride.method)) {
+            emulation_domain.keepNoDeviceMetrics(&carried.Emulation);
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, E.setGeolocationOverride.method) or std.mem.eql(u8, method, E.clearGeolocationOverride.method)) {
+            const params = if (std.mem.eql(u8, method, E.setGeolocationOverride.method)) std.json.parseFromValueLeaky(E.setGeolocationOverride.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            } else null;
+            emulation_domain.keepGeolocation(&carried.Emulation, params);
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, protocol.Security.setIgnoreCertificateErrors.method)) {
+            const params = std.json.parseFromValueLeaky(protocol.Security.setIgnoreCertificateErrors.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                return true;
+            };
+            carried.Security.ignore = params.ignore;
+            empty.ok(link, command.id);
+            return true;
+        }
+        if (std.mem.eql(u8, method, protocol.Fetch.enable.method) or std.mem.eql(u8, method, protocol.Fetch.disable.method)) {
+            const enabling = std.mem.eql(u8, method, protocol.Fetch.enable.method);
+            const patterns: ?[]fetch_domain.Pattern = if (enabling) blk: {
+                const params = std.json.parseFromValueLeaky(protocol.Fetch.enable.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch |err| {
+                    dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), "Invalid parameters", @errorName(err));
+                    return true;
+                };
+                if (fetch_domain.refusesEnable(params)) |message| {
+                    dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.invalid_params), message, null);
+                    return true;
+                }
+                break :blk fetch_domain.parsePatterns(self.allocator, params.patterns) catch return false;
+            } else null;
+            fetch_domain.freeCarry(self.allocator, &carried.Fetch);
+            if (patterns) |p| carried.Fetch = .{ .patterns = p, .handle_auth = handleAuthOf(arena, command) };
+            empty.ok(link, command.id);
+            return true;
+        }
+        return false;
+    }
+
+    fn handleAuthOf(arena: Allocator, command: *const json_rpc.Command) bool {
+        const params = std.json.parseFromValueLeaky(protocol.Fetch.enable.Params, arena, command.params, .{ .ignore_unknown_fields = true }) catch return false;
+        return params.handleAuthRequests orelse false;
+    }
+
+    /// Page.reload or Page.navigate on a crashed tab (GH #420): its tab is
+    /// made again on a live renderer, as Chrome brings a crashed frame back
+    /// on a new renderer process - Chromium 461c62b66d, BSD-3, the algorithm
+    /// reproduced, not the code: page_handler.cc PageHandler::Reload handles
+    /// a crashed frame's reload in the browser (the frame must be replaced),
+    /// and once the new frame is live render_frame_devtools_agent_host.cc
+    /// RenderFrameDevToolsAgentHost::UpdateFrameAlive answers every
+    /// session's pending messages -32000 "Target crashed" (devtools_session.cc
+    /// DevToolsSession::ClearPendingMessages(did_crash)) and has each
+    /// InspectorHandler that told the crash tell the reload
+    /// (inspector_handler.cc TargetReloadedAfterCrash) - before the reload's
+    /// own events and answer (result-chrome-{flat,page}-reload.txt,
+    /// -navigate.txt). The tab keeps its target, frame and session ids: it
+    /// is made again with its old id on its renderer - revived first if it
+    /// is still the crashed one (`reviveRenderer`) - whose token makes the
+    /// same frame ids, and every session's page half attaches to it.
+    fn reviveTab(self: *Server, session: *targets.Session, target: *targets.Target, command: *const json_rpc.Command, raw: []const u8) void {
+        const context = target.context;
+        if (context.crashed) self.reviveRenderer(context) catch |err| {
+            log.warn("devtools: a crashed tab's renderer did not start again: {t}", .{err});
+            return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
+        };
+        const pending = self.allocator.create(targets.PendingTab) catch {
+            return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
+        };
+        pending.* = .{};
+        // ClearPendingMessages(did_crash): each session in the order it
+        // attached, its commands in the order they came.
+        for (self.sessions.items) |s| {
+            if (s.target != target) continue;
+            for (s.crash_held.items) |id| dispatch.sendError(s.link, id, @backingInt(json_rpc.Code.server_error), "Target crashed", null);
+            s.crash_held.clearAndFree(self.allocator);
+        }
+        for (self.sessions.items) |s| {
+            if (s.target != target or !s.crash_told) continue;
+            s.crash_told = false;
+            s.emit(protocol.Inspector.targetReloadedAfterCrash, .{});
+        }
+        target.crashed = false;
+        target.pending = pending;
+        // TODO(crash420 B3): the kept history restored into the new tab.
+        if (target.crash_tab) |kept| browser_side.CrashKeep.freeTab(self.allocator, kept);
+        target.crash_tab = null;
+        // Every session's page half attaches to the new tab, in the order the
+        // sessions attached. A session attached when the tab crashed goes on
+        // in its old half, ended with the crashed Browser - whose thread is
+        // done with it (reviveRenderer waited for its end, now or when
+        // another tab of it was reloaded) - with what it carried of its
+        // state (PageSession.carried: applied as it attaches); one attached
+        // since gets a new half.
+        for (self.sessions.items) |s| {
+            if (s.target != target) continue;
+            const half = if (s.page) |old| blk: {
+                const link = self.halfLink(s) catch {
+                    old.discard();
+                    s.page = null;
+                    continue;
+                };
+                defer link.release();
+                old.renew(link);
+                break :blk old;
+            } else self.pageHalf(s, target) catch continue;
+            s.page = null;
+            pending.queueAttach(self.allocator, s) catch {
+                half.discard();
+                continue;
+            };
+            s.page = half;
+        }
+        const reload = std.mem.eql(u8, command.method, protocol.Page.reload.method);
+        const queued = if (reload) pending.queueRevive(self.allocator, session, command.id) else pending.queueMessage(self.allocator, session, raw);
+        queued catch dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
+        // The tab: a reload makes it at the crashed tab's URL, held at its
+        // first navigation until the attaches have run (the revive lets it
+        // go); a navigation makes it on its initial about:blank and
+        // navigates it as Page.navigate does.
+        // TODO(crash420 B3): the crashed tab's history, kept at the crash,
+        // restored into the new tab and its current entry reloaded, as
+        // Chrome's NavigationController outlives the renderer - until then a
+        // reload loads the current entry's URL as a new navigation.
+        browser_target.makeTab(self, context, if (reload) target.url else null, false, reload, target.tab) catch {
+            // Its renderer went again: the tab is crashed once more, and
+            // what was queued waits for the next reload.
+            log.warn("devtools: a crashed tab's new renderer took no tab", .{});
+        };
+    }
+
+    /// The crashed renderer `context` is replaced in place (GH #420): its
+    /// record keeps its id, its group, its door - installed on the Profile's
+    /// scope - and its token, so every target, frame and session id of it
+    /// stays, and gets a new Browser on a thread of its own, made as the
+    /// context's renderers are (`startRenderer`: its Profile and proxy; a
+    /// context with no Profile as its first was: the default one with the
+    /// embedder's configuration, a Target.createBrowserContext one off the
+    /// record). Chrome starts a new renderer process for a crashed frame the
+    /// same way: the tab's agent host and its sessions stay
+    /// (render_frame_devtools_agent_host.cc). The crashed Browser's end is
+    /// waited for first, whole - its thread is then done with every page
+    /// half of it, and what it held is let go (a profile directory's lock);
+    /// a host the server made is stopped, and the embedder's own stays the
+    /// embedder's to stop. Used by a crashed tab's reload (`reviveTab`) and
+    /// by a new tab of a context limited to one renderer (`placeTab`).
+    fn reviveRenderer(self: *Server, context: *targets.Context) !void {
+        invariant.assert(context.crashed, @src());
+        host_bridge.waitBrowserEnded(context.host);
+        const group = context.group();
+        var config = self.options.context_config;
+        if (group.profile) |profile| {
+            config.profile_dir = null;
+            config.profile = profile;
+        } else if (group != self.default_context) {
+            // Target.createBrowserContext's: off the record.
+            config.profile_dir = null;
+            config.profile = null;
+        }
+        var rules: ?ProxyRules = null;
+        defer if (rules) |*r| r.deinit();
+        if (group.proxy_server) |proxy| {
+            rules = try ProxyRules.parse(self.allocator, proxy, group.proxy_bypass orelse "");
+            config.proxy = .{ .rules = &rules.? };
+        }
+        const host = try host_bridge.BrowserHost.start(self.allocator, config);
+        const CloseFirstPage = struct {
+            fn run(_: ?*anyopaque, b: *host_bridge.Browser) void {
+                const first = b.hostTraversableId() orelse return;
+                b.closeTab(first, .{}) catch |err| log.warn("devtools: a revived renderer's first page did not close: {t}", .{err});
+            }
+        };
+        host.call(null, CloseFirstPage.run) catch {};
+        const side = BrowserSide.create(self.allocator, host, context.side.token, context.id.text, .{ .context = self, .post = postTargetEvent }) catch |err| {
+            host.stop();
+            return err;
+        };
+        side.worker_door = context.door.retain();
+        const old_side = context.side;
+        const old_host = context.host;
+        const old_owned = context.owned;
+        context.side = side;
+        context.host = host;
+        context.owned = true;
+        context.crashed = false;
+        if (old_owned) old_host.stop();
+        old_side.release();
+        browser_side.InstallTask.post(side) catch |err| log.warn("devtools: the revived Browser did not take the remote end's listener: {t}", .{err});
+        // The crashed Browser's own cookies go on in the new one, as Chrome's
+        // stay in its browser context across a renderer's crash (a Profile's
+        // jar is the new Browser's already).
+        const jar = context.crash_jar;
+        const jar_owned = context.crash_jar_owned;
+        context.crash_jar = null;
+        context.crash_jar_owned = false;
+        if (jar_owned) if (jar) |kept| browser_side.JarTask.post(side, kept);
+        if (self.insecure_certs) |ignore| @import("domains/security.zig").InsecureCertsTask.post(side, ignore);
+        self.updatePopupHolds();
+        self.updateWorkerHolds();
     }
 
     // ------------------------------------------------------------------

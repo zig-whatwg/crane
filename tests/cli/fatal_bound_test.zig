@@ -18,7 +18,9 @@
 //! the handler then ends the process with that signal. After the crash log
 //! entry and the opt-in report, which come first, it arms a deadline: any
 //! other hang (a lock another thread holds, a slow symbolization) ends with
-//! SIGALRM.
+//! SIGALRM. The deadline first writes the report's first line, which the path
+//! kept before it armed it (GH #433), so a hang or stall before the report's
+//! first write still leaves the cause on stderr.
 //!
 //! Each test runs the fixture (tests/cli/crash_fixture.zig) as a child and
 //! waits for it with a bound. A child still alive at the bound is killed,
@@ -46,17 +48,23 @@ const Ending = struct {
 /// Runs the fixture in `mode` (stdout and stderr to `out_path`) and waits
 /// at most `bound_ms` for it to end.
 fn runBounded(mode: []const u8, extra: []const []const u8, out_path: []const u8) !Ending {
+    const out = try std.Io.Dir.cwd().createFile(testing.io, out_path, .{});
+    defer out.close(testing.io);
+    return runBoundedTo(mode, extra, .{ .file = out }, .{ .file = out });
+}
+
+/// Runs the fixture in `mode` with the given stdout and stderr and waits at
+/// most `bound_ms` for it to end.
+fn runBoundedTo(mode: []const u8, extra: []const []const u8, stdout: std.process.SpawnOptions.StdIo, stderr: std.process.SpawnOptions.StdIo) !Ending {
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(testing.allocator);
     try argv.appendSlice(testing.allocator, &.{ cli_fixtures.crash_fixture, mode });
     try argv.appendSlice(testing.allocator, extra);
-    const out = try std.Io.Dir.cwd().createFile(testing.io, out_path, .{});
-    defer out.close(testing.io);
     var child = try std.process.spawn(testing.io, .{
         .argv = argv.items,
         .stdin = .ignore,
-        .stdout = .{ .file = out },
-        .stderr = .{ .file = out },
+        .stdout = stdout,
+        .stderr = stderr,
     });
     const pid = child.id.?;
     const start = nowMs();
@@ -92,6 +100,12 @@ fn expectEnded(e: Ending, mode: []const u8, out_path: []const u8) !void {
 
 fn signalNumber(sig: std.posix.SIG) u8 {
     return @intCast(@backingInt(sig));
+}
+
+/// How the child ended, beside what it wrote: an empty output alone cannot
+/// tell a handler that never ran from one that ran and died.
+fn printEnding(e: Ending, out: []const u8) void {
+    std.debug.print("\nthe fixture ended: signal {?d}, exit code {?d}, after {d} ms; its output:\n{s}\n", .{ e.signal, e.exit_code, e.ran_ms, out });
 }
 
 const Scratch = struct {
@@ -147,10 +161,10 @@ test "a fault inside the pool tools' fatal path (Zig std's handler) ends the pro
     defer testing.allocator.free(out_path);
     const e = try runBounded("tool-fault-bad-frame", &.{}, out_path);
     try expectEnded(e, "tool-fault-bad-frame", out_path);
-    try testing.expect(e.signal != null);
     const out = try readFile(out_path);
     defer testing.allocator.free(out);
-    errdefer std.debug.print("\noutput:\n{s}\n", .{out});
+    errdefer printEnding(e, out);
+    try testing.expect(e.signal != null);
     // The handler's first line was printed before the second fault.
     try testing.expect(std.mem.indexOf(u8, out, " at address 0x") != null);
 }
@@ -167,6 +181,9 @@ test "a hang in the CLI's fatal path ends at its deadline, after the crash log e
 
     const e = try runBounded("hang-stderr", &.{flag}, out_path);
     try expectEnded(e, "hang-stderr", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
     try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
     // The deadline is armed only after the record: the entry is complete.
     const log = try readFile(log_path);
@@ -174,6 +191,9 @@ test "a hang in the CLI's fatal path ends at its deadline, after the crash log e
     errdefer std.debug.print("\nlog:\n{s}\n", .{log});
     try testing.expect(std.mem.indexOf(u8, log, "signal: SIG") != null);
     try testing.expect(std.mem.endsWith(u8, log, "\n\n"));
+    // The banner never got stderr's lock, so the deadline wrote the cause
+    // (GH #433).
+    try testing.expect(std.mem.indexOf(u8, out, "SIGSEGV (Segmentation fault) at address 0x10") != null);
 }
 
 test "a hang in the pool tools' fatal path ends at its deadline" {
@@ -183,7 +203,135 @@ test "a hang in the pool tools' fatal path ends at its deadline" {
     defer testing.allocator.free(out_path);
     const e = try runBounded("tool-hang-stderr", &.{}, out_path);
     try expectEnded(e, "tool-hang-stderr", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
     try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    // std's report never got stderr's lock, so the deadline wrote its first
+    // line (GH #433).
+    try testing.expect(std.mem.indexOf(u8, out, "Segmentation fault at address 0x10") != null);
+}
+
+// GH #433: a fatal path's deadline must not erase its report's first line.
+// The first line of a fault's report was missing once, in a full Linux test
+// run on a host that was swapping, with its disk saturated: the child ended
+// by a signal within the bound and wrote nothing. Which stall took the
+// window from the deadline's arming to the first write was never caught; the
+// fault test above prints the child's signal, exit code and run time, so a
+// recurrence names how it ended. These pin the defect it exposed: each fatal
+// path armed its deadline before its report's first write, so a stall there
+// longer than the deadline erased the whole report. The deadline now writes
+// the first line, kept before it was armed. The fixture makes the stall
+// (`*-stalled-report`: the debug Io's lockStderr sleeps past the deadline).
+
+test "a pool tool's fault whose report stalls past its deadline before the first write still prints the fault's line" {
+    var s: Scratch = try .init();
+    defer s.deinit();
+    const out_path = try s.path("out.txt");
+    defer testing.allocator.free(out_path);
+    const e = try runBounded("tool-fault-stalled-report", &.{}, out_path);
+    try expectEnded(e, "tool-fault-stalled-report", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    try testing.expect(std.mem.indexOf(u8, out, "Segmentation fault at address 0x10") != null);
+}
+
+test "a pool tool's panic whose report stalls past its deadline before the first write still prints the panic's line" {
+    var s: Scratch = try .init();
+    defer s.deinit();
+    const out_path = try s.path("out.txt");
+    defer testing.allocator.free(out_path);
+    const e = try runBounded("tool-panic-stalled-report", &.{}, out_path);
+    try expectEnded(e, "tool-panic-stalled-report", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    try testing.expect(std.mem.indexOf(u8, out, "panic: intentional tool panic") != null);
+}
+
+test "a CLI fault whose banner stalls past its deadline before the first write still prints the cause, after the crash log entry" {
+    var s: Scratch = try .init();
+    defer s.deinit();
+    const log_path = try s.path("crashes.log");
+    defer testing.allocator.free(log_path);
+    const out_path = try s.path("out.txt");
+    defer testing.allocator.free(out_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    const e = try runBounded("fault-stalled-report", &.{flag}, out_path);
+    try expectEnded(e, "fault-stalled-report", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    const log = try readFile(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    try testing.expect(std.mem.indexOf(u8, log, "signal: SIGSEGV") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "SIGSEGV (Segmentation fault) at address 0x10") != null);
+}
+
+test "a CLI panic whose banner stalls past its deadline before the first write still prints the cause, after the crash log entry" {
+    var s: Scratch = try .init();
+    defer s.deinit();
+    const log_path = try s.path("crashes.log");
+    defer testing.allocator.free(log_path);
+    const out_path = try s.path("out.txt");
+    defer testing.allocator.free(out_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    const e = try runBounded("panic-stalled-report", &.{flag}, out_path);
+    try expectEnded(e, "panic-stalled-report", out_path);
+    const out = try readFile(out_path);
+    defer testing.allocator.free(out);
+    errdefer printEnding(e, out);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+    const log = try readFile(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    try testing.expect(std.mem.indexOf(u8, log, "intentional crash fixture panic") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "panic: intentional crash fixture panic") != null);
+}
+
+test "a pool tool whose stderr is a full pipe still ends at its deadline" {
+    // A pipe nobody drains, filled before the crash: the report's writes
+    // and the deadline's line all find it full. The line is lost, but
+    // nothing may wait on the pipe past the deadline.
+    const fds = try std.Io.Threaded.pipe2(.{ .CLOEXEC = true });
+    defer _ = std.c.close(fds[0]);
+    var write_end_open = true;
+    defer if (write_end_open) {
+        _ = std.c.close(fds[1]);
+    };
+    try fillPipe(fds[1]);
+    const e = try runBoundedTo("tool-fault-bad-frame", &.{}, .ignore, .{ .file = .{ .handle = fds[1], .flags = .{ .nonblocking = false } } });
+    _ = std.c.close(fds[1]);
+    write_end_open = false;
+    errdefer printEnding(e, "(a full pipe)");
+    try testing.expect(!e.killed);
+    try testing.expectEqual(@as(?u8, signalNumber(.ALRM)), e.signal);
+}
+
+/// Fills a pipe through its write end until a write would block, then
+/// gives the end back its blocking mode (the open file description the
+/// child's stderr will share).
+fn fillPipe(fd: std.posix.fd_t) !void {
+    const flags = std.c.fcntl(fd, std.c.F.GETFL);
+    if (flags < 0) return error.FcntlFailed;
+    const nonblock: c_int = @bitCast(@as(u32, @bitCast(std.c.O{ .NONBLOCK = true })));
+    if (std.c.fcntl(fd, std.c.F.SETFL, flags | nonblock) < 0) return error.FcntlFailed;
+    const page: [4096]u8 = @splat('x');
+    // Whole pages first, then single bytes into whatever room the last
+    // page left.
+    for ([_]usize{ page.len, 1 }) |size| {
+        while (std.c.write(fd, &page, size) > 0) {}
+    }
+    if (std.c.fcntl(fd, std.c.F.SETFL, flags) < 0) return error.FcntlFailed;
 }
 
 test "a real illegal instruction under the CLI's handler: its crash log entry, then the end, within the bound" {

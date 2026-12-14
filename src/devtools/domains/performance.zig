@@ -23,3 +23,18 @@ pub fn disable(session: *PageSession, params: Perf.disable.Params) !Perf.disable
     session.states.Performance.enabled = false;
     return .{};
 }
+
+// ============================================================================
+// Across a renderer's crash (GH #420; page_domains.Carried)
+// ============================================================================
+
+/// Whether the domain was enabled (the agent's state, restored).
+pub const Carry = struct { enabled: bool = false };
+
+pub fn carryOut(session: *PageSession, carry: *Carry) void {
+    carry.enabled = session.states.Performance.enabled;
+}
+
+pub fn carryIn(session: *PageSession, carry: *Carry) void {
+    session.states.Performance.enabled = carry.enabled;
+}

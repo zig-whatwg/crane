@@ -145,6 +145,29 @@ pub const Credential = struct {
     /// (CTAP 2.1 6.2.2 step 12).
     created: u64 = 0,
 
+    /// A copy, every byte of it its own (`allocator`'s) - a credential a
+    /// virtual authenticator keeps across its tab's renderer crash (GH #420:
+    /// Chrome keeps virtual authenticators in the browser).
+    pub fn clone(self: *const Credential, allocator: Allocator) Allocator.Error!*Credential {
+        const copy = try allocator.create(Credential);
+        errdefer allocator.destroy(copy);
+        copy.* = self.*;
+        copy.id = try allocator.dupe(u8, self.id);
+        errdefer allocator.free(copy.id);
+        copy.rp_id = try allocator.dupe(u8, self.rp_id);
+        errdefer allocator.free(copy.rp_id);
+        copy.user_handle = if (self.user_handle) |h| try allocator.dupe(u8, h) else null;
+        errdefer if (copy.user_handle) |h| allocator.free(h);
+        copy.user_name = try allocator.dupe(u8, self.user_name);
+        errdefer allocator.free(copy.user_name);
+        copy.user_display_name = try allocator.dupe(u8, self.user_display_name);
+        errdefer allocator.free(copy.user_display_name);
+        copy.large_blob = if (self.large_blob) |b| try allocator.dupe(u8, b) else null;
+        errdefer if (copy.large_blob) |b| allocator.free(b);
+        copy.cred_blob = if (self.cred_blob) |b| try allocator.dupe(u8, b) else null;
+        return copy;
+    }
+
     pub fn deinit(self: *Credential, allocator: Allocator) void {
         allocator.free(self.id);
         allocator.free(self.rp_id);
@@ -348,6 +371,17 @@ pub const Authenticator = struct {
             self.allocator.free(a.certificate);
             std.crypto.secureZero(u8, std.mem.asBytes(&a.key));
         }
+    }
+
+    /// A copy with credentials of its own (`allocator`'s): the authenticator
+    /// as a crashed tab's reload finds it again (GH #420).
+    pub fn clone(self: *const Authenticator, allocator: Allocator) Allocator.Error!Authenticator {
+        var copy: Authenticator = .{ .allocator = allocator, .options = self.options, .aaguid = self.aaguid, .next_created = self.next_created, .overrides = self.overrides };
+        errdefer copy.deinit();
+        try copy.credentials.ensureTotalCapacity(allocator, self.credentials.items.len);
+        for (self.credentials.items) |c| copy.credentials.appendAssumeCapacity(try c.clone(allocator));
+        if (self.u2f_attestation) |a| copy.u2f_attestation = .{ .key = a.key, .certificate = try allocator.dupe(u8, a.certificate) };
+        return copy;
     }
 
     pub fn attachment(self: *const Authenticator) Attachment {

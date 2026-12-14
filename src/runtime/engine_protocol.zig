@@ -2108,6 +2108,31 @@ pub inline fn inspectorConnect(agent: *Agent, group: InspectorGroup, channel: In
     return impl.inspectorConnect(agent, group, channel);
 }
 
+/// A session of `agent`'s inspector in `group` that takes up where an ended
+/// one left off: `state` (BORROWED) is that session's `inspectorSessionState`,
+/// and each of its domains enabled then is enabled again - Runtime tells
+/// executionContextsCleared and makes the group's realms known, Debugger
+/// sets its breakpoints again - as Chrome's renderer restores a DevTools
+/// session's agents from its saved state when the session is attached to a
+/// new renderer (a crashed tab's reload, GH #420: content/browser/devtools/
+/// devtools_session.cc AttachToAgent's session_state_cookie_; V8's
+/// V8InspectorSessionImpl from a saved state). OWNED: `inspectorDisconnect`.
+pub inline fn inspectorConnectWithState(agent: *Agent, group: InspectorGroup, channel: InspectorChannel, state: []const u8) Error!*InspectorSession {
+    comptime gate(.inspector_protocol, "inspectorConnectWithState");
+    return impl.inspectorConnectWithState(agent, group, channel, state);
+}
+
+/// What `session` would take up again in another agent
+/// (`inspectorConnectWithState`): its domains' state - what is enabled,
+/// breakpoints, settings - as the engine keeps it (V8: V8InspectorSession::
+/// state(), CBOR). OWNED by `allocator`. Runs no script: callable while the
+/// agent ends, its script stopped for good (GH #420: a crashed renderer's
+/// session).
+pub inline fn inspectorSessionState(session: *InspectorSession, allocator: std.mem.Allocator) Error![]u8 {
+    comptime gate(.inspector_protocol, "inspectorSessionState");
+    return impl.inspectorSessionState(session, allocator);
+}
+
 /// End a session: nothing more reaches its channel; its remote objects go.
 pub inline fn inspectorDisconnect(session: *InspectorSession) void {
     comptime gate(.inspector_protocol, "inspectorDisconnect");

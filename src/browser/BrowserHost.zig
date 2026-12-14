@@ -70,6 +70,8 @@ pub const BrowserHost = struct {
     end_lock: std.Io.Mutex = .init,
     start_error: ?anyerror = null,
     started: Signal = .{},
+    /// Set as the Browser's thread's last act, its Browser ended (`waitEnded`).
+    ended: Signal = .{},
     /// Set by the stop command, on the Browser's thread: the loop stops
     /// after the turn that ran it.
     stop_requested: bool = false,
@@ -150,6 +152,18 @@ pub const BrowserHost = struct {
         if (self.thread) |thread| platform.joinThread(thread);
         if (self.sink) |sink| sink.release();
         self.allocator.destroy(self);
+    }
+
+    /// Wait until the Browser has ended on its thread - a Browser that
+    /// crashed ends there by itself (GH #418) - and with it everything it
+    /// held: its tabs, its sessions, its profile directory's lock. For a
+    /// host on another thread that takes the Browser's place before the
+    /// host is stopped (DevTools' reload of a crashed tab, GH #420). Not
+    /// from the Browser's own thread; returns at once after a start that
+    /// failed.
+    pub fn waitEnded(self: *BrowserHost) void {
+        invariant.assert(!self.isBrowserThread(), @src());
+        self.ended.wait();
     }
 
     /// Whether the calling thread is the Browser's.
@@ -788,6 +802,8 @@ pub const BrowserHost = struct {
     fn threadMain(context: ?*anyopaque) callconv(.c) void {
         const self: *BrowserHost = @ptrCast(@alignCast(context.?));
         self.browser_thread.store(currentThreadId(), .release);
+        // The thread's last act, whatever path it ends by: `waitEnded`.
+        defer self.ended.set();
         const b = Browser.init(self.allocator, self.config) catch |err| {
             self.start_error = err;
             self.started.set();
