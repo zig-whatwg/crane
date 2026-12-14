@@ -5,7 +5,7 @@
 //! raw CDP, each case in a tab of its own made by Target.createTarget
 //! (wpt-results/lanes/cdp450/evidence/probe/probe.mjs -> chrome160.txt, and
 //! chrome160-b.txt for the subframe and popup cases, chrome160-c.txt for
-//! subframe-replace). Each step's history
+//! subframe-replace, chrome160-d.txt for crash). Each step's history
 //! prints as "current <index>" and one line per entry: "<eN> <transition>
 //! <url> typed=<userTypedURL> title=<title>", the ids numbered by first
 //! appearance within the case, the site's origin as {site}. This test runs
@@ -564,7 +564,10 @@ test "a crashed tab's history keeps the ids and transitions a replaceState left,
         fn steps(p: *Probe, f: *Fixture) !void {
             try p.openAt("{site}/one.html", "createTarget one");
             try p.navigate("Page.navigate two", "{site}/two.html", null, .load);
-            try p.run("replaceState", "history.replaceState({ k: 1 }, \"\", \"/two-r.html\")", .none);
+            // A URL the site titles as the document is ("two"): a back to it
+            // reads the same title whether a back/forward cache kept the
+            // document (Chrome) or not (Crane).
+            try p.run("replaceState", "history.replaceState({ k: 1 }, \"\", \"/two.html?r=1\")", .none);
             try p.navigate("Page.navigate three", "{site}/three.html", null, .load);
             try p.run("history.back", "history.back()", .load);
             // The crash, read as the discoverers hear it (crash420's
@@ -580,7 +583,7 @@ test "a crashed tab's history keeps the ids and transitions a replaceState left,
             try p.history("crashed");
             // Not `.load`: its marker would be a command the crashed tab holds
             // until the reload this step sends.
-            try p.step("Page.reload (revive)", "Page.reload", "{}", .{ .value = .{ "String(location.pathname === '/two-r.html' && document.readyState === 'complete')", "true" } });
+            try p.step("Page.reload (revive)", "Page.reload", "{}", .{ .value = .{ "String(location.pathname === '/two.html' && location.search === '?r=1' && document.readyState === 'complete')", "true" } });
             try p.run("history.forward", "history.forward()", .load);
         }
     }.steps);
@@ -620,8 +623,8 @@ fn sendOnly(client: *cdp.Client, method: []const u8, params: []const u8, session
 
 /// Chrome for Testing 160.0.8195.19's record of each case (probe.mjs on
 /// chat.local, 2026-12-14; chrome160.txt, the subframe and popup cases from
-/// chrome160-b.txt, the subframe-replace case from chrome160-c.txt), with two
-/// changes, each stated:
+/// chrome160-b.txt, the subframe-replace case from chrome160-c.txt, the crash
+/// case from chrome160-d.txt), with two changes, each stated:
 /// - createTarget-blank and createTarget-empty: Chrome's about:blank entry
 ///   set apart once a navigation pushed after it (`Probe.read`);
 /// - navigate-transitionType: Chrome 160 answers Page.navigate with an
@@ -1246,31 +1249,31 @@ const chrome_160 = [_]struct { []const u8, []const u8 }{
         \\-- replaceState
         \\current 1
         \\e0 auto_toplevel {site}/one.html typed={site}/one.html title=one
-        \\e1 typed {site}/two-r.html typed={site}/two.html title=two
+        \\e1 typed {site}/two.html?r=1 typed={site}/two.html title=two
         \\-- Page.navigate three
         \\current 2
         \\e0 auto_toplevel {site}/one.html typed={site}/one.html title=one
-        \\e1 typed {site}/two-r.html typed={site}/two.html title=two
+        \\e1 typed {site}/two.html?r=1 typed={site}/two.html title=two
         \\e2 typed {site}/three.html typed={site}/three.html title=three
         \\-- history.back
         \\current 1
         \\e0 auto_toplevel {site}/one.html typed={site}/one.html title=one
-        \\e1 typed {site}/two-r.html typed={site}/two.html title=two
+        \\e1 typed {site}/two.html?r=1 typed={site}/two.html title=two
         \\e2 typed {site}/three.html typed={site}/three.html title=three
         \\-- crashed
         \\current 1
         \\e0 auto_toplevel {site}/one.html typed={site}/one.html title=one
-        \\e1 typed {site}/two-r.html typed={site}/two.html title=two
+        \\e1 typed {site}/two.html?r=1 typed={site}/two.html title=two
         \\e2 typed {site}/three.html typed={site}/three.html title=three
         \\-- Page.reload (revive)
         \\current 1
         \\e0 auto_toplevel {site}/one.html typed={site}/one.html title=one
-        \\e1 reload {site}/two-r.html typed={site}/two.html title=two-r
+        \\e1 reload {site}/two.html?r=1 typed={site}/two.html title=two
         \\e2 typed {site}/three.html typed={site}/three.html title=three
         \\-- history.forward
         \\current 2
         \\e0 auto_toplevel {site}/one.html typed={site}/one.html title=one
-        \\e1 reload {site}/two-r.html typed={site}/two.html title=two-r
+        \\e1 reload {site}/two.html?r=1 typed={site}/two.html title=two
         \\e2 typed {site}/three.html typed={site}/three.html title=three
     },
 };
