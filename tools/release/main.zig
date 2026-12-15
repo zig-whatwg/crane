@@ -595,7 +595,13 @@ fn run(c: *Context, what: Run, target_list: ?[]const u8, ref: []const u8) !u8 {
     // A dry run's macOS host (lane drain1, [ruling drain1-5]): of the hosts
     // CRANE_MAC_HOSTS names, the ready one that no nightly or other dry run
     // holds and whose running window ends first. The nightly keeps its own.
+    // A release's macOS targets build on CRANE_MAC_HOST, the signing host,
+    // dry run or not: no other Mac holds the release keychain.
     for (chosen.items) |t| if (t.builder == .macos) {
+        if (what == .release) {
+            c.log.line("release: the macOS targets build and are signed on {s} (CRANE_MAC_HOST)", .{c.mac_host});
+            break;
+        }
         if (c.env.get(nightly_hold.mac_hosts_env)) |list| {
             if (!c.dry_run) {
                 c.log.line("{s} is read by a dry run only; the nightly builds the macOS targets on {s}", .{ nightly_hold.mac_hosts_env, c.mac_host });
