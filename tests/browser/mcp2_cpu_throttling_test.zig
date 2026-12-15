@@ -330,9 +330,10 @@ test "CPU throttling: stopping the host while the loop pays its debt ends the pa
         return err;
     };
     host.stop();
-    // The stop interrupted the pause (BrowserPause.interruptThrottle); the
-    // 10 s debt never reached its deadline. A stop that waited for the debt
-    // returns only once it has.
-    try testing.expectEqual(@as(u32, 1), record.count(.interrupted));
+    // The stop interrupted the pause (BrowserPause.interruptThrottle; the
+    // flag stays, so every pause after it ends at once too); the 10 s debt
+    // never reached its deadline. A stop that waited for the debt returns
+    // only once it has.
+    try testing.expect(record.count(.interrupted) >= 1);
     try testing.expectEqual(@as(u32, 0), record.count(.deadline));
 }

@@ -120,6 +120,9 @@ test "a runaway that holds its Browser's thread for longer than an evaluation wa
     try runawayBeside("data:text/html,<title>runaway</title><script>const until = Date.now() + 2500; while (Date.now() < until) {} const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });</script>");
 }
 
+/// How many times the page answers while its worker runs away.
+const page_answers = 200;
+
 test "a dedicated worker that exhausts its heap is killed alone: its page and its Browser run on" {
     // [ruling oom418-1] R2: HTML "kill a worker" for the worker (Node's
     // model), never its owner's Browser or the process. The worker gets the
@@ -139,16 +142,15 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
     defer started.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"up\"}", started.json);
     // The worker runs away on its own thread; the page answers throughout,
-    // and its Browser never crashes.
-    const deadline = platform.monotonicNow().ns + 3 * std.time.ns_per_s;
-    var n: u32 = 0;
-    while (platform.monotonicNow().ns < deadline) : (n += 1) {
-        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, 5_000);
+    // and its Browser never crashes: a count of the page's answers (was 3 s
+    // of them, which a loaded host could fill with one), each under the
+    // give-up limit.
+    for (0..page_answers) |_| {
+        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, give_up.default_ms);
         defer result.deinit(allocator);
         try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"2,4,6\"}", result.json);
         try testing.expectEqual(@as(?Browser.CrashReason, null), host.crashReason());
     }
-    try testing.expect(n > 0);
 }
 
 /// Script on a Browser's own thread (`BrowserHost.call`), in the page

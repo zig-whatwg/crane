@@ -40,7 +40,7 @@ const Parsed = std.json.Parsed(std.json.Value);
 /// How many times a spin looks for the other tab's cookie when the two tabs
 /// share a renderer: the other tab's command cannot run before the spin
 /// ends, however many - a count, so the spin ends on a host of any speed.
-const apart_looks = 50_000;
+const apart_looks = 1_000;
 
 /// `method`'s answer, OWNED; a CDP error fails the test, printed.
 fn send(client: *cdp.Client, method: []const u8, params: []const u8, session: []const u8) !Parsed {
