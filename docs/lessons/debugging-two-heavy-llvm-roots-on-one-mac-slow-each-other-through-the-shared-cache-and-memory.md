@@ -1,0 +1,22 @@
+# Debugging: Two heavy LLVM roots on one Mac slow each other through the shared cache and memory, not the QoS clamp, the E cores or paging
+
+**Date**: 2026-12-14
+**Lesson**: When a build runs much slower beside a second build on an otherwise idle Mac, count its instructions and cycles before blaming the scheduler: two release-console roots each ran 1.79x as long beside each other with the same instructions, the same P cores and the same clock - the instructions per cycle fell 44% - and the pool's utility QoS clamp made no difference.
+
+**Why**: A release console's root compile is one busy thread (LLVM's emit) with a working set near 17 GB. Two of them on one Mac share the P cluster's L2, the system-level cache and memory, and each stalls on the other's misses. A pool host's CPU count says nothing about this: with 14 cores, two threads leave 12 idle, the run queue stays empty and nothing pages, yet each build is slower by most of a factor of two. The research before this (tmp/research/sched/, 12-14) had measured the stretch (a release console 1.3-1.6x beside one other job, 2.2x beside three), but jobs.log could not say why, and four suspects stood: the `taskpolicy -c utility` clamp every pool build runs under (zig-shim.sh), the E/P split, memory pressure, and memory bandwidth.
+
+**What Happened**: Lane macwork1 timed the suspects in one window on chat.local (M4 Pro, 10 P + 4 E cores, 64 GB) at main 47ee6b8c5. Each build was `zig build repl-exe -Dwpt-runner-release -Dcpu=apple_m1` at -j1. A nonce comment in src/runtime/root.zig made each one recompile the snapshot generator, the snapshot and the release root. Builds ran alone and two at once (two mirrors), each through the installed shim and through a byte copy of it that execs zig without the clamp. A sampler read every compile process's `proc_pid_rusage(RUSAGE_INFO_V6)` every second, giving CPU time, its P-core part, cycles and instructions, time runnable but not running, and page-wait time. vm_stat was read every 5 s. powermetrics needs root, which no pool Mac grants; per-process rusage V6 answers the same questions without it.
+- Alone: 1000.8 s clamped, 992.3 s unclamped (+0.9%).
+- Two at once: 1784.5 / 1788.3 s clamped, 1784.4 / 1786.1 s unclamped (+0.1%). That is a stretch of 1.78x and 1.80x.
+- Instructions: 7.25-7.33 trillion in every build. Cycles: 4.30-4.36 trillion alone, 7.62-7.65 trillion two at once. IPC: 1.68-1.70 alone, 0.95-0.96 two at once.
+- P-core clock: 4.33-4.36 GHz alone, 4.27 GHz two at once. CPU time on P cores: 99.6-100% in every run, clamped or not. On an idle host, utility QoS does not push a busy thread onto the E cores.
+- Runnable-but-not-running time was 0.1% of CPU time, and CPU time equalled wall time. Memory pressure stayed at level 1 (normal), with 0 swap, the compressor flat at 1.8-1.9 GB and page-wait under 0.1 s.
+So neither the clamp, the E cores, CPU share nor paging is the cause; per-instruction cost is. Two roots at once finished both in 1785 s against 992 + 992 = 1984 s one after the other: 11% more throughput, for 79% more latency on the first build. (The clamp does still cost where a test sleeps: lesson testing-a-pool-test-runs-at-utility-qos-where-macos-stretches-every-sleep.md.)
+
+**Fix**:
+1. Before changing QoS, admission or core placement for a slow co-run, read per process: instructions and cycles (IPC), P-core time over CPU time, cycles over P-core time (the clock), runnable time minus CPU time (waiting for a core), and page-wait time (`proc_pid_rusage` flavor 6; times in mach ticks, 125/3 ns on Apple silicon). Add vm_stat and `kern.memorystatus_vm_pressure_level` for the host. Same instructions with IPC down and nothing else moved means cache and memory contention.
+2. Keep the utility clamp on builds: it costs a CPU-bound build nothing (the integrator's [ruling macwork1-5]).
+3. Schedule heavy LLVM roots on a Mac as a resource that co-running barely multiplies: one at a time per host when latency matters, more only for throughput (about +11% for a second). poolsched's measured stretch per co-runner models exactly this.
+4. The sampler and the analysis are in tmp/macwork1/qos/ (sampler.py, window.sh, analyze.py) for the next such question, e.g. a release root beside a Debug gate build, which this window did not measure.
+
+**Takeaway**: **Same instructions, 1.8x the cycles: two heavy LLVM roots on one Mac slow each other through the shared cache and memory - read IPC, P-core share, runnable time and page-wait before blaming the scheduler, the QoS clamp or the E cores.**
