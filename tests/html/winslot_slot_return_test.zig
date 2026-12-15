@@ -100,11 +100,34 @@ test "a navigated frame's old Window's slot goes back by itself and its proxy ho
     try helpers.onFreshThread(automaticRelease);
 }
 
-fn liveSlots(page: helpers.Page) usize {
-    var live: usize = 0;
+/// The performance entries a frame's or a task's WALL duration decides: a
+/// long animation frame (50 ms or more) and the scripts it names, a long
+/// task, a slow event. The top window's timeline keeps them (up to 200 of
+/// each type: the registry's maxBufferSize, dom.performance_timeline), so how
+/// many the hundred navigations leave depends on how fast the host ran their
+/// frames - GH #455: a census on a loaded host found the slab's extra slots
+/// were all PerformanceLongAnimationFrameTiming entries, 0 at 22 slots and
+/// up to 12 at 34, 22 in the flake's 44 - never a Window's.
+const timed_entries = [_][]const u8{
+    "PerformanceLongAnimationFrameTiming",
+    "PerformanceScriptTiming",
+    "PerformanceLongTaskTiming",
+    "PerformanceEventTiming",
+};
+
+/// The slab's live slots, apart from the timed performance entries.
+const SlotCount = struct { slots: usize, timed_entries: usize };
+
+fn liveSlots(page: helpers.Page) SlotCount {
+    var count: SlotCount = .{ .slots = 0, .timed_entries = 0 };
     var live_slots = page.browser.scope.slab.iterateLive();
-    while (live_slots.next()) |_| live += 1;
-    return live;
+    while (live_slots.next()) |instance| {
+        const timed = for (timed_entries) |name| {
+            if (std.mem.eql(u8, instance.vtable.name, name)) break true;
+        } else false;
+        if (timed) count.timed_entries += 1 else count.slots += 1;
+    }
+    return count;
 }
 
 fn hundredNavigations() !void {
@@ -127,12 +150,14 @@ fn hundredNavigations() !void {
         n += 20;
         try page.collect();
         const windows = try liveWindows(page);
-        const slots = liveSlots(page);
+        const live = liveSlots(page);
+        const slots = live.slots;
         if (first_slots == null) first_slots = slots;
-        std.debug.print("after {d} navigations: {d} live Windows, {d} live slots\n", .{ n, windows, slots });
+        std.debug.print("after {d} navigations: {d} live Windows, {d} live slots (and {d} timed performance entries)\n", .{ n, windows, slots, live.timed_entries });
         // The page's Window and the frame's current one, at every checkpoint;
         // and the slab no fuller than after the first twenty (a few slots of
-        // slack for whatever a checkpoint's own script leaves).
+        // slack for whatever a checkpoint's own script leaves), the entries
+        // the timeline keeps for long frames apart.
         try testing.expectEqual(@as(usize, 2), windows);
         try testing.expect(slots <= first_slots.? + 16);
     }

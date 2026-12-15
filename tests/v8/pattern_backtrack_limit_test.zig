@@ -22,7 +22,8 @@ const test_process = @import("test_process.zig");
 const runtime = @import("runtime");
 const protocol = @import("engine");
 const interfaces = @import("interfaces");
-const clock = @import("clock");
+const builtin = @import("builtin");
+const instruction_count = @import("instruction_count");
 
 const WindowHost = struct {
     fn createGlobalObject(r: runtime.Context, global_this: runtime.JSValue, host: ?*anyopaque) ?*runtime.Instance {
@@ -98,15 +99,20 @@ test "a catastrophic pattern returns promptly: infinite_backtracking.tentative.h
     // An engine with no limit fails here, after a second or so, instead of
     // hanging on the patterns below.
     try std.testing.expect(!try page.matches("(a+)+$|.*c", "aaaaaaaaaaaaaaaaaaaaaaaaaac"));
-    const start = clock.monotonicMillis();
-    // About 2^38 backtracks without a limit.
+    // About 2^38 backtracks without a limit; the limit's 1,000,000 bound
+    // the work - counted, not timed (tests/AGENTS.md, "Tests come first").
+    var counter = try instruction_count.Counter.start();
+    defer counter.deinit();
     try std.testing.expect(!try page.matches("(\\d+)*$", "12345678901234567890123456789123456789z"));
     try std.testing.expect(!try page.matches("(a|a)*b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
-    const elapsed = clock.monotonicMillis() - start;
-    if (elapsed > 2000) {
-        std.debug.print("two limited matches took {d} ms\n", .{elapsed});
-        return error.TooSlow;
-    }
+    const work = counter.read();
+    // Plain Debug, the pool (lane count1, 2026-12-14): 98,326,523 on Linux
+    // x86-64, 108,210,766 on macOS arm64 - the limit's work, which V8's own
+    // uninstrumented code does (the same count under ThreadSanitizer). Ten
+    // times the limit, or no limit, is a billion and more.
+    const limit = instruction_count.budget(if (builtin.os.tag == .macos) 330_000_000 else 300_000_000);
+    std.debug.print("two limited matches: {d} instructions (bound {d})\n", .{ work, limit });
+    if (work > limit) return error.TooMuchWork;
     // Ordinary patterns are untouched.
     try std.testing.expect(try page.matches("(\\d+)*$", "1234567890"));
     try std.testing.expect(try page.matches("[a-z]+@[a-z]+\\.[a-z]{2,}", "someone@example.test"));

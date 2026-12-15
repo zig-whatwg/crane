@@ -7,10 +7,21 @@
 //! hook from its installHooks, and the algorithms reach the timestamps through it,
 //! without importing Window.
 //!
-//! A timestamp is milliseconds on the process's shared monotonic clock
-//! (HR-Time's "unsafe shared current time", before coarsening), so one
-//! Window's timestamp compares with another's; positive infinity means never
-//! activated and negative infinity means consumed, as in the spec.
+//! A timestamp is milliseconds on the Window's Browser's monotonic clock
+//! (platform.BrowserClock; HR-Time's "unsafe shared current time", before
+//! coarsening), so one Window's timestamp compares with another's of its
+//! Browser - the only Windows an activation reaches; positive infinity means
+//! never activated and negative infinity means consumed, as in the spec.
+//! That clock is the platform's own unless the Browser has one of its own
+//! (the testing platform's virtual clock): Blink's activation is
+//! base::TimeTicks::Now() + kActivationLifespan (5 s) when activated and
+//! base::TimeTicks::Now() <= that expiry when asked
+//! (third_party/blink/common/frame/user_activation_state.cc,
+//! UserActivationState::ActivateTransientState and IsActiveInternal;
+//! chromium/src main, read 2026-12-14), and the MOCK_TIME a Chromium test
+//! runs on (base/test/task_environment.h) overrides that TimeTicks::Now().
+//! A test on the virtual clock then holds an activation for exactly 5
+//! virtual seconds, however long its host stalls (GH #462).
 //!
 //! Spec: https://html.spec.whatwg.org/multipage/interaction.html#user-activation-data-model
 //!
@@ -22,11 +33,22 @@ const Hook = @import("hook.zig").Hook;
 const runtime = @import("runtime");
 const clock = @import("clock");
 
-/// The clock every timestamp here is on: milliseconds of the process's
-/// shared monotonic clock (HR-Time "unsafe shared current time"), with
-/// nanosecond resolution.
+/// Milliseconds of the process's shared monotonic clock (HR-Time "unsafe
+/// shared current time"), with nanosecond resolution: the platform's clock,
+/// which a Browser's own clock reads unless it has one of its own. For a
+/// clock that belongs to no Window (a select's typeahead session); an
+/// activation timestamp is on its Window's clock (`currentTime`).
 pub fn sharedCurrentTime() f64 {
     return @as(f64, @floatFromInt(clock.monotonicNanos())) / std.time.ns_per_ms;
+}
+
+/// "The current high resolution time" given `window`, for its activation
+/// timestamps: milliseconds of its Browser's monotonic clock, with
+/// nanosecond resolution - the process's (`sharedCurrentTime`) when no
+/// Window implementation is installed or `window` is not a Window.
+pub fn currentTime(window: *runtime.Instance) f64 {
+    const impl = implementation.get() orelse return sharedCurrentTime();
+    return impl.now(window) orelse sharedCurrentTime();
 }
 
 /// A Window's two user activation timestamps. The defaults are the spec's
@@ -42,6 +64,9 @@ pub const Implementation = struct {
     get: *const fn (window: *runtime.Instance) ?Timestamps,
     /// Set `window`'s timestamps; nothing when it is not a Window.
     set: *const fn (window: *runtime.Instance, timestamps: Timestamps) void,
+    /// Now on `window`'s Browser's monotonic clock, in milliseconds; null
+    /// when `window` is not a Window.
+    now: *const fn (window: *runtime.Instance) ?f64,
 };
 
 /// Process-wide, written once at start-up (process_start.zig).
@@ -74,6 +99,10 @@ test "without an installed implementation every window reads as never activated"
     try std.testing.expect(std.math.isPositiveInf(timestamps.last_activation));
     try std.testing.expect(std.math.isPositiveInf(timestamps.last_history_action_activation));
     set(&window, .{ .last_activation = 1 });
+    // And its time is the process's clock.
+    const before = sharedCurrentTime();
+    const now = currentTime(&window);
+    try std.testing.expect(now >= before and now <= sharedCurrentTime());
 }
 
 test "get and set forward to the installed implementation" {
@@ -87,10 +116,15 @@ test "get and set forward to the installed implementation" {
         fn set(_: *runtime.Instance, timestamps: Timestamps) void {
             stored = timestamps;
         }
+        fn now(_: *runtime.Instance) ?f64 {
+            return 42.5;
+        }
     };
-    install(.{ .get = &Fake.get, .set = &Fake.set });
+    install(.{ .get = &Fake.get, .set = &Fake.set, .now = &Fake.now });
     var window: runtime.Instance = undefined;
     set(&window, .{ .last_activation = 5, .last_history_action_activation = 3 });
     try std.testing.expectEqual(@as(f64, 5), get(&window).last_activation);
     try std.testing.expectEqual(@as(f64, 3), get(&window).last_history_action_activation);
+    // A window's time is its implementation's clock, not the process's.
+    try std.testing.expectEqual(@as(f64, 42.5), currentTime(&window));
 }

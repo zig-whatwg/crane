@@ -110,7 +110,7 @@ const TestBinaries = enum {
 /// the module itself (or a clone of one other modules import).
 const OneBinary = struct {
     /// The step whose directories join (`test`): one added to another step
-    /// (test-browser, bench, test-eventsource) keeps its own executable.
+    /// (test-browser, test-eventsource) keeps its own executable.
     step: *std.Build.Step,
     /// How the executables it makes link the engine.
     engine_link: engine_build.Link,
@@ -370,9 +370,6 @@ const StateChecks = test_suites.StateChecks;
 /// The per-suite table, by the name `addSuiteRun` is given. A suite not
 /// listed gets `SuiteConfig{}`.
 const suite_configs = [_]struct { name: []const u8, config: SuiteConfig }{
-    // Wall-clock measurements: one process, index order, nothing beside them.
-    .{ .name = "tests-benchmarks", .config = .{ .batch = 0, .jobs = 1, .shuffle = false } },
-    .{ .name = "tests-intl_bench", .config = .{ .batch = 0, .jobs = 1, .shuffle = false } },
     // Suites that start the engine or a Browser: a process per test. (The
     // engine adapter's own test directory: its row is its build file's,
     // `facts.tests`.)
@@ -2251,6 +2248,24 @@ fn makeTestExe(
     // listener under it (lane fixes1).
     test_exe.root_module.addImport("loopback_listener", builder.createModule(.{
         .root_source_file = builder.path("tests/support/loopback_listener.zig"),
+        .target = target,
+    }));
+    // instruction_count: the instructions code retires, over perf_bench's own
+    // readers (tools/perf_bench/counters.zig) - a test's work claim is a
+    // count, never a time (lane count1).
+    test_exe.root_module.addImport("instruction_count", builder.createModule(.{
+        .root_source_file = builder.path("tests/support/instruction_count.zig"),
+        .target = target,
+        .imports = &.{.{ .name = "perf_counters", .module = builder.createModule(.{
+            .root_source_file = builder.path("tools/perf_bench/counters.zig"),
+            .target = target,
+        }) }},
+    }));
+    // give_up: the wall clock's two jobs left in a test, a give-up limit of
+    // 30 s or more and a lower bound (lint-test-clocks counts every other
+    // read).
+    test_exe.root_module.addImport("give_up", builder.createModule(.{
+        .root_source_file = builder.path("tests/support/give_up.zig"),
         .target = target,
     }));
 
@@ -4588,47 +4603,13 @@ pub fn build(b: *std.Build) void {
         }
     }
 
-    // Benchmark tests (requires the engine + browser)
-    //
-    // Wired to a dedicated `bench` step and deliberately kept OUT of
-    // `zig build test`. These are wall-clock measurements, not correctness
-    // tests: a timing threshold in the correctness suite goes red on machine
-    // load rather than on a defect, and a gate that fails for reasons unrelated
-    // to the change trains people to ignore red.
-    //
-    // This was not hypothetical. `context_creation_bench_test.zig:262` asserted
-    // navigate+eval < 15ms while its strictly cheaper navigate-only sibling was
-    // measured at ~24ms and had its own threshold raised to 30ms three hours
-    // later (f34d490341, then 69cd1a159 on 2025-12-23). It was unsatisfiable on
-    // any machine from that moment and stayed red for nine months.
-    //
-    // Run deliberately, on an idle machine: `zig build bench`.
-    // Mirrors the existing `intl-bench` step.
-    const bench_step = b.step("bench", "Run browser performance benchmarks (wall-clock; run on an idle machine)");
-    {
-        const benchmark_imports = [_]std.Build.Module.Import{
-            .{ .name = "clock", .module = clock_mod },
-            .{ .name = "host", .module = host_mod },
-            .{ .name = "browser", .module = browser_mod },
-            .{ .name = "runtime", .module = runtime_mod },
-        };
-        addTestFilesFromDir(b, bench_step, "tests/benchmarks", target, &benchmark_imports, true, test_selection) catch |err| {
-            std.debug.print("Warning: Failed to add benchmark test files: {}\n", .{err});
-        };
-
-        // Intl's wall-clock benchmarks (avg-ns thresholds) belong here for the same
-        // reason: in `zig build test` they went red under build load, not on a defect
-        // (2026-09-30: three DateTimeFormat/NumberFormat thresholds failed a lane's gate
-        // while three test builds shared the machine).
-        const intl_bench_imports = [_]std.Build.Module.Import{
-            .{ .name = "clock", .module = clock_mod },
-            .{ .name = "host", .module = host_mod },
-            .{ .name = "intl", .module = intl_mod },
-        };
-        addTestFilesFromDir(b, bench_step, "tests/intl_bench", target, &intl_bench_imports, false, test_selection) catch |err| {
-            std.debug.print("Warning: Failed to add intl benchmark test files: {}\n", .{err});
-        };
-    }
+    // The benchmarks that were a `bench` step of their own while they timed
+    // their work - a wall-clock threshold in `zig build test` went red on
+    // machine load, not on a defect - count it in retired instructions now
+    // (tests/support/instruction_count.zig; lane count1, [ruling count1-2]):
+    // tests/html/context_creation_bench_test.zig and
+    // tests/intl/intl_benchmark_test.zig run in `zig build test`, in suites
+    // that were built anyway.
 
     // ========================================================================
     // BROWSER TEST - Standalone browser initialization test
@@ -5910,6 +5891,13 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "poisoning", .module = poisoning_module },
                         // ab.zig's clock and checks (tools/window_common.zig).
                         .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = target, .optimize = optimize }) },
+                        // A test's work claim, in instructions (runner_allocator.zig).
+                        .{ .name = "instruction_count", .module = b.createModule(.{
+                            .root_source_file = b.path("tests/support/instruction_count.zig"),
+                            .target = target,
+                            .optimize = optimize,
+                            .imports = &.{.{ .name = "perf_counters", .module = b.createModule(.{ .root_source_file = b.path("tools/perf_bench/counters.zig"), .target = target, .optimize = optimize }) }},
+                        }) },
                     },
                 }),
             });
@@ -7109,6 +7097,40 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&lint_invariants_check.step);
     const lint_invariants_tests = b.addTest(.{ .root_module = lint_invariants_module });
     test_step.dependOn(&addSuiteRun(b, launch, lint_invariants_tests, "tools-lint_invariants", null).step);
+
+    // ========================================================================
+    // LINT: tests do not read the host's wall clock (lane count1)
+    // ========================================================================
+    // The user, 2026-12-14: tests check instruction counts, not time. A test
+    // asserts work as retired instructions (tests/support/instruction_count),
+    // order as counted events, a product deadline on a controlled clock; wall
+    // time only as a give-up limit (tests/support/give_up) or a marked lower
+    // bound. tools/lint_test_clocks.zig counts every other host-clock read in
+    // test code against tools/test_clocks_baseline.txt, which only goes down
+    // (`-- --update`; `-- --list` prints every site). `zig build test`
+    // depends on it.
+    const lint_test_clocks_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_test_clocks.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_test_clocks_exe = b.addExecutable(.{
+        .name = "lint_test_clocks",
+        .root_module = lint_test_clocks_module,
+    });
+    const lint_test_clocks_step = b.step("lint-test-clocks", "Fail on a read of the host's wall clock in test code above its baseline (use -- --update after converting some to instruction counts, event counts or a controlled clock, -- --list to see them)");
+    const lint_test_clocks = b.addRunArtifact(lint_test_clocks_exe);
+    // It reads tests/, src/ and the baseline, which the build graph does not track.
+    lint_test_clocks.has_side_effects = true;
+    lint_test_clocks.setCwd(b.path("."));
+    lint_test_clocks.addPassthruArgs();
+    lint_test_clocks_step.dependOn(&lint_test_clocks.step);
+    const lint_test_clocks_check = b.addRunArtifact(lint_test_clocks_exe);
+    lint_test_clocks_check.has_side_effects = true;
+    lint_test_clocks_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_test_clocks_check.step);
+    const lint_test_clocks_tests = b.addTest(.{ .root_module = lint_test_clocks_module });
+    test_step.dependOn(&addSuiteRun(b, launch, lint_test_clocks_tests, "tools-lint_test_clocks", null).step);
 
     // ========================================================================
     // LINT: @hasDecl probes that can never see their declaration

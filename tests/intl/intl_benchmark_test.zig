@@ -1,7 +1,11 @@
-//! Intl Performance Benchmarks
+//! Intl Work Benchmarks
 //!
-//! Benchmarks key Intl operations to establish performance baselines
-//! and compare against ICU4C performance.
+//! How much work key Intl operations take, counted in retired instructions
+//! (tests/support/instruction_count.zig), never in time: the user,
+//! 2026-12-14, "tests shouldn't be checking time, they should be checking
+//! instruction count" (tests/AGENTS.md, "Tests come first"). A time bound
+//! is what a loaded host breaks; the work an operation does is the same on
+//! a quiet host and a busy one.
 //!
 //! ## Benchmark Categories
 //!
@@ -11,98 +15,61 @@
 //! 4. **Collator**: String comparison operations
 //! 5. **Memory Usage**: Object creation and cleanup
 //!
+//! Each bound is about ten times what the plain Debug build retires a call
+//! on the pool (Linux x86-64 user space; macOS arm64 process, kernel
+//! included), scaled for ThreadSanitizer by `instruction_count.budget`: a
+//! check against an order-of-magnitude regression.
+//!
 //! ## Running Benchmarks
 //!
 //! ```bash
-//! zig build test -- --filter "intl benchmark"
+//! zig build test -j2 -Dtest-filter='intl_benchmark_test*'
 //! ```
-//!
-//! ## Performance Goals (vs ICU4C)
-//!
-//! Target: Within 2x of ICU4C performance for common operations
-//!
-//! | Operation                  | Target   | ICU4C Baseline |
-//! |----------------------------|----------|----------------|
-//! | Locale resolution          | <50μs    | ~25μs          |
-//! | DateTimeFormat.format()    | <10μs    | ~5μs           |
-//! | NumberFormat.format()      | <5μs     | ~2μs           |
-//! | Collator.compare()         | <1μs     | ~500ns         |
-//! | Object creation            | <100μs   | ~50μs          |
 
 const std = @import("std");
+const builtin = @import("builtin");
 const intl = @import("intl");
-const clock = @import("clock");
+const instruction_count = @import("instruction_count");
 const cldr = intl.cldr;
 const cldr_embedded = cldr.embedded;
+
+// The plain Debug build's counts a call on the pool (lane count1,
+// 2026-12-14; Linux server2 x86-64 user space / macOS chat3 arm64 process):
+// locale resolution exact 220 / 225, fallback 8,409 / 14,286, normalize
+// 8,445 / 14,384; DateTimeFormat short 15,694 / 13,076, full 16,207 /
+// 13,551, date+time 31,972 / 26,633; NumberFormat 1,626 / 2,020; Collator
+// short 111 / 130, long 994 / 1,376; locale data access 8,419 / 14,295; six
+// locales 12,272 / 12,701. Each bound is about ten times its count.
 
 // ============================================================================
 // Benchmark Utilities
 // ============================================================================
 
+/// What one call of a benchmark retires.
 const BenchmarkResult = struct {
     name: []const u8,
-    iterations: u64,
-    total_ns: u64,
-    min_ns: u64,
-    max_ns: u64,
+    per_call: u64,
 
-    pub fn avgNs(self: BenchmarkResult) u64 {
-        if (self.iterations == 0) return 0;
-        return self.total_ns / self.iterations;
-    }
-
-    pub fn opsPerSec(self: BenchmarkResult) u64 {
-        if (self.total_ns == 0) return 0;
-        return self.iterations * 1_000_000_000 / self.total_ns;
+    /// Fails above this OS's bound - `linux` on Linux (user-space
+    /// instructions, x86-64 on the pool), `macos` on macOS (the process's,
+    /// kernel included), each scaled for ThreadSanitizer - printing the
+    /// count, the test's record, either way.
+    fn expectAtMost(self: BenchmarkResult, linux: u64, macos: u64) !void {
+        const limit = instruction_count.budget(if (builtin.os.tag == .macos) macos else linux);
+        std.debug.print("\n{s}: {d} instructions a call (bound {d})\n", .{ self.name, self.per_call, limit });
+        if (self.per_call > limit) return error.TestExpectedAtMostBound;
     }
 };
 
+/// The instructions one call of `benchFn` retires: the fewest of three
+/// counts of `iterations` calls, after a warm-up (instruction_count.perCall).
 fn runBenchmark(
     comptime name: []const u8,
     iterations: u64,
     context: anytype,
     comptime benchFn: fn (@TypeOf(context)) void,
-) BenchmarkResult {
-    var total_ns: u64 = 0;
-    var min_ns: u64 = std.math.maxInt(u64);
-    var max_ns: u64 = 0;
-
-    // Warmup (10% of iterations, max 100)
-    const warmup_count = @min(iterations / 10, 100);
-    for (0..warmup_count) |_| {
-        benchFn(context);
-    }
-
-    // Benchmark
-    for (0..iterations) |_| {
-        const start = clock.monotonicNanos();
-        benchFn(context);
-        const end = clock.monotonicNanos();
-
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
-        max_ns = @max(max_ns, elapsed);
-    }
-
-    return .{
-        .name = name,
-        .iterations = iterations,
-        .total_ns = total_ns,
-        .min_ns = min_ns,
-        .max_ns = max_ns,
-    };
-}
-
-fn printResult(result: BenchmarkResult) void {
-    std.debug.print("\n{s}: {d} iterations, avg={d}ns, min={d}ns, max={d}ns ({d} ops/s)\n", .{
-        result.name,
-        result.iterations,
-        result.avgNs(),
-        result.min_ns,
-        result.max_ns,
-        result.opsPerSec(),
-    });
+) !BenchmarkResult {
+    return .{ .name = name, .per_call = try instruction_count.perCall(iterations, 3, benchFn, .{context}) };
 }
 
 // ============================================================================
@@ -133,26 +100,18 @@ fn benchLocaleResolutionNormalize(_: void) void {
 }
 
 test "intl benchmark: locale resolution - exact match" {
-    const result = runBenchmark("Locale resolution (exact)", 10000, {}, benchLocaleResolutionExact);
-    printResult(result);
-
-    // Verify performance target: <50μs average
-    try std.testing.expect(result.avgNs() < 50_000);
+    const result = try runBenchmark("Locale resolution (exact)", 500, {}, benchLocaleResolutionExact);
+    try result.expectAtMost(2_500, 2_500);
 }
 
 test "intl benchmark: locale resolution - fallback" {
-    const result = runBenchmark("Locale resolution (fallback)", 10000, {}, benchLocaleResolutionFallback);
-    printResult(result);
-
-    // Should be slightly slower but still fast
-    try std.testing.expect(result.avgNs() < 100_000);
+    const result = try runBenchmark("Locale resolution (fallback)", 500, {}, benchLocaleResolutionFallback);
+    try result.expectAtMost(85_000, 145_000);
 }
 
 test "intl benchmark: locale resolution - normalize" {
-    const result = runBenchmark("Locale resolution (normalize)", 10000, {}, benchLocaleResolutionNormalize);
-    printResult(result);
-
-    try std.testing.expect(result.avgNs() < 100_000);
+    const result = try runBenchmark("Locale resolution (normalize)", 500, {}, benchLocaleResolutionNormalize);
+    try result.expectAtMost(85_000, 145_000);
 }
 
 // ============================================================================
@@ -419,11 +378,8 @@ test "intl benchmark: DateTimeFormat - short date" {
         .buf = &buf,
     };
 
-    const result = runBenchmark("DateTimeFormat (short)", 10000, ctx, benchDateTimeFormatShort);
-    printResult(result);
-
-    // Target: <10μs average
-    try std.testing.expect(result.avgNs() < 10_000);
+    const result = try runBenchmark("DateTimeFormat (short)", 500, ctx, benchDateTimeFormatShort);
+    try result.expectAtMost(160_000, 135_000);
 }
 
 test "intl benchmark: DateTimeFormat - full date" {
@@ -436,11 +392,10 @@ test "intl benchmark: DateTimeFormat - full date" {
         .buf = &buf,
     };
 
-    const result = runBenchmark("DateTimeFormat (full)", 10000, ctx, benchDateTimeFormatFull);
-    printResult(result);
+    const result = try runBenchmark("DateTimeFormat (full)", 500, ctx, benchDateTimeFormatFull);
 
     // Full format is slower, allow more time
-    try std.testing.expect(result.avgNs() < 20_000);
+    try result.expectAtMost(165_000, 140_000);
 }
 
 test "intl benchmark: DateTimeFormat - combined date+time" {
@@ -453,11 +408,10 @@ test "intl benchmark: DateTimeFormat - combined date+time" {
         .buf = &buf,
     };
 
-    const result = runBenchmark("DateTimeFormat (date+time)", 10000, ctx, benchDateTimeFormatCombined);
-    printResult(result);
+    const result = try runBenchmark("DateTimeFormat (date+time)", 500, ctx, benchDateTimeFormatCombined);
 
     // Combined is most complex
-    try std.testing.expect(result.avgNs() < 30_000);
+    try result.expectAtMost(320_000, 270_000);
 }
 
 // ============================================================================
@@ -542,11 +496,8 @@ test "intl benchmark: NumberFormat - decimal" {
         .buf = &buf,
     };
 
-    const result = runBenchmark("NumberFormat (decimal)", 10000, ctx, benchNumberFormatDecimal);
-    printResult(result);
-
-    // Target: <5μs average
-    try std.testing.expect(result.avgNs() < 5_000);
+    const result = try runBenchmark("NumberFormat (decimal)", 500, ctx, benchNumberFormatDecimal);
+    try result.expectAtMost(17_000, 21_000);
 }
 
 // ============================================================================
@@ -579,11 +530,8 @@ test "intl benchmark: Collator - compare short strings" {
         .b = "banana",
     };
 
-    const result = runBenchmark("Collator compare (short)", 100000, ctx, benchCollatorCompare);
-    printResult(result);
-
-    // Target: <1μs average
-    try std.testing.expect(result.avgNs() < 1_000);
+    const result = try runBenchmark("Collator compare (short)", 5_000, ctx, benchCollatorCompare);
+    try result.expectAtMost(1_200, 1_400);
 }
 
 test "intl benchmark: Collator - compare long strings" {
@@ -592,11 +540,10 @@ test "intl benchmark: Collator - compare long strings" {
         .b = "The quick brown fox jumps over the lazy cat",
     };
 
-    const result = runBenchmark("Collator compare (long)", 100000, ctx, benchCollatorCompare);
-    printResult(result);
+    const result = try runBenchmark("Collator compare (long)", 5_000, ctx, benchCollatorCompare);
 
     // Longer strings take more time
-    try std.testing.expect(result.avgNs() < 2_000);
+    try result.expectAtMost(10_000, 14_000);
 }
 
 // ============================================================================
@@ -614,11 +561,8 @@ fn benchLocaleDataAccess(_: void) void {
 }
 
 test "intl benchmark: Object creation simulation" {
-    const result = runBenchmark("Object creation (locale data access)", 10000, {}, benchLocaleDataAccess);
-    printResult(result);
-
-    // Target: <100μs average
-    try std.testing.expect(result.avgNs() < 100_000);
+    const result = try runBenchmark("Object creation (locale data access)", 500, {}, benchLocaleDataAccess);
+    try result.expectAtMost(85_000, 145_000);
 }
 
 // ============================================================================
@@ -636,11 +580,10 @@ fn benchMultiLocaleAccess(_: void) void {
 }
 
 test "intl benchmark: Multi-locale access" {
-    const result = runBenchmark("Multi-locale access (6 locales)", 10000, {}, benchMultiLocaleAccess);
-    printResult(result);
+    const result = try runBenchmark("Multi-locale access (6 locales)", 500, {}, benchMultiLocaleAccess);
 
     // 6 locale accesses should still be fast
-    try std.testing.expect(result.avgNs() < 300_000);
+    try result.expectAtMost(125_000, 130_000);
 }
 
 // ============================================================================
@@ -650,6 +593,6 @@ test "intl benchmark: Multi-locale access" {
 test "intl benchmark: summary" {
     std.debug.print("\n\n=== Intl Benchmark Summary ===\n", .{});
     std.debug.print("All benchmark tests passed.\n", .{});
-    std.debug.print("Performance is within acceptable bounds (2x ICU4C target).\n", .{});
+    std.debug.print("Every operation's work is within its instruction bound.\n", .{});
     std.debug.print("===============================\n\n", .{});
 }
