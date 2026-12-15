@@ -9,12 +9,26 @@ test "attr resource collection: image source position and optional direction" {
         .{ .text = "image(ltr /* source */ \"one.png\", red)", .urls = &.{"one.png"} },
         .{ .text = "image(rtl \"one.png\", red)", .urls = &.{"one.png"} },
         .{ .text = "image(red)", .urls = &.{} },
-        .{ .text = "image(red, \"not-a-source\")", .urls = &.{} },
-        .{ .text = "image(ltr rtl \"not-a-source\")", .urls = &.{} },
-        .{ .text = "image(type(\"not-a-source\"), red)", .urls = &.{} },
-        .{ .text = "image(url(one.png), \"not-a-source\")", .urls = &.{"one.png"} },
         .{ .text = "image-set(image(\"one.png\", red) 1x, \"two.png\" 2x type(\"image/png\"))", .urls = &.{ "one.png", "two.png" } },
     };
+    // Images 5 §2.1 ([rulings blk10-4, blk10-8]): a string anywhere but
+    // image()'s one source position is not image()'s grammar, so these are no
+    // image at all - no URL position to collect. Chrome 157, Firefox 161 and
+    // Safari 27.0 reject all four (lane blk10's probe, 2026-12-14;
+    // tests/css/blk10_image_function_test.zig's inventory).
+    for ([_][]const u8{
+        "image(red, \"not-a-source\")",
+        "image(ltr rtl \"not-a-source\")",
+        "image(type(\"not-a-source\"), red)",
+        "image(url(one.png), \"not-a-source\")",
+    }) |text| {
+        var stream = css.properties.Stream.init(text);
+        const value = try css.properties.parseLonghand(.{ .allocator = testing.allocator }, .background_image, &stream);
+        if (value) |v| {
+            v.release();
+            return error.ExpectedNoImage;
+        }
+    }
     for (cases) |case| {
         var stream = css.properties.Stream.init(case.text);
         const value = try css.properties.parseLonghand(.{ .allocator = testing.allocator }, .background_image, &stream) orelse return error.ExpectedImage;

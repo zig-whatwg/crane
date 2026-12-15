@@ -463,8 +463,18 @@ const Parser = struct {
         stream.tok.column = start.column;
         // Leave our post-'(' state intact on a non-match, so the legacy path
         // parses once and preserves its empty-body guard and EOF closure.
-        const image = try @import("image_values.zig").parseSolidColor(self.imageOptions(), &stream) orelse
+        const image_values = @import("image_values.zig");
+        const at_start = stream;
+        const image = try image_values.parseSolidColor(self.imageOptions(), &stream) orelse {
+            // Images5 §2.1 ([ruling blk10-6]): only image()'s own grammar
+            // reaches the legacy path - content: image(red, blue),
+            // image(none), image(notacolor), image(rtl) and image("a.png"
+            // red) are invalid, as Chrome 157, Firefox 161 and Safari 27.0
+            // reject them (lane blk10's probe, 2026-12-14). Q232's EOF forms
+            // (image("a.png", image(ltr "a.png") still match.
+            if (!try image_values.imageFunctionMatches(self.imageOptions(), at_start)) return null;
             return self.remainingFunction(start, .image);
+        };
         self.tok = stream.tok;
         self.peeked = stream.peeked;
         self.peeked_offset = stream.peeked_offset;
