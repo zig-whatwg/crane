@@ -1,0 +1,67 @@
+// The JSON forms of the CTAP client extension inputs
+// (AuthenticationExtensionsClientInputsJSON), for
+// PublicKeyCredential.parseCreationOptionsFromJSON() and
+// parseRequestOptionsFromJSON() (WebAuthn 5.1.8, 5.1.9).
+//
+// FIDO CTAP (specs/idl/fido-client-to-authenticator-protocol.idl, webref)
+// adds its extensions' members to AuthenticationExtensionsClientInputs but
+// declares no JSON partial for them. WebAuthn 5.1.8 lets the JSON
+// dictionary carry them - "AuthenticationExtensionsClientInputsJSON MAY
+// include extensions registered in the IANA 'WebAuthn Extension
+// Identifiers' registry but not defined in section 9" - and requires it for
+// the inputs the client processes: "This conversion MUST also apply to any
+// client extension inputs processed by the client" (Crane's client
+// processes getCredBlob and minPinLength: src/credentials/extensions.zig).
+// Without these members a JSON input's credProtect values were dropped and
+// the converted dictionary wrote enforceCredentialProtectionPolicy's default,
+// false (GH #475).
+//
+// Golden rule 2, no newer spec involved; the browsers that ship the
+// extensions give them JSON forms and copy them across:
+// - Chrome: Blink third_party/blink/renderer/modules/credentialmanagement/
+//   authentication_extensions_client_inputs_json.idl declares
+//   credentialProtectionPolicy, enforceCredentialProtectionPolicy = false,
+//   hmacCreateSecret, minPinLength, credBlob and getCredBlob, and json.cc
+//   AuthenticationExtensionsClientInputsFromJSON copies each to
+//   AuthenticationExtensionsClientInputs (chromium/chromium 2070c3f9411e).
+// - Firefox: dom/webidl/WebAuthentication.webidl declares
+//   credentialProtectionPolicy, enforceCredentialProtectionPolicy,
+//   hmacCreateSecret and minPinLength in AuthenticationExtensionsClientInputsJSON,
+//   and dom/webauthn/PublicKeyCredential.cpp ParseCreationOptionsFromJSON
+//   copies them (mozilla-firefox/firefox 0a075ccfdfa4). Firefox ships no
+//   credBlob.
+// - Safari ships none of the CTAP extensions: WebKit's
+//   Source/WebCore/Modules/webauthn/AuthenticationExtensionsClientInputs.idl
+//   and AuthenticationExtensionsClientInputsJSON.idl have no CTAP member
+//   (WebKit/WebKit 57b235fb9425), so it does not count.
+// webauthn/public-key-credential-creation-options-from-json.https.window.html
+// "parseCreationOptionsFromJSON() with extensions" passes in Chrome 159,
+// Firefox 162 and Safari 27.2 (wpt.fyi aligned stable runs, c154e12b61,
+// 2026-12-14).
+//
+// The types and the default are CTAP's own declarations of the same
+// members (the conversion makes an "identically-structured" dictionary), as
+// Chrome's are; Firefox declares credentialProtectionPolicy as an enum and
+// enforceCredentialProtectionPolicy with no default. Not here yet: credBlob's
+// JSON form (Chrome's Base64URLString credBlob). CTAP declares credBlob an
+// ArrayBuffer, which Crane's dictionaries hold as a JavaScript value, so its
+// conversion would make a JavaScript object outside the binding; it is a
+// follow-up of its own. Not here at all: pinComplexityPolicy and
+// hmacGetSecret, which no browser ships.
+
+partial dictionary AuthenticationExtensionsClientInputsJSON {
+  USVString credentialProtectionPolicy;
+  boolean enforceCredentialProtectionPolicy = false;
+};
+
+partial dictionary AuthenticationExtensionsClientInputsJSON {
+  boolean getCredBlob;
+};
+
+partial dictionary AuthenticationExtensionsClientInputsJSON {
+  boolean minPinLength;
+};
+
+partial dictionary AuthenticationExtensionsClientInputsJSON {
+  boolean hmacCreateSecret;
+};

@@ -77,6 +77,10 @@ pub const Converter = struct {
         return if (text) |t| try self.string(t) else null;
     }
 
+    fn optionalUsvString(self: *Converter, text: ?runtime.USVString) Error!?runtime.USVString {
+        return if (text) |t| try self.a.dupe(u8, t) else null;
+    }
+
     fn strings(self: *Converter, list: ?[]const DOMString) Error!?[]const DOMString {
         const items = list orelse return null;
         const out = try self.a.alloc(DOMString, items.len);
@@ -103,13 +107,27 @@ pub const Converter = struct {
     }
 
     /// AuthenticationExtensionsClientInputsJSON's members, each to its
-    /// AuthenticationExtensionsClientInputs counterpart.
+    /// AuthenticationExtensionsClientInputs counterpart - WebAuthn's own
+    /// extensions' and the CTAP ones' (specs/supplementary/
+    /// webauthn-ctap-extensions-json.idl), whether or not this client
+    /// processes them, as Blink's json.cc
+    /// AuthenticationExtensionsClientInputsFromJSON and Gecko's
+    /// PublicKeyCredential.cpp ParseCreationOptionsFromJSON copy them.
     fn extensions(self: *Converter, json: dictionaries.AuthenticationExtensionsClientInputsJSON) Error!dictionaries.AuthenticationExtensionsClientInputs {
         var out: dictionaries.AuthenticationExtensionsClientInputs = .{};
         out.appid = try self.optionalString(json.appid);
         out.appidExclude = try self.optionalString(json.appidExclude);
         out.credProps = json.credProps;
         out.remoteClientDataJSON = try self.optionalString(json.remoteClientDataJSON);
+        // FIDO CTAP credProtect, hmac-secret (create), minPinLength and
+        // credBlob's getCredBlob. A member the input leaves out stays unset,
+        // and the conversion to script writes CTAP's default for
+        // enforceCredentialProtectionPolicy (false), as Blink's does.
+        out.credentialProtectionPolicy = try self.optionalUsvString(json.credentialProtectionPolicy);
+        out.enforceCredentialProtectionPolicy = json.enforceCredentialProtectionPolicy;
+        out.hmacCreateSecret = json.hmacCreateSecret;
+        out.minPinLength = json.minPinLength;
+        out.getCredBlob = json.getCredBlob;
         if (json.prf) |prf| {
             var inputs: dictionaries.AuthenticationExtensionsPRFInputs = .{};
             if (prf.eval) |values| inputs.eval = try self.prfValues(values);
@@ -206,4 +224,49 @@ test "creation options decode every Base64URLString, and name the one that does 
     try std.testing.expectError(error.Encoding, creationOptions(&c, bad));
     try std.testing.expectEqual(Field.user_id, c.failure);
     try std.testing.expectEqualStrings("Invalid base64url string for user.id.", comptime Field.message(.user_id));
+}
+
+test "the CTAP extension inputs' JSON forms reach the extension inputs (GH #475)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var c: Converter = .{ .a = arena.allocator() };
+    // webauthn/public-key-credential-creation-options-from-json.https.window.html
+    // "parseCreationOptionsFromJSON() with extensions": the credProtect,
+    // hmac-secret and minPinLength inputs come back as they were given.
+    var json: dictionaries.PublicKeyCredentialCreationOptionsJSON = .{
+        .rp = .{ .base = .{ .name = DOMString.initInterned("Example Inc") }, .id = DOMString.initInterned("example.com") },
+        .user = .{ .id = DOMString.initInterned("dGVzdA"), .name = DOMString.initInterned("t"), .displayName = DOMString.initInterned("T") },
+        .challenge = DOMString.initInterned("dGVzdA"),
+        .pubKeyCredParams = &.{.{ .type = DOMString.initInterned("public-key"), .alg = -7 }},
+        .extensions = .{
+            .credentialProtectionPolicy = "userVerificationRequired",
+            .enforceCredentialProtectionPolicy = true,
+            .hmacCreateSecret = true,
+            .minPinLength = true,
+        },
+    };
+    const created = (try creationOptions(&c, json)).extensions.?;
+    try std.testing.expectEqualStrings("userVerificationRequired", created.credentialProtectionPolicy.?);
+    try std.testing.expectEqual(@as(?bool, true), created.enforceCredentialProtectionPolicy);
+    try std.testing.expectEqual(@as(?bool, true), created.hmacCreateSecret);
+    try std.testing.expectEqual(@as(?bool, true), created.minPinLength);
+
+    // An input that leaves them out leaves them unset: the conversion to
+    // script then writes only enforceCredentialProtectionPolicy's default.
+    json.extensions = .{};
+    const plain = (try creationOptions(&c, json)).extensions.?;
+    try std.testing.expectEqual(@as(?[]const u8, null), plain.credentialProtectionPolicy);
+    try std.testing.expectEqual(@as(?bool, null), plain.enforceCredentialProtectionPolicy);
+    try std.testing.expectEqual(@as(?bool, null), plain.hmacCreateSecret);
+    try std.testing.expectEqual(@as(?bool, null), plain.minPinLength);
+    try std.testing.expectEqual(@as(?bool, null), plain.getCredBlob);
+
+    // getCredBlob is an authentication input
+    // (public-key-credential-request-options-from-json.https.window.html).
+    const request: dictionaries.PublicKeyCredentialRequestOptionsJSON = .{
+        .challenge = DOMString.initInterned("dGVzdA"),
+        .extensions = .{ .getCredBlob = true },
+    };
+    const requested = (try requestOptions(&c, request)).extensions.?;
+    try std.testing.expectEqual(@as(?bool, true), requested.getCredBlob);
 }
