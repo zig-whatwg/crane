@@ -204,8 +204,8 @@ pub const tool_catalog = [_]CatalogEntry{
     .{ .name = "list_3p_developer_tools", .category = "thirdParty" },
     .{ .name = "execute_3p_developer_tool", .category = "thirdParty" },
     // WebMCP (2)
-    .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - both built by lane webmcp1 (main, 5:52 PM ET 2026-11-27)." },
-    .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - lane webmcp1 (main, 5:52 PM ET 2026-11-27)." },
+    .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - WebMCP is milestone 0.2 (zig-whatwg/crane#55)." },
+    .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - WebMCP is milestone 0.2 (zig-whatwg/crane#55)." },
     // WebAuthn (1)
     .{ .name = "configure_webauthn", .category = "webauthn" },
     // Extensions (5) - Chrome product
@@ -1243,8 +1243,7 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     try std.testing.expectEqual(@as(usize, 0), res.summary.tools_differs);
     try std.testing.expectEqual(@as(usize, 8), res.summary.tools_needs_renderer);
     try std.testing.expectEqual(@as(usize, 10), res.summary.tools_chrome_only);
-    // The two WebMCP tools wait for lane webmcp1 (queue 0c);
-    // configure_webauthn is lane mcp4's.
+    // The two WebMCP tools: WebMCP is milestone 0.2 (zig-whatwg/crane#55).
     try std.testing.expectEqual(@as(usize, 2), res.summary.tools_not_implemented);
 
     var out: Io.Writer.Allocating = .init(arena);
