@@ -77,6 +77,10 @@ pub const Converter = struct {
         return if (text) |t| try self.string(t) else null;
     }
 
+    fn optionalUsvString(self: *Converter, text: ?runtime.USVString) Error!?runtime.USVString {
+        return if (text) |t| try self.a.dupe(u8, t) else null;
+    }
+
     fn strings(self: *Converter, list: ?[]const DOMString) Error!?[]const DOMString {
         const items = list orelse return null;
         const out = try self.a.alloc(DOMString, items.len);
@@ -103,13 +107,27 @@ pub const Converter = struct {
     }
 
     /// AuthenticationExtensionsClientInputsJSON's members, each to its
-    /// AuthenticationExtensionsClientInputs counterpart.
+    /// AuthenticationExtensionsClientInputs counterpart - WebAuthn's own
+    /// extensions' and the CTAP ones' (specs/supplementary/
+    /// webauthn-ctap-extensions-json.idl), whether or not this client
+    /// processes them, as Blink's json.cc
+    /// AuthenticationExtensionsClientInputsFromJSON and Gecko's
+    /// PublicKeyCredential.cpp ParseCreationOptionsFromJSON copy them.
     fn extensions(self: *Converter, json: dictionaries.AuthenticationExtensionsClientInputsJSON) Error!dictionaries.AuthenticationExtensionsClientInputs {
         var out: dictionaries.AuthenticationExtensionsClientInputs = .{};
         out.appid = try self.optionalString(json.appid);
         out.appidExclude = try self.optionalString(json.appidExclude);
         out.credProps = json.credProps;
         out.remoteClientDataJSON = try self.optionalString(json.remoteClientDataJSON);
+        // FIDO CTAP credProtect, hmac-secret (create), minPinLength and
+        // credBlob's getCredBlob. A member the input leaves out stays unset,
+        // and the conversion to script writes CTAP's default for
+        // enforceCredentialProtectionPolicy (false), as Blink's does.
+        out.credentialProtectionPolicy = try self.optionalUsvString(json.credentialProtectionPolicy);
+        out.enforceCredentialProtectionPolicy = json.enforceCredentialProtectionPolicy;
+        out.hmacCreateSecret = json.hmacCreateSecret;
+        out.minPinLength = json.minPinLength;
+        out.getCredBlob = json.getCredBlob;
         if (json.prf) |prf| {
             var inputs: dictionaries.AuthenticationExtensionsPRFInputs = .{};
             if (prf.eval) |values| inputs.eval = try self.prfValues(values);
