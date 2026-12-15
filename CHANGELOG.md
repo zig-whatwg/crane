@@ -9,7 +9,7 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 
 ## [Unreleased]
 
-## [0.1.0] - {{RELEASE_DATE}}
+## [0.1.0] - 2026-12-15
 
 Crane's first release: a headless web platform engine in Zig - the browser,
 minus the pixels. Published as GitHub releases `v0.1.0` (the `crane` program
@@ -48,13 +48,13 @@ installer.
   shipped apart (`-symbols` assets, uploaded to the crash service); the
   installer's release channel, beside the nightlies (`--channel nightly`).
 - **Results at release**, measured at the release commit: Web Platform Tests
-  generation {{GEN_NUMBER}} - {{GEN_PASSING_SUBTESTS}} of
-  {{GEN_TOTAL_SUBTESTS}} WPT subtests passing ({{GEN_PASS_RATE}}) across
-  {{GEN_WPT_FILES}} WPT files, {{GEN_BLOCKING_FILES}} files blocking the 0.1
-  gate ({{GEN_EXEMPT_FILES}} exempt, each with its evidence), and Crane's own
-  tests ({{GEN_CRANE_FILES}} files) with {{GEN_CRANE_BLOCKING}} blocking
+  generation 247 - 1,908,694 of
+  1,916,839 WPT subtests passing (99.58%) across
+  15,158 WPT files, 0 files blocking the 0.1
+  gate (408 exempt, each with its evidence), and Crane's own
+  tests (2,545 files) with 0 blocking
   ([WPT results](https://zig-whatwg.github.io/crane/)); performance
-  round {{PERF_ROUND}}: {{PERF_SUMMARY}}
+  round 19L: on Linux, Crane uses 6% of Chrome's steady memory, 4% of Firefox's, 32% of Lightpanda's and 14% of Ladybird's, and 165%, 175%, 618% and 130% of their instructions (geometric means over the workloads every engine ran)
   ([performance](https://zig-whatwg.github.io/crane/performance/)).
 
 ### Known limitations
