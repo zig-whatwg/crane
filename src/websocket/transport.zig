@@ -503,6 +503,38 @@ test "WebSocketTransport - protocol list is exactly sized" {
     }
 }
 
+test "WebSocketTransport - a client with a cross-site ancestor sends only SameSite=None cookies to its own site" {
+    // Fetch "determine the same-site mode" step 4 (GH #473): a handshake a
+    // frame under a cross-site ancestor makes is cross-site, even to the
+    // frame's own site; the same frame in a same-site chain sends every kind.
+    const allocator = std.testing.allocator;
+    var jar = cookiestore.CookieJar.init(allocator);
+    defer jar.deinit();
+    const lines = [_][]const u8{
+        "strict=1; Secure; Path=/; SameSite=Strict",
+        "lax=1; Secure; Path=/; SameSite=Lax",
+        "default=1; Secure; Path=/",
+        "none=1; Secure; Path=/; SameSite=None",
+    };
+    for (lines) |line| {
+        _ = try cookiestore.http_integration.parseAndStoreCookie(allocator, &jar, line, "/", .{
+            .is_secure = true,
+            .host = "b.test",
+            .http_only_allowed = true,
+        });
+    }
+    for ([_]bool{ false, true }) |cross_site_ancestor| {
+        var options: WebSocketTransport.Options = .{ .cookie_jar = &jar, .origin = "https://b.test" };
+        if (@hasField(WebSocketTransport.Options, "client_has_cross_site_ancestor"))
+            options.client_has_cross_site_ancestor = cross_site_ancestor;
+        var ws = try WebSocketTransport.initWithOptions(allocator, "wss://b.test/socket", options);
+        defer ws.deinit();
+        const header = (try ws.requestCookieHeader()) orelse return error.MissingCookieHeader;
+        defer allocator.free(header);
+        try std.testing.expectEqualStrings(if (cross_site_ancestor) "none=1" else "strict=1; lax=1; default=1; none=1", header);
+    }
+}
+
 test "selectSubprotocol - nothing offered, nothing chosen" {
     try std.testing.expectEqual(@as(?[]const u8, null), try selectSubprotocol(null, null));
     // An empty header is no subprotocol, not an unrequested one.
