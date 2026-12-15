@@ -313,11 +313,16 @@ fn noReleaseIsAskedForBetweenAPostAndItsReply() !void {
     // 200 ms with nothing to run, so none is asked for between a post and
     // its reply while a round trip is shorter than that. (A host that
     // stalled this thread for 150 ms or more shows nothing either way.)
-    if (longest_ms < 150) {
-        try testing.expectEqual(@as(u64, 0), fresh.count());
-        try testing.expect(!fresh.isReleasing());
-    }
     try testing.expect(gate.count() <= 1);
+    // A round trip of 150 ms or more checks nothing ([ruling count1-10]:
+    // the idle watch runs on real time by design) - and says so, as a SKIP
+    // the launcher counts, so a check that never runs shows up.
+    if (longest_ms >= 150) {
+        std.debug.print("idle1: the longest round trip took {d} ms: the no-release check is skipped this run\n", .{longest_ms});
+        return error.SkipZigTest;
+    }
+    try testing.expectEqual(@as(u64, 0), fresh.count());
+    try testing.expect(!fresh.isReleasing());
 }
 
 test "no release is asked for between a window's post to a worker and the reply: the loop asks only after 200 ms with nothing to run" {

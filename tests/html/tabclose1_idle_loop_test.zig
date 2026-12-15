@@ -223,9 +223,11 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
     try host.call(&churn, Churn.run);
     try testing.expect(churn.grew);
 
-    // Nothing asks anything of the loop for 1.5 s: past its idle delay
-    // (200 ms) and the spans' age (200 ms), it gives them back by itself.
-    sleepMs(1_500);
+    // Past its idle delay (200 ms) and the spans' age (200 ms), the loop
+    // gives them back on its idle turns - back to within a span (at most
+    // 64 KiB, on any host) of the start. Read until it has, 100 ms apart,
+    // with only a give-up: how soon is the host's ([ruling count1-10]; was
+    // one read after 1.5 s, which a starved loop could miss).
     const Read = struct {
         decommitted: usize = 0,
         committed: usize = 0,
@@ -236,11 +238,17 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
             self.committed = engine.stats().objects.committed_span_bytes;
         }
     };
-    var read: Read = .{};
-    try host.call(&read, Read.run);
-    try testing.expect(read.decommitted > churn.decommitted);
-    // Back to within a span (at most 64 KiB, on any host) of the start.
-    try testing.expect(read.committed <= churn.committed + 64 * 1024);
+    const given_back: give_up.Deadline = .default();
+    while (true) {
+        sleepMs(100);
+        var read: Read = .{};
+        try host.call(&read, Read.run);
+        if (read.decommitted > churn.decommitted and read.committed <= churn.committed + 64 * 1024) break;
+        given_back.check("the sleeping Browser's decommit of the emptied spans") catch |err| {
+            std.debug.print("decommitted {d} (was {d}); committed {d} bytes, the start {d}\n", .{ read.decommitted, churn.decommitted, read.committed, churn.committed });
+            return err;
+        };
+    }
 }
 
 test "a bare notify that lands between the turn's look and its wait ends the wait at once" {
