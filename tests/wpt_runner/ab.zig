@@ -770,7 +770,8 @@ pub fn coverage(arena: Allocator, m: Manifest, list: []const []const u8, class: 
 /// Why a store may not stand for this window's base, or null: its runs are
 /// of another host, or of another runner than its frozen one.
 pub fn storeProblem(arena: Allocator, m: Manifest, this_host: []const u8, frozen_runner: []const u8) !?[]const u8 {
-    if (m.host.len > 0 and !std.mem.eql(u8, m.host, this_host))
+    // `common.sameHost`: a store run before the pool's 2026-12-15 host rename names the old name.
+    if (m.host.len > 0 and !common.sameHost(m.host, this_host))
         return try std.fmt.allocPrint(arena, "the store's runs are {s}'s and this window runs on {s}: a base is compared only on the host that ran it", .{ m.host, this_host });
     if (m.runner.len > 0 and !std.mem.eql(u8, m.runner, frozen_runner))
         return try std.fmt.allocPrint(arena, "the store's MANIFEST names runner {s}, and its frozen/ holds runner {s}: its runs are not of this runner", .{ m.runner, frozen_runner });
