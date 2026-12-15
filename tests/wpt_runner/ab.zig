@@ -2155,6 +2155,10 @@ test "a store stands for this host's runs on its own frozen runner only" {
     try testing.expect(std.mem.indexOf(u8, (try storeProblem(a, m, "server1", "0000000000000000000000000000000000000000000000000000000000000000")).?, "runner") != null);
     // A new store (no runs yet) stands for any host.
     try testing.expectEqual(@as(?[]const u8, null), try storeProblem(a, .{}, "server2", m.runner));
+    // The pool's host rename (the user, 2026-12-15): a store run on server1 before it is the renamed
+    // linux-1's own; linux-2 (server2) is still another host.
+    try testing.expectEqual(@as(?[]const u8, null), try storeProblem(a, m, "linux-1", m.runner));
+    try testing.expect(std.mem.indexOf(u8, (try storeProblem(a, m, "linux-2", m.runner)).?, "server1") != null);
 }
 
 test "the drift guard: a stored record every in-window base rerun contradicts is STALE, and the first rerun stands in; one agreeing rerun keeps it" {
