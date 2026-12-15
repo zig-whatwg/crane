@@ -92,7 +92,7 @@
 //! CI runs on (.github/workflows/test.yml; the user's CI decision,
 //! 2026-11-27): GitHub's runner release for linux-x64, its SHA-256 checked
 //! against the one its release notes publish, registered for this
-//! repository with the labels `self-hosted, Linux, X64, crane-server1` (a
+//! repository with the labels `self-hosted, Linux, X64, crane-linux-2` (a
 //! registration token from the gh authenticated here), and run by the user
 //! unit tools/release/systemd/crane-ci-runner.service.
 //!
@@ -2056,9 +2056,10 @@ fn packageCheck(c: *Context, repo: []const u8, source: []const u8, engine_dir: [
     Io.Dir.cwd().deleteTree(io, work) catch {};
 }
 
-/// The runner's label, the one tools/release/workflows.zig holds the
-/// workflows to.
-const runner_label = "crane-server1";
+/// The runner's label and name, the ones tools/release/workflows.zig holds
+/// the workflows to.
+const runner_label = workflows.runner_label;
+const runner_name = workflows.runner_name;
 
 /// The self-hosted runner: see the file's comment.
 fn installRunner(c: *Context, repo: []const u8) !void {
@@ -2121,7 +2122,7 @@ fn downloadAndConfigure(c: *Context, dir: []const u8, tarball: []const u8, url: 
     try c.exec(dir, &.{ "tar", "-xzf", tarball });
     try Io.Dir.cwd().deleteFile(io, path);
     const token = try c.capture(null, &.{ c.gh, "api", "-X", "POST", "repos/" ++ repo_slug ++ "/actions/runners/registration-token", "--jq", ".token" });
-    try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", "server1", "--labels", runner_label, "--work", "_work", "--replace" });
+    try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", runner_name, "--labels", runner_label, "--work", "_work", "--replace" });
 }
 
 /// Cancel each queued run whose workflow, as its own commit defines it,

@@ -219,8 +219,9 @@ tools/wpt_generation_hosts.txt. They are the same machines:
 
 A console or base store frozen before the rename records the old name (BUILD_INFO `host=`, `copied_to=`,
 an A/B store's MANIFEST): `perf_bench window` and `wpt_ab` read an old name as its machine's
-(`tools/window_common.zig`, `canonicalHost`). The GitHub runner still registers as `server1` with the
-label `crane-server1` (it runs on linux-2): that label changes only together with the runner's own.
+(`tools/window_common.zig`, `canonicalHost`). The GitHub self-hosted runner runs on linux-2 with the label
+`crane-linux-2` (`crane-server1` before; [ruling rename1-1]); it keeps its registered name `server1` until it
+registers again (`crane_release install-runner` names it `linux-2`): GitHub has no call that renames a runner.
 
 ## Timed windows: the window queue (2026-11-20)
 

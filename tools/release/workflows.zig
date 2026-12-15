@@ -32,9 +32,15 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// The label the linux-1 runner registers with, beside GitHub's
-/// `self-hosted`.
-pub const runner_label = "crane-server1";
+/// The label the self-hosted runner registers with, beside GitHub's
+/// `self-hosted`: it runs on linux-2 (crane-server1 until the pool's host
+/// rename, the user, 2026-12-15; [ruling rename1-1]).
+pub const runner_label = "crane-linux-2";
+
+/// The name the runner registers as (`crane_release install-runner`): its
+/// host's. GitHub has no call that renames a registered runner, so a runner
+/// registered before the rename keeps its old name until it registers again.
+pub const runner_name = "linux-2";
 
 /// The triggers a self-hosted workflow may have.
 pub const allowed_triggers = [_][]const u8{ "push", "workflow_dispatch" };

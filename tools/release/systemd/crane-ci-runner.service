@@ -1,5 +1,5 @@
-# Crane's self-hosted GitHub Actions runner on linux-1 (.github/workflows/
-# test.yml: labels self-hosted, Linux, X64, crane-server1), as a user unit:
+# Crane's self-hosted GitHub Actions runner on linux-2 (.github/workflows/
+# test.yml: labels self-hosted, Linux, X64, crane-linux-2), as a user unit:
 # it polls GitHub outbound, so it works from inside the home network. Set up
 # by `crane_release install-runner` (tools/release/main.zig), which registers
 # ~/actions-runner with a token from the gh already authenticated here and
@@ -16,7 +16,7 @@
 # job waiting in its hook:
 #   gh api -X POST repos/zig-whatwg/crane/actions/runs/<id>/force-cancel
 [Unit]
-Description=Crane GitHub Actions runner (self-hosted, crane-server1)
+Description=Crane GitHub Actions runner (self-hosted, crane-linux-2)
 After=network-online.target
 Wants=network-online.target
 
