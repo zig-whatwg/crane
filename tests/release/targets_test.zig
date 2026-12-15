@@ -245,6 +245,17 @@ test "a release tag must name build.zig.zon's version: v9.8.7 of a 9.8.7 tree, n
     try testing.expectError(error.VersionMismatch, targets.releaseVersion("v9.9.0", ".{ .version = \"9.9.0-dev\" }"));
 }
 
+test "a development tree is never released, not even under its own -dev tag; a release candidate is" {
+    // Main's build.zig.zon between releases is the next release's `-dev`
+    // pre-release (docs/releasing.md "Versions"): `crane_release release
+    // v9.9.0-dev` names the tree's version exactly, and must still refuse.
+    try testing.expectError(error.DevelopmentVersion, targets.releaseVersion("v9.9.0-dev", ".{ .version = \"9.9.0-dev\" }"));
+    try testing.expectError(error.DevelopmentVersion, targets.releaseVersion("v9.9.0-dev.2", ".{ .version = \"9.9.0-dev.2\" }"));
+    // Any other pre-release is a release's own (channelOf takes v9.8.7-rc.1).
+    try testing.expectEqualStrings("9.8.7-rc.1", try targets.releaseVersion("v9.8.7-rc.1", ".{ .version = \"9.8.7-rc.1\" }"));
+    try testing.expectEqualStrings("9.8.7-devtools.1", try targets.releaseVersion("v9.8.7-devtools.1", ".{ .version = \"9.8.7-devtools.1\" }"));
+}
+
 test "the commit a remote tag names: an annotated tag's peeled line wins, and only that tag's" {
     const annotated = "1111111111111111111111111111111111111111\trefs/tags/v9.8.7\n2222222222222222222222222222222222222222\trefs/tags/v9.8.7^{}\n";
     try testing.expectEqualStrings("2222222222222222222222222222222222222222", targets.tagCommit(annotated, "v9.8.7").?);
