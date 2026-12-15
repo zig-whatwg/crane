@@ -80,13 +80,18 @@ gh api repos/zig-whatwg/wpt/git/refs -f ref=refs/tags/crane-$V -f sha=$(git ls-t
 #    (on a Linux pool host, in a checkout of <sha>):
 export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d)
 zig build --fetch=all -j2
-mkdir -p deps && for p in "$ZIG_GLOBAL_CACHE_DIR"/p/*/; do h=$(basename "$p"); tar -czf "deps/$h.tar.gz" -C "$ZIG_GLOBAL_CACHE_DIR/p" "$h"; done
+#    It exits 1 on curl's lazy brotli (hexops/brotli): that repository is gone, and Crane never
+#    uses it (curl_build.zig passes .brotli = false and links Crane's own Brotli; GitHub #496).
+#    Any OTHER failed package is a real gap: stop.
+#    Zig 0.17's global cache keeps each package as the FILE p/<hash>.tar.gz (the extracted
+#    trees go to the project's zig-pkg/), so the mirror is those files, copied unchanged:
+mkdir -p deps && cp "$ZIG_GLOBAL_CACHE_DIR"/p/*.tar.gz deps/
 #    Each tarball must give back its own hash (an empty cache each time):
 for f in deps/*.tar.gz; do h=$(basename "$f" .tar.gz); got=$(ZIG_GLOBAL_CACHE_DIR=$(mktemp -d) zig fetch "$f"); [ "$got" = "$h" ] || echo "MISMATCH $f: $got"; done
 (cd deps && sha256sum *.tar.gz > SHA256SUMS)
 gh release create deps-v$V deps/*.tar.gz deps/SHA256SUMS --repo zig-whatwg/crane --target $SHA \
   --title "Crane $V dependencies" --latest=false \
-  --notes "The packages Crane $V's build fetches, one per content hash, for a rebuild after an upstream URL is gone: zig fetch <asset> puts each in the cache (docs/releasing.md)."
+  --notes "The packages Crane $V's build fetches, one per content hash, for a rebuild after an upstream URL is gone: copy them unchanged into \$ZIG_GLOBAL_CACHE_DIR/p/ (never zig fetch <asset>, which stores each one directory too deep; docs/releasing.md)."
 
 # 3. The frozen releases: present, and the release hosts' V8 the published one.
 gh release view v8-prebuilt-15.7.112.43 --repo zig-whatwg/crane --json assets -q '.assets[].name'
@@ -96,7 +101,7 @@ gh release view toolchain-zig-0.17.1-dev.77c319a0f0 --repo zig-whatwg/crane --js
 (cd ~/crane-release-assets/v8/15.7.112.43/<target>-static && sha256sum -c SHA256SUMS >/dev/null && sha256sum SHA256SUMS)
 ```
 
-**Rebuilding from tags alone** (a patch release, after an upstream is gone): `zig fetch` each `deps-vX.Y.Z` asset (`gh release download deps-vX.Y.Z --repo zig-whatwg/crane`) into the build's global cache, then the forks resolve by their `crane-X.Y.Z` tags' commits, V8 from `v8-prebuilt-15.7.112.43` (`.github/actions/setup-v8-prebuilt`), Zig from `toolchain-zig-0.17.1-dev.77c319a0f0` (`.github/actions/setup-zig-pinned`): nothing reaches a third-party host.
+**Rebuilding from tags alone** (a patch release, after an upstream is gone): download the `deps-vX.Y.Z` assets (`gh release download deps-vX.Y.Z --repo zig-whatwg/crane`), check them (`sha256sum -c SHA256SUMS`) and copy them unchanged into the build's global cache (`mkdir -p "$ZIG_GLOBAL_CACHE_DIR/p" && cp *.tar.gz "$ZIG_GLOBAL_CACHE_DIR/p/"`). Never `zig fetch <asset>`: Zig 0.17 stores a local tarball one directory too deep, and the build then rejects every package it holds with a hash mismatch (the 0.1.0 mirror's proof, 2026-12-15: with the copied cache and the network cut by a dead proxy, every package resolved and the build configured). Then the forks resolve by their `crane-X.Y.Z` tags' commits, V8 from `v8-prebuilt-15.7.112.43` (`.github/actions/setup-v8-prebuilt`), Zig from `toolchain-zig-0.17.1-dev.77c319a0f0` (`.github/actions/setup-zig-pinned`): nothing reaches a third-party host.
 
 ## Branches and tags
 
