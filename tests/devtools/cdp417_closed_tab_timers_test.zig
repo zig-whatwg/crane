@@ -27,31 +27,25 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
-/// How long any one wait lasts at most.
-const wait_ms: i64 = 30_000;
-
 /// 20 intervals, each callback busy for 150 ms: the thread is always in one
 /// of them, and each poll of the timers finds several due.
 const storm_url = "data:text/html,<title>storm</title><script>let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { console.log('s', ++n); const t = performance.now(); while (performance.now() - t < 150) {} }, 50);</script>";
 
-fn receiveWithin(client: *cdp.Client, ms: i64) !?[]u8 {
-    const deadline = platform.monotonicMillis() + ms;
-    while (true) {
-        if (client.queued.items.len == 0 and client.pending.items.len == 0) {
-            const left = deadline - platform.monotonicMillis();
-            if (left <= 0) return null;
-            var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
-            const n = std.posix.poll(&ready, @intCast(@min(left, 200))) catch 0;
-            if (n == 0) continue;
-        }
-        return (try client.receive()) orelse error.ConnectionClosed;
+/// The next message, or null when none is ready after one poll of the
+/// socket of `poll_ms` - the caller's pace, never a bound.
+fn receivePoll(client: *cdp.Client, poll_ms: i32) !?[]u8 {
+    if (client.queued.items.len == 0 and client.pending.items.len == 0) {
+        var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        const n = std.posix.poll(&ready, poll_ms) catch 0;
+        if (n == 0) return null;
     }
+    return (try client.receive()) orelse error.ConnectionClosed;
 }
 
 /// What one close showed, from the closing tab's console messages.
@@ -88,8 +82,8 @@ fn closeOnce(allocator: std.mem.Allocator, client: *cdp.Client) !Outcome {
     // Messages that came before the closeTarget answer and are still queued
     // when it returns (cdp.Client.call keeps them, in order).
     var before_answer: usize = 0;
-    const deadline = platform.monotonicMillis() + wait_ms;
-    while (platform.monotonicMillis() < deadline) {
+    const deadline = give_up.Deadline.default();
+    while (!deadline.expired()) {
         // A few callbacks first: the storm runs.
         if (!closed and seen_starts >= 4) {
             var close_buffer: [96]u8 = undefined;
@@ -99,7 +93,7 @@ fn closeOnce(allocator: std.mem.Allocator, client: *cdp.Client) !Outcome {
             closed = true;
             before_answer = client.queued.items.len;
         }
-        const text = (try receiveWithin(client, 1000)) orelse continue;
+        const text = (try receivePoll(client, 1000)) orelse continue;
         defer allocator.free(text);
         const after_answer = closed and before_answer == 0;
         if (before_answer > 0) before_answer -= 1;
