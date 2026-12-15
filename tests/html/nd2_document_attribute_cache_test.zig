@@ -337,13 +337,14 @@ fn realTimeLoopGoesIdle() !void {
     try testing.expectEqual(@as(usize, 1), armedCaches(browser));
     // A host runs a page until its loop has nothing left to do
     // (Browser.runEventLoopBlocking): with the cache's 10 s still running
-    // that is at once, not when they are over.
-    const started = clock.monotonicMillis();
+    // that is at once, not when they are over - the loop reports no pending
+    // work while the cache's timer is armed (below), which is what lets the
+    // call return before the 10 s. No bound on the time (lane count1): a
+    // loop that counted the timer as work would wait the 60 s out, and the
+    // armed cache's count says it had not run.
     _ = try browser.runEventLoopBlocking(60_000);
     _ = try browser.runEventLoopBlocking(60_000);
-    const elapsed_ms = clock.monotonicMillis() - started;
     try testing.expect(!browser.event_loop.?.hasPendingWork());
-    try testing.expect(elapsed_ms < 5_000);
     // The cache is still there, its timer armed: the Browser's end frees it.
     try testing.expectEqual(@as(usize, 1), armedCaches(browser));
     _ = try expectOneBlock(browser, "kept", 2, 3);

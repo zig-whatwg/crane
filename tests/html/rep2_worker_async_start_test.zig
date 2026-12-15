@@ -44,10 +44,8 @@ const Server = struct {
     answered: std.atomic.Value(bool) = .init(false),
     /// Hold every script until the server stops: a server that never answers.
     never: std.atomic.Value(bool) = .init(false),
-    /// When the first request arrived (the platform's monotonic clock, ms).
-    first_request_ms: std.atomic.Value(i64) = .init(0),
-    /// When a running worker first asked for /started (same clock).
-    started_ms: std.atomic.Value(i64) = .init(0),
+    /// A running worker asked for /started.
+    started: std.atomic.Value(bool) = .init(false),
     /// The worker script asks for /started (`fetch('/started');`) instead
     /// of posting 'ran'.
     reports_start: std.atomic.Value(bool) = .init(false),
@@ -96,7 +94,7 @@ const Server = struct {
         var output_buffer: [0]u8 = .{};
         if (std.mem.startsWith(u8, reader.interface.buffered(), "GET /started")) {
             // A running worker reports in.
-            _ = self.started_ms.cmpxchgStrong(0, clock.monotonicMillis(), .acq_rel, .acquire);
+            self.started.store(true, .release);
             var started_writer = stream.writer(testing.io, &output_buffer);
             try started_writer.interface.writeAll("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
             try started_writer.interface.flush();
@@ -105,7 +103,7 @@ const Server = struct {
         if (std.mem.startsWith(u8, reader.interface.buffered(), "GET /has-started")) {
             // The owner's script asks whether a running worker has reported
             // in: "yes" or "no".
-            const body: []const u8 = if (self.started_ms.load(.acquire) != 0) "yes" else "no";
+            const body: []const u8 = if (self.started.load(.acquire)) "yes" else "no";
             var status_writer = stream.writer(testing.io, &output_buffer);
             var status_head: [160]u8 = undefined;
             try status_writer.interface.writeAll(try std.fmt.bufPrint(&status_head, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", .{body.len}));
@@ -119,7 +117,7 @@ const Server = struct {
             try missing_writer.interface.flush();
             return;
         }
-        if (self.requests.fetchAdd(1, .acq_rel) == 0) self.first_request_ms.store(clock.monotonicMillis(), .release);
+        _ = self.requests.fetchAdd(1, .acq_rel);
         // Held until released - at most the give-up limit, so that a constructor that
         // waits for the script (the bug) ends - or, for a server that never
         // answers, until the server stops or for the give-up limit: a Browser whose
@@ -330,32 +328,30 @@ fn startsWhileOwnerRuns() !void {
     // without the owner's event loop, which cannot turn while this script
     // runs. It waits for that start, not for a span of time: a 600 ms busy
     // loop with the start due 100 ms inside it failed 10 of 10 runs on a
-    // starved host (lane flakes9). The 30 s is only a guard.
+    // starved host (lane flakes9). The count of asks is only a guard - each
+    // a synchronous request, which paces the loop (lane count1: no clock in
+    // the page).
     page.server.released.store(true, .release);
     page.server.reports_start.store(true, .release);
     try page.run(
         \\new Worker('worker.js');
         \\globalThis.sawStart = false;
-        \\const end = Date.now() + 30000;
-        \\while (!sawStart && Date.now() < end) {
+        \\for (let asks = 0; !sawStart && asks < 100000; asks++) {
         \\  const asked = new XMLHttpRequest();
         \\  asked.open('GET', 'has-started', false);
         \\  asked.send();
         \\  sawStart = asked.responseText === 'yes';
-        \\  const next = Date.now() + 2;
-        \\  while (Date.now() < next);
         \\}
     );
-    const returned_ms = clock.monotonicMillis();
+    // Its script was requested, and it started, before its owner's script
+    // returned: ORDER, from the owner's own answer - the server says "yes"
+    // only once the running worker asked for /started, which its fetched
+    // script does (was two host-clock stamps against the return's).
     const saw = try page.eval("String(sawStart)");
     defer testing.allocator.free(saw);
     try testing.expectEqualStrings("true", saw);
-    // Its script was requested, and it started, before its owner's script
-    // returned.
-    const requested = page.server.first_request_ms.load(.acquire);
-    const started = page.server.started_ms.load(.acquire);
-    try testing.expect(requested != 0 and requested < returned_ms);
-    try testing.expect(started != 0 and started < returned_ms);
+    try testing.expect(page.server.requests.load(.acquire) >= 1);
+    try testing.expect(page.server.started.load(.acquire));
 }
 
 test "a worker starts while its owner's script still runs: its script is fetched in parallel" {

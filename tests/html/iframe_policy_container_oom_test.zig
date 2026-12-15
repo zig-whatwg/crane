@@ -925,13 +925,18 @@ fn historyLength(page: anytype, realm: runtime.Context) !usize {
 /// (chat2.local, macOS, beside every tests-html test at batch 1: 1 of 24 alone
 /// runs; impls9's every-test run on chat.local the same way); the policy
 /// container sweeps ended early the same way and passed, having tested less.
+///
+/// "Nothing pending" is the loop's own answer (EventLoop.hasPendingWork),
+/// read after each turn - not a turn that came back in under 45 ms, which a
+/// loaded host can stretch past that with work still pending, or shorten
+/// (lane count1).
 fn runRound(browser: anytype) void {
     var turns: usize = 0;
     while (turns < 200) : (turns += 1) {
-        const started = std.Io.Clock.Timestamp.now(testing.io, .awake);
         const worked = browser.runEventLoopBlocking(50) catch return;
-        const elapsed_ns = started.untilNow(testing.io).raw.nanoseconds;
-        if (!worked or elapsed_ns < 45 * std.time.ns_per_ms) return;
+        if (!worked) return;
+        const loop = browser.event_loop orelse return;
+        if (!loop.hasPendingWork()) return;
     }
 }
 

@@ -11,9 +11,6 @@ const routes = [_]http.Route{
     .{ .path = "/held", .content_type = "text/plain", .body = "late", .held = true },
 };
 
-/// The most a step here waits for the server's thread.
-const limit_ms = 10 * std.time.ms_per_s;
-
 /// A request for `path` on a connection of its own, sent and flushed.
 fn send(server: *const http.Server, path: []const u8) !std.Io.net.Stream {
     const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(server.listener.port()) };
@@ -66,8 +63,13 @@ test "stopping the server ends a held request that was never released" {
     defer stream.close(std.testing.io);
     try waitForCount(server, "/held", 1);
     // stop() waits for every connection it is answering: a held one must
-    // not keep it waiting.
-    const started = clock.monotonicMillis();
+    // not keep it waiting. It returns at all - a stop the held request kept
+    // waiting would hang the test to the launcher's limit, never a bound on
+    // its time (lane count1) - and the held connection has ended: the
+    // client reads to its end.
     server.stop();
-    try std.testing.expect(clock.monotonicMillis() - started < limit_ms);
+    var buffer: [1024]u8 = undefined;
+    var reader = stream.reader(std.testing.io, &buffer);
+    // Its end, or its reset: either way it ended.
+    while (true) reader.interface.fillMore() catch break;
 }
