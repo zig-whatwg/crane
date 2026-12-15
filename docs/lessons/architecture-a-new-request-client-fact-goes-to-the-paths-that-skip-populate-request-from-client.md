@@ -16,7 +16,7 @@ Each of these sent Strict cookies from a frame under a cross-site ancestor to th
 
 **Fix**: Read the fact once, from the one place it is computed (`dom.global_settings.hasCrossSiteAncestorOf`, the storage key's bit), and never walk ancestors a second time. Capture it by value:
 - on `RequestClient`, copied by `populateRequestFromClient`;
-- on the navigation record, taken from the source snapshot, or from the active document for a reload with no source;
+- on the navigation record, taken from the source snapshot, or from the active document for a reload with no source. For a frame this is the initiator's origin nested in the navigated frame's container (`blob_partition.nestedHasCrossSiteAncestor`), because Chrome walks the navigated frame's parents and not the initiator's ([ruling ss473-4], probe tmp/probes/ss473);
 - on each options struct.
 
 Keep it on the request through `clone`. Test each path with a pair, one client with a cross-site ancestor and one without (tests/fetch/ss473_cross_site_ancestor_test.zig, tests/html/workers/ss473_script_request_cross_site_ancestor_test.zig, the transport.zig test, crane/ss473-cross-site-ancestor-requests.https.html).
