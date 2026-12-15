@@ -19,9 +19,11 @@
 //! cookie of its own, and the other tab sets its cookie only once it has seen
 //! that one, so the order the two commands arrive in decides nothing (they
 //! come on two connections): on one renderer whichever runs second waits
-//! behind the first, which ends on its cap. And how many renderers hold the
-//! default context's Profile: its reference count, less the test's own
-//! reference.
+//! behind the first, which ends after a count of looks (`apart_looks`). Two
+//! tabs that must run at once spin with no cap, and a give-up limit ends the
+//! test if they never do (lane count1: no clock in the page or the test).
+//! And how many renderers hold the default context's Profile: its reference
+//! count, less the test's own reference.
 
 const std = @import("std");
 const testing = std.testing;
@@ -31,15 +33,14 @@ const cdp = @import("cdp_client.zig");
 const replay = @import("cdpr_replay.zig");
 const platform = @import("platform");
 const engine = @import("engine");
+const give_up = @import("give_up");
 
 const Parsed = std.json.Parsed(std.json.Value);
 
-/// How long a spin waits for the other tab's cookie when the two tabs must
-/// run at once: far beyond what a command takes on an idle renderer.
-const together_cap_ms = 10_000;
-/// How long a spin waits when the two tabs share a renderer: the other
-/// tab's command cannot run before the spin ends, whatever the cap.
-const apart_cap_ms = 1_500;
+/// How many times a spin looks for the other tab's cookie when the two tabs
+/// share a renderer: the other tab's command cannot run before the spin
+/// ends, however many - a count, so the spin ends on a host of any speed.
+const apart_looks = 50_000;
 
 /// `method`'s answer, OWNED; a CDP error fails the test, printed.
 fn send(client: *cdp.Client, method: []const u8, params: []const u8, session: []const u8) !Parsed {
@@ -187,39 +188,60 @@ const Pool = struct {
         return self.allocator.dupe(u8, cdp.stringAt(answer.value, "result.result.value") orelse "");
     }
 
-    /// Whether `x` and `y` run at once: `x` sets the cookie `s_<key>`, then
-    /// spins until its document sees the cookie `<key>` or `cap_ms` pass;
-    /// `y` spins until it sees `s_<key>`, then sets `<key>` (or gives up
-    /// after `cap_ms`). True when `x` saw `<key>`, false when its spin ended
-    /// first.
-    fn together(self: *Pool, x: *const Tab, y: *const Tab, key: []const u8, cap_ms: u32) !bool {
-        const id = self.spinner.next_id;
+    /// `x` and `y` run at once: `x` sets the cookie `s_<key>`, then spins
+    /// until its document sees the cookie `k_<key>`, with no cap; `y` spins
+    /// until it sees `s_<key>`, then sets `k_<key>`. Both answer only if `y`
+    /// ran while `x` spun. Neither answering by the give-up limit fails the
+    /// test, once both spins are ended (Runtime.terminateExecution).
+    fn expectTogether(self: *Pool, x: *const Tab, y: *const Tab, key: []const u8) !void {
+        try testing.expectEqualStrings("go", try self.spinPair(x, y, key, null));
+    }
+
+    /// `x` and `y` share a renderer: `x`'s spin looks `apart_looks` times
+    /// for `k_<key>` and ends without seeing it, as `y`'s command runs only
+    /// after it - ORDER, whatever the host's speed.
+    fn expectApart(self: *Pool, x: *const Tab, y: *const Tab, key: []const u8) !void {
+        try testing.expectEqualStrings("alone", try self.spinPair(x, y, key, apart_looks));
+    }
+
+    /// `x`'s spin's answer ("go", or "alone" when `looks` ran out), once
+    /// `y`'s answered too.
+    fn spinPair(self: *Pool, x: *const Tab, y: *const Tab, key: []const u8, looks: ?u32) ![]const u8 {
+        var cap_buffer: [32]u8 = undefined;
+        const cap = if (looks) |n| try std.fmt.bufPrint(&cap_buffer, "n < {d}", .{n}) else "true";
+        const x_id = self.spinner.next_id;
         self.spinner.next_id += 1;
         var spin_buffer: [1024]u8 = undefined;
-        const spin = try std.fmt.bufPrint(&spin_buffer, "{{\"id\":{d},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"(() => {{ document.cookie = 's_{s}=1; path=/'; const end = Date.now() + {d}; while (Date.now() < end) if (document.cookie.indexOf('k_{s}=1') >= 0) return 'go'; return 'timeout'; }})()\",\"returnByValue\":true}},\"sessionId\":\"{s}\"}}", .{ id, key, cap_ms, key, x.spin_session });
-        try self.spinner.sendText(spin);
-        var set_buffer: [512]u8 = undefined;
-        const set = try self.evaluate(y, try std.fmt.bufPrint(&set_buffer, "(() => {{ const end = Date.now() + {d}; while (Date.now() < end) if (document.cookie.indexOf('s_{s}=1') >= 0) {{ document.cookie = 'k_{s}=1; path=/'; return 'set'; }} return 'unset'; }})()", .{ cap_ms, key, key }));
-        self.allocator.free(set);
-        while (true) {
-            const text = (try self.spinner.receive()) orelse return error.ConnectionClosed;
-            defer self.allocator.free(text);
-            const parsed = try std.json.parseFromSlice(std.json.Value, self.allocator, text, .{});
-            defer parsed.deinit();
-            const answer_id = parsed.value.object.get("id") orelse continue;
-            if (answer_id != .integer or answer_id.integer != id) continue;
-            const value = cdp.stringAt(parsed.value, "result.result.value") orelse return error.NoAnswer;
-            if (std.mem.eql(u8, value, "go")) return true;
-            if (std.mem.eql(u8, value, "timeout")) return false;
-            return error.NoAnswer;
-        }
+        try self.spinner.sendText(try std.fmt.bufPrint(&spin_buffer, "{{\"id\":{d},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"(() => {{ document.cookie = 's_{s}=1; path=/'; for (let n = 0; {s}; n++) if (document.cookie.indexOf('k_{s}=1') >= 0) return 'go'; return 'alone'; }})()\",\"returnByValue\":true}},\"sessionId\":\"{s}\"}}", .{ x_id, key, cap, key, x.spin_session }));
+        const y_id = self.client.next_id;
+        self.client.next_id += 1;
+        var set_buffer: [1024]u8 = undefined;
+        try self.client.sendText(try std.fmt.bufPrint(&set_buffer, "{{\"id\":{d},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"(() => {{ for (;;) if (document.cookie.indexOf('s_{s}=1') >= 0) {{ document.cookie = 'k_{s}=1; path=/'; return 'set'; }} }})()\",\"returnByValue\":true}},\"sessionId\":\"{s}\"}}", .{ y_id, key, key, y.session }));
+        const deadline: give_up.Deadline = .default();
+        const x_answer = (try answerBy(self.spinner, x_id, &deadline)) orelse return self.endSpins(x, y);
+        defer x_answer.deinit();
+        const y_answer = (try answerBy(self.client, y_id, &deadline)) orelse return self.endSpins(x, y);
+        defer y_answer.deinit();
+        try testing.expectEqualStrings("set", cdp.stringAt(y_answer.value, "result.result.value") orelse "");
+        const value = cdp.stringAt(x_answer.value, "result.result.value") orelse return error.NoAnswer;
+        if (std.mem.eql(u8, value, "go")) return "go";
+        if (std.mem.eql(u8, value, "alone")) return "alone";
+        return error.NoAnswer;
+    }
+
+    /// The give-up: end both spins, so the renderers can stop, and fail.
+    fn endSpins(self: *Pool, x: *const Tab, y: *const Tab) error{GaveUp} {
+        std.debug.print("gave up after {d} ms (the give-up limit) waiting for two tabs' spins: they never ran at once\n", .{give_up.default_ms});
+        if (self.spinner.call("Runtime.terminateExecution", "{}", x.spin_session)) |r| r.deinit() else |_| {}
+        if (self.client.call("Runtime.terminateExecution", "{}", y.session)) |r| r.deinit() else |_| {}
+        return error.GaveUp;
     }
 
     /// Until `tab`'s document is the site's `path` and loaded (a popup's
     /// load may come before its session enabled Page).
     fn waitLoaded(self: *Pool, tab: *const Tab, path: []const u8) !void {
-        var tries: u32 = 0;
-        while (tries < 500) : (tries += 1) {
+        const deadline: give_up.Deadline = .default();
+        while (!deadline.expired()) {
             const state = try self.evaluate(tab, "document.readyState + ' ' + location.pathname");
             defer self.allocator.free(state);
             if (std.mem.startsWith(u8, state, "complete ") and std.mem.eql(u8, state["complete ".len..], path)) return;
@@ -252,8 +274,8 @@ test "two tabs of the default context run at once: a script spinning in one sees
     var b = try pool.newTab(null, "/frame.html");
     defer b.deinit(allocator);
 
-    try testing.expect(try pool.together(&a, &b, "ab", together_cap_ms));
-    try testing.expect(try pool.together(&b, &a, "ba", together_cap_ms));
+    try pool.expectTogether(&a, &b, "ab");
+    try pool.expectTogether(&b, &a, "ba");
 }
 
 test "placement with a limit of 1: every tab of the context shares the first renderer" {
@@ -268,7 +290,7 @@ test "placement with a limit of 1: every tab of the context shares the first ren
     defer b.deinit(allocator);
 
     try testing.expectEqual(@as(u32, 1), pool.renderers());
-    try testing.expect(!try pool.together(&a, &b, "one", apart_cap_ms));
+    try pool.expectApart(&a, &b, "one");
 }
 
 test "placement with a limit of 2: a new renderer under the cap, then the one with the fewest tabs" {
@@ -287,15 +309,15 @@ test "placement with a limit of 2: a new renderer under the cap, then the one wi
     var c = try pool.newTab(null, "/frame.html");
     defer c.deinit(allocator);
     try testing.expectEqual(@as(u32, 2), pool.renderers());
-    try testing.expect(!try pool.together(&a, &c, "ac", apart_cap_ms));
-    try testing.expect(try pool.together(&b, &c, "bc", together_cap_ms));
+    try pool.expectApart(&a, &c, "ac");
+    try pool.expectTogether(&b, &c, "bc");
 
     // Now the second has fewer.
     var d = try pool.newTab(null, "/frame.html");
     defer d.deinit(allocator);
     try testing.expectEqual(@as(u32, 2), pool.renderers());
-    try testing.expect(!try pool.together(&b, &d, "bd", apart_cap_ms));
-    try testing.expect(try pool.together(&a, &d, "ad", together_cap_ms));
+    try pool.expectApart(&b, &d, "bd");
+    try pool.expectTogether(&a, &d, "ad");
 }
 
 test "placement: an idle renderer of the context takes a new tab before a new renderer starts" {
@@ -314,7 +336,7 @@ test "placement: an idle renderer of the context takes a new tab before a new re
     var c = try pool.newTab(null, "/frame.html");
     defer c.deinit(allocator);
     try testing.expectEqual(@as(u32, 2), pool.renderers());
-    try testing.expect(try pool.together(&a, &c, "ac", together_cap_ms));
+    try pool.expectTogether(&a, &c, "ac");
 }
 
 test "placement: a popup with an opener stays in its opener's renderer" {
@@ -348,8 +370,8 @@ test "placement: a popup with an opener stays in its opener's renderer" {
     try pool.waitLoaded(&popup, "/frame.html");
 
     try testing.expectEqual(@as(u32, 2), pool.renderers());
-    try testing.expect(!try pool.together(&b, &popup, "bp", apart_cap_ms));
-    try testing.expect(try pool.together(&a, &popup, "ap", together_cap_ms));
+    try pool.expectApart(&b, &popup, "bp");
+    try pool.expectTogether(&a, &popup, "ap");
 }
 
 test "routing over two renderers: each tab answers for itself, the targets list holds both, and a closed tab goes alone, leaving the cookie it set in the shared jar" {
@@ -406,7 +428,7 @@ test "a context Target.createBrowserContext made uses up to the limit too, its t
     var y = try pool.newTab(context, "/frame.html");
     defer y.deinit(allocator);
 
-    try testing.expect(try pool.together(&x, &y, "xy", together_cap_ms));
+    try pool.expectTogether(&x, &y, "xy");
     // The context's jar is its own: the default context's tabs see nothing.
     const seen = try pool.evaluate(&a, "document.cookie");
     defer allocator.free(seen);
@@ -433,7 +455,7 @@ test "with no limit given, a context Target.createBrowserContext made runs its t
     var y = try pool.newTab(context, "/frame.html");
     defer y.deinit(allocator);
 
-    try testing.expect(try pool.together(&x, &y, "dflt", together_cap_ms));
+    try pool.expectTogether(&x, &y, "dflt");
 }
 
 test "a default Browser with no Profile of its own keeps the context on one renderer, whatever the limit" {
@@ -447,14 +469,60 @@ test "a default Browser with no Profile of its own keeps the context on one rend
     var b = try pool.newTab(null, "/frame.html");
     defer b.deinit(allocator);
 
-    try testing.expect(!try pool.together(&a, &b, "solo", apart_cap_ms));
+    try pool.expectApart(&a, &b, "solo");
+}
+
+/// The answer to command `id` on `client`, or null once `deadline` (a
+/// give-up limit) passed: each look at the socket is a 50 ms poll, a pace.
+/// Every other message stays queued, in order. OWNED.
+fn answerBy(client: *cdp.Client, id: i64, deadline: *const give_up.Deadline) !?Parsed {
+    for (client.queued.items, 0..) |text, i| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, client.allocator, text, .{});
+        if (isAnswer(parsed.value, id)) {
+            client.allocator.free(client.queued.orderedRemove(i));
+            return parsed;
+        }
+        parsed.deinit();
+    }
+    // From the wire: `receive` takes the queue first, so it is set aside
+    // meanwhile and what is not the answer joins it.
+    var kept = client.queued;
+    client.queued = .empty;
+    defer client.queued = kept;
+    while (true) {
+        if (client.pending.items.len == 0) {
+            if (deadline.expired()) return null;
+            var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+            if ((std.posix.poll(&ready, 50) catch 0) == 0) continue;
+        }
+        const text = (try client.receive()) orelse return error.ConnectionClosed;
+        const parsed = std.json.parseFromSlice(std.json.Value, client.allocator, text, .{}) catch |err| {
+            client.allocator.free(text);
+            return err;
+        };
+        if (isAnswer(parsed.value, id)) {
+            client.allocator.free(text);
+            return parsed;
+        }
+        parsed.deinit();
+        kept.append(client.allocator, text) catch |err| {
+            client.allocator.free(text);
+            return err;
+        };
+    }
+}
+
+fn isAnswer(value: std.json.Value, id: i64) bool {
+    if (value != .object) return false;
+    const answer_id = value.object.get("id") orelse return false;
+    return answer_id == .integer and answer_id.integer == id;
 }
 
 /// Until `expression` answers `want` in `tab` (its renderer's loop runs on
 /// its own thread meanwhile).
 fn waitFor(pool: *Pool, tab: *const Tab, expression: []const u8, want: []const u8) !void {
-    var tries: u32 = 0;
-    while (tries < 500) : (tries += 1) {
+    const deadline: give_up.Deadline = .default();
+    while (!deadline.expired()) {
         const got = try pool.evaluate(tab, expression);
         defer pool.allocator.free(got);
         if (std.mem.eql(u8, got, want)) return;
@@ -660,8 +728,8 @@ test "two tabs on two renderers: one shared worker both connect to is ONE target
     allocator.free(try pool.evaluate(&b, connect_b));
     // B joined A's worker: its second connection.
     try waitFor(pool, &b, "heard.join()", "2");
-    var tries: u32 = 0;
-    while (try sharedWorkerTargets(pool) == 0 and tries < 250) : (tries += 1) platform.sleepThread(20 * std.time.ns_per_ms);
+    const deadline: give_up.Deadline = .default();
+    while (try sharedWorkerTargets(pool) == 0 and !deadline.expired()) platform.sleepThread(20 * std.time.ns_per_ms);
     try testing.expectEqual(@as(usize, 1), try sharedWorkerTargets(pool));
 }
 
@@ -747,8 +815,8 @@ test "a Profile's shared worker outlives the Browser whose page made it: its lat
     var make_buffer: [512]u8 = undefined;
     const make = try std.fmt.bufPrint(&make_buffer, "globalThis.heard = []; globalThis.worker = new SharedWorker('{s}', 'conc1-net'); worker.port.onmessage = e => heard.push(e.data); worker.port.start(); 'made'", .{script_url});
     allocator.free(try unservedEval(creator, allocator, page_url, make));
-    var tries: u32 = 0;
-    while (tries < 500) : (tries += 1) {
+    const heard_deadline: give_up.Deadline = .default();
+    while (!heard_deadline.expired()) {
         const heard = try unservedEval(creator, allocator, page_url, "heard.join()");
         defer allocator.free(heard);
         if (std.mem.eql(u8, heard, "1")) break;
@@ -761,8 +829,8 @@ test "a Profile's shared worker outlives the Browser whose page made it: its lat
     // The worker's own target and a session on it, Network enabled.
     var worker_target: ?[]u8 = null;
     defer if (worker_target) |t| allocator.free(t);
-    tries = 0;
-    while (worker_target == null and tries < 250) : (tries += 1) {
+    const target_deadline: give_up.Deadline = .default();
+    while (worker_target == null and !target_deadline.expired()) {
         const listed = try send(pool.client, "Target.getTargets", "{}", "");
         defer listed.deinit();
         for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
@@ -824,7 +892,7 @@ test "two tabs on two renderers register one service worker: ONE registration of
     try waitFor(pool, &a, "ready", "yes");
     allocator.free(try pool.evaluate(&b, register));
     try waitFor(pool, &b, "ready", "yes");
-    var tries: u32 = 0;
-    while (try serviceWorkerTargets(pool) == 0 and tries < 250) : (tries += 1) platform.sleepThread(20 * std.time.ns_per_ms);
+    const deadline: give_up.Deadline = .default();
+    while (try serviceWorkerTargets(pool) == 0 and !deadline.expired()) platform.sleepThread(20 * std.time.ns_per_ms);
     try testing.expectEqual(@as(usize, 1), try serviceWorkerTargets(pool));
 }
