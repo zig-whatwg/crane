@@ -1,6 +1,6 @@
 //! showPicker exceptions and ordering, with real activation state.
 const std = @import("std");
-const clock = @import("clock");
+const give_up = @import("give_up");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const browser_mod = @import("browser");
@@ -9,8 +9,8 @@ const loop_settle = @import("loop_settle.zig");
 const testing = std.testing;
 
 fn runUntil(browser: *browser_mod.Browser, page: *browser_mod.Context, condition: []const u8) !void {
-    const start = clock.monotonicMillis();
-    while (clock.monotonicMillis() - start < loop_settle.bound_ms) {
+    const deadline = give_up.Deadline.start(loop_settle.bound_ms);
+    while (!deadline.expired()) {
         const value = try page.evaluateScriptToString(condition, testing.allocator);
         defer testing.allocator.free(value);
         if (std.mem.eql(u8, value, "true")) return;

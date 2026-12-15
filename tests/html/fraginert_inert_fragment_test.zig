@@ -20,8 +20,8 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const dom = @import("dom");
 const html = @import("html");
-const platform = @import("platform");
 const loop_settle = @import("loop_settle.zig");
+const give_up = @import("give_up");
 
 fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
     const Run = struct {
@@ -90,14 +90,14 @@ const inert: html.dom_parser.FragmentOptions = .{ .allow_declarative_shadow_root
 /// only the guard (loop_settle.bound_ms).
 fn waitUntilTrue(browser: *browser_mod.Browser, source: []const u8) !void {
     const realm = browser.getRealm() orelse return error.NoRealm;
-    const deadline = platform.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    const deadline = give_up.Deadline.start(loop_settle.bound_ms);
     while (true) {
         {
             const held = try browser.evaluateScript(source);
             defer held.release();
             if (engine.toBoolean(realm, held.borrow())) return;
         }
-        if (platform.monotonicMillis() >= deadline) {
+        if (deadline.expired()) {
             std.debug.print("never true: {s}\n", .{source});
             return error.ConditionNeverMet;
         }
