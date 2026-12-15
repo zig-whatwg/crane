@@ -824,7 +824,7 @@ pub const BrowserHost = struct {
         // temporary until every loop does, queue 300 / GH #201).
         loop.sleeps_when_idle = true;
         // Aborts may reach the agent from now on, until it is retired below.
-        if (b.agent) |agent| self.script_abort.publish(agent);
+        if (b.agent) |agent| self.script_abort.publish(agent, loop.browser_clock);
         self.scope = b.scope;
         self.pause = b.scope.of(runtime.BrowserPause) catch null;
         // A dialog that opens ends the waits of its tab's callers (WebDriver:
@@ -1100,7 +1100,18 @@ pub const BrowserHost = struct {
 /// a checkpoint still running `microtask_bound_ns` after the request - a
 /// microtask chain that never ends, which holds every tab of the agent
 /// anyway - is aborted where it stands ([ruling cdpworker1-27]; a queue per
-/// tab, which would confine even that, is queue 229).
+/// tab, which would confine even that, is queue 229). The bound is measured
+/// on the Browser's own clock (platform.BrowserClock: the platform's, or a
+/// test's virtual one), published with the agent, as Chromium measures its
+/// renderer scheduler's deadlines on the TickClock the scheduler was given
+/// (base/time/tick_clock.h; third_party/blink/renderer/platform/scheduler/
+/// main_thread/main_thread_scheduler_impl.cc, `tick_clock()`; BSD-3, the
+/// design, not the code): a test drives it, never the host's speed (lane
+/// count1). The requesters' renewals (`abort_renew_ms` for
+/// `abort_renew_for_ms`) pace themselves on the host's time: under a virtual
+/// clock a test that moves the clock past the bound asks again, and that
+/// request's interrupt decides (tests/devtools/hung_tab_test.zig, hung tab
+/// 11).
 ///
 /// Lock order: `lock` is a leaf. Under it, nothing is taken but the
 /// engine's own lock inside engine.requestInterrupt (V8's interrupt queue,
@@ -1113,10 +1124,16 @@ pub const ScriptAbort = struct {
     /// The Browser's agent: published once it exists, retired before it
     /// goes (as WorkerLink.agent_lock keeps a worker's). Under `lock`.
     agent: ?*engine.Agent = null,
+    /// The Browser's clock, published with the agent: what `since` and the
+    /// bound are measured on. Read only under `lock` while `agent` is set -
+    /// a virtual clock is the Browser's platform's, which ends after the
+    /// agent (Browser.deinit). Under `lock`.
+    clock: platform.BrowserClock = .real,
     /// The tabs asked for and not yet decided (`any_tab`: whatever runs).
     /// Under `lock`.
     tabs: [max_requests]u64 = undefined,
-    /// When each of `tabs` was first asked for (monotonic ns). Under `lock`.
+    /// When each of `tabs` was first asked for (`clock`'s monotonic ns).
+    /// Under `lock`.
     since: [max_requests]i64 = undefined,
     count: usize = 0,
 
@@ -1142,19 +1159,22 @@ pub const ScriptAbort = struct {
         std.Io.Threaded.mutexLockUncancelable(&self.lock);
     }
 
-    fn nowNs() i64 {
-        return @intCast(platform.monotonicNow().ns);
+    /// `clock` now, ns. Under `lock`.
+    fn nowNs(self: *const ScriptAbort) i64 {
+        return @intCast(self.clock.monotonicNow().ns);
     }
 
     fn release(self: *ScriptAbort) void {
         std.Io.Threaded.mutexUnlock(&self.lock);
     }
 
-    /// The Browser's thread, once its agent exists.
-    pub fn publish(self: *ScriptAbort, agent: *engine.Agent) void {
+    /// The Browser's thread, once its agent exists: the agent, and the
+    /// Browser's clock the bound is measured on.
+    pub fn publish(self: *ScriptAbort, agent: *engine.Agent, clock: platform.BrowserClock) void {
         self.acquire();
         defer self.release();
         self.agent = agent;
+        self.clock = clock;
     }
 
     /// The Browser's thread, before its agent goes: no request reaches it
@@ -1163,6 +1183,7 @@ pub const ScriptAbort = struct {
         self.acquire();
         defer self.release();
         self.agent = null;
+        self.clock = .real;
         self.count = 0;
     }
 
@@ -1185,7 +1206,7 @@ pub const ScriptAbort = struct {
                 self.count -= 1;
             }
             self.tabs[self.count] = tab;
-            self.since[self.count] = nowNs();
+            self.since[self.count] = self.nowNs();
             self.count += 1;
         }
         engine.requestInterrupt(agent, callback, data);
@@ -1193,14 +1214,15 @@ pub const ScriptAbort = struct {
     }
 
     /// The Browser's thread, inside the running script whose tab is `tab`
-    /// (null: none), a microtask when `in_microtask`, at `now_ns`: what to do
-    /// with it. An abort, or a script of a tab not asked for outside a
-    /// checkpoint, settles every request - one for another tab asked for a
-    /// script that is not running now; a wait keeps them all.
-    pub fn decide(self: *ScriptAbort, agent: *engine.Agent, tab: ?u64, in_microtask: bool, now_ns: i64) Decision {
+    /// (null: none), a microtask when `in_microtask`: what to do with it, at
+    /// the Browser's clock's now. An abort, or a script of a tab not asked
+    /// for outside a checkpoint, settles every request - one for another tab
+    /// asked for a script that is not running now; a wait keeps them all.
+    pub fn decide(self: *ScriptAbort, agent: *engine.Agent, tab: ?u64, in_microtask: bool) Decision {
         self.acquire();
         defer self.release();
         if (self.agent != agent or self.count == 0) return .none;
+        const now_ns = self.nowNs();
         var asked_since: ?i64 = null;
         for (self.tabs[0..self.count], self.since[0..self.count]) |t, since| {
             if (t == any_tab or (tab != null and t == tab.?)) asked_since = @min(asked_since orelse since, since);
@@ -1267,7 +1289,7 @@ pub const ScriptAbort = struct {
         const entry = engine.entryRealm();
         const tab: ?Browser.TabId = if (entry) |realm| Browser.tabOfRealm(realm) else null;
         const in_microtask = engine.interruptedInMicrotask(agent);
-        switch (self.decide(agent, tab, in_microtask, nowNs())) {
+        switch (self.decide(agent, tab, in_microtask)) {
             .abort => engine.abortInterruptedScript(agent),
             // Kept for the requester's renewal (`renewTab`), never asked for
             // again from here: V8 runs the interrupts queued while it runs

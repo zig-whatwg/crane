@@ -247,19 +247,22 @@ test "an authenticator the user touches that cannot do the request ends the cere
     try testing.expectEqual(@as(usize, 0), try f.pending());
 
     // A user who consents (automatic presence) on the same kind of
-    // authenticator: the touch ends the request, long before its timeout.
+    // authenticator: the touch ends the request, not its lifetimeTimer -
+    // the longest there is (client.max_timeout_ms, 120 s), which a page
+    // timer of half that gives up before (a give-up, never a bound: no
+    // clock is read; lane count1).
     try f.call(f.session, "WebAuthn.disable", "{}");
     try f.call(f.session, "WebAuthn.enable", "{}");
     try f.call(f.session, "WebAuthn.addVirtualAuthenticator", "{\"options\":{\"protocol\":\"ctap2\",\"transport\":\"usb\",\"automaticPresenceSimulation\":true}}");
     const ended = try f.evaluate(f.session,
-        \\(() => {
-        \\  const start = Date.now();
-        \\  return navigator.credentials.create(
+        \\Promise.race([
+        \\  navigator.credentials.create(
     ++ options ++
-        \\ authenticatorSelection: {residentKey: "required"}, timeout: 60000}}).then(() => 'resolved', e => e.name + (Date.now() - start < 10000 ? ' at once' : ' late'));
-        \\})()
+        \\ authenticatorSelection: {residentKey: "required"}, timeout: 120000}}).then(() => 'resolved', e => e.name),
+        \\  new Promise(r => setTimeout(() => r('still waiting at the give-up'), 60000)),
+        \\])
     );
     defer f.allocator.free(ended);
-    try testing.expectEqualStrings("NotAllowedError at once", ended);
+    try testing.expectEqualStrings("NotAllowedError", ended);
     try testing.expectEqual(@as(usize, 0), try f.pending());
 }

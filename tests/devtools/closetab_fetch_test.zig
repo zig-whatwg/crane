@@ -27,7 +27,7 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("closetab_site.zig");
 const attachPage = @import("f3_worker_fixture.zig").Fixture.attachPage;
@@ -36,16 +36,13 @@ const Harness = @import("mcp1_harness.zig").Harness;
 const BrowserHost = browser_mod.BrowserHost;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
-/// Only a failure's bound: a request that never reached the site.
-const deadline_ms = 30_000;
-
 /// Wait until the site has seen every one of `targets`.
 fn awaitRequests(site: *site_mod.Site, targets: []const []const u8) !void {
-    const deadline = platform.monotonicMillis() + deadline_ms;
+    const deadline = give_up.Deadline.default();
     for (targets) |t| {
         while (site.countOf(t) == 0) {
-            if (platform.monotonicMillis() >= deadline) {
-                std.debug.print("no request for {s} in {d} ms\n", .{ t, deadline_ms });
+            if (deadline.expired()) {
+                std.debug.print("no request for {s} in {d} ms\n", .{ t, give_up.default_ms });
                 return error.RequestNeverCame;
             }
             std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch {};

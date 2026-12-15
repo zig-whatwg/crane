@@ -27,7 +27,7 @@ const std = @import("std");
 const testing = std.testing;
 const cdp = @import("cdp_client.zig");
 const fixture = @import("f3_worker_fixture.zig");
-const platform = @import("platform");
+const give_up = @import("give_up");
 
 const Fixture = fixture.Fixture;
 const sessionOf = fixture.sessionOf;
@@ -518,7 +518,7 @@ fn queuedPauses(fx: *Fixture) !usize {
 /// thread held back 30 ms before the disable and before the next round's
 /// first look, every run read a stale /shared.js?r3 pause (30/30).
 fn drainConnected(fx: *Fixture, count: usize) !void {
-    const deadline = platform.monotonicMillis() + fixture.event_deadline_ms;
+    const deadline = give_up.Deadline.default();
     var source_buffer: [96]u8 = undefined;
     const source = try std.fmt.bufPrint(&source_buffer, "answers.filter((a) => a === 'connected').length >= {d}", .{count});
     while (true) {
@@ -528,7 +528,7 @@ fn drainConnected(fx: *Fixture, count: usize) !void {
             _ = fx.client.?.dropQueued("Fetch.requestPaused");
             return;
         }
-        if (platform.monotonicMillis() >= deadline) return error.WorkersNeverConnected;
+        if (deadline.expired()) return error.WorkersNeverConnected;
         const client = fx.client.?;
         var i: usize = 0;
         while (i < client.queued.items.len) {

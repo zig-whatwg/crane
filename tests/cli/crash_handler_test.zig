@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
 const crash_handler = @import("crash_handler");
+const give_up = @import("give_up");
 const cli_fixtures = @import("cli_fixtures");
 
 /// `n` copies of `c`, comptime (Zig 0.17 has no `**`).
@@ -766,6 +767,13 @@ test "crash log (270): eight crashes at once leave eight whole entries, none ins
 }
 
 test "crash log (270): a crash waits about 5 s for a crashes.log another process holds locked, never 30, then writes its entry" {
+    // The bound is the handler's count of 50 ms tries (lockLog: `waited`
+    // counts the tries, not the host's time), pinned here; the run below
+    // shows the wait happened (a lower bound, which load cannot break) and
+    // ended (a wait without a bound would hang the test to the launcher's
+    // limit). An upper bound on the run's time would bet on how late a
+    // loaded host wakes 100 nanosleeps (lane count1).
+    try testing.expectEqual(@as(u32, 5000), crash_handler.log_lock_wait_ms);
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const dir = try scratchPath(&tmp);
@@ -780,17 +788,11 @@ test "crash log (270): a crash waits about 5 s for a crashes.log another process
     lock.whence = std.c.SEEK.SET;
     try testing.expectEqual(@as(c_int, 0), std.c.fcntl(fd, std.c.F.SETLK, &lock));
 
-    var started: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &started);
+    const started: give_up.Elapsed = .start();
     const res = try runFixture("panic", log_path);
     testing.allocator.free(res.stdout);
     testing.allocator.free(res.stderr);
-    var ended: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ended);
-    const elapsed_ms = (ended.sec - started.sec) * 1000 + @divTrunc(ended.nsec - started.nsec, std.time.ns_per_ms);
-    errdefer std.debug.print("\nthe crash took {d} ms\n", .{elapsed_ms});
-    try testing.expect(elapsed_ms >= 4500);
-    try testing.expect(elapsed_ms < 20_000);
+    try started.expectAtLeast(4500, "the crash's wait for the locked crash log");
     const log = try readLog(log_path);
     defer testing.allocator.free(log);
     const entries = try entriesOf(testing.allocator, log);

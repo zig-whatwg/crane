@@ -18,7 +18,7 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const site_mod = @import("f3_worker_site.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
@@ -93,9 +93,9 @@ test "#114: a page's fetch in flight when the server stops finishes after it - e
     // fetch - its redirect, its next request, its response, its end - runs
     // after the server is gone.
     allocator.free(try evaluate(host, allocator, tab, "window.done = fetch('/keepalive-start').then((r) => 'status ' + r.status, (e) => 'ERR ' + e.name); 0"));
-    const deadline = platform.monotonicMillis() + 30_000;
+    const deadline = give_up.Deadline.default();
     while (site.countOf("/keepalive-start") == 0) {
-        if (platform.monotonicMillis() >= deadline) return error.RequestNeverCame;
+        if (deadline.expired()) return error.RequestNeverCame;
         std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch {};
     }
     server.stop();

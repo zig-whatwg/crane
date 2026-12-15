@@ -78,24 +78,31 @@
 //!
 //! The page logs "s N" as callback N starts; the close is sent on the fifth,
 //! with 150 ms of it to run - or while a callback is held before it runs, so
-//! the abort is pending at its entry (the early case, made certain). The
-//! time measured is from the closeTarget answer to the closed session's
-//! Target.detachedFromTarget, which the close sends once it has run.
+//! the abort is pending at its entry (the early case, made certain). That
+//! the close lands by the next task boundary is ORDER, counted on the
+//! Browser's thread, never timed (tests/AGENTS.md, "Tests come first"): the
+//! callbacks that BEGIN after the closeTarget answer - the close was posted
+//! before it answered - until the closed session's Target.detachedFromTarget.
+//! At most one: the callback whose task the close was posted in, between
+//! that task's boundary check and its callback's start. A close that waited
+//! behind the page's queued intervals (GH #417: 0.75 s of 150-ms callbacks)
+//! begins several. The page's performance.now() is the loop's native call,
+//! the subject of these tests, not a measurement.
 
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const engine = @import("engine");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
-/// How long any one wait lasts at most.
-const wait_ms: i64 = 30_000;
+/// How long any one wait lasts at most: a give-up (module give_up).
+const wait_ms: u64 = 30_000;
 
 /// 20 intervals, each callback busy for 150 ms in a loop whose body is only a
 /// native call: the thread is always in one of them.
@@ -105,18 +112,15 @@ const native_call_loop_url = "data:text/html,<script>let n = 0; for (let k = 0; 
 /// a Proxy, so no tier inlines the call away (above).
 const js_call_loop_url = "data:text/html,<script>const now = new Proxy(function () { return performance.now(); }, {}); let n = 0; for (let k = 0; k < 20; k++) setInterval(() => { const id = ++n; console.log('s', id); const t = now(); while (now() - t < 150) {} console.log('e', id); }, 50);</script>";
 
-fn receiveWithin(client: *cdp.Client, ms: i64) !?[]u8 {
-    const deadline = platform.monotonicMillis() + ms;
-    while (true) {
-        if (client.queued.items.len == 0 and client.pending.items.len == 0) {
-            const left = deadline - platform.monotonicMillis();
-            if (left <= 0) return null;
-            var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
-            const n = std.posix.poll(&ready, @intCast(@min(left, 50))) catch 0;
-            if (n == 0) continue;
-        }
-        return (try client.receive()) orelse error.ConnectionClosed;
+/// The next message, or null when none is ready after one poll of the
+/// socket of `poll_ms` - the caller's pace, never a bound.
+fn receivePoll(client: *cdp.Client, poll_ms: i32) !?[]u8 {
+    if (client.queued.items.len == 0 and client.pending.items.len == 0) {
+        var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        const n = std.posix.poll(&ready, poll_ms) catch 0;
+        if (n == 0) return null;
     }
+    return (try client.receive()) orelse error.ConnectionClosed;
 }
 
 const Seen = enum { start, detached, other };
@@ -150,17 +154,24 @@ const When = enum {
 /// Holds the Browser's thread where a callback invocation begins, once
 /// armed: the agent's deferred teardown queue calls `at` as each one begins
 /// (runtime.gc.TeardownProbe.on_callback, test builds only).
+///
+/// It also counts the callbacks that begin once the closeTarget answer came
+/// (`answered`, set by the test thread): each began after the close was
+/// posted.
 const Hold = struct {
     armed: std.atomic.Value(bool) = .init(false),
     holding: std.atomic.Value(bool) = .init(false),
     released: std.atomic.Value(bool) = .init(false),
+    answered: std.atomic.Value(bool) = .init(false),
+    begun_after_answer: std.atomic.Value(u32) = .init(0),
 
     fn at(context: ?*anyopaque) void {
         const self: *Hold = @ptrCast(@alignCast(context.?));
+        if (self.answered.load(.acquire)) _ = self.begun_after_answer.fetchAdd(1, .acq_rel);
         if (!self.armed.swap(false, .acq_rel)) return;
         self.holding.store(true, .release);
-        const deadline = platform.monotonicMillis() + wait_ms;
-        while (!self.released.load(.acquire) and platform.monotonicMillis() < deadline) std.atomic.spinLoopHint();
+        const deadline: give_up.Deadline = .start(wait_ms);
+        while (!self.released.load(.acquire) and !deadline.expired()) std.atomic.spinLoopHint();
     }
 
     /// On the Browser's thread (BrowserHost.call): `at` is the agent's hook.
@@ -173,8 +184,9 @@ const Hold = struct {
 
 /// What a close during a callback showed.
 const Closed = struct {
-    /// From the closeTarget answer to the closed session's detach.
-    ms: i64,
+    /// The callbacks that began between the closeTarget answer and the
+    /// closed session's detach (`Hold.begun_after_answer`).
+    begun_after_answer: u32,
     /// The binding entries the agent made between the abort being asked
     /// inside the interrupt and the end of the script it was asked in
     /// (runtime.gc.TeardownProbe.entries_after_abort): null when none ended.
@@ -229,12 +241,12 @@ fn closeDuringCallback(url: []const u8, when: When) !Closed {
     enabled.deinit();
 
     var starts: u32 = 0;
-    // When the closeTarget answer came (null: not sent yet).
-    var answered_at: ?i64 = null;
-    const ms: i64 = wait: {
-        const deadline = platform.monotonicMillis() + wait_ms;
-        while (platform.monotonicMillis() < deadline) {
-            if (answered_at == null) {
+    // Whether the closeTarget answer came.
+    var answered = false;
+    const begun_after_answer: u32 = wait: {
+        const deadline: give_up.Deadline = .start(wait_ms);
+        while (!deadline.expired()) {
+            if (!answered) {
                 const close_now = switch (when) {
                     .on_fifth_start => starts >= 5,
                     .held_before_a_callback => hold.holding.load(.acquire),
@@ -244,13 +256,14 @@ fn closeDuringCallback(url: []const u8, when: When) !Closed {
                     const close = try std.fmt.bufPrint(&close_buffer, "{{\"targetId\":\"{s}\"}}", .{id});
                     const answer = try client.call("Target.closeTarget", close, "");
                     answer.deinit();
-                    answered_at = platform.monotonicMillis();
+                    answered = true;
+                    hold.answered.store(true, .release);
                     // The abort is asked (closeTarget answers after asking
                     // it): the held callback may run.
                     hold.released.store(true, .release);
                 }
             }
-            const text = (try receiveWithin(client, 10)) orelse continue;
+            const text = (try receivePoll(client, 10)) orelse continue;
             defer allocator.free(text);
             switch (classify(allocator, text, session)) {
                 .start => {
@@ -260,17 +273,19 @@ fn closeDuringCallback(url: []const u8, when: When) !Closed {
                     if (when == .held_before_a_callback and starts == 4) hold.armed.store(true, .release);
                 },
                 .detached => {
-                    const at = answered_at orelse return error.DetachedBeforeTheClose;
-                    break :wait platform.monotonicMillis() - at;
+                    if (!answered) return error.DetachedBeforeTheClose;
+                    // The close ran: no callback of the tab begins after it.
+                    break :wait hold.begun_after_answer.load(.acquire);
                 },
                 .other => {},
             }
         }
-        return error.NoDetachInTime;
+        std.debug.print("gave up after {d} ms (the give-up limit) waiting for the closed session's detach\n", .{wait_ms});
+        return error.GaveUp;
     };
     var entries: ?u64 = null;
     try host.call(&entries, readEntriesAfterAbort);
-    return .{ .ms = ms, .entries_after_abort = entries };
+    return .{ .begun_after_answer = begun_after_answer, .entries_after_abort = entries };
 }
 
 /// The native-call tests' checks: the script ran on past the check that
@@ -282,21 +297,26 @@ fn closeDuringCallback(url: []const u8, when: When) !Closed {
 /// abort is pending at its entry, so it is always asked there.
 fn expectStoppedAtALaterCheck(closed: Closed, when: When) !void {
     if (closed.entries_after_abort) |entries| {
-        if (entries == 0) std.debug.print("the script made no binding entry after its abort was asked (the close came {d} ms after its answer): has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429\n", .{closed.ms});
+        if (entries == 0) std.debug.print("the script made no binding entry after its abort was asked ({d} callbacks began after the close's answer): has V8 started delivering a termination asked for inside an interrupt at the same check? then update this test and GH #429\n", .{closed.begun_after_answer});
         try testing.expect(entries >= 1);
     } else if (when == .held_before_a_callback) {
-        std.debug.print("no interrupt's abort ended: the close came {d} ms after its answer without stopping a script\n", .{closed.ms});
+        std.debug.print("no interrupt's abort ended: {d} callbacks began after the close's answer, and none was stopped\n", .{closed.begun_after_answer});
         return error.NoAbortEnded;
     }
     // The callback has 150 ms to run: whether or not the termination came
     // first, the close runs at the boundary after it.
-    if (closed.ms > 1000) {
-        if (closed.entries_after_abort) |entries|
-            std.debug.print("the close came {d} ms after its answer (outcome: an abort was asked in the script, {d} binding entries after the ask)\n", .{ closed.ms, entries })
-        else
-            std.debug.print("the close came {d} ms after its answer (outcome: no abort was asked in the script - the task boundary)\n", .{closed.ms});
-    }
-    try testing.expect(closed.ms <= 1000);
+    try expectClosedAtTheBoundary(closed);
+}
+
+/// The close ran at the task boundary after the one it was posted in: at
+/// most that task's callback began after its answer.
+fn expectClosedAtTheBoundary(closed: Closed) !void {
+    if (closed.begun_after_answer <= 1) return;
+    if (closed.entries_after_abort) |entries|
+        std.debug.print("{d} callbacks began after the close's answer (outcome: an abort was asked in the script, {d} binding entries after the ask)\n", .{ closed.begun_after_answer, entries })
+    else
+        std.debug.print("{d} callbacks began after the close's answer (outcome: no abort was asked in the script - the task boundary)\n", .{closed.begun_after_answer});
+    return error.CloseWaitedBehindTasks;
 }
 
 test "closeTarget of a tab whose timer callback loops on a native call: its script stops at V8's second interrupt check, and the close lands by the next task boundary" {
@@ -316,10 +336,10 @@ const js_call_entries_max: u64 = 16;
 test "closeTarget of a tab whose timer callback loops through a JS function: its script stops at once" {
     const closed = try closeDuringCallback(js_call_loop_url, .on_fifth_start);
     const entries = closed.entries_after_abort orelse {
-        std.debug.print("no interrupt's abort ended: the close came {d} ms after its answer without stopping a script\n", .{closed.ms});
+        std.debug.print("no interrupt's abort ended: {d} callbacks began after the close's answer, and none was stopped\n", .{closed.begun_after_answer});
         return error.NoAbortEnded;
     };
-    if (entries > js_call_entries_max) std.debug.print("the script made {d} binding entries after its abort was asked (the close came {d} ms after its answer): it did not stop at the next call's entry check\n", .{ entries, closed.ms });
+    if (entries > js_call_entries_max) std.debug.print("the script made {d} binding entries after its abort was asked ({d} callbacks began after the close's answer): it did not stop at the next call's entry check\n", .{ entries, closed.begun_after_answer });
     try testing.expect(entries <= js_call_entries_max);
-    try testing.expect(closed.ms <= 1000);
+    try expectClosedAtTheBoundary(closed);
 }
