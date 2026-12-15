@@ -9613,3 +9613,38 @@ test "the check: a store smoke at a train's git tree stands for a member as the 
     const r3 = try check(ar, g.git(), train_opts, try readEvidence(ar, files), held_text, train_policy);
     try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "is not the tree that merges"));
 }
+
+const fixture_store_smoke = @embedFile("merge_gate_fixtures/gate3-store-smoke-5ea0711a5-macos.log");
+const fixture_store_tree = "e562ae26fd4b2e05fbe3739c82a007c7554d8bd7";
+
+test "fixture, the store's own smoke on a pool Mac: main 5ea0711a5's console from chat3's store, run by the installed verb, reads as a passing store smoke of its tree (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "store-smoke.log", parseRemoteLog(fixture_store_smoke).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    const it = items[0];
+    if (it.problem) |p| std.debug.print("store smoke: {s}\n", .{p});
+    try testing.expect(it.problem == null);
+    try testing.expect(it.shape == null);
+    try testing.expect(it.store);
+    try testing.expectEqualStrings(fixture_store_tree, it.console_tree.?);
+    // The entry was built with perf-bench: three files summed, three checked.
+    try testing.expect(shownHas(it, "check perf_bench: OK"));
+    try testing.expect(shownHas(it, "toolchain=fdd3fac971c07e6b"));
+    try testing.expect(mem.endsWith(u8, it.shown[it.shown.len - 1], ": ran 42"));
+    // It stands for a tip whose git tree is that tree, and for no other.
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_b ++ "^{tree}", fixture_store_tree ++ "\n");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const r = try check(ar, g.git(), opts, try storeEvidence(ar, fixture_store_smoke, &.{}), held_text, policy);
+    reportPrint(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK release console smoke on macos: store-smoke.log", "the tip's own git tree e562ae26fd4b"));
+    var g2: FakeGit = .{};
+    try storeRepo(ar, &g2);
+    const r2 = try check(ar, g2.git(), opts, try storeEvidence(ar, fixture_store_smoke, &.{}), held_text, policy);
+    try testing.expect(reportHas(&r2, "MISSING release console smoke on macos", "the store console's tree e562ae26fd4b is not the tree that merges"));
+}
