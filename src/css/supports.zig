@@ -78,7 +78,20 @@ fn declarationSupported(allocator: std.mem.Allocator, property: []const u8, valu
 /// <supports-condition>, would return true, return true. Otherwise, return
 /// false."
 pub fn supportsCondition(allocator: std.mem.Allocator, condition_text: []const u8, selector_check: ?SelectorCheck, namespaces: ?*const NamespaceMap) bool {
-    const evaluator: Evaluator = .{ .allocator = allocator, .selector_check = selector_check, .namespaces = namespaces };
+    return supportsConditionInMode(allocator, condition_text, false, selector_check, namespaces);
+}
+
+/// supportsCondition, its declarations parsed in `quirks` mode: an
+/// @supports rule's prelude in a quirks-mode style sheet. CSS Values 4
+/// Appendix C: "while <quirky-length> must be valid as a <length> when
+/// parsing the affected properties in the @supports rule, it is not valid
+/// for those properties when used in the CSS.supports() method" - and CSS
+/// Color 4 Appendix B's quirky hex colors the same way
+/// (quirks/supports.html: Chrome, Firefox and Safari pass all six subtests
+/// on wpt.fyi 2358bd4835). CSS.supports() keeps supportsCondition, never
+/// quirks.
+pub fn supportsConditionInMode(allocator: std.mem.Allocator, condition_text: []const u8, quirks: bool, selector_check: ?SelectorCheck, namespaces: ?*const NamespaceMap) bool {
+    const evaluator: Evaluator = .{ .allocator = allocator, .selector_check = selector_check, .namespaces = namespaces, .quirks = quirks };
     if (evaluator.condition(condition_text) orelse false) return true;
     const wrapped = std.fmt.allocPrint(allocator, "({s})", .{condition_text}) catch return false;
     defer allocator.free(wrapped);

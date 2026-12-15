@@ -1126,7 +1126,7 @@ pub fn build(options: BuildOptions, parsed: *const css.rules.Rule, position: Pos
     }
     if (std.mem.eql(u8, name, "supports")) {
         if (!parsed.has_block) return null;
-        const holds = css.supports.supportsCondition(a, parsed.prelude, &selectorSupported, options.parse.namespaces);
+        const holds = css.supports.supportsConditionInMode(a, parsed.prelude, options.parse.quirks, &selectorSupported, options.parse.namespaces);
         const rule = try make(a, try a.dupe(u8, std.mem.trim(u8, parsed.prelude, " \t\n\r\x0c")), .{ .supports = .{ .holds = holds } });
         errdefer rule.unref();
         try buildChildren(options, rule, parsed.children);
