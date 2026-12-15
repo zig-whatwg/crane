@@ -36,7 +36,7 @@ const wait = @import("../wait.zig");
 const keyboard = @import("../keyboard.zig");
 const elements = @import("../elements.zig");
 const snapshot_tools = @import("snapshot.zig");
-const platform = @import("platform");
+const TickClock = @import("../tick_clock.zig").TickClock;
 
 pub const list = [_]Tool{
     .{ .name = "click", .page_tool = true, .blocked_by_dialog = true, .run = click },
@@ -82,29 +82,42 @@ pub fn locatorTimeoutMs(cpu_throttling_rate: f64, extra_ms: u64) u64 {
 /// that failed, is made again RETRY_DELAY later, until the timeout. The page's
 /// events are served while it waits; a dialog ends the wait (handleActionError:
 /// the action opened it).
+///
+/// The timeout is measured on the server's clock (session.clock,
+/// server.Options.clock; tick_clock.zig, [ruling count1-6] (1)); the wait
+/// between two attempts is real time - pumps of the CDP link, which is how
+/// this thread waits and serves the page's events - and a count of them, so
+/// that a clock that does not move (a test's) cannot make it spin.
 const Locator = struct {
+    clock: TickClock,
     deadline_ms: i64,
 
     /// RETRY_DELAY.
     const retry_delay_ms: i64 = 100;
+    /// One pump of the link while the locator waits.
+    const pump_ms: i64 = 10;
+    const pump_ns: u64 = 10 * std.time.ns_per_ms;
 
     const Next = enum { again, timed_out, interrupted };
 
-    fn start(page: *const Page, extra_ms: u64) Locator {
+    fn start(ctx: *const Context, page: *const Page, extra_ms: u64) Locator {
+        const clock = ctx.session.clock;
         const timeout: i64 = @intCast(locatorTimeoutMs(page.emulation.cpu_throttling_rate, extra_ms));
-        return .{ .deadline_ms = platform.monotonicMillis() + timeout };
+        return .{ .clock = clock, .deadline_ms = clock.nowMs() + timeout };
     }
 
-    /// After a failed attempt: wait RETRY_DELAY (or what is left), then
-    /// `.again`; `.timed_out` once the timeout has passed; `.interrupted` when a
-    /// dialog opened.
+    /// After a failed attempt: wait RETRY_DELAY (or what is left of the
+    /// timeout) as RETRY_DELAY / 10 ms pumps, then `.again`; `.timed_out` once
+    /// the timeout has passed on the clock; `.interrupted` when a dialog
+    /// opened.
     fn next(self: Locator, ctx: *Context, page: *Page) !Next {
         if (interrupted(ctx, page)) return .interrupted;
-        const now = platform.monotonicMillis();
+        const now = self.clock.nowMs();
         if (now >= self.deadline_ms) return .timed_out;
-        const until = @min(now + retry_delay_ms, self.deadline_ms);
-        while (platform.monotonicMillis() < until) {
-            _ = try ctx.session.client.pump(10 * std.time.ns_per_ms);
+        const pumps = std.math.divCeil(i64, @min(retry_delay_ms, self.deadline_ms - now), pump_ms) catch unreachable;
+        var pumped: i64 = 0;
+        while (pumped < pumps) : (pumped += 1) {
+            _ = try ctx.session.client.pump(pump_ns);
             if (interrupted(ctx, page)) return .interrupted;
         }
         return .again;
@@ -202,7 +215,7 @@ fn click(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Respo
 
         /// Locator.click: the attempt again every RETRY_DELAY until it acts.
         pub fn run(self: @This(), c: *Context) !void {
-            const locator = Locator.start(self.page, 0);
+            const locator = Locator.start(c, self.page, 0);
             while (!try self.attempt(c)) {
                 switch (try locator.next(c, self.page)) {
                     .again => {},
@@ -327,7 +340,7 @@ fn hover(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Respo
         pub fn run(self: @This(), c: *Context) !void {
             const object_id = self.element.object_id orelse return failInteract(c, self.uid, "Node is not an Element.");
             const params = try std.fmt.allocPrint(c.arena, "{{\"objectId\":{f}}}", .{std.json.fmt(object_id, .{})});
-            const locator = Locator.start(self.page, 0);
+            const locator = Locator.start(c, self.page, 0);
             while (true) {
                 const acted = elementAction(c, self.page, self.uid, "Input._craneHoverElement", params) catch |err| switch (err) {
                     error.DialogAborted => return,
@@ -531,7 +544,7 @@ fn fillOne(ctx: *Context, page: *Page, uid: []const u8, raw_value: []const u8) !
         }
     }
 
-    const locator = Locator.start(page, extra_ms);
+    const locator = Locator.start(ctx, page, extra_ms);
     while (true) {
         switch (try fillAttempt(ctx, page, uid, element, object_id, context_id, value, toggle)) {
             .done => return dialogOpened(ctx, page),
