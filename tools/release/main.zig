@@ -416,7 +416,7 @@ pub fn main(init: std.process.Init) !u8 {
             log.line("crane_release: --commit=<full sha> builds that commit in a dry run only ({t})", .{err});
             return 2;
         };
-        return run(&c, .nightly, target_list, ref);
+        return publishRun(&c, .nightly, target_list, ref);
     }
     if (std.mem.eql(u8, command, "release")) {
         const release_tag = positional orelse "";
@@ -429,7 +429,7 @@ pub fn main(init: std.process.Init) !u8 {
             log.line("crane_release release {s}: --commit=<the full 40-digit commit the tag names> is required", .{release_tag});
             return 2;
         }
-        return run(&c, .{ .release = release_tag }, target_list, full);
+        return publishRun(&c, .{ .release = release_tag }, target_list, full);
     }
     if (std.mem.eql(u8, command, "build-target")) {
         const t = targets.byName(positional orelse "") orelse {
@@ -508,7 +508,7 @@ const Run = union(enum) {
 };
 
 /// The nightly, or a release: see the file's comment.
-fn run(c: *Context, what: Run, target_list: ?[]const u8, ref: []const u8) !u8 {
+fn publishRun(c: *Context, what: Run, target_list: ?[]const u8, ref: []const u8) !u8 {
     const io = c.io;
     try Io.Dir.cwd().createDirPath(io, c.paths.logs);
     try Io.Dir.cwd().createDirPath(io, c.paths.builds);
@@ -799,7 +799,8 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
         const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ dir, try package.assetName(a, .symbols, tag, t.name) });
         try c.exec(null, &.{ "tar", "-xzf", asset, "-C", unpacked });
         // The tag's channel names the program (a release's is `crane`).
-        const name = (targets.channelOf(tag) orelse .nightly).binaryName();
+        const tag_channel: Channel = targets.channelOf(tag) orelse .nightly;
+        const name = tag_channel.binaryName();
         // The debug file itself: sentry-cli's `check` reads a file, not a
         // bundle (12-07 dry run #3: the .dSYM directory failed the check),
         // and `upload` takes the file as well.
@@ -894,7 +895,8 @@ fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset: u64
     _ = try c.capture(null, &.{ "tar", "-xzf", cli, "-C", scratch });
     _ = try c.capture(null, &.{ "tar", "-xzf", symbols, "-C", scratch });
     const bin = try std.fmt.allocPrint(c.arena, "{s}/{s}/bin", .{ scratch, try package.topDirectory(c.arena, .cli, tag, t.name) });
-    const name = (targets.channelOf(tag) orelse .nightly).binaryName();
+    const tag_channel: Channel = targets.channelOf(tag) orelse .nightly;
+    const name = tag_channel.binaryName();
     const program = try std.fmt.allocPrint(c.arena, "{s}/{s}", .{ bin, name });
     const debug = switch (t.builder) {
         .macos => try std.fmt.allocPrint(c.arena, "{s}/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ bin, name, name }),
@@ -1929,7 +1931,7 @@ fn publish(c: *Context, channel: Channel, series: retention.Series, tag: []const
                 const title = if (series == .lib) try std.fmt.allocPrint(c.arena, "libcrane Nightly ({s})", .{date}) else try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{date});
                 try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--prerelease", "--title", title, "--notes-file", notes });
             },
-            // A release: "Crane X.Y.Z" on the tag main pushed (`run`
+            // A release: "Crane X.Y.Z" on the tag main pushed (`publishRun`
             // checked it names full_sha), marked the latest release, which
             // the installer's default reads; and "libcrane X.Y.Z", whose
             // tag GitHub makes at the same commit, never the latest.
