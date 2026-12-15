@@ -6,7 +6,7 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 
 ## The release, step by step
 
-1. [Preconditions](#preconditions): the milestone closed, main's gates green, the WPT generation and the performance round published.
+1. [Preconditions](#preconditions): the milestone closed, main's gates green, code freeze, then a WPT generation and a performance round measured at the release commit and published.
 2. [The version](#versions): build.zig.zon says `X.Y.Z` (one edit; `lint-version-literals` proves nothing else needs one).
 3. [Dependencies](#dependencies-and-their-tags): tag the forks `crane-X.Y.Z`, mirror the third-party archives as `deps-vX.Y.Z`, check the frozen V8 and toolchain releases.
 4. [Branch and tag](#branches-and-tags): the `X.Y` branch and the annotated tag `vX.Y.Z`, pushed.
@@ -21,7 +21,7 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 
 - **The milestone is closed:** `gh issue list --repo zig-whatwg/crane --milestone X.Y --state open` prints nothing.
 - **Main is green at `<sha>`:** its merge's gates (`merge_gate` for the last merge), the full worklist sweep of that commit, and the release console smoke (`zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1`, then `repl 'data:text/html,<script>console.log("ran", 6*7)</script>'` prints `ran 42`).
-- **The reports are published:** the WPT generation of `<sha>` (`zig build wpt-progress -j2`, `gh-pages` pushed) and the performance round (the performance site); their numbers fill the README's, CHANGELOG's and crane-www's placeholders. For 0.1.0 also the Lightpanda per-area comparison against generation 246 (the user's 0.1 goal, 2026-10-20).
+- **Code freeze, then the release numbers, measured at the release commit:** once the last change for the release has merged, main's head is the release commit `<sha>`, and nothing else merges until it is tagged. **Release numbers are always measured at the release commit** (the user, 2026-12-15 5:10 AM ET): a fresh WPT generation of `<sha>` (`zig build wpt-progress -j2`, `gh-pages` pushed) and a fresh performance round of `<sha>` (the performance site), after the freeze and before tagging - never an earlier generation's or round's. For 0.1.0 also the Lightpanda per-area comparison at that generation (the user's 0.1 goal, 2026-10-20). Their numbers fill the `{{GEN_*}}`, `{{LP_*}}` and `{{PERF_*}}` placeholders of README.md, CHANGELOG.md and crane-www in one final docs commit, which is the commit tagged. WPT subtests are the WPT files' alone: Crane's own tests (`tests/wpt/crane/`) are reported apart and never added to them.
 - **The nightly of `<sha>` built:** a nightly or `crane_release nightly --dry-run --commit=<sha>` passed every target and the package check.
 
 ## Versions
@@ -186,7 +186,7 @@ docker run --rm -it ubuntu:20.04 bash -c '
 
 ## README, CHANGELOG and crane-www
 
-- README.md and CHANGELOG.md carry `{{RELEASE_DATE}}`, `{{GEN246_*}}` and `{{PERF_*}}` placeholders (the generation and round of the release); main fills them from the published reports in the release commit's tree before tagging, and `grep -rn '{{' README.md CHANGELOG.md` prints nothing after.
+- README.md and CHANGELOG.md carry `{{RELEASE_DATE}}`, `{{GEN_*}}`, `{{LP_*}}` and `{{PERF_*}}` placeholders, for the generation, the Lightpanda comparison and the performance round measured at the release commit ([Preconditions](#preconditions)); main fills them in the final docs commit before tagging, and `grep -rn '{{' README.md CHANGELOG.md` prints nothing after.
 - crane-www (`~/projects/crane-www`, its own repository; its README and DESIGN.md say how): the release is drafted on its `release-X.Y` branch with the same placeholders; main fills them, checks `grep -rn '{{' index.html get-started releases sitemap.xml` prints nothing, merges it and publishes the site after the GitHub release exists (its links name the tags), then tags it `vX.Y.Z`.
 
 ## After the release
