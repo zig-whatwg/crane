@@ -94,6 +94,12 @@ pub const WebSocketTransport = struct {
     /// The value of the handshake's `Origin` header, if one is to be sent.
     origin: ?[]const u8 = null,
 
+    /// The handshake's client's "has cross-site ancestor" (HTML 8.1.3.2),
+    /// captured when the socket was made: Fetch "determine the same-site
+    /// mode" step 4 makes the handshake cross-site, whatever its URL, when
+    /// it is true (RFC 6265bis 5.2: the client's site for cookies is opaque).
+    client_has_cross_site_ancestor: bool = false,
+
     /// The handshake's `User-Agent`: the client's Browser's user agent
     /// string (its network context's, BORROWED for the connection's life).
     /// HTTP-network-or-cache fetch step 8.15 appends it to the request the
@@ -126,6 +132,9 @@ pub const WebSocketTransport = struct {
         /// appends it to every request whose mode is "websocket" (Fetch,
         /// "append a request Origin header").
         origin: ?[]const u8 = null,
+
+        /// The client's "has cross-site ancestor" (`client_has_cross_site_ancestor`).
+        client_has_cross_site_ancestor: bool = false,
     };
 
     /// Initialize a new WebSocket backend.
@@ -173,6 +182,7 @@ pub const WebSocketTransport = struct {
             .cookie_jar = options.cookie_jar,
             .cert_options = options.cert_options orelse if (options.network) |network| network.certOptions() else .{},
             .origin = origin_copy,
+            .client_has_cross_site_ancestor = options.client_has_cross_site_ancestor,
             .user_agent = if (options.network) |network| network.userAgent() else null,
             .proxy = if (options.network) |network| network.proxyFor(url) else null,
         };
@@ -313,7 +323,9 @@ pub const WebSocketTransport = struct {
         const jar = self.cookie_jar orelse return null;
         const url = cookiestore.RequestUrl.of(self.url) orelse return null;
         if (!cookiestore.http_integration.hasCookiesForHost(jar, url.host)) return null;
-        const same_site = try cookiestore.websocketSameSite(self.allocator, self.origin, self.url);
+        // Fetch "determine the same-site mode" step 4: a client with a
+        // cross-site ancestor makes the handshake cross-site.
+        const same_site = !self.client_has_cross_site_ancestor and try cookiestore.websocketSameSite(self.allocator, self.origin, self.url);
         const value = try cookiestore.http_integration.generateCookieHeader(self.allocator, jar, .{
             .host = url.host,
             .path = url.path,
@@ -335,7 +347,7 @@ pub const WebSocketTransport = struct {
     fn storeResponseCookies(self: *Self, headers: []const platform.Header) void {
         const jar = self.cookie_jar orelse return;
         const url = cookiestore.RequestUrl.of(self.url) orelse return;
-        const same_site = cookiestore.websocketSameSite(self.allocator, self.origin, self.url) catch return;
+        const same_site = !self.client_has_cross_site_ancestor and (cookiestore.websocketSameSite(self.allocator, self.origin, self.url) catch return);
         for (headers) |header| {
             if (!std.ascii.eqlIgnoreCase(header.name.slice(), "Set-Cookie")) continue;
             _ = cookiestore.http_integration.parseAndStoreCookie(self.allocator, jar, header.value.slice(), url.path, .{
