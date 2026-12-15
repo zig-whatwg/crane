@@ -25,6 +25,7 @@ const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
 const platform = @import("platform");
+const give_up = @import("give_up");
 const storage = @import("storage");
 const host_events = browser_mod.host_events;
 
@@ -34,8 +35,6 @@ const mb = 1024 * 1024;
 /// A's limit: a few times what its pages take, so the runaway page reaches
 /// it in well under a second.
 const memory_limit = 48 * mb;
-/// How long A's crash may take to be seen, at most.
-const crash_deadline_ms: u64 = 30_000;
 
 fn firstTab(host: *BrowserHost, allocator: std.mem.Allocator) !Browser.TabId {
     const tabs = try host.listTabs(allocator);
@@ -93,9 +92,9 @@ fn runawayBeside(comptime page: []const u8) !void {
     // in the runaway, which can outlast an evaluation's second - a
     // ThreadSanitizer build on a loaded host did (Linux verify, 3ce9b5272).
     var n: usize = 1;
-    const start = platform.monotonicNow().ns;
+    const deadline = give_up.Deadline.default();
     while (a.crashReason() == null) : (n += 1) {
-        if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
+        if (deadline.expired()) return error.CrashNotSeen;
         try bystanderStep(b, alloc_b, tab_b, n);
     }
     // A has ended - both its tabs - and says why; B goes on.
@@ -121,6 +120,9 @@ test "a runaway that holds its Browser's thread for longer than an evaluation wa
     try runawayBeside("data:text/html,<title>runaway</title><script>const until = Date.now() + 2500; while (Date.now() < until) {} const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });</script>");
 }
 
+/// How many times the page answers while its worker runs away.
+const page_answers = 200;
+
 test "a dedicated worker that exhausts its heap is killed alone: its page and its Browser run on" {
     // [ruling oom418-1] R2: HTML "kill a worker" for the worker (Node's
     // model), never its owner's Browser or the process. The worker gets the
@@ -140,16 +142,15 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
     defer started.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"up\"}", started.json);
     // The worker runs away on its own thread; the page answers throughout,
-    // and its Browser never crashes.
-    const deadline = platform.monotonicNow().ns + 3 * std.time.ns_per_s;
-    var n: u32 = 0;
-    while (platform.monotonicNow().ns < deadline) : (n += 1) {
-        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, 5_000);
+    // and its Browser never crashes: a count of the page's answers (was 3 s
+    // of them, which a loaded host could fill with one), each under the
+    // give-up limit.
+    for (0..page_answers) |_| {
+        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, give_up.default_ms);
         defer result.deinit(allocator);
         try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"2,4,6\"}", result.json);
         try testing.expectEqual(@as(?Browser.CrashReason, null), host.crashReason());
     }
-    try testing.expect(n > 0);
 }
 
 /// Script on a Browser's own thread (`BrowserHost.call`), in the page
@@ -231,9 +232,6 @@ const PageOpen = struct {
     /// The navigation ended without the page: aborted, or an error page.
     const not_shown: u32 = 2;
 
-    /// The most a page's load may take: a guard only.
-    const load_guard_ms: u64 = 30_000;
-
     fn listener(self: *PageOpen) host_events.Listener {
         return .{ .context = self, .on_event = onEvent };
     }
@@ -290,9 +288,9 @@ const PageOpen = struct {
 
     /// Until the page's load, woken by `finish`.
     fn waitForLoad(self: *PageOpen) !void {
-        const deadline = platform.monotonicNow().ns + load_guard_ms * std.time.ns_per_ms;
+        const deadline = give_up.Deadline.default();
         while (self.state.load(.acquire) == loading) {
-            if (platform.monotonicNow().ns >= deadline) return error.PageNotLoaded;
+            if (deadline.expired()) return error.PageNotLoaded;
             const slice: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } };
             testing.io.futexWaitTimeout(u32, &self.state.raw, loading, slice) catch {};
         }
@@ -314,12 +312,8 @@ const CommitHold = struct {
     /// It heard the page's ready_to_commit (the Browser's thread; read after
     /// a later command on it).
     saw_ready: bool = false,
-    /// Nothing ended the hold within `hold_guard_ms`: a failure.
+    /// Nothing ended the hold within the give-up limit: a failure.
     expired: bool = false,
-
-    /// The most the hold lasts: a guard only - a command or the opener's
-    /// wait ends it at once.
-    const hold_guard_ms: u64 = 10_000;
 
     fn listener(self: *CommitHold) host_events.Listener {
         return .{ .context = self, .on_event = onEvent };
@@ -349,11 +343,11 @@ const CommitHold = struct {
         if (!std.mem.eql(u8, ready.url, StorageJob.page_url)) return;
         self.saw_ready = true;
         const sink = self.browser.?.event_loop.?.taskSink();
-        const deadline = platform.monotonicNow().ns + hold_guard_ms * std.time.ns_per_ms;
+        const deadline = give_up.Deadline.default();
         // Each millisecond the sink is looked at: a post wakes no futex the
         // hold can wait on, the opener's wait does.
         while (!sink.hasPosted() and self.opener_waiting.load(.acquire) == 0) {
-            if (platform.monotonicNow().ns >= deadline) {
+            if (deadline.expired()) {
                 self.expired = true;
                 return;
             }
@@ -407,9 +401,9 @@ test "a crashed Browser's localStorage writes - its earlier tasks' and its crash
     // The crashing task: its write, then its runaway.
     var crashing: StorageJob = .{ .source = before_and_runaway };
     a.call(&crashing, StorageJob.run) catch {};
-    const start = platform.monotonicNow().ns;
+    const deadline = give_up.Deadline.default();
     while (a.crashReason() == null) {
-        if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
+        if (deadline.expired()) return error.CrashNotSeen;
         std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
     }
     // As soon as the crash is seen: the killed task's end applied the write
@@ -610,9 +604,9 @@ const PostedTogether = struct {
 
 /// Turn `b`'s loop until its agent is killed (Browser.crashed).
 fn turnUntilCrashed(b: *Browser) !void {
-    const start = platform.monotonicNow().ns;
+    const deadline = give_up.Deadline.default();
     while (b.crashed() == null) {
-        if (platform.monotonicNow().ns - start > crash_deadline_ms * std.time.ns_per_ms) return error.CrashNotSeen;
+        if (deadline.expired()) return error.CrashNotSeen;
         _ = try b.runEventLoopBlocking(50);
     }
 }

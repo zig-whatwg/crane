@@ -14,6 +14,12 @@
 //! deadline; kept-alive, stalled and idle connections and idle sessions time
 //! out; a session's first tools/call waits for the client's roots as the
 //! stdio transport does (chrome-devtools-mcp src/index.ts #getContext).
+//!
+//! Lane count1 ([ruling count1-6] (1)): the server's deadlines - auth,
+//! keep-alive, request, session idle, the roots wait - are measured on a
+//! clock the test moves (mcp_test_clock.zig, through Options.clock), set far
+//! past the give-up limit, so that only the test's move can pass one; real
+//! time is left only the give-up limit (tests/support/give_up.zig).
 
 const std = @import("std");
 const testing = std.testing;
@@ -21,6 +27,8 @@ const platform = @import("platform");
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const http_mcp = devtools.mcp.http;
+const give_up = @import("give_up");
+const TestClock = @import("mcp_test_clock.zig").TestClock;
 
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 /// The same, counting the bytes live (`debug.total_requested_bytes`).
@@ -104,9 +112,12 @@ const RawResponse = struct {
 /// waited for. CPU alone never came near: on 2 CPUs beside 6 busy loops 1,664
 /// DELETEs took 9.9 ms at most. A hung server still fails here, by name, long
 /// before the launcher's 300 s per-test timeout. The deadlines a test asserts
-/// (idle, keep-alive, request and auth timeouts, the roots wait) keep bounds
-/// of their own.
-const server_give_up_ms: i64 = 60_000;
+/// (idle, keep-alive, request and auth timeouts, the roots wait) are measured
+/// on a clock the test moves (TestClock).
+const server_give_up_ms: i64 = @intCast(give_up.default_ms);
+
+/// One look of a wait whose only limit is the give-up (a poll's slice).
+const look_ms: c_int = 20;
 
 fn readHttpResponse(allocator: std.mem.Allocator, fd: std.c.fd_t) !RawResponse {
     var buf: std.ArrayList(u8) = .empty;
@@ -282,7 +293,7 @@ test "mcp http 2025-11-25: initialize mints Mcp-Session-Id, GET SSE stream prime
     var sse_len: usize = 0;
     while (std.mem.indexOf(u8, sse_buf[0..sse_len], "\n\n") == null) {
         var pfd = [_]std.c.pollfd{.{ .fd = sse_fd, .events = std.c.POLL.IN, .revents = 0 }};
-        try testing.expect(std.c.poll(&pfd, 1, 3_000) > 0);
+        try testing.expect(std.c.poll(&pfd, 1, @intCast(give_up.default_ms)) > 0);
         const n = std.c.recv(sse_fd, sse_buf[sse_len..].ptr, sse_buf.len - sse_len, 0);
         try testing.expect(n > 0);
         sse_len += @intCast(n);
@@ -299,9 +310,10 @@ test "mcp http 2025-11-25: initialize mints Mcp-Session-Id, GET SSE stream prime
     defer res_del.deinit(allocator);
     try testing.expectEqual(@as(u16, 200), res_del.status);
 
-    // SSE stream should reach EOF promptly after DELETE.
+    // The SSE stream reaches EOF after the DELETE (the give-up limit only
+    // turns a hang into a failure).
     var pfd = [_]std.c.pollfd{.{ .fd = sse_fd, .events = std.c.POLL.IN, .revents = 0 }};
-    try testing.expect(std.c.poll(&pfd, 1, 3_000) > 0);
+    try testing.expect(std.c.poll(&pfd, 1, @intCast(give_up.default_ms)) > 0);
     var eof_buf: [64]u8 = undefined;
     try testing.expectEqual(@as(isize, 0), std.c.recv(sse_fd, &eof_buf, eof_buf.len, 0));
 
@@ -481,24 +493,27 @@ fn openDescriptorCount() usize {
 /// Wait until the server holds no connection (its workers have closed their
 /// sockets): what a descriptor count must wait for.
 fn waitForNoConnections(srv: *http_mcp.HttpServer) !void {
-    const deadline = platform.monotonicMillis() + server_give_up_ms;
+    const give: give_up.Deadline = .default();
     while (srv.connectionCount() != 0) {
-        if (platform.monotonicMillis() >= deadline) return error.ConnectionsStayed;
+        try give.check("the server's connections to end");
         platform.sleepThread(5 * std.time.ns_per_ms);
     }
 }
 
-/// Whether the server closes `fd` within `timeout_ms` (what it sends first is
-/// discarded).
-fn serverClosed(fd: std.c.fd_t, timeout_ms: i64) bool {
-    const deadline = platform.monotonicMillis() + timeout_ms;
+/// Until the server closes `fd` (what it sends first is discarded), its clock
+/// moved `past_ms` on before each look: a deadline the server set after one
+/// move is passed by the next. Real time is only the give-up limit.
+fn serverCloses(fd: std.c.fd_t, clock: *TestClock, past_ms: u64) !void {
+    const give: give_up.Deadline = .default();
     while (true) {
-        const left = deadline - platform.monotonicMillis();
-        if (left <= 0) return false;
+        clock.advance(past_ms);
         var pfd = [_]std.c.pollfd{.{ .fd = fd, .events = std.c.POLL.IN, .revents = 0 }};
-        if (std.c.poll(&pfd, 1, @intCast(left)) <= 0) return false;
-        var chunk: [1024]u8 = undefined;
-        if (std.c.recv(fd, &chunk, chunk.len, 0) <= 0) return true;
+        if (std.c.poll(&pfd, 1, look_ms) > 0) {
+            var chunk: [1024]u8 = undefined;
+            if (std.c.recv(fd, &chunk, chunk.len, 0) <= 0) return;
+            continue;
+        }
+        try give.check("the server to close the connection");
     }
 }
 
@@ -521,35 +536,46 @@ const Client = struct {
         try sendAll(self.fd, data);
     }
 
+    /// One look: what came within `look_ms`, kept. False when nothing came;
+    /// error.Closed when the server ended the connection.
+    fn readSome(self: *Client, allocator: std.mem.Allocator) !bool {
+        var pfd = [_]std.c.pollfd{.{ .fd = self.fd, .events = std.c.POLL.IN, .revents = 0 }};
+        if (std.c.poll(&pfd, 1, look_ms) <= 0) return false;
+        var chunk: [4096]u8 = undefined;
+        const n = std.c.recv(self.fd, &chunk, chunk.len, 0);
+        if (n <= 0) return error.Closed;
+        try self.buf.appendSlice(allocator, chunk[0..@intCast(n)]);
+        return true;
+    }
+
     /// Read until `needle` is in what was read from `from` on; the index just
-    /// past it. error.ReadTimeout after `timeout_ms`; error.Closed when the
-    /// server ends the connection first.
-    fn readUntil(self: *Client, allocator: std.mem.Allocator, needle: []const u8, from: usize, timeout_ms: i64) !usize {
-        const deadline = platform.monotonicMillis() + timeout_ms;
+    /// past it. error.Closed when the server ends the connection first;
+    /// error.GaveUp at the give-up limit (a hung server).
+    fn readUntil(self: *Client, allocator: std.mem.Allocator, needle: []const u8, from: usize) !usize {
+        const give: give_up.Deadline = .default();
         while (true) {
             if (from <= self.buf.items.len) {
                 if (std.mem.indexOf(u8, self.buf.items[from..], needle)) |at| return from + at + needle.len;
             }
-            const left = deadline - platform.monotonicMillis();
-            if (left <= 0) return error.ReadTimeout;
-            var pfd = [_]std.c.pollfd{.{ .fd = self.fd, .events = std.c.POLL.IN, .revents = 0 }};
-            if (std.c.poll(&pfd, 1, @intCast(left)) <= 0) return error.ReadTimeout;
-            var chunk: [4096]u8 = undefined;
-            const n = std.c.recv(self.fd, &chunk, chunk.len, 0);
-            if (n <= 0) return error.Closed;
-            try self.buf.appendSlice(allocator, chunk[0..@intCast(n)]);
+            if (try self.readSome(allocator)) continue;
+            try give.check(needle);
         }
     }
 
-    /// Whether the server closes the connection within `timeout_ms` (what it
-    /// sends first is kept).
-    fn closedWithin(self: *Client, allocator: std.mem.Allocator, timeout_ms: i64) !bool {
-        _ = self.readUntil(allocator, "\x00never sent\x00", self.buf.items.len, timeout_ms) catch |err| switch (err) {
-            error.Closed => return true,
-            error.ReadTimeout => return false,
-            else => return err,
-        };
-        return false;
+    /// Until the server ends the connection (what it sends first is kept).
+    /// With a `clock`, the server's clock is moved `past_ms` on before each
+    /// look: a deadline the server set after one move is passed by the next.
+    /// Real time is only the give-up limit.
+    fn closes(self: *Client, allocator: std.mem.Allocator, clock: ?*TestClock, past_ms: u64) !void {
+        const give: give_up.Deadline = .default();
+        while (true) {
+            if (clock) |c| c.advance(past_ms);
+            _ = self.readSome(allocator) catch |err| switch (err) {
+                error.Closed => return,
+                else => return err,
+            };
+            try give.check("the server to end the connection");
+        }
     }
 };
 
@@ -606,9 +632,9 @@ fn openStream(allocator: std.mem.Allocator, client: *Client, port: u16, token: [
     const req = try std.fmt.allocPrint(allocator, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2025-11-25\r\nMcp-Session-Id: {s}\r\nAccept: text/event-stream\r\n\r\n", .{ port, token, sid });
     defer allocator.free(req);
     try client.send(req);
-    const head_end = try client.readUntil(allocator, "\r\n\r\n", 0, server_give_up_ms);
+    const head_end = try client.readUntil(allocator, "\r\n\r\n", 0);
     if (std.mem.indexOf(u8, client.buf.items[0..head_end], "text/event-stream") == null) return error.NotAnEventStream;
-    return client.readUntil(allocator, "\n\n", head_end, server_give_up_ms);
+    return client.readUntil(allocator, "\n\n", head_end);
 }
 
 /// The JSON of the first `data:` line in `bytes`.
@@ -643,7 +669,7 @@ test "mcp http sessions: 300 initialize cycles - ended by DELETE, by DELETE afte
                     _ = try openStream(a, &stream, p, t, sid);
                     try testing.expectEqual(@as(u16, 200), try sessionDelete(a, p, t, sid));
                     // DELETE ends the session's stream.
-                    try testing.expect(try stream.closedWithin(a, server_give_up_ms));
+                    try stream.closes(a, null, 0);
                 },
                 // The client leaves without a DELETE.
                 else => {},
@@ -731,8 +757,15 @@ test "mcp http slots: forty idle sockets that never authenticate cannot lock the
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};
     const allocator = debug_alloc.allocator();
 
+    // The auth deadline is ten minutes on the server's clock, which moves
+    // only when the test moves it: while the agent connects, no idle socket
+    // has reached it (only eviction makes room), and afterwards the test's
+    // moves end each one - a server that read the host's clock would keep
+    // them past the give-up limit.
+    const auth_ms: u32 = 10 * std.time.ms_per_min;
     {
-        var fx = try Fixture.start(allocator, .{ .max_connections = 2, .max_pending_connections = 4, .auth_timeout_ms = 300, .reap_interval_ms = 20 });
+        var clock: TestClock = .{};
+        var fx = try Fixture.start(allocator, .{ .max_connections = 2, .max_pending_connections = 4, .auth_timeout_ms = auth_ms, .reap_interval_ms = 20, .clock = clock.tickClock() });
         defer fx.stop();
         const port = fx.mcp_http.boundPort();
         // Far more than the 4 pending slots and the 10 connections listed at
@@ -752,13 +785,15 @@ test "mcp http slots: forty idle sockets that never authenticate cannot lock the
         defer res.deinit(allocator);
         try testing.expectEqual(@as(u16, 200), res.status);
 
-        // The server closes every idle socket (300 ms deadline; it looks every 20 ms).
-        for (idle) |fd| try testing.expect(serverClosed(fd, 3_000));
+        // The server closes every idle socket once its clock is past the
+        // auth deadline (the reaper looks every 20 ms).
+        for (idle) |fd| try serverCloses(fd, &clock, auth_ms + 1);
     }
 
     // A TLS handshake that never starts ends at the same deadline.
     {
-        var fx = try Fixture.start(allocator, .{ .tls = .required, .max_connections = 2, .max_pending_connections = 4, .auth_timeout_ms = 300, .reap_interval_ms = 20 });
+        var clock: TestClock = .{};
+        var fx = try Fixture.start(allocator, .{ .tls = .required, .max_connections = 2, .max_pending_connections = 4, .auth_timeout_ms = auth_ms, .reap_interval_ms = 20, .clock = clock.tickClock() });
         defer fx.stop();
         const port = fx.mcp_http.boundPort();
         var idle: [3]std.c.fd_t = undefined;
@@ -767,7 +802,7 @@ test "mcp http slots: forty idle sockets that never authenticate cannot lock the
             _ = std.c.close(fd);
         };
         while (opened < idle.len) : (opened += 1) idle[opened] = try connectV4(port);
-        for (idle) |fd| try testing.expect(serverClosed(fd, 3_000));
+        for (idle) |fd| try serverCloses(fd, &clock, auth_ms + 1);
     }
 }
 
@@ -858,7 +893,7 @@ test "mcp http slots: a session's end gives its GET stream's slot back - a clien
         // for up to the give-up limit, never a 3 s bet on the host's memory
         // (GitHub #437: under memory pressure the server's accept, thread
         // spawn and first run each stalled about 2 s).
-        try testing.expect(try stream.closedWithin(allocator, server_give_up_ms));
+        try stream.closes(allocator, null, 0);
     }
     if (refused != 0) std.debug.print("500 cycles at max_connections 2: {d} second connections refused 503\n", .{refused});
     try testing.expectEqual(@as(usize, 0), refused);
@@ -869,7 +904,16 @@ test "mcp http timeouts: a kept-alive connection gone idle, a request head that 
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};
     const allocator = debug_alloc.allocator();
 
-    var fx = try Fixture.start(allocator, .{ .keep_alive_timeout_ms = 200, .request_timeout_ms = 300, .session_idle_timeout_ms = 300, .reap_interval_ms = 20 });
+    // Each deadline is ten minutes or more on the server's clock, which moves
+    // only when the test moves it: a connection or session that ends here
+    // ended because the test moved the clock past its deadline - a server
+    // that read the host's clock would keep each one past the give-up limit.
+    // The reaper looks every 20 ms of real time.
+    const keep_alive_ms: u32 = 10 * std.time.ms_per_min;
+    const request_ms: u32 = 20 * std.time.ms_per_min;
+    const idle_ms: u64 = 30 * std.time.ms_per_min;
+    var clock: TestClock = .{};
+    var fx = try Fixture.start(allocator, .{ .keep_alive_timeout_ms = keep_alive_ms, .request_timeout_ms = request_ms, .session_idle_timeout_ms = idle_ms, .reap_interval_ms = 20, .clock = clock.tickClock() });
     defer fx.stop();
     const port = fx.mcp_http.boundPort();
     const token = fx.mcp_http.bearerToken();
@@ -881,10 +925,10 @@ test "mcp http timeouts: a kept-alive connection gone idle, a request head that 
         var c = try Client.open(port);
         defer c.close(allocator);
         try c.send(ping);
-        _ = try c.readUntil(allocator, "\"resultType\":\"complete\"", 0, 3_000);
+        _ = try c.readUntil(allocator, "\"resultType\":\"complete\"", 0);
         try testing.expect(std.mem.indexOf(u8, c.buf.items, "Connection: keep-alive") != null);
         try testing.expect(std.mem.indexOf(u8, c.buf.items, "Keep-Alive: timeout=") != null);
-        try testing.expect(try c.closedWithin(allocator, 3_000));
+        try c.closes(allocator, &clock, keep_alive_ms + 1);
     }
 
     // 2. A second request whose head stops halfway.
@@ -892,9 +936,9 @@ test "mcp http timeouts: a kept-alive connection gone idle, a request head that 
         var c = try Client.open(port);
         defer c.close(allocator);
         try c.send(ping);
-        _ = try c.readUntil(allocator, "\"resultType\":\"complete\"", 0, 3_000);
+        _ = try c.readUntil(allocator, "\"resultType\":\"complete\"", 0);
         try c.send("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n");
-        try testing.expect(try c.closedWithin(allocator, 3_000));
+        try c.closes(allocator, &clock, request_ms + 1);
     }
 
     // 3. A wrong token is refused from the head alone: the 4 MB body it
@@ -903,7 +947,7 @@ test "mcp http timeouts: a kept-alive connection gone idle, a request head that 
         var c = try Client.open(port);
         defer c.close(allocator);
         try c.send("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 4000000\r\n\r\n");
-        _ = try c.readUntil(allocator, "401 Unauthorized", 0, 2_000);
+        _ = try c.readUntil(allocator, "401 Unauthorized", 0);
     }
 
     // 4. A session left idle past its timeout answers 404 ("The server MAY
@@ -913,7 +957,15 @@ test "mcp http timeouts: a kept-alive connection gone idle, a request head that 
         const sid = try initSession(allocator, port, token, legacy_init);
         defer allocator.free(sid);
         try testing.expectEqual(@as(u16, 202), try sessionPost(allocator, port, token, sid, initialized_note));
-        platform.sleepThread(800 * std.time.ns_per_ms);
+        // The clock moved past the idle timeout until the reaper unlists the
+        // session: a move made before the server stamped the session's last
+        // use (it does so after the 202 is written) is followed by another.
+        const give: give_up.Deadline = .default();
+        while (fx.mcp_http.sessionCount() != 0) {
+            clock.advance(idle_ms + 1);
+            try give.check("the idle session to end");
+            platform.sleepThread(@as(u64, look_ms) * std.time.ns_per_ms);
+        }
         try testing.expectEqual(@as(u16, 404), try sessionPost(allocator, port, token, sid, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"));
     }
 }
@@ -923,7 +975,10 @@ test "mcp http roots: a session's first tools/call asks for the client's roots o
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};
     const allocator = debug_alloc.allocator();
 
-    var fx = try Fixture.start(allocator, .{ .mcp = .{ .roots_timeout_ms = 10_000 } });
+    // The server's clock never moves in this test: the roots timeout cannot
+    // end the wait, so the answer that follows the roots came because they did.
+    var clock: TestClock = .{};
+    var fx = try Fixture.start(allocator, .{ .mcp = .{ .roots_timeout_ms = 10_000 }, .clock = clock.tickClock() });
     defer fx.stop();
     const port = fx.mcp_http.boundPort();
     const token = fx.mcp_http.bearerToken();
@@ -936,11 +991,11 @@ test "mcp http roots: a session's first tools/call asks for the client's roots o
     const req = try postRequest(allocator, port, token, sid, "Accept: application/json, text/event-stream\r\n", list_pages_call, false);
     defer allocator.free(req);
     try call.send(req);
-    const head_end = try call.readUntil(allocator, "\r\n\r\n", 0, 3_000);
+    const head_end = try call.readUntil(allocator, "\r\n\r\n", 0);
     const head = call.buf.items[0..head_end];
     try testing.expect(std.mem.indexOf(u8, head, "200 OK") != null);
     try testing.expect(std.mem.indexOf(u8, head, "Content-Type: text/event-stream") != null);
-    const first_end = try call.readUntil(allocator, "\n\n", head_end, 3_000);
+    const first_end = try call.readUntil(allocator, "\n\n", head_end);
     const data = firstEventData(call.buf.items[head_end..first_end]) orelse return error.NoEvent;
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
@@ -949,15 +1004,13 @@ test "mcp http roots: a session's first tools/call asks for the client's roots o
     const roots_id = request.object.get("id").?.integer;
 
     // The client answers on a connection of its own; the call goes on.
-    const answered_at = platform.monotonicMillis();
     const answer = try std.fmt.allocPrint(allocator, "{{\"jsonrpc\":\"2.0\",\"id\":{d},\"result\":{{\"roots\":[{{\"uri\":\"file:///tmp\",\"name\":\"tmp\"}}]}}}}", .{roots_id});
     defer allocator.free(answer);
     try testing.expectEqual(@as(u16, 202), try sessionPost(allocator, port, token, sid, answer));
-    const result_end = try call.readUntil(allocator, "## Pages", first_end, 5_000);
-    try testing.expect(platform.monotonicMillis() - answered_at < 5_000);
+    const result_end = try call.readUntil(allocator, "## Pages", first_end);
     try testing.expect(std.mem.indexOf(u8, call.buf.items[first_end..result_end], "\"id\":7") != null);
     // The final response ends the stream.
-    try testing.expect(try call.closedWithin(allocator, 3_000));
+    try call.closes(allocator, null, 0);
 
     // The roots came: a later call is answered at once, as JSON.
     const again = try postRequest(allocator, port, token, sid, "Accept: application/json, text/event-stream\r\n", list_pages_call, true);
@@ -974,7 +1027,13 @@ test "mcp http roots: a client that never answers delays only its first tools/ca
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};
     const allocator = debug_alloc.allocator();
 
-    var fx = try Fixture.start(allocator, .{ .mcp = .{ .roots_timeout_ms = 400 } });
+    // Ten minutes on the server's clock, which moves only when the test moves
+    // it: the call is answered only once the test has moved it past the roots
+    // timeout - a server that read the host's clock would hold the call past
+    // the give-up limit.
+    const roots_timeout_ms = 10 * std.time.ms_per_min;
+    var clock: TestClock = .{};
+    var fx = try Fixture.start(allocator, .{ .mcp = .{ .roots_timeout_ms = roots_timeout_ms }, .clock = clock.tickClock() });
     defer fx.stop();
     const port = fx.mcp_http.boundPort();
     const token = fx.mcp_http.bearerToken();
@@ -986,12 +1045,16 @@ test "mcp http roots: a client that never answers delays only its first tools/ca
     defer call.close(allocator);
     const req = try postRequest(allocator, port, token, sid, "Accept: application/json, text/event-stream\r\n", list_pages_call, false);
     defer allocator.free(req);
-    const sent_at = platform.monotonicMillis();
     try call.send(req);
-    const asked_end = try call.readUntil(allocator, "roots/list", 0, 3_000);
-    _ = try call.readUntil(allocator, "## Pages", asked_end, 5_000);
-    const waited = platform.monotonicMillis() - sent_at;
-    try testing.expect(waited >= 350);
+    const asked_end = try call.readUntil(allocator, "roots/list", 0);
+    // The server set the wait's deadline before it sent the request. Moved
+    // past it, the wait ends the next time it wakes: here at the client's
+    // late error answer to the roots/list request `initialized` brought
+    // (id 0) - a client response, which wakes a roots wait, but not the
+    // answer this wait is for (id 1).
+    clock.advance(roots_timeout_ms + 1);
+    try testing.expectEqual(@as(u16, 202), try sessionPost(allocator, port, token, sid, "{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"));
+    _ = try call.readUntil(allocator, "## Pages", asked_end);
 
     // The wait is over for good: the next call does not wait.
     const again = try postRequest(allocator, port, token, sid, "Accept: application/json, text/event-stream\r\n", list_pages_call, true);
@@ -1022,7 +1085,7 @@ test "mcp http GET stream: a server message queued while the session's stream wa
     // notifications/initialized asks the client for its roots (#updateRoots),
     // on the stream.
     try testing.expectEqual(@as(u16, 202), try sessionPost(allocator, port, token, sid, initialized_note));
-    _ = try stream.readUntil(allocator, "\"method\":\"roots/list\"", primed_end, 3_000);
+    _ = try stream.readUntil(allocator, "\"method\":\"roots/list\"", primed_end);
 
     const second = try std.fmt.allocPrint(allocator, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2025-11-25\r\nMcp-Session-Id: {s}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n", .{ port, token, sid });
     defer allocator.free(second);

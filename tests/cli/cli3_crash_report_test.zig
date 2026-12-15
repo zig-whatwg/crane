@@ -12,6 +12,7 @@ const builtin = @import("builtin");
 const testing = std.testing;
 const crane = @import("crane");
 const platform = @import("platform");
+const give_up = @import("give_up");
 const cli_fixtures = @import("cli_fixtures");
 const capture = @import("capture_server.zig");
 
@@ -296,7 +297,7 @@ test "platform.hostRequestBlocking: the status comes back; headers and body arri
     defer testing.allocator.free(url);
     const headers = [_]platform.Header{.{ .name = .from("X-Sentry-Auth"), .value = .from("Sentry sentry_key=k") }};
     try testing.expectEqual(@as(u16, 200), try platform.hostRequestBlocking(testing.allocator, &.{ .method = "POST", .url = url, .headers = &headers, .body = "{\"a\":1}" }));
-    try testing.expect(server.waitReceived(1, 5000));
+    try testing.expect(server.waitReceived(1));
     const got = server.request(0);
     try testing.expect(std.mem.startsWith(u8, got.head, "POST /api/7/envelope/ HTTP/1.1\r\n"));
     try expectPresent(got.head, &.{"X-Sentry-Auth: Sentry sentry_key=k"});
@@ -305,10 +306,14 @@ test "platform.hostRequestBlocking: the status comes back; headers and body arri
     server.setMode(.server_error);
     try testing.expectEqual(@as(u16, 500), try platform.hostRequestBlocking(testing.allocator, &.{ .method = "POST", .url = url, .body = "x" }));
 
+    // A server that never answers: the request's own total timeout ends it
+    // (curl's CURLOPT_TIMEOUT_MS), never before it - a lower bound, which
+    // load cannot break. A timeout not applied would stall the test to the
+    // launcher's limit (lane count1: no upper bound on time).
     server.setMode(.stall);
-    const started = platform.monotonicNow().ns;
+    const stalled: give_up.Elapsed = .start();
     try testing.expectError(error.TimedOut, platform.hostRequestBlocking(testing.allocator, &.{ .method = "POST", .url = url, .body = "x", .total_timeout_ms = 300 }));
-    try testing.expect(platform.monotonicNow().ns - started < 5 * std.time.ns_per_s);
+    try stalled.expectAtLeast(300, "the request's total timeout");
 
     const closed = try std.fmt.allocPrint(testing.allocator, "http://127.0.0.1:{d}/", .{try capture.closedPort()});
     defer testing.allocator.free(closed);
@@ -369,7 +374,7 @@ test "crash report: pending entries are sent once and recorded; one the log no l
     try testing.expectEqual(@as(usize, 2), first.sent);
     try testing.expectEqual(@as(usize, 0), first.failed);
     try testing.expectEqual(@as(usize, 1), first.missing);
-    try testing.expect(server.waitReceived(2, 5000));
+    try testing.expect(server.waitReceived(2));
     try expectPresent(server.request(0).body, &.{ "\"value\":\"integer overflow\"", "\"filename\":\"src/a.zig\"" });
     try expectPresent(server.request(1).body, &.{ "\"type\":\"SIGSEGV\"", "\"filename\":\"src/b.zig\"" });
     try expectPresent(server.request(0).head, &.{ "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=testkey, sentry_client=crane/0.1.0", "Content-Type: application/x-sentry-envelope" });
@@ -489,10 +494,10 @@ const Machine = struct {
     }
 
     /// Wait until `name` exists in the log directory.
-    fn waitFor(m: *Machine, name: []const u8, timeout_ms: u64) bool {
-        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
+    fn waitFor(m: *Machine, name: []const u8) bool {
+        const deadline: give_up.Deadline = .default();
         while (!m.exists(name)) {
-            if (platform.monotonicNow().ns >= until) return false;
+            if (deadline.expired()) return false;
             platform.sleepThread(20 * std.time.ns_per_ms);
         }
         return true;
@@ -513,15 +518,31 @@ const Machine = struct {
     }
 
     /// Wait until the sent record names a key.
-    fn waitSent(m: *Machine, timeout_ms: u64) !bool {
-        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
-        while (platform.monotonicNow().ns < until) {
-            const sent = try m.read(report.sent_file_name);
-            defer testing.allocator.free(sent);
-            if (std.mem.indexOf(u8, sent, " pid=") != null) return true;
+    fn waitSent(m: *Machine) !bool {
+        const deadline: give_up.Deadline = .default();
+        while (!deadline.expired()) {
+            if (try m.sentNow()) return true;
             platform.sleepThread(20 * std.time.ns_per_ms);
         }
         return false;
+    }
+
+    /// Whether the sent record names a key now.
+    fn sentNow(m: *Machine) !bool {
+        const sent = try m.read(report.sent_file_name);
+        defer testing.allocator.free(sent);
+        return std.mem.indexOf(u8, sent, " pid=") != null;
+    }
+
+    /// Whether `name` exists in the log directory now or within `looks`
+    /// looks 20 ms apart: an ABSENCE window, counted - a stalled host only
+    /// sees less of it, it never fails a run that made nothing.
+    fn appearsWithin(m: *Machine, name: []const u8, looks: u32) bool {
+        for (0..looks) |_| {
+            if (m.exists(name)) return true;
+            platform.sleepThread(20 * std.time.ns_per_ms);
+        }
+        return m.exists(name);
     }
 };
 
@@ -538,7 +559,8 @@ fn crashed(r: std.process.RunResult) bool {
 }
 
 test "crash report: a crash with the setting on starts the reporter, whose event reaches the server; the crashed process exits without waiting for it, and its stdout stays empty" {
-    const server = try capture.Server.start(testing.allocator, .{ .mode = .hold, .hold_ms = 5000 });
+    // Held until the test releases it, after the crashed run has returned.
+    const server = try capture.Server.start(testing.allocator, .{ .mode = .hold });
     defer server.deinit();
     const dsn = try server.dsn(testing.allocator);
     defer testing.allocator.free(dsn);
@@ -554,13 +576,14 @@ test "crash report: a crash with the setting on starts the reporter, whose event
     // still held its answer: the crash did not wait for the send.
     try testing.expectEqualStrings("", r.stdout);
     try testing.expectEqual(@as(u32, 0), server.answered.load(.acquire));
-    try testing.expect(server.waitReceived(1, 15_000));
+    server.release();
+    try testing.expect(server.waitReceived(1));
     const event = server.request(0).body;
     // Chrome's model (queue 268a): the fixture's own module and its frames
     // as offsets inside it, symbolized by the server - no file or function.
     try expectPresent(event, &.{ "\"binary\":\"cli_report_fixture\"", "\"release\":\"cli_report_fixture@0.1.0-test+deadbeef0\"", "\"type\":\"panic\"", "\"debug_meta\"", "\"addr_mode\":\"rel:0\"", "\"in_app\":true" });
     try expectAbsent(event, &.{ "secret.example", "hunter2", "could not load", m.root, "\"filename\"", "\"function\"", "report_fixture.zig" });
-    try testing.expect(try m.waitSent(15_000));
+    try testing.expect(try m.waitSent());
     // The entry stays in the log as it always was.
     const log = try m.read("crashes.log");
     defer testing.allocator.free(log);
@@ -583,7 +606,7 @@ test "crash report: with the setting off a crash starts no reporter and sends no
         defer freeRun(r);
         try testing.expect(crashed(r));
     }
-    try testing.expect(!m.waitFor("reporter-ran", 2000));
+    try testing.expect(!m.appearsWithin("reporter-ran", 100));
     try testing.expect(!m.exists(report.pending_file_name));
     try testing.expectEqual(@as(u32, 0), server.received.load(.acquire));
     const log = try m.read("crashes.log");
@@ -605,8 +628,8 @@ test "crash report: the reporter starts even when a fork handler would block (as
     defer freeRun(r);
     errdefer m.dump(r, server);
     try testing.expect(crashed(r));
-    try testing.expect(server.waitReceived(1, 15_000));
-    try testing.expect(try m.waitSent(15_000));
+    try testing.expect(server.waitReceived(1));
+    try testing.expect(try m.waitSent());
 }
 
 test "crash report: macOS - with every malloc zone locked (as fork() locks them), the crash is still logged and the reporter still starts" {
@@ -623,8 +646,8 @@ test "crash report: macOS - with every malloc zone locked (as fork() locks them)
     defer freeRun(r);
     errdefer m.dump(r, server);
     try testing.expect(crashed(r));
-    try testing.expect(server.waitReceived(1, 15_000));
-    try testing.expect(try m.waitSent(15_000));
+    try testing.expect(server.waitReceived(1));
+    try testing.expect(try m.waitSent());
 }
 
 test "crash report: a send that failed at the crash is made by the next start" {
@@ -640,18 +663,18 @@ test "crash report: a send that failed at the crash is made by the next start" {
     defer freeRun(crash);
     errdefer m.dump(crash, server);
     try testing.expect(crashed(crash));
-    try testing.expect(server.waitReceived(1, 15_000));
-    // Refused: still pending.
-    try testing.expect(m.waitFor("reporter-ran", 5000));
-    platform.sleepThread(300 * std.time.ns_per_ms);
-    try testing.expect(!try m.waitSent(200));
+    try testing.expect(server.waitReceived(1));
+    // Refused: still pending, once the reporter has ended (it writes
+    // reporter-done last, after its sends and its sent record).
+    try testing.expect(m.waitFor("reporter-done"));
+    try testing.expect(!try m.sentNow());
 
     server.setMode(.ok);
     const start = try m.run("start", &env);
     defer freeRun(start);
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, start.term);
-    try testing.expect(server.waitReceived(2, 15_000));
-    try testing.expect(try m.waitSent(15_000));
+    try testing.expect(server.waitReceived(2));
+    try testing.expect(try m.waitSent());
 }
 
 // ============================================================================

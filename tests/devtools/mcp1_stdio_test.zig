@@ -13,6 +13,10 @@
 //!   the roots timeout; Browser.close (the devtools server's on_close, as
 //!   the console wires it) ends the serving while the client keeps its end
 //!   open, and the reader is joined.
+//!
+//! Lane count1 ([ruling count1-6] (1)): the roots timeout is measured on a
+//! clock the test moves (mcp_test_clock.zig, through server.Options.clock);
+//! real time is left only the give-up limit (tests/support/give_up.zig).
 
 const std = @import("std");
 const testing = std.testing;
@@ -20,6 +24,8 @@ const platform = @import("platform");
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const Stdio = devtools.mcp.server.Stdio;
+const give_up = @import("give_up");
+const TestClock = @import("mcp_test_clock.zig").TestClock;
 
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
@@ -59,9 +65,10 @@ const Pipes = struct {
         for ([_]c_int{ self.to_server[0], self.to_client[0], self.to_client[1] }) |fd| _ = std.c.close(fd);
     }
 
-    /// The server's next line, waiting up to `ms`.
-    fn receiveLine(self: Pipes, buffer: *std.ArrayList(u8), allocator: std.mem.Allocator, ms: u32) ![]const u8 {
-        var waited: u32 = 0;
+    /// The server's next line; error.GaveUp at the give-up limit (a hung
+    /// server).
+    fn receiveLine(self: Pipes, buffer: *std.ArrayList(u8), allocator: std.mem.Allocator) ![]const u8 {
+        const give: give_up.Deadline = .default();
         while (true) {
             if (std.mem.indexOfScalar(u8, buffer.items, '\n')) |nl| {
                 const line = try allocator.dupe(u8, buffer.items[0..nl]);
@@ -78,8 +85,7 @@ const Pipes = struct {
                 try buffer.appendSlice(allocator, chunk[0..@intCast(n)]);
                 continue;
             }
-            waited += 50;
-            if (waited >= ms) return error.Timeout;
+            try give.check("the server's next line");
         }
     }
 };
@@ -156,14 +162,17 @@ const Served = struct {
     server: *devtools.Server,
     stdio: *Stdio,
     roots_timeout_ms: i64,
+    clock: *TestClock,
     result: anyerror!void = {},
 
     fn run(self: *Served) void {
-        self.result = devtools.mcp.server.serveStdio(self.allocator, self.server, self.stdio, .{ .roots_timeout_ms = self.roots_timeout_ms });
+        self.result = devtools.mcp.server.serveStdio(self.allocator, self.server, self.stdio, .{ .roots_timeout_ms = self.roots_timeout_ms, .clock = self.clock.tickClock() });
     }
 };
 
-fn startServing(allocator: std.mem.Allocator, pipes: Pipes, roots_timeout_ms: i64) !struct { host: *browser_mod.BrowserHost, server: *devtools.Server, stdio: *Stdio, served: *Served, thread: std.Thread } {
+/// Serve MCP over `pipes` on a thread of its own, the roots timeout measured
+/// on `clock` (which must outlive the serving).
+fn startServing(allocator: std.mem.Allocator, pipes: Pipes, roots_timeout_ms: i64, clock: *TestClock) !struct { host: *browser_mod.BrowserHost, server: *devtools.Server, stdio: *Stdio, served: *Served, thread: std.Thread } {
     const host = try browser_mod.BrowserHost.start(allocator, .{});
     errdefer host.stop();
     const stdio = try Stdio.start(allocator, pipes.serverEnd());
@@ -172,7 +181,7 @@ fn startServing(allocator: std.mem.Allocator, pipes: Pipes, roots_timeout_ms: i6
     const server = try devtools.Server.start(allocator, .{ .default_host = host, .on_close = stdio.closeCallback() });
     errdefer server.stop();
     const served = try allocator.create(Served);
-    served.* = .{ .allocator = allocator, .server = server, .stdio = stdio, .roots_timeout_ms = roots_timeout_ms };
+    served.* = .{ .allocator = allocator, .server = server, .stdio = stdio, .roots_timeout_ms = roots_timeout_ms, .clock = clock };
     const thread = try std.Thread.spawn(.{}, Served.run, .{served});
     return .{ .host = host, .server = server, .stdio = stdio, .served = served, .thread = thread };
 }
@@ -183,27 +192,30 @@ test "stdio served: a tool call waits for the client's roots answer; a request s
     const allocator = gpa.allocator();
     var pipes = try Pipes.open();
     defer pipes.close();
-    const s = try startServing(allocator, pipes, 5_000);
+    // The server's clock never moves in this test: the roots timeout cannot
+    // end the wait, so the answer that follows the roots came because they did.
+    var clock: TestClock = .{};
+    const s = try startServing(allocator, pipes, 5_000, &clock);
     var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(allocator);
 
     try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"roots\":{\"listChanged\":true}},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n");
-    const initialized = try pipes.receiveLine(&buffer, allocator, 5000);
+    const initialized = try pipes.receiveLine(&buffer, allocator);
     allocator.free(initialized);
     try pipes.send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
-    const first_roots = try pipes.receiveLine(&buffer, allocator, 5000);
+    const first_roots = try pipes.receiveLine(&buffer, allocator);
     defer allocator.free(first_roots);
     try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"roots/list\"}", first_roots);
     // A tool call, then a ping, before any answer.
     try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_pages\",\"arguments\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n");
-    const wait_roots = try pipes.receiveLine(&buffer, allocator, 5000);
+    const wait_roots = try pipes.receiveLine(&buffer, allocator);
     defer allocator.free(wait_roots);
     try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"roots/list\"}", wait_roots);
     try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"roots\":[{\"uri\":\"file:///tmp\",\"name\":\"tmp\"}]}}\n");
-    const call = try pipes.receiveLine(&buffer, allocator, 10_000);
+    const call = try pipes.receiveLine(&buffer, allocator);
     defer allocator.free(call);
     try testing.expect(std.mem.startsWith(u8, call, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":"));
-    const ping = try pipes.receiveLine(&buffer, allocator, 5000);
+    const ping = try pipes.receiveLine(&buffer, allocator);
     defer allocator.free(ping);
     try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}", ping);
 
@@ -222,20 +234,35 @@ test "stdio served: a client that never answers its roots request delays the fir
     const allocator = gpa.allocator();
     var pipes = try Pipes.open();
     defer pipes.close();
-    const s = try startServing(allocator, pipes, 200);
+    // Ten minutes on the server's clock, which moves only when the test moves
+    // it: the call is answered only once the test has moved it past the roots
+    // timeout - a server that read the host's clock would hold the call past
+    // the give-up limit.
+    const roots_timeout_ms = 10 * std.time.ms_per_min;
+    var clock: TestClock = .{};
+    const s = try startServing(allocator, pipes, roots_timeout_ms, &clock);
     var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(allocator);
 
     try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"roots\":{}},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
-    for (0..2) |_| allocator.free(try pipes.receiveLine(&buffer, allocator, 5000));
+    for (0..2) |_| allocator.free(try pipes.receiveLine(&buffer, allocator));
     try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_pages\",\"arguments\":{}}}\n");
-    allocator.free(try pipes.receiveLine(&buffer, allocator, 5000));
-    const call = try pipes.receiveLine(&buffer, allocator, 10_000);
+    const asked = try pipes.receiveLine(&buffer, allocator);
+    defer allocator.free(asked);
+    try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"roots/list\"}", asked);
+    // The server set the wait's deadline before it sent the request. Moved
+    // past it, the wait ends at the next line that comes: here the client's
+    // late error answer to the roots/list request `initialized` brought
+    // (id 0) - a client response, handled within the wait, but not the
+    // answer the wait is for (id 1).
+    clock.advance(roots_timeout_ms + 1);
+    try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n");
+    const call = try pipes.receiveLine(&buffer, allocator);
     defer allocator.free(call);
     try testing.expect(std.mem.startsWith(u8, call, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":"));
     // A second call does not wait again.
     try pipes.send("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_pages\",\"arguments\":{}}}\n");
-    const again = try pipes.receiveLine(&buffer, allocator, 10_000);
+    const again = try pipes.receiveLine(&buffer, allocator);
     defer allocator.free(again);
     try testing.expect(std.mem.startsWith(u8, again, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":"));
 

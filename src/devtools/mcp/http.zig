@@ -79,15 +79,12 @@ const DevtoolsCallback = @import("../server.zig").Callback;
 const protocol = @import("protocol.zig");
 const server_mod = @import("server.zig");
 const McpServer = server_mod.McpServer;
+const TickClock = @import("tick_clock.zig").TickClock;
 
 const log = std.log.scoped(.mcp_http);
 
 fn futexIo() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
-}
-
-fn nowNs() u64 {
-    return platform.monotonicNow().ns;
 }
 
 /// `ms` after `now_ns`, or 0 (no deadline) when `ms` is 0.
@@ -150,8 +147,17 @@ pub const Options = struct {
     session_idle_timeout_ms: u64 = 30 * std.time.ms_per_min,
     /// How often the deadlines are checked.
     reap_interval_ms: u32 = 1_000,
-    /// Options passed through to `McpServer`.
+    /// Options passed through to `McpServer`; its `clock` is not read (the
+    /// server's own `clock` is the McpServer's too).
     mcp: server_mod.Options = .{},
+    /// The clock every deadline and rate window here is measured on (the
+    /// auth, keep-alive, request, write and session-idle deadlines, a
+    /// session's last use, the roots wait), and the McpServer's: one clock
+    /// per server. The default is the platform's monotonic clock; a test
+    /// passes one it moves itself (tick_clock.zig; Chromium's
+    /// `const base::TickClock* tick_clock = nullptr`, net/http/
+    /// http_server_properties.h).
+    clock: TickClock = .{},
     /// The bearer token every request must carry, copied: the host's, kept
     /// across restarts (tools/browser_cli.zig resolveMcpToken checks its
     /// length and characters). Null: a fresh 256-bit random one per start.
@@ -300,9 +306,9 @@ const RateWindow = struct {
     window_start_ns: u64 = 0,
     count: u32 = 0,
 
-    fn allow(self: *RateWindow, limit: u32, window_ms: u64) bool {
+    /// `now` is the server's clock (`HttpServer.nowNs`).
+    fn allow(self: *RateWindow, limit: u32, window_ms: u64, now: u64) bool {
         if (limit == 0) return true;
-        const now = platform.monotonicNow().ns;
         const window_ns = window_ms * std.time.ns_per_ms;
         if (self.window_start_ns == 0 or now -| self.window_start_ns >= window_ns) {
             self.window_start_ns = now;
@@ -328,8 +334,8 @@ const HttpSession = struct {
     /// Unlisted (DELETE, idle, evicted, stopping): a request naming it gets
     /// 404, its stream ends, a roots wait on it ends.
     ended: bool = false,
-    /// When a request last used it (monotonic ms): the eviction order and
-    /// the idle timeout.
+    /// When a request last used it (ms on the server's clock): the eviction
+    /// order and the idle timeout.
     last_used_ms: i64,
     /// Server messages for the GET stream, oldest first.
     sse_queue: std.ArrayList([]u8) = .empty,
@@ -409,7 +415,8 @@ const HttpSession = struct {
 const Conn = struct {
     raw: platform.DevtoolsStream,
     accepted_ns: u64,
-    /// When the reaper shuts it down (monotonic ns; 0: no deadline now).
+    /// When the reaper shuts it down (ns on the server's clock; 0: no
+    /// deadline now).
     /// Its worker sets it before each wait.
     deadline_ns: std.atomic.Value(u64),
     /// Its first request authenticated: it holds an authenticated slot, not
@@ -519,7 +526,10 @@ pub const HttpServer = struct {
         const wake = try platform.devtoolsWakeNew();
         errdefer platform.devtoolsWakeClose(wake);
 
-        const mcp_server = try McpServer.createWith(allocator, devtools, options.mcp);
+        // One clock per server: the McpServer's is this server's.
+        var mcp_options = options.mcp;
+        mcp_options.clock = options.clock;
+        const mcp_server = try McpServer.createWith(allocator, devtools, mcp_options);
         errdefer mcp_server.destroy();
         const bind_host = try allocator.dupe(u8, options.host);
         errdefer allocator.free(bind_host);
@@ -552,6 +562,17 @@ pub const HttpServer = struct {
         }
         self.acceptor = try platform.spawnThread(.{ .name = .from("mcp-http") }, acceptorMain, self);
         return self;
+    }
+
+    /// Nanoseconds on the server's clock (`Options.clock`): what every
+    /// deadline here is measured on.
+    fn nowNs(self: *const HttpServer) u64 {
+        return self.options.clock.nowNs();
+    }
+
+    /// Milliseconds on the server's clock.
+    fn nowMs(self: *const HttpServer) i64 {
+        return self.options.clock.nowMs();
     }
 
     pub fn boundPort(self: *const HttpServer) u16 {
@@ -705,7 +726,7 @@ pub const HttpServer = struct {
                     if (oldest) |c| shutConn(c);
                 }
                 if (self.conns.items.len < self.connectionCap()) {
-                    const now = nowNs();
+                    const now = self.nowNs();
                     const conn = self.allocator.create(Conn) catch return null;
                     conn.* = .{ .raw = stream, .accepted_ns = now, .deadline_ns = .init(deadlineFrom(now, self.options.auth_timeout_ms)) };
                     self.conns.append(self.allocator, conn) catch {
@@ -834,8 +855,10 @@ pub const HttpServer = struct {
     }
 
     fn reap(self: *HttpServer) void {
-        const now_ns = nowNs();
-        const now_ms = platform.monotonicMillis();
+        // The deadlines are read on the server's clock; the reaper's own
+        // interval above is how the thread waits, in real time.
+        const now_ns = self.nowNs();
+        const now_ms = self.nowMs();
         std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
         defer std.Io.Threaded.mutexUnlock(&self.state_mutex);
         for (self.conns.items) |conn| {
@@ -896,7 +919,7 @@ pub const HttpServer = struct {
         for (self.sessions.items) |s| {
             if (!s.ended and std.mem.eql(u8, &s.id, sid)) {
                 s.refs += 1;
-                s.last_used_ms = platform.monotonicMillis();
+                s.last_used_ms = self.nowMs();
                 return s;
             }
         }
@@ -906,7 +929,7 @@ pub const HttpServer = struct {
     fn releaseSession(self: *HttpServer, session: *HttpSession) void {
         std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
         defer std.Io.Threaded.mutexUnlock(&self.state_mutex);
-        session.last_used_ms = platform.monotonicMillis();
+        session.last_used_ms = self.nowMs();
         session.refs -= 1;
         if (session.refs == 0) session.destroy();
     }
@@ -953,7 +976,7 @@ pub const HttpServer = struct {
         /// ended by the reaper. The deadline before it comes back after.
         fn writeAll(self: *ConnIo, data: []const u8) !void {
             const before = self.conn.deadline_ns.load(.acquire);
-            self.conn.deadline_ns.store(deadlineFrom(nowNs(), self.server.options.write_timeout_ms), .release);
+            self.conn.deadline_ns.store(deadlineFrom(self.server.nowNs(), self.server.options.write_timeout_ms), .release);
             defer self.conn.deadline_ns.store(before, .release);
             if (self.tls) |ts| return platform.devtoolsTlsWrite(ts, platform.Bytes.from(data));
             return platform.devtoolsWrite(self.conn.raw, platform.Bytes.from(data));
@@ -961,7 +984,7 @@ pub const HttpServer = struct {
 
         /// The reaper ends the connection `ms` from now (0: never).
         fn setDeadline(self: *ConnIo, ms: u64) void {
-            self.conn.deadline_ns.store(deadlineFrom(nowNs(), ms), .release);
+            self.conn.deadline_ns.store(deadlineFrom(self.server.nowNs(), ms), .release);
         }
     };
 
@@ -1167,12 +1190,12 @@ pub const HttpServer = struct {
         }
 
         // Security 5: Per-connection and per-token rate limiting (429).
-        if (!conn_rate.allow(self.options.max_requests_per_connection, self.options.rate_limit_window_ms)) {
+        if (!conn_rate.allow(self.options.max_requests_per_connection, self.options.rate_limit_window_ms, self.nowNs())) {
             writeResponse(io, arena, 429, "Too Many Requests", "application/json", "Retry-After: 1\r\n", "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Rate limit exceeded\"}}", close_after) catch return .close;
             return if (close_after) .close else .keep_alive;
         }
         std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
-        const token_ok = self.token_rate.allow(self.options.max_requests_per_token, self.options.rate_limit_window_ms);
+        const token_ok = self.token_rate.allow(self.options.max_requests_per_token, self.options.rate_limit_window_ms, self.nowNs());
         std.Io.Threaded.mutexUnlock(&self.state_mutex);
         if (!token_ok) {
             writeResponse(io, arena, 429, "Too Many Requests", "application/json", "Retry-After: 1\r\n", "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Rate limit exceeded\"}}", close_after) catch return .close;
@@ -1305,7 +1328,7 @@ pub const HttpServer = struct {
         // route by Mcp-Session-Id.
         const is_init = method_str != null and std.mem.eql(u8, method_str.?, "initialize") and has_id;
         if (is_init) {
-            const session = HttpSession.create(self.allocator, self.mcp_server, platform.monotonicMillis()) catch return .close;
+            const session = HttpSession.create(self.allocator, self.mcp_server, self.nowMs()) catch return .close;
             std.Io.Threaded.mutexLockUncancelable(&self.mcp_mutex);
             const answer = session.proto.handle(arena, body) catch {
                 std.Io.Threaded.mutexUnlock(&self.mcp_mutex);
@@ -1423,6 +1446,9 @@ pub const HttpServer = struct {
         std.Io.Threaded.mutexUnlock(&self.mcp_mutex);
         if (!joining and request_text == null) return false;
 
+        // The timeout runs from before the request goes out, on the server's
+        // clock: once the client can see the request, the deadline is set.
+        const deadline = self.nowMs() + self.mcp_server.roots_timeout_ms;
         var streaming = false;
         if (request_text) |text| {
             if (on_own_stream) {
@@ -1443,7 +1469,6 @@ pub const HttpServer = struct {
             }
         }
 
-        const deadline = platform.monotonicMillis() + self.mcp_server.roots_timeout_ms;
         while (!self.stopping.load(.acquire)) {
             const seen = session.roots_signal.load(.acquire);
             std.Io.Threaded.mutexLockUncancelable(&self.mcp_mutex);
@@ -1454,7 +1479,10 @@ pub const HttpServer = struct {
             const ended = session.ended;
             std.Io.Threaded.mutexUnlock(&self.state_mutex);
             if (ended) break;
-            const left = deadline - platform.monotonicMillis();
+            // The deadline is the server's clock's; the wait is real time,
+            // and every wake (a client response, the session's end) reads
+            // the clock again.
+            const left = deadline - self.nowMs();
             if (left <= 0) break;
             futexIo().futexWaitTimeout(u32, &session.roots_signal.raw, seen, .{ .duration = .{ .raw = .fromMilliseconds(left), .clock = .awake } }) catch {};
         }

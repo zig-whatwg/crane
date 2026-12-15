@@ -80,6 +80,11 @@ pub const Probe = if (builtin.is_test) struct {
     /// The waits of `waitForWork` that blocked: no task was posted and the
     /// sink was open when the loop asked. Written by the loop's thread only.
     waits: u64 = 0,
+    /// Every `notify`, from any thread: a post's wake, or a bare one - the
+    /// network's news, a task the engine posted for the agent from another
+    /// thread (GH #469: the window agent's engine posts woke no sink;
+    /// tests/browser/oom422_window_agent_wake_test.zig counts them).
+    notifies: std.atomic.Value(u64) = .init(0),
     /// Called by `post` and `postUrgent` on the posting thread at the moment
     /// the loop may take the task - it is in the inbox and the lock is let
     /// go - before the post's own wake: a test holds the poster there to
@@ -268,6 +273,7 @@ pub const TaskSink = struct {
     /// asks for each turn has come (the Browser's network thread's news for
     /// this agent, fetch.network.NetworkThread). Any thread.
     pub fn notify(self: *TaskSink) void {
+        if (comptime builtin.is_test) _ = self.probe.notifies.fetchAdd(1, .monotonic);
         _ = self.wake.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.wake.raw, 1);
     }

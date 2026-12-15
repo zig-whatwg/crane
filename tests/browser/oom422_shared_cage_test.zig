@@ -20,6 +20,7 @@
 //! between Browsers gives each its own).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
@@ -74,10 +75,11 @@ fn fillPage(buffer: []u8) ![]const u8 {
     return std.fmt.bufPrint(buffer, "data:text/html,<title>filling</title><script>window.keep=[];function step(){{for(let i=0;i<16&&keep.length<{d};i++){{const s=String(10000000+keep.length).repeat(1<<17);s.charCodeAt(3);keep.push(s)}}if(keep.length<{d})setTimeout(step,0);else document.title='filled'}}step()</script>", .{ fill_mb, fill_mb });
 }
 
-/// Wait until the page's title is "filled" or its Browser has crashed.
+/// Wait until the page's title is "filled" or its Browser has crashed; the
+/// give-up limit only turns a hang into a failure (tests/support/give_up.zig).
 fn waitFilled(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId) !Outcome {
-    const start = platform.monotonicNow().ns;
-    while (platform.monotonicNow().ns - start < fill_deadline_ms * std.time.ns_per_ms) {
+    const deadline: give_up.Deadline = .start(fill_deadline_ms);
+    while (!deadline.expired()) {
         if (host.crashReason()) |reason| {
             try testing.expectEqual(Browser.CrashReason.out_of_memory, reason);
             return .crashed;

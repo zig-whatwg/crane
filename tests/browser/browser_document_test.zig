@@ -1,6 +1,7 @@
 const std = @import("std");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
+const give_up = @import("give_up");
 
 // NOTE: This test is disabled until issue whatwg-bnd80 is fixed.
 // V8 crashes with alignment errors when creating a context from a snapshot
@@ -221,7 +222,16 @@ const FreshThreadPage = struct {
             \\</body></html>
         ;
         try ctx.loadHTML(html, .{ .base_url = "http://localhost/fresh-thread.html" });
-        _ = try browser.runEventLoopBlocking(200);
+        // The fetch, the navigation and the frame's timer each log once:
+        // the loop turns until all four entries are in (was 200 ms of it).
+        const logged: give_up.Deadline = .default();
+        while (true) {
+            _ = try browser.runEventLoopBlocking(10);
+            const count = try ctx.evaluateScriptToString("String(log.length)", allocator);
+            defer allocator.free(count);
+            if (std.mem.eql(u8, count, "4")) break;
+            try logged.check("the fresh-thread page's four log entries");
+        }
         return ctx.evaluateScriptToString("log.slice().sort().join()", allocator);
     }
 };

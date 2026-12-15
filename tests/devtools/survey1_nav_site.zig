@@ -6,7 +6,8 @@
 //! tests/support/loopback_listener.zig.
 //!
 //! - `/a.html`: from its load event on, an image `/hang?a<n>` every 20 ms.
-//! - `/b.html`: answered `b_delay_ms` after its request, a plain page.
+//! - `/b.html`: answered once `/a.html` has asked for `b_after_hangs` more
+//!   images after its request came - counted, never timed - a plain page.
 //! - `/hang?<name>`: no answer - the connection stays open, the request in
 //!   flight, until the client closes it or the site stops.
 //! - `/favicon.ico`: 204, the default icon a page asks for after its load.
@@ -18,9 +19,10 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 pub const a_html = "<!doctype html><title>a</title><p>a<script>onload = () => { let n = 0; setInterval(() => { const i = new Image(); i.src = '/hang?a' + (++n); document.body.append(i); }, 20); };</script>";
 pub const b_html = "<!doctype html><title>b</title><p>b";
 
-/// How long `/b.html` waits before its answer: about 20 of `/a.html`'s
-/// timer turns.
-pub const b_delay_ms = 400;
+/// How many of `/a.html`'s images `/b.html` waits for after its request
+/// came: the old document, still the active one, starts them while the
+/// navigation waits.
+pub const b_after_hangs = 5;
 
 pub const Site = struct {
     allocator: Allocator,
@@ -29,6 +31,8 @@ pub const Site = struct {
     active: std.atomic.Value(u32) = .init(0),
     /// The site is stopping: every held answer ends.
     stopping: std.atomic.Value(bool) = .init(false),
+    /// The `/hang` requests that came so far.
+    hangs: std.atomic.Value(u32) = .init(0),
 
     pub fn start(allocator: Allocator) !*Site {
         const self = try allocator.create(Site);
@@ -76,6 +80,12 @@ pub const Site = struct {
         while (!self.stopping.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch {};
     }
 
+    /// Hold until `/hang` has come `count` times, or the site stops. Each
+    /// look is 5 ms apart: a pace, never a bound.
+    fn holdUntilHangs(self: *Site, count: u32) void {
+        while (self.hangs.load(.acquire) < count and !self.stopping.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch {};
+    }
+
     fn answer(self: *Site, stream: std.Io.net.Stream) !void {
         var input: [16384]u8 = undefined;
         var reader = stream.reader(std.testing.io, &input);
@@ -86,7 +96,10 @@ pub const Site = struct {
         _ = parts.next() orelse return;
         const target = parts.next() orelse return;
         const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
-        if (std.mem.eql(u8, path, "/hang")) return self.hold();
+        if (std.mem.eql(u8, path, "/hang")) {
+            _ = self.hangs.fetchAdd(1, .acq_rel);
+            return self.hold();
+        }
         var output: [4096]u8 = undefined;
         var writer = stream.writer(std.testing.io, &output);
         const out = &writer.interface;
@@ -97,7 +110,7 @@ pub const Site = struct {
         const body: ?[]const u8 = if (std.mem.eql(u8, path, "/a.html"))
             a_html
         else if (std.mem.eql(u8, path, "/b.html")) blk: {
-            std.Io.sleep(std.testing.io, .fromMilliseconds(b_delay_ms), .awake) catch {};
+            self.holdUntilHangs(self.hangs.load(.acquire) + b_after_hangs);
             break :blk b_html;
         } else null;
         if (body) |b| {

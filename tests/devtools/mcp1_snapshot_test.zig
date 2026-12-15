@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const testing = std.testing;
+const give_up = @import("give_up");
 const Harness = @import("mcp1_harness.zig").Harness;
 
 fn expectResult(text: []const u8, json: []const u8) !void {
@@ -123,9 +124,15 @@ test "uids: elements from two frames are refused together" {
     defer h.stop();
     var r = try h.tool("navigate_page", "{\"pageId\":1,\"url\":\"data:text/html,<title>F</title><button>Out</button><iframe srcdoc='<button>In</button>'></iframe>\"}");
     try testing.expect(!r.is_error);
-    try h.settle(200);
-    r = try h.tool("take_snapshot", "{\"pageId\":1}");
-    try testing.expect(!r.is_error);
+    // The snapshot, once the srcdoc frame's document is in it.
+    const loaded: give_up.Deadline = .default();
+    while (true) {
+        r = try h.tool("take_snapshot", "{\"pageId\":1}");
+        try testing.expect(!r.is_error);
+        if (std.mem.indexOf(u8, r.text, "button \"In\"") != null) break;
+        try loaded.check("the srcdoc frame's button in the snapshot");
+        try h.settle(10);
+    }
     const arena = h.arena.allocator();
     const outer = try arena.dupe(u8, try uidOf(r.text, "button \"Out\""));
     const inner = try arena.dupe(u8, try uidOf(r.text, "button \"In\""));

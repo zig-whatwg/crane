@@ -148,6 +148,10 @@ const Probe = struct {
     session: []const u8 = "",
     /// The wall clock at the start, in seconds (the page's Date.now()).
     t0: f64 = 0,
+    /// A capped expiry's bracket: 400 days from the moment of the set,
+    /// which the page's wall clock read just before and just after the set
+    /// encloses (`cookieText` prints `e=400d` for an expiry inside it).
+    capped_between: ?[2]f64 = null,
     record: std.ArrayList([]const u8) = .empty,
     chrome: bool,
 
@@ -165,7 +169,7 @@ const Probe = struct {
         (try self.client.call("Page.enable", "{}", self.session)).deinit();
         // Every cookie a run before left (a Chrome kept between runs).
         (try self.client.call("Storage.clearCookies", "{}", "")).deinit();
-        self.t0 = try self.number("Date.now() / 1000");
+        self.t0 = try self.number(wall_now_s);
     }
 
     /// A number `expression` evaluates to in the page.
@@ -262,7 +266,11 @@ const Probe = struct {
             .integer => |i| @as(f64, @floatFromInt(i)),
             else => -2,
         };
-        if (expires == -1) try w.writeAll(" e=-1") else try w.print(" e=+{d}m", .{@as(i64, @intFromFloat(@round((expires - self.t0) / 60.0)))});
+        if (expires == -1) {
+            try w.writeAll(" e=-1");
+        } else if (self.capped_between) |bracket| {
+            if (expires >= bracket[0] and expires <= bracket[1]) try w.writeAll(" e=400d") else try w.print(" e={d} outside [{d}, {d}]", .{ expires, bracket[0], bracket[1] });
+        } else try w.print(" e=+{d}m", .{@as(i64, @intFromFloat(@round((expires - self.t0) / 60.0)))});
         try w.print(" sz={d}", .{object.get("size").?.integer});
         if (object.get("httpOnly").?.bool) try w.writeAll(" httpOnly");
         if (object.get("secure").?.bool) try w.writeAll(" secure");
@@ -566,12 +574,29 @@ test "Network.setCookie: the url and domain rules, the cookie each makes, and Ch
             // An expiry past the cap, and one with a fraction (t0-relative).
             const in_a_day = try std.fmt.allocPrint(p.arena, "{{\"name\":\"n\",\"value\":\"v\",\"domain\":\"a.test\",\"expires\":{d}}}", .{@floor(p.t0) + 86400.25});
             try p.sendThenAll("expires in a day", "Network.setCookie", in_a_day);
+            // Capped at 400 days from the set: the page's wall clock read
+            // just before and just after the set brackets it (whole
+            // seconds out), with no assumption on how long the steps took.
             const in_500_days = try std.fmt.allocPrint(p.arena, "{{\"name\":\"n\",\"value\":\"v\",\"domain\":\"a.test\",\"expires\":{d}}}", .{@floor(p.t0) + 500 * 86400});
+            const before = try p.number(wall_now_s);
             try p.sendThenAll("expires in 500 days (capped at 400)", "Network.setCookie", in_500_days);
+            const after = try p.number(wall_now_s);
+            _ = p.record.pop();
+            p.capped_between = .{ @floor(before) + cap_s, @ceil(after) + cap_s };
+            defer p.capped_between = null;
+            const all = try p.client.call("Network.getAllCookies", "{}", p.session);
+            defer all.deinit();
+            try p.add("expires in 500 days (capped at 400)", try std.fmt.allocPrint(p.arena, "success => {s}", .{try p.answerText(all.value, false)}));
             try p.check("setCookie", &set_expected);
         }
     }.body);
 }
+
+/// The page's wall clock, in seconds.
+const wall_now_s = "Date.now() / 1000";
+
+/// RFC 6265bis 5.6.1's cap on an expiry: 400 days, in seconds.
+const cap_s: f64 = 400 * 86400;
 
 const plain_cookie = "n=v d=a.test p=/ e=-1 sz=2 session pr=Medium sch=NonSecure port=80";
 const secure_cookie = "n=v d=a.test p=/ e=-1 sz=2 secure session pr=Medium sch=Secure port=443";
@@ -673,7 +698,7 @@ const set_expected = [_]Line{
     .{ .crane = "name missing: error -32602 Invalid parameters => []" },
     .{ .crane = "an unknown field: success => " ++ plain_cookie },
     .{ .crane = "expires in a day: success => n=v d=a.test p=/ e=+1440m sz=2 pr=Medium sch=NonSecure port=80" },
-    .{ .crane = "expires in 500 days (capped at 400): success => n=v d=a.test p=/ e=+576000m sz=2 pr=Medium sch=NonSecure port=80" },
+    .{ .crane = "expires in 500 days (capped at 400): success => n=v d=a.test p=/ e=400d sz=2 pr=Medium sch=NonSecure port=80" },
 };
 
 // ============================================================================

@@ -24,27 +24,27 @@
 
 const std = @import("std");
 const testing = std.testing;
-const platform = @import("platform");
+const give_up = @import("give_up");
 
 const Harness = @import("mcp1_harness.zig").Harness;
 const Site = @import("mcp_timeout_site.zig").Site;
 
+/// The timeout each call names: its answer names it back ("Navigation
+/// timeout of 1000 ms exceeded"), which shows the call's own timeout ended
+/// the wait. How long the call took is a LOWER bound only (lane count1): a
+/// timeout never ends a wait early, and a loaded host only lengthens it. A
+/// call that never answered (GH #120) hangs the test to the launcher's limit.
 const timeout_ms = 1000;
-/// What a reply may take past its waits on a loaded host.
-const margin_ms = 10_000;
 /// navigate_page's waits: goto's timeout, then the started navigation's
-/// timeout again (the reference's floor), and the stable DOM's 3 s.
+/// timeout again (the reference's floor).
 const navigate_floor_ms = 2 * timeout_ms;
-const navigate_bound_ms = 2 * timeout_ms + 3000 + margin_ms;
-/// new_page's: goto's timeout.
-const new_page_bound_ms = timeout_ms + margin_ms;
 
-const Timed = struct { text: []const u8, is_error: bool, ms: i64 };
+const Timed = struct { text: []const u8, is_error: bool, since: give_up.Elapsed };
 
 fn timedTool(h: *Harness, name: []const u8, arguments: []const u8) !Timed {
-    const start = platform.monotonicMillis();
+    const since: give_up.Elapsed = .start();
     const r = try h.tool(name, arguments);
-    return .{ .text = r.text, .is_error = r.is_error, .ms = platform.monotonicMillis() - start };
+    return .{ .text = r.text, .is_error = r.is_error, .since = since };
 }
 
 fn navigateArgs(h: *Harness, url: []const u8, timeout: ?u32) ![]const u8 {
@@ -77,8 +77,7 @@ test "navigate_page answers by the clock while the page logs at every timer turn
     const r = try timedTool(&h, "navigate_page", try navigateArgs(&h, url, timeout_ms));
     try testing.expect(!r.is_error);
     try testing.expect(std.mem.startsWith(u8, r.text, goto_timeout_line));
-    try testing.expect(r.ms >= navigate_floor_ms);
-    try testing.expect(r.ms <= navigate_bound_ms);
+    try r.since.expectAtLeast(navigate_floor_ms, "navigate_page's two timeouts");
     try expectNavigates(&h, site);
 }
 
@@ -92,8 +91,7 @@ test "new_page fails by the clock while its page logs at every timer turn, and c
     const r = try timedTool(&h, "new_page", try newPageArgs(&h, url, timeout_ms));
     try testing.expect(r.is_error);
     try testing.expect(std.mem.startsWith(u8, r.text, std.fmt.comptimePrint("Error: Navigation timeout of {d} ms exceeded", .{timeout_ms})));
-    try testing.expect(r.ms >= timeout_ms);
-    try testing.expect(r.ms <= new_page_bound_ms);
+    try r.since.expectAtLeast(timeout_ms, "new_page's timeout");
     const pages = try h.tool("list_pages", "{}");
     try testing.expectEqualStrings("## Pages\n1: about:blank [selected]", pages.text);
     try expectNavigates(&h, site);
@@ -109,8 +107,7 @@ test "navigate_page to a main resource that never answers reports goto's timeout
     const r = try timedTool(&h, "navigate_page", try navigateArgs(&h, url, timeout_ms));
     try testing.expect(!r.is_error);
     try testing.expect(std.mem.startsWith(u8, r.text, goto_timeout_line));
-    try testing.expect(r.ms >= navigate_floor_ms);
-    try testing.expect(r.ms <= navigate_bound_ms);
+    try r.since.expectAtLeast(navigate_floor_ms, "navigate_page's two timeouts");
     try expectNavigates(&h, site);
 }
 
@@ -124,8 +121,7 @@ test "navigate_page to a page whose script never returns answers by its timeout,
     const r = try timedTool(&h, "navigate_page", try navigateArgs(&h, url, timeout_ms));
     try testing.expect(!r.is_error);
     try testing.expect(std.mem.startsWith(u8, r.text, goto_timeout_line));
-    try testing.expect(r.ms >= navigate_floor_ms);
-    try testing.expect(r.ms <= navigate_bound_ms);
+    try r.since.expectAtLeast(navigate_floor_ms, "navigate_page's two timeouts");
     try expectNavigates(&h, site);
 }
 
@@ -139,8 +135,7 @@ test "new_page to a page whose script never returns fails by its timeout and clo
     const r = try timedTool(&h, "new_page", try newPageArgs(&h, url, timeout_ms));
     try testing.expect(r.is_error);
     try testing.expect(std.mem.startsWith(u8, r.text, std.fmt.comptimePrint("Error: Navigation timeout of {d} ms exceeded", .{timeout_ms})));
-    try testing.expect(r.ms >= timeout_ms);
-    try testing.expect(r.ms <= new_page_bound_ms);
+    try r.since.expectAtLeast(timeout_ms, "new_page's timeout");
     const pages = try h.tool("list_pages", "{}");
     try testing.expectEqualStrings("## Pages\n1: about:blank [selected]", pages.text);
     try expectNavigates(&h, site);
