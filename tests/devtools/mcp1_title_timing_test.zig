@@ -23,6 +23,11 @@
 //! Chrome's browser target instead, and prints what it saw with
 //! CRANE_CDP_TRACE_VERBOSE set - the messages from the navigation to a
 //! second after the load, with each targetInfoChanged's title.
+//!
+//! "Before DOMContentLoaded" is ORDER, never two host-clock reads (lane
+//! count1): the site holds the body's last chunk until the test releases it
+//! (replay.Site.hold_streamed), so DOMContentLoaded cannot come while it
+//! waits, and a title getTargets lists meanwhile was listed before it.
 
 const std = @import("std");
 const testing = std.testing;
@@ -31,6 +36,7 @@ const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const cdp = @import("cdp_client.zig");
 const replay = @import("cdpr_replay.zig");
+const give_up = @import("give_up");
 
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
@@ -53,15 +59,22 @@ fn browserPath(allocator: Allocator, port: u16) ![]u8 {
     return allocator.dupe(u8, ws[std.mem.indexOf(u8, ws, "/devtools/").?..]);
 }
 
-/// How long before DOMContentLoaded getTargets must name the title for it to
-/// count as named while the body streams in (the page's last chunk comes 300
-/// ms after its first): a title reported only at the end of parsing comes
-/// just before DOMContentLoaded, by however much the threads' timing gives.
-const ahead_ms = 100;
+/// How many getTargets round trips a test that expects no early title makes
+/// while the body's last chunk is held, after the commit: an absence check,
+/// which a slow host can only make miss a title, never fail.
+const held_polls = 30;
+
+/// What the test waits for while the body's last chunk is held.
+const Expect = enum {
+    /// getTargets lists the title: polled until it does (or the give-up).
+    early_title,
+    /// It does not: `held_polls` round trips, then the chunk goes.
+    no_early_title,
+};
 
 const Seen = struct {
-    /// Target.getTargets named the title at least `ahead_ms` before
-    /// DOMContentLoaded came.
+    /// Target.getTargets named the title while the body's last chunk was
+    /// held: before DOMContentLoaded, which cannot come until it goes.
     listed_before_dcl: bool,
     /// A Target.targetInfoChanged named it: before DOMContentLoaded, and
     /// at all up to a second after the load.
@@ -69,9 +82,10 @@ const Seen = struct {
     event_at_all: bool,
 };
 
-/// Attach to the page target, navigate it to the streamed page, and poll
-/// Target.getTargets from the commit until DOMContentLoaded.
-fn titleTiming(allocator: Allocator, client: *cdp.Client, url: []const u8) !Seen {
+/// Attach to the page target, navigate it to the streamed page - its last
+/// chunk held - and poll Target.getTargets from the commit as `expect` says,
+/// then release the chunk.
+fn titleTiming(allocator: Allocator, client: *cdp.Client, site: *replay.Site, url: []const u8, expect: Expect) !Seen {
     var rec = replay.Recorder.init(allocator, client);
     defer rec.deinit();
     _ = try rec.awaitResponse(try rec.send("Target.setDiscoverTargets", "{\"discover\":true}", ""));
@@ -87,14 +101,22 @@ fn titleTiming(allocator: Allocator, client: *cdp.Client, url: []const u8) !Seen
     const session = try allocator.dupe(u8, attached.object.get("sessionId").?.string);
     defer allocator.free(session);
     _ = try rec.awaitResponse(try rec.send("Page.enable", "{}", session));
+    site.hold_streamed.store(true, .release);
+    // However the test ends, the held chunk goes before the site stops.
+    defer site.streamed_released.store(true, .release);
     const start = rec.log.items.len;
     _ = try rec.send("Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{url}), session);
     _ = try rec.awaitEvent("Page.frameNavigated", session, start, &.{});
 
-    // The title as getTargets lists it, until DOMContentLoaded.
+    // The title as getTargets lists it while the last chunk is held.
     var listed_at: ?usize = null;
-    var listed_time: ?std.Io.Timestamp = null;
-    while (rec.eventIndex("Page.domContentEventFired", session, start, &.{}) == null) {
+    const deadline: give_up.Deadline = .default();
+    var polls: u32 = 0;
+    while (listed_at == null) : (polls += 1) {
+        switch (expect) {
+            .early_title => try deadline.check("the title in Target.getTargets while the body's last chunk is held"),
+            .no_early_title => if (polls == held_polls) break,
+        }
         const id = try rec.send("Target.getTargets", "{}", "");
         const answered = try rec.awaitResponse(id);
         const infos = cdp.at(rec.at(answered), "result.targetInfos") orelse return error.NoResult;
@@ -102,15 +124,15 @@ fn titleTiming(allocator: Allocator, client: *cdp.Client, url: []const u8) !Seen
             if (!std.mem.eql(u8, cdp.stringAt(info, "targetId") orelse "", target_id)) continue;
             if (std.mem.eql(u8, cdp.stringAt(info, "title") orelse "", "streamed")) listed_at = answered;
         }
-        if (listed_at != null) {
-            listed_time = std.Io.Timestamp.now(std.testing.io, .awake);
-            break;
-        }
-        std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
+        if (listed_at == null) std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
     }
+    // Held, the document cannot have reached DOMContentLoaded.
+    if (rec.eventIndex("Page.domContentEventFired", session, start, &.{})) |early| {
+        std.debug.print("DOMContentLoaded came (message {d}) while the body's last chunk was held\n", .{early});
+        return error.DomContentLoadedWhileHeld;
+    }
+    site.streamed_released.store(true, .release);
     const dcl = try rec.awaitEvent("Page.domContentEventFired", session, start, &.{});
-    const dcl_time = std.Io.Timestamp.now(std.testing.io, .awake);
-    const ahead: i64 = if (listed_time) |t| t.durationTo(dcl_time).toMilliseconds() else -1;
     _ = try rec.awaitEvent("Page.loadEventFired", session, start, &.{});
     // A second more of events (a title event Chrome might send late).
     _ = try rec.awaitResponse(try rec.send("Runtime.evaluate", "{\"expression\":\"new Promise(r => setTimeout(r, 1000))\",\"awaitPromise\":true}", session));
@@ -123,18 +145,23 @@ fn titleTiming(allocator: Allocator, client: *cdp.Client, url: []const u8) !Seen
             const method = cdp.stringAt(m.value, "method") orelse continue;
             progress("{d}: {s} {s}", .{ i, method, cdp.stringAt(m.value, "params.targetInfo.title") orelse "" });
         }
-        progress("getTargets named the title at message {?d}, {d} ms ahead; its targetInfoChanged at {?d}; DOMContentLoaded at {d}", .{ listed_at, ahead, titled, dcl });
+        progress("getTargets named the title at message {?d}, the body held; its targetInfoChanged at {?d}; DOMContentLoaded at {d}", .{ listed_at, titled, dcl });
     }
     return .{
-        .listed_before_dcl = if (listed_at) |at| at < dcl and ahead >= ahead_ms else false,
+        .listed_before_dcl = listed_at != null,
         .event_before_dcl = if (titled) |at| at < dcl else false,
         .event_at_all = titled != null,
     };
 }
 
+/// Whether the test drives Chrome for Testing (CRANE_CDP_TRACE_CHROME_PORT).
+fn drivesChrome() bool {
+    return std.c.getenv("CRANE_CDP_TRACE_CHROME_PORT") != null;
+}
+
 /// What the browser showed for the streamed page at `page_path`: Chrome for
 /// Testing when CRANE_CDP_TRACE_CHROME_PORT names one, else a Crane.
-fn observe(allocator: Allocator, page_path: []const u8) !struct { seen: Seen, chrome: bool } {
+fn observe(allocator: Allocator, page_path: []const u8, expect: Expect) !struct { seen: Seen, chrome: bool } {
     const site = try replay.Site.start(allocator);
     defer site.stop();
     var url_buffer: [96]u8 = undefined;
@@ -147,7 +174,7 @@ fn observe(allocator: Allocator, page_path: []const u8) !struct { seen: Seen, ch
         const client = try cdp.Client.openWebSocket(allocator, port, path, null);
         defer client.close();
         if (client.upgrade_status != 101) return error.UpgradeRefused;
-        const seen = try titleTiming(allocator, client, url);
+        const seen = try titleTiming(allocator, client, site, url, expect);
         progress("Chrome {s}: listed before DOMContentLoaded {}, event before {}, event at all {}", .{ page_path, seen.listed_before_dcl, seen.event_before_dcl, seen.event_at_all });
         return .{ .seen = seen, .chrome = true };
     }
@@ -160,7 +187,7 @@ fn observe(allocator: Allocator, page_path: []const u8) !struct { seen: Seen, ch
     defer allocator.free(path);
     const client = try cdp.Client.openWebSocket(allocator, server.port, path, null);
     defer client.close();
-    const seen = try titleTiming(allocator, client, url);
+    const seen = try titleTiming(allocator, client, site, url, expect);
     progress("Crane {s}: listed before DOMContentLoaded {}, event before {}, event at all {}", .{ page_path, seen.listed_before_dcl, seen.event_before_dcl, seen.event_at_all });
     return .{ .seen = seen, .chrome = false };
 }
@@ -168,7 +195,7 @@ fn observe(allocator: Allocator, page_path: []const u8) !struct { seen: Seen, ch
 test "a parsed title is in Target.getTargets before DOMContentLoaded when the body streams in after it, as Chrome's: its encoding known up front" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    const result = try observe(gpa.allocator(), "/streamed-charset.html");
+    const result = try observe(gpa.allocator(), "/streamed-charset.html", .early_title);
     try testing.expect(result.seen.listed_before_dcl);
     // No event tells a title (Chrome sends targetInfoChanged for a commit
     // only: mcp1_target_title_test.zig).
@@ -178,7 +205,8 @@ test "a parsed title is in Target.getTargets before DOMContentLoaded when the bo
 test "with no charset named, the parsed title waits for the meta charset scan, as Firefox and Safari hold it" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    const result = try observe(gpa.allocator(), "/streamed.html");
+    // Chrome lists it early (below); Crane and the others do not.
+    const result = try observe(gpa.allocator(), "/streamed.html", if (drivesChrome()) .early_title else .no_early_title);
     try testing.expect(!result.seen.event_at_all);
     // A recorded Chrome difference: Chrome parses the 60-byte first chunk
     // while the meta charset scan runs, so it lists the title early.
