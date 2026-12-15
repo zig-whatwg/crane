@@ -516,10 +516,14 @@ const Echo = struct {
     }
 };
 
+/// A fixture server. Its version is one no Crane release has soon (9.8.7,
+/// tools/lint_version_literals.zig's fixture convention): the protocol
+/// states whatever its host gives it, and Crane's own is
+/// server.zig's `server_version`.
 fn testProtocol(dummy: *u8) Protocol {
     return .{
         .handler = .{ .context = dummy, .tools_json = "[{\"name\":\"echo\",\"inputSchema\":{\"type\":\"object\"}}]", .call = Echo.call },
-        .info = .{ .name = "crane", .version = "0.1" },
+        .info = .{ .name = "crane", .version = "9.8.7" },
     };
 }
 
@@ -530,7 +534,7 @@ test "legacy: initialize answers the requested supported version, else the lates
     var dummy: u8 = 0;
     var p = testProtocol(&dummy);
     try testing.expectEqualStrings(
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"crane\",\"version\":\"0.1\"}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"crane\",\"version\":\"9.8.7\"}}}",
         (try p.handle(arena, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}}")).?,
     );
     const other = (try p.handle(arena, "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"1999-01-01\"}}")).?;
