@@ -79,10 +79,10 @@ pub const licenses = struct {
     pub const glibc_start = License{ .title = "The GNU C Library's start files: their notice", .marker = "permission to link the compiled version of this file" };
     pub const inspector_protocol = License{ .title = "inspector_protocol's LICENSE", .marker = bsd_marker };
     pub const devtools_protocol = License{ .title = "The DevTools protocol definitions' LICENSE", .marker = bsd_marker };
-    pub const v8 = License{ .title = "V8's LICENSE", .marker = "This license applies to all parts of V8 that are not externally" };
-    pub const v8_v8 = License{ .title = "V8's LICENSE.v8", .marker = bsd_marker };
-    pub const v8_strongtalk = License{ .title = "V8's LICENSE.strongtalk", .marker = bsd_marker };
-    pub const v8_fdlibm = License{ .title = "V8's LICENSE.fdlibm", .marker = "Developed at SunSoft, a Sun Microsystems, Inc. business." };
+    pub const engine = License{ .title = "V8's LICENSE", .marker = "This license applies to all parts of V8 that are not externally" };
+    pub const engine_bsd = License{ .title = "V8's LICENSE.v8", .marker = bsd_marker };
+    pub const engine_strongtalk = License{ .title = "V8's LICENSE.strongtalk", .marker = bsd_marker };
+    pub const engine_fdlibm = License{ .title = "V8's LICENSE.fdlibm", .marker = "Developed at SunSoft, a Sun Microsystems, Inc. business." };
     pub const valgrind = License{ .title = "Valgrind's LICENSE (valgrind.h)", .marker = bsd_marker };
     pub const rapidhash = License{ .title = "rapidhash's LICENSE", .marker = bsd_marker };
     pub const whatwg = License{ .title = "BSD-3-Clause and CC BY 4.0: the WHATWG standards", .marker = bsd_marker };
@@ -106,7 +106,7 @@ pub const linked = [_]Dependency{
     .{ .name = "SQLite", .zon = "sqlite", .licenses = &.{l.sqlite} },
     .{ .name = "zlib", .zon = "zlib", .licenses = &.{l.zlib} },
     // V8's static archive: libv8_monolith.a and what it bundles.
-    .{ .name = "V8", .licenses = &.{ l.v8, l.v8_v8, l.v8_strongtalk, l.v8_fdlibm, l.valgrind } },
+    .{ .name = "V8", .licenses = &.{ l.engine, l.engine_bsd, l.engine_strongtalk, l.engine_fdlibm, l.valgrind } },
     .{ .name = "ICU", .licenses = &.{l.unicode} },
     .{ .name = "Abseil", .licenses = &.{l.apache} },
     .{ .name = "Highway", .licenses = &.{l.apache} },
