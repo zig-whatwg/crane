@@ -986,6 +986,12 @@ pub const NavigateOptions = struct {
     /// was when none started (a same-document navigation, a navigation
     /// refused or ignored). BORROWED for the call.
     started_navigation_id: ?*u64 = null,
+    /// A host's own navigation of a traversable may name the page
+    /// transition the browser records for its history step (user agent
+    /// data, never read by HTML: joint_history.NavigationEntryRecord) - CDP
+    /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
+    /// Null: typed for a "browser UI" navigation, as the address bar's.
+    page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
 };
 
 /// Where a traversal's population reports its end: the traversable's
@@ -1098,6 +1104,9 @@ const Navigation = struct {
     /// The user navigated from the browser's UI (userInvolvement "browser
     /// UI"), which no self-referential URL bound applies to.
     browser_initiated: bool = false,
+    /// The page transition a host named for the navigation
+    /// (NavigateOptions.page_transition).
+    page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
     /// When `navigate` was entered (the unsafe shared current time, ms): the
     /// time origin of the document the navigation makes.
     navigation_start: f64 = 0,
@@ -2167,6 +2176,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         .traversal_from = options.traversal_from,
         .traversal_wait = TraversalWait.of(integration, options.traversal_waiter),
         .browser_initiated = options.user_involvement == .browser_ui,
+        .page_transition = if (options.user_involvement == .browser_ui) options.page_transition else null,
         .navigation_start = navigation_start,
         .csp_navigation_type = options.csp_navigation_type,
         .first_navigation = first_navigation,
@@ -6177,9 +6187,11 @@ fn recordInHistory(integration: *IFrameIntegration, record: *Navigation, url: []
         const entry = history.entryById(record.traversal_entry) orelse return null;
         const kind: joint_history.NavigationType = if (record.traversal_entry == record.traversal_from) .reload else .traverse;
         // The browser's record of the step (user agent data, never read by
-        // HTML): a top-level reload's commit marks it, as Chrome's entry
-        // takes the reload transition and keeps its id.
-        if (kind == .reload and bc.parent == null) history.recordReload();
+        // HTML) is not changed by a reload's commit: the browser's own
+        // reload marked it as it began (Browser.reloadTraversable,
+        // JointHistory.recordReload), and a reload the page made keeps it,
+        // as Chrome's does (Chrome 160: location.reload() and history.go(0)
+        // leave a link entry a link).
         const state = entry.document_state;
         const taken = previous;
         previous = null;
@@ -6393,10 +6405,14 @@ fn originOfWindow(window: ?*runtime.Instance, allocator: std.mem.Allocator) ![]u
 
 /// How a top-level navigation came, as the browser records its history step
 /// (joint_history.NavigationEntryRecord: user agent data, never read by
-/// HTML) - Chrome's page transition: a form submission's form_submit, the
-/// browser UI's typed (CDP Page.navigate, the address bar), anything a
-/// document started a link (Chrome 157, tests/devtools/mcp1_history_test.zig).
+/// HTML) - Chrome's page transition: the one a host named (CDP
+/// Target.createTarget's auto_toplevel, Page.navigate's transitionType), a
+/// form submission's form_submit, the browser UI's typed (CDP Page.navigate,
+/// the address bar), anything a document started a link (Chrome 157 and
+/// 160, tests/devtools/mcp1_history_test.zig and
+/// cdp450_navigation_history_test.zig).
 fn navigationEntryTransition(record: *const Navigation) html_core.navigation.joint_history.NavigationEntryRecord.Transition {
+    if (record.page_transition) |transition| return transition;
     if (record.csp_navigation_type == .form_submission) return .form_submit;
     if (record.browser_initiated) return .typed;
     return .link;
@@ -6881,6 +6897,16 @@ fn navigateToFragment(integration: *IFrameIntegration, url: []const u8, old_url:
             }
             const api_state = destination_state.clone(allocator) catch null;
             pending = history.navigateSameDocument(bc.id, url, .null, jointHandling(handling), api_state) catch null;
+            // The browser's record of a push the browser itself made at the
+            // top level (user agent data): typed, or the transition the host
+            // named - Chrome 160 lists Page.navigate to a fragment as typed,
+            // or as its transitionType, where a page's is a link
+            // (NavigationControllerImpl::RendererDidNavigateToNewEntry ->
+            // UpdateNavigationEntryDetails: params.transition). A frame's
+            // step clones its top-level step's record.
+            if (pending) |nav| if (bc.parent == null and options.user_involvement == .browser_ui) {
+                history.setPendingTransition(nav.entry, options.page_transition orelse .typed);
+            };
         } else |_| {}
     }
     // Step 12: "Set navigable's active document's URL to url."
@@ -8052,6 +8078,7 @@ fn navigateFromIntegration(integration: *IFrameIntegration, url: []const u8, req
         .has_transient_activation = request.has_transient_activation,
         .referrer_url = request.referrer_url,
         .started_navigation_id = request.started_navigation_id,
+        .page_transition = request.page_transition,
     });
 }
 
@@ -10380,6 +10407,7 @@ fn navigateHostTraversable(record: *anyopaque, url: []const u8, options: dom_mod
         .referrer_url = options.referrer,
         .referrer_policy = options.referrer_policy,
         .started_navigation_id = options.started_navigation_id,
+        .page_transition = options.transition,
     });
 }
 
