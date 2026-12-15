@@ -46,7 +46,7 @@ const std = h.std;
 const testing = h.testing;
 const dom = h.dom;
 const runtime = h.runtime;
-const clock = @import("clock");
+const give_up = @import("give_up");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 
@@ -62,10 +62,10 @@ fn instanceOf(node: *dom.NodeBase) !*runtime.Instance {
 /// queue is empty (its slices run between tasks), with a deadline.
 fn turnUntilEmpty(page: h.Page) !void {
     const queue = queueOf(page);
-    const deadline = clock.monotonicMillis() + 60 * std.time.ms_per_s;
+    const deadline = give_up.Deadline.default();
     _ = try page.browser.runEventLoopBlocking(20);
     while (!queue.isEmpty()) {
-        if (clock.monotonicMillis() >= deadline) return error.TestConditionNeverCame;
+        if (deadline.expired()) return error.TestConditionNeverCame;
         _ = try page.browser.runEventLoopBlocking(20);
     }
 }

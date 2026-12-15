@@ -27,7 +27,7 @@ const dom = h.dom;
 const runtime = h.runtime;
 const engine = h.engine;
 const interfaces = @import("interfaces");
-const clock = @import("clock");
+const give_up = @import("give_up");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 const ExternalMemory = runtime.gc.ExternalMemory;
@@ -58,10 +58,10 @@ fn turn(page: h.Page) !void {
 /// queue; the deadline only stops a test whose queue never empties.
 fn turnUntilFreed(page: h.Page) !void {
     const queue = queueOf(page);
-    const deadline = clock.monotonicMillis() + 60 * std.time.ms_per_s;
+    const deadline = give_up.Deadline.default();
     try turn(page);
     while (!queue.isEmpty()) {
-        if (clock.monotonicMillis() >= deadline) return error.TestConditionNeverCame;
+        if (deadline.expired()) return error.TestConditionNeverCame;
         try turn(page);
     }
 }
