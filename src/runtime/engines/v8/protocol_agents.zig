@@ -498,6 +498,33 @@ pub fn liveAgentCount() usize {
     return agents.count();
 }
 
+/// [memory_limit] The cage budget's nudge (cage_budget.zig; GH #422,
+/// [ruling oom422-4]): V8's moderate memory-pressure notice to every live
+/// agent but `except`, from this thread (v8_wrapper.cpp
+/// v8_Isolate_NudgeMemoryPressure: V8 allows another thread). An agent whose
+/// end began is skipped: `ending` is set under this lock (forgetAgent) and
+/// removeAgent takes it before the isolate is disposed, so every isolate
+/// nudged is alive. Never waits - it runs inside a collection's callbacks -
+/// so a busy lock sends nothing: false.
+pub fn nudgeAgents(except: ?*ffi.Isolate) bool {
+    if (!agents_lock.tryLock()) return false;
+    defer std.Io.Threaded.mutexUnlock(&agents_lock);
+    var records = agents.iterator();
+    while (records.next()) |entry| {
+        if (entry.key_ptr.* != except and !entry.value_ptr.*.ending) ffi.v8_Isolate_NudgeMemoryPressure(entry.key_ptr.*);
+    }
+    return true;
+}
+
+/// [memory_limit] Whether `nudgeAgents` would nudge `isolate` now: false for
+/// an isolate createAgent did not make or whose end began.
+pub fn nudgeable(isolate: *ffi.Isolate) bool {
+    std.Io.Threaded.mutexLockUncancelable(&agents_lock);
+    defer std.Io.Threaded.mutexUnlock(&agents_lock);
+    const record = agents.get(isolate) orelse return false;
+    return !record.ending;
+}
+
 /// The hooks of the agent whose isolate this is; null for an isolate
 /// createAgent did not make (a test's own), and for an agent whose end has
 /// begun (`AgentRecord.ending`).
@@ -773,10 +800,71 @@ pub fn drainDeferredTeardown(agent: *Agent) void {
     queue.drainAll();
 }
 
-fn engineWakeTask(_: ?*anyopaque) void {}
+// The test build's hooks for tests outside the adapter, which may not name
+// V8 (lint-engine): the runner V8 took for an agent's engine, a task posted
+// to it from any thread - as the engine posts one from another thread - and
+// the agent's next queued engine deadline
+// (tests/browser/oom422_window_agent_wake_test.zig, GH #469). C symbols, so
+// a test of the Browser - which reaches no adapter module - can call them.
+// Exported from createAgentWithYoungGeneration's test branch (`exported`),
+// not from a container-level comptime block: a function's comptime export
+// is made only where the function is analyzed, so only a test executable
+// that makes agents - and so links the engine - has them. At container
+// level they were made in every test executable that compiles this file,
+// and those that link no engine (the adapter's inline tests, src-v8;
+// src-html_core) failed to link on the V8 symbols they call. TestHooks is a
+// plain decl named only in that test branch, so a build that is not a test
+// never analyzes it and interns no type for it (docs/lessons/testing-a-
+// test-only-type-in-a-release-build-renumbers-zigs-generic-names.md).
+const TestHooks = struct {
+    fn exported() void {
+        comptime {
+            @export(&engineTaskRunner, .{ .name = "crane_test_engine_task_runner" });
+            @export(&releaseEngineTaskRunner, .{ .name = "crane_test_release_engine_task_runner" });
+            @export(&postEngineTask, .{ .name = "crane_test_post_engine_task" });
+            @export(&nextEngineTaskDelay, .{ .name = "crane_test_next_engine_task_delay" });
+        }
+    }
+
+    fn dropNothing(_: ?*anyopaque) callconv(.c) void {}
+
+    /// The runner V8 asked for at `agent`'s start, retained for the caller
+    /// (null: none). On the agent's thread: the lookup is foreground-only
+    /// (v8_wrapper.cpp CranePlatform::GetForegroundTaskRunner).
+    fn engineTaskRunner(agent: *anyopaque) callconv(.c) ?*anyopaque {
+        return @ptrCast(ffi.v8_test_ForegroundTaskRunner(@ptrCast(@alignCast(agent))));
+    }
+
+    fn releaseEngineTaskRunner(runner: *anyopaque) callconv(.c) void {
+        ffi.v8_test_TaskRunner_Release(@ptrCast(@alignCast(runner)));
+    }
+
+    /// Post `run(data)` to `runner` from any thread.
+    fn postEngineTask(runner: *anyopaque, run: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) callconv(.c) void {
+        ffi.v8_test_TaskRunner_Post(@ptrCast(@alignCast(runner)), run, dropNothing, data, 0);
+    }
+
+    /// `agent`'s next queued engine deadline in nanoseconds, in `out`;
+    /// false when none is queued. On the agent's thread.
+    fn nextEngineTaskDelay(agent: *anyopaque, out: *u64) callconv(.c) bool {
+        return ffi.v8_Isolate_NextForegroundTaskDelay(@ptrCast(@alignCast(agent)), out);
+    }
+};
+
+/// The engine queued a task for the agent - from any thread, under its
+/// queue's lock (v8_wrapper.cpp ForegroundTaskRunner::post): the host's loop
+/// recomputes its wait bound (engine.nextEngineTaskDelay). A bare notify,
+/// as the network thread's news of a fetch: the task is the engine's, run
+/// by engine.runEngineTasks, so the wake carries none. It allocates
+/// nothing and leaves nothing in the sink for the loop to take and run - a
+/// post here was a no-op task per engine task, and under an allocation
+/// failure the window loop's "out of memory taking posted tasks"
+/// ([ruling oom422-9]). A loop sees it through the wake word it read
+/// before its turn looked at anything (TaskSink.waitForWorkSince: the
+/// window's loop, runOnceBlocking; the worker's, WorkerEventLoop.turn).
 fn wakeEngineLoop(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));
-    _ = sink.post(.{ .run = engineWakeTask, .drop = engineWakeTask, .data = null, .source = .internal });
+    sink.notify();
 }
 fn releaseEngineSink(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));
@@ -831,20 +919,28 @@ pub fn createAgent(options: engine.AgentOptions) Error!*Agent {
 /// `createAgent`; this is the seam tests/v8/young_generation_limit_test.zig
 /// pins other values through, since a test binary is one build.
 pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_generation_limit: ?usize) Error!*Agent {
+    if (comptime @import("builtin").is_test) TestHooks.exported();
     // [seeded_random] and [host_clock]: in the isolate's record before it
     // initializes - V8 may make its random number generator then. None of
     // either: an isolate exactly as before (v8_wrapper.cpp IsolateData).
     // The young generation's limit: the isolate's ResourceConstraints, read
     // once when its heap is configured (young_generation.zig); null leaves
     // V8's own ceiling.
+    // [memory_limit] The agent's share of the process's one
+    // pointer-compression cage (cage_budget.zig; GH #422): its start
+    // ceiling, or no agent. install takes the grant over; until then a
+    // failure gives it back.
+    const grant = memory_limit.grantAtStart(options.memory_limit) orelse return error.OutOfMemory;
+    errdefer memory_limit.giveBack(grant);
     const isolate_options: ffi.IsolateOptions = .{
         .seeded = options.random_seed != null,
         .random_seed = options.random_seed orelse 0,
         .clock_context = if (options.clock) |agent_clock| agent_clock.context else null,
         .clock_wall_now = if (options.clock) |agent_clock| agent_clock.wall_now else null,
         .max_young_generation_bytes = young_generation.maxYoungGenerationBytes(young_generation_limit),
-        // The agent's memory limit (GH #418): its old generation's ceiling.
-        .max_old_generation_bytes = options.memory_limit orelse 0,
+        // The agent's start ceiling, under its memory limit (GH #418): its
+        // old generation's ceiling until the budget grants it more.
+        .max_old_generation_bytes = grant.old,
     };
     const isolate: *ffi.Isolate = blk: {
         if (options.from_snapshot) {
@@ -978,7 +1074,7 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
         // the callback's data, and endAgent takes the callback off before
         // the record goes. V8 calls it only near the limit: nothing runs
         // until then.
-        memory_limit.install(isolate, &record.memory_limit, record, memoryLimitAgentOf);
+        memory_limit.install(isolate, &record.memory_limit, record, memoryLimitAgentOf, grant);
         isolate_allocator.initIsolateAllocator(isolate, options.allocator, false) catch |err| {
             // One restored from a snapshot may have it already.
             if (err != error.AllocatorAlreadyInitialized) log.warn("the isolate's allocator was not made: {}", .{err});

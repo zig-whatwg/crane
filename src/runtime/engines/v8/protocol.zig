@@ -36,6 +36,7 @@ const value_operations = @import("value_operations.zig");
 const structured_serialization = @import("structured_serialization.zig");
 const isolate_ownership = @import("isolate_ownership.zig");
 const protocol_agents = @import("protocol_agents.zig");
+const cage_budget = @import("cage_budget.zig");
 const protocol_modules = @import("protocol_modules.zig");
 const builtin = @import("builtin");
 const protocol_realms = @import("protocol_realms.zig");
@@ -844,10 +845,14 @@ pub fn withPendingExceptionSetAside(agent: *Agent, steps: *const fn (data: ?*any
     };
     var trampoline: Trampoline = .{ .steps = steps, .data = data };
     switch (ffi.v8_WithBindingExceptionSetAside(isolateOf(agent), Trampoline.call, &trampoline)) {
-        0 => return,
+        // The steps ran - 1: and a termination began inside them, which stays
+        // in force for the caller's script to unwind. Not an error: an error
+        // says the steps did not run, and a [CEReactions] end told that pops
+        // the scope the steps already popped (GH #468).
+        0, 1 => return,
         // Pending outside any binding catch scope: V8 cannot reach it.
         -1 => return error.NotSupported,
-        // Terminating: nothing may run.
+        // Terminating before the steps: nothing ran.
         else => return error.ExceptionPending,
     }
 }
@@ -1566,6 +1571,11 @@ pub fn writeHeapSnapshot(agent: *Agent, path: [:0]const u8) bool {
 ///   C++ heap (cppgc, every agent's since the wrapper redesign's P3), 0 with
 ///   no isolate current - counted by V8 itself, which collects by it
 ///   (Heap::GlobalSizeOfObjects);
+/// - `cage_budget_capacity_bytes`, `cage_budget_granted_bytes`,
+///   `cage_budget_refusals`: the process's budget for V8's one
+///   pointer-compression cage (cage_budget.zig; GH #422) - its capacity, what
+///   the live agents' grants hold of it, and the asks it refused,
+///   cumulative;
 /// - `flag_writes`: how many times V8 flags were set outside the start
 ///   (v8_SetFlagsFromString) - V8 cannot read its flags back, and they
 ///   freeze when it starts, so a write before the start is the one way to
@@ -1637,6 +1647,12 @@ pub fn diagnosticCounters(allocator: Allocator) Error![]engine.Counter {
         .{ .name = "live_agents", .value = @intCast(protocol_agents.liveAgentCount()) },
         .{ .name = "cpp_heap_used_bytes", .value = if (ffi.v8_Isolate_GetCurrent()) |isolate| @intCast(ffi.v8_Isolate_CppHeapUsedBytes(isolate)) else 0 },
         .{ .name = "flag_writes", .value = ffi.v8_Platform_FlagWrites() },
+        // [memory_limit] The process's cage budget (cage_budget.zig; GH
+        // #422): its capacity, what every live agent's grant holds of it,
+        // and the asks it refused (each a refused start or a killed agent).
+        .{ .name = "cage_budget_capacity_bytes", .value = @intCast(cage_budget.process().capacityBytes()) },
+        .{ .name = "cage_budget_granted_bytes", .value = @intCast(cage_budget.process().grantedBytes()) },
+        .{ .name = "cage_budget_refusals", .value = @intCast(cage_budget.process().refusals.load(.monotonic)) },
     };
     const ownership = [_]engine.Counter{
         .{ .name = "ownership_checks", .value = @intCast(isolate_ownership.checks()) },

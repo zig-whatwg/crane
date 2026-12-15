@@ -6,23 +6,37 @@
 //! tests/support/loopback_listener.zig.
 //!
 //! - `/other.html`: a plain page.
-//! - `/heavy.html`: 4 setTimeout(0) chains whose every task runs 500 ms - a
-//!   page whose tasks each return, but whose queue always holds about 2 s
-//!   of them.
-//! - `/hang.html`: a page whose script, 50 ms after its load, never returns.
+//! - `/heavy.html`: `heavy_chains` setTimeout(0) chains whose every task runs
+//!   500 ms - a page whose tasks each return, but whose queue always holds
+//!   one task of each. Each task logs its chain to the console as it starts
+//!   (`console.log("busynav1-task", chain)`), so the console's output holds
+//!   every task's start in the order the Browser ran it (GH #453).
+//! - `/hang.html`: a page whose script, 50 ms after its load, never returns;
+//!   that task logs its start as /heavy.html's tasks do (chain 0).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 pub const other_html = "<!doctype html><title>other</title><p>other";
-pub const heavy_html =
-    \\<!doctype html><title>heavy</title><p>heavy<script>
-    \\for (let i = 0; i < 4; i++) { (function f() { const end = performance.now() + 500; while (performance.now() < end) {} setTimeout(f, 0); })(); }
-    \\</script>
-;
+/// How many chains /heavy.html runs: its queue always holds one task of
+/// each, so a step that waits for the page's queued tasks waits for this
+/// many of them.
+pub const heavy_chains = 12;
 
-pub const hang_html = "<!doctype html><title>hang</title><p>hang<script>onload = () => setTimeout(() => { for (;;) {} }, 50);</script>";
+/// The console message each task of /heavy.html and /hang.html logs as it
+/// starts, before its chain's index.
+pub const task_log = "busynav1-task";
+
+/// Each chain is started by a task of its own, so the page's script returns
+/// at once; chain 0 is the first task of every round of them.
+pub const heavy_html = std.fmt.comptimePrint(
+    \\<!doctype html><title>heavy</title><p>heavy<script>
+    \\for (let i = 0; i < {d}; i++) setTimeout(function f() {{ console.log('{s}', i); const end = performance.now() + 500; while (performance.now() < end) {{}} setTimeout(f, 0); }}, 0);
+    \\</script>
+, .{ heavy_chains, task_log });
+
+pub const hang_html = std.fmt.comptimePrint("<!doctype html><title>hang</title><p>hang<script>onload = () => setTimeout(() => {{ console.log('{s}', 0); for (;;) {{}} }}, 50);</script>", .{task_log});
 
 pub const Site = struct {
     allocator: Allocator,

@@ -1,0 +1,90 @@
+# The changes whose test-verify also runs under ThreadSanitizer on MACOS (lane
+# gate2, [ruling gate2-1]; the user's decision of 2026-12-14 2:23 PM ET, "4 yes":
+# TSan verify on Linux only, unless a change touches macOS-specific code).
+# test-verify runs plain on both OSes and under ThreadSanitizer on Linux for every
+# branch that adds or changes a test; a branch whose diff matches nothing here needs
+# no macOS TSan run. Read by tools/merge_gate.zig at merge-base(tip, main), as
+# tools/merge_gate_memory_paths.txt is; main edits it. `merge_gate --verify-plan
+# --tip=<sha>` says what a tip needs.
+#
+# Two kinds of line:
+#   <path pattern> TAB why   a changed path that matches it (`**` any run with `/`,
+#                            `*` any run without): code that runs on macOS alone;
+#   @<token> TAB why         any changed source file (.zig .c .cc .cpp .h .hpp .m .mm
+#                            .S .s, outside tests/wpt/) whose ADDED or REMOVED code -
+#                            `//` comments not counted - names the token as written:
+#                            an OS branch added, removed or re-conditioned in a file
+#                            this list does not name. When one fires on a file of
+#                            lasting macOS code, add the file below.
+#
+# What is NOT here, and why (read from the tree at main ee8a83cf8):
+#   - Windows-only branches (src/fs/*, src/platform/clock.zig, host.zig,
+#     src/file/algorithms/line_endings.zig): macOS takes Linux's side.
+#   - Linux-only paths whose macOS side is an early return (kit/posix/meminfo.zig,
+#     the linux adapter), and tests skipped off Linux.
+#   - Constant per-OS strings: fetch/internal/user_agent.zig,
+#     html/workers/worker_navigator.zig, kit/curl/trust.zig, storage/backend.zig,
+#     browser_heap.zig profileFor (an iOS-only branch), and the tests that pick an
+#     expected string per OS.
+#   - Mach-O FILE PARSERS that run on both OSes over fixtures, with no threads
+#     (tools/release/linkage.zig, thread_local_size.zig, ubsan_symbols.zig,
+#     code_size_report.zig, tests/release/linkage_test.zig): ThreadSanitizer on
+#     macOS sees nothing there that Linux's does not ([ruling gate2-1]).
+#   - The V8 adapter's runtime code: v8_wrapper.cpp has no __APPLE__ or V8_OS_
+#     guard, and its Zig side reaches the OS through the platform (the sandbox
+#     allocator's recommit is kit/posix/root.zig's). Its macOS-only build code is
+#     the framework link in engine_build.zig, which the tokens below cover, and
+#     build/archives.zig, listed.
+#   - build.zig: lint-build keeps operating-system names out of it.
+#
+# The macOS platform adapter: CoreText fonts, the libdispatch memory-pressure
+# source, Security's trust anchors, the darwin protocol, and platform_build.zig
+# (the SDK, the frameworks, the Mach-O link).
+src/platform/adapters/darwin/**	the macOS platform adapter
+# Platform code with macOS-only runtime paths.
+src/platform/kit/posix/root.zig	malloc_zone_pressure_relief, darwin statvfs, aarch64-darwin pages, recommit, log and config directories
+src/platform/kit/posix/devtools_transport.zig	the darwin FIFO read and wake
+src/platform/kit/posix/signal_stack.zig	the alternate signal stack per OS
+src/platform/kit/posix/tls_server.zig	SIGPIPE: MSG_NOSIGNAL on Linux only
+src/platform/memory.zig	mach task_info, the darwin malloc_logger every thread's malloc calls
+src/hr_time/clock.zig	the darwin realtime clock
+# Build configuration that changes threading or linking on macOS only.
+src/platform/kit/curl/curl_build.zig	USE_THREADS_POSIX on Darwin: the threaded resolver (dns1)
+src/runtime/engines/v8/build/archives.zig	the macOS V8 archives: Chromium's libc++, dylib
+# Tools with macOS-only Mach-O or Apple code.
+tools/crash_handler.zig	the Mach-O image walk in the signal handler, posix_spawn on darwin; linked into the product
+tools/perf_bench/proc_darwin.zig	the darwin process clock and counters
+tools/perf_bench/toolchain.zig	xcrun and the linker's version on macOS
+tools/gc_bench.zig	the dyld slide
+# Tests with a macOS-only path: a test skipped off macOS (Linux's sanitizer run
+# verifies nothing of it), or a darwin branch that calls the OS.
+tests/cli/cli3_crash_report_test.zig	runs on macOS only
+tests/cli/crash_fixture.zig	the darwin crash fixture
+tests/cli/report_fixture.zig	malloc_zone_t
+tests/fetch/dns1_resolver_test.zig	the Darwin threaded resolver
+tests/html/h1_browser_heap_test.zig	mach_vm regions
+tests/html/leak3_signal_listener_record_test.zig	mach task_info
+tests/platform/font_adapters.zig	the darwin font adapter (CoreText)
+tests/platform/h1_address_space_test.zig	darwin address space
+tests/release/install_test.zig	the macOS install
+tests/v8/ab1_array_buffer_footprint_test.zig	mach task_info
+tests/v8/transfer_failure_copies_test.zig	darwin malloc statistics
+tests/v8/worker_thread_state_test.zig	mach_vm regions
+# Tokens: an OS branch or an Apple interface in a changed line.
+@isDarwin	an OS branch (os.tag.isDarwin())
+@is_darwin	an OS branch
+@is_linux	an OS branch (its else side is macOS)
+@os.tag	an OS branch (builtin.os.tag, target.os.tag)
+@__APPLE__	an OS branch (C, C++, Objective-C)
+@__MACH__	an OS branch (C, C++)
+@TARGET_OS_	an OS branch (Apple's TargetConditionals.h)
+@V8_OS_	an OS branch (V8's macros)
+@linkFramework	an Apple framework linked
+@-framework	an Apple framework linked
+@std.macho	Mach-O at run time
+@malloc_zone	darwin malloc zones
+@mach_task	a Mach call
+@mach_vm	a Mach call
+@mach_msg	a Mach call
+@mach_absolute_time	a Mach call
+@mach_timebase	a Mach call
