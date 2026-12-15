@@ -1244,8 +1244,17 @@ const Serializer = struct {
                 try self.identifier(t.value);
             },
             .hash => {
+                // CSS Syntax 3 §4.3.1: a hash token's type flag is "id" only
+                // when its name would start an ident sequence. Serialized as
+                // an identifier, an "unrestricted" name's leading digit
+                // became an escape ("#1" -> "#\31 ") that reparses as an "id"
+                // hash, so the selector `#1` (no <id-selector>, Selectors 4
+                // §6.7) held as a valid one
+                // (css/css-syntax/ident-three-code-points.html: Chrome,
+                // Firefox and Safari pass all eight subtests on wpt.fyi
+                // 2358bd4835). Each round trips with its own type.
                 try self.out.append(a, '#');
-                try self.identifier(t.value[1..]);
+                try self.name(t.value[1..], t.is_id);
             },
             .string => try self.string(t.stringContents()),
             .bad_string => {
@@ -1282,11 +1291,20 @@ const Serializer = struct {
     /// CSSOM "serialize an identifier" of the name `raw` (escapes as
     /// written, decoded first).
     fn identifier(self: *Serializer, raw: []const u8) Allocator.Error!void {
+        return self.name(raw, true);
+    }
+
+    /// The code points of `raw` (escapes as written, decoded first), escaped
+    /// so that they retokenize as the same name. `ident_start`: they start
+    /// an ident sequence, so a leading digit (or "-" and a digit, or a lone
+    /// "-") is escaped as CSSOM "serialize an identifier" escapes it; an
+    /// "unrestricted" hash's name keeps those code points as they are.
+    fn name(self: *Serializer, raw: []const u8, ident_start: bool) Allocator.Error!void {
         const a = self.allocator;
-        const name = try tokenizer.decode(a, raw);
-        defer a.free(name);
-        const view = std.unicode.Utf8View.init(name) catch {
-            try self.out.appendSlice(a, name);
+        const decoded = try tokenizer.decode(a, raw);
+        defer a.free(decoded);
+        const view = std.unicode.Utf8View.init(decoded) catch {
+            try self.out.appendSlice(a, decoded);
             return;
         };
         var it = view.iterator();
@@ -1297,11 +1315,11 @@ const Serializer = struct {
             if (c == 0) {
                 try self.out.appendSlice(a, "\u{FFFD}");
             } else if ((c >= 0x1 and c <= 0x1F) or c == 0x7F or
-                (index == 0 and c >= '0' and c <= '9') or
-                (index == 1 and c >= '0' and c <= '9' and first == '-'))
+                (ident_start and index == 0 and c >= '0' and c <= '9') or
+                (ident_start and index == 1 and c >= '0' and c <= '9' and first == '-'))
             {
                 try self.out.print(a, "\\{x} ", .{c});
-            } else if (index == 0 and c == '-' and name.len == 1) {
+            } else if (ident_start and index == 0 and c == '-' and decoded.len == 1) {
                 try self.out.appendSlice(a, "\\-");
             } else if (c >= 0x80 or c == '-' or c == '_' or std.ascii.isAlphanumeric(@intCast(c))) {
                 try appendCodepoint(&self.out, a, c);
