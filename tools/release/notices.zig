@@ -63,7 +63,7 @@ pub const licenses = struct {
     pub const ijg = License{ .title = "The IJG License: libjpeg-turbo's README.ijg", .marker = "The authors make NO WARRANTY or representation" };
     pub const libjpeg_turbo = License{ .title = "libjpeg-turbo's LICENSE.md", .marker = "The Modified (3-clause) BSD License" };
     pub const zlib = License{ .title = "zlib's LICENSE", .marker = zlib_marker };
-    pub const zlib_chromium = License{ .title = "Chromium's zlib LICENSE", .marker = zlib_marker };
+    pub const chromium = License{ .title = "BSD-3-Clause (The Chromium Authors), Chromium's `LICENSE`", .marker = bsd_marker };
     pub const nanosvg = License{ .title = "NanoSVG's LICENSE.txt", .marker = zlib_marker };
     pub const brotli = License{ .title = "Brotli's LICENSE", .marker = mit_marker };
     pub const expat = License{ .title = "Expat's COPYING", .marker = mit_marker };
@@ -111,7 +111,7 @@ pub const linked = [_]Dependency{
     .{ .name = "Abseil", .licenses = &.{l.apache} },
     .{ .name = "Highway", .licenses = &.{l.apache} },
     .{ .name = "simdutf", .licenses = &.{l.simdutf} },
-    .{ .name = "Chromium's zlib", .licenses = &.{l.zlib_chromium} },
+    .{ .name = "Chromium's zlib", .licenses = &.{ l.zlib, l.chromium } },
     .{ .name = "inspector_protocol", .licenses = &.{l.inspector_protocol} },
     .{ .name = "SipHash", .licenses = &.{l.cc0} },
     .{ .name = "FP16", .licenses = &.{l.fp16} },
@@ -124,7 +124,7 @@ pub const linked = [_]Dependency{
     .{ .name = "Temporal", .licenses = &.{l.apache} },
     .{ .name = "ICU4X", .licenses = &.{ l.unicode, l.apache } },
     .{ .name = "Rust crates Temporal uses", .licenses = &.{ l.apache, l.core_maths, l.libm } },
-    .{ .name = "The Rust standard library", .licenses = &.{ l.apache, l.llvm, l.unicode, l.unlicense } },
+    .{ .name = "The Rust standard library", .licenses = &.{ l.apache, l.llvm, l.unicode, l.unlicense, l.chromium } },
     // What the Zig toolchain links into every program.
     .{ .name = "The Zig runtime", .licenses = &.{ l.zig, l.musl, l.llvm, l.glibc_start } },
     // Data compiled in.
