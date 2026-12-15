@@ -1,36 +1,32 @@
-//! Storage Backend Performance Benchmarks
+//! Storage Backend Work Benchmarks
 //!
-//! Benchmarks CRUD operations across all storage backends to establish
-//! performance baselines and detect regressions.
+//! How much work each memory-backend operation takes, counted in retired
+//! instructions (tests/support/instruction_count.zig), never in time: the
+//! user, 2026-12-14, "tests shouldn't be checking time, they should be
+//! checking instruction count" (tests/AGENTS.md, "Tests come first"). Wall
+//! time is what a loaded host changes - this file's write benchmark measured
+//! 3.6x its idle average under load and 119x its maximum, and a different
+//! test of it failed on each loaded run - while the work an operation does is
+//! the same on a quiet host and a busy one.
 //!
-//! ## Benchmark Categories
-//!
-//! 1. **Write Performance**: Single writes, batch writes
-//! 2. **Read Performance**: Single reads, sequential reads, random reads
-//! 3. **Transaction Performance**: Transaction overhead, commit latency
-//! 4. **Cursor Performance**: Full scan, range scan, iteration
+//! Each bound is about ten times what the plain Debug build retires on the
+//! pool (Linux x86-64 user space; macOS arm64 process, kernel included),
+//! scaled for ThreadSanitizer by `instruction_count.budget`: a check against
+//! an order-of-magnitude regression, as the time bounds it replaces were.
 //!
 //! ## Running Benchmarks
 //!
 //! ```bash
-//! zig build test -- --filter "benchmark"
+//! zig build test -j2 -Dtest-filter='backend_benchmark_test*'
 //! ```
 //!
-//! ## Performance Goals
-//!
-//! | Operation | Memory | SQLite | LevelDB |
-//! |-----------|--------|--------|---------|
-//! | Write     | <1μs   | <50μs  | <10μs   |
-//! | Read      | <100ns | <20μs  | <5μs    |
-//! | Tx Commit | <100ns | <5ms   | <1ms    |
-//! | Cursor    | <100ns | <10μs  | <2μs    |
-//!
 //! Note: SQLite/LevelDB backends are stubs - benchmarks will measure
-//! actual performance once FFI implementations are complete.
+//! actual work once FFI implementations are complete.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const storage = @import("storage");
-const clock = @import("clock");
+const instruction_count = @import("instruction_count");
 
 const StorageBackend = storage.StorageBackend;
 const BackendType = storage.BackendType;
@@ -38,101 +34,30 @@ const TransactionMode = storage.TransactionMode;
 const KeyRange = storage.KeyRange;
 const CursorDirection = storage.CursorDirection;
 
+// The plain Debug build's counts on the pool (lane count1, 2026-12-14; Linux
+// server2 x86-64 user space / macOS chat3 arm64 process, kernel included -
+// the testing allocator's page maps are the kernel's work there): write
+// 96,304 / 1,137,559 instructions; read 49,205 / 631,150; exists 3,370 /
+// 5,669; a transaction 352,469 / 3,987,248; a batched write 197,941 /
+// 2,436,901; a scan of 100 items 14,899,705 / 190,017,706. Each bound is
+// about ten times its count.
+
 // ============================================================================
 // Benchmark Utilities
 // ============================================================================
 
-const BenchmarkResult = struct {
-    name: []const u8,
-    iterations: u64,
-    total_ns: u64,
-    min_ns: u64,
-    max_ns: u64,
+/// A bound for this OS's count: `linux` on Linux (user-space instructions,
+/// x86-64 on the pool), `macos` on macOS (the process's, kernel included),
+/// each scaled for ThreadSanitizer.
+fn bound(linux: u64, macos: u64) u64 {
+    return instruction_count.budget(if (builtin.os.tag == .macos) macos else linux);
+}
 
-    pub fn avgNs(self: BenchmarkResult) u64 {
-        if (self.iterations == 0) return 0;
-        return self.total_ns / self.iterations;
-    }
-
-    /// The statistic the assertions use. `min_ns` is the iteration the
-    /// scheduler interfered with least, so it tracks the code's actual cost;
-    /// `avgNs` and `max_ns` mostly track what ELSE the machine was doing.
-    ///
-    /// Measured on one machine, same build, this file's write benchmark:
-    ///
-    ///              idle        under load   ratio
-    ///     avg    269,742 ns    982,854 ns    3.6x
-    ///     max    606,000 ns 72,056,000 ns  119.0x
-    ///     min    242,000 ns    378,000 ns    1.6x
-    ///
-    /// Asserting on the average made `zig build test` intermittently red - a
-    /// DIFFERENT test in this file failed on each run, which is what a load
-    /// artefact looks like - and a suite that is red for reasons unrelated to
-    /// the change under test teaches you to ignore it.
-    ///
-    /// These remain sanity checks against order-of-magnitude regressions, not
-    /// performance SLAs. The aspirational per-backend targets are in the module
-    /// doc comment above.
-    pub fn floorNs(self: BenchmarkResult) u64 {
-        return self.min_ns;
-    }
-
-    pub fn opsPerSec(self: BenchmarkResult) u64 {
-        if (self.total_ns == 0) return 0;
-        return self.iterations * 1_000_000_000 / self.total_ns;
-    }
-
-    pub fn format(
-        self: BenchmarkResult,
-        comptime _: []const u8,
-        _: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        try writer.print("{s}: {any} iterations, avg={any}ns, min={any}ns, max={any}ns, {any} ops/s", .{
-            self.name,
-            self.iterations,
-            self.avgNs(),
-            self.min_ns,
-            self.max_ns,
-            self.opsPerSec(),
-        });
-    }
-};
-
-fn runBenchmark(
-    name: []const u8,
-    iterations: u64,
-    context: anytype,
-    comptime benchFn: fn (@TypeOf(context)) void,
-) BenchmarkResult {
-    var total_ns: u64 = 0;
-    var min_ns: u64 = std.math.maxInt(u64);
-    var max_ns: u64 = 0;
-
-    // Warmup
-    for (0..@min(iterations / 10, 100)) |_| {
-        benchFn(context);
-    }
-
-    // Benchmark
-    for (0..iterations) |_| {
-        const start = clock.monotonicNanos();
-        benchFn(context);
-        const end = clock.monotonicNanos();
-
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
-        max_ns = @max(max_ns, elapsed);
-    }
-
-    return .{
-        .name = name,
-        .iterations = iterations,
-        .total_ns = total_ns,
-        .min_ns = min_ns,
-        .max_ns = max_ns,
-    };
+/// Checks `count` against `limit`, printing both: the count is the test's
+/// record, read when a bound is set or moved.
+fn expectAtMost(name: []const u8, count: u64, limit: u64) !void {
+    std.debug.print("\n{s}: {d} instructions (bound {d})\n", .{ name, count, limit });
+    if (count > limit) return error.TestExpectedAtMostBound;
 }
 
 // ============================================================================
@@ -181,11 +106,8 @@ test "benchmark: Memory backend write performance" {
         .allocator = allocator,
     };
 
-    const result = runBenchmark("Memory Write", 10000, ctx, benchMemoryWrite);
-
-    // Memory writes should be very fast (<1μs average)
-    try std.testing.expect(result.floorNs() < 1_000_000); // see floorNs: min, not avg
-    std.debug.print("\n{any}\n", .{result});
+    const per_write = try instruction_count.perCall(500, 3, benchMemoryWrite, .{ctx});
+    try expectAtMost("Memory write", per_write, bound(1_000_000, 12_000_000));
 }
 
 test "benchmark: Memory backend read performance" {
@@ -211,11 +133,8 @@ test "benchmark: Memory backend read performance" {
         .allocator = allocator,
     };
 
-    const result = runBenchmark("Memory Read", 10000, ctx, benchMemoryRead);
-
-    // Memory reads should be very fast
-    try std.testing.expect(result.floorNs() < 1_000_000); // see floorNs: min, not avg
-    std.debug.print("\n{any}\n", .{result});
+    const per_read = try instruction_count.perCall(500, 3, benchMemoryRead, .{ctx});
+    try expectAtMost("Memory read", per_read, bound(500_000, 6_500_000));
 }
 
 test "benchmark: Memory backend exists performance" {
@@ -241,11 +160,8 @@ test "benchmark: Memory backend exists performance" {
         .allocator = allocator,
     };
 
-    const result = runBenchmark("Memory Exists", 10000, ctx, benchMemoryExists);
-
-    // Exists checks should be faster than reads (no value copy)
-    try std.testing.expect(result.floorNs() < 1_000_000); // see floorNs: min, not avg
-    std.debug.print("\n{any}\n", .{result});
+    const per_exists = try instruction_count.perCall(500, 3, benchMemoryExists, .{ctx});
+    try expectAtMost("Memory exists", per_exists, bound(40_000, 60_000));
 }
 
 // ============================================================================
@@ -261,29 +177,14 @@ test "benchmark: Memory backend transaction overhead" {
     try backend.open("bench_db", .{});
     defer backend.close();
 
-    var total_ns: u64 = 0;
-    const iterations: u64 = 100;
+    const per_transaction = try instruction_count.perCall(50, 3, oneTransaction, .{backend});
+    try expectAtMost("Memory transaction (begin+write+commit)", per_transaction, bound(3_500_000, 40_000_000));
+}
 
-    var min_ns: u64 = std.math.maxInt(u64);
-
-    for (0..iterations) |_| {
-        const start = clock.monotonicNanos();
-
-        const txn = try backend.beginTransaction(.readwrite);
-        try backend.write(txn, "key", "value");
-        try backend.commit(txn);
-
-        const end = clock.monotonicNanos();
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
-    }
-
-    const avg_ns = total_ns / iterations;
-    std.debug.print("\nMemory Txn (begin+write+commit): {any} iterations, avg={any}ns, min={any}ns\n", .{ iterations, avg_ns, min_ns });
-
-    // Assert on the floor, not the average - see BenchmarkResult.floorNs.
-    try std.testing.expect(min_ns < 10_000_000); // <10ms
+fn oneTransaction(backend: StorageBackend) !void {
+    const txn = try backend.beginTransaction(.readwrite);
+    try backend.write(txn, "key", "value");
+    try backend.commit(txn);
 }
 
 // ============================================================================
@@ -310,52 +211,16 @@ test "benchmark: Memory backend batch write" {
     }
     const value = "batch_value_with_some_reasonable_length";
 
-    // Repeated, where it used to take ONE sample. A single unrepeated
-    // measurement has no floor to fall back on, so one preemption anywhere in
-    // the batch decided the result - which made this the flakiest assertion in
-    // the file. The memory backend overwrites the same keys each round, so the
-    // work per round is identical.
-    const rounds: u64 = 20;
-    var best_total_ns: u64 = std.math.maxInt(u64);
+    // The memory backend overwrites the same keys each batch, so the work
+    // per batch is identical.
+    const per_batch = try instruction_count.perCall(5, 3, oneBatch, .{ backend, &key_slices, value });
+    try expectAtMost("Memory batch of 100 writes (per write)", per_batch / batch_size, bound(2_000_000, 25_000_000));
+}
 
-    for (0..rounds) |_| {
-        const start = clock.monotonicNanos();
-
-        const txn = try backend.beginTransaction(.readwrite);
-        for (0..batch_size) |i| {
-            try backend.write(txn, key_slices[i], value);
-        }
-        try backend.commit(txn);
-
-        const end = clock.monotonicNanos();
-        best_total_ns = @min(best_total_ns, @as(u64, @intCast(end - start)));
-    }
-
-    const per_write_ns = best_total_ns / batch_size;
-
-    std.debug.print("\nMemory Batch Write: {any} writes x{any} rounds, best_total={any}ns, per_write={any}ns, {any} ops/s\n", .{
-        batch_size,
-        rounds,
-        best_total_ns,
-        per_write_ns,
-        batch_size * 1_000_000_000 / best_total_ns,
-    });
-
-    // Assert on the floor, not a lone sample - see BenchmarkResult.floorNs.
-    //
-    // 5ms, not the 1ms the single-op benchmarks use, because the floor cannot
-    // rescue a long timed window. Each round here times ~36ms of work, so every
-    // one of the 20 rounds gets preempted at least once and there is no clean
-    // sample to find; the single-op benchmarks time microseconds and routinely
-    // catch an uninterrupted one. Measured:
-    //
-    //                          idle      12 busy cores
-    //     per_write_ns      360,090 ns     963,500 ns
-    //
-    // At a 1ms threshold that is 3.7% headroom under load - not a passing test,
-    // a narrower coin flip. 5ms keeps ~5x margin on a saturated machine while
-    // still catching the order-of-magnitude regression this is here to catch.
-    try std.testing.expect(per_write_ns < 5_000_000); // <5ms per write
+fn oneBatch(backend: StorageBackend, key_slices: []const []const u8, value: []const u8) !void {
+    const txn = try backend.beginTransaction(.readwrite);
+    for (key_slices) |key| try backend.write(txn, key, value);
+    try backend.commit(txn);
 }
 
 // ============================================================================
@@ -380,38 +245,23 @@ test "benchmark: Memory backend cursor scan" {
     }
     try backend.commit(txn_setup);
 
-    // Benchmark cursor scan
-    const iterations: u64 = 100;
-    var total_ns: u64 = 0;
-    var min_ns: u64 = std.math.maxInt(u64);
+    // A scan of the 100 items, the transaction's begin and end included.
+    const per_scan = try instruction_count.perCall(5, 3, oneScan, .{ backend, allocator });
+    try expectAtMost("Memory cursor scan of 100 items", per_scan, bound(150_000_000, 2_000_000_000));
+}
 
-    for (0..iterations) |_| {
-        const txn = try backend.beginTransaction(.readonly);
-        defer backend.rollback(txn);
-
-        const start = clock.monotonicNanos();
-
-        const cursor = try backend.cursorOpen(txn, KeyRange{}, .next);
-        defer backend.cursorClose(cursor);
-
-        var count: usize = 0;
-        while (try backend.vtable.cursor_next(backend.ptr, allocator, cursor)) |kv| {
-            var kv_mut = kv;
-            kv_mut.deinit();
-            count += 1;
-        }
-
-        const end = clock.monotonicNanos();
-        const elapsed: u64 = @intCast(end - start);
-        total_ns += elapsed;
-        min_ns = @min(min_ns, elapsed);
+fn oneScan(backend: StorageBackend, allocator: std.mem.Allocator) !void {
+    const txn = try backend.beginTransaction(.readonly);
+    defer backend.rollback(txn);
+    const cursor = try backend.cursorOpen(txn, KeyRange{}, .next);
+    defer backend.cursorClose(cursor);
+    var count: usize = 0;
+    while (try backend.vtable.cursor_next(backend.ptr, allocator, cursor)) |kv| {
+        var kv_mut = kv;
+        kv_mut.deinit();
+        count += 1;
     }
-
-    const avg_ns = total_ns / iterations;
-    std.debug.print("\nMemory Cursor Scan (100 items): {any} iterations, avg={any}ns, min={any}ns\n", .{ iterations, avg_ns, min_ns });
-
-    // Assert on the floor, not the average - see BenchmarkResult.floorNs.
-    try std.testing.expect(min_ns < 100_000_000); // <100ms for 100 items
+    if (count != 100) return error.TestUnexpectedResult;
 }
 
 // ============================================================================

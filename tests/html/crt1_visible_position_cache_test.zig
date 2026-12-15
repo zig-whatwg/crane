@@ -8,6 +8,7 @@
 const std = @import("std");
 const helpers = @import("edges_node_holders_helpers.zig");
 const harness = @import("editing4_harness.zig");
+const instruction_count = @import("instruction_count");
 
 const caret_script =
     \\globalThis.where = (n, o) => (n.nodeType === 3 ? JSON.stringify(n.data) : n.localName + (n.id ? '#' + n.id : '')) + '@' + o;
@@ -23,47 +24,53 @@ const caret_script =
     \\};
 ;
 
-// The per-call time of collapse + a character move at a Text boundary, on a
-// paragraph of `n` Text nodes: the best of three runs of `calls` calls, after
-// a warm-up (docs/lessons/debugging-a-cost-test-that-times-out-every-run-is-
-// a-scaling-bug-measure-it-at-three-sizes.md).
-const per_call_script =
-    \\globalThis.perCall = (n, calls) => {
-    \\  const p = document.createElement('p');
-    \\  const nodes = [];
-    \\  for (let i = 0; i < n; i++) { const t = document.createTextNode('selection text'); nodes.push(t); p.append(t); }
-    \\  document.body.append(p);
+// A paragraph of `n` Text nodes, and `moves(calls)`: collapse + a character
+// move at a Text boundary, `calls` times (docs/lessons/debugging-a-cost-test-
+// that-times-out-every-run-is-a-scaling-bug-measure-it-at-three-sizes.md).
+// The paragraph is made by one script and the moves run by another, so the
+// count holds the moves alone.
+const paragraph_script =
+    \\globalThis.makeParagraph = (n) => {
+    \\  if (globalThis.para) para.remove();
+    \\  globalThis.para = document.createElement('p');
+    \\  globalThis.nodes = [];
+    \\  for (let i = 0; i < n; i++) { const t = document.createTextNode('selection text'); nodes.push(t); para.append(t); }
+    \\  document.body.append(para);
     \\  const s = getSelection();
-    \\  const step = i => { const k = i % (n - 1); s.collapse(nodes[k], nodes[k].length); s.modify('move', 'forward', 'character'); };
+    \\  globalThis.step = i => { const k = i % (n - 1); s.collapse(nodes[k], nodes[k].length); s.modify('move', 'forward', 'character'); };
     \\  for (let i = 0; i < 5; i++) step(i);
-    \\  let best = Infinity;
-    \\  for (let trial = 0; trial < 3; trial++) {
-    \\    const t0 = performance.now();
-    \\    for (let i = 0; i < calls; i++) step(i);
-    \\    best = Math.min(best, (performance.now() - t0) / calls);
-    \\  }
-    \\  s.removeAllRanges();
-    \\  p.remove();
-    \\  return best;
     \\};
+    \\globalThis.moves = (calls) => { for (let i = 0; i < calls; i++) step(i); };
 ;
+
+/// The instructions `calls` moves retire on a paragraph of `n` Text nodes:
+/// the fewest of three counts (instruction_count.Counter; a count, never a
+/// time: tests/AGENTS.md, "Tests come first").
+fn movesWork(page: helpers.Page, n: usize, calls: usize) !u64 {
+    var make: [64]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&make, "makeParagraph({d});", .{n}));
+    var buffer: [64]u8 = undefined;
+    const run_moves = try std.fmt.bufPrint(&buffer, "moves({d});", .{calls});
+    var fewest: u64 = std.math.maxInt(u64);
+    for (0..3) |_| {
+        var counter = try instruction_count.Counter.start();
+        defer counter.deinit();
+        try page.run(run_moves);
+        fewest = @min(fewest, counter.read());
+    }
+    return fewest;
+}
 
 fn characterMoveCostIsConstant() !void {
     const page = try helpers.Page.open();
     defer page.close();
-    try page.run(per_call_script);
-    const small_text = try harness.evaluate(page, "String(perCall(10, 40))");
-    defer std.testing.allocator.free(small_text);
-    const large_text = try harness.evaluate(page, "String(perCall(1000, 40))");
-    defer std.testing.allocator.free(large_text);
-    const small = try std.fmt.parseFloat(f64, small_text);
-    const large = try std.fmt.parseFloat(f64, large_text);
+    try page.run(paragraph_script);
+    const small = try movesWork(page, 10, 40);
+    const large = try movesWork(page, 1000, 40);
     // Linear in the paragraph (the whole context laid out again on every
-    // call) is about 100 times the 10-Text cost here; constant is about 1.
-    if (!(large < 5 * @max(small, 0.001))) {
-        std.debug.print("per call: {d:.4} ms at 10 Text nodes, {d:.4} ms at 1,000\n", .{ small, large });
-        return error.TestUnexpectedResult;
-    }
+    // call) is about 100 times the 10-Text work here; constant is about 1.
+    std.debug.print("40 moves: {d} instructions at 10 Text nodes, {d} at 1,000\n", .{ small, large });
+    if (large >= 5 * small) return error.TestUnexpectedResult;
 }
 
 test "a character move on a 1,000-Text paragraph costs what it costs on a 10-Text one" {

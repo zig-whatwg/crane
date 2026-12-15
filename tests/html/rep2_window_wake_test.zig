@@ -26,7 +26,9 @@
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
-const clock = @import("clock");
+const builtin = @import("builtin");
+const instruction_count = @import("instruction_count");
+const give_up = @import("give_up");
 const helpers = @import("edges_node_holders_helpers.zig");
 
 fn openPage() !*browser_mod.Browser {
@@ -300,13 +302,6 @@ test "a timer armed by a timer's callback fires on the next turn, after the task
     try helpers.onFreshThread(timerArmedByATimerWaitsForTheNextTurn);
 }
 
-fn cpuMs() f64 {
-    const usage = std.posix.getrusage(std.posix.rusage.SELF);
-    const user: f64 = @as(f64, @floatFromInt(usage.utime.sec)) * 1000 + @as(f64, @floatFromInt(usage.utime.usec)) / 1000;
-    const system: f64 = @as(f64, @floatFromInt(usage.stime.sec)) * 1000 + @as(f64, @floatFromInt(usage.stime.usec)) / 1000;
-    return user + system;
-}
-
 fn burstLeavesLoopIdle() !void {
     const browser = try openPage();
     defer browser.deinit();
@@ -319,18 +314,27 @@ fn burstLeavesLoopIdle() !void {
         \\globalThis.keep = w;
     );
     try runUntil(browser, "received === 2000 ? 1 : 0");
-    // Then the window idles: its loop must wait, not spin on the sink.
-    const cpu0 = cpuMs();
-    const wall0 = clock.monotonicMillis();
+    // Then the window idles: its loop must wait, not spin on the sink. The
+    // work of a 300 ms wait is counted (tests/support/instruction_count.zig;
+    // tests/AGENTS.md, "Tests come first"): a loop that waits retires a few
+    // turns' worth, one that spins retires instructions for the whole 300 ms
+    // - billions on any host. The wait itself is a lower bound: it lasted.
+    const waited = give_up.Elapsed.start();
+    var counter = try instruction_count.Counter.start();
+    defer counter.deinit();
     _ = try browser.runEventLoopBlocking(300);
-    const wall_ms: f64 = @floatFromInt(clock.monotonicMillis() - wall0);
-    const cpu = cpuMs() - cpu0;
-    // Idle-level: well under a fifth of one core over the wait (every thread
-    // of the process counted).
-    if (!(wall_ms >= 250 and cpu < wall_ms / 5)) {
-        std.log.warn("idle after the burst: {d:.1} ms CPU over {d:.1} ms", .{ cpu, wall_ms });
+    const work = counter.read();
+    try waited.expectAtLeast(250, "the idle wait");
+    // Plain Debug, the pool (lane count1, 2026-12-14): 6,464,214 on Linux
+    // x86-64 (this thread: the worker started before the counter), 10,015,808
+    // on macOS arm64 (the process, the idle worker and the kernel included).
+    // A loop that spins through the wait retires billions.
+    const limit = instruction_count.budget(if (builtin.os.tag == .macos) 100_000_000 else 65_000_000);
+    if (work > limit) {
+        std.log.warn("idle after the burst: {d} instructions over the wait (bound {d})", .{ work, limit });
         return error.LoopNotIdle;
     }
+    std.debug.print("idle after the burst: {d} instructions over the wait (bound {d})\n", .{ work, limit });
 }
 
 test "a burst of posts from a worker does not leave the window's loop spinning once it has drained" {

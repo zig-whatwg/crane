@@ -84,7 +84,10 @@ pub fn notifyActivation(document: *Instance) void {
         }
     }
     // Step 5: "For each window in windows:"
-    const now = state.sharedCurrentTime();
+    // "The current high resolution time", read once: every window here is
+    // of document's Browser, whose clock the timestamps are on
+    // (dom.user_activation_state.currentTime).
+    const now = state.currentTime(window);
     for (windows[0..count]) |w| {
         // 5.1. "Set window's last activation timestamp to the current high
         // resolution time."
@@ -119,14 +122,14 @@ fn activeDocumentSameOrigin(descendant: *BrowsingContext, document: *Instance) b
 /// HTML 6.4.1 "sticky activation": the current time is at or after the last
 /// activation timestamp (which positive infinity never is).
 pub fn hasStickyActivation(window: *Instance) bool {
-    return isSticky(state.get(window), state.sharedCurrentTime());
+    return isSticky(state.get(window), state.currentTime(window));
 }
 
 /// HTML 6.4.1 "transient activation": the current time is at or after the
 /// last activation timestamp and before it plus the transient activation
 /// duration.
 pub fn hasTransientActivation(window: *Instance) bool {
-    return isTransient(state.get(window), state.sharedCurrentTime());
+    return isTransient(state.get(window), state.currentTime(window));
 }
 
 /// The Window of `realm`: the active window of the browsing context whose

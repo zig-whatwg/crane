@@ -1352,10 +1352,13 @@ pub fn get_cookie(instance: *runtime.Instance) anyerror!runtime.USVString {
         .path = target.parts.path,
         .is_http = false,
         .is_secure = target.parts.secure,
-        // TODO (cookies lane Q3, 2026-10-12): settings/navigation must
-        // expose the document's captured site for cookies, including its
-        // cross-site ancestors. An origin alone cannot decide this mode.
-        .same_site = .strict_or_less,
+        // RFC 6265bis 5.8.2: the retrieval's same-site status is "same-site"
+        // if the document's "site for cookies" is same-site with the
+        // top-level origin, otherwise "cross-site" - and 5.8.3 step 3 then
+        // returns only cookies whose same-site-flag is "None" (no Strict,
+        // Lax or Default one). Chrome: net/cookies/cookie_util.cc
+        // ComputeSameSiteContextForScriptGet (GH #464).
+        .same_site = if (target.same_site) .strict_or_less else .none,
         // A Profile's jar: the copies in this Browser's cache of its heap,
         // lock-free here (GH #413).
         .memory = @import("dom").browser_state.profileMemoryOf(instance.ctx),
@@ -1366,11 +1369,14 @@ pub fn get_cookie(instance: *runtime.Instance) anyerror!runtime.USVString {
 }
 
 /// What document.cookie reads and writes: the user agent's cookie jar and
-/// the document's URL (`url` OWNED; `parts` point into it).
+/// the document's URL (`url` OWNED; `parts` point into it), and whether the
+/// document's "site for cookies" is same-site with the top-level origin
+/// (`siteForCookiesIsSameSite`).
 const CookieTarget = struct {
     jar: *@import("cookiestore").CookieJar,
     url: []const u8,
     parts: @import("cookiestore").RequestUrl,
+    same_site: bool,
     allocator: std.mem.Allocator,
 
     fn deinit(self: *CookieTarget) void {
@@ -1413,7 +1419,31 @@ fn cookieTarget(document: *runtime.Instance) !?CookieTarget {
         allocator.free(url);
         return null;
     };
-    return .{ .jar = jar, .url = url, .parts = parts, .allocator = allocator };
+    const same_site = try siteForCookiesIsSameSite(window);
+    return .{ .jar = jar, .url = url, .parts = parts, .same_site = same_site, .allocator = allocator };
+}
+
+/// RFC 6265bis 5.2.1, as its "non-HTTP" API steps use it (5.7 step 18.1,
+/// 5.8.2): whether the "site for cookies" of `window`'s document is same-site
+/// with the top-level origin. Steps 3-5 walk the active documents of the
+/// document's inclusive ancestor navigables and answer an opaque origin -
+/// cross-site - at the first whose origin is not same-site with the
+/// top-level origin. "Same site" is an equivalence, so that is exactly HTML's
+/// "has cross-site ancestor" of the document's window being false (7.2.2.6:
+/// true when any document from this one up to the top is not same site with
+/// its parent document), which the window's storage key for non-storage
+/// purposes records (Window computes it from its navigable's parents). The
+/// one place 5.2.1 differs - an ancestor with the sandboxed origin browsing
+/// context flag counts by its URL's origin (steps 2 and 4.1) - cannot reach
+/// here: a nested document inherits that flag, and a document whose origin
+/// is opaque is a SecurityError before the jar (`cookieTarget`). Chrome
+/// computes the frame's SiteForCookies the same way
+/// (content/browser/renderer_host/render_frame_host_impl.cc
+/// ComputeSiteForCookies). A window with no key is answered cross-site: the
+/// answer that shares less.
+fn siteForCookiesIsSameSite(window: *runtime.Instance) error{OutOfMemory}!bool {
+    const key = (try @import("dom").global_settings.storageKeyForNonStoragePurposesOf(window)) orelse return false;
+    return !key.has_cross_site_ancestor;
 }
 
 /// Encoding "UTF-8 decode without BOM" of `bytes`, as UTF-8: each invalid
@@ -2083,8 +2113,20 @@ pub fn set_cookie(instance: *runtime.Instance, value: runtime.USVString) anyerro
         .is_secure = target.parts.secure,
         .host = target.parts.host,
         .http_only_allowed = false,
-        // TODO (cookies lane Q3): consume the same captured site-for-cookies
-        // fact here for same_site_strict_or_lax_allowed (RFC 6265bis 5.7.18).
+        // RFC 6265bis 5.7 step 18.1: a cookie whose same-site-flag is not
+        // "None", received from a "non-HTTP" API called from a document
+        // whose "site for cookies" is not same-site with the top-level
+        // origin, is ignored entirely - Strict, Lax, and Default (no
+        // SameSite attribute: step 17), which Crane treats as Lax for HTTP
+        // too (the user's ruling of 2026-10-20, 387ac80b403). Golden rule 2:
+        // Strict and Lax are the spec, Chrome and Firefox (wpt.fyi
+        // cookies/partitioned-cookies/partitioned-cookies-samesite-attribute
+        // .https.html, 2026-12-14: Chrome PASS; Firefox "expected 0 but got
+        // 1" - its unset cookie only; Safari "expected 0 but got 3"); Default
+        // is the newer spec, which Chrome ships (cookie_util.cc
+        // ComputeSameSiteContextForScriptSet, with Lax-by-default) - GH #464,
+        // [ruling ck464-1].
+        .same_site_strict_or_lax_allowed = target.same_site,
         // Its source scheme and port: the document's URL, as a script's
         // cookie records them (cookiestore.CookieSource `script`).
         .source = target.parts.source(.script),
