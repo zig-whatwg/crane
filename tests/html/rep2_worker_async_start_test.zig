@@ -26,6 +26,7 @@ const runtime = @import("runtime");
 const html = @import("html");
 const dom = @import("dom");
 const clock = @import("clock");
+const give_up = @import("give_up");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 const helpers = @import("edges_node_holders_helpers.zig");
 
@@ -119,14 +120,13 @@ const Server = struct {
             return;
         }
         if (self.requests.fetchAdd(1, .acq_rel) == 0) self.first_request_ms.store(clock.monotonicMillis(), .release);
-        // Held until released - at most 5 s, so that a constructor that
+        // Held until released - at most the give-up limit, so that a constructor that
         // waits for the script (the bug) ends - or, for a server that never
-        // answers, until the server stops or for a minute: a Browser whose
+        // answers, until the server stops or for the give-up limit: a Browser whose
         // end waited on the network would be answered then, and its test
         // fails on `answered` instead of hanging.
-        const deadline = clock.monotonicMillis() + 5000;
-        const never_deadline = clock.monotonicMillis() + 60_000;
-        while (!self.listener.isStopping() and (if (self.never.load(.acquire)) clock.monotonicMillis() < never_deadline else !self.released.load(.acquire) and clock.monotonicMillis() < deadline)) clock.sleep(std.time.ns_per_ms);
+        const deadline = give_up.Deadline.default();
+        while (!self.listener.isStopping() and (if (self.never.load(.acquire)) !deadline.expired() else !self.released.load(.acquire) and !deadline.expired())) clock.sleep(std.time.ns_per_ms);
         if (self.listener.isStopping()) return;
         const script: []const u8 = if (self.reports_start.load(.acquire)) "fetch('/started');" else "postMessage('ran');";
         var writer = stream.writer(testing.io, &output_buffer);
