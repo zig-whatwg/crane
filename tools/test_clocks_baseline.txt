@@ -21,6 +21,8 @@ tests/browser/mcp2_cpu_throttling_test.zig host-clock 1
 tests/browser/mcp2_cpu_throttling_test.zig js-clock 4
 tests/browser/oom418_tab_oom_test.zig host-clock 12
 tests/browser/oom418_tab_oom_test.zig js-clock 2
+tests/browser/oom422_shared_cage_test.zig host-clock 2
+tests/browser/oom422_window_agent_wake_test.zig host-clock 1
 tests/browser/prof2_storage_sequence_test.zig host-clock 4
 tests/browser/profile_page.zig host-clock 2
 tests/cli/capture_server.zig host-clock 4
@@ -31,10 +33,9 @@ tests/cli/fatal_bound_test.zig host-clock 1
 tests/cli/report_fixture.zig host-clock 2
 tests/cookiestore/http_integration_test.zig host-clock 2
 tests/cookiestore/set_cookie_expiry_test.zig host-clock 9
-tests/devtools/busynav1_busy_page_navigation_test.zig host-clock 2
-tests/devtools/busynav1_hung_page_navigation_test.zig host-clock 1
 tests/devtools/busynav1_hung_page_navigation_test.zig js-clock 2
-tests/devtools/busynav1_site.zig js-clock 5
+tests/devtools/busynav1_site.zig js-clock 4
+tests/devtools/busynav1_stream.zig host-clock 1
 tests/devtools/cdp417_closed_tab_timers_test.zig host-clock 4
 tests/devtools/cdp417_closed_tab_timers_test.zig js-clock 2
 tests/devtools/cdp417_page_socket_closed_test.zig host-clock 4
