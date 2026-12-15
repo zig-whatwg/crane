@@ -164,12 +164,11 @@ fn longUpdateWhileLoadingIsPaced() !void {
         std.debug.print("the page was {d:.0} ms old at its second frame: past the deprioritization period, nothing to check\n", .{starts[1]});
         return error.SkipZigTest;
     }
-    // The last update is the one that paces, while the page is young: its
-    // cost, at least `cost_ms`.
-    if (starts[starts.len - 1] < deprioritization_ms) {
-        const frames = try framesOf(browser);
-        try testing.expect(frames.paced_cost_ns >= @as(i64, @intFromFloat(cost_ms * std.time.ns_per_ms)));
-    }
+    // The spacing above is the pacing, observed. The frame clock's own
+    // record of it (`paced_cost_ns`) is not read: every later update resets
+    // it, and whether the last one paced depends on its END against the
+    // period's 5 s - a race a loaded host loses (macOS verify, batched: 4 of
+    // 10 with the record checked).
 }
 
 test "a rendering update that overran its frame while the page loads paces the next opportunity to 3 times its cost" {
