@@ -59,8 +59,9 @@ pub fn structuredSerializeWithTransfer(
     for (transfer_list) |item| {
         const transferable = try ownGlobal(isolate, context, item);
         if (ffi.v8_Value_IsArrayBuffer(transferable)) {
-            // An ArrayBuffer: V8 checks detached and duplicate buffers (steps
-            // 2.3, 5.1) as it takes it.
+            // An ArrayBuffer: the adapter's serializer refuses a buffer
+            // listed twice (step 2.3) before the serialization and a
+            // detached one (step 5.1) after it.
             buffers.append(allocator, transferable) catch {
                 ffi.v8_Global_Dispose(transferable);
                 return EngineError.OutOfMemory;
@@ -76,9 +77,16 @@ pub fn structuredSerializeWithTransfer(
             return EngineError.DataCloneError;
         switch (check(check_data, instance)) {
             .not_transferable => return EngineError.DataCloneError,
-            // Step 5.2: an object whose [[Detached]] is true.
-            .detached => return EngineError.DataCloneError,
-            .transferable => {},
+            // An object whose [[Detached]] is true already is refused at step
+            // 5.2, AFTER StructuredSerializeInternal - "transferable is not
+            // transferred yet as transferring has side effects and
+            // StructuredSerializeInternal needs to be able to throw first" -
+            // by the caller's transfer steps (dom.transferables.transfer), as
+            // one detached by script during the serialization is. Chrome,
+            // Firefox and Safari surface a getter's exception before it
+            // (transfer-errors.window.html, "Serialize should throw before a
+            // detached MessagePort is found", wpt.fyi 2358bd4835).
+            .detached, .transferable => {},
         }
         // Step 2.3: If memory[transferable] exists, throw a DataCloneError.
         for (objects.items) |seen| {
