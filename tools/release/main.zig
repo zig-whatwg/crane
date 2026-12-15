@@ -351,7 +351,7 @@ pub fn main(init: std.process.Init) !u8 {
         .log = &log,
         .zig = init.environ_map.get("CRANE_RELEASE_ZIG") orelse "zig",
         .gh = init.environ_map.get("CRANE_RELEASE_GH") orelse try std.fs.path.join(arena, &.{ home, ".local", "bin", "gh" }),
-        .mac_host = init.environ_map.get("CRANE_MAC_HOST") orelse "chat.local",
+        .mac_host = init.environ_map.get("CRANE_MAC_HOST") orelse targets.default_mac_host,
     };
     const command = args[1];
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);

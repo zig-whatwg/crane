@@ -7,10 +7,15 @@
 const std = @import("std");
 const Channel = @import("crane_channel").Channel;
 
-/// The machine a target is built on: the Linux release host (server1, which
-/// runs the nightly) or the macOS one (chat.local, reached over ssh: the
-/// macOS SDK, dsymutil and Rosetta are there).
+/// The machine a target is built on: the Linux release host (linux-1, which
+/// runs the nightly) or the macOS one (`default_mac_host` unless
+/// CRANE_MAC_HOST names another, reached over ssh: the macOS SDK, dsymutil
+/// and Rosetta are there).
 pub const Builder = enum { linux, macos };
+
+/// The macOS builder when CRANE_MAC_HOST is unset: the pool's macos-1
+/// (chat.local before the pool's host rename, the user, 2026-12-15).
+pub const default_mac_host = "macos-1.local";
 
 /// How a target's binary is run on its builder before it ships: on the
 /// builder's own CPU, under Rosetta 2 (an x86_64 macOS binary on Apple
@@ -27,7 +32,7 @@ pub const glibc_floor = "2.31";
 
 /// The oldest macOS a macOS release says it runs on (LC_BUILD_VERSION
 /// minos), which `-Dtarget=<arch>-macos.<floor>` gives it. Without it a
-/// build names the build machine's own macOS (27 on chat.local) and dyld
+/// build names the build machine's own macOS (27 on macos-1) and dyld
 /// refuses it on every older one.
 pub const macos_floor = "13.0";
 
