@@ -153,7 +153,8 @@ test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable s
 /// requestVideoFrameCallback() and cancelVideoFrameCallback(). Implementing
 /// one brings its member back and changes its pin again:
 /// getVideoPlaybackQuality() came back with GH #126 (10 -> 11),
-/// HTMLImageElement x and y with GH #307 (28 -> 30). HTMLPortalElement, back on the Window since the
+/// HTMLImageElement x and y with GH #307 (28 -> 30), HTMLMarqueeElement
+/// start() and stop() with lane blk10 (HTML 16.3.1; 13 -> 15). HTMLPortalElement, back on the Window since the
 /// user's ruling of 2026-12-09 (#30's table emptied), is pinned 8 -> 4: its
 /// old pin (413578b8/8) less its stub members src, referrerPolicy,
 /// activate() and postMessage() (#216); onmessage, onmessageerror,
@@ -197,7 +198,7 @@ const prototype_shapes = "{" ++
     "'HTMLLegendElement':'0ae285cb/4'," ++
     "'HTMLLinkElement':'c712f6c4/22'," ++
     "'HTMLMapElement':'eea01ff9/4'," ++
-    "'HTMLMarqueeElement':'c66c51a2/13'," ++
+    "'HTMLMarqueeElement':'23b0a376/15'," ++
     "'HTMLMenuElement':'1f1b9d0d/3'," ++
     "'HTMLMetaElement':'41c6aefb/7'," ++
     "'HTMLMeterElement':'b72c1f80/9'," ++
