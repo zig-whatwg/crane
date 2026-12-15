@@ -167,9 +167,40 @@ pub const Verdict = enum {
 };
 
 /// The hosts an instruction verdict is timed on: the two Linux servers, as
-/// `hostname -s` names them. Each joins with an A/A of its own, run as a job
+/// `hostname -s` names them (`canonicalHost`: server1 and server2 before
+/// the 2026-12-15 rename). Each joins with an A/A of its own, run as a job
 /// under real load (docs/performance.md).
-pub const linux_instruction_hosts = [_][]const u8{ "server1", "server2" };
+pub const linux_instruction_hosts = [_][]const u8{ "linux-1", "linux-2" };
+
+/// The pool's host rename (the user, 2026-12-15 2:39 PM ET: "I want to
+/// rename the server1 and server2 to linux-1 and linux-2 and chat, chat2,
+/// chat3 to macos-1, macos-2, macos-3"): each old name, as `hostname -s`,
+/// a Mac's LocalHostName or its mDNS name said it, and the machine's name
+/// now. A console frozen before the rename records the old name in
+/// BUILD_INFO's host=, copied_to= and built_on=, and a machine reports
+/// its old name until it is renamed: both are the same machine.
+const renamed_hosts = [_][2][]const u8{
+    .{ "server1", "linux-1" },
+    .{ "server2", "linux-2" },
+    .{ "chat", "macos-1" },
+    .{ "chat2", "macos-2" },
+    .{ "chat3", "macos-3" },
+    .{ "chat.local", "macos-1.local" },
+    .{ "chat2.local", "macos-2.local" },
+    .{ "chat3.local", "macos-3.local" },
+};
+
+/// `name` under the machine's name since the 2026-12-15 rename; any other
+/// name is itself.
+pub fn canonicalHost(name: []const u8) []const u8 {
+    for (renamed_hosts) |p| if (std.mem.eql(u8, p[0], name)) return p[1];
+    return name;
+}
+
+/// Whether two host names name one machine (`canonicalHost`).
+pub fn sameHost(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, canonicalHost(a), canonicalHost(b));
+}
 
 /// Why `host_name` (on `os`) may not time a window of `verdict`, or null.
 pub fn hostProblem(arena: Allocator, verdict: Verdict, hosts: []const []const u8, host_name: []const u8, os: TimingOs) Allocator.Error!?[]const u8 {
@@ -180,7 +211,7 @@ pub fn hostProblem(arena: Allocator, verdict: Verdict, hosts: []const []const u8
         },
         .instructions => {
             if (os == .linux and isTimingHost(&linux_instruction_hosts, host_name)) return null;
-            return try std.fmt.allocPrint(arena, "an instruction verdict is timed on server1 or server2 only, as a job; this is {s} ({t})", .{ host_name, os });
+            return try std.fmt.allocPrint(arena, "an instruction verdict is timed on linux-1 or linux-2 only, as a job; this is {s} ({t})", .{ host_name, os });
         },
     }
 }
@@ -193,8 +224,8 @@ pub fn consoleHostProblemFor(arena: Allocator, c: Console, host: []const u8, ver
     switch (verdict) {
         .full => return consoleHostProblem(arena, c, host),
         .instructions => {
-            const built = hostOf(c.build_info) orelse return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>: an instruction verdict's console is built on server1 or server2 and says which", .{c.dir});
-            if (!isTimingHost(&linux_instruction_hosts, built)) return try std.fmt.allocPrint(arena, "{s} was built on {s}: an instruction verdict's console is built on server1 or server2 (a byte copy of that build may be timed on the other)", .{ c.dir, built });
+            const built = hostOf(c.build_info) orelse return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>: an instruction verdict's console is built on linux-1 or linux-2 and says which", .{c.dir});
+            if (!isTimingHost(&linux_instruction_hosts, built)) return try std.fmt.allocPrint(arena, "{s} was built on {s}: an instruction verdict's console is built on linux-1 or linux-2 (a byte copy of that build may be timed on the other)", .{ c.dir, built });
             return null;
         },
     }
@@ -258,14 +289,15 @@ pub fn toolchainOf(build_info: []const u8) ?[]const u8 {
 /// copy's SHA256SUMS held on that host (the window checks them again).
 pub fn copiedTo(build_info: []const u8, host: []const u8) bool {
     var it = std.mem.tokenizeAny(u8, build_info, " \t\r\n,;");
-    while (it.next()) |tok| if (std.mem.startsWith(u8, tok, "copied_to=") and std.mem.eql(u8, tok["copied_to=".len..], host)) return true;
+    while (it.next()) |tok| if (std.mem.startsWith(u8, tok, "copied_to=") and sameHost(tok["copied_to=".len..], host)) return true;
     return false;
 }
 
 /// The hosts a lane's cost pair is timed on (docs/performance.md, "The
-/// rules"): chat.local, and chat3.local since the user's "allow" of
-/// 2026-12-02 (lane chat3cal1). Published rounds and the browser
-/// comparisons stay on chat.local, the perf role. chat3's A/A - two files of
+/// rules"): macos-1.local, and macos-3.local since the user's "allow" of
+/// 2026-12-02 (lane chat3cal1; chat.local and chat3.local before the
+/// 2026-12-15 rename, `canonicalHost`). Published rounds and the browser
+/// comparisons stay on macos-1.local, the perf role. chat3's A/A - two files of
 /// one console of main d186db350, wpt-results/lanes/chat3cal1/evidence/
 /// aa2-d186db350 - read mean |tip/base - 1| time .0081, memory-pass steady
 /// .0018 and peak .0010, against chat.local's own A/A (lane tools3,
@@ -273,15 +305,16 @@ pub fn copiedTo(build_info: []const u8, host: []const u8) bool {
 /// both hosts (lanes smalls3 and retain1) read chat.local's verdict, every
 /// real row reproduced. A host joins the list only with an A/A of its own.
 /// The names are the Macs' LocalHostNames (`hostName`).
-pub const timing_hosts = [_][]const u8{ "chat", "chat3" };
+pub const timing_hosts = [_][]const u8{ "macos-1", "macos-3" };
 
-/// Whether `name` is one of `hosts`.
+/// Whether `name` is one of `hosts` (`sameHost`: an old name is its
+/// machine's).
 pub fn isTimingHost(hosts: []const []const u8, name: []const u8) bool {
-    for (hosts) |h| if (std.mem.eql(u8, h, name)) return true;
+    for (hosts) |h| if (sameHost(h, name)) return true;
     return false;
 }
 
-/// The list as a message names it: "chat.local or chat3.local".
+/// The list as a message names it: "macos-1.local or macos-3.local".
 pub fn timingHostsText(arena: Allocator, hosts: []const []const u8) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     for (hosts, 0..) |h, i| {
@@ -334,7 +367,7 @@ pub fn hostName(arena: Allocator, io: Io) ![]const u8 {
 /// built it is not said.
 pub fn consoleHostProblem(arena: Allocator, c: Console, host: []const u8) Allocator.Error!?[]const u8 {
     const built = hostOf(c.build_info) orelse return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>: where the console was built is not said (a timed console is built on the host that times it; freeze it with host=$(scutil --get LocalHostName))", .{c.dir});
-    if (std.mem.eql(u8, built, host)) return null;
+    if (sameHost(built, host)) return null;
     if (copiedTo(c.build_info, host)) {
         if (toolchainOf(c.build_info) == null) return try std.fmt.allocPrint(arena, "{s} was built on {s} and copied to {s}, but its BUILD_INFO names no toolchain=: a byte copy is timed only when the build's toolchain is recorded (perf_bench toolchain in the freeze; GitHub #435) - a freeze from before that is built again", .{ c.dir, built, host });
         return null;
@@ -346,7 +379,7 @@ pub fn consoleHostProblem(arena: Allocator, c: Console, host: []const u8) Alloca
 /// was built here.
 pub fn copyNote(arena: Allocator, c: Console, host: []const u8) Allocator.Error!?[]const u8 {
     const built = hostOf(c.build_info) orelse return null;
-    if (std.mem.eql(u8, built, host) or !copiedTo(c.build_info, host)) return null;
+    if (sameHost(built, host) or !copiedTo(c.build_info, host)) return null;
     return try std.fmt.allocPrint(arena, "check: {s} was built on {s} (toolchain {s}) and is timed on {s} as a byte copy: its SHA256SUMS hold here", .{ c.dir, built, toolchainOf(c.build_info) orelse "?", host });
 }
 
@@ -596,7 +629,7 @@ pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: b
     const bt = toolchainOf(base.build_info);
     if (tt != null and bt != null and !std.mem.eql(u8, tt.?, bt.?))
         return try std.fmt.allocPrint(arena, "the tip was built with toolchain {s} (on {s}) and the base with {s} (on {s}): two toolchains are two build environments, never one pair (two layouts)", .{ tt.?, hostOf(tip.build_info) orelse "?", bt.?, hostOf(base.build_info) orelse "?" });
-    if (hostOf(tip.build_info)) |th| if (hostOf(base.build_info)) |bh| if (!std.mem.eql(u8, th, bh) and (tt == null or bt == null))
+    if (hostOf(tip.build_info)) |th| if (hostOf(base.build_info)) |bh| if (!sameHost(th, bh) and (tt == null or bt == null))
         return try std.fmt.allocPrint(arena, "the tip was built on {s} and the base on {s}: a pair's consoles are built on one host, never two hosts (two layouts), unless both BUILD_INFOs name one toolchain= (the {s} names none)", .{ th, bh, if (tt == null and bt == null) "two" else if (tt == null) "tip" else "base" });
     if (same_commit) {
         if (!sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "--same-commit, but the tip ({s}) and the base ({s}) are two commits: a base-vs-base pair is one commit against itself", .{ tip.commit, base.commit });
@@ -1103,7 +1136,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         if (opts.verdict == .full) if (try copyNote(arena, base.?, host_name)) |n| w.say("{s}", .{n});
         if (try pairCheck(arena, tip, base.?, .{ .same_commit = opts.same_commit, .same_console = opts.same_console })) |p| return input(&w, "{s}", .{p});
         if (opts.same_console) w.say("check: --same-console: the tip ({s}) and the base ({s}) are ONE console's bytes (repl {s}): this pair measures the harness - the tip's perf_bench drives both - never the console", .{ tip.commit, base.?.commit, tip.repl_sha256 });
-        if (opts.verdict == .instructions) if (hostOf(tip.build_info)) |built| if (!std.mem.eql(u8, built, host_name))
+        if (opts.verdict == .instructions) if (hostOf(tip.build_info)) |built| if (!sameHost(built, host_name))
             w.say("check: both consoles were built on {s} and are timed on {s}: byte copies of that build (their SHA256SUMS hold here)", .{ built, host_name });
         if (try pairKindNote(arena, tip, base.?, opts.same_commit, opts.same_console)) |n| w.say("{s}", .{n});
     }
