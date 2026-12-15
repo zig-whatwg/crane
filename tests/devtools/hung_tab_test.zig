@@ -40,6 +40,8 @@
 const std = @import("std");
 const testing = std.testing;
 const give_up = @import("give_up");
+const platform = @import("platform");
+const browser_mod = @import("browser");
 const cdp = @import("cdp_client.zig");
 const fixture = @import("f3_worker_fixture.zig");
 
@@ -276,6 +278,23 @@ fn waitForOpenedPage(fx: *Fixture, path: []const u8) !void {
     var expected_buffer: [128]u8 = undefined;
     const expected = try std.fmt.bufPrint(&expected_buffer, "{s} complete", .{path});
     try evaluateUntil(fx, fx.page_session, "String(w.location.pathname) + ' ' + String(w.document.readyState)", expected);
+}
+
+/// The Browser's clock - its event loop's - read on its thread: a virtual one
+/// when the fixture asked for it (Fixture.Options.virtual_clock). Valid while
+/// the fixture's Browser lives.
+fn browserClockOf(fx: *Fixture) !platform.BrowserClock {
+    const Read = struct {
+        clock: platform.BrowserClock = .real,
+        fn run(context: ?*anyopaque, b: *browser_mod.Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (b.event_loop) |loop| self.clock = loop.browser_clock;
+        }
+    };
+    var read: Read = .{};
+    try fx.host.call(&read, Read.run);
+    if (read.clock.isReal()) return error.NoVirtualClock;
+    return read.clock;
 }
 
 /// The -32000 error an evaluate's answer carries.
@@ -597,7 +616,10 @@ test "hung tab 9: an abort that reaches a tab's script at its last interrupt che
 test "hung tab 10: a terminateExecution that finds the tab inside a microtask checkpoint waits for it - another tab's promise reactions queued in that checkpoint still run" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    var fx = try Fixture.open(gpa.allocator(), .{});
+    // On the virtual clock: the checkpoint's bound (ScriptAbort.
+    // microtask_bound_ns) is the Browser's time, which stands still while
+    // the checkpoint runs - a stalled host never reaches it here.
+    var fx = try Fixture.open(gpa.allocator(), .{ .virtual_clock = true });
     defer fx.close();
     // B: a tab A opened, same-origin, on the same agent.
     const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
@@ -630,23 +652,41 @@ test "hung tab 10: a terminateExecution that finds the tab inside a microtask ch
     try evaluateUntil(&fx, fx.page_session, "String(w.ranB)", "1");
 }
 
-test "hung tab 11: a microtask chain that never ends is stopped once the checkpoint has run about a second past the terminateExecution, and the tab runs script after" {
+test "hung tab 11: a microtask chain that never ends is stopped once the checkpoint has run past its bound on the Browser's clock - never by the host's time - and the tab runs script after" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    var fx = try Fixture.open(gpa.allocator(), .{});
+    var fx = try Fixture.open(gpa.allocator(), .{ .virtual_clock = true });
     defer fx.close();
+    const clock = try browserClockOf(&fx);
 
     try fx.ok("Runtime.enable", "{}", fx.page_session);
     const hung = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"Promise.resolve().then(() => { console.log('hung'); for (;;) {} }); 'queued'\",\"returnByValue\":true}", fx.page_session);
     try expectLog(&fx, fx.page_session, "hung");
-    const asked: give_up.Elapsed = .start();
     const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
     const termed = try expectAnswer(&fx, term, "Runtime.terminateExecution");
     termed.deinit();
-    try evaluateUntil(&fx, fx.page_session, "String(3 + 3)", "6");
-    // The checkpoint was given its bound before the abort ended it: a lower
-    // bound (ScriptAbort.microtask_bound_ns, 1 s), which load cannot break.
-    try asked.expectAtLeast(900, "the hung checkpoint's stop after terminateExecution");
+    const six = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"String(3 + 3)\",\"returnByValue\":true}", fx.page_session);
+
+    // More of the host's time than the bound passes, and the chain runs on:
+    // the bound is the Browser's clock, which stands still while the
+    // checkpoint runs. A wait for at least that long - load only lengthens
+    // it - then an absence check (before, the host's clock ended the chain
+    // here).
+    sleepMs(@intCast(2 * @divTrunc(browser_mod.BrowserHost.TabScriptAbort.microtask_bound_ns, std.time.ns_per_ms)));
+    try expectStillRunning(&fx, six, "3 + 3, behind the hung checkpoint");
+
+    // The Browser's clock passes the bound (the testing platform's clock,
+    // moved through the protocol's fast-forward, as its advanceClock moves
+    // it). The next interrupt - the requester's renewal, or this second
+    // request - aborts the chain where it stands.
+    const bound: u64 = @intCast(browser_mod.BrowserHost.TabScriptAbort.microtask_bound_ns);
+    _ = clock.maybeFastForwardToWakeUp(.{ .ns = clock.monotonicNow().ns + bound });
+    const again = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const again_answer = try expectAnswer(&fx, again, "the second Runtime.terminateExecution");
+    again_answer.deinit();
+    const answered = try expectAnswer(&fx, six, "3 + 3, after the bound");
+    defer answered.deinit();
+    try testing.expectEqualStrings("6", cdp.stringAt(answered.value, "result.result.value") orelse "");
     if (try takeAnswer(&fx, hung)) |answer| answer.deinit();
 }
 

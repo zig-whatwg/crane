@@ -35,6 +35,10 @@ pub const Fixture = struct {
         page_auto_attach: ?bool = null,
         /// The browser session's (shared and service workers), the same way.
         browser_auto_attach: ?bool = null,
+        /// The Browser runs on the testing platform's virtual clock
+        /// (PlatformBrowserOptions.virtual_clock): its time moves only when
+        /// its loop is idle with a timer due, or when the test moves it.
+        virtual_clock: bool = false,
     };
 
     /// A tab on the site's page; a server on the host's Browser (a context
@@ -43,7 +47,7 @@ pub const Fixture = struct {
     pub fn open(allocator: std.mem.Allocator, options: Options) !Fixture {
         const site = try site_mod.Site.start(allocator);
         errdefer site.stop();
-        const host = try BrowserHost.start(allocator, .{});
+        const host = try BrowserHost.start(allocator, .{ .platform = .{ .virtual_clock = options.virtual_clock } });
         errdefer host.stop();
         const tab = try host.createTab(.{});
         var url_buffer: [96]u8 = undefined;
