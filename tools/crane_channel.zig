@@ -43,11 +43,20 @@ pub const Channel = enum {
     }
 
     /// `<name> <version> (<sha>)`: the first line of `--version` and of the
-    /// startup banner.
+    /// startup banner. A full commit (the release tool passes one, which
+    /// CDP's Browser.getVersion revision states whole) is shown by its first
+    /// nine hex digits, as `git rev-parse --short=9` names it.
     pub fn writeVersionLine(channel: Channel, writer: *std.Io.Writer, version: []const u8, git_sha: []const u8) std.Io.Writer.Error!void {
-        try writer.print("{s} {s} ({s})\n", .{ channel.binaryName(), version, git_sha });
+        try writer.print("{s} {s} ({s})\n", .{ channel.binaryName(), version, shortCommit(git_sha) });
     }
 };
+
+/// A 40-hex-digit commit's first nine digits; anything else as it is.
+pub fn shortCommit(git_sha: []const u8) []const u8 {
+    if (git_sha.len != 40) return git_sha;
+    for (git_sha) |c| if (!std.ascii.isHex(c)) return git_sha;
+    return git_sha[0..9];
+}
 
 /// The profile root's directory names (the platform's defaultDataDirectory
 /// takes them).

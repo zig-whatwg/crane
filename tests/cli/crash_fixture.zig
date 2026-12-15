@@ -7,7 +7,7 @@ const builtin = @import("builtin");
 const crash_handler = @import("crash_handler");
 
 pub const build_info: crash_handler.BuildInfo = .{
-    .version = "0.1.0-test",
+    .version = "9.8.7-test",
     .git_sha = "deadbeef0",
 };
 

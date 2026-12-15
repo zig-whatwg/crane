@@ -48,7 +48,7 @@ fn newerFirst(_: void, a: []const u8, b: []const u8) bool {
 }
 
 /// The nightly tags among `tags` to delete so that the `keep` newest remain
-/// (a date sorts as its text). Other tags - v0.1.0, v8-prebuilt-..., the
+/// (a date sorts as its text). Other tags - a release's vX.Y.Z, v8-prebuilt-..., the
 /// toolchain's - are never in the answer. Owned by `allocator`; the slices
 /// are `tags`' own.
 pub fn nightliesToPrune(allocator: Allocator, tags: []const []const u8, keep: usize) Allocator.Error![]const []const u8 {

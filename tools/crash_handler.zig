@@ -57,7 +57,9 @@ pub const BuildInfo = struct {
     /// The binary's name: `crane`, or a nightly's `crane-nightly`
     /// (tools/crane_channel.zig), so a report says which channel crashed.
     name: []const u8 = "crane",
-    version: []const u8 = "0.1.0",
+    /// The binary's version (its -Dcrane-version: build.zig.zon's for a
+    /// release, the date for a nightly); every binary names its own.
+    version: []const u8 = "unknown",
     git_sha: []const u8 = "unknown",
     build_mode: []const u8 = modeName(builtin.mode),
     os: []const u8 = @tagName(builtin.os.tag),
@@ -1038,8 +1040,8 @@ fn reportCrash(key: []const u8) void {
 
 /// One crash-log entry's first line: the UTC time, the pid, the binary,
 /// its version and commit, the build mode, OS-arch, and what crashed:
-///   2026-12-04T04:31:07Z pid=48211 crane 0.1.0 (4248b0462) ReleaseSafe macos-aarch64 panic: <message>
-///   2026-12-04T04:31:07Z pid=48211 crane 0.1.0 (4248b0462) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x10
+///   2026-12-04T04:31:07Z pid=48211 crane <version> (4248b0462) ReleaseSafe macos-aarch64 panic: <message>
+///   2026-12-04T04:31:07Z pid=48211 crane <version> (4248b0462) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x10
 /// The time is UTC: local time needs the zone files (localtime_r), which a
 /// crash handler may not read. A panic message keeps its first
 /// `max_log_message_len` bytes, each control character a space. Its first

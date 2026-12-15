@@ -255,12 +255,16 @@ pub export fn whatwg_runtime_shutdown() callconv(.c) void {
     engine.deinitializeEngine();
 }
 
-/// Get the library version.
+/// Get the library version: Crane's, build.zig.zon's `.version` (it read
+/// "1.0.0", a version Crane never had, until the 0.1 release).
 ///
 /// @return Version string (null-terminated)
 pub export fn whatwg_version() callconv(.c) [*:0]const u8 {
-    return "1.0.0";
+    return version_z;
 }
+
+/// `build_options.crane_version`, NUL-terminated for the C ABI.
+const version_z: [:0]const u8 = std.fmt.comptimePrint("{s}", .{build_options.crane_version});
 
 // ============================================================================
 // C ABI Exports - Interface Registration

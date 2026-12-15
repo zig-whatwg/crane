@@ -28,7 +28,7 @@ const platform = @import("platform");
 
 pub const build_info: crash_handler.BuildInfo = .{
     .name = "cli_report_fixture",
-    .version = "0.1.0-test",
+    .version = "9.8.7-test",
     .git_sha = "deadbeef0",
 };
 
@@ -83,7 +83,7 @@ pub fn main(init: std.process.Init) !u8 {
     const front: crash_report.Front = .{
         .dsn = dsn,
         .channel = "release",
-        .client = "cli_report_fixture/0.1.0-test",
+        .client = "cli_report_fixture/9.8.7-test",
         .environ = init.environ_map,
         .io = init.io,
     };

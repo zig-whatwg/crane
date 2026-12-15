@@ -137,12 +137,13 @@ pub fn checkArgs(allocator: std.mem.Allocator, t: Target) std.mem.Allocator.Erro
 
 /// The version a build of `tag` stamps: a nightly's date (the binary's
 /// name says the channel: `crane-nightly 2026-12-03 (<sha>)`), a release's
-/// tag as it is.
+/// tag without its `v` (`crane <version> (<sha>)`), which `releaseVersion`
+/// has checked is build.zig.zon's.
 pub fn versionOf(channel: Channel, tag: []const u8) []const u8 {
     const prefix = "nightly-";
     return switch (channel) {
         .nightly => if (std.mem.startsWith(u8, tag, prefix)) tag[prefix.len..] else tag,
-        .release => tag,
+        .release => if (std.mem.startsWith(u8, tag, "v")) tag[1..] else tag,
     };
 }
 

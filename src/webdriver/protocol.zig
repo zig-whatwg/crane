@@ -226,7 +226,8 @@ pub const SessionInfo = struct {
 
     pub const SessionCapabilities = struct {
         browserName: []const u8 = "crane",
-        browserVersion: []const u8 = "0.1.0",
+        /// Crane's version, build.zig.zon's.
+        browserVersion: []const u8 = @import("build_options").crane_version,
         platformName: []const u8 = "any",
         acceptInsecureCerts: bool = false,
         pageLoadStrategy: []const u8 = "normal",
@@ -265,6 +266,11 @@ pub fn generateSessionId(allocator: Allocator) ![]const u8 {
     }) catch |err| invariant.unexpected(err, @src());
 
     return try allocator.dupe(u8, &buf);
+}
+
+test "New Session's browserVersion is Crane's, build.zig.zon's" {
+    const capabilities: SessionInfo.SessionCapabilities = .{};
+    try std.testing.expectEqualStrings(@import("build_options").crane_version, capabilities.browserVersion);
 }
 
 test "generateSessionId produces valid UUID" {

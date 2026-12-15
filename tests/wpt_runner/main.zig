@@ -1985,7 +1985,7 @@ fn run(init: std.process.Init) !u8 {
     report.manifest = &report_manifest;
     {
         var revision_known = false;
-        const detected = try result_reporter.RunInfo.detect(allocator, options.wpt_root, &revision_known);
+        const detected = try result_reporter.RunInfo.detect(allocator, options.wpt_root, wpt_options.crane_version, &revision_known);
         report.run_info = detected;
         if (!revision_known) {
             print("\nwptreport: {s}/{s} is absent or not a 40-character commit; " ++

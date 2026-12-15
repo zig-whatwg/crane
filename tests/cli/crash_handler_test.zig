@@ -16,7 +16,7 @@ test "crash_handler: formats panic header with version, sha, build info, and mes
     defer out.deinit();
 
     const info: crash_handler.BuildInfo = .{
-        .version = "0.1.0",
+        .version = "9.8.7",
         .git_sha = "8e14eb4dc",
         .build_mode = "ReleaseSafe",
         .os = "macos",
@@ -29,7 +29,7 @@ test "crash_handler: formats panic header with version, sha, build info, and mes
     const text = out.written();
 
     try testing.expect(std.mem.indexOf(u8, text, "Crane crashed") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "0.1.0") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "9.8.7") != null);
     try testing.expect(std.mem.indexOf(u8, text, "8e14eb4dc") != null);
     try testing.expect(std.mem.indexOf(u8, text, "ReleaseSafe") != null);
     try testing.expect(std.mem.indexOf(u8, text, "macos") != null);
@@ -135,7 +135,7 @@ test "crash_handler: formats signal header with address and without address" {
     defer out1.deinit();
 
     const info: crash_handler.BuildInfo = .{
-        .version = "0.1.0",
+        .version = "9.8.7",
         .git_sha = "abc1234",
         .build_mode = "ReleaseSafe",
         .os = "linux",
@@ -203,7 +203,7 @@ test "crash_handler: real panic subprocess prints banner, version, command, stac
     }
 
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "0.1.0-test") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "9.8.7-test") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "deadbeef0") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "ReleaseSafe") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Command:    cli_crash_fixture panic --mcp-port=9223") != null);
@@ -234,7 +234,7 @@ test "crash_handler: real SIGABRT subprocess prints signal banner, command, stac
     }
 
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "0.1.0-test") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "9.8.7-test") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Command:    cli_crash_fixture abort --viewport=1280x720") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGABRT") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
@@ -248,8 +248,8 @@ test "crash_handler: the Version line names the binary, so a nightly's report sa
     try crash_handler.writeHeader(&out.writer, .{ .name = "crane-nightly", .version = "2026-12-03", .git_sha = "abc123def" }, .{ .panic = "x" });
     try testing.expect(std.mem.indexOf(u8, out.written(), "Version:    crane-nightly 2026-12-03 (abc123def)\n") != null);
     out.clearRetainingCapacity();
-    try crash_handler.writeHeader(&out.writer, .{ .version = "0.1.0", .git_sha = "abc123def" }, .{ .panic = "x" });
-    try testing.expect(std.mem.indexOf(u8, out.written(), "Version:    crane 0.1.0 (abc123def)\n") != null);
+    try crash_handler.writeHeader(&out.writer, .{ .version = "9.8.7", .git_sha = "abc123def" }, .{ .panic = "x" });
+    try testing.expect(std.mem.indexOf(u8, out.written(), "Version:    crane 9.8.7 (abc123def)\n") != null);
 }
 
 // ============================================================================
@@ -387,8 +387,8 @@ fn expectEntry(entry: []const u8, kind: []const u8) !void {
     const header_end = std.mem.indexOfScalar(u8, entry, '\n').?;
     const header = entry[0..header_end];
     try testing.expect(std.mem.indexOf(u8, header, " pid=") == "YYYY-MM-DDTHH:MM:SSZ".len);
-    try testing.expect(std.mem.indexOf(u8, header, " cli_crash_fixture 0.1.0-test (deadbeef0) ReleaseSafe ") != null or
-        std.mem.indexOf(u8, header, " crane 0.1.0-test (deadbeef0) ReleaseSafe ") != null);
+    try testing.expect(std.mem.indexOf(u8, header, " cli_crash_fixture 9.8.7-test (deadbeef0) ReleaseSafe ") != null or
+        std.mem.indexOf(u8, header, " crane 9.8.7-test (deadbeef0) ReleaseSafe ") != null);
     try testing.expect(std.mem.indexOf(u8, header, kind) != null);
     // The trace follows: it names the fixture's frames.
     const body = entry[header_end + 1 ..];

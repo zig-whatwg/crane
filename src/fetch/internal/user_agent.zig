@@ -14,8 +14,16 @@ const builtin = @import("builtin");
 // Crane's version: build.zig.zon's, through build.zig.
 const build_options = @import("build_options");
 
-/// Crane's product token in the `User-Agent` value (the user, 2026-11-20).
-pub const product_token = "Crane/0.1";
+/// Crane's version, build.zig.zon's `.version` (build_options.crane_version):
+/// the one place it is written (the user, 2026-12-15 3:37 AM ET).
+const crane_version = std.SemanticVersion.parse(build_options.crane_version) catch
+    @compileError("build.zig.zon's .version is not a semantic version: " ++ build_options.crane_version);
+
+/// Crane's product token in the `User-Agent` value (the user, 2026-11-20):
+/// "Crane/<major>.<minor>", computed from build.zig.zon's version (the
+/// release ruling of 2026-12-15, R2) - as Chrome's reduced user agent names
+/// its major version and zeroes the rest, a patch release leaves it alone.
+pub const product_token = std.fmt.comptimePrint("Crane/{d}.{d}", .{ crane_version.major, crane_version.minor });
 
 /// The Chrome major version Crane's user agent names: V8's Chrome branch
 /// (the V8 Crane builds is Chrome 157's). Chrome's reduced user agent and
@@ -75,12 +83,15 @@ pub fn appVersionOf(user_agent: []const u8) []const u8 {
 /// One entry of a brand list (UA-CH 4.1.2 "create brands").
 pub const BrandVersion = struct { brand: []const u8, version: []const u8 };
 
-/// Crane's brand and its significant version (Crane 0.1's major: "0"), in
-/// Google Chrome's place - the Edge model the user chose for the user agent
-/// ([ruling net2-7] Q2).
+/// Crane's brand and its significant version (its major), in Google
+/// Chrome's place - the Edge model the user chose for the user agent
+/// ([ruling net2-7] Q2) - and its full version, major.minor.patch (UA-CH's
+/// full version is the whole version, as Chrome's "157.0.8103.51"; the 0.1
+/// release ruling of 2026-12-15, R2). Both computed from build.zig.zon's
+/// version; a pre-release ("-dev") is not part of either.
 const crane_brand = "Crane";
-const crane_significant_version = "0";
-const crane_full_version = "0.1";
+const crane_significant_version = std.fmt.comptimePrint("{d}", .{crane_version.major});
+const crane_full_version = std.fmt.comptimePrint("{d}.{d}.{d}", .{ crane_version.major, crane_version.minor, crane_version.patch });
 
 /// UA-CH 4.1.3 "create arbitrary brand and version values", as Chromium
 /// makes it (user_agent_utils.cc GetGreasedUserAgentBrandVersion, seeded by

@@ -10,7 +10,7 @@
 //! {
 //!   "run_info": {
 //!     "product": "crane",
-//!     "browser_version": "0.1.0-dev+73e0b7764",
+//!     "browser_version": "<Crane's version>+73e0b7764",
 //!     "os": "mac",
 //!     "os_version": "14.0",
 //!     "processor": "arm64",
@@ -347,8 +347,9 @@ fn writeJsonString(writer: anytype, str: []const u8) !void {
 pub const RunInfo = struct {
     /// Product name. wpt.fyi files the run under this.
     product: []const u8 = "crane",
-    /// Version of the browser/engine
-    browser_version: []const u8 = "0.1.0-dev",
+    /// Version of the browser/engine: Crane's and its commit (`detect`);
+    /// "" until a run detects it.
+    browser_version: []const u8 = "",
     /// Operating system name, as wptrunner writes it ("mac", "linux", "win")
     os: []const u8,
     /// OS version
@@ -402,17 +403,17 @@ pub const RunInfo = struct {
         return allocator.dupe(u8, "");
     }
 
-    /// Describe this run: product "crane", version `0.1.0-dev+<Crane short
-    /// commit>`, the host OS, and revision = the upstream WPT commit read from
+    /// Describe this run: product "crane", version `<crane_version>+<Crane
+    /// short commit>` (`crane_version`: build.zig.zon's), the host OS, and revision = the upstream WPT commit read from
     /// `<wpt_root>/.crane-upstream-revision`. Without that file (or with one
     /// that is not 40 hex digits) revision is "" and `revision_known` is false.
     /// Free with `deinit`.
-    pub fn detect(allocator: std.mem.Allocator, wpt_root: []const u8, revision_known: *bool) !RunInfo {
+    pub fn detect(allocator: std.mem.Allocator, wpt_root: []const u8, crane_version: []const u8, revision_known: *bool) !RunInfo {
         var info = getDefault();
 
         const short = capture(allocator, &.{ "git", "rev-parse", "--short", "HEAD" });
         defer if (short) |s| allocator.free(s);
-        info.browser_version = try wpt_test_ids.browserVersion(allocator, short orelse "");
+        info.browser_version = try wpt_test_ids.browserVersion(allocator, crane_version, short orelse "");
         errdefer allocator.free(info.browser_version);
 
         info.os_version = try osVersion(allocator);
@@ -1104,12 +1105,12 @@ test "the result stream keeps Crane's own tests; the report for upload leaves th
 test "RunInfo.detect: no .crane-upstream-revision means revision is empty" {
     const allocator = std.testing.allocator;
     var known = true;
-    var info = try RunInfo.detect(allocator, "/nonexistent-wpt-root", &known);
+    var info = try RunInfo.detect(allocator, "/nonexistent-wpt-root", "9.8.7", &known);
     defer info.deinit(allocator);
     try std.testing.expect(!known);
     try std.testing.expectEqualStrings("", info.revision);
     try std.testing.expectEqualStrings("crane", info.product);
-    try std.testing.expect(std.mem.startsWith(u8, info.browser_version, "0.1.0-dev"));
+    try std.testing.expect(std.mem.startsWith(u8, info.browser_version, "9.8.7"));
     try std.testing.expect(info.os.len > 0);
 }
 

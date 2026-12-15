@@ -8499,6 +8499,8 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
 
     const options = b.addOptions();
     options.addOption(bool, "debug_enabled", ctx.wpt_debug);
+    // Crane's version (build.zig.zon's): the report's run_info.browser_version.
+    options.addOption([]const u8, "crane_version", package_version);
     // Which build this is (build_mode.zig RunnerBuild): what its banner
     // names, what its journal records carry, and everything main.zig does
     // differently in the bug-finding build.

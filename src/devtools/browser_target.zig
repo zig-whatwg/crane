@@ -60,8 +60,8 @@ fn targetOrOwn(session: *Session, target_id: ?[]const u8) !*targets.Target {
 const B = protocol.Browser;
 
 pub const BrowserDomain = struct {
-    /// Decision D4 (the user, 2026-11-21): product "Crane/0.1", Crane's own
-    /// user agent.
+    /// Decision D4 (the user, 2026-11-21): Crane's product (server.zig
+    /// `product`, its version build.zig.zon's) and Crane's own user agent.
     pub fn getVersion(session: *Session, _: B.getVersion.Params) !B.getVersion.Result {
         const options = &serverOf(session).options;
         return .{

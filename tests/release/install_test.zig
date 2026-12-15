@@ -720,7 +720,7 @@ test "install: --version installs that nightly; a malformed or unpublished one i
     try f.release("nightly-2026-12-03", &all_targets, "crane-nightly");
     try expectOk(try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "nightly-2026-12-01" }, &.{}));
     try testing.expectEqualStrings("crane-nightly 2026-12-01 (fixture macos-arm64)", try f.launch("home/.local/bin/crane-nightly"));
-    const bad = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "v0.1.0" }, &.{});
+    const bad = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "v9.8.7" }, &.{});
     try testing.expect(bad.code != 0);
     try expectContains(bad.stderr, "nightly-YYYY-MM-DD");
     const missing = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "nightly-2026-11-01" }, &.{});

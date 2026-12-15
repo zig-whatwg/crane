@@ -14,7 +14,7 @@ test "the nightly keeps tonight's and the previous two nights', the user's count
         "nightly-2026-11-28",
         "toolchain-zig-0.17.1-dev.77c319a0f0",
         "nightly-2026-11-29",
-        "v0.1.0-rc1",
+        "v9.8.7-rc1",
     };
     const pruned = try retention.nightliesToPrune(testing.allocator, &tags, retention.keep_nightlies);
     defer testing.allocator.free(pruned);
@@ -23,7 +23,7 @@ test "the nightly keeps tonight's and the previous two nights', the user's count
 }
 
 test "with three nightlies or fewer nothing is deleted, and no other tag ever is" {
-    const tags = [_][]const u8{ "nightly-2026-11-28", "v0.1.0", "nightly-2026-11-27", "v8-prebuilt-15.7.112.43" };
+    const tags = [_][]const u8{ "nightly-2026-11-28", "v9.8.7", "nightly-2026-11-27", "v8-prebuilt-15.7.112.43" };
     const pruned = try retention.nightliesToPrune(testing.allocator, &tags, 3);
     defer testing.allocator.free(pruned);
     try testing.expectEqual(@as(usize, 0), pruned.len);
@@ -38,7 +38,7 @@ test "with three nightlies or fewer nothing is deleted, and no other tag ever is
 
 test "only nightly-YYYY-MM-DD is a nightly" {
     try testing.expect(retention.isNightlyTag("nightly-2026-11-27"));
-    for ([_][]const u8{ "nightly-2026-11-27-rc", "nightly-20261127", "nightly-2026-1a-27", "nightly-", "Nightly-2026-11-27", "v0.1.0" }) |tag| {
+    for ([_][]const u8{ "nightly-2026-11-27-rc", "nightly-20261127", "nightly-2026-1a-27", "nightly-", "Nightly-2026-11-27", "v9.8.7" }) |tag| {
         try testing.expect(!retention.isNightlyTag(tag));
     }
 }

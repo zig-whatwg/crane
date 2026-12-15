@@ -16,11 +16,11 @@
 //! build.zig.zon's), in two spellings, anywhere in a scanned file - code,
 //! comments, strings and data alike, since a comment that quotes the
 //! version goes stale at the next bump just as code does:
-//!   - its core, `<major>.<minor>.<patch>` ("0.1.0" in "0.1.0", "v0.1.0",
-//!     "0.1.0-dev+abc"), not inside a longer dotted number ("10.1.0",
-//!     "0.1.0.4");
-//!   - the user agent's product token, `Crane/<major>.<minor>` ("Crane/0.1"),
-//!     not followed by more of a version ("Crane/0.10").
+//!   - its core, `<major>.<minor>.<patch>` (for 9.8.7: "9.8.7", "v9.8.7",
+//!     "9.8.7-dev+abc"), not inside a longer dotted number ("19.8.7",
+//!     "9.8.7.4");
+//!   - the user agent's product token, `Crane/<major>.<minor>`
+//!     ("Crane/9.8"), not followed by more of a version ("Crane/9.80").
 //!
 //! Scanned: build.zig, the installer (`install`), and every file under
 //! src/, tools/, tests/ and include/ - except tests/wpt/ (upstream WPT, not
@@ -78,8 +78,8 @@ pub const Needles = struct {
     /// `Crane/<major>.<minor>`.
     token: []const u8,
 
-    /// Both spellings of `version` (a semantic version: "0.1.0",
-    /// "0.2.0-dev"), in `buffer`.
+    /// Both spellings of `version` (a semantic version: "9.8.7",
+    /// "9.9.0-dev"), in `buffer`.
     pub fn of(buffer: []u8, version: []const u8) !Needles {
         const parsed = std.SemanticVersion.parse(version) catch return error.NotASemanticVersion;
         const core = try std.fmt.bufPrint(buffer, "{d}.{d}.{d}", .{ parsed.major, parsed.minor, parsed.patch });
@@ -117,7 +117,7 @@ fn standsAlone(source: []const u8, at: usize, needle: []const u8, check_before: 
     return true;
 }
 
-/// Every literal of `needles` in `source`, in order. "Crane/0.1.0" counts
+/// Every literal of `needles` in `source`, in order. "Crane/9.8.7" counts
 /// once, as its core: the token is not alone there.
 pub fn literals(gpa: std.mem.Allocator, source: []const u8, needles: Needles) !std.ArrayList(Literal) {
     var found: std.ArrayList(Literal) = .empty;

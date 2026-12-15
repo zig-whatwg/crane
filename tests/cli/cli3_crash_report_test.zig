@@ -22,7 +22,7 @@ const report = crane.browser_cli.crash_report;
 /// a token in the panic message, a command line (a line the parser does not
 /// know), absolute paths, addresses, the pid and the exact time.
 const leaky_entry =
-    \\2026-12-04T11:00:36Z pid=48560 crane 0.1.0 (abc1234) ReleaseSafe macos-aarch64 panic: could not load https://secret.example/?token=hunter2 --mcp-token=s3cr3t
+    \\2026-12-04T11:00:36Z pid=48560 crane 9.8.7 (abc1234) ReleaseSafe macos-aarch64 panic: could not load https://secret.example/?token=hunter2 --mcp-token=s3cr3t
     \\Command:    crane --mcp-token=s3cr3t https://secret.example/
     \\/Users/alice/work/crane/tools/crane.zig:745:9: 0x1040bacfb in main (crane)
     \\        @panic("could not load https://secret.example/");
@@ -54,7 +54,7 @@ fn expectPresent(haystack: []const u8, needles: []const []const u8) !void {
 }
 
 test "crash report: an entry's URL, command-line token, panic message, paths, addresses, pid and exact time never leave the machine" {
-    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "nightly", "crane/0.1.0");
+    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "nightly", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     try expectAbsent(prepared.body, &.{ "secret.example", "hunter2", "s3cr3t", "token", "48560", "pid", "alice", "/Users", "crane-toolchains", "11:00:36", "0x1040", "0x1902", "dyld", "Command", "@panic(", "could not load" });
     try expectPresent(prepared.body, &.{
@@ -64,17 +64,17 @@ test "crash report: an entry's URL, command-line token, panic message, paths, ad
         "\"function\":\"main\"",
         "\"function\":\"callMain\"",
         "\"timestamp\":\"2026-12-04T11:00:00Z\"",
-        "\"release\":\"crane@0.1.0+abc1234\"",
+        "\"release\":\"crane@9.8.7+abc1234\"",
         "\"environment\":\"nightly\"",
     });
     // A panic of Crane's own: the type only, no message.
     try expectAbsent(prepared.body, &.{"\"value\""});
     try testing.expectEqualStrings("https://o1.ingest.us.sentry.io/api/42/envelope/", prepared.url);
-    try testing.expectEqualStrings("Sentry sentry_version=7, sentry_key=pubkey, sentry_client=crane/0.1.0", prepared.auth);
+    try testing.expectEqualStrings("Sentry sentry_version=7, sentry_key=pubkey, sentry_client=crane/9.8.7", prepared.auth);
 }
 
 test "crash report: the envelope is three lines - its header, the item's, and the event with the allowlist's fields, outermost frame first" {
-    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "release", "crane/0.1.0");
+    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "release", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, prepared.body, "\n"), '\n');
     const envelope_head = lines.next().?;
@@ -136,7 +136,7 @@ test "crash report: the event names no location - its user is an empty geo, so S
     // given the raw client IP whatever the IP settings say), and stops only
     // for a geo the event already has. NATIVE-3 (2026-12-08) carried
     // country and city that way. An empty geo is stored as nothing.
-    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "release", "crane/0.1.0");
+    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "release", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, prepared.body, "\n"), '\n');
     _ = lines.next().?;
@@ -183,9 +183,9 @@ test "crash report: Zig's safety checks keep their message - fixed ones whole, f
     }
     // The event carries a safety check's message as its value.
     var prepared = try report.prepare(testing.allocator,
-        \\2026-12-04T11:00:36Z pid=1 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: index out of bounds: index 5, len 3
+        \\2026-12-04T11:00:36Z pid=1 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 panic: index out of bounds: index 5, len 3
         \\/home/u/crane/src/dom/node.zig:10:5: 0x1 in remove (crane)
-    , sentry_dsn, "release", "crane/0.1.0");
+    , sentry_dsn, "release", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     try expectPresent(prepared.body, &.{ "\"value\":\"index out of bounds\"", "\"filename\":\"src/dom/node.zig\"", "\"name\":\"Linux\"", "\"arch\":\"x86_64\"" });
     try expectAbsent(prepared.body, &.{ "index 5", "len 3", "/home/u" });
@@ -201,9 +201,9 @@ test "crash report: a fatal signal sends its name and its number on that OS, nev
         .{ "macos-aarch64 signal: SIGTRAP (Trace/breakpoint trap) at 0x1000", "SIGTRAP", 5 },
     };
     for (cases) |case| {
-        const entry = try std.fmt.allocPrint(testing.allocator, "2026-12-04T11:00:36Z pid=1 crane 0.1.0 (abc1234) ReleaseSafe {s}\n", .{case[0]});
+        const entry = try std.fmt.allocPrint(testing.allocator, "2026-12-04T11:00:36Z pid=1 crane 9.8.7 (abc1234) ReleaseSafe {s}\n", .{case[0]});
         defer testing.allocator.free(entry);
-        var prepared = try report.prepare(testing.allocator, entry, sentry_dsn, "release", "crane/0.1.0");
+        var prepared = try report.prepare(testing.allocator, entry, sentry_dsn, "release", "crane/9.8.7");
         defer prepared.deinit(testing.allocator);
         const event_text = prepared.body[std.mem.indexOf(u8, prepared.body, "\n{\"event_id\"").? + 1 ..];
         const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, std.mem.trimEnd(u8, event_text, "\n"), .{});
@@ -351,10 +351,10 @@ const LogDir = struct {
 };
 
 const two_entries =
-    \\2026-12-04T10:00:00Z pid=11 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\2026-12-04T10:00:00Z pid=11 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
     \\/w/crane/src/a.zig:1:1: 0x1 in f (crane)
     \\
-    \\2026-12-04T10:05:00Z pid=12 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x8
+    \\2026-12-04T10:05:00Z pid=12 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x8
     \\/w/crane/src/b.zig:2:2: 0x2 in g (crane)
     \\
     \\
@@ -368,7 +368,7 @@ test "crash report: pending entries are sent once and recorded; one the log no l
     defer testing.allocator.free(dsn);
     var dir = try LogDir.init(two_entries, two_keys);
     defer dir.deinit();
-    const ctx: report.Context = .{ .log_dir = dir.path, .dsn = dsn, .channel = "release", .client = "crane/0.1.0" };
+    const ctx: report.Context = .{ .log_dir = dir.path, .dsn = dsn, .channel = "release", .client = "crane/9.8.7" };
 
     const first = try report.sendPending(testing.allocator, ctx);
     try testing.expectEqual(@as(usize, 2), first.sent);
@@ -377,7 +377,7 @@ test "crash report: pending entries are sent once and recorded; one the log no l
     try testing.expect(server.waitReceived(2));
     try expectPresent(server.request(0).body, &.{ "\"value\":\"integer overflow\"", "\"filename\":\"src/a.zig\"" });
     try expectPresent(server.request(1).body, &.{ "\"type\":\"SIGSEGV\"", "\"filename\":\"src/b.zig\"" });
-    try expectPresent(server.request(0).head, &.{ "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=testkey, sentry_client=crane/0.1.0", "Content-Type: application/x-sentry-envelope" });
+    try expectPresent(server.request(0).head, &.{ "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=testkey, sentry_client=crane/9.8.7", "Content-Type: application/x-sentry-envelope" });
     const sent = try dir.read(report.sent_file_name);
     defer testing.allocator.free(sent);
     // Each sent key with its event's id; the missing one with none.
@@ -406,7 +406,7 @@ test "crash report: a refusal, a server error and a timeout leave the entry pend
     defer testing.allocator.free(dsn);
     var dir = try LogDir.init(two_entries, "2026-12-04T10:00:00Z pid=11\n");
     defer dir.deinit();
-    var ctx: report.Context = .{ .log_dir = dir.path, .dsn = dsn, .channel = "release", .client = "crane/0.1.0", .total_timeout_ms = 400 };
+    var ctx: report.Context = .{ .log_dir = dir.path, .dsn = dsn, .channel = "release", .client = "crane/9.8.7", .total_timeout_ms = 400 };
 
     // A server error.
     try testing.expectEqual(@as(usize, 1), (try report.sendPending(testing.allocator, ctx)).failed);
@@ -581,7 +581,7 @@ test "crash report: a crash with the setting on starts the reporter, whose event
     const event = server.request(0).body;
     // Chrome's model (queue 268a): the fixture's own module and its frames
     // as offsets inside it, symbolized by the server - no file or function.
-    try expectPresent(event, &.{ "\"binary\":\"cli_report_fixture\"", "\"release\":\"cli_report_fixture@0.1.0-test+deadbeef0\"", "\"type\":\"panic\"", "\"debug_meta\"", "\"addr_mode\":\"rel:0\"", "\"in_app\":true" });
+    try expectPresent(event, &.{ "\"binary\":\"cli_report_fixture\"", "\"release\":\"cli_report_fixture@9.8.7-test+deadbeef0\"", "\"type\":\"panic\"", "\"debug_meta\"", "\"addr_mode\":\"rel:0\"", "\"in_app\":true" });
     try expectAbsent(event, &.{ "secret.example", "hunter2", "could not load", m.root, "\"filename\"", "\"function\"", "report_fixture.zig" });
     try testing.expect(try m.waitSent());
     // The entry stays in the log as it always was.
@@ -757,13 +757,13 @@ test "crash report (268a): an entry with Images and Frames sends debug_meta for 
 
 test "crash report (270): a Context key or value outside the allowlist is never sent" {
     var prepared = try report.prepare(testing.allocator,
-        \\2026-12-08T07:00:36Z pid=1 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 signal: SIGABRT (Aborted)
+        \\2026-12-08T07:00:36Z pid=1 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 signal: SIGABRT (Aborted)
         \\Context: entry=evil thread=alice-secret uptime=lt1h tabs=5-9 secret=hunter2
         \\Images:
         \\  0 elf x86_64 0102030405060708090a0b0c0d0e0f1011121314 0x1000 crane
         \\Frames:
         \\  0 0x10
-    , sentry_dsn, "release", "crane/0.1.0");
+    , sentry_dsn, "release", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     try expectAbsent(prepared.body, &.{ "evil", "alice", "secret", "hunter2", "\"entry\"", "\"thread\"" });
     try expectPresent(prepared.body, &.{ "\"uptime\":\"lt1h\"", "\"tabs\":\"5-9\"" });
@@ -816,10 +816,10 @@ test "crash report (270): Crane's own checks send line 1 of their panic rebuilt 
     // A two-line panic: line 1 in the header, its `what` indented under it.
     // The event sends line 1 and the site's tags; line 2 stays in the log.
     var prepared = try report.prepare(testing.allocator,
-        \\2026-12-08T07:00:36Z pid=1 crane 0.1.0 (abc1234) ReleaseSafe macos-aarch64 panic: invariant failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry
+        \\2026-12-08T07:00:36Z pid=1 crane 9.8.7 (abc1234) ReleaseSafe macos-aarch64 panic: invariant failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry
         \\    the entry for https://secret.example/ was 7
         \\/Users/a/crane/src/dom/frame_timing.zig:734:5: 0x1 in queueLongAnimationFrameEntry (crane)
-    , sentry_dsn, "release", "crane/0.1.0");
+    , sentry_dsn, "release", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     try expectAbsent(prepared.body, &.{ "secret.example", "was 7" });
     try expectPresent(prepared.body, &.{
@@ -839,13 +839,13 @@ test "crash report (270): the reporter's copy of the checks' panic grammar is in
 }
 
 const three_entries =
-    \\2026-12-08T10:00:00Z pid=21 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\2026-12-08T10:00:00Z pid=21 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
     \\/w/crane/src/a.zig:1:1: 0x1 in f (crane)
     \\
-    \\2026-12-08T10:00:01Z pid=22 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\2026-12-08T10:00:01Z pid=22 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
     \\/w/crane/src/b.zig:2:2: 0x2 in g (crane)
     \\
-    \\2026-12-08T10:00:02Z pid=23 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\2026-12-08T10:00:02Z pid=23 crane 9.8.7 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
     \\/w/crane/src/c.zig:3:3: 0x3 in h (crane)
     \\
     \\
@@ -899,7 +899,7 @@ test "crash report (268a): when Crane's own module has no build ID, nothing coul
     // A build without a build ID (Zig's own ELF linker, a Debug build on
     // Linux, writes none): its module offsets name no debug file.
     var prepared = try report.prepare(testing.allocator,
-        \\2026-12-08T07:00:36Z pid=1 crane 0.1.0 (abc1234) Debug linux-x86_64 panic: integer overflow
+        \\2026-12-08T07:00:36Z pid=1 crane 9.8.7 (abc1234) Debug linux-x86_64 panic: integer overflow
         \\Images:
         \\  0 elf x86_64 - 0x12fa380 crane
         \\  1 elf x86_64 9851d79b1f32e900a27f8d0a68e29d750303f0c6 0x220d90 system
@@ -908,7 +908,7 @@ test "crash report (268a): when Crane's own module has no build ID, nothing coul
         \\  1 0x2a600
         \\/home/u/crane/src/dom/node.zig:10:5: 0x149d16a in remove (crane)
         \\???:?:?: 0x74d13002a600 in ??? (/usr/lib/x86_64-linux-gnu/libc.so.6)
-    , sentry_dsn, "release", "crane/0.1.0");
+    , sentry_dsn, "release", "crane/9.8.7");
     defer prepared.deinit(testing.allocator);
     try expectPresent(prepared.body, &.{ "\"function\":\"remove\"", "\"filename\":\"src/dom/node.zig\"", "\"in_app\":true" });
     try expectAbsent(prepared.body, &.{ "\"debug_meta\"", "\"addr_mode\"", "/home/u", "0x149d16a", "libc.so" });

@@ -12,7 +12,15 @@ const fetch = @import("fetch");
 const helpers = @import("edges_node_holders_helpers.zig");
 const harness = @import("editing4_harness.zig");
 
-const brands_json = "[{\"brand\":\"Not-A.Brand\",\"version\":\"99\"},{\"brand\":\"Crane\",\"version\":\"0\"},{\"brand\":\"Chromium\",\"version\":\"157\"}]";
+/// Crane's brand versions, which src/fetch/internal/user_agent.zig computes
+/// from build.zig.zon's version (its own tests pin that): the major, and the
+/// full major.minor.patch.
+const crane_major = crane_brand: {
+    for (fetch.internal.user_agent.brands) |entry| if (std.mem.eql(u8, entry.brand, "Crane")) break :crane_brand entry.version;
+    unreachable;
+};
+const crane_full = fetch.internal.user_agent.full_version;
+const brands_json = "[{\"brand\":\"Not-A.Brand\",\"version\":\"99\"},{\"brand\":\"Crane\",\"version\":\"" ++ crane_major ++ "\"},{\"brand\":\"Chromium\",\"version\":\"157\"}]";
 
 fn platformName() []const u8 {
     return switch (builtin.os.tag) {
@@ -58,7 +66,7 @@ fn highEntropyValues() !void {
     try harness.expectEval(page, "order.join()", "microtask,values");
     const arch = if (builtin.cpu.arch == .aarch64) "arm" else "x86";
     var buffer: [1024]u8 = undefined;
-    const expected = try std.fmt.bufPrint(&buffer, "{{\"architecture\":\"{s}\",\"bitness\":\"64\",\"brands\":{s},\"formFactors\":[\"Desktop\"],\"fullVersionList\":[{{\"brand\":\"Not-A.Brand\",\"version\":\"99.0.0.0\"}},{{\"brand\":\"Crane\",\"version\":\"0.1\"}},{{\"brand\":\"Chromium\",\"version\":\"157.0.0.0\"}}],\"mobile\":false,\"model\":\"\",\"platform\":\"{s}\",\"platformVersion\":\"\",\"uaFullVersion\":\"0.1\",\"wow64\":false}}", .{ arch, brands_json, platformName() });
+    const expected = try std.fmt.bufPrint(&buffer, "{{\"architecture\":\"{s}\",\"bitness\":\"64\",\"brands\":{s},\"formFactors\":[\"Desktop\"],\"fullVersionList\":[{{\"brand\":\"Not-A.Brand\",\"version\":\"99.0.0.0\"}},{{\"brand\":\"Crane\",\"version\":\"{s}\"}},{{\"brand\":\"Chromium\",\"version\":\"157.0.0.0\"}}],\"mobile\":false,\"model\":\"\",\"platform\":\"{s}\",\"platformVersion\":\"\",\"uaFullVersion\":\"{s}\",\"wow64\":false}}", .{ arch, brands_json, crane_full, platformName(), crane_full });
     try harness.expectEval(page, "result", expected);
     // Only the hints asked for, beside brands, mobile and platform.
     try page.run(
