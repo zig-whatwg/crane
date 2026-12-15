@@ -39,7 +39,7 @@ const testing = std.testing;
 const browser = @import("browser");
 const devtools = @import("devtools");
 const cdp = @import("cdp_client.zig");
-const platform = @import("platform");
+const give_up = @import("give_up");
 
 const Parsed = std.json.Parsed(std.json.Value);
 
@@ -97,21 +97,20 @@ const Log = struct {
         self.items.deinit(testing.allocator);
     }
 
-    /// Read until the answer to `id` - kept as the last item - within a
-    /// minute: a wait past it prints what came and fails, naming the id.
+    /// Read until the answer to `id` - kept as the last item - within the
+    /// give-up limit: a wait past it prints what came and fails, naming the id.
     fn until(self: *Log, client: *cdp.Client, id: i64) !void {
-        const deadline = platform.monotonicMillis() + 60_000;
+        const deadline = give_up.Deadline.default();
         while (true) {
             if (client.queued.items.len == 0 and client.pending.items.len == 0) {
-                const left = deadline - platform.monotonicMillis();
-                if (left <= 0) {
-                    std.debug.print("no answer to #{d} in 60 s; the last messages:\n", .{id});
+                if (deadline.expired()) {
+                    std.debug.print("no answer to #{d} in {d} ms; the last messages:\n", .{ id, give_up.default_ms });
                     const from = self.items.items.len -| 12;
                     for (self.items.items[from..]) |p| std.debug.print("  {f}\n", .{std.json.fmt(p.value, .{})});
                     return error.NoAnswerInTime;
                 }
                 var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
-                if ((std.posix.poll(&ready, @intCast(@min(left, 200))) catch 0) == 0) continue;
+                if ((std.posix.poll(&ready, 200) catch 0) == 0) continue;
             }
             const text = (try client.receive()) orelse return error.ConnectionClosed;
             defer testing.allocator.free(text);
@@ -182,7 +181,7 @@ fn expectAnsweredWith(log: *const Log, id: i64, what: []const u8, ok: bool) !voi
 fn evaluateOn(client: *cdp.Client, session: []const u8, expression: []const u8, expected: []const u8) !void {
     var buffer: [512]u8 = undefined;
     const params = try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{expression});
-    const deadline = platform.monotonicMillis() + 30_000;
+    const deadline = give_up.Deadline.default();
     var last_buffer: [512]u8 = undefined;
     var last: []const u8 = "no answer";
     while (true) {
@@ -190,7 +189,7 @@ fn evaluateOn(client: *cdp.Client, session: []const u8, expression: []const u8, 
         defer answer.deinit();
         if (std.mem.eql(u8, cdp.stringAt(answer.value, "result.result.value") orelse "", expected)) return;
         last = std.fmt.bufPrint(&last_buffer, "{f}", .{std.json.fmt(answer.value, .{})}) catch "an answer too long to show";
-        if (platform.monotonicMillis() >= deadline) {
+        if (deadline.expired()) {
             std.debug.print("{s} never evaluated to {s}; the last answer: {s}\n", .{ expression, expected, last });
             return error.NeverEvaluated;
         }
