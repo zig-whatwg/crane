@@ -3523,13 +3523,18 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_changes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/changes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_notices", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notices.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "crane_channel", .module = release_channel },
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
-            // a change to the script re-runs the tests.
+            // a change to the script re-runs the tests. And the notices every
+            // release asset ships, held to build.zig.zon's packages by
+            // tests/release/notices_test.zig.
             .{ .name = "release_fixtures", .module = release_fixtures: {
                 const options = b.addOptions();
                 options.addOptionPath("install_script", b.path("install"));
+                options.addOptionPath("notices", b.path("THIRD_PARTY_NOTICES.md"));
+                options.addOptionPath("zon", b.path("build.zig.zon"));
                 options.addOptionPath("nightly_unit", b.path("tools/release/systemd/crane-nightly.service"));
                 break :release_fixtures options.createModule();
             } },
