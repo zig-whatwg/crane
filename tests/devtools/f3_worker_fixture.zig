@@ -8,19 +8,13 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("f3_worker_site.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
 pub const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
-
-/// How long an event may take before the test fails: only a failure's bound
-/// (an event that never comes), never a wait for work to happen - each
-/// round of the wait is a devtools-thread round trip, and the event is
-/// taken the round it is there.
-pub const event_deadline_ms = 60_000;
 
 pub const Fixture = struct {
     allocator: std.mem.Allocator,
@@ -201,7 +195,7 @@ pub const Fixture = struct {
     /// `awaitEvent`: what an order test reads.
     pub fn awaitFirstOf(self: *Fixture, methods: []const []const u8, session: ?[]const u8, target_type: ?[]const u8) !std.json.Parsed(std.json.Value) {
         const client = self.client.?;
-        const deadline = platform.monotonicMillis() + event_deadline_ms;
+        const deadline = give_up.Deadline.default();
         while (true) {
             var i: usize = 0;
             while (i < client.queued.items.len) : (i += 1) {
@@ -212,8 +206,8 @@ pub const Fixture = struct {
                 }
                 parsed.deinit();
             }
-            if (platform.monotonicMillis() >= deadline) {
-                std.debug.print("no {s} on session \"{s}\" in {d} ms\n", .{ methods[0], session orelse "(any)", event_deadline_ms });
+            if (deadline.expired()) {
+                std.debug.print("no {s} on session \"{s}\" in {d} ms\n", .{ methods[0], session orelse "(any)", give_up.default_ms });
                 return error.EventNeverCame;
             }
             const r = try client.call("Browser.getVersion", "{}", "");
