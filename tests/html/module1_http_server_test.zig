@@ -4,6 +4,7 @@
 //! releases cannot keep a connection, or the process, waiting.
 const std = @import("std");
 const clock = @import("clock");
+const give_up = @import("give_up");
 const http = @import("module1_http_server.zig");
 
 const routes = [_]http.Route{
@@ -27,9 +28,9 @@ fn send(server: *const http.Server, path: []const u8) !std.Io.net.Stream {
 
 /// Wait until the server has counted `n` requests for `path`.
 fn waitForCount(server: *const http.Server, path: []const u8, n: u32) !void {
-    const deadline = clock.monotonicMillis() + limit_ms;
+    const deadline = give_up.Deadline.default();
     while (server.count(path) < n) {
-        if (clock.monotonicMillis() >= deadline) return error.TestRequestNeverArrived;
+        if (deadline.expired()) return error.TestRequestNeverArrived;
         clock.sleep(std.time.ns_per_ms);
     }
 }
