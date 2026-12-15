@@ -155,6 +155,10 @@ pub const DOMMatrixReadOnly = struct {
         pub const lazy_properties = webidl.exposure.attributes("DOMMatrixReadOnly", implemented, .{});
 
         pub const has_constructor = implemented.call_constructor;
+        /// Member-level [Exposed] overrides; unlisted members inherit the interface.
+        pub const exposed_members = .{
+            .{ "toString", .{"Window"} },
+        };
     };
 
     pub const State = runtime.FlattenedState(

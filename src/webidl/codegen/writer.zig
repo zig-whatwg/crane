@@ -469,11 +469,20 @@ pub fn writeExposedMembers(writer: anytype, attributes: []const types.Attribute,
         var entries: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
         defer entries.deinit();
         for (attributes) |attr| {
-            if (attr.static == static) try writeMemberExposure(&entries.writer, &names, attr.name, attr.extAttrs);
+            if (attr.static != static) continue;
+            try writeMemberExposure(&entries.writer, &names, attr.name, attr.extAttrs);
+            // A `stringifier attribute`'s toString (below) shares its exposure.
+            if (hasExtendedAttribute(attr.extAttrs, "Stringifier")) try writeMemberExposure(&entries.writer, &names, "toString", attr.extAttrs);
         }
         for (operations) |op| {
-            const name = op.name orelse continue;
-            if (op.static == static) try writeMemberExposure(&entries.writer, &names, name, op.extAttrs);
+            if (op.static != static) continue;
+            if (op.name) |name| try writeMemberExposure(&entries.writer, &names, name, op.extAttrs);
+            // WebIDL 3.7.8: "If the interface has an exposed stringifier",
+            // there is a "toString" property - so a stringifier's [Exposed]
+            // is toString's, with or without an identifier of its own
+            // (Geometry 1's `[Exposed=Window] stringifier;` in a Window and
+            // Worker interface: no toString in a worker).
+            if (op.special == .stringifier) try writeMemberExposure(&entries.writer, &names, "toString", op.extAttrs);
         }
         // Constants occur on both the interface object and its prototype.
         for (constants) |constant| try writeMemberExposure(&entries.writer, &names, constant.name, constant.extAttrs);
