@@ -647,6 +647,12 @@ pub const AgentOptions = struct {
     /// (`HostHooks.scriptExceededMemoryLimit`). Null, the default: the
     /// engine's own ceiling, which it sizes from the machine's memory - the
     /// agent is still killed, not the process, when it reaches that one.
+    /// Where the engine keeps every agent's heap in one reservation of the
+    /// process (V8's pointer-compression cage), the limit is a ceiling the
+    /// agent grows to only as the process's budget for that reservation
+    /// grants it: an agent the budget cannot hold is killed the same way,
+    /// below its limit, and one it cannot start fails `createAgent` with
+    /// OutOfMemory (GH #422).
     memory_limit: ?usize = null,
 };
 
@@ -844,7 +850,9 @@ pub const HostHooks = struct {
     recordTimingInfoForPromiseResolver: ?*const fn (host: ?*anyopaque, realm: Context, kind: PromiseResolverKind) void = null,
     /// HTML 8.1.4.5 "Killing scripts" [memory_limit]: `agent`'s script
     /// reached the agent's memory limit (AgentOptions.memory_limit, or the
-    /// engine's own ceiling), and the engine has aborted it without an
+    /// engine's own ceiling, or what the process's budget for the engine's
+    /// one heap reservation could grant it - GH #422), and the engine has
+    /// aborted it without an
     /// exception - for good: from now on every script, callback and
     /// microtask the host asks the agent to run is aborted before its first
     /// statement, and the agent's end drops its microtask queues unrun. The
@@ -1353,7 +1361,10 @@ pub const Capabilities = struct {
     /// through `HostHooks.scriptExceededMemoryLimit`, instead of the engine
     /// ending the process. Native: V8's NearHeapLimitCallback with
     /// Isolate::TerminateExecution, as Node ends a worker whose isolate
-    /// reaches its resourceLimits (GH #418). Unsupported: the option is
+    /// reaches its resourceLimits (GH #418); every agent's ceiling is a
+    /// grant from the process's budget for V8's one pointer-compression
+    /// cage, so agents together never exhaust it (cage_budget.zig, GH
+    /// #422). Unsupported: the option is
     /// ignored and the hook is never called - an agent that exhausts the
     /// engine's heap ends as the engine ends it (JavaScriptCore's public C
     /// API sets no heap limit and reports none; QuickJS's JS_SetMemoryLimit
@@ -3272,6 +3283,11 @@ pub inline fn completionOf(realm: Context, steps: *const fn (data: ?*anyopaque) 
 ///   propagated.
 /// - `error.ExceptionPending`, and `steps` does not run: the agent is
 ///   terminating - `end` does the same as for NotSupported.
+/// - A termination that begins while `steps` run is no error: they ran. It
+///   stays in force for the caller's script to unwind, and what was set aside
+///   is not made pending again (the termination ends the script it belonged
+///   to). An error always means the steps did not run - a [CEReactions] end
+///   told otherwise pops its scope a second time (GH #468).
 pub inline fn withPendingExceptionSetAside(agent: *Agent, steps: *const fn (data: ?*anyopaque) void, data: ?*anyopaque) Error!void {
     return impl.withPendingExceptionSetAside(agent, steps, data);
 }

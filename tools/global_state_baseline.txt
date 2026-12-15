@@ -87,7 +87,7 @@ src/dom/indexeddb.zig transactions 1 G H decl:767da84fdc7ee6d5
 src/dom/inspector_probes.zig adopted_browsers 1 G P-res decl:6160991ba0a1e2bb
 src/dom/inspector_probes.zig enabled_agents 1 G P-res decl:6160991ba0a1e2bb
 src/dom/instance_bridge.zig implementation 1 G H decl:ff436fb405f84ffb
-src/dom/intersection_targets.zig implementation 1 G H decl:ff436fb405f84ffb
+src/dom/intersection_targets.zig implementation 1 G H decl:84cd7ffb71723c2b
 src/dom/live_collections.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/local_event_steps.zig steps 1 G H decl:fd0ef800b557e170
 src/dom/media_elements.zig implementation 1 G H decl:ff436fb405f84ffb
@@ -130,6 +130,7 @@ src/dom/shadow_hosts.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/slot_helpers.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/smil/document_animations.zig animation_steps 1 G H decl:2e606c3bfe010a7c
 src/dom/smil/document_animations.zig svg_steps 1 G H decl:8853db032546469f
+src/dom/storage_events.zig fire_steps 1 G H decl:b2ed87ec23cc472f
 src/dom/streams_transform.zig generic_transform_getters 1 G H decl:b9fe4837d42aceb8
 src/dom/string_lists.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/style/hooks.zig hooks 1 G P-res decl:25197d739fa0326e
@@ -166,6 +167,7 @@ src/fetch/algorithms/scheme_fetch.zig blob_resolver 1 G H decl:485ae4e747cdbb77
 src/fetch/network/curl_backend.zig global_init_count 1 G P-res decl:3796f88280404836
 src/fetch/network/curl_backend.zig global_init_mutex 1 G P-res decl:ee0617868871b920
 src/hr_time/time_origin.zig process_estimated_epoch 1 G H decl:945b337a3b018270
+src/html/async_clipboard.zig item_steps 1 G H decl:4477c94f658a3032
 src/html/script_element.zig implementation 1 G H decl:45aced4b1dd40454
 src/html/style_sheet_loading.zig next_id 1 G I/engine decl:c14518b5d31b8ea0
 src/html/web_locks/lock_managers.zig implementation 1 G H decl:ff436fb405f84ffb
@@ -184,6 +186,7 @@ src/runtime/browser_scope.zig live_scopes 1 G P-res decl:224489c067b5c8fe
 src/runtime/browser_scope.zig standalone_scope 1 G P-res decl:900c140c0fed34c8
 src/runtime/ce_reactions.zig hooks 1 G H decl:1fe1b0ac7507f38b
 src/runtime/cleanup_coordinator.zig active_coordinator 1 TL C decl:30416084c34bdb90
+src/runtime/engines/v8/cage_budget.zig budget 1 G P-res decl:ec71111f5c66c4ff
 src/runtime/engines/v8/external_references.zig runtime_refs 1 G P-const decl:015c834d8ed6a3bf
 src/runtime/engines/v8/external_references.zig runtime_registration 1 G P-res decl:39a33348bd4d2e2e
 src/runtime/engines/v8/isolate_ownership.zig check_count 1 G D decl:224489c067b5c8fe

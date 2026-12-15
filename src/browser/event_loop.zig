@@ -386,13 +386,24 @@ pub const EventLoop = struct {
     /// the Browser's heap (allocator-hardening batch B: the heap's
     /// reservation goes with its Browser).
     pub fn initWithClock(agent: *engine.Agent, allocator: Allocator, browser_clock: platform.BrowserClock, sink_allocator: Allocator) !Self {
+        const sink = try runtime.TaskSink.create(sink_allocator);
+        errdefer sink.release();
+        return initWithClockAndSink(agent, allocator, browser_clock, sink);
+    }
+
+    /// `initWithClock`, with the cross-thread sink made by the caller and
+    /// given to this loop: the loop takes the caller's reference (`deinit`
+    /// releases it); on an error it takes nothing. A Browser makes its sink
+    /// before its window agent so the agent is made with it
+    /// (AgentOptions.engine_task_sink): what the engine posts for the agent
+    /// from another thread then wakes this loop (GH #469), as a worker's
+    /// loop exists before its agent (html/worker_host.zig).
+    pub fn initWithClockAndSink(agent: *engine.Agent, allocator: Allocator, browser_clock: platform.BrowserClock, sink: *runtime.TaskSink) !Self {
         const timer_mgr = try TimerManager.initWithClock(allocator, .{
             .context = browser_clock.context,
             .monotonic_now = browser_clock.monotonic_now,
         });
         errdefer timer_mgr.deinit();
-        const sink = try runtime.TaskSink.create(sink_allocator);
-        errdefer sink.release();
 
         return .{
             .agent = agent,

@@ -1721,6 +1721,11 @@ void v8_RunInBindingCatchScope(Isolate* isolate, void (*body)(void*), void* data
 /// catches it again; the dispatch's exit ReThrow()s it as before). The steps
 /// run under a TryCatch of their own, so whatever they leave pending is
 /// cleared, never restored in the operation's place. 0: the steps ran.
+/// 1: the steps ran, and a termination began inside them: it stays in force
+/// (ReThrow hands it on to the binding's scope), and what was set aside is
+/// not made pending again - the termination ends the script it belonged to.
+/// The caller must not run or undo the steps a second time: GH #468, a
+/// [CEReactions] end told "did not run" here popped its scope again.
 /// -1: an exception is pending that no binding catch scope holds - V8 cannot
 /// reach it; the steps did not run and it stays pending. -2: the isolate is
 /// terminating; the steps did not run.
@@ -1742,7 +1747,7 @@ int v8_WithBindingExceptionSetAside(Isolate* isolate, void (*steps)(void*), void
         steps(data);
         if (steps_guard.HasCaught() && steps_guard.HasTerminated()) {
             steps_guard.ReThrow();
-            return -2;
+            return 1;
         }
     }
     if (!saved.IsEmpty()) isolate->ThrowException(saved);
@@ -21430,6 +21435,64 @@ void v8_Isolate_AddNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallback
 /// where the callback last put it. On the isolate's thread.
 void v8_Isolate_RemoveNearHeapLimitCallback(Isolate* isolate, NearHeapLimitCallback callback, size_t heap_limit) {
     if (isolate) isolate->RemoveNearHeapLimitCallback(callback, heap_limit);
+}
+
+/// [memory_limit] The cage budget's figures (cage_budget.zig; GH #422):
+/// HeapStatistics heap_size_limit (15.7.112.43 src/api/api.cc:10576,
+/// Heap::MaxReserved) and used_heap_size. On the isolate's thread.
+void v8_Isolate_HeapSizeLimit(Isolate* isolate, size_t* heap_size_limit, size_t* used) {
+    *heap_size_limit = 0;
+    *used = 0;
+    if (!isolate) return;
+    HeapStatistics stats;
+    isolate->GetHeapStatistics(&stats);
+    *heap_size_limit = stats.heap_size_limit();
+    *used = stats.used_heap_size();
+}
+
+/// [memory_limit] The new space's capacity - a semispace's allocatable
+/// bytes at its current size - from its HeapSpaceStatistics (used plus
+/// available: SemiSpaceNewSpace::Capacity, src/heap/new-spaces.h). The new
+/// space is the second space V8 lists, after the read-only one, so the loop
+/// asks one or two. On the isolate's thread.
+size_t v8_Isolate_YoungSemispace(Isolate* isolate) {
+    if (!isolate) return 0;
+    for (size_t i = 0; i < isolate->NumberOfHeapSpaces(); i++) {
+        HeapSpaceStatistics statistics;
+        if (!isolate->GetHeapSpaceStatistics(&statistics, i)) continue;
+        if (strcmp(statistics.space_name(), "new_space") == 0) return statistics.space_used_size() + statistics.space_available_size();
+    }
+    return 0;
+}
+
+/// [memory_limit] The cage budget's epilogue (memory_limit.zig), after every
+/// scavenge, minor mark-sweep and full collection. GCType and
+/// GCCallbackFlags are int-sized enums, so the Zig callback's int
+/// parameters are the same call.
+typedef void (*CraneCollectionEpilogue)(Isolate*, int, int, void*);
+void v8_Isolate_AddCollectionEpilogue(Isolate* isolate, CraneCollectionEpilogue callback, void* data) {
+    if (!isolate) return;
+    isolate->AddGCEpilogueCallback(reinterpret_cast<Isolate::GCCallbackWithData>(callback), data,
+                                   static_cast<GCType>(kGCTypeScavenge | kGCTypeMinorMarkSweep | kGCTypeMarkSweepCompact));
+}
+
+void v8_Isolate_RemoveCollectionEpilogue(Isolate* isolate, CraneCollectionEpilogue callback, void* data) {
+    if (isolate) isolate->RemoveGCEpilogueCallback(reinterpret_cast<Isolate::GCCallbackWithData>(callback), data);
+}
+
+/// [memory_limit] The cage budget's nudge (protocol_agents.zig nudgeAgents;
+/// [ruling oom422-4]): a MODERATE memory-pressure notice, sent from the
+/// thread of the agent that asked - never `isolate`'s own. V8 allows that:
+/// "It is allowed to call this function from another thread while the
+/// isolate is executing long running JavaScript code" (15.7.112.43
+/// include/v8-isolate.h:871-877), and off the isolate's thread it only
+/// requests a collection interrupt and posts a MemoryPressureInterruptTask to
+/// the isolate's own task runner (src/heap/heap.cc:4087
+/// Heap::MemoryPressureNotification), whose incremental collection then runs
+/// on the isolate's thread. So no CollectingScope (a current-thread notion,
+/// v8_Isolate_MemoryPressureNotification's): nothing collects here.
+void v8_Isolate_NudgeMemoryPressure(Isolate* isolate) {
+    if (isolate) isolate->MemoryPressureNotification(MemoryPressureLevel::kModerate);
 }
 
 bool v8_Isolate_IsExecutionTerminating(Isolate* isolate) {

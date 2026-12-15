@@ -325,6 +325,40 @@ test "nested: a reaction's member that throws is set aside and rethrown at its o
     try std.testing.expectEqual(@as(i32, 1), try evalInt("globalThis.reported === globalThis.innerError ? 1 : 0"));
 }
 
+/// `abortAgent()`: engine.abortRunningScript on the agent, as a navigation's
+/// abort or a script deadline asks it.
+fn abortSteps(data: ?*anyopaque, _: []const runtime.JSValue) runtime.EngineError!runtime.JSValue {
+    engine.abortRunningScript(@ptrCast(@alignCast(data.?)));
+    return .undefined;
+}
+
+test "a termination that begins in the steps: they ran - never reported as steps that did not run (GH #468)" {
+    defer test_agent.close();
+    const r = try realm();
+    defer clearKept();
+    var abort_function: runtime.BuiltinFunction = .{ .steps = abortSteps, .data = r.agent.? };
+    try engine.defineBuiltinFunction(r, "abortAgent", 0, &abort_function);
+    // The reaction spins once it has asked for the abort, so the termination
+    // begins inside the steps. They ran: a caller told otherwise pops its
+    // [CEReactions] scope a second time (the steps already popped it).
+    try std.testing.expectError(error.RunFailed, eval("BceCEReactionsProbe.mutate(undefined, () => { abortAgent(); for (;;) {} }); 1"));
+    engine.resumeScripts(r.agent.?);
+    try std.testing.expectEqual(Outcome.ran, last_outcome);
+    // The same with the member's own exception set aside: the termination
+    // ends the script it belonged to, and the steps ran.
+    clearKept();
+    try std.testing.expectError(error.RunFailed, eval("BceCEReactionsProbe.mutate(new Error('member'), () => { abortAgent(); for (;;) {} }); 1"));
+    engine.resumeScripts(r.agent.?);
+    try std.testing.expectEqual(Outcome.ran, last_outcome);
+    // The isolate runs script again, with nothing left pending.
+    try std.testing.expectEqual(@as(i32, 1), try evalInt(
+        \\(() => {
+        \\  let ran = 0;
+        \\  return BceCEReactionsProbe.mutate(undefined, () => { ran++; }) === 42 && ran === 1 ? 1 : 0;
+        \\})()
+    ));
+}
+
 test "outside a binding catch scope a pending exception is NotSupported: the steps do not run, and it stays pending" {
     defer test_agent.close();
     _ = try realm();
