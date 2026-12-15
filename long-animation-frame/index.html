@@ -273,8 +273,8 @@
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-paint-mixin.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>paint-<wbr>mixin.<wbr>html</code></a></dd></div>
 </dl>
 <div class="note" role="note"><p class="note-label">Exempt from the 0.1 gate until a renderer answers geometry</p>
-<p>the test asserts the entry&#39;s paint timing (paintTime/presentationTime) equals the frame&#39;s; a frame&#39;s paint and presentation timestamps come from the renderer that paints and presents it, and Crane presents nothing, so the PaintTimingMixin reads 0 (Paint Timing: a UA with no implementation-defined presentation time) ([ruling loaf1-8]; renderer output, not a layout box - stated to the user 11-29)</p>
-<dl class="evidence"><div><dt>Failing assertion</dt><dd>FAIL: A LoAF that generates a frame should have paintTime/presentationTime - assert_equals: expected 366.375 but got 0</dd></div></dl>
+<p>the test asserts paintTime == startTime + duration, then presentationTime &gt; paintTime; Crane&#39;s paintTime is the rendering update end time and passes the first, but presentationTime is a frame&#39;s presentation timestamp, which comes from the renderer that presents it, and Crane presents nothing, so the getter returns the paint timing info&#39;s implementation-defined presentation time, null (Paint Timing, PaintTimingMixin: &quot;implementation-defined presentation time: null or a DOMHighResTimeStamp&quot;; the presentationTime getter returns it), and assert_greater_than(null, ...) fails ([ruling loaf1-8]; renderer output, not a layout box - stated to the user 11-29; evidence updated [ruling blk10-2]: base 7f92cb27a3 A/B store part 001 and main 5ea0711a5, production runner)</p>
+<dl class="evidence"><div><dt>Failing assertion</dt><dd>FAIL: A LoAF that generates a frame should have paintTime/presentationTime - assert_greater_than: expected a number but got a &quot;object&quot;</dd></div></dl>
 </div>
 <div class="run">
 <ol class="subtests">
@@ -575,7 +575,7 @@
 <li class="toc-suite"><a href="../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../css/"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

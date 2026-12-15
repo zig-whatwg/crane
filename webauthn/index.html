@@ -21,8 +21,8 @@
 <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Crane WPT results</a></li><li aria-current="page"><code>webauthn/</code></li></ol></nav>
 <h1 class="page-title"><span class="secno">66</span><code>webauthn/</code></h1>
 <div class="figures" role="group" aria-label="webauthn/">
-<p class="figures-main"><span class="fg-pass">426</span><span class="fg-of"> / 435</span> <span class="fg-label">WPT subtests passing</span></p>
-<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>9</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>54</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+<p class="figures-main"><span class="fg-pass">427</span><span class="fg-of"> / 435</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>8</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>54</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
 </div>
 <p class="figures-ref"><span class="ref-name">Chrome</span> <span class="quiet">none reported</span> WPT subtests passing on the same files, <span class="quiet">none blocking</span>, <span class="quiet">54 without a result</span></p>
 </header>
@@ -30,8 +30,8 @@
 <aside class="box conf" aria-label="Conformance of webauthn/">
 <div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">54 files</span></div>
 <div class="conf-body">
-<div class="meter" role="img" aria-label="50 clean, 3 with failures, 0 blocking, 0 with no subtests, 0 not run, 1 exempt, of 54 files"><span class="m-clean" style="width:92.593%"></span><span class="m-partial" style="width:5.556%"></span><span class="m-exempt" style="width:1.852%"></span></div>
-<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>50</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>3</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div><div><dt><span class="key key-exempt"></span>Exempt</dt><dd>1</dd></div></dl>
+<div class="meter" role="img" aria-label="51 clean, 2 with failures, 0 blocking, 0 with no subtests, 0 not run, 1 exempt, of 54 files"><span class="m-clean" style="width:94.444%"></span><span class="m-partial" style="width:3.704%"></span><span class="m-exempt" style="width:1.852%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>51</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>2</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div><div><dt><span class="key key-exempt"></span>Exempt</dt><dd>1</dd></div></dl>
 </div>
 </aside>
 <div class="box tests">
@@ -584,18 +584,15 @@
 </div>
 </div>
 </details>
-<details class="tf" id="public-key-credential-creation-options-from-json.https.window.js" data-gate="partial" data-pass="3" data-of="4" data-failed="1"><summary><span class="tf-name"><code>public-<wbr>key-<wbr>credential-<wbr>creation-<wbr>options-<wbr>from-<wbr>json.<wbr>https.<wbr>window.<wbr>js</code></span><span class="tf-n"><b>3</b> / 4<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<details class="tf" id="public-key-credential-creation-options-from-json.https.window.js" data-gate="clean" data-pass="4" data-of="4" data-failed="0"><summary><span class="tf-name"><code>public-<wbr>key-<wbr>credential-<wbr>creation-<wbr>options-<wbr>from-<wbr>json.<wbr>https.<wbr>window.<wbr>js</code></span><span class="tf-n"><b>4</b> / 4<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
 <div class="tf-body">
 <dl class="file-meta">
-<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/webauthn/public-key-credential-creation-options-from-json.https.window.js"><code>webauthn/<wbr>public-<wbr>key-<wbr>credential-<wbr>creation-<wbr>options-<wbr>from-<wbr>json.<wbr>https.<wbr>window.<wbr>js</code></a></dd></div>
 </dl>
 <div class="run">
-<ol class="subtests">
-<li class="sub s-fail" id="s-3922461c7387"><details><summary><span class="mark">FAIL</span><span class="sub-name">parseCreationOptionsFromJSON() with extensions</span></summary><pre class="msg">assert_equals: expected true but got false</pre></details><a class="self" href="#s-3922461c7387" aria-label="Link to this subtest">&para;</a></li>
-</ol>
-<details class="passing"><summary>3 passing subtests</summary><ol class="pass-list"><li>parseCreationOptionsFromJSON()</li><li>parseCreationOptionsFromJSON() throws EncodingError</li><li>parseCreationOptionsFromJSON() with duplicated hints</li></ol></details>
+<details class="passing"><summary>4 passing subtests</summary><ol class="pass-list"><li>parseCreationOptionsFromJSON()</li><li>parseCreationOptionsFromJSON() throws EncodingError</li><li>parseCreationOptionsFromJSON() with extensions</li><li>parseCreationOptionsFromJSON() with duplicated hints</li></ol></details>
 </div>
 </div>
 </details>
@@ -734,7 +731,7 @@
 <li class="toc-suite"><a href="../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../css/"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

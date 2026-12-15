@@ -21,8 +21,8 @@
 <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Crane WPT results</a></li><li><a href="../../css/"><code>css/</code></a></li><li aria-current="page"><code>css-<wbr>writing-<wbr>modes/</code></li></ol></nav>
 <h1 class="page-title"><span class="secno">16.67</span><code>css/<wbr>css-<wbr>writing-<wbr>modes/</code></h1>
 <div class="figures" role="group" aria-label="css/css-writing-modes/">
-<p class="figures-main"><span class="fg-pass">135</span><span class="fg-of"> / 137</span> <span class="fg-label">WPT subtests passing</span></p>
-<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>2</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>30</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+<p class="figures-main"><span class="fg-pass">137</span><span class="fg-of"> / 137</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div><dt>Failed</dt><dd>0</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>30</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
 </div>
 <p class="figures-ref"><span class="ref-name">Chrome</span> <b>137</b> / 137 WPT subtests passing on the same files, <span class="quiet">none blocking</span></p>
 </header>
@@ -30,8 +30,8 @@
 <aside class="box conf" aria-label="Conformance of css/css-writing-modes/">
 <div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">30 files</span></div>
 <div class="conf-body">
-<div class="meter" role="img" aria-label="29 clean, 1 with failures, 0 blocking, 0 with no subtests, 0 not run, of 30 files"><span class="m-clean" style="width:96.667%"></span><span class="m-partial" style="width:3.333%"></span></div>
-<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>29</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>1</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div></dl>
+<div class="meter" role="img" aria-label="30 clean, 0 with failures, 0 blocking, 0 with no subtests, 0 not run, of 30 files"><span class="m-clean" style="width:100.000%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>30</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>0</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div></dl>
 </div>
 </aside>
 <div class="box tests">
@@ -213,19 +213,15 @@
 </div>
 </div>
 </details>
-<details class="tf" id="writing-mode-parsing-svg1-001.html" data-gate="partial" data-pass="4" data-of="6" data-failed="2" data-ref-pass="6" data-ref-of="6"><summary><span class="tf-name"><code>writing-<wbr>mode-<wbr>parsing-<wbr>svg1-<wbr>001.<wbr>html</code></span><span class="tf-n"><b>4</b> / 6<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>6</b> / 6</span><span class="tf-fail"><span class="fail">2</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<details class="tf" id="writing-mode-parsing-svg1-001.html" data-gate="clean" data-pass="6" data-of="6" data-failed="0" data-ref-pass="6" data-ref-of="6"><summary><span class="tf-name"><code>writing-<wbr>mode-<wbr>parsing-<wbr>svg1-<wbr>001.<wbr>html</code></span><span class="tf-n"><b>6</b> / 6<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>6</b> / 6</span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
 <div class="tf-body">
 <dl class="file-meta">
-<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Chrome</dt><dd><span class="gate gate-clean">Clean</span> <b>6</b> / 6 WPT subtests passing <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/css/css-writing-modes/writing-mode-parsing-svg1-001.html"><code>css/<wbr>css-<wbr>writing-<wbr>modes/<wbr>writing-<wbr>mode-<wbr>parsing-<wbr>svg1-<wbr>001.<wbr>html</code></a></dd></div>
 </dl>
 <div class="run">
-<ol class="subtests">
-<li class="sub s-fail" id="s-1f08caf5c103"><details><summary><span class="mark">FAIL</span><span class="sub-name">writing-mode: tb</span></summary><pre class="msg">assert_equals: expected &quot;vertical-rl&quot; but got &quot;horizontal-tb&quot;</pre></details><a class="self" href="#s-1f08caf5c103" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-1cc10305ce98"><details><summary><span class="mark">FAIL</span><span class="sub-name">writing-mode: tb-rl</span></summary><pre class="msg">assert_equals: expected &quot;vertical-rl&quot; but got &quot;horizontal-tb&quot;</pre></details><a class="self" href="#s-1cc10305ce98" aria-label="Link to this subtest">&para;</a></li>
-</ol>
-<details class="passing"><summary>4 passing subtests</summary><ol class="pass-list"><li>writing-mode: lr</li><li>writing-mode: lr-tb</li><li>writing-mode: rl</li><li>writing-mode: rl-tb</li></ol></details>
+<details class="passing"><summary>6 passing subtests</summary><ol class="pass-list"><li>writing-mode: lr</li><li>writing-mode: lr-tb</li><li>writing-mode: rl</li><li>writing-mode: rl-tb</li><li>writing-mode: tb</li><li>writing-mode: tb-rl</li></ol></details>
 </div>
 </div>
 </details>
@@ -256,7 +252,7 @@
 <li class="toc-suite"><a href="../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../../css/" aria-current="page"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

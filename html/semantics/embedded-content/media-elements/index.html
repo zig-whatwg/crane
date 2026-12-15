@@ -939,8 +939,8 @@
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/html/semantics/embedded-content/media-elements/src_object_blob.html"><code>html/<wbr>semantics/<wbr>embedded-<wbr>content/<wbr>media-<wbr>elements/<wbr>src_<wbr>object_<wbr>blob.<wbr>html</code></a></dd></div>
 </dl>
 <div class="note" role="note"><p class="note-label">Exempt from the 0.1 gate until a decoder plays its media</p>
-<p>plays a video from a Blob of the MP4; it is not decoded, so the element never plays</p>
-<dl class="evidence"><div><dt>Media</dt><dd>/media/movie_5.mp4 as a Blob (video/mp4)</dd></div><div><dt>Failing assertion</dt><dd>TIMEOUT: HTMLMediaElement.srcObject blob - Test timed out</dd></div></dl>
+<p>plays a video from a Blob of the MP4; it is not decoded, so the element never plays: video.play()&#39;s promise rejects (nothing can play) and the test has no catch, so the harness reads an unhandled rejection, and the ended event the subtest waits for never fires</p>
+<dl class="evidence"><div><dt>Media</dt><dd>/media/movie_5.mp4 as a Blob (video/mp4)</dd></div><div><dt>Failing assertion</dt><dd>ERROR: Unhandled rejection (video.play() rejected: MP4 not decoded); TIMEOUT: HTMLMediaElement.srcObject blob - Test timed out</dd></div></dl>
 </div>
 <div class="harness"><p class="harness-label">Harness message</p><pre class="msg">Unhandled rejection</pre></div>
 <div class="run">
@@ -1048,7 +1048,7 @@
 <li class="toc-suite"><a href="../../../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../../../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../../../../css/"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../../../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

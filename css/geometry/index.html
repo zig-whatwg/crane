@@ -21,8 +21,8 @@
 <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Crane WPT results</a></li><li><a href="../../css/"><code>css/</code></a></li><li aria-current="page"><code>geometry/</code></li></ol></nav>
 <h1 class="page-title"><span class="secno">16.72</span><code>css/<wbr>geometry/</code></h1>
 <div class="figures" role="group" aria-label="css/geometry/">
-<p class="figures-main"><span class="fg-pass">1,449</span><span class="fg-of"> / 1,458</span> <span class="fg-label">WPT subtests passing</span></p>
-<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>9</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>28</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+<p class="figures-main"><span class="fg-pass">1,455</span><span class="fg-of"> / 1,458</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>3</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>28</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
 </div>
 <p class="figures-ref"><span class="ref-name">Chrome</span> <b>31</b> / 31 WPT subtests passing on the same files, <span class="quiet">none blocking</span>, <span class="quiet">27 without a result</span></p>
 </header>
@@ -30,8 +30,8 @@
 <aside class="box conf" aria-label="Conformance of css/geometry/">
 <div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">28 files</span></div>
 <div class="conf-body">
-<div class="meter" role="img" aria-label="26 clean, 2 with failures, 0 blocking, 0 with no subtests, 0 not run, of 28 files"><span class="m-clean" style="width:92.857%"></span><span class="m-partial" style="width:7.143%"></span></div>
-<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>26</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>2</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div></dl>
+<div class="meter" role="img" aria-label="27 clean, 1 with failures, 0 blocking, 0 with no subtests, 0 not run, of 28 files"><span class="m-clean" style="width:96.429%"></span><span class="m-partial" style="width:3.571%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>27</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>1</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div></dl>
 </div>
 </aside>
 <div class="box tests">
@@ -99,23 +99,15 @@
 </div>
 </div>
 </details>
-<details class="tf" id="DOMMatrix-css-string.worker.js" data-gate="partial" data-pass="5" data-of="11" data-failed="6"><summary><span class="tf-name"><code>DOMMatrix-<wbr>css-<wbr>string.<wbr>worker.<wbr>js</code></span><span class="tf-n"><b>5</b> / 11<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">6</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<details class="tf" id="DOMMatrix-css-string.worker.js" data-gate="clean" data-pass="11" data-of="11" data-failed="0"><summary><span class="tf-name"><code>DOMMatrix-<wbr>css-<wbr>string.<wbr>worker.<wbr>js</code></span><span class="tf-n"><b>11</b> / 11<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
 <div class="tf-body">
 <dl class="file-meta">
-<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/css/geometry/DOMMatrix-css-string.worker.js"><code>css/<wbr>geometry/<wbr>DOMMatrix-<wbr>css-<wbr>string.<wbr>worker.<wbr>js</code></a></dd></div>
 </dl>
 <div class="run">
-<ol class="subtests">
-<li class="sub s-fail" id="s-a8008a0de51b"><details><summary><span class="mark">FAIL</span><span class="sub-name">DOMMatrix stringifier in worker (2d identity)</span></summary><pre class="msg">assert_equals: expected &quot;[object DOMMatrix]&quot; but got &quot;matrix(1, 0, 0, 1, 0, 0)&quot;</pre></details><a class="self" href="#s-a8008a0de51b" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-e1dc8a534e2f"><details><summary><span class="mark">FAIL</span><span class="sub-name">DOMMatrix stringifier in worker (3d identity)</span></summary><pre class="msg">assert_equals: expected &quot;[object DOMMatrix]&quot; but got &quot;matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)&quot;</pre></details><a class="self" href="#s-e1dc8a534e2f" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-9cabb272bb39"><details><summary><span class="mark">FAIL</span><span class="sub-name">DOMMatrix stringifier in worker (non-finite values)</span></summary><pre class="msg">InvalidStateError</pre></details><a class="self" href="#s-9cabb272bb39" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-4de5b6176d35"><details><summary><span class="mark">FAIL</span><span class="sub-name">DOMMatrixReadOnly stringifier in worker (2d identity)</span></summary><pre class="msg">assert_equals: expected &quot;[object DOMMatrixReadOnly]&quot; but got &quot;matrix(1, 0, 0, 1, 0, 0)&quot;</pre></details><a class="self" href="#s-4de5b6176d35" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-39d0d5103179"><details><summary><span class="mark">FAIL</span><span class="sub-name">DOMMatrixReadOnly stringifier in worker (3d identity)</span></summary><pre class="msg">assert_equals: expected &quot;[object DOMMatrixReadOnly]&quot; but got &quot;matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)&quot;</pre></details><a class="self" href="#s-39d0d5103179" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-2bb0be5bdce8"><details><summary><span class="mark">FAIL</span><span class="sub-name">DOMMatrixReadOnly stringifier in worker (non-finite values)</span></summary><pre class="msg">InvalidStateError</pre></details><a class="self" href="#s-2bb0be5bdce8" aria-label="Link to this subtest">&para;</a></li>
-</ol>
-<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>DOMMatrix constructor with string argument in worker</li><li>DOMMatrix constructor with empty string argument in worker</li><li>DOMMatrixReadOnly constructor with string argument in worker</li><li>DOMMatrixReadOnly constructor with empty string argument in worker</li><li>DOMMatrix setMatrixValue in worker</li></ol></details>
+<details class="passing"><summary>11 passing subtests</summary><ol class="pass-list"><li>DOMMatrix constructor with string argument in worker</li><li>DOMMatrix constructor with empty string argument in worker</li><li>DOMMatrix stringifier in worker (2d identity)</li><li>DOMMatrix stringifier in worker (3d identity)</li><li>DOMMatrix stringifier in worker (non-finite values)</li><li>DOMMatrixReadOnly constructor with string argument in worker</li><li>DOMMatrixReadOnly constructor with empty string argument in worker</li><li>DOMMatrixReadOnly stringifier in worker (2d identity)</li><li>DOMMatrixReadOnly stringifier in worker (3d identity)</li><li>DOMMatrixReadOnly stringifier in worker (non-finite values)</li><li>DOMMatrix setMatrixValue in worker</li></ol></details>
 </div>
 </div>
 </details>
@@ -420,7 +412,7 @@
 <li class="toc-suite"><a href="../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../../css/" aria-current="page"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

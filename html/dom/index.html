@@ -21,8 +21,8 @@
 <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Crane WPT results</a></li><li><a href="../../html/"><code>html/</code></a></li><li aria-current="page"><code>dom/</code></li></ol></nav>
 <h1 class="page-title"><span class="secno">34.4</span><code>html/<wbr>dom/</code></h1>
 <div class="figures" role="group" aria-label="html/dom/">
-<p class="figures-main"><span class="fg-pass">70,404</span><span class="fg-of"> / 70,489</span> <span class="fg-label">WPT subtests passing</span></p>
-<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>85</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>199</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+<p class="figures-main"><span class="fg-pass">70,408</span><span class="fg-of"> / 70,489</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>81</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>199</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
 </div>
 <p class="figures-ref"><span class="ref-name">Chrome</span> <b>69,980</b> / 70,489 WPT subtests passing on the same files, <span class="blk">4 blocking</span>, <span class="quiet">4 without a result</span></p>
 </header>
@@ -138,7 +138,7 @@
 </div>
 </div>
 </details>
-<details class="tf" id="idlharness.https.html" data-gate="partial" data-pass="5994" data-of="6055" data-failed="61" data-ref-pass="5813" data-ref-of="6055"><summary><span class="tf-name"><code>idlharness.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>5,994</b> / 6,055<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>5,813</b> / 6,055</span><span class="tf-fail"><span class="fail">61</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<details class="tf" id="idlharness.https.html" data-gate="partial" data-pass="5998" data-of="6055" data-failed="57" data-ref-pass="5813" data-ref-of="6055"><summary><span class="tf-name"><code>idlharness.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>5,998</b> / 6,055<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>5,813</b> / 6,055</span><span class="tf-fail"><span class="fail">57</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
 <div class="tf-body">
 <dl class="file-meta">
 <div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
@@ -205,7 +205,7 @@
 <p class="omitted">295 passing subtests are not listed: this file has more than 500 subtests, so only those that did not pass are kept.</p>
 </div>
 <div class="run">
-<h3 class="run-head"><code>/html/dom/idlharness.https.html?include=HTML.+</code> <span class="gate">OK</span> <span class="fcount"><b>3,933</b> / 3,951</span></h3>
+<h3 class="run-head"><code>/html/dom/idlharness.https.html?include=HTML.+</code> <span class="gate">OK</span> <span class="fcount"><b>3,937</b> / 3,951</span></h3>
 <ol class="subtests">
 <li class="sub s-fail" id="s-9a967d57f9a7"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMediaElement interface: document.createElement(&quot;video&quot;) must inherit property &quot;getStartDate()&quot; with the proper type</span></summary><pre class="msg">assert_inherits: property &quot;getStartDate&quot; not found in prototype chain</pre></details><a class="self" href="#s-9a967d57f9a7" aria-label="Link to this subtest">&para;</a></li>
 <li class="sub s-fail" id="s-cd20b4d5e7fc"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMediaElement interface: document.createElement(&quot;video&quot;) must inherit property &quot;audioTracks&quot; with the proper type</span></summary><pre class="msg">assert_inherits: property &quot;audioTracks&quot; not found in prototype chain</pre></details><a class="self" href="#s-cd20b4d5e7fc" aria-label="Link to this subtest">&para;</a></li>
@@ -221,12 +221,8 @@
 <li class="sub s-fail" id="s-b86abe799589"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMediaElement interface: attribute videoTracks</span></summary><pre class="msg">assert_true: The prototype object must have a property &quot;videoTracks&quot; expected true got false</pre></details><a class="self" href="#s-b86abe799589" aria-label="Link to this subtest">&para;</a></li>
 <li class="sub s-fail" id="s-d00dfe4bc272"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLCanvasElement interface: operation transferControlToOffscreen()</span></summary><pre class="msg">assert_own_property: interface prototype object missing non-static operation expected property &quot;transferControlToOffscreen&quot; missing</pre></details><a class="self" href="#s-d00dfe4bc272" aria-label="Link to this subtest">&para;</a></li>
 <li class="sub s-fail" id="s-839babe1c0c7"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLCanvasElement interface: document.createElement(&quot;canvas&quot;) must inherit property &quot;transferControlToOffscreen()&quot; with the proper type</span></summary><pre class="msg">assert_inherits: property &quot;transferControlToOffscreen&quot; not found in prototype chain</pre></details><a class="self" href="#s-839babe1c0c7" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-07415f276b8d"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMarqueeElement interface: operation start()</span></summary><pre class="msg">assert_own_property: interface prototype object missing non-static operation expected property &quot;start&quot; missing</pre></details><a class="self" href="#s-07415f276b8d" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-07436c040261"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMarqueeElement interface: operation stop()</span></summary><pre class="msg">assert_own_property: interface prototype object missing non-static operation expected property &quot;stop&quot; missing</pre></details><a class="self" href="#s-07436c040261" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-962e46a3e6db"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMarqueeElement interface: document.createElement(&quot;marquee&quot;) must inherit property &quot;start()&quot; with the proper type</span></summary><pre class="msg">assert_inherits: property &quot;start&quot; not found in prototype chain</pre></details><a class="self" href="#s-962e46a3e6db" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-ec460b0e2013"><details><summary><span class="mark">FAIL</span><span class="sub-name">HTMLMarqueeElement interface: document.createElement(&quot;marquee&quot;) must inherit property &quot;stop()&quot; with the proper type</span></summary><pre class="msg">assert_inherits: property &quot;stop&quot; not found in prototype chain</pre></details><a class="self" href="#s-ec460b0e2013" aria-label="Link to this subtest">&para;</a></li>
 </ol>
-<p class="omitted">3,933 passing subtests are not listed: this file has more than 500 subtests, so only those that did not pass are kept.</p>
+<p class="omitted">3,937 passing subtests are not listed: this file has more than 500 subtests, so only those that did not pass are kept.</p>
 </div>
 </div>
 </details>
@@ -433,7 +429,7 @@
 <li class="toc-suite"><a href="../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../../css/"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

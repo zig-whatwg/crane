@@ -124,10 +124,6 @@
 <div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/dom/nodes/crashtests/multiple-append-mutated-in-unload.https.html"><code>dom/<wbr>nodes/<wbr>crashtests/<wbr>multiple-<wbr>append-<wbr>mutated-<wbr>in-<wbr>unload.<wbr>https.<wbr>html</code></a></dd></div>
 </dl>
-<div class="note" role="note"><p class="note-label">Exempt from the 0.1 gate: Crane follows the browser majority</p>
-<p>the iframe&#39;s load handler calls runTest, which re-appends the div holding the iframe; each re-insertion makes a new navigable and a new srcdoc load (HTML iframe insertion steps) that delays the parent&#39;s load again, so the page never reaches &quot;complete&quot; and the crashtest never reaches its wait (probe: runTest ran 3,548 times in 3 s, readyState stays &quot;interactive&quot;); Firefox and Safari time out the same way, Chrome passes</p>
-<dl class="evidence"><div><dt>Crane matches</dt><dd>Firefox, Safari</dd></div><div><dt>Chrome</dt><dd>wpt.fyi run 4786307730243584: 0/0 (crashtest PASS, Chrome 157, 2358bd4835)</dd></div><div><dt>Firefox</dt><dd>wpt.fyi run 4877168468033536: 0/0 (crashtest TIMEOUT, Firefox 160, 2358bd4835)</dd></div><div><dt>Safari</dt><dd>wpt.fyi run 6479119966273536: 0/0 (crashtest TIMEOUT, Safari 27.2, 2358bd4835)</dd></div><div><dt>Ruling</dt><dd>the integrator, 2026-11-27 6:11 PM ET, under the user&#39;s standing instruction of 2026-11-27 (&quot;always go with all of your recommendations&quot;), on lane gate2&#39;s evidence (wpt.fyi at Crane&#39;s WPT revision 2358bd4835 and a release-console probe)</dd></div><div><dt>Revisit</dt><dd>when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane&#39;s result moves</dd></div></dl>
-</div>
 <div class="run">
 <h3 class="run-head"><code>/dom/nodes/crashtests/multiple-append-mutated-in-unload.https.html</code> <span class="gate g-block">PASS</span> <span class="fcount"><span class="quiet">none reported</span></span></h3>
 <p class="omitted">No subtests were reported.</p>
@@ -174,7 +170,7 @@
 <li class="toc-suite"><a href="../../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../../../css/"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../../dom/" aria-current="page"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>

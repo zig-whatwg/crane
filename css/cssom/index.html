@@ -21,8 +21,8 @@
 <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Crane WPT results</a></li><li><a href="../../css/"><code>css/</code></a></li><li aria-current="page"><code>cssom/</code></li></ol></nav>
 <h1 class="page-title"><span class="secno">16.69</span><code>css/<wbr>cssom/</code></h1>
 <div class="figures" role="group" aria-label="css/cssom/">
-<p class="figures-main"><span class="fg-pass">3,681</span><span class="fg-of"> / 4,378</span> <span class="fg-label">WPT subtests passing</span></p>
-<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>697</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>266</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+<p class="figures-main"><span class="fg-pass">3,685</span><span class="fg-of"> / 4,378</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>693</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>266</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
 </div>
 <p class="figures-ref"><span class="ref-name">Chrome</span> <b>4,239</b> / 4,377 WPT subtests passing on the same files, <span class="blk">4 blocking</span>, <span class="quiet">19 without a result</span></p>
 </header>
@@ -30,8 +30,8 @@
 <aside class="box conf" aria-label="Conformance of css/cssom/">
 <div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">266 files</span></div>
 <div class="conf-body">
-<div class="meter" role="img" aria-label="235 clean, 28 with failures, 0 blocking, 0 with no subtests, 0 not run, 3 exempt, of 266 files"><span class="m-clean" style="width:88.346%"></span><span class="m-partial" style="width:10.526%"></span><span class="m-exempt" style="width:1.128%"></span></div>
-<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>235</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>28</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div><div><dt><span class="key key-exempt"></span>Exempt</dt><dd>3</dd></div></dl>
+<div class="meter" role="img" aria-label="236 clean, 27 with failures, 0 blocking, 0 with no subtests, 0 not run, 3 exempt, of 266 files"><span class="m-clean" style="width:88.722%"></span><span class="m-partial" style="width:10.150%"></span><span class="m-exempt" style="width:1.128%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>236</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>27</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div><div><dt><span class="key key-exempt"></span>Exempt</dt><dd>3</dd></div></dl>
 </div>
 </aside>
 <div class="box tests">
@@ -2723,21 +2723,15 @@
 </div>
 </div>
 </details>
-<details class="tf" id="getComputedStyle-pseudo-with-argument.html" data-gate="partial" data-pass="18" data-of="22" data-failed="4" data-ref-pass="22" data-ref-of="22"><summary><span class="tf-name"><code>getComputedStyle-<wbr>pseudo-<wbr>with-<wbr>argument.<wbr>html</code></span><span class="tf-n"><b>18</b> / 22<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>22</b> / 22</span><span class="tf-fail"><span class="fail">4</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<details class="tf" id="getComputedStyle-pseudo-with-argument.html" data-gate="clean" data-pass="22" data-of="22" data-failed="0" data-ref-pass="22" data-ref-of="22"><summary><span class="tf-name"><code>getComputedStyle-<wbr>pseudo-<wbr>with-<wbr>argument.<wbr>html</code></span><span class="tf-n"><b>22</b> / 22<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><b>22</b> / 22</span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
 <div class="tf-body">
 <dl class="file-meta">
-<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Chrome</dt><dd><span class="gate gate-clean">Clean</span> <b>22</b> / 22 WPT subtests passing <span class="quiet">runner status <code>OK</code></span></dd></div>
 <div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/css/cssom/getComputedStyle-pseudo-with-argument.html"><code>css/<wbr>cssom/<wbr>getComputedStyle-<wbr>pseudo-<wbr>with-<wbr>argument.<wbr>html</code></a></dd></div>
 </dl>
 <div class="run">
-<ol class="subtests">
-<li class="sub s-fail" id="s-8737bae63d24"><details><summary><span class="mark">FAIL</span><span class="sub-name">This pseudo-element should not parse: ::view-transition-group(*)</span></summary><pre class="msg">assert_equals: expected 0 but got 444</pre></details><a class="self" href="#s-8737bae63d24" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-539ad7886280"><details><summary><span class="mark">FAIL</span><span class="sub-name">This pseudo-element should not parse: ::view-transition-image-pair(*)</span></summary><pre class="msg">assert_equals: expected 0 but got 444</pre></details><a class="self" href="#s-539ad7886280" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-6b80d915af4b"><details><summary><span class="mark">FAIL</span><span class="sub-name">This pseudo-element should not parse: ::view-transition-old(*)</span></summary><pre class="msg">assert_equals: expected 0 but got 444</pre></details><a class="self" href="#s-6b80d915af4b" aria-label="Link to this subtest">&para;</a></li>
-<li class="sub s-fail" id="s-eff0c17ca582"><details><summary><span class="mark">FAIL</span><span class="sub-name">This pseudo-element should not parse: ::view-transition-new(*)</span></summary><pre class="msg">assert_equals: expected 0 but got 444</pre></details><a class="self" href="#s-eff0c17ca582" aria-label="Link to this subtest">&para;</a></li>
-</ol>
-<details class="passing"><summary>18 passing subtests</summary><ol class="pass-list"><li>This pseudo-element should not parse: ::before(test)</li><li>This pseudo-element should not parse: ::highlight</li><li>This pseudo-element should not parse: ::highlight(</li><li>This pseudo-element should not parse: ::highlight()</li><li>This pseudo-element should not parse: ::highlight(1)</li><li>This pseudo-element should not parse: ::highlight($)</li><li>This pseudo-element should not parse: ::highlight (name)</li><li>This pseudo-element should not parse: ::highlight(name)a</li><li>This pseudo-element should not parse: :highlight(name)</li><li>This pseudo-element should not parse: :view-transition-group(name)</li><li>This pseudo-element should not parse: :view-transition-image-pair(name)</li><li>This pseudo-element should not parse: :view-transition-old(name)</li><li>This pseudo-element should not parse: :view-transition-new(name)</li><li>This pseudo-element should parse: ::highlight(name)</li><li>This pseudo-element should parse: ::highlight(
+<details class="passing"><summary>22 passing subtests</summary><ol class="pass-list"><li>This pseudo-element should not parse: ::before(test)</li><li>This pseudo-element should not parse: ::highlight</li><li>This pseudo-element should not parse: ::highlight(</li><li>This pseudo-element should not parse: ::highlight()</li><li>This pseudo-element should not parse: ::highlight(1)</li><li>This pseudo-element should not parse: ::highlight($)</li><li>This pseudo-element should not parse: ::highlight (name)</li><li>This pseudo-element should not parse: ::highlight(name)a</li><li>This pseudo-element should not parse: :highlight(name)</li><li>This pseudo-element should not parse: ::view-transition-group(*)</li><li>This pseudo-element should not parse: ::view-transition-image-pair(*)</li><li>This pseudo-element should not parse: ::view-transition-old(*)</li><li>This pseudo-element should not parse: ::view-transition-new(*)</li><li>This pseudo-element should not parse: :view-transition-group(name)</li><li>This pseudo-element should not parse: :view-transition-image-pair(name)</li><li>This pseudo-element should not parse: :view-transition-old(name)</li><li>This pseudo-element should not parse: :view-transition-new(name)</li><li>This pseudo-element should parse: ::highlight(name)</li><li>This pseudo-element should parse: ::highlight(
 name</li><li>This pseudo-element should parse: ::highlight(name	</li><li>This pseudo-element should parse: ::highlight( name </li><li>This pseudo-element should parse: ::highlight( n\61me )</li></ol></details>
 </div>
 </div>
@@ -4055,7 +4049,7 @@ name</li><li>This pseudo-element should parse: ::highlight(name	</li><li>This ps
 <li class="toc-suite"><a href="../../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
 <li class="toc-suite"><a href="../../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
 <li class="toc-suite"><a href="../../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
-<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,544 test files">2,544</span></a></li>
+<li class="toc-suite"><a href="../../crane/"><span class="secno">15</span><span class="toc-name">crane/</span><span class="toc-count" title="2,545 test files">2,545</span></a></li>
 <li class="toc-suite"><a href="../../css/" aria-current="page"><span class="secno">16</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
 <li class="toc-suite"><a href="../../custom-elements/"><span class="secno">17</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
 <li class="toc-suite"><a href="../../dom/"><span class="secno">18</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>
