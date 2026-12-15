@@ -43,6 +43,7 @@ const dom = @import("dom");
 const html = @import("html");
 const browser_mod = @import("browser");
 const clock = @import("clock");
+const give_up = @import("give_up");
 const http = @import("module1_http_server.zig");
 
 const Browser = browser_mod.Browser;
@@ -234,15 +235,15 @@ const Fixture = struct {
     }
 
     /// Turn the event loop until the server has answered `path` at least
-    /// once, or `ms` milliseconds of real time have passed. Bounded by the
+    /// once, or the give-up limit has passed. Bounded by the
     /// clock, not by turns: runEventLoopBlocking returns at once when the
     /// loop is idle, so a count of turns can end in microseconds while a
     /// keepalive request is still on its way - under a loaded host's
     /// scheduling the beforeunload request of /hd-held.html arrived after
     /// such a wait gave up (FLAKY once in a full macOS suite run).
-    fn waitForRequest(self: *Fixture, path: []const u8, ms: i64) !bool {
-        const end = clock.monotonicMillis() + ms;
-        while (clock.monotonicMillis() < end) {
+    fn waitForRequest(self: *Fixture, path: []const u8) !bool {
+        const deadline = give_up.Deadline.default();
+        while (!deadline.expired()) {
             if (self.server.count(path) > 0) return true;
             try self.turn(5);
         }
@@ -405,8 +406,8 @@ test "removing an iframe unloads the frames in its shadow tree and destroys thei
     removed.release();
     // The removed frame's unload ran, and so did the unload of the frame in
     // its shadow tree.
-    try testing.expect(try fixture.waitForRequest("/bye-holder", 3000));
-    const held_unloaded = try fixture.waitForRequest("/bye-held", 3000);
+    try testing.expect(try fixture.waitForRequest("/bye-holder"));
+    const held_unloaded = try fixture.waitForRequest("/bye-held");
     if (!held_unloaded) std.debug.print("unload1s: no unload request /bye-held\n", .{});
     var undestroyed = false;
     for (documents.items) |entry| {
@@ -447,7 +448,7 @@ test "a navigation fires beforeunload in the frames in shadow trees, and destroy
         }
     }
     for ([_][]const u8{ "/bye-light", "/bye-holder", "/bye-held", "/bye-shadow" }) |path| {
-        if (!try fixture.waitForRequest(path, 3000)) {
+        if (!try fixture.waitForRequest(path)) {
             std.debug.print("unload1s: no request {s}\n", .{path});
             missed = true;
         }
@@ -498,8 +499,8 @@ test "a frame in a shadow tree whose parser waits on its container document's sc
     // The sheet loads: both frames' scripts run - the one in the shadow tree
     // as well as the one in the document tree.
     fixture.server.release("/sb-slow.css");
-    try testing.expect(try fixture.waitForRequest("/sb-ran-light", 3000));
-    const shadow_ran = try fixture.waitForRequest("/sb-ran-shadow", 3000);
+    try testing.expect(try fixture.waitForRequest("/sb-ran-light"));
+    const shadow_ran = try fixture.waitForRequest("/sb-ran-shadow");
     if (!shadow_ran) std.debug.print("unload1s: the shadow-tree frame's script never ran after its container document's style sheet loaded\n", .{});
     try testing.expect(shadow_ran);
 }
