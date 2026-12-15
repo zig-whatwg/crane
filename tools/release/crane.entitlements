@@ -7,5 +7,16 @@
 	     (tools/release/signing.zig). -->
 	<key>com.apple.security.cs.allow-jit</key>
 	<true/>
+	<!-- And writable, executable memory mapped without MAP_JIT: the signed
+	     macos-x86_64 program aborted at start without it (the 0.1 release
+	     dry run, 2026-12-15: V8's CodeRange::InitReservation sets its code
+	     range read-write-execute through OS::SetPermissions, and mprotect
+	     refused under the hardened runtime). macos-arm64 runs with allow-jit
+	     alone. Node signs its macOS binary with the same pair
+	     (nodejs/node tools/osx-entitlements.plist). Why the x86_64 code
+	     range is not MAP_JIT, so this can go: GitHub #495. Pinned by
+	     tests/release/signing_test.zig. -->
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
 </dict>
 </plist>

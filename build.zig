@@ -3574,6 +3574,7 @@ pub fn build(b: *std.Build) void {
                 options.addOptionPath("notices", b.path("THIRD_PARTY_NOTICES.md"));
                 options.addOptionPath("zon", b.path("build.zig.zon"));
                 options.addOptionPath("nightly_unit", b.path("tools/release/systemd/crane-nightly.service"));
+                options.addOptionPath("entitlements", b.path("tools/release/crane.entitlements"));
                 break :release_fixtures options.createModule();
             } },
         };
