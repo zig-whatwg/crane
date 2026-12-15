@@ -549,6 +549,17 @@ pub const InternalRequest = struct {
     /// null/UA client. Never inferred from the request URL or current realm.
     prohibits_mixed_security_contexts: bool = false,
 
+    /// HTML 8.1.3.2's "has cross-site ancestor" of the request's client, the
+    /// fact Fetch "determine the same-site mode" step 4 reads (RFC 6265bis
+    /// 5.2: such a client's "site for cookies" is an opaque origin, so every
+    /// request it makes is cross-site). Captured by value, as
+    /// `prohibits_mixed_security_contexts` is: by "populate request from
+    /// client" from the client's storage key for non-storage purposes, which
+    /// records the bit (dom.global_settings.requestClient), and for a
+    /// navigation from its source snapshot params' fetch client. Kept across
+    /// clones and redirects; false for a request with no client.
+    client_has_cross_site_ancestor: bool = false,
+
     /// The client is a local document - a file: document, or a srcdoc one
     /// inside it - which may load local files: scheme fetch "file" serves a
     /// file: URL to it, and to a request with no client, and to nothing else

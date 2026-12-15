@@ -68,6 +68,11 @@ pub const RequestClient = struct {
     policy_container: ?*const PolicyContainer = null,
     /// Mixed Content 4.3's answer for this settings object, captured by value.
     prohibits_mixed_security_contexts: bool = false,
+    /// HTML 8.1.3.2: the settings object's "has cross-site ancestor", as its
+    /// storage key for non-storage purposes records it - what Fetch
+    /// "determine the same-site mode" step 4 reads. False for a global that
+    /// keeps no key.
+    has_cross_site_ancestor: bool = false,
     /// Where the settings object's global hears of CSP violations its
     /// requests cause (CSP §5.5). BORROWED: the request keeps it while its
     /// client is there. Null for a global that reports none.
