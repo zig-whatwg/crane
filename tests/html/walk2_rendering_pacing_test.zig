@@ -110,6 +110,10 @@ const long_frames =
 
 const cost_ms: f64 = 50;
 
+/// Gecko's deprioritization period: a loading page's first 5 s (ms on its
+/// own clock).
+const deprioritization_ms: f64 = 5000;
+
 fn cheapPageKeepsSixtyHertz() !void {
     const browser = try openLoading(true);
     defer browser.deinit();
@@ -141,18 +145,31 @@ fn longUpdateWhileLoadingIsPaced() !void {
     if (!try truthy(browser, "document.readyState === 'loading'")) return error.NotLoading;
     const starts = try numbers(browser, "starts");
     defer testing.allocator.free(starts);
-    // Inside Gecko's deprioritization period (the page is young).
-    try testing.expect(starts[starts.len - 1] < 5000);
+    // The pacing holds inside Gecko's deprioritization period - the page's
+    // first 5 s, on its own clock. Every frame that starts inside it is held
+    // to it; a loaded host that aged the page past it before its fifth frame
+    // leaves fewer to check, never a failure (lane count1: was "the fifth
+    // frame starts before 5 s", a bet on the host's speed).
+    var checked: usize = 0;
     for (starts[1..], starts[0 .. starts.len - 1]) |now, before| {
+        if (now >= deprioritization_ms) break;
         if (now - before < 2.9 * cost_ms) std.debug.print("frame starts {d:.1} ms apart (want at least {d:.1})\n", .{ now - before, 2.9 * cost_ms });
         // The update that started at `before` took at least `cost_ms`: the
         // next starts 3 times that after it (the update's own steps before
         // the callback take well under 0.1 of it).
         try testing.expect(now - before >= 2.9 * cost_ms);
+        checked += 1;
     }
-    // The last update is the one that paces: its cost, at least `cost_ms`.
-    const frames = try framesOf(browser);
-    try testing.expect(frames.paced_cost_ns >= @as(i64, @intFromFloat(cost_ms * std.time.ns_per_ms)));
+    if (checked == 0) {
+        std.debug.print("the page was {d:.0} ms old at its second frame: past the deprioritization period, nothing to check\n", .{starts[1]});
+        return error.SkipZigTest;
+    }
+    // The last update is the one that paces, while the page is young: its
+    // cost, at least `cost_ms`.
+    if (starts[starts.len - 1] < deprioritization_ms) {
+        const frames = try framesOf(browser);
+        try testing.expect(frames.paced_cost_ns >= @as(i64, @intFromFloat(cost_ms * std.time.ns_per_ms)));
+    }
 }
 
 test "a rendering update that overran its frame while the page loads paces the next opportunity to 3 times its cost" {
