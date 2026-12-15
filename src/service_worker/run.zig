@@ -58,6 +58,11 @@ pub const FetchClient = struct {
     cookie_jar: ?*fetch.internal.CookieJar,
     network: ?*fetch.network.NetworkContext,
     blob_url_store: ?*anyopaque,
+    /// The client's "has cross-site ancestor" (HTML 8.1.3.2), by value: the
+    /// job's fetches' same-site mode (Fetch "determine the same-site mode"
+    /// step 4) - a registration a frame under a cross-site ancestor makes
+    /// fetches its script cross-site.
+    has_cross_site_ancestor: bool,
 
     /// In `memory` - its manager's, the job thread's, which frees it once
     /// the job is done: the client's Browser may have ended by then (a
@@ -77,6 +82,7 @@ pub const FetchClient = struct {
             .cookie_jar = client.cookie_jar,
             .network = client.network,
             .blob_url_store = client.blob_url_store,
+            .has_cross_site_ancestor = client.has_cross_site_ancestor,
         };
         return self;
     }
@@ -183,6 +189,7 @@ const Fetcher = struct {
             .origin = if (client) |c| c.origin orelse self.fallback_origin else self.fallback_origin,
             .policy_container = if (client) |c| if (c.policy_container) |*p| p else null else null,
             .cookie_jar = if (client) |c| c.cookie_jar else null,
+            .client_has_cross_site_ancestor = if (client) |c| c.has_cross_site_ancestor else false,
             .network = if (client) |c| c.network else self.networkOfManager(),
             .blob_url_store = if (client) |c| c.blob_url_store else null,
             .network_partition_key = self.partition_key,
@@ -369,6 +376,9 @@ fn importScript(manager_ptr: *anyopaque, worker_id: u64, ctx: runtime.Context, u
                 // thread (CSP 2.4.2: the request's client's).
                 .csp_violation_reporter = client.request.csp_violation_reporter,
                 .cookie_jar = client.request.cookie_jar,
+                // Its client's "has cross-site ancestor": the worker's own,
+                // its registration's storage key bit.
+                .client_has_cross_site_ancestor = client.request.has_cross_site_ancestor,
                 .network = client.request.network,
                 .blob_url_store = client.request.blob_url_store,
                 .network_partition_key = partition,

@@ -986,6 +986,12 @@ pub const NavigateOptions = struct {
     /// was when none started (a same-document navigation, a navigation
     /// refused or ignored). BORROWED for the call.
     started_navigation_id: ?*u64 = null,
+    /// A host's own navigation of a traversable may name the page
+    /// transition the browser records for its history step (user agent
+    /// data, never read by HTML: joint_history.NavigationEntryRecord) - CDP
+    /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
+    /// Null: typed for a "browser UI" navigation, as the address bar's.
+    page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
 };
 
 /// Where a traversal's population reports its end: the traversable's
@@ -1098,6 +1104,9 @@ const Navigation = struct {
     /// The user navigated from the browser's UI (userInvolvement "browser
     /// UI"), which no self-referential URL bound applies to.
     browser_initiated: bool = false,
+    /// The page transition a host named for the navigation
+    /// (NavigateOptions.page_transition).
+    page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
     /// When `navigate` was entered (the unsafe shared current time, ms): the
     /// time origin of the document the navigation makes.
     navigation_start: f64 = 0,
@@ -1155,6 +1164,15 @@ const Navigation = struct {
     /// Mixed Content 4.3 for the source snapshot's fetch client. Captured
     /// by value; a later document must not change this navigation's policy.
     prohibits_mixed_security_contexts: bool = false,
+    /// Whether the request is cross-site for cookies whatever its URL
+    /// (InternalRequest.client_has_cross_site_ancestor), by value: for a
+    /// child navigable, HTML's "has cross-site ancestor" of an environment of
+    /// the initiator's origin nested in the navigable's container
+    /// (`crossSiteForCookies`) - the source document's origin, or for a
+    /// reload or traversal no document started the active document's ("apply
+    /// the history step" step 12.4). False for a top-level traversable, whose
+    /// navigation keeps its own rules.
+    client_has_cross_site_ancestor: bool = false,
     /// Where the navigation request's CSP violations go: the source
     /// document's global, the request's client's (CSP 2.4.2) - guarded, as
     /// the source document can go while the fetch is in flight. Null with
@@ -1785,6 +1803,38 @@ fn documentOriginOf(document: *runtime.Instance, allocator: std.mem.Allocator) ?
     return originOfWindow(window, allocator) catch null;
 }
 
+/// Whether a navigation of `target` started by a document whose origin is
+/// `initiator_origin` (serialized; null when it could not be read) is
+/// cross-site for cookies whatever its URL (Fetch "determine the same-site
+/// mode", InternalRequest.client_has_cross_site_ancestor): for a child
+/// navigable, HTML's "has cross-site ancestor" of an environment of the
+/// initiator's origin nested in the navigable's container document
+/// (dom.blob_partition.nestedHasCrossSiteAncestor) - true when the container
+/// has a cross-site ancestor, or the initiator is not same site with the
+/// container. With the URL list checked against the initiator (cookies.zig),
+/// that is Chromium's site for cookies of a subframe navigation: its walk
+/// starts at the navigated frame's PARENT
+/// (content/browser/renderer_host/render_frame_host_impl.cc
+/// ComputeIsolationInfoInternal), and the request is same-site only when the
+/// URL chain is same-site with it and with the initiator
+/// (net/cookies/cookie_util.cc ComputeSameSiteContext). Golden rule 2 - the
+/// browsers differ from the text, no newer spec ([ruling ss473-4]): Fetch
+/// step 4 reads the initiator's own client, so the two differ only for a
+/// frame another frame navigates, and Chrome 157 answers by the navigated
+/// frame's parents (lane ss473's probe, tmp/probes/ss473: a sibling same-site
+/// frame's navigation of a same-site frame under a cross-site frame sent no
+/// Strict cookie; a same-site frame under a cross-site frame navigating a
+/// same-site child of the top sent it). Firefox and Safari block third-party
+/// cookies there, so only Chrome answers. A top-level traversable's
+/// navigation keeps its own rules: false. A container with no window or no
+/// key answers false, as a client that keeps none does.
+fn crossSiteForCookies(allocator: std.mem.Allocator, target: *html_core.BrowsingContext, initiator_origin: ?[]const u8) error{OutOfMemory}!bool {
+    const parent = target.parent orelse return false;
+    const container: *runtime.Instance = @ptrCast(@alignCast(parent.getActiveWindow() orelse return false));
+    const key = (try dom_module.global_settings.storageKeyForNonStoragePurposesOf(container)) orelse return false;
+    return dom_module.blob_partition.nestedHasCrossSiteAncestor(allocator, key, initiator_origin orelse return true);
+}
+
 /// HTML "navigate"'s reads of its sourceDocument, taken at one moment: step
 /// 2's "snapshotting source snapshot params" (its has transient activation,
 /// its sandboxing flags as step 6.2 checks them, its fetch client, its
@@ -1830,6 +1880,9 @@ pub const SourceSnapshot = struct {
     /// Mixed Content 4.3's "prohibits mixed security contexts" of the fetch
     /// client; null when its settings have no answer.
     prohibits_mixed_security_contexts: ?bool = null,
+    /// What the navigation's request carries for its cookies' same-site
+    /// mode: `crossSiteForCookies` of the target and sourceDocument's origin.
+    has_cross_site_ancestor: bool = false,
     /// Step 6.4's initiatorBaseURLSnapshot, taken for an about:blank or
     /// about:srcdoc navigation only.
     base_url: ?[]u8 = null,
@@ -1910,6 +1963,7 @@ fn fillSourceSnapshot(snapshot: *SourceSnapshot, source: *runtime.Instance, targ
         snapshot.base_url = documentBaseUrl(source, allocator);
     }
     snapshot.origin = documentOriginOf(source, allocator);
+    snapshot.has_cross_site_ancestor = try crossSiteForCookies(allocator, target, snapshot.origin);
     // The record: its serialization resolved where step 6.3's
     // initiatorOriginSnapshot is given to a document - a javascript: URL's
     // and about:blank's ("determining the origin" step 2) - and as it is
@@ -2122,6 +2176,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         .traversal_from = options.traversal_from,
         .traversal_wait = TraversalWait.of(integration, options.traversal_waiter),
         .browser_initiated = options.user_involvement == .browser_ui,
+        .page_transition = if (options.user_involvement == .browser_ui) options.page_transition else null,
         .navigation_start = navigation_start,
         .csp_navigation_type = options.csp_navigation_type,
         .first_navigation = first_navigation,
@@ -2238,6 +2293,8 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         // Step 2's fetch client: Mixed Content 4.3, snapshotted while the
         // source document's settings still described this navigation.
         if (snapshot.prohibits_mixed_security_contexts) |prohibits| record.prohibits_mixed_security_contexts = prohibits;
+        // ... and its "has cross-site ancestor", the same way.
+        record.client_has_cross_site_ancestor = snapshot.has_cross_site_ancestor;
     }
     // Step 2 with a null sourceDocument - the browser's own navigation, its
     // address bar or CDP/MCP Page.navigate (step 5.1 asserts userInvolvement
@@ -2270,6 +2327,15 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
                 record.destroy();
                 return;
             };
+            // That snapshot's document is the initiator for the request's
+            // cookies (`crossSiteForCookies`): a frame's location.reload()
+            // under a cross-site ancestor sends no Strict cookie
+            // (iframe-reload.https.html "Reloaded cross-site fetches are
+            // cross-site"). Out of memory answers cross-site: the answer
+            // that shares less.
+            const active_origin = documentOriginOf(doc, allocator);
+            defer if (active_origin) |o| allocator.free(o);
+            record.client_has_cross_site_ancestor = crossSiteForCookies(allocator, browsing_context, active_origin) catch true;
             // TODO(secfetchuser1, reported to main 11-28): that snapshot's
             // has transient activation is the active document's Window's;
             // the record keeps false. They agree whenever the active
@@ -3254,6 +3320,7 @@ fn startFetch(record: *Navigation) void {
         // destroy terminates it.
         if (record.csp_reporter) |*reporter| request.csp_violation_reporter = reporter.reporter();
         request.prohibits_mixed_security_contexts = record.prohibits_mixed_security_contexts;
+        request.client_has_cross_site_ancestor = record.client_has_cross_site_ancestor;
         // UIR 4.1 step 2.1: GET and POST form navigations both qualify.
         request.form_submission = record.csp_navigation_type == .form_submission;
         // "Create navigation params by fetching" step 3: the request's origin
@@ -6120,9 +6187,11 @@ fn recordInHistory(integration: *IFrameIntegration, record: *Navigation, url: []
         const entry = history.entryById(record.traversal_entry) orelse return null;
         const kind: joint_history.NavigationType = if (record.traversal_entry == record.traversal_from) .reload else .traverse;
         // The browser's record of the step (user agent data, never read by
-        // HTML): a top-level reload's commit marks it, as Chrome's entry
-        // takes the reload transition and keeps its id.
-        if (kind == .reload and bc.parent == null) history.recordReload();
+        // HTML) is not changed by a reload's commit: the browser's own
+        // reload marked it as it began (Browser.reloadTraversable,
+        // JointHistory.recordReload), and a reload the page made keeps it,
+        // as Chrome's does (Chrome 160: location.reload() and history.go(0)
+        // leave a link entry a link).
         const state = entry.document_state;
         const taken = previous;
         previous = null;
@@ -6336,10 +6405,14 @@ fn originOfWindow(window: ?*runtime.Instance, allocator: std.mem.Allocator) ![]u
 
 /// How a top-level navigation came, as the browser records its history step
 /// (joint_history.NavigationEntryRecord: user agent data, never read by
-/// HTML) - Chrome's page transition: a form submission's form_submit, the
-/// browser UI's typed (CDP Page.navigate, the address bar), anything a
-/// document started a link (Chrome 157, tests/devtools/mcp1_history_test.zig).
+/// HTML) - Chrome's page transition: the one a host named (CDP
+/// Target.createTarget's auto_toplevel, Page.navigate's transitionType), a
+/// form submission's form_submit, the browser UI's typed (CDP Page.navigate,
+/// the address bar), anything a document started a link (Chrome 157 and
+/// 160, tests/devtools/mcp1_history_test.zig and
+/// cdp450_navigation_history_test.zig).
 fn navigationEntryTransition(record: *const Navigation) html_core.navigation.joint_history.NavigationEntryRecord.Transition {
+    if (record.page_transition) |transition| return transition;
     if (record.csp_navigation_type == .form_submission) return .form_submit;
     if (record.browser_initiated) return .typed;
     return .link;
@@ -6824,6 +6897,16 @@ fn navigateToFragment(integration: *IFrameIntegration, url: []const u8, old_url:
             }
             const api_state = destination_state.clone(allocator) catch null;
             pending = history.navigateSameDocument(bc.id, url, .null, jointHandling(handling), api_state) catch null;
+            // The browser's record of a push the browser itself made at the
+            // top level (user agent data): typed, or the transition the host
+            // named - Chrome 160 lists Page.navigate to a fragment as typed,
+            // or as its transitionType, where a page's is a link
+            // (NavigationControllerImpl::RendererDidNavigateToNewEntry ->
+            // UpdateNavigationEntryDetails: params.transition). A frame's
+            // step clones its top-level step's record.
+            if (pending) |nav| if (bc.parent == null and options.user_involvement == .browser_ui) {
+                history.setPendingTransition(nav.entry, options.page_transition orelse .typed);
+            };
         } else |_| {}
     }
     // Step 12: "Set navigable's active document's URL to url."
@@ -7995,6 +8078,7 @@ fn navigateFromIntegration(integration: *IFrameIntegration, url: []const u8, req
         .has_transient_activation = request.has_transient_activation,
         .referrer_url = request.referrer_url,
         .started_navigation_id = request.started_navigation_id,
+        .page_transition = request.page_transition,
     });
 }
 
@@ -10323,6 +10407,7 @@ fn navigateHostTraversable(record: *anyopaque, url: []const u8, options: dom_mod
         .referrer_url = options.referrer,
         .referrer_policy = options.referrer_policy,
         .started_navigation_id = options.started_navigation_id,
+        .page_transition = options.transition,
     });
 }
 

@@ -225,7 +225,7 @@ progress = [
   status = "done"
 
   [[infra.items]]
-  name = "0.2 (the user, 2026-11-19): HTTP/3 through Alt-Svc: ngtcp2 + nghttp3 built by build.zig, on a QUIC-capable TLS backend (ngtcp2 cannot use mbedTLS - BoringSSL or OpenSSL 3.5+, chosen by measurement); WPT tests it only through webtransport/, so fetch over HTTP/3 needs crane tests; then WebTransport"
+  name = "0.2 (the user, 2026-11-19): HTTP/3 through Alt-Svc: ngtcp2 + nghttp3 built by build.zig, on a QUIC-capable TLS backend (ngtcp2 cannot use mbedTLS - BoringSSL or OpenSSL 3.5+, chosen by measurement); WPT tests it only through webtransport/, so fetch over HTTP/3 needs crane tests; then WebTransport [GH #38]"
   status = "todo"
 
 [[infra]]
@@ -934,6 +934,7 @@ progress = [
   "2026-11-27 audit (tmp/audit-ag/report-C-mcp.md, H2): NOT done - flipped to done (100cedcd3) before the work existed. The published differential (11-27 12:56 AM ET) read 34/39 equal, 1 unexpected, 6 tools untested; configure_webauthn, list_webmcp_tools and execute_webmcp_tool exist only in schemas/tools.json. Lane mcp3: batch A fixes the HTTP transport (sessions freed and bounded, authentication before a slot, deadlines, the roots wait); batch B the server flags, the throttle's debt, the untested tools' cases. configure_webauthn waits for lane webauthn1, the WebMCP tools for lane webmcp1 (main, 11-27). This item is done only when the differential reads 0 unexpected, 0 not implemented, 0 untested (needs-renderer and Chrome-product tools excepted)",
   "2026-12-01 (8:08 AM ET): WebMCP moved to 0.2 by the maintainer (GitHub issue in milestone 0.2), so list_webmcp_tools and execute_webmcp_tool are excepted from this item's done line with the needs-renderer and Chrome-product tools; open MCP work is tracked in GitHub milestone 0.1",
   "lane mcp3 batch B (2026-11-28, 8e2c9d2c5): the differential at the lane tip reads 38 of 48 cases equal, 5 more differing only where expected (rulings on pointer-events: none, overlays/coordinates/scroll, a request's UA headers, wait_for visible, history's startup entry), 0 tools untested; still open: 5 cases of 3p tools and server flags that wait for rel2 to wire the flags' parsing (no Crane code of mcp3's), and 3 tools not implemented (configure_webauthn: lane webauthn1; list/execute_webmcp_tool: lane webmcp1). Input waits as Puppeteer's locator does (disabled, read-only, display: none); the CPU throttle's debt is a pause that serves DevTools and ends at stop; the server flags have behaviour",
+  "2026-12-14 - the differential of main 6749397c4's release console against chrome-devtools-mcp 1.13.0 on Chrome for Testing 157: 107 of 121 cases equal, 14 differing only where expected, 0 differing, 0 tools untested; not implemented only list_webmcp_tools and execute_webmcp_tool (WebMCP, 0.2: GH #55), with 8 needs-renderer and 10 Chrome-product tools excepted - the done line holds. The last gaps closed in e23171d57 (configure_webauthn, --categoryWebauthn, the screenshot flags, V8's JSON.parse texts; GH #22, #33), 17f350d4b and 8abf406d7 (--experimentalStructuredContent; GH #19), c07d6cc53 (GH #35), 03f24d093 (URL patterns reach workers) and d523a6815 (navigation timeouts; GH #120); no MCP issue is open in milestone 0.1 (lane road1)",
 ]
 
   [[infra.items]]
@@ -942,7 +943,7 @@ progress = [
 
   [[infra.items]]
   name = "Built-in MCP server: every non-pixel tool matches Chrome's server (differential suite)"
-  status = "todo"
+  status = "done"
 
   [[infra.items]]
   name = "CDP Accessibility domain as Chrome 157 answers it (lane a11y1; take_snapshot's tree)"
@@ -1303,8 +1304,13 @@ title = "Web Authentication L3 with virtual authenticators (0.1)"
 why = """MCP's configure_webauthn needs it, and all three browsers ship WebAuthn. Lane webauthn1 (merged \
 2026-11-28) built the client ceremonies, the authenticator model, per-tab virtual authenticators, the CDP \
 WebAuthn domain and WebDriver's extension; webauthn/ is in the worklist (54 files, 426/435)."""
-done_when = """webauthn/ passes except ruled subtests; MCP configure_webauthn matches chrome-devtools-mcp."""
-progress = []
+done_when = """webauthn/ passes except ruled subtests and those tracked in 0.2 issues (GH #475); MCP configure_webauthn \
+matches chrome-devtools-mcp."""
+progress = [
+  "d30130ee5 (2026-11-28) - client ceremonies, the authenticator model, per-tab virtual authenticators, the CDP WebAuthn domain and WebDriver's extension (lane webauthn1)",
+  "e23171d57 (2026-12-01, GH #22) - MCP configure_webauthn and --categoryWebauthn as chrome-devtools-mcp 1.13.0: the tools/list schema case equal, the behaviour case differing only in signCount after registration (0: WebAuthn L3 and Firefox; GH #2); unchanged in the differential at main 6749397c4 (2026-12-14, lane road1)",
+  "2026-12-14 (lane road1) - webauthn/ at main 7f92cb27a: 54 files, 426 of 435 subtests, none blocking; of the 9 not passing, 6 are getcredential-ui-mode-immediate (gate-exempt, follows-majority, the integrator's ruling of 2026-11-28), 1 is conditionalCreate (the integrator's ruling of 2026-11-28), 1 is the SPC payment extension (Crane fails it as Firefox and Safari do; only Chrome ships SPC), and 1 is parseCreationOptionsFromJSON with extensions (GH #475)",
+]
 
   [[infra.items]]
   name = "Client ceremonies, virtual authenticators, CDP WebAuthn, WebDriver extension (webauthn1)"
@@ -1312,12 +1318,12 @@ progress = []
 
   [[infra.items]]
   name = "MCP configure_webauthn + --categoryWebauthn on top of the CDP domain"
+  status = "done"
+
+  [[infra.items]]
+  name = "0.2 (GH #474, #476): Extensions not yet supported: appid/appidExclude, hmacCreateSecret, credProtect, payment (SPC); the platform authenticator path"
   status = "todo"
 
   [[infra.items]]
-  name = "Extensions not yet supported: appid/appidExclude, hmacCreateSecret, credProtect, payment (SPC); the platform authenticator path"
-  status = "todo"
-
-  [[infra.items]]
-  name = "uiMode immediate: revisit when w3c/webauthn#2291 merges"
+  name = "After 0.1 unless w3c/webauthn#2291 merges first (integrator ruling 2026-11-28; GH #477): uiMode immediate: revisit when w3c/webauthn#2291 merges"
   status = "todo"

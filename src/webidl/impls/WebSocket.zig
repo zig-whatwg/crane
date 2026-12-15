@@ -581,6 +581,11 @@ fn pump(token: *PollToken, instance: *runtime.Instance) bool {
                 .protocols = internal.requested_protocols,
                 .origin = origin,
                 .cookie_jar = clientCookieJar(instance),
+                // Its "has cross-site ancestor": a socket a frame under a
+                // cross-site ancestor opens sends and stores no Strict, Lax
+                // or Default cookie (Fetch "determine the same-site mode"
+                // step 4).
+                .client_has_cross_site_ancestor = clientHasCrossSiteAncestor(instance),
                 // The client's Browser's network: its TLS options, and the
                 // CONNECTING gate its windows and workers share.
                 .network = @import("dom").browser_state.networkOf(instance.ctx),
@@ -781,6 +786,14 @@ fn prepareHandshakeRequest(instance: *runtime.Instance, connection: *WebSocketCo
     defer allocator.free(connection_url);
     try connection.setHandshakeUrl(connection_url);
     return true;
+}
+
+/// This's relevant settings object's "has cross-site ancestor" (HTML
+/// 8.1.3.2), as its storage key records it. Out of memory answers true: the
+/// answer that shares less.
+fn clientHasCrossSiteAncestor(instance: *runtime.Instance) bool {
+    const global_instance = relevantGlobal(instance) orelse return false;
+    return (@import("dom").global_settings.hasCrossSiteAncestorOf(global_instance) catch true) orelse false;
 }
 
 /// The user agent's cookie jar, as this's relevant settings object reaches

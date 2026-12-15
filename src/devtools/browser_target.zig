@@ -766,10 +766,15 @@ const CreateTabTask = struct {
         // one.
         const restore: ?*const host_bridge.Browser.SavedHistory = if (task.history) |*h| h else null;
         if (side.uninstalled) {
-            _ = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .reserved_id = task.tab, .restore = restore, .restore_current = task.current }) catch {};
+            _ = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .reserved_id = task.tab, .restore = restore, .restore_current = task.current, .transition = .auto_toplevel }) catch {};
             return;
         }
-        const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold, .reserved_id = task.tab, .restore = restore, .restore_current = task.current });
+        // Its first navigation is an auto_toplevel step, as Chrome's
+        // ChromeDevToolsManagerDelegate::CreateNewTarget navigates a new
+        // target (NavigateParams(..., ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+        // chrome/browser/devtools/chrome_devtools_manager_delegate.cc,
+        // Chromium 5a8465c2f0d8): Chrome 160 lists it so (GH #450).
+        const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold, .reserved_id = task.tab, .restore = restore, .restore_current = task.current, .transition = .auto_toplevel });
         // The tab's host event (tab_created) reached the devtools thread's
         // inbox inside createTab: what follows goes after it.
         _ = task.server.postTask(CreatedTab, .{ .side = side, .tab = task.tab, .made = result catch null });
