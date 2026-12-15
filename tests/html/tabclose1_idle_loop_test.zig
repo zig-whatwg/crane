@@ -20,7 +20,6 @@
 
 const std = @import("std");
 const testing = std.testing;
-const platform = @import("platform");
 const give_up = @import("give_up");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
@@ -33,10 +32,6 @@ const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = t
 /// release) and the two commands that read the count. A loop that turns
 /// every millisecond runs about a thousand.
 const sleeping_turns_per_second = 20;
-
-fn realMs() i64 {
-    return @intCast(@divTrunc(platform.monotonicNow().ns, std.time.ns_per_ms));
-}
 
 fn sleepMs(ms: u64) void {
     std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
@@ -180,18 +175,38 @@ test "a timer armed in a sleeping Browser fires on time: no wait of its loop sle
     }
 }
 
-test "a command posted to a sleeping Browser runs at once" {
+/// The loop's sink, read on the Browser's thread: the Browser's for its life.
+fn sinkOf(host: *BrowserHost) !*@typeInfo(@typeInfo(@TypeOf(EventLoop.taskSink)).@"fn".return_type.?).pointer.child {
+    const Read = struct {
+        sink: ?*@typeInfo(@typeInfo(@TypeOf(EventLoop.taskSink)).@"fn".return_type.?).pointer.child = null,
+        fn run(context: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (b.event_loop) |loop| self.sink = loop.taskSink();
+        }
+    };
+    var read: Read = .{};
+    try host.call(&read, Read.run);
+    return read.sink orelse error.NoEventLoop;
+}
+
+const EventLoop = @typeInfo(@typeInfo(@FieldType(Browser, "event_loop")).optional.child).pointer.child;
+
+// A command posted to a sleeping Browser moves the wake word its loop waits
+// on (TaskSink.post's notify, counted: TaskSink.Probe.notifies) and runs -
+// [ruling count1-11]; was "within 250 ms" of real time. The bare-notify test
+// below pins that a moved word ends the wait. Not covered: a lost futexWake
+// for a waiter already blocked - the OS futex's part, not this code's.
+test "a command posted to a sleeping Browser runs at once: its post wakes the loop" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
+    const sink = try sinkOf(host);
     sleepMs(1_000);
-    const started = realMs();
+    const notified_before = sink.probe.notifies.load(.acquire);
     _ = try turnsOf(host);
-    const waited = realMs() - started;
-    if (waited > 50) std.debug.print("a command waited {d} ms for a sleeping Browser\n", .{waited});
-    try testing.expect(waited <= 250);
+    try testing.expect(sink.probe.notifies.load(.acquire) > notified_before);
 }
 
 test "a sleeping Browser still gives back the heap spans a task emptied" {
@@ -259,7 +274,13 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     // wait: with no millisecond cap on the wait any more, a lost one leaves
     // the loop asleep until its next deadline. The loop's seam
     // (EventLoop.before_wait) puts the notify exactly there, on the loop's
-    // own thread: no timing decides the order.
+    // own thread: no timing decides the order. That it ended the wait is
+    // COUNTED, not timed ([ruling count1-11]): the wait found the wake word
+    // already moved past the one the turn read before its look
+    // (TaskSink.Probe.stale_waits, a test build's), so the futex returned at
+    // once. Dropping the notify, or reading the word after the look, leaves
+    // the count still. Not covered: a lost futexWake for a waiter already
+    // blocked - the OS futex's part, not this code's.
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
     const loop = browser.event_loop orelse return error.NoEventLoop;
@@ -270,14 +291,15 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
         loop: @TypeOf(loop),
         /// The wait the turn was about to make when the notify landed.
         landed_before_ns: ?u64 = null,
-        landed_at_ns: i64 = 0,
+        /// The sink's stale waits just before the notify.
+        stale_before: u64 = 0,
         fn run(context: *anyopaque, wait_ns: u64) void {
             const self: *@This() = @ptrCast(@alignCast(context));
-            // Only a wait of a second or more proves anything: a nearer
-            // deadline would end it anyway.
+            // A wait of a second or more: the sleeping loop's, once the
+            // page's start is behind it.
             if (self.landed_before_ns != null or wait_ns < std.time.ns_per_s) return;
             self.landed_before_ns = wait_ns;
-            self.landed_at_ns = @intCast(platform.monotonicNow().ns);
+            self.stale_before = self.loop.sink.probe.stale_waits;
             self.loop.sink.notify();
         }
     };
@@ -290,9 +312,11 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     const deadline: give_up.Deadline = .default();
     while (land.landed_before_ns == null and !deadline.expired()) _ = loop.runOnceBlocking(2_000);
     const wait_ns = land.landed_before_ns orelse return error.NeverAboutToSleep;
-    const woke_after_ms = @divTrunc(@as(i64, @intCast(platform.monotonicNow().ns)) - land.landed_at_ns, std.time.ns_per_ms);
-    if (woke_after_ms > 100) std.debug.print("a notify before a {d} ms wait ended it after {d} ms\n", .{ wait_ns / std.time.ns_per_ms, woke_after_ms });
-    try testing.expect(woke_after_ms <= 250);
+    // The turn whose wait the notify landed before has returned: that wait
+    // found the word moved, and did not sleep.
+    const stale = loop.sink.probe.stale_waits - land.stale_before;
+    if (stale != 1) std.debug.print("a notify before a {d} ms wait: {d} waits found the word moved (want 1)\n", .{ wait_ns / std.time.ns_per_ms, stale });
+    try testing.expectEqual(@as(u64, 1), stale);
 }
 
 test "a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks" {

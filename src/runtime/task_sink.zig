@@ -80,6 +80,12 @@ pub const Probe = if (builtin.is_test) struct {
     /// The waits of `waitForWork` that blocked: no task was posted and the
     /// sink was open when the loop asked. Written by the loop's thread only.
     waits: u64 = 0,
+    /// The waits of `waitForWorkSince` that found the wake word already
+    /// moved past `seen` - a post or notify landed after the caller's look -
+    /// so the futex returns at once instead of sleeping the timeout
+    /// (tests/html/tabclose1_idle_loop_test.zig, [ruling count1-11]).
+    /// Written by the loop's thread only.
+    stale_waits: u64 = 0,
     /// Every `notify`, from any thread: a post's wake, or a bare one - the
     /// network's news, a task the engine posted for the agent from another
     /// thread (GH #469: the window agent's engine posts woke no sink;
@@ -351,7 +357,10 @@ pub const TaskSink = struct {
     /// event_.Signal()).
     pub fn waitForWorkSince(self: *TaskSink, seen: u32, timeout_ns: ?u64) void {
         if (self.hasPosted() or self.isClosed()) return;
-        if (builtin.is_test) self.probe.waits += 1;
+        if (builtin.is_test) {
+            self.probe.waits += 1;
+            if (self.wake.load(.acquire) != seen) self.probe.stale_waits += 1;
+        }
         const timeout: std.Io.Timeout = if (timeout_ns) |ns| .{ .duration = .{
             .raw = .fromNanoseconds(ns),
             .clock = .awake,
