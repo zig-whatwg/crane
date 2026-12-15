@@ -36,7 +36,7 @@ const testing = std.testing;
 const runtime = @import("runtime");
 const engine = @import("engine");
 const browser_mod = @import("browser");
-const clock = @import("clock");
+const give_up = @import("give_up");
 const http = @import("module1_http_server.zig");
 
 const Browser = browser_mod.Browser;
@@ -47,10 +47,6 @@ const holder_url = "http://beacon1.test/holder.html";
 /// holder holds.
 const next_url = "http://beacon1-next.test/next.html";
 const nocontent_url = "http://beacon1-next.test/nocontent";
-
-/// Bounds a wait for a condition that may never come; not a budget the work
-/// must fit in.
-const limit_ms = 20_000;
 
 const routes = [_]http.Route{
     .{ .path = "/holder.html", .content_type = "text/html", .body = "<!doctype html><title>holder</title>" },
@@ -122,9 +118,9 @@ const Fixture = struct {
     /// Turn the loop until `done` says so; bounded only to stop a test whose
     /// condition never comes.
     fn turnUntil(self: *Fixture, comptime what: []const u8, done: *const fn (*Fixture) anyerror!bool) !void {
-        const deadline = clock.monotonicMillis() + limit_ms;
+        const deadline = give_up.Deadline.default();
         while (!try done(self)) {
-            if (clock.monotonicMillis() >= deadline) {
+            if (deadline.expired()) {
                 std.debug.print("beacon1: never came: {s}\n", .{what});
                 return error.ConditionNeverCame;
             }
@@ -135,9 +131,9 @@ const Fixture = struct {
     /// Turn the loop until the server has had `n` requests for `path`;
     /// bounded the same way.
     fn awaitRequests(self: *Fixture, path: []const u8, n: u32) !void {
-        const deadline = clock.monotonicMillis() + limit_ms;
+        const deadline = give_up.Deadline.default();
         while (self.server.count(path) < n) {
-            if (clock.monotonicMillis() >= deadline) {
+            if (deadline.expired()) {
                 std.debug.print("beacon1: {d} of {d} requests for {s}\n", .{ self.server.count(path), n, path });
                 return error.RequestsNeverArrived;
             }
