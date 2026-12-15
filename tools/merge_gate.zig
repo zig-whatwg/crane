@@ -1228,6 +1228,14 @@ pub const Item = struct {
     /// of a gate's runs, the newest decides.
     stamp: u64 = 0,
     order: usize = 0,
+    /// A release smoke run from the console store (lane gate3,
+    /// `storeSmokeItem`): the console was built by an earlier job, so the
+    /// run stands by the git tree its BUILD_INFO names (`console_tree`),
+    /// never by the job's own commit.
+    store: bool = false,
+    /// A store smoke's git tree (`git rev-parse <rev>^{tree}`): BUILD_INFO's
+    /// tree=, or else the tree the verb was asked for.
+    console_tree: ?[]const u8 = null,
 };
 
 /// A test the launcher classified FLAKY (GitHub #210): its suite (the
@@ -9013,4 +9021,295 @@ test "the check: a train's docs are no gate's: the lessons index lines its merge
     try g3.put(ar, "diff --name-only --no-renames -z main " ++ sha_t, train_paths ++ "docs/lessons/README.md\x00src/x/evil.zig\x00");
     const r3 = try check(ar, g3.git(), train_opts, try trainEvidence(ar, train_text, &.{}), held_text, train_policy);
     try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "src/x/evil.zig differs between main and the train tree, and no member changes it"));
+}
+
+// ---------------------------------------------------------------------------
+// Lane gate3: the release smoke from the console store (main's rulings
+// macwork1-3, gate3-1 and gate3-2; tmp/remote/console-store.sh `smoke`).
+
+/// sha_b's git tree, the train sha_t's, and a tree that is neither.
+const tree_b = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
+const tree_t = "3030303030303030303030303030303030303030";
+const tree_x = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+const store_cmd_b = "bash $HOME/crane-console-store.sh smoke " ++ tree_b;
+const store_modes = "console-store: smoke: repl.modes optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc\n" ++
+    "console-store: smoke: repl.modes target_cpu=apple_m1-fuse_aes\n";
+const store_sums = "console-store: smoke: SHA256SUMS 5f1c5c1fd4a0f4a7c6f8e0e1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6f  repl\n" ++
+    "console-store: smoke: SHA256SUMS 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9  repl.modes\n";
+const store_checks = "console-store: smoke: check repl: OK\nconsole-store: smoke: check repl.modes: OK\n";
+const repl_out = "Crane browser console (V8). .help lists the commands; Tab completes, Ctrl+D exits.\n" ++
+    "Navigating to data:text/html,<script>console.log(\"ran\", 6*7)</script>\n" ++
+    "ran 42\n" ++
+    "Navigated to data:text/html,<script>console.log(\"ran\", 6*7)</script> (200)\n" ++
+    "> \n";
+
+/// A store smoke's output, as the verb prints it; each part replaceable.
+const StoreBody = struct {
+    tree: []const u8 = tree_b,
+    /// Null: a whole BUILD_INFO line naming `tree`.
+    build_info: ?[]const u8 = null,
+    sums: []const u8 = store_sums,
+    checks: []const u8 = store_checks,
+    modes: []const u8 = store_modes,
+    /// Null: the run of the copy on the smoke page.
+    run: ?[]const u8 = null,
+    out: []const u8 = repl_out,
+    exited: []const u8 = "console-store: smoke: the repl exited 0\n",
+};
+
+fn storeBody(ar: Allocator, b: StoreBody) ![]const u8 {
+    const head = try std.fmt.allocPrint(ar, "console-store: smoke: tree {s} on chat3.local: ~/crane-consoles/{s}/console (kept by mirror w8-m's job on chat3.local at 7:10 PM ET 2026-12-14, commit {s})\n", .{ b.tree, b.tree, sha_b });
+    const info = b.build_info orelse try std.fmt.allocPrint(ar, "console-store: smoke: BUILD_INFO host=chat3.local built_on=chat3.local v8=15.7.112.43 commit={s} tree={s} recipe=repl-exe-release-apple_m1 zig=0.17.1-dev+77c319a0f0 built=2026-12-15T00:10:00Z\n", .{ sha_b, b.tree });
+    const run = b.run orelse try std.fmt.allocPrint(ar, "console-store: smoke: run /Users/bcardarella/crane-consoles/.smoke-{s}-4242/repl '{s}'\n", .{ b.tree[0..12], smoke_url });
+    return mem.concat(ar, u8, &.{ head, info, b.sums, b.checks, b.modes, run, b.out, b.exited });
+}
+
+/// A crane-remote job log made at run time (remoteLogAt's form): the job's
+/// stamp, its tree line, OS and command, the body, the exit (none: killed).
+fn storeLog(ar: Allocator, stamp: []const u8, tree_line: []const u8, os: []const u8, command: []const u8, body: []const u8, exit: []const u8) ![]const u8 {
+    const trailer = if (exit.len > 0) try std.fmt.allocPrint(ar, "crane-remote: exit {s} at 8:11 PM ET 2026-12-14\n", .{exit}) else "";
+    return std.fmt.allocPrint(ar, "crane-remote: w8-m placed on chat3.local (build slot 1; waited 1s)\ncrane-remote: {s}\ncrane-remote: host chat3.local os {s} mirror w8-m job {s}-1-1 at 8:10 PM ET 2026-12-14\ncrane-remote: command: {s}\n{s}{s}", .{ tree_line, os, stamp, command, body, trailer });
+}
+
+/// A store smoke of tree_b run by a job at sha_a (any commit: the console's
+/// tree decides, never the job's), placed at `stamp`.
+fn storeSmokeLog(ar: Allocator, stamp: []const u8, b: StoreBody, exit: []const u8) ![]const u8 {
+    return storeLog(ar, stamp, "tree " ++ sha_a ++ " clean", "macos", try std.fmt.allocPrint(ar, "bash $HOME/crane-console-store.sh smoke {s}", .{b.tree}), try storeBody(ar, b), exit);
+}
+
+fn shownHas(it: Item, needle: []const u8) bool {
+    for (it.shown) |s| if (mem.indexOf(u8, s, needle) != null) return true;
+    return false;
+}
+
+test "a store smoke: the verb alone runs a console from the store - BUILD_INFO's tree= and zig=, a SHA256SUMS check that holds, repl.modes as published, `ran 42` after the run (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const good = try itemsOf(ar, try storeSmokeLog(ar, "20261215T011000", .{}, "0"));
+    try testing.expectEqual(@as(usize, 1), good.len);
+    const it = good[0];
+    try testing.expectEqual(NativeKind.smoke, it.kind);
+    if (it.problem) |p| std.debug.print("store smoke: {s}\n", .{p});
+    try testing.expect(it.problem == null);
+    try testing.expect(it.shape == null);
+    try testing.expect(it.store);
+    try testing.expectEqualStrings(tree_b, it.console_tree.?);
+    // The job's own commit is the header's; the console's tree decides.
+    try testing.expectEqualStrings(sha_a, it.tree);
+    try testing.expectEqual(Os.macos, it.os.?);
+    // What the merge report quotes: the identity, the check, the modes, the line.
+    try testing.expect(shownHas(it, "BUILD_INFO host=chat3.local"));
+    try testing.expect(shownHas(it, "tree=" ++ tree_b));
+    try testing.expect(shownHas(it, "check repl: OK"));
+    try testing.expect(shownHas(it, "check repl.modes: OK"));
+    try testing.expect(shownHas(it, "target_cpu=apple_m1"));
+    try testing.expect(mem.endsWith(u8, it.shown[it.shown.len - 1], ": ran 42"));
+
+    // The installed script, however the command names it.
+    for ([_][]const u8{ "bash ~/crane-console-store.sh smoke ", "bash ${HOME}/crane-console-store.sh smoke ", "/bin/bash /Users/bcardarella/crane-console-store.sh smoke ", "$HOME/crane-console-store.sh smoke " }) |pre| {
+        const cmd = try std.fmt.allocPrint(ar, "{s}{s}", .{ pre, tree_b });
+        const items = try itemsOf(ar, try storeLog(ar, "20261215T011000", "tree " ++ sha_a ++ " clean", "macos", cmd, try storeBody(ar, .{}), "0"));
+        if (items.len != 1 or items[0].problem != null) {
+            std.debug.print("{s}: {d} items, {s}\n", .{ cmd, items.len, if (items.len > 0) items[0].problem orelse "" else "" });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A toolchain= line (an entry built with perf-bench) and a copy's
+    // copied_to= line are printed and change nothing ([ruling gate3-2]).
+    const with_tc = try itemsOf(ar, try storeSmokeLog(ar, "20261215T011000", .{ .build_info = "console-store: smoke: BUILD_INFO host=chat3.local built_on=chat3.local v8=15.7.112.43 commit=" ++ sha_b ++ " tree=" ++ tree_b ++ " recipe=repl-exe-release-apple_m1 zig=0.17.1-dev+77c319a0f0 built=2026-12-15T00:10:00Z toolchain=fdd3fac971c07e6b zig_sha=b5e0cf979f1e v8_root=15.7.112.43-icu tools_cpu=apple_m1\nconsole-store: smoke: BUILD_INFO copied_to=chat.local from=chat3.local at 2026-12-15T00:20:00Z\n" }, "0"));
+    try testing.expect(with_tc[0].problem == null);
+    try testing.expect(shownHas(with_tc[0], "toolchain=fdd3fac971c07e6b"));
+}
+
+test "a store smoke is refused: BUILD_INFO without tree= or zig=, or naming another tree; a SHA256SUMS check missing, failing or not reconciled; repl.modes not ReleaseSafe + apple_m1; no `ran 42` after the run (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const info_head = "console-store: smoke: BUILD_INFO host=chat3.local built_on=chat3.local v8=15.7.112.43 commit=" ++ sha_b;
+    const Case = struct { body: StoreBody, exit: []const u8 = "0", needle: []const u8 };
+    const cases = [_]Case{
+        // Its identity: tree= and zig= ([ruling gate3-2]).
+        .{ .body = .{ .build_info = info_head ++ " recipe=repl-exe-release-apple_m1 zig=0.17.1-dev+77c319a0f0 built=2026-12-15T00:10:00Z\n" }, .needle = "no tree=" },
+        .{ .body = .{ .build_info = info_head ++ " tree=" ++ tree_b ++ " recipe=repl-exe-release-apple_m1 built=2026-12-15T00:10:00Z\n" }, .needle = "no zig=" },
+        .{ .body = .{ .build_info = info_head ++ " tree=" ++ tree_b ++ " recipe=repl-exe-release-apple_m1 zig=- built=2026-12-15T00:10:00Z\n" }, .needle = "no zig=" },
+        .{ .body = .{ .build_info = info_head ++ " tree=" ++ tree_x ++ " recipe=repl-exe-release-apple_m1 zig=0.17.1-dev+77c319a0f0 built=2026-12-15T00:10:00Z\n" }, .needle = "not the tree the verb was asked for" },
+        .{ .body = .{ .build_info = info_head ++ " tree=" ++ tree_b ++ " zig=0.17.1-dev+77c319a0f0\nconsole-store: smoke: BUILD_INFO tree=" ++ tree_x ++ "\n" }, .needle = "two trees" },
+        // The SHA256SUMS check.
+        .{ .body = .{ .checks = "" }, .needle = "no SHA256SUMS check" },
+        .{ .body = .{ .checks = "console-store: smoke: check repl: FAILED\nconsole-store: smoke: check repl.modes: OK\nconsole-store: smoke: check shasum: WARNING: 1 computed checksum did NOT match\n" }, .needle = "a failing SHA256SUMS check" },
+        .{ .body = .{ .sums = store_sums ++ "console-store: smoke: SHA256SUMS 77777777777777777777777777777777777777777777777777777777777777777  perf_bench\n" }, .needle = "NOT RECONCILED" },
+        .{ .body = .{ .sums = "", .checks = store_checks }, .needle = "NOT RECONCILED" },
+        .{ .body = .{ .sums = store_sums[0 .. mem.indexOfScalar(u8, store_sums, '\n').? + 1], .checks = "console-store: smoke: check repl: OK\n" }, .needle = "does not cover repl.modes" },
+        // repl.modes: the console as published.
+        .{ .body = .{ .modes = "console-store: smoke: repl.modes optimize=root Debug, Crane modules Debug\nconsole-store: smoke: repl.modes target_cpu=apple_m1\n" }, .needle = "ReleaseSafe" },
+        .{ .body = .{ .modes = "console-store: smoke: repl.modes optimize=root ReleaseSafe, Crane modules ReleaseSafe\nconsole-store: smoke: repl.modes target_cpu=apple_m4\n" }, .needle = "apple_m1" },
+        .{ .body = .{ .modes = "console-store: smoke: repl.modes optimize=root ReleaseSafe, Crane modules ReleaseSafe\n" }, .needle = "apple_m1" },
+        // The run: the smoke page, `ran 42` after it, the repl's exit.
+        .{ .body = .{ .out = "Uncaught RangeError\n> \n" }, .needle = "ran 42" },
+        .{ .body = .{ .run = "", .out = repl_out }, .needle = "never ran the console" },
+        .{ .body = .{ .run = "console-store: smoke: run /x/repl 'data:text/html,x'\n" }, .needle = "smoke page" },
+        .{ .body = .{ .modes = store_modes ++ "ran 42\n", .out = "> \n" }, .needle = "ran 42" },
+        .{ .body = .{ .exited = "" }, .needle = "the repl exited" },
+        .{ .body = .{ .out = "> \n", .exited = "console-store: smoke: the repl exited 134\n" }, .exit = "134", .needle = "exited 134" },
+        // The verb's own refusal.
+        .{ .body = .{ .run = "", .out = "", .exited = "console-store: smoke: REFUSED: the SHA256SUMS check failed (shasum exit 1)\n" }, .exit = "1", .needle = "the job exited 1" },
+    };
+    for (cases) |cs| {
+        const items = try itemsOf(ar, try storeSmokeLog(ar, "20261215T011000", cs.body, cs.exit));
+        const p: []const u8 = if (items.len == 1) items[0].problem orelse "" else "";
+        if (items.len != 1 or mem.indexOf(u8, p, cs.needle) == null or !items[0].store or items[0].shape != null) {
+            std.debug.print("case: {s}\n  {d} items; problem: {s}\n", .{ cs.needle, items.len, p });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "a store smoke that is no gate: another command beside the verb, a prefix, a script that is not the installed one, a pipe, Linux, a DIRTY tree, a MISS (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const body = try storeBody(ar, .{});
+    const clean = "tree " ++ sha_a ++ " clean";
+    const Case = struct { tree_line: []const u8 = clean, os: []const u8 = "macos", cmd: []const u8 = store_cmd_b, body: ?[]const u8 = null, exit: []const u8 = "0", needle: []const u8 };
+    const cases = [_]Case{
+        .{ .cmd = store_cmd_b ++ "; echo 'console-store: smoke: check repl: OK'", .needle = "the verb alone" },
+        .{ .cmd = "cd /tmp && " ++ store_cmd_b, .needle = "the verb alone" },
+        .{ .cmd = "HOME=/tmp/fake " ++ store_cmd_b, .needle = "the verb alone" },
+        .{ .cmd = "bash tmp/crane-console-store.sh smoke " ++ tree_b, .needle = "installed" },
+        .{ .cmd = "bash /Users/bcardarella/crane-work/w8-m/crane-console-store.sh smoke " ++ tree_b, .needle = "installed" },
+        .{ .cmd = store_cmd_b ++ " | tail -20", .needle = "the verb alone" },
+        .{ .cmd = "bash $HOME/crane-console-store.sh smoke b0b0b0b0b0", .needle = "40-hex" },
+        .{ .cmd = store_cmd_b ++ " " ++ tree_x, .needle = "the verb alone" },
+        .{ .os = "linux", .needle = "macOS" },
+        .{ .tree_line = "tree " ++ sha_a ++ " DIRTY (1 paths; first: src/a.zig)", .needle = "not clean" },
+        .{ .body = "console-store: smoke: MISS b0b0b0b0b0b0 on chat3.local: no console of this tree in this host's store\n", .exit = "1", .needle = "MISS" },
+    };
+    for (cases) |cs| {
+        const items = try itemsOf(ar, try storeLog(ar, "20261215T011000", cs.tree_line, cs.os, cs.cmd, cs.body orelse body, cs.exit));
+        const store = for (items) |it| {
+            if (it.store) break it;
+        } else null;
+        const shape: []const u8 = if (store) |s| s.shape orelse "" else "";
+        if (store == null or mem.indexOf(u8, shape, cs.needle) == null or store.?.problem == null) {
+            std.debug.print("case: {s}\n  {d} items; shape: {s}\n", .{ cs.needle, items.len, shape });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A log that only names the script in passing is no store smoke.
+    const other = try itemsOf(ar, try storeLog(ar, "20261215T011000", clean, "macos", "cat $HOME/crane-console-store.sh", "", "0"));
+    try testing.expectEqual(@as(usize, 0), other.len);
+}
+
+/// fakeRepo with the git trees of the tip (sha_b) and of sha_a.
+fn storeRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_b ++ "^{tree}", tree_b ++ "\n");
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_a ++ "^{tree}", "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0\n");
+}
+
+/// The lane's evidence at sha_a (evidenceFiles) with `smoke` in place of its
+/// built smoke (null: none), and `extra` added.
+fn storeEvidence(ar: Allocator, smoke: ?[]const u8, extra: []const EvidenceFile) !Evidence {
+    var files = try evidenceFiles(ar, sha_a);
+    files = try withFile(ar, files, "rulings.txt", rulings_text);
+    if (smoke) |s| {
+        files = try withFile(ar, files, "smoke.log", null);
+        files = try withFile(ar, files, "store-smoke.log", s);
+    }
+    for (extra) |e| files = try withFile(ar, files, e.path, e.text);
+    return readEvidence(ar, files);
+}
+
+test "the check: a store smoke stands only at exactly the tree that merges - the tip's git tree; another tree is refused, and the built smoke stands as before (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try storeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+
+    // Accepted: BUILD_INFO's tree= is the tip's own git tree.
+    const r = try check(ar, g.git(), opts, try storeEvidence(ar, try storeSmokeLog(ar, "20261215T011000", .{}, "0"), &.{}), held_text, policy);
+    reportPrint(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK release console smoke on macos: store-smoke.log", "the tip's own git tree " ++ tree_b[0..12]));
+    try testing.expect(reportHas(&r, "OK   store-smoke.log", ": ran 42"));
+    try testing.expect(reportHas(&r, "OK   store-smoke.log", "tree=" ++ tree_b));
+
+    // Refused: a console of another tree, even one whose job ran at the tip.
+    const other = try storeLog(ar, "20261215T011000", "tree " ++ sha_b ++ " clean", "macos", "bash $HOME/crane-console-store.sh smoke " ++ tree_x, try storeBody(ar, .{ .tree = tree_x }), "0");
+    const r2 = try check(ar, g.git(), opts, try storeEvidence(ar, other, &.{}), held_text, policy);
+    try testing.expect(reportHas(&r2, "MISSING release console smoke on macos", "store-smoke.log: the store console's tree " ++ tree_x[0..12] ++ " is not the tree that merges"));
+    try testing.expect(reportHas(&r2, "MISSING release console smoke on macos", "the tip's git tree is " ++ tree_b[0..12]));
+
+    // The tip's tree cannot be read: refused, never assumed.
+    var g3: FakeGit = .{};
+    try fakeRepo(ar, &g3);
+    const r3 = try check(ar, g3.git(), opts, try storeEvidence(ar, try storeSmokeLog(ar, "20261215T011000", .{}, "0"), &.{}), held_text, policy);
+    try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "cannot be read"));
+
+    // Unchanged: the smoke that built the console stands as before.
+    const r4 = try check(ar, g.git(), opts, try storeEvidence(ar, null, &.{}), held_text, policy);
+    reportPrint(&r4);
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+    try testing.expect(reportHas(&r4, "OK release console smoke on macos: smoke.log", "1 docs"));
+}
+
+test "the check: of a built smoke and a store smoke, the newest whose tree stands decides; a MISS and a console of another tree displace nothing (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try storeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    // The built smoke (smoke.log, 2026-11-28) and a newer store smoke at the
+    // tip's tree whose check failed: the newer decides, and refuses.
+    const failed = try storeSmokeLog(ar, "20261215T011000", .{ .checks = "console-store: smoke: check repl: FAILED\nconsole-store: smoke: check repl.modes: OK\n" }, "0");
+    const r = try check(ar, g.git(), opts, try storeEvidence(ar, null, &.{.{ .path = "store-smoke.log", .text = failed }}), held_text, policy);
+    try testing.expect(reportHas(&r, "MISSING release console smoke on macos", "store-smoke.log: a failing SHA256SUMS check"));
+    try testing.expect(reportHas(&r, "MISSING release console smoke on macos", "the newest decides"));
+    // A newer MISS ran no console: the built smoke stands.
+    const miss = try storeLog(ar, "20261215T011000", "tree " ++ sha_a ++ " clean", "macos", store_cmd_b, "console-store: smoke: MISS b0b0b0b0b0b0 on chat3.local: no console of this tree in this host's store\n", "1");
+    const r2 = try check(ar, g.git(), opts, try storeEvidence(ar, null, &.{.{ .path = "store-smoke.log", .text = miss }}), held_text, policy);
+    reportPrint(&r2);
+    try testing.expect(reportHas(&r2, "OK release console smoke on macos: smoke.log", ""));
+    // A newer store smoke of another tree does not stand: the built one decides.
+    const other = try storeLog(ar, "20261215T011000", "tree " ++ sha_a ++ " clean", "macos", "bash $HOME/crane-console-store.sh smoke " ++ tree_x, try storeBody(ar, .{ .tree = tree_x }), "0");
+    const r3 = try check(ar, g.git(), opts, try storeEvidence(ar, null, &.{.{ .path = "store-smoke.log", .text = other }}), held_text, policy);
+    try testing.expect(reportHas(&r3, "OK release console smoke on macos: smoke.log", ""));
+    // A store smoke newer than a failed built smoke: it decides, and passes.
+    const red_built = remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", "Build Summary: 2/3 steps succeeded (1 failed)\n", "1");
+    const r4 = try check(ar, g.git(), opts, try storeEvidence(ar, try storeSmokeLog(ar, "20261215T011000", .{}, "0"), &.{.{ .path = "smoke.log", .text = red_built }}), held_text, policy);
+    reportPrint(&r4);
+    try testing.expect(reportHas(&r4, "OK release console smoke on macos: store-smoke.log", "the tip's own git tree"));
+}
+
+test "the check: a store smoke at a train's git tree stands for a member as the train's smoke does; a train that counts for no gate, or no train, refuses it (lane gate3)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try trainRepo(ar, &g);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_b ++ "^{tree}", tree_b ++ "\n");
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_t ++ "^{tree}", tree_t ++ "\n");
+    const at_train = try storeLog(ar, "20261215T011000", "tree " ++ sha_n ++ " clean", "macos", "bash $HOME/crane-console-store.sh smoke " ++ tree_t, try storeBody(ar, .{ .tree = tree_t }), "0");
+    const extra = [_]EvidenceFile{.{ .path = "train-3333333333/smoke.log", .text = at_train }};
+    const r = try check(ar, g.git(), train_opts, try trainEvidence(ar, train_text, &extra), held_text, train_policy);
+    reportPrint(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK release console smoke on macos: train-3333333333/smoke.log", "the train 3333333333 (members lane1 bbbbbbbbbb, lane2 cccccccccc): the tree that merges"));
+    try testing.expect(reportHas(&r, "OK release console smoke on macos: train-3333333333/smoke.log", "the train's git tree " ++ tree_t[0..12]));
+    // The train counts for no gate of lane1: neither does its tree's console.
+    const r2 = try check(ar, g.git(), train_opts, try trainEvidence(ar, "train " ++ sha_t ++ "\nmember lane2 " ++ sha_c ++ "\n", &extra), held_text, train_policy);
+    try testing.expect(reportHas(&r2, "MISSING release console smoke on macos", "lane1 is not a member"));
+    // No train file: the train's tree is not the tree that merges.
+    var files = try evidenceFiles(ar, sha_a);
+    files = try withFile(ar, files, "smoke.log", at_train);
+    files = try withFile(ar, files, "rulings.txt", rulings_text);
+    const r3 = try check(ar, g.git(), train_opts, try readEvidence(ar, files), held_text, train_policy);
+    try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "is not the tree that merges"));
 }
