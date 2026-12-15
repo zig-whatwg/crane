@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const platform = @import("platform");
+const give_up = @import("give_up");
 const c = std.c;
 
 pub const Mode = enum(u8) {
@@ -86,11 +87,13 @@ pub const Server = struct {
         return std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/api/7/envelope/", .{self.port});
     }
 
-    /// Wait until `count` requests were read, or `timeout_ms` passed.
-    pub fn waitReceived(self: *Server, count: u32, timeout_ms: u64) bool {
-        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
+    /// Wait until `count` requests were read, or the give-up limit passed.
+    /// The caller's `_` limit is no longer read: a wait for an event is only
+    /// ever a give-up, so it is `give_up.default_ms` whatever the caller says.
+    pub fn waitReceived(self: *Server, count: u32, _: u64) bool {
+        const deadline = give_up.Deadline.default();
         while (self.received.load(.acquire) < count) {
-            if (platform.monotonicNow().ns >= until) return false;
+            if (deadline.expired()) return false;
             platform.sleepThread(10 * std.time.ns_per_ms);
         }
         return true;
