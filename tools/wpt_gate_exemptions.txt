@@ -2431,9 +2431,9 @@ assertion = TIMEOUT: seek to negative time - Test timed out
 
 [html/semantics/embedded-content/media-elements/src_object_blob.html]
 kind      = needs-decoder
-why       = plays a video from a Blob of the MP4; it is not decoded, so the element never plays
+why       = plays a video from a Blob of the MP4; it is not decoded, so the element never plays: video.play()'s promise rejects (nothing can play) and the test has no catch, so the harness reads an unhandled rejection, and the ended event the subtest waits for never fires
 media     = /media/movie_5.mp4 as a Blob (video/mp4)
-assertion = TIMEOUT: HTMLMediaElement.srcObject blob - Test timed out
+assertion = ERROR: Unhandled rejection (video.play() rejected: MP4 not decoded); TIMEOUT: HTMLMediaElement.srcObject blob - Test timed out
 
 [html/semantics/embedded-content/media-elements/track/track-element/no-cuechange-before-play.html]
 kind      = needs-decoder
@@ -2801,16 +2801,6 @@ why       = waits for a video resource to load and seek via timeout_on_seek.py; 
 media     = /media/movie_5.mp4 (video/mp4)
 assertion = TIMEOUT: Test timed out
 
-[dom/nodes/crashtests/multiple-append-mutated-in-unload.https.html]
-kind            = follows-majority
-why             = the iframe's load handler calls runTest, which re-appends the div holding the iframe; each re-insertion makes a new navigable and a new srcdoc load (HTML iframe insertion steps) that delays the parent's load again, so the page never reaches "complete" and the crashtest never reaches its wait (probe: runTest ran 3,548 times in 3 s, readyState stays "interactive"); Firefox and Safari time out the same way, Chrome passes
-chrome.result   = wpt.fyi run 4786307730243584: 0/0 (crashtest PASS, Chrome 157, 2358bd4835)
-firefox.result  = wpt.fyi run 4877168468033536: 0/0 (crashtest TIMEOUT, Firefox 160, 2358bd4835)
-safari.result   = wpt.fyi run 6479119966273536: 0/0 (crashtest TIMEOUT, Safari 27.2, 2358bd4835)
-matches         = firefox, safari
-ruling          = the integrator, 2026-11-27 6:11 PM ET, under the user's standing instruction of 2026-11-27 ("always go with all of your recommendations"), on lane gate2's evidence (wpt.fyi at Crane's WPT revision 2358bd4835 and a release-console probe)
-revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
-
 [service-workers/cache-storage/crashtests/cache-response-clone.https.html]
 kind            = follows-majority
 why             = Fetch "clone a body" tees the body's stream and gives the response the new branch, so the stream the page captured before clone() is locked by the tee and its getReader() throws (Streams AcquireReadableStreamDefaultReader: a locked stream throws TypeError; probe: new Response("x"), s = r.body, r.clone(), s.getReader() -> TypeError); the module script rejects and test-wait is never removed - the spec's result, Chrome's and Safari's; Firefox passes
@@ -3015,8 +3005,8 @@ assertion = TIMEOUT: Input events in iframes that don't cause a render should on
 
 [long-animation-frame/loaf-paint-mixin.html]
 kind      = needs-renderer
-why       = the test asserts the entry's paint timing (paintTime/presentationTime) equals the frame's; a frame's paint and presentation timestamps come from the renderer that paints and presents it, and Crane presents nothing, so the PaintTimingMixin reads 0 (Paint Timing: a UA with no implementation-defined presentation time) ([ruling loaf1-8]; renderer output, not a layout box - stated to the user 11-29)
-assertion = FAIL: A LoAF that generates a frame should have paintTime/presentationTime - assert_equals: expected 366.375 but got 0
+why       = the test asserts paintTime == startTime + duration, then presentationTime > paintTime; Crane's paintTime is the rendering update end time and passes the first, but presentationTime is a frame's presentation timestamp, which comes from the renderer that presents it, and Crane presents nothing, so the getter returns the paint timing info's implementation-defined presentation time, null (Paint Timing, PaintTimingMixin: "implementation-defined presentation time: null or a DOMHighResTimeStamp"; the presentationTime getter returns it), and assert_greater_than(null, ...) fails ([ruling loaf1-8]; renderer output, not a layout box - stated to the user 11-29; evidence updated [ruling blk10-2]: base 7f92cb27a3 A/B store part 001 and main 5ea0711a5, production runner)
+assertion = FAIL: A LoAF that generates a frame should have paintTime/presentationTime - assert_greater_than: expected a number but got a "object"
 
 [forced-colors-mode/forced-colors-mode-03.html]
 kind            = follows-majority

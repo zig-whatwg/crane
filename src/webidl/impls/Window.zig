@@ -4720,8 +4720,17 @@ pub fn call_getComputedStyle(instance: *runtime.Instance, elt: *runtime.Instance
 /// take). CSS 2's single-colon forms count (CSSOM 7.2 step 3's note). A
 /// named pseudo-element - ::highlight(), the named view transition ones -
 /// is that pseudo-element for its name, kept in parentheses as written
-/// (case-sensitive), `*` as "()": the style engine's target
-/// (dom.selector_matching.pseudoTargetMatches).
+/// (case-sensitive): the style engine's target
+/// (dom.selector_matching.pseudoTargetMatches). A named view transition
+/// pseudo-element whose argument is `*` names no pseudo-element: CSSOM's
+/// step 3.3 takes "the given pseudo-element of elt", and `*` gives none, so
+/// obj is null - Chrome 157, Firefox 160 and Safari 27.2 all return an empty
+/// declaration block for "::view-transition-group(*)" and its three siblings
+/// (css/cssom/getComputedStyle-pseudo-with-argument.html, wpt.fyi
+/// 2358bd4835). Blink refuses it the same way
+/// (third_party/blink/renderer/core/css/parser/css_selector_parser.cc,
+/// CSSSelectorParser::ParsePseudoElement: a view transition pseudo whose
+/// ident list is the universal selector atom is kPseudoIdInvalid).
 fn pseudoElementName(allocator: std.mem.Allocator, text: []const u8, buffer: []u8) ?[]const u8 {
     const selector = @import("selector");
     var list = selector.parse(allocator, text) catch return null;
@@ -4740,8 +4749,11 @@ fn pseudoElementName(allocator: std.mem.Allocator, text: []const u8, buffer: []u
     if (std.ascii.eqlIgnoreCase(found, "slotted") or std.ascii.eqlIgnoreCase(found, "part")) return null;
     if (found.len > buffer.len) return null;
     const lower = std.ascii.lowerString(buffer[0..found.len], found);
-    const named = pseudo.?.isNamedViewTransition() or std.mem.eql(u8, found, "highlight");
+    const view_transition = pseudo.?.isNamedViewTransition();
+    const named = view_transition or std.mem.eql(u8, found, "highlight");
     if (!named) return lower;
+    // `*` (a null name_argument) gives no pseudo-element.
+    if (view_transition and pseudo.?.name_argument == null) return null;
     const argument = pseudo.?.name_argument orelse "";
     const total = found.len + argument.len + 2;
     if (total > buffer.len) return null;

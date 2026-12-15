@@ -19270,31 +19270,17 @@ static uint8_t* serializeWithTransfer(
 
     Local<Value> val = value->Get(isolate);
 
-    // Step 1: Collect and validate ArrayBuffers, copy their data
-    std::set<void*> seen_buffers;
+    // HTML StructuredSerializeWithTransfer step 2, for the ArrayBuffers of the
+    // transfer list (the caller handles its platform objects): each one is
+    // an ArrayBuffer (2.1; a SharedArrayBuffer is not, 2.2) and not listed
+    // twice (2.3). Nothing more is checked yet: "transferable is not
+    // transferred yet as transferring has side effects and
+    // StructuredSerializeInternal needs to be able to throw first" - a buffer
+    // detached before the call fails at step 5.1, after the value's own
+    // exceptions (html/infrastructure/safe-passing-of-structured-data/
+    // transfer-errors.window.html, which Chrome, Firefox and Safari pass).
     std::vector<Local<ArrayBuffer>> array_buffers_to_transfer;
-    // The transferred buffers' bytes (step 5.4.1), copied before anything is
-    // detached. This list owns the copies until the serialization succeeds and
-    // hands them to the caller's out list (v8_Free_ArrayBufferTransferData
-    // frees them there); every other return frees them here. Three early
-    // returns of the walk below - a buffer listed twice, an empty handle, a
-    // value that is not an ArrayBuffer - once returned without freeing the
-    // copies already made: structuredClone(b, { transfer: [b, b] }) leaked
-    // b's bytes (leaks --atExit, crane/worker.basic.html; lane mem1 b1).
-    struct TransferCopies {
-        std::vector<std::pair<void*, size_t>> items;
-        bool handed_out = false;
-        ~TransferCopies() {
-            if (handed_out) return;
-            for (auto& d : items) free(d.first);
-        }
-    } copied_data;
-    copied_data.items.reserve(transfer_count);
-    // Step 5.4.1-5.4.2: each buffer's data holder type - "ResizableArrayBuffer"
-    // with its [[ArrayBufferMaxByteLength]], or "ArrayBuffer".
-    std::vector<TransferredBufferShape> shapes;
-    bool any_resizable = false;
-
+    array_buffers_to_transfer.reserve(transfer_count);
     for (size_t i = 0; i < transfer_count; i++) {
         if (!transfer_list[i] || transfer_list[i]->IsEmpty()) {
             if (error_code) *error_code = 1;  // DataCloneError
@@ -19310,60 +19296,25 @@ static uint8_t* serializeWithTransfer(
 
         Local<ArrayBuffer> ab = transfer_val.As<ArrayBuffer>();
 
-        // Check for duplicate
-        std::shared_ptr<BackingStore> backing_store = ab->GetBackingStore();
-        void* data_ptr = backing_store ? backing_store->Data() : nullptr;
-
-        if (seen_buffers.find(data_ptr) != seen_buffers.end()) {
-            if (error_code) *error_code = 1;  // DataCloneError - duplicate
-            return nullptr;
-        }
-        seen_buffers.insert(data_ptr);
-
-        // Check if already detached
-        if (ab->WasDetached()) {
-            if (error_code) *error_code = 1;  // DataCloneError
-            return nullptr;
-        }
-
-        // ECMAScript DetachArrayBuffer (StructuredSerializeWithTransfer step
-        // 5.4.3) throws a TypeError for a buffer whose [[ArrayBufferDetachKey]]
-        // is not undefined - a WebAssembly.Memory's - and V8's Detach on one is
-        // a fatal CHECK. Refused here, before anything is detached, so a
-        // failed transfer leaves every buffer of the list attached. Code 3:
-        // the TypeError is pending.
-        if (!ab->IsDetachable()) {
-            isolate->ThrowException(Exception::TypeError(
-                String::NewFromUtf8Literal(isolate, "An ArrayBuffer in the transfer list cannot be detached")));
-            if (error_code) *error_code = 3;
-            return nullptr;
-        }
-
-        // Copy data BEFORE serialization/detach
-        size_t byte_length = backing_store ? backing_store->ByteLength() : 0;
-        void* data_copy = nullptr;
-        if (byte_length > 0 && data_ptr) {
-            data_copy = malloc(byte_length);
-            if (!data_copy) {
-                if (error_code) *error_code = 2;  // Out of memory
+        // Step 2.3: memory[transferable] exists - the same object, by
+        // identity. (Its backing store's data pointer is no identity: every
+        // detached or zero-length buffer has none.)
+        for (const Local<ArrayBuffer>& seen : array_buffers_to_transfer) {
+            if (seen == ab) {
+                if (error_code) *error_code = 1;  // DataCloneError - duplicate
                 return nullptr;
             }
-            memcpy(data_copy, data_ptr, byte_length);
         }
-
         array_buffers_to_transfer.push_back(ab);
-        copied_data.items.push_back({data_copy, byte_length});
-        const bool resizable = ab->IsResizableByUserJavaScript();
-        shapes.push_back({resizable, resizable ? static_cast<uint64_t>(ab->MaxByteLength()) : 0});
-        any_resizable = any_resizable || resizable;
     }
 
-    // Step 2: Serialize the value using V8's ValueSerializer
+    // Step 3: Serialize the value using V8's ValueSerializer
     ValueSerializer serializer(isolate, delegate);
     if (delegate) delegate->SetSerializer(&serializer);
     serializer.WriteHeader();
 
-    // Register ArrayBuffers for transfer (tells V8 to use transfer IDs)
+    // Register ArrayBuffers for transfer (tells V8 to use transfer IDs) - the
+    // step 2.4 placeholders in memory.
     for (size_t i = 0; i < array_buffers_to_transfer.size(); i++) {
         serializer.TransferArrayBuffer(static_cast<uint32_t>(i), array_buffers_to_transfer[i]);
     }
@@ -19383,6 +19334,71 @@ static uint8_t* serializeWithTransfer(
     uint8_t* data = buffer.first;
     size_t size = buffer.second;
 
+    // Step 5.1, before any buffer is detached: a buffer detached by now -
+    // before the call, or by script the serialization ran - is a
+    // DataCloneError. Every buffer is checked first, then each one's
+    // detachability (step 5.4.3's DetachArrayBuffer throws a TypeError for a
+    // buffer whose [[ArrayBufferDetachKey]] is not undefined - a
+    // WebAssembly.Memory's - and V8's Detach on one is a fatal CHECK), so a
+    // failed transfer leaves every buffer of the list attached. Blink orders
+    // them the same way after its serialization
+    // (third_party/blink/renderer/bindings/core/v8/serialization/
+    // serialized_script_value.cc, SerializedScriptValue::
+    // TransferArrayBufferContents: IsDetached for each, then IsDetachable).
+    for (const Local<ArrayBuffer>& ab : array_buffers_to_transfer) {
+        if (ab->WasDetached()) {
+            free(data);
+            if (error_code) *error_code = 1;  // DataCloneError
+            return nullptr;
+        }
+    }
+    for (const Local<ArrayBuffer>& ab : array_buffers_to_transfer) {
+        if (!ab->IsDetachable()) {
+            free(data);
+            isolate->ThrowException(Exception::TypeError(
+                String::NewFromUtf8Literal(isolate, "An ArrayBuffer in the transfer list cannot be detached")));
+            if (error_code) *error_code = 3;
+            return nullptr;
+        }
+    }
+
+    // Step 5.4.1: each buffer's data holder - its bytes as they are now,
+    // after the serialization, and its type: "ResizableArrayBuffer" with its
+    // [[ArrayBufferMaxByteLength]], or "ArrayBuffer" (5.4.1-5.4.2). This list
+    // owns the copies until they are handed to the caller's out list
+    // (v8_Free_ArrayBufferTransferData frees them there); every other return
+    // frees them here (lane mem1 b1: early returns once leaked the copies).
+    struct TransferCopies {
+        std::vector<std::pair<void*, size_t>> items;
+        bool handed_out = false;
+        ~TransferCopies() {
+            if (handed_out) return;
+            for (auto& d : items) free(d.first);
+        }
+    } copied_data;
+    copied_data.items.reserve(array_buffers_to_transfer.size());
+    std::vector<TransferredBufferShape> shapes;
+    bool any_resizable = false;
+    for (const Local<ArrayBuffer>& ab : array_buffers_to_transfer) {
+        std::shared_ptr<BackingStore> backing_store = ab->GetBackingStore();
+        void* data_ptr = backing_store ? backing_store->Data() : nullptr;
+        size_t byte_length = backing_store ? backing_store->ByteLength() : 0;
+        void* data_copy = nullptr;
+        if (byte_length > 0 && data_ptr) {
+            data_copy = malloc(byte_length);
+            if (!data_copy) {
+                free(data);
+                if (error_code) *error_code = 2;  // Out of memory
+                return nullptr;
+            }
+            memcpy(data_copy, data_ptr, byte_length);
+        }
+        copied_data.items.push_back({data_copy, byte_length});
+        const bool resizable = ab->IsResizableByUserJavaScript();
+        shapes.push_back({resizable, resizable ? static_cast<uint64_t>(ab->MaxByteLength()) : 0});
+        any_resizable = any_resizable || resizable;
+    }
+
     // What V8's stream cannot hold - the modules' bytes, the transferred
     // buffers' shapes - goes in front of it.
     if (data != nullptr && size > 0) {
@@ -19398,7 +19414,7 @@ static uint8_t* serializeWithTransfer(
         return nullptr;
     }
 
-    // Step 3: Detach the original ArrayBuffers
+    // Step 5.4.3: Detach the original ArrayBuffers
     // This makes buffer.byteLength === 0 in JavaScript
     for (auto& ab : array_buffers_to_transfer) {
         ab->Detach(Local<Value>());

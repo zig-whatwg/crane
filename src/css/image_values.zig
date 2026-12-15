@@ -735,11 +735,16 @@ fn parseAtDepth(options: properties.ParseOptions, stream: *properties.Stream, po
     if (token.token_type == .function) {
         if (policy.generated and tokenizer.nameEql(token.value, "image")) {
             // Images4 §2.5: recognize the complete sole-color production.
-            // Q168 preserves the legacy URL/direction/fallback grammar below
-            // when this production does not match; no rejection is widened.
             const original = stream.*;
             if (try parseSolidColor(options, stream)) |image| return image;
             stream.* = original;
+            // Images5 §2.1 (Q168's condition, [ruling blk10-4]): any other
+            // image() reaches the legacy URL/direction/fallback leaf below
+            // only when it matches image()'s grammar; image(), image(none),
+            // image(red, blue) and image(notacolor) do not
+            // (css/css-images/parsing/image-function-invalid.html: Chrome,
+            // Firefox and Safari pass all five on wpt.fyi 2358bd4835).
+            if (!try imageFunctionMatches(options, stream.*)) return null;
         }
         if (policy.generated and gradients.function(token) != null) {
             const gradient = try gradients.parse(options, stream) orelse return null;
@@ -781,6 +786,70 @@ fn parseAtDepth(options: properties.ParseOptions, stream: *properties.Stream, po
         }
     }
     return leaf;
+}
+
+/// Images5 §2.1: whether the image() function at `stream` (a copy: nothing
+/// is consumed) matches
+///   image() = image( <image-tags>? [ <image-src>? , <color>? ]! )
+///   <image-tags> = [ ltr | rtl ]
+///   <image-src> = [ <url> | <string> ]
+/// - a direction, then an image source, a color, or both, the comma
+/// between them only when both are present (Values4 §2.6 comma omission;
+/// `!`: the group must not be empty). The color never takes a quirky form
+/// (Color4 Appendix B: not inside functional notations), and EOF closes the
+/// function as Syntax3 §5.5.10 closes any. A url() or src() is its string
+/// and request modifiers through its ")" (the leaf parses them).
+pub fn imageFunctionMatches(options: properties.ParseOptions, stream: properties.Stream) Allocator.Error!bool {
+    var s = stream;
+    if (!beginFunction(&s)) return false;
+    var token = s.peek();
+    if (token.token_type == .ident and (tokenizer.nameEql(token.value, "ltr") or tokenizer.nameEql(token.value, "rtl"))) {
+        _ = s.next();
+        token = s.peek();
+    }
+    var source = false;
+    switch (token.token_type) {
+        .url, .string => {
+            _ = s.next();
+            source = true;
+        },
+        .function => if (tokenizer.nameEql(token.value, "url") or tokenizer.nameEql(token.value, "src")) {
+            if (!beginFunction(&s) or s.next().token_type != .string) return false;
+            if (!skipToClose(&s)) return false;
+            source = true;
+        },
+        else => {},
+    }
+    if (source) {
+        if (s.peek().token_type != .comma) return endFunction(&s);
+        _ = s.next();
+    }
+    var strict = options;
+    strict.quirks = false;
+    const color = try properties.parseLonghand(strict, .color, &s) orelse return false;
+    color.release();
+    return endFunction(&s);
+}
+
+/// The rest of an open function's arguments through its ")" (or EOF),
+/// nested blocks included: false when a "]" or "}" closes nothing.
+fn skipToClose(stream: *properties.Stream) bool {
+    var depth: usize = 0;
+    while (true) {
+        switch (stream.next().token_type) {
+            .eof => return true,
+            .left_paren, .left_bracket, .left_brace => depth += 1,
+            .right_paren => {
+                if (depth == 0) return true;
+                depth -= 1;
+            },
+            .right_bracket, .right_brace => {
+                if (depth == 0) return false;
+                depth -= 1;
+            },
+            else => {},
+        }
+    }
 }
 
 /// Parses sole-color image() from a borrowed stream and returns an owned value.

@@ -12,15 +12,35 @@ const HTMLMarqueeElement = interfaces.HTMLMarqueeElement;
 
 pub const State = HTMLMarqueeElement.State;
 
-pub const ImplError = error{
-    NotImplemented,
+/// HTML 16.3.1: "A marquee element can be turned on or turned off. When it
+/// is created, it is turned on." Kept by value in the element's own State
+/// (runtime.OwnState), set the first time stop() turns it off; a marquee with
+/// none is turned on. The state is the rendering layer's to read (it
+/// animates only a marquee that is turned on); Crane renders nothing, so
+/// nothing reads it yet. It owns nothing, so an orphan leaves nothing behind.
+pub const InternalState = struct {
+    pub const embedded_in_state = true;
+    turned_on: bool = true,
 };
 
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
-pub const InternalState = struct {};
+const Registry = runtime.OwnState(State, InternalState);
+
+fn setTurnedOn(instance: *runtime.Instance, on: bool) !void {
+    if (Registry.get(instance)) |internal| {
+        internal.turned_on = on;
+        return;
+    }
+    // Created turned on: nothing to record until it is turned off.
+    if (on) return;
+    const internal = try Registry.create(instance);
+    internal.* = .{ .turned_on = on };
+}
+
+/// The marquee's own part of its destruction: its turned-on state, which
+/// owns nothing, is cleared.
+pub fn deinitOwn(instance: *runtime.Instance) void {
+    Registry.remove(instance);
+}
 
 /// Constructor implementation
 /// This is called when the interface is constructed from JavaScript
@@ -53,14 +73,14 @@ pub fn set_loop(instance: *runtime.Instance, value: i32) anyerror!void {
     try interfaces.Element.call_setAttribute(instance, .initInterned("loop"), .{ .domstring = .initInterned(text) });
 }
 
-/// Operation: stop
+/// HTML 16.3.1: "When the stop() method is called, the marquee element must
+/// be turned off."
 pub fn call_stop(instance: *runtime.Instance) anyerror!void {
-    _ = instance;
-    return error.NotImplemented;
+    try setTurnedOn(instance, false);
 }
 
-/// Operation: start
+/// HTML 16.3.1: "When the start() method is called, the marquee element must
+/// be turned on."
 pub fn call_start(instance: *runtime.Instance) anyerror!void {
-    _ = instance;
-    return error.NotImplemented;
+    try setTurnedOn(instance, true);
 }
