@@ -433,7 +433,7 @@ const FakeBrowser = struct {
                 return;
             }
             var body_buf: [512]u8 = undefined;
-            const body = std.fmt.bufPrint(&body_buf, "{{\"Browser\":\"Crane/0.1\",\"Protocol-Version\":\"1.3\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:{d}/devtools/browser/0f1e2d3c\"}}", .{self.port()}) catch return;
+            const body = std.fmt.bufPrint(&body_buf, "{{\"Browser\":\"Crane/9.8\",\"Protocol-Version\":\"1.3\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:{d}/devtools/browser/0f1e2d3c\"}}", .{self.port()}) catch return;
             request.respond(body, .{ .extra_headers = &.{.{ .name = "content-type", .value = "application/json; charset=UTF-8" }} }) catch return;
         }
         // The browser endpoint.

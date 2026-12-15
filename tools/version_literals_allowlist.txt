@@ -1,0 +1,4 @@
+# lint-version-literals allowlist (tools/lint_version_literals.zig): a version
+# that is not Crane's and reads the same as build.zig.zon's .version.
+# One line per site: <path>\t<text on that line>\t<why>. An entry that allows
+# nothing fails the lint.

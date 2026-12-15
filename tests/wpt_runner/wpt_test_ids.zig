@@ -162,10 +162,13 @@ pub fn processorName(tag: std.Target.Os.Tag, arch: std.Target.Cpu.Arch) []const 
     };
 }
 
-/// `0.1.0-dev+<short commit>`; without a commit, `0.1.0-dev`.
-pub fn browserVersion(allocator: std.mem.Allocator, short_commit: []const u8) ![]u8 {
-    if (short_commit.len == 0) return allocator.dupe(u8, "0.1.0-dev");
-    return std.fmt.allocPrint(allocator, "0.1.0-dev+{s}", .{short_commit});
+/// The run's browser_version: Crane's version (build.zig.zon's, which the
+/// runner's build hands it: wpt_options.crane_version) and the commit, as
+/// semver build metadata - `<version>+<short commit>`; without a commit,
+/// `<version>`.
+pub fn browserVersion(allocator: std.mem.Allocator, version: []const u8, short_commit: []const u8) ![]u8 {
+    if (short_commit.len == 0) return allocator.dupe(u8, version);
+    return std.fmt.allocPrint(allocator, "{s}+{s}", .{ version, short_commit });
 }
 
 // ---------------------------------------------------------------------------
@@ -282,10 +285,10 @@ test "run_info names: os, processor, browser_version" {
     try testing.expectEqualStrings("aarch64", processorName(.linux, .aarch64));
     try testing.expectEqualStrings("x86_64", processorName(.macos, .x86_64));
     const a = testing.allocator;
-    const v = try browserVersion(a, "73e0b7764");
+    const v = try browserVersion(a, "9.8.7-dev", "73e0b7764");
     defer a.free(v);
-    try testing.expectEqualStrings("0.1.0-dev+73e0b7764", v);
-    const n = try browserVersion(a, "");
+    try testing.expectEqualStrings("9.8.7-dev+73e0b7764", v);
+    const n = try browserVersion(a, "9.8.7", "");
     defer a.free(n);
-    try testing.expectEqualStrings("0.1.0-dev", n);
+    try testing.expectEqualStrings("9.8.7", n);
 }

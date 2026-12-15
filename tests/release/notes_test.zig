@@ -95,7 +95,7 @@ test "NOTES.md names the commit, the assets with their summaries and the build t
     try testing.expectStringStartsWith(text,
         \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-nightly-2026-12-01](https://github.com/zig-whatwg/crane/releases/tag/libcrane-nightly-2026-12-01) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
         \\
-        \\Automated nightly build of `main` at `abc123def` (abc123def0000000000000000000000000000000). Not a release: Crane 0.1 is not tagged yet.
+        \\Automated nightly build of `main` at `abc123def` (abc123def0000000000000000000000000000000). Not a release: releases are the `vX.Y.Z` tags, which the one-line installer installs by default.
         \\
         \\Each asset was built, checked and smoke-tested before it was published:
         \\
@@ -180,4 +180,60 @@ test "both releases' NOTES.md say the snapshot is built in, and name no snapshot
     try testing.expect(std.mem.indexOf(u8, program, "startup snapshot is inside the binary") != null);
     try testing.expect(std.mem.indexOf(u8, library, "startup snapshot is inside `lib/libcrane.a`") != null);
     for ([_][]const u8{ program, library }) |text| try testing.expect(std.mem.indexOf(u8, text, "_snapshot.bin") == null);
+}
+
+test "a release's NOTES.md: Crane <version> from its tag, the crane program, the installer pinned to it, signed and notarized on macOS" {
+    const a = testing.allocator;
+    const text = try notes.releaseNotes(a, "v9.8.7", "abc123def", "abc123def0000000000000000000000000000000", &.{
+        .{ .asset = "crane-v9.8.7-macos-arm64.tar.gz", .summary = "built" },
+    }, "5:14 AM ET 2026-12-15");
+    defer a.free(text);
+    try testing.expectStringStartsWith(text,
+        \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-v9.8.7](https://github.com/zig-whatwg/crane/releases/tag/libcrane-v9.8.7) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
+        \\
+        \\Crane 9.8.7, built from the tag `v9.8.7` at `abc123def` (abc123def0000000000000000000000000000000).
+        \\
+    );
+    for ([_][]const u8{
+        "curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version v9.8.7",
+        "tar -xzf crane-v9.8.7-<target>.tar.gz",
+        "ln -sf \"$PWD/crane-v9.8.7-<target>/bin/crane\" ~/.local/bin/crane",
+        "crane --version",
+        "signed with a Developer ID and notarized by Apple",
+        "crane-v9.8.7-<target>.notary.json",
+        "--channel nightly",
+        "unpack the `-symbols` asset beside it for source lines",
+    }) |needle| {
+        if (std.mem.indexOf(u8, text, needle) == null) {
+            std.debug.print("a release's NOTES.md lacks '{s}':\n{s}\n", .{ needle, text });
+            return error.MissingReleaseText;
+        }
+    }
+    // Not a nightly's text: no "Not a release", no crane-nightly binary, no quarantine workaround.
+    try testing.expect(std.mem.indexOf(u8, text, "Not a release") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "bin/crane-nightly") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "not notarized") == null);
+    try expectClean(text);
+}
+
+test "a release's library NOTES.md links the crane program's release and says no nightly" {
+    const a = testing.allocator;
+    const text = try notes.libraryNotes(a, "libcrane-v9.8.7", "abc123def", "abc123def0000000000000000000000000000000", &.{
+        .{ .asset = "libcrane-v9.8.7-linux-x86_64.tar.gz", .summary = "built" },
+    }, "5:14 AM ET 2026-12-15");
+    defer a.free(text);
+    try testing.expectStringStartsWith(text,
+        \\**Looking for the `crane` program?** It is its own release: [v9.8.7](https://github.com/zig-whatwg/crane/releases/tag/v9.8.7).
+        \\
+        \\Crane 9.8.7's C ABI library, built from the tag `v9.8.7` at `abc123def` (abc123def0000000000000000000000000000000).
+    );
+    try testing.expect(std.ascii.findIgnoreCase(text, "nightly") == null);
+    try expectClean(text);
+}
+
+test "the symbols asset's line names the channel's program" {
+    try testing.expect(std.mem.indexOf(u8, notes.symbolsSummary("v9.8.7", .dsym), "(crane.dSYM)") != null);
+    try testing.expect(std.mem.indexOf(u8, notes.symbolsSummary("v9.8.7", .debuglink), "(crane.debug,") != null);
+    try testing.expect(std.mem.indexOf(u8, notes.symbolsSummary("nightly-2026-12-15", .dsym), "(crane-nightly.dSYM)") != null);
+    try testing.expect(std.mem.indexOf(u8, notes.symbolsSummary("nightly-2026-12-15", .debuglink), "(crane-nightly.debug,") != null);
 }

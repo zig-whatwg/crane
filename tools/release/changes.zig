@@ -135,6 +135,36 @@ pub fn previousNightly(tags: []const []const u8, this_tag: []const u8) ?[]const 
     return best;
 }
 
+/// The newest release (`vX.Y.Z`, no pre-release) before `this_tag` among
+/// `tags`, by semantic version: a release's "Changes since" window. Null
+/// before the first release (`firstRelease` then stands in its place).
+pub fn previousRelease(tags: []const []const u8, this_tag: []const u8) ?[]const u8 {
+    const this = releaseVersion(this_tag) orelse return null;
+    var best: ?[]const u8 = null;
+    var best_version: std.SemanticVersion = undefined;
+    for (tags) |tag| {
+        const v = releaseVersion(tag) orelse continue;
+        if (v.pre != null) continue;
+        if (v.order(this) != .lt) continue;
+        if (best == null or v.order(best_version) == .gt) {
+            best = tag;
+            best_version = v;
+        }
+    }
+    return best;
+}
+
+fn releaseVersion(tag: []const u8) ?std.SemanticVersion {
+    if (tag.len < 2 or tag[0] != 'v' or !std.ascii.isDigit(tag[1])) return null;
+    return std.SemanticVersion.parse(tag[1..]) catch null;
+}
+
+/// The first release's notes, in place of a "Changes since" section: what
+/// it delivers is its CHANGELOG.md section, at its own tag.
+pub fn firstRelease(a: Allocator, repo_slug: []const u8, tag: []const u8) ![]u8 {
+    return std.fmt.allocPrint(a, "## What Crane {s} delivers\n\nCrane's first release. What it delivers and its known limits are in [CHANGELOG.md](https://github.com/{s}/blob/{s}/CHANGELOG.md).\n\n", .{ tag[1..], repo_slug, tag });
+}
+
 fn isNightlyTag(tag: []const u8) bool {
     const prefix = "nightly-";
     if (!std.mem.startsWith(u8, tag, prefix) or tag.len != prefix.len + 10) return false;

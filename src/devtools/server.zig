@@ -23,6 +23,8 @@
 //! The devtools thread never touches a DOM or an engine.
 
 const std = @import("std");
+// Crane's version and commit (build.zig.zon, -Dcrane-git-sha): Browser.getVersion.
+const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
 const invariant = @import("invariant");
@@ -96,8 +98,8 @@ pub const Options = struct {
     allowed_origins: []const []const u8 = &.{},
     /// --user-data-dir: where DevToolsActivePort is written (null: nowhere).
     user_data_dir: ?[]const u8 = null,
-    /// Browser.getVersion's product (decision D4: "Crane/0.1").
-    product: []const u8 = "Crane/0.1",
+    /// Browser.getVersion's product and /json/version's Browser: `product`.
+    product: []const u8 = product,
     /// Browser.getVersion's and /json/version's user agent: Crane's own.
     user_agent: []const u8 = "",
     /// Browser.getVersion's jsVersion and /json/version's V8-Version; empty:
@@ -105,8 +107,8 @@ pub const Options = struct {
     /// Chrome reports V8_VERSION_STRING), or "" from an engine that names
     /// none.
     js_version: []const u8 = "",
-    /// Browser.getVersion's revision.
-    revision: []const u8 = "",
+    /// Browser.getVersion's revision: `revision`.
+    revision: []const u8 = revision,
     /// The default browser context: the embedder's Browser (BORROWED; the
     /// embedder stops it after the server).
     default_host: *host_bridge.BrowserHost,
@@ -137,6 +139,25 @@ pub const Callback = struct {
     context: ?*anyopaque,
     run: *const fn (?*anyopaque) void,
 };
+
+/// Browser.getVersion's product: "Crane/" and build.zig.zon's version
+/// whole, as Chrome's product carries its full version. Decision D4 (the
+/// user, 2026-11-21) named Crane's product; the 0.1 release made its
+/// version whole ([ruling rel01-2] R1, 2026-12-15).
+pub const product = "Crane/" ++ build_options.crane_version;
+
+/// Browser.getVersion's revision: "@" and the commit the build names
+/// (-Dcrane-git-sha, the full SHA the release tool passes), as Chrome's
+/// names its Chromium commit ("@<sha>"); "" when the build names none.
+pub const revision = revisionOf(build_options.crane_git_sha);
+
+/// "@<commit>" for a hex commit, "" for anything else ("unknown", the
+/// option's default).
+pub fn revisionOf(comptime commit: []const u8) []const u8 {
+    if (commit.len < 7) return "";
+    for (commit) |c| if (!std.ascii.isHex(c)) return "";
+    return "@" ++ commit;
+}
 
 /// How long the acceptor waits after a failed accept (out of descriptors)
 /// before it tries again.
@@ -3489,3 +3510,16 @@ const NavigateMarker = struct {
         self.release();
     }
 };
+
+test "Browser.getVersion's product is Crane/<build.zig.zon's version>, whole, as Chrome's names its full version" {
+    const defaults: Options = .{ .default_host = undefined };
+    try std.testing.expectEqualStrings("Crane/" ++ build_options.crane_version, defaults.product);
+}
+
+test "Browser.getVersion's revision is @<commit> for a hex commit, empty when the build names none" {
+    try std.testing.expectEqualStrings("@0123456789abcdef0123456789abcdef01234567", comptime revisionOf("0123456789abcdef0123456789abcdef01234567"));
+    try std.testing.expectEqualStrings("", comptime revisionOf("unknown"));
+    try std.testing.expectEqualStrings("", comptime revisionOf(""));
+    const defaults: Options = .{ .default_host = undefined };
+    try std.testing.expectEqualStrings(comptime revisionOf(build_options.crane_git_sha), defaults.revision);
+}

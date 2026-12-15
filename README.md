@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/crane-mark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/crane-mark-light.svg">
+    <img alt="Crane" src="docs/assets/crane-mark-light.svg" width="96">
+  </picture>
+</p>
+
 <h1 align="center">Crane</h1>
 
 <p align="center">
@@ -5,7 +13,7 @@
   <br><br>
   <a href="#results">Results</a> &middot;
   <a href="#what-crane-01-ships">What 0.1 ships</a> &middot;
-  <a href="#install-a-release">Install</a> &middot;
+  <a href="#install">Install</a> &middot;
   <a href="#the-crane-cli">CLI</a> &middot;
   <a href="#embedding-crane-lib">Embedding</a> &middot;
   <a href="#building-from-source">Building with V8</a> &middot;
@@ -15,34 +23,48 @@
 
 Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade and computed style, Fetch with HTTP/1.1 and HTTP/2, WebSockets, Service Workers, IndexedDB, Web Storage, WebCrypto, Streams, the accessibility tree and HTML's event loop - on V8 15.7 (Chrome 157's, with ICU and Temporal), with the Chrome DevTools Protocol (CDP) and a built-in Model Context Protocol (MCP) server.
 
+**Crane 0.1.0 is the first release** ({{RELEASE_DATE}}): [release notes](https://github.com/zig-whatwg/crane/releases/tag/v0.1.0), [changelog](CHANGELOG.md), [install](#install). Nightlies of `main` continue beside it.
+
 **No layout or pixel rendering in 0.1, by design.** Everything non-visual follows the same specifications and algorithms as Chrome, Firefox and Safari; geometry belongs to a renderer behind the platform's layout backend ([`src/platform/layout_backend.zig`](src/platform/layout_backend.zig)).
 
 ---
 
 ## Results
 
-Measured continuously and published as static pages on GitHub Pages - the numbers live there, not here, because they change with every run:
+Measured continuously and published as static pages on GitHub Pages - the numbers live there, because they change with every run. Crane 0.1.0 was released on these:
 
-- **[Web Platform Tests](https://zig-whatwg.github.io/crane/)** - Crane's 0.1 worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt)) and its crashtests ([`tests/wpt_0_1_crashtests.txt`](tests/wpt_0_1_crashtests.txt)), run by the production build of the WPT runner (Crane exactly as `crane-release` builds it), per generation: passing subtests, blocking files, and every exempt file with its evidence ([`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt)).
+- **[Web Platform Tests](https://zig-whatwg.github.io/crane/)** - Crane's 0.1 worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt)) and its crashtests ([`tests/wpt_0_1_crashtests.txt`](tests/wpt_0_1_crashtests.txt)), run by the production build of the WPT runner (Crane exactly as `crane-release` builds it), per generation: passing subtests, blocking files, and every exempt file with its evidence ([`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt)). Generation {{GEN_NUMBER}}, measured at the release commit ({{GEN_DATE}}): **{{GEN_PASSING_SUBTESTS}} of {{GEN_TOTAL_SUBTESTS}} WPT subtests pass ({{GEN_PASS_RATE}})** across {{GEN_WPT_FILES}} WPT files - {{GEN_RATE_OUTSIDE_ENCODING}} outside `encoding/`, a mean per-file rate of {{GEN_MEAN_FILE_RATE}} - and **{{GEN_BLOCKING_FILES}} files block the 0.1 gate**; {{GEN_EXEMPT_FILES}} files are exempt, each with its evidence. Crane's own tests ({{GEN_CRANE_FILES}} files) are in the gate too, reported apart and never counted as WPT subtests, with {{GEN_CRANE_BLOCKING}} blocking. Beside Lightpanda's nightly of the same day, on the {{LP_SHARED_URLS}} test URLs both run, Crane is ahead in {{LP_AREAS_AHEAD}} of {{LP_AREAS}} areas.
 - **[JavaScript frameworks](https://zig-whatwg.github.io/crane/frameworks/)** - each framework's own test suite run in Crane beside Chrome.
-- **[Performance and memory](https://zig-whatwg.github.io/crane/performance/)** - Crane beside Chrome, Firefox, Safari, Lightpanda and Ladybird, per round.
+- **[Performance and memory](https://zig-whatwg.github.io/crane/performance/)** - Crane beside Chrome, Firefox, Safari, Lightpanda and Ladybird, per round. Round {{PERF_ROUND}}, measured at the release commit ({{PERF_DATE}}): {{PERF_SUMMARY}}.
 - **[MCP parity](https://zig-whatwg.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-12-14 run: 107 of 121 cases equal and 14 differing only where expected, each expected difference naming the lines it hides and why - 60 of its 61 cases run a second time with `--experimentalStructuredContent`, comparing each answer's `structuredContent` too, the heap snapshot tools' `heapSnapshot*` members included; `--blockedUrlPattern` and `--allowedUrlPattern` restrict pages' and their workers' requests as Puppeteer does; `navigate_page` and `new_page` keep their timeout; 2 of its 66 tools not implemented yet (`list_webmcp_tools`, `execute_webmcp_tool`: WebMCP, planned for 0.2).
+
+**The 0.1 gate.** 0.1 is released when no file in the worklist blocks: a file blocks when it times out, errors or crashes, or finishes with none of its subtests passing. The only exemptions are six kinds - all three browsers intentionally differ from the spec, a test bug filed upstream, `needs-renderer`, `needs-decoder`, `follows-majority` and `single-shipper` - each listed with its evidence in [`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt).
 
 ---
 
 ## What Crane 0.1 ships
 
 1. **The `crane` CLI** - a headless browser daemon that logs what the page does (navigations, `console.*`, uncaught errors and rejections) until Ctrl-C.
-   - **One binary, every external library compiled in:** V8 15.7 with its ICU data, Chromium's `libc++`, libcurl, mbedTLS, nghttp2, zlib, Brotli, libjpeg-turbo, Expat, NanoSVG and SQLite. A release binary loads only the system's C library and, on macOS, the system frameworks - `zig build check-release-linkage` holds every release build to that ([`tools/release/linkage.zig`](tools/release/linkage.zig)).
+   - **One binary, every external library compiled in:** V8 15.7 with its ICU data, Chromium's `libc++`, libcurl with BoringSSL (Chrome 157's revision), nghttp2, zlib and Brotli, Mbed TLS (WebCrypto), libjpeg-turbo, Expat, NanoSVG and SQLite. A release binary loads only the system's C library and, on macOS, the system frameworks - `zig build check-release-linkage` holds every release build to that ([`tools/release/linkage.zig`](tools/release/linkage.zig)).
    - **CDP on** (`127.0.0.1:9222`) and **MCP on** (Streamable HTTP at `127.0.0.1:9223/mcp`, or stdio with `--mcp`) by default.
-   - **ReleaseSafe, its debug information shipped apart:** the program ships without its debug information (stripped on Linux; on macOS the DWARF is only ever in the `.dSYM`), and each nightly publishes it as a separate asset (`crane-<tag>-<target>-symbols.tar.gz`: the `.dSYM` bundle on macOS, a `.debug` file on Linux). Unpacked beside the program, a crash prints a stack trace with source files and lines; without it, the trace names the program's build ID and each frame's offset in it. Either way it prints the build, the command line, and what to do with it - a block to copy into an issue, or to hand to an AI agent, which searches the existing issues first. The CLI also appends each crash to a crash log on disk (see [Crash reports](#crash-reports)), so a crash is recorded even when nothing kept stderr.
+   - **ReleaseSafe, its debug information shipped apart:** the program ships without its debug information (stripped on Linux; on macOS the DWARF is only ever in the `.dSYM`), and each release and nightly publishes it as a separate asset (`crane-<tag>-<target>-symbols.tar.gz`: the `.dSYM` bundle on macOS, a `.debug` file on Linux). Unpacked beside the program, a crash prints a stack trace with source files and lines; without it, the trace names the program's build ID and each frame's offset in it. Either way it prints the build, the command line, and what to do with it - a block to copy into an issue, or to hand to an AI agent, which searches the existing issues first. The CLI also appends each crash to a crash log on disk (see [Crash reports](#crash-reports)), so a crash is recorded even when nothing kept stderr.
 2. **`crane-lib`** - Crane as a Zig package: the high-level Zig module (`crane`), and the C ABI as a static library (`libcrane.a` + [`include/crane.h`](include/crane.h), and the `crane-c` module for Zig callers).
+3. **The WebDriver remote end** (`crane-webdriver`, built from source: the release archives hold `crane` and `libcrane`).
+
+**Platforms:** macOS 13 or newer (Apple silicon and Intel) and Linux with glibc 2.31 or newer (x86_64 and arm64). Elsewhere, [build from source](#building-from-source).
+
+**Not in 0.1** ([`docs/roadmap.toml`](docs/roadmap.toml), the 0.2 milestone): layout and pixel rendering - geometry (`getBoundingClientRect`, `elementFromPoint`, scrolling by position) and canvas pixels are 0.2; media decoders are the host's to supply (a file that needs one is exempt from the gate as `needs-decoder`); WebMCP's two MCP tools; HTTP/3.
 
 ---
 
-## Install a release
+## Install
 
-Releases are built on Crane's own build hosts, one per target, each binary run on its target before it ships ([`tools/release/main.zig`](tools/release/main.zig)). Until 0.1 is tagged there are **nightly pre-releases** of `main` - [github.com/zig-whatwg/crane/releases](https://github.com/zig-whatwg/crane/releases), tags `nightly-YYYY-MM-DD`, the last three kept.
+```bash
+curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
+crane --version                                   # crane 0.1.0 (<commit>)
+```
+
+The one line installs the newest **release** - [github.com/zig-whatwg/crane/releases](https://github.com/zig-whatwg/crane/releases), tags `vX.Y.Z`, published as GitHub releases by the same pipeline as the nightlies ([`tools/release/main.zig`](tools/release/main.zig), [`docs/releasing.md`](docs/releasing.md)): built on Crane's own build hosts, one per target, each binary run on its target before it ships. **Nightlies** of `main` (tags `nightly-YYYY-MM-DD`, the last three kept) install with `--channel nightly`.
 
 The two channels install side by side, as Chrome and Chrome Canary do: a release is `crane`, a nightly is `crane-nightly`. They never share a binary name, a `share/` directory or a profile directory, so a nightly on your PATH never shadows or replaces a release's `crane`.
 
@@ -53,20 +75,15 @@ The two channels install side by side, as Chrome and Chrome Canary do: a release
 | `crane-<tag>-macos-arm64.tar.gz` | macOS 13 or newer, Apple silicon |
 | `crane-<tag>-macos-x86_64.tar.gz` | macOS 13 or newer, Intel |
 
-Each target also has `crane-<tag>-<target>-symbols.tar.gz` in the same release (the program's debug information: optional, see below). The C ABI library is a release of its own, `libcrane-<tag>` (for example `libcrane-nightly-2026-12-08`): see [Embedding Crane from C](#embedding-crane-from-c).
+Each target also has `crane-<tag>-<target>-symbols.tar.gz` in the same release (the program's debug information: optional, see below), and a release's macOS targets their notarization log, `crane-<tag>-<target>.notary.json`. The C ABI library is a release of its own, `libcrane-<tag>` (for example `libcrane-v0.1.0`): see [Embedding Crane from C](#embedding-crane-from-c).
 
-### Install a nightly
+### The installer
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
-crane-nightly --version
-```
+On a terminal the [installer](install) opens a menu: Crane's mark, settling as it does on the website, beside a checklist of the three parts - the program (checked), the C library and the debug symbols, each with its download size - and whether to send crash reports (to the Crane developers' Sentry, with no personal data: under the row it says what a report holds and never holds; see [Crash reports](#crash-reports)). Arrows or `j`/`k` move, Space checks, Enter installs, `q` quits. It finds the newest release (or nightly), picks the assets for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), names each and its size before downloading it (with curl's progress bar on a terminal), checks each against its release's `SHA256SUMS.txt` before installing any, and puts them in `~/.crane/release/<tag>/` (a nightly: `~/.crane/nightly/<tag>/`):
 
-On a terminal the [installer](install) opens a menu: Crane's mark, settling as it does on the website, beside a checklist of the nightly's three parts - the program (checked), the C library and the debug symbols, each with its download size - and whether to send crash reports (to the Crane developers' Sentry, with no personal data: under the row it says what a report holds and never holds; see [Crash reports](#crash-reports)). Arrows or `j`/`k` move, Space checks, Enter installs, `q` quits. It finds the newest nightly, picks the assets for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), names each and its size before downloading it (with curl's progress bar on a terminal), checks each against its release's `SHA256SUMS.txt` before installing any, and puts them in `~/.crane/nightly/<tag>/`:
-
-- the program, `bin/crane-nightly`, linked as `~/.local/bin/crane-nightly` (it never touches a `crane`);
-- the C library (from the `libcrane-<tag>` release): `lib/libcrane.a` (the engine's startup snapshot inside it), `include/crane.h`, `lib/crane-link.txt`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt`; it prints the `PKG_CONFIG_PATH` line to add (`~/.crane/nightly/current/lib/pkgconfig`), after which `cc app.c $(pkg-config --cflags --libs crane)` builds a C program against it;
-- the debug symbols, beside the program in `bin/` (`crane-nightly.dSYM` on macOS, `crane-nightly.debug` on Linux), where a crash's backtrace finds them.
+- the program, `bin/crane`, linked as `~/.local/bin/crane` (a nightly: `bin/crane-nightly` as `~/.local/bin/crane-nightly`; neither touches the other);
+- the C library (from the `libcrane-<tag>` release): `lib/libcrane.a` (the engine's startup snapshot inside it), `include/crane.h`, `lib/crane-link.txt`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt`; it prints the `PKG_CONFIG_PATH` line to add (`~/.crane/release/current/lib/pkgconfig`), after which `cc app.c $(pkg-config --cflags --libs crane)` builds a C program against it;
+- the debug symbols, beside the program in `bin/` (`crane.dSYM` on macOS, `crane.debug` on Linux), where a crash's backtrace finds them.
 
 When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum` (and `stty` for the menu); on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
 
@@ -75,47 +92,49 @@ Flags choose instead of the menu, for CI, Docker and plain terminals; options go
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --cli
 curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off
+curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version v0.1.0 --cli
+curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --channel nightly --cli
 ```
 
-`--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`, which combine) and `--crash-reports=on|off` skip the menu. With no option and no terminal that can draw the menu (no `/dev/tty`, `TERM` unset or `dumb`, `CI` set, or a window under 60x20) the installer installs nothing and prints these flags (exit status 2). `--version <tag>` installs that nightly and `--bin-dir <dir>` links somewhere else (on a terminal the menu still opens; without one, these install the program), `--list` shows what is installed and what each nightly holds, `--rollback` returns to the nightly before the current one (kept until the next install), and `--uninstall` removes the nightlies, every part, and the link. Parts add to their nightly: `--lib` for the nightly you have installs the library beside its program. `CRANE_INSTALL_DIR` moves `~/.crane/nightly`.
+`--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`, which combine) and `--crash-reports=on|off` skip the menu. With no option and no terminal that can draw the menu (no `/dev/tty`, `TERM` unset or `dumb`, `CI` set, or a window under 60x20) the installer installs nothing and prints these flags (exit status 2). `--channel release|nightly` chooses the channel (the release by default; until a release is published, the newest nightly), `--version <tag>` installs that release (`vX.Y.Z`) or nightly (`nightly-YYYY-MM-DD`), and `--bin-dir <dir>` links somewhere else (on a terminal the menu still opens; without one, these install the program). `--list` shows what is installed and what each holds, `--rollback` returns to the one before the current one (kept until the next install), and `--uninstall` removes a channel's installs, every part, and its link; without `--channel`, the last two act on the release when one is installed, else on the nightlies. Parts add to their install: `--lib` for the release you have installs the library beside its program. `CRANE_INSTALL_DIR` moves `~/.crane/release` (or `~/.crane/nightly`).
 
 By hand:
 
 ```bash
-tag=nightly-2026-12-03 target=linux-x86_64        # or linux-arm64, macos-arm64, macos-x86_64
+tag=v0.1.0 target=linux-x86_64                    # or linux-arm64, macos-arm64, macos-x86_64
 curl -fLO https://github.com/zig-whatwg/crane/releases/download/$tag/crane-$tag-$target.tar.gz
 curl -fLO https://github.com/zig-whatwg/crane/releases/download/$tag/SHA256SUMS.txt
 sha256sum -c --ignore-missing SHA256SUMS.txt      # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 tar -xzf crane-$tag-$target.tar.gz
 mkdir -p ~/.local/bin
-ln -sf "$PWD/crane-$tag-$target/bin/crane-nightly" ~/.local/bin/crane-nightly
-crane-nightly --version                           # crane-nightly 2026-12-03 (<commit>)
+ln -sf "$PWD/crane-$tag-$target/bin/crane" ~/.local/bin/crane
+crane --version                                   # crane 0.1.0 (<commit>)
 ```
 
-`~/.local/bin` works on macOS too (put it on PATH in `~/.zshrc`), or link into `/opt/homebrew/bin` (Homebrew on Apple silicon) or `/usr/local/bin` (with `sudo`). The engine's startup snapshot is built into `crane-nightly`, so the binary starts wherever it is copied or moved; keep the extracted directory where it is only for its debug information, when you install it, which a crash trace reads from beside the binary the link points to. Nightlies built before the rename ship `bin/crane`: link that file as `crane-nightly` (the installer does). A release, once there is one, installs the same way with `bin/crane` linked as `crane`.
+A nightly installs the same way from its tag, its program `bin/crane-nightly` linked as `crane-nightly` (`crane-nightly --version` prints its date: `crane-nightly 2026-12-15 (<commit>)`). `~/.local/bin` works on macOS too (put it on PATH in `~/.zshrc`), or link into `/opt/homebrew/bin` (Homebrew on Apple silicon) or `/usr/local/bin` (with `sudo`). The engine's startup snapshot is built into the program, so the binary starts wherever it is copied or moved; keep the extracted directory where it is only for its debug information, when you install it, which a crash trace reads from beside the binary the link points to. Nightlies built before the channel rename ship `bin/crane`: link that file as `crane-nightly` (the installer does).
 
-Each archive holds `bin/crane-nightly` (a release: `bin/crane`) - V8's startup snapshot is inside it - `LICENSE`, `THIRD_PARTY_NOTICES.md` and `BUILD_INFO.txt` (how that asset was built and checked). Nightlies built before it was (GitHub #211) shipped the snapshot as a file beside the binary.
+Each archive holds `bin/crane` (a nightly: `bin/crane-nightly`) - V8's startup snapshot is inside it - `LICENSE`, `THIRD_PARTY_NOTICES.md` and `BUILD_INFO.txt` (how that asset was built and checked). Nightlies built before it was (GitHub #211) shipped the snapshot as a file beside the binary.
 
-The debug information is optional: `tar -xzf crane-$tag-$target-symbols.tar.gz` in the same directory puts `bin/crane-nightly.dSYM` (macOS) or `bin/crane-nightly.debug` (Linux) beside the program, and a crash trace then names source files and lines. Crash reports never need it: the server resolves their addresses from the same debug information.
+The debug information is optional: `tar -xzf crane-$tag-$target-symbols.tar.gz` in the same directory puts `bin/crane.dSYM` (macOS) or `bin/crane.debug` (Linux) beside the program, and a crash trace then names source files and lines. Crash reports never need it: the server resolves their addresses from the same debug information.
 
 ### Embedding Crane from C
 
 The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), and `include/crane.h` the API. The engine's startup snapshot is inside `libcrane.a`: `crane_process_init` with no `snapshot_path` starts from it (a path overrides it, [`include/crane.h`](include/crane.h)):
 
 ```bash
-tag=libcrane-nightly-2026-12-08 target=linux-x86_64
+tag=libcrane-v0.1.0 target=linux-x86_64
 tar -xzf $tag-$target.tar.gz
 cc app.c -I$tag-$target/include $tag-$target/lib/libcrane.a $(cat $tag-$target/lib/crane-link.txt) -o app
 ```
 
-[`examples/c-consumer/main.c`](examples/c-consumer/main.c) loads a page and prints `ran 42`; the nightly links and runs it against every library asset before it publishes one, with the system's own `cc` (`linux-arm64`, which the release host has no C toolchain for, with `zig cc`).
+[`examples/c-consumer/main.c`](examples/c-consumer/main.c) loads a page and prints `ran 42`; the release pipeline links and runs it against every library asset before it publishes one, with the system's own `cc` (`linux-arm64`, which the release host has no C toolchain for, with `zig cc`).
 
-#### macOS: "Apple could not verify ... is free of malware"
+#### macOS: signed and notarized releases
 
-The nightly binaries are not yet signed with a Developer ID or notarized by Apple. macOS quarantines a file that a browser downloads, and Gatekeeper refuses to run a quarantined binary that is not notarized. A file that `curl` fetches - the installer, or the steps above - or that `gh release download` fetches is not quarantined, and runs. After a browser download, clear the quarantine from the extracted directory once, and Gatekeeper stays on for everything else:
+A release's macOS program is signed with a Developer ID and notarized by Apple, so Gatekeeper runs it however it was downloaded (a program outside an app bundle cannot carry a stapled ticket, so Gatekeeper checks its notarization online the first time it runs). Nightlies are not signed or notarized: macOS quarantines a file that a browser downloads, and Gatekeeper refuses to run a quarantined binary that is not notarized ("Apple could not verify ... is free of malware"). A nightly that `curl` fetches - the installer, or the steps above - or that `gh release download` fetches is not quarantined, and runs. After a browser download of a nightly, clear the quarantine from the extracted directory once, and Gatekeeper stays on for everything else:
 
 ```bash
-xattr -dr com.apple.quarantine crane-nightly-2026-12-03-macos-arm64
+xattr -dr com.apple.quarantine crane-nightly-2026-12-15-macos-arm64
 ```
 
 ---
@@ -135,39 +154,39 @@ A release and a nightly listen on the same default ports, so to run both at once
 
 Crane's MCP server matches `chrome-devtools-mcp`'s tools, in the browser's own process - no Node.js and no separate Chrome.
 
-**Over stdio - the setup for one agent.** The agent starts Crane itself and talks to it over stdin and stdout, as `chrome-devtools-mcp` is used: no port is opened, no token is needed, and the browser ends with the agent's session. The examples run `crane-nightly`, the name a nightly installs as (a release: `crane`). A client that does not search your PATH needs the binary's absolute path, written out in full - for the installer's link, `/Users/<you>/.local/bin/crane-nightly` on macOS or `/home/<you>/.local/bin/crane-nightly` on Linux. Every other switch goes after `--mcp` (`--slim`, `--isolated`, `--user-data-dir=<dir>`, ...).
+**Over stdio - the setup for one agent.** The agent starts Crane itself and talks to it over stdin and stdout, as `chrome-devtools-mcp` is used: no port is opened, no token is needed, and the browser ends with the agent's session. The examples run `crane`, the name a nightly installs as (a release: `crane`). A client that does not search your PATH needs the binary's absolute path, written out in full - for the installer's link, `/Users/<you>/.local/bin/crane` on macOS or `/home/<you>/.local/bin/crane` on Linux. Every other switch goes after `--mcp` (`--slim`, `--isolated`, `--user-data-dir=<dir>`, ...).
 
 [Claude Code](https://code.claude.com/docs/en/mcp):
 
 ```bash
-claude mcp add crane -- crane-nightly --mcp
-claude mcp add --scope user crane -- /Users/<you>/.local/bin/crane-nightly --mcp    # every project, absolute path
+claude mcp add crane -- crane --mcp
+claude mcp add --scope user crane -- /Users/<you>/.local/bin/crane --mcp    # every project, absolute path
 ```
 
-[Codex](https://developers.openai.com/codex/mcp) - `codex mcp add crane -- crane-nightly --mcp`, or in `~/.codex/config.toml`:
+[Codex](https://developers.openai.com/codex/mcp) - `codex mcp add crane -- crane --mcp`, or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.crane]
-command = "crane-nightly"        # or "/Users/<you>/.local/bin/crane-nightly"
+command = "crane"        # or "/Users/<you>/.local/bin/crane"
 args = ["--mcp"]
 ```
 
-[Cursor](https://cursor.com/docs/context/mcp) - `.cursor/mcp.json` in a project, `~/.cursor/mcp.json` for every project; with an absolute path, `"command": "/Users/<you>/.local/bin/crane-nightly"`:
+[Cursor](https://cursor.com/docs/context/mcp) - `.cursor/mcp.json` in a project, `~/.cursor/mcp.json` for every project; with an absolute path, `"command": "/Users/<you>/.local/bin/crane"`:
 
 ```json
-{ "mcpServers": { "crane": { "command": "crane-nightly", "args": ["--mcp"] } } }
+{ "mcpServers": { "crane": { "command": "crane", "args": ["--mcp"] } } }
 ```
 
-[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) - `.vscode/mcp.json` in a workspace, or `code --add-mcp '{"name":"crane","type":"stdio","command":"crane-nightly","args":["--mcp"]}'` for your user profile; with an absolute path, `"command": "/Users/<you>/.local/bin/crane-nightly"`:
+[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) - `.vscode/mcp.json` in a workspace, or `code --add-mcp '{"name":"crane","type":"stdio","command":"crane","args":["--mcp"]}'` for your user profile; with an absolute path, `"command": "/Users/<you>/.local/bin/crane"`:
 
 ```json
-{ "servers": { "crane": { "type": "stdio", "command": "crane-nightly", "args": ["--mcp"] } } }
+{ "servers": { "crane": { "type": "stdio", "command": "crane", "args": ["--mcp"] } } }
 ```
 
 Any client that reads the common `mcpServers` JSON:
 
 ```json
-{ "mcpServers": { "crane": { "command": "/Users/<you>/.local/bin/crane-nightly", "args": ["--mcp"] } } }
+{ "mcpServers": { "crane": { "command": "/Users/<you>/.local/bin/crane", "args": ["--mcp"] } } }
 ```
 
 #### Watching what the agent does
@@ -175,14 +194,14 @@ Any client that reads the common `mcpServers` JSON:
 Add `--remote-debugging-port=9222` to the arguments (`"args": ["--mcp", "--remote-debugging-port=9222"]`). MCP and CDP then share one browser, so the pages the agent opens are listed in Chrome's `chrome://inspect` (which looks at `localhost:9222` by default; `http://127.0.0.1:9222/json/list` lists them too), and Chrome's DevTools attaches to the page the agent is driving. In stdio mode stdout carries the protocol and nothing else; the page's console output and Crane's warnings go to stderr. To keep them, start Crane through a shell that appends stderr to a file, and follow the file:
 
 ```json
-{ "mcpServers": { "crane": { "command": "sh", "args": ["-c", "exec crane-nightly --mcp 2>>\"$HOME/crane-mcp.log\""] } } }
+{ "mcpServers": { "crane": { "command": "sh", "args": ["-c", "exec crane --mcp 2>>\"$HOME/crane-mcp.log\""] } } }
 ```
 
 ```bash
 tail -f ~/crane-mcp.log
 ```
 
-**Over HTTP - several agents, one browser.** The daemon (`crane-nightly` without `--mcp`) serves MCP at `http://127.0.0.1:9223/mcp` beside CDP, so several agents - or an agent and Playwright - can share one browser. Every request carries the bearer token the daemon prints on start (`Authorization: Bearer <token>`): any program on the machine can reach a loopback port, and a web page can reach it through DNS rebinding, so the token is what keeps them from driving your browser. In Claude Code: `claude mcp add --transport http crane http://127.0.0.1:9223/mcp --header "Authorization: Bearer <token>"`. `--mcp-port=<n>` (0: any free port), `--mcp-tls` (TLS on loopback too), `--mcp-host=<addr>` (a non-loopback address always uses TLS) and `--mcp-cert`/`--mcp-key` configure it.
+**Over HTTP - several agents, one browser.** The daemon (`crane` without `--mcp`) serves MCP at `http://127.0.0.1:9223/mcp` beside CDP, so several agents - or an agent and Playwright - can share one browser. Every request carries the bearer token the daemon prints on start (`Authorization: Bearer <token>`): any program on the machine can reach a loopback port, and a web page can reach it through DNS rebinding, so the token is what keeps them from driving your browser. In Claude Code: `claude mcp add --transport http crane http://127.0.0.1:9223/mcp --header "Authorization: Bearer <token>"`. `--mcp-port=<n>` (0: any free port), `--mcp-tls` (TLS on loopback too), `--mcp-host=<addr>` (a non-loopback address always uses TLS) and `--mcp-cert`/`--mcp-key` configure it.
 
 #### Keeping the token across restarts
 
@@ -194,7 +213,7 @@ By default each start makes a new token, which every agent then needs again. To 
 Giving both is an error. The startup banner then says where the token came from (`MCP bearer token: read from <path>`, `new, written to <path>`, `from CRANE_MCP_TOKEN`) and does not print it. Over stdio there is no token, and `--mcp-token-file` with `--mcp` is an error.
 
 ```bash
-crane-nightly --mcp-token-file="$HOME/.config/crane/mcp-token"
+crane --mcp-token-file="$HOME/.config/crane/mcp-token"
 ```
 
 An agent then reads the token from the same file, or from the variable:
@@ -241,7 +260,7 @@ The browser console (`repl`) keeps the same record in the same file: a console b
 When it is on, a crash still writes its entry to the crash log first. Then a separate, short-lived process sends one report to the Crane developers' crash service (Sentry), with a short timeout, and the crashed process does not wait for it. That process inherits only what it needs from Crane's environment: the home and settings directories, `CRANE_CRASH_REPORTS`, and the proxy variables (`https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`, in either case), so a report goes out wherever Crane itself can reach. A report that could not be sent (offline, say) is sent the next time Crane starts. A report holds only:
 - the binary, its version, commit, build, channel, OS and architecture;
 - the kind of crash: a panic, or a signal's name and number;
-- the stack frames, as offsets inside each module (the program, or a system library) plus that module's build ID and size: the names are resolved by the crash service from the debug files each nightly uploads, never an absolute memory address (a crash log entry from an older build sends its frames as function names with file and line numbers inside Crane's own source, or Zig's standard library);
+- the stack frames, as offsets inside each module (the program, or a system library) plus that module's build ID and size: the names are resolved by the crash service from the debug files each release and nightly uploads, never an absolute memory address (a crash log entry from an older build sends its frames as function names with file and line numbers inside Crane's own source, or Zig's standard library);
 - the message of a panic only when it is one of Zig's own safety checks (such as "integer overflow"), or the first line of one of Crane's own checks (such as "assertion failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry"), never any other message;
 - how Crane was started (the CLI, the console, MCP or CDP), the kind of thread that crashed (such as the browser's or the network's, never its own name), and how long Crane had run and how many tabs were open, each as a coarse range (such as "under an hour", "2-4 tabs");
 - the hour it happened.
@@ -262,14 +281,14 @@ import puppeteer from "puppeteer-core";
 const browser = await puppeteer.connect({ browserURL: "http://127.0.0.1:9222" });
 ```
 
-Or launch Crane as the browser executable: a Chrome launcher's command line (`--remote-debugging-port`/`--remote-debugging-pipe` and Chrome's other switches, which Crane accepts and ignores) is served the way Chrome serves it. `executablePath` is the binary - the installer's link, or `bin/crane-nightly` in an extracted archive (a release: `bin/crane`):
+Or launch Crane as the browser executable: a Chrome launcher's command line (`--remote-debugging-port`/`--remote-debugging-pipe` and Chrome's other switches, which Crane accepts and ignores) is served the way Chrome serves it. `executablePath` is the binary - the installer's link, or `bin/crane` in an extracted archive (a release: `bin/crane`):
 
 ```js
-const browser = await chromium.launch({ executablePath: "/Users/<you>/.local/bin/crane-nightly" });
+const browser = await chromium.launch({ executablePath: "/Users/<you>/.local/bin/crane" });
 ```
 
 ```js
-const browser = await puppeteer.launch({ executablePath: "/Users/<you>/.local/bin/crane-nightly" });
+const browser = await puppeteer.launch({ executablePath: "/Users/<you>/.local/bin/crane" });
 ```
 
 ---
@@ -279,7 +298,7 @@ const browser = await puppeteer.launch({ executablePath: "/Users/<you>/.local/bi
 Crane is a Zig package. V8 is not in it - point `-Dv8-dir` at an unpacked V8 archive (see [Getting V8](#getting-v8)):
 
 ```bash
-zig fetch --save git+https://github.com/zig-whatwg/crane#main
+zig fetch --save git+https://github.com/zig-whatwg/crane#v0.1.0     # or #main for the newest
 ```
 
 ```zig

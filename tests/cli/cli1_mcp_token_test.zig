@@ -228,7 +228,7 @@ test "mcp token: the banner prints only a per-start token, and says where any ot
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     const token = rep('f', 64);
-    const base: crane.BannerInfo = .{ .version = "0.1.0", .git_sha = "abc", .mcp_port = 9223, .mcp_bearer_token = token };
+    const base: crane.BannerInfo = .{ .version = "9.8.7", .git_sha = "abc", .mcp_port = 9223, .mcp_bearer_token = token };
 
     try crane.writeStartupBanner(&out.writer, base);
     try testing.expect(std.mem.indexOf(u8, out.written(), "MCP bearer token: " ++ token ++ "\n") != null);

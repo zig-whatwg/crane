@@ -11,9 +11,19 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+// Crane's version: build.zig.zon's, through build.zig.
+const build_options = @import("build_options");
 
-/// Crane's product token in the `User-Agent` value (the user, 2026-11-20).
-pub const product_token = "Crane/0.1";
+/// Crane's version, build.zig.zon's `.version` (build_options.crane_version):
+/// the one place it is written (the user, 2026-12-15 3:37 AM ET).
+const crane_version = std.SemanticVersion.parse(build_options.crane_version) catch
+    @compileError("build.zig.zon's .version is not a semantic version: " ++ build_options.crane_version);
+
+/// Crane's product token in the `User-Agent` value (the user, 2026-11-20):
+/// "Crane/<major>.<minor>", computed from build.zig.zon's version (the
+/// release ruling of 2026-12-15, R2) - as Chrome's reduced user agent names
+/// its major version and zeroes the rest, a patch release leaves it alone.
+pub const product_token = std.fmt.comptimePrint("Crane/{d}.{d}", .{ crane_version.major, crane_version.minor });
 
 /// The Chrome major version Crane's user agent names: V8's Chrome branch
 /// (the V8 Crane builds is Chrome 157's). Chrome's reduced user agent and
@@ -73,12 +83,15 @@ pub fn appVersionOf(user_agent: []const u8) []const u8 {
 /// One entry of a brand list (UA-CH 4.1.2 "create brands").
 pub const BrandVersion = struct { brand: []const u8, version: []const u8 };
 
-/// Crane's brand and its significant version (Crane 0.1's major: "0"), in
-/// Google Chrome's place - the Edge model the user chose for the user agent
-/// ([ruling net2-7] Q2).
+/// Crane's brand and its significant version (its major), in Google
+/// Chrome's place - the Edge model the user chose for the user agent
+/// ([ruling net2-7] Q2) - and its full version, major.minor.patch (UA-CH's
+/// full version is the whole version, as Chrome's "157.0.8103.51"; the 0.1
+/// release ruling of 2026-12-15, R2). Both computed from build.zig.zon's
+/// version; a pre-release ("-dev") is not part of either.
 const crane_brand = "Crane";
-const crane_significant_version = "0";
-const crane_full_version = "0.1";
+const crane_significant_version = std.fmt.comptimePrint("{d}", .{crane_version.major});
+const crane_full_version = std.fmt.comptimePrint("{d}.{d}.{d}", .{ crane_version.major, crane_version.minor, crane_version.patch });
 
 /// UA-CH 4.1.3 "create arbitrary brand and version values", as Chromium
 /// makes it (user_agent_utils.cc GetGreasedUserAgentBrandVersion, seeded by
@@ -160,14 +173,29 @@ pub const full_version = crane_full_version;
 /// until one does, Crane states none ("").
 pub const platform_version = "";
 
+/// What the tests expect of build.zig.zon's version, worked out here and not
+/// from the constants above: the token's major.minor, the brand's major and
+/// the full version's major.minor.patch.
+const expected_version = std.SemanticVersion.parse(build_options.crane_version) catch unreachable;
+const expected_token = std.fmt.comptimePrint("Crane/{d}.{d}", .{ expected_version.major, expected_version.minor });
+const expected_major = std.fmt.comptimePrint("{d}", .{expected_version.major});
+const expected_full = std.fmt.comptimePrint("{d}.{d}.{d}", .{ expected_version.major, expected_version.minor, expected_version.patch });
+
+test "Crane's product token and client-hint versions are build.zig.zon's version, computed, never written" {
+    try std.testing.expectEqualStrings(expected_token, product_token);
+    try std.testing.expectEqualStrings(expected_major, crane_significant_version);
+    try std.testing.expectEqualStrings(expected_full, crane_full_version);
+    try std.testing.expectEqualStrings(expected_full, full_version);
+}
+
 test "the default User-Agent: Chrome 157's reduced user agent with Crane's product token appended" {
     const expected = switch (builtin.os.tag) {
-        .macos => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Crane/0.1",
+        .macos => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 " ++ expected_token,
         .linux => if (builtin.abi.isAndroid())
-            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36 Crane/0.1"
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36 " ++ expected_token
         else
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Crane/0.1",
-        .windows => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Crane/0.1",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 " ++ expected_token,
+        .windows => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 " ++ expected_token,
         else => return error.SkipZigTest,
     };
     try std.testing.expectEqualStrings(expected, default_user_agent);
@@ -179,12 +207,12 @@ test "Sec-CH-UA: Chromium's GREASE brand list for major 157, with Crane in Googl
     try std.testing.expectEqualStrings("Not-A.Brand", brands[0].brand);
     try std.testing.expectEqualStrings("99", brands[0].version);
     try std.testing.expectEqualStrings("Crane", brands[1].brand);
-    try std.testing.expectEqualStrings("0", brands[1].version);
+    try std.testing.expectEqualStrings(expected_major, brands[1].version);
     try std.testing.expectEqualStrings("Chromium", brands[2].brand);
     try std.testing.expectEqualStrings("157", brands[2].version);
-    try std.testing.expectEqualStrings("\"Not-A.Brand\";v=\"99\", \"Crane\";v=\"0\", \"Chromium\";v=\"157\"", sec_ch_ua);
+    try std.testing.expectEqualStrings("\"Not-A.Brand\";v=\"99\", \"Crane\";v=\"" ++ expected_major ++ "\", \"Chromium\";v=\"157\"", sec_ch_ua);
     try std.testing.expectEqualStrings("99.0.0.0", full_version_list[0].version);
-    try std.testing.expectEqualStrings("0.1", full_version_list[1].version);
+    try std.testing.expectEqualStrings(expected_full, full_version_list[1].version);
     try std.testing.expectEqualStrings("157.0.0.0", full_version_list[2].version);
 }
 

@@ -122,6 +122,9 @@ const Fixture = struct {
     a: std.mem.Allocator,
     tmp: testing.TmpDir,
     base: []const u8,
+    /// Releases (vX.Y.Z) the listing marks pre-releases: withdrawn
+    /// (docs/releasing.md, "Rolling back").
+    withdrawn: []const []const u8 = &.{},
 
     fn init(a: std.mem.Allocator) !Fixture {
         var tmp = testing.tmpDir(.{});
@@ -205,7 +208,7 @@ const Fixture = struct {
                 \\#!/bin/sh
                 \\echo "{s} {s} (fixture {s})"
                 \\
-            , .{ o.binary, tag["nightly-".len..], target }) });
+            , .{ o.binary, versionOfTag(tag), target }) });
             {
                 var file = try f.tmp.dir.openFile(io, exe, .{});
                 defer file.close(io);
@@ -264,6 +267,11 @@ const Fixture = struct {
         if (o.library) try f.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(f.a, "{s}/SHA256SUMS.txt", .{lib_dir}), .data = lib_sums.items });
     }
 
+    fn isWithdrawn(f: Fixture, tag: []const u8) bool {
+        for (f.withdrawn) |w| if (std.mem.eql(u8, w, tag)) return true;
+        return false;
+    }
+
     /// `asset`'s SHA256SUMS.txt line, appended to `sums`.
     fn sum(f: Fixture, sums: *std.ArrayList(u8), asset: []const u8) !void {
         const bytes = try f.tmp.dir.readFileAlloc(testing.io, asset, f.a, .limited(16 << 20));
@@ -290,12 +298,12 @@ const Fixture = struct {
                 \\  {{
                 \\    "url": "https://api.github.com/repos/zig-whatwg/crane/releases/{d}",
                 \\    "tag_name": "{s}",
-                \\    "name": "Crane Nightly ({s})",
-                \\    "body": "tag_name: nightly-1999-01-01 is text, not a tag",
-                \\    "prerelease": true
+                \\    "name": "Crane ({s})",
+                \\    "body": "tag_name: nightly-1999-01-01 is text, not a tag, nor is tag_name: v9.9.9",
+                \\    "prerelease": {s}
                 \\  }}{s}
                 \\
-            , .{ i, tag, tag, if (i + 1 == all.items.len) "" else "," });
+            , .{ i, tag, tag, if (tag[0] == 'v' and std.ascii.isDigit(tag[1]) and !f.isWithdrawn(tag)) "false" else "true", if (i + 1 == all.items.len) "" else "," });
             try atom.print(f.a,
                 \\  <entry>
                 \\    <id>tag:github.com,2008:Repository/1/{s}</id>
@@ -575,6 +583,14 @@ const Fixture = struct {
     }
 };
 
+/// What a fixture program prints as its version: a nightly's date, a
+/// release's version (its tag without the v).
+fn versionOfTag(tag: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, tag, "nightly-")) return tag["nightly-".len..];
+    if (std.mem.startsWith(u8, tag, "v")) return tag[1..];
+    return tag;
+}
+
 fn expectOk(r: Run) !void {
     if (r.code != 0) {
         std.debug.print("install exited {d}\nstdout:\n{s}\nstderr:\n{s}\n", .{ r.code, r.stdout, r.stderr });
@@ -720,9 +736,13 @@ test "install: --version installs that nightly; a malformed or unpublished one i
     try f.release("nightly-2026-12-03", &all_targets, "crane-nightly");
     try expectOk(try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "nightly-2026-12-01" }, &.{}));
     try testing.expectEqualStrings("crane-nightly 2026-12-01 (fixture macos-arm64)", try f.launch("home/.local/bin/crane-nightly"));
-    const bad = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "v0.1.0" }, &.{});
+    const bad = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "9.8.7" }, &.{});
     try testing.expect(bad.code != 0);
-    try expectContains(bad.stderr, "nightly-YYYY-MM-DD");
+    try expectContains(bad.stderr, "a release's tag is vX.Y.Z, a nightly's nightly-YYYY-MM-DD");
+    // A release's tag that is not published.
+    const absent = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "v9.8.7" }, &.{});
+    try testing.expect(absent.code != 0);
+    try expectContains(absent.stderr, "v9.8.7: no such release");
     const missing = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{ "--version", "nightly-2026-11-01" }, &.{});
     try testing.expect(missing.code != 0);
     // The one installed is untouched.
@@ -1654,4 +1674,134 @@ test "install: shellcheck finds nothing (when shellcheck is installed)" {
         std.debug.print("shellcheck:\n{s}{s}\n", .{ result.stdout, result.stderr });
         return error.ShellcheckFindings;
     }
+}
+
+// ---- The release channel ([ruling rel01-2] R5: --channel release|nightly,
+// --version vX.Y.Z, the release the default once one exists).
+
+test "install: the default is the newest release, as crane in ~/.crane/release, beside a nightly's crane-nightly" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{ "nightly-2026-12-15", "v9.8.10", "v9.8.9", "v9.9.0-rc.1", "nightly-2026-12-14" });
+    try f.release("v9.8.9", &all_targets, "crane");
+    try f.release("v9.8.10", &all_targets, "crane");
+    try f.release("nightly-2026-12-15", &all_targets, "crane-nightly");
+    const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+    // v9.8.10, not v9.8.9 (versions compare as numbers) nor the pre-release.
+    const r = try f.run(linux, .file, &.{"--cli"}, &.{});
+    try expectOk(r);
+    try expectContains(r.stdout, "Crane v9.8.10 for linux-x86_64");
+    try testing.expectEqualStrings("crane 9.8.10 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane"));
+    try testing.expect(f.exists("home/.crane/release/v9.8.10/bin/crane"));
+    try testing.expect(!f.exists("home/.crane/nightly"));
+    // The nightly beside it, by --channel nightly: the release's crane untouched.
+    try expectOk(try f.run(linux, .file, &.{ "--channel", "nightly", "--cli" }, &.{}));
+    try testing.expectEqualStrings("crane-nightly 2026-12-15 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    try testing.expectEqualStrings("crane 9.8.10 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane"));
+    // --list names both channels' installs.
+    const listed = try f.run(linux, .file, &.{"--list"}, &.{});
+    try expectOk(listed);
+    try expectContains(listed.stdout, "v9.8.10 (current): program");
+    try expectContains(listed.stdout, "nightly-2026-12-15 (current): program");
+    try f.expectNoTemp();
+}
+
+test "install: a release GitHub marks a pre-release (withdrawn) is never the default" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    f.withdrawn = &.{"v9.8.11"};
+    try f.listing(&.{ "v9.8.11", "v9.8.10" });
+    try f.release("v9.8.10", &all_targets, "crane");
+    try f.release("v9.8.11", &all_targets, "crane");
+    const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+    try expectOk(try f.run(linux, .file, &.{"--cli"}, &.{}));
+    try testing.expectEqualStrings("crane 9.8.10 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane"));
+}
+
+test "install: --version vX.Y.Z pins a release; a tag of the other channel than --channel is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{ "v9.8.10", "v9.8.9" });
+    try f.release("v9.8.9", &all_targets, "crane");
+    try f.release("v9.8.10", &all_targets, "crane");
+    const mac: Machine = .{ .s = "Darwin", .m = "arm64" };
+    try expectOk(try f.run(mac, .file, &.{ "--version", "v9.8.9", "--cli" }, &.{}));
+    try testing.expectEqualStrings("crane 9.8.9 (fixture macos-arm64)", try f.launch("home/.local/bin/crane"));
+    const wrong = try f.run(mac, .file, &.{ "--channel", "nightly", "--version", "v9.8.9", "--cli" }, &.{});
+    try testing.expect(wrong.code != 0);
+    try expectContains(wrong.stderr, "--version v9.8.9 is a release's tag, not the nightly channel's");
+    const bad_channel = try f.run(mac, .file, &.{ "--channel", "beta", "--cli" }, &.{});
+    try testing.expect(bad_channel.code != 0);
+    try expectContains(bad_channel.stderr, "--channel=beta: release or nightly");
+}
+
+test "install: with no release published the default installs the newest nightly and says so; --channel release refuses" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{"nightly-2026-12-15"});
+    try f.release("nightly-2026-12-15", &all_targets, "crane-nightly");
+    const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+    const refused = try f.run(linux, .file, &.{ "--channel", "release", "--cli" }, &.{});
+    try testing.expect(refused.code != 0);
+    try expectContains(refused.stderr, "no Crane release is published yet");
+    try expectContains(refused.stderr, "--channel nightly");
+    const r = try f.run(linux, .file, &.{"--cli"}, &.{});
+    try expectOk(r);
+    try expectContains(r.stdout, "no Crane release is published yet: installing the newest nightly");
+    try testing.expectEqualStrings("crane-nightly 2026-12-15 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    try testing.expect(!f.exists("home/.local/bin/crane"));
+}
+
+test "install: a release's library and symbols, its pkg-config file naming the release's version" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{"v9.8.7"});
+    try f.releaseWith("v9.8.7", &all_targets, .{ .binary = "crane", .symbols = true, .library = true });
+    const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+    const r = try f.run(linux, .file, &.{"--components=cli,lib,symbols"}, &.{});
+    try expectOk(r);
+    try testing.expect(f.exists("home/.crane/release/v9.8.7/bin/crane.debug"));
+    try testing.expect(f.exists("home/.crane/release/v9.8.7/lib/libcrane.a"));
+    try expectContains(r.stdout, "debug symbols: ");
+    try expectContains(r.stdout, "/bin/crane.debug, beside the program");
+    const pc = try f.tmp.dir.readFileAlloc(testing.io, "home/.crane/release/v9.8.7/lib/pkgconfig/crane.pc", f.a, .limited(1 << 16));
+    try expectContains(pc, "Version: 9.8.7\n");
+    try expectContains(pc, "(libcrane, v9.8.7)");
+}
+
+test "install: --rollback and --uninstall work on the release channel when a release is installed, and never touch the nightly's" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{ "v9.8.10", "v9.8.9", "nightly-2026-12-15" });
+    try f.release("v9.8.9", &all_targets, "crane");
+    try f.release("v9.8.10", &all_targets, "crane");
+    try f.release("nightly-2026-12-15", &all_targets, "crane-nightly");
+    const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+    try expectOk(try f.run(linux, .file, &.{ "--channel", "nightly", "--cli" }, &.{}));
+    try expectOk(try f.run(linux, .file, &.{ "--version", "v9.8.9", "--cli" }, &.{}));
+    try expectOk(try f.run(linux, .file, &.{"--cli"}, &.{}));
+    try testing.expectEqualStrings("crane 9.8.10 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane"));
+    const back = try f.run(linux, .file, &.{"--rollback"}, &.{});
+    try expectOk(back);
+    try expectContains(back.stdout, "v9.8.9 is current again (was v9.8.10)");
+    try testing.expectEqualStrings("crane 9.8.9 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane"));
+    try expectOk(try f.run(linux, .file, &.{"--uninstall"}, &.{}));
+    try testing.expect(!f.exists("home/.local/bin/crane"));
+    try testing.expect(!f.exists("home/.crane/release"));
+    // The nightly is still installed and linked; a second --uninstall takes it.
+    try testing.expectEqualStrings("crane-nightly 2026-12-15 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    try expectOk(try f.run(linux, .file, &.{"--uninstall"}, &.{}));
+    try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
 }

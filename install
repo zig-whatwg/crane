@@ -1,21 +1,25 @@
 #!/bin/sh
-# Crane's one-line nightly installer:
+# Crane's one-line installer:
 #
 #   curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
 #
-# It installs the newest Crane nightly - or the one --version names - built
-# for this machine, in ~/.crane/nightly/<tag>/ (CRANE_INSTALL_DIR) with a
-# `current` link to it. A nightly has three parts, each checked against its
+# It installs the newest Crane release (vX.Y.Z) - or, with --channel
+# nightly, the newest nightly; or the one --version names - built for this
+# machine, in ~/.crane/<channel>/<tag>/ (CRANE_INSTALL_DIR) with a `current`
+# link to it. Until a release is published it installs the newest nightly.
+# The channels install side by side and never share a name
+# (tools/crane_channel.zig): a release's program is `crane`, a nightly's
+# `crane-nightly`. Each has three parts, each checked against its GitHub
 # release's SHA256SUMS.txt:
-#   - the program, bin/crane-nightly, linked as `crane-nightly` in
-#     ~/.local/bin (--bin-dir) beside any release `crane`, which it never
-#     touches;
-#   - the C library (the nightly's libcrane-<tag> release): lib/libcrane.a,
+#   - the program, bin/crane (bin/crane-nightly), linked as `crane`
+#     (`crane-nightly`) in ~/.local/bin (--bin-dir), never touching the
+#     other channel's;
+#   - the C library (its own release, libcrane-<tag>): lib/libcrane.a,
 #     include/crane.h, lib/crane-link.txt and lib/pkgconfig/crane.pc, which
 #     this script writes from crane-link.txt;
 #   - the program's debug symbols, beside it in bin/, where a crash's
 #     backtrace finds them (a macOS dSYM, a Linux .debug file).
-# The nightly before it stays installed until the next one (--rollback).
+# The one installed before it stays installed until the next (--rollback).
 #
 # On a terminal that can draw it, a menu chooses the parts and whether to
 # send crash reports. Flags choose instead and skip the menu - for CI,
@@ -42,8 +46,9 @@ one_liner="curl -fsSL https://raw.githubusercontent.com/$repo/main/install | bas
 
 usage() {
 	cat <<EOF
-Install a Crane nightly - its program, crane-nightly (beside any release
-crane), its C library and its debug symbols - in ~/.crane/nightly.
+Install Crane - the newest release, or with --channel nightly the newest
+nightly - its program (crane; a nightly's is crane-nightly, beside it), its
+C library and its debug symbols, in ~/.crane/release (~/.crane/nightly).
 
   $one_liner
   $one_liner -s -- [options]
@@ -53,7 +58,7 @@ choose instead and skip the menu (CI, Docker, a plain terminal):
 
   --components=<list>
                     any of these, comma-separated:
-                      cli      the crane-nightly program
+                      cli      the program: crane (a nightly's crane-nightly)
                       lib      the C library: lib/libcrane.a, include/crane.h,
                                lib/crane-link.txt and lib/pkgconfig/crane.pc
                       symbols  the program's debug symbols, so that a crash
@@ -68,22 +73,31 @@ choose instead and skip the menu (CI, Docker, a plain terminal):
 With other options and none of these, the program is installed.
 
 Options:
-  --version <tag>   install this nightly (nightly-YYYY-MM-DD) instead of the newest
-  --bin-dir <dir>   where to link crane-nightly (default: ~/.local/bin; also CRANE_BIN_DIR)
+  --channel <c>     release (the default: the newest vX.Y.Z; until one is
+                    published, the newest nightly) or nightly (the newest
+                    nightly-YYYY-MM-DD, as crane-nightly beside a release)
+  --version <tag>   install this release (vX.Y.Z) or nightly (nightly-YYYY-MM-DD)
+                    instead of the newest; its channel is the tag's
+  --bin-dir <dir>   where to link the program (default: ~/.local/bin; also CRANE_BIN_DIR)
   --modify-path     add the bin directory to PATH in your shell's startup file
                     (without it, the line to add is printed instead)
-  --list            list the installed nightlies and what each holds
-  --rollback        switch back to the nightly installed before the current one
-  --uninstall       remove the installed nightlies, every part of them, and the
-                    crane-nightly link (a release's crane is never touched)
+  --list            list what is installed and what each holds (with
+                    --channel, that channel's alone)
+  --rollback        switch back to the one installed before the current one
+                    (the release channel's when a release is installed, else
+                    the nightlies'; --channel chooses)
+  --uninstall       remove a channel's installs, every part of them, and its
+                    program's link (as --rollback chooses the channel; the
+                    other channel's are never touched)
   --help            show this
 
 Environment:
-  CRANE_INSTALL_DIR where nightlies are kept (default: ~/.crane/nightly)
+  CRANE_INSTALL_DIR where the channel's installs are kept (default:
+                    ~/.crane/release, ~/.crane/nightly)
   GITHUB_TOKEN      if set, sent to GitHub's API (a higher rate limit)
 
-Nightlies are published for macOS and Linux on arm64 and x86_64. Elsewhere,
-build Crane from source: $from_source
+Releases and nightlies are published for macOS and Linux on arm64 and x86_64.
+Elsewhere, build Crane from source: $from_source
 EOF
 }
 
@@ -101,8 +115,12 @@ absolute() {
 	esac
 }
 
-install_dir=$(absolute "${CRANE_INSTALL_DIR:-${HOME:?HOME is not set}/.crane/nightly}")
+# The channel's directory: CRANE_INSTALL_DIR, or ~/.crane/<channel>.
+channel_dir() {
+	absolute "${CRANE_INSTALL_DIR:-${HOME:?HOME is not set}/.crane/$1}"
+}
 bin_dir=${CRANE_BIN_DIR:-$HOME/.local/bin}
+channel=""
 version=""
 action=install
 modify_path=0
@@ -161,8 +179,19 @@ while [ $# -gt 0 ]; do
 		chosen=1
 		shift
 		;;
+	--channel)
+		[ $# -ge 2 ] || die "--channel needs release or nightly"
+		channel=$2
+		options=1
+		shift 2
+		;;
+	--channel=*)
+		channel=${1#--channel=}
+		options=1
+		shift
+		;;
 	--version)
-		[ $# -ge 2 ] || die "--version needs a nightly-YYYY-MM-DD tag"
+		[ $# -ge 2 ] || die "--version needs a release's tag (vX.Y.Z) or a nightly's (nightly-YYYY-MM-DD)"
 		version=$2
 		options=1
 		shift 2
@@ -220,22 +249,67 @@ while [ $# -gt 0 ]; do
 done
 [ $chosen = 0 ] || options=1
 bin_dir=$(absolute "$bin_dir")
-link=$bin_dir/crane-nightly
 case $crash_reports in
 '' | on | off) ;;
 *) die "--crash-reports=$crash_reports: on or off" ;;
 esac
+case $channel in
+'' | release | nightly) ;;
+*) die "--channel=$channel: release or nightly" ;;
+esac
 
+# A tag says its channel: vX.Y.Z a release's, nightly-YYYY-MM-DD a nightly's.
 if [ -n "$version" ]; then
 	case $version in
-	nightly-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
-	*) die "--version $version: a nightly's tag is nightly-YYYY-MM-DD" ;;
+	nightly-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) tag_channel=nightly ;;
+	v[0-9]*.[0-9]*.[0-9]*) tag_channel=release ;;
+	*) die "--version $version: a release's tag is vX.Y.Z, a nightly's nightly-YYYY-MM-DD" ;;
 	esac
+	if [ -n "$channel" ] && [ "$channel" != "$tag_channel" ]; then
+		die "--version $version is a $tag_channel's tag, not the $channel channel's"
+	fi
+	channel=$tag_channel
 fi
 
 # What a link names (readlink is on every macOS and Linux), or nothing.
 target_of() {
 	if [ -L "$1" ]; then readlink "$1"; fi
+}
+
+# The channel this run works on: its directory, its program's name and
+# link, the pattern its tags (and so its directories) match, and its word
+# for people.
+use_channel() {
+	channel=$1
+	install_dir=$(channel_dir "$1")
+	case $1 in
+	release)
+		program=crane
+		tag_glob='v[0-9]*'
+		kind=release
+		;;
+	nightly)
+		program=crane-nightly
+		tag_glob='nightly-*'
+		kind=nightly
+		;;
+	esac
+	link=$bin_dir/$program
+}
+
+# The channel whose install is current here, release first; nothing when
+# neither is installed. A --rollback or --uninstall without --channel works
+# on it (the nightlies' when none is).
+installed_channel() {
+	case $(target_of "$(channel_dir release)/current") in
+	v[0-9]*)
+		say release
+		return 0
+		;;
+	esac
+	case $(target_of "$(channel_dir nightly)/current") in
+	nightly-*) say nightly ;;
+	esac
 }
 
 # Point the link $2 at $1 in one step: a new link renamed over the old one
@@ -250,33 +324,34 @@ switch_link() {
 	}
 }
 
-# The program in a nightly's directory: bin/crane-nightly, or bin/crane in
-# an archive made before the nightly's binary was renamed; nothing when the
-# program is not installed there.
+# The program in an install's directory: the channel's (bin/crane,
+# bin/crane-nightly), or bin/crane in a nightly archive made before the
+# nightly's binary was renamed; nothing when the program is not installed
+# there.
 program_in() {
-	if [ -x "$1/bin/crane-nightly" ]; then
-		say crane-nightly
-	elif [ -x "$1/bin/crane" ]; then
+	if [ -x "$1/bin/$program" ]; then
+		say "$program"
+	elif [ "$program" = crane-nightly ] && [ -x "$1/bin/crane" ]; then
 		say crane
 	fi
 }
 
-# What a nightly's directory holds, for people: "program, library, debug
+# What an install's directory holds, for people: "program, library, debug
 # symbols", or "nothing".
 parts_of() {
 	parts=""
 	if [ -n "$(program_in "$1")" ]; then parts=program; fi
 	if [ -f "$1/lib/libcrane.a" ]; then parts="${parts:+$parts, }library"; fi
-	if [ -e "$1/bin/crane-nightly.dSYM" ] || [ -e "$1/bin/crane-nightly.debug" ]; then parts="${parts:+$parts, }debug symbols"; fi
+	if [ -e "$1/bin/$program.dSYM" ] || [ -e "$1/bin/$program.debug" ]; then parts="${parts:+$parts, }debug symbols"; fi
 	say "${parts:-nothing}"
 }
 
-# The installed nightlies, current and previous marked, and what each holds.
+# The channel's installs, current and previous marked, and what each holds.
 list_installed() {
 	current=$(target_of "$install_dir/current")
 	previous=$(target_of "$install_dir/previous")
 	found=0
-	for dir in "$install_dir"/nightly-*; do
+	for dir in "$install_dir"/$tag_glob; do
 		[ -d "$dir" ] || continue
 		found=1
 		tag=${dir##*/}
@@ -288,13 +363,13 @@ list_installed() {
 			say "$tag: $(parts_of "$dir")"
 		fi
 	done
-	[ $found = 1 ] || say "no crane-nightly installed in $install_dir"
+	[ $found = 1 ] || say "no $program installed in $install_dir"
 }
 
-# Only what this script made: the nightlies (every part of each), the
-# current and previous links, a leftover staging directory, then the
-# directory if that empties it; the crane-nightly link only if it points
-# into the install directory.
+# Only what this script made: the channel's installs (every part of each),
+# the current and previous links, a leftover staging directory, then the
+# directory if that empties it; the program's link only if it points into
+# the install directory.
 uninstall() {
 	if [ -L "$link" ]; then
 		case $(readlink "$link") in
@@ -306,21 +381,21 @@ uninstall() {
 		esac
 	fi
 	if [ -d "$install_dir" ]; then
-		for entry in "$install_dir"/nightly-* "$install_dir"/.staging-*; do
+		for entry in "$install_dir"/$tag_glob "$install_dir"/.staging-*; do
 			if [ -e "$entry" ]; then rm -rf "$entry"; fi
 		done
 		rm -f "$install_dir/current" "$install_dir/previous"
 		if rmdir "$install_dir" 2>/dev/null; then say "removed $install_dir"; fi
 	else
-		say "no crane-nightly installed in $install_dir"
+		say "no $program installed in $install_dir"
 	fi
 	if [ -z "${CRANE_INSTALL_DIR:-}" ]; then rmdir "$HOME/.crane" 2>/dev/null || true; fi
 }
 
-# crane-nightly in the bin directory, to the current nightly's program.
-# When the current nightly has no program, a crane-nightly link into the
-# install directory would point at nothing: it is removed, and the line
-# says how to get the program back. `linked` says which.
+# The program's link in the bin directory (crane, crane-nightly), to the
+# current install's program. When the current install has no program, a
+# link into the install directory would point at nothing: it is removed,
+# and the line says how to get the program back. `linked` says which.
 linked=0
 link_binary() {
 	if [ -e "$link" ] && [ ! -L "$link" ]; then
@@ -378,7 +453,7 @@ check_path() {
 			say "$rc already puts $bin_dir on PATH (open a new shell)"
 		else
 			mkdir -p "$(dirname "$rc")"
-			printf '\n# crane-nightly (https://github.com/%s)\n%s\n' "$repo" "$line" >>"$rc"
+			printf '\n# %s (https://github.com/%s)\n%s\n' "$program" "$repo" "$line" >>"$rc"
 			say "added to $rc: $line (open a new shell)"
 		fi
 	else
@@ -387,7 +462,7 @@ check_path() {
 	fi
 }
 
-# The line that lets pkg-config find the current nightly's library.
+# The line that lets pkg-config find the current install's library.
 pkg_config_line() {
 	case ${SHELL##*/} in
 	fish) say "set -gx PKG_CONFIG_PATH \"$install_dir/current/lib/pkgconfig\" \$PKG_CONFIG_PATH" ;;
@@ -395,7 +470,7 @@ pkg_config_line() {
 	esac
 }
 
-# Where the current nightly's library is, and how a C program builds
+# Where the current install's library is, and how a C program builds
 # against it.
 library_note() {
 	now=$install_dir/current
@@ -406,19 +481,41 @@ library_note() {
 	say "  then: cc app.c \$(pkg-config --cflags --libs crane) -o app"
 }
 
+# --list, --rollback and --uninstall touch only this machine. Without
+# --channel, --list lists both channels' installs (a release's only when
+# one is installed) and the other two work on `installed_channel`'s.
 case $action in
 list)
-	list_installed
+	if [ -n "$channel" ]; then
+		use_channel "$channel"
+		list_installed
+	elif [ -n "${CRANE_INSTALL_DIR:-}" ]; then
+		# One directory for both: the channel whose install is current there.
+		channel=$(installed_channel)
+		use_channel "${channel:-nightly}"
+		list_installed
+	else
+		if [ -n "$(target_of "$(channel_dir release)/current")" ]; then
+			use_channel release
+			list_installed
+		fi
+		use_channel nightly
+		list_installed
+	fi
 	exit 0
 	;;
 uninstall)
+	if [ -z "$channel" ]; then channel=$(installed_channel); fi
+	use_channel "${channel:-nightly}"
 	uninstall
 	exit 0
 	;;
 rollback)
+	if [ -z "$channel" ]; then channel=$(installed_channel); fi
+	use_channel "${channel:-nightly}"
 	previous=$(target_of "$install_dir/previous")
 	if [ -z "$previous" ] || [ ! -d "$install_dir/$previous" ]; then
-		die "no previous nightly installed in $install_dir"
+		die "no previous $kind installed in $install_dir"
 	fi
 	current=$(target_of "$install_dir/current")
 	switch_link "$previous" "$install_dir/current"
@@ -434,8 +531,8 @@ esac
 os=$(uname -s)
 arch=$(uname -m)
 unsupported() {
-	err "no Crane nightly for this machine: detected $os $arch$1"
-	err "nightlies are built for macOS and Linux on arm64 and x86_64; build Crane from source instead: $from_source"
+	err "no Crane build for this machine: detected $os $arch$1"
+	err "releases and nightlies are built for macOS and Linux on arm64 and x86_64; build Crane from source instead: $from_source"
 	exit 1
 }
 case $os in
@@ -515,7 +612,7 @@ flags_instead() {
 	cat >&2 <<EOF
 install: no menu here ($1). Choose what to install with flags:
 
-  --cli                  the crane-nightly program
+  --cli                  the program (crane; with --channel nightly, crane-nightly)
   --lib                  the C library: libcrane.a, crane.h and a pkg-config file
   --symbols              the program's debug symbols
   --components=cli,lib,symbols
@@ -624,7 +721,7 @@ set_crash_reports() {
 	printf 'crash-reports=%s\n' "$1" >>"$next"
 	chmod 600 "$next"
 	mv "$next" "$dir/settings"
-	say "crash reports: $1 (crane-nightly crash-reports on|off changes it)"
+	say "crash reports: $1 ($program crash-reports on|off changes it)"
 }
 
 # The menu's crash-report row: what it shows, and whether it was moved.
@@ -640,8 +737,12 @@ crash_moved=0
 # column, beside the mark (5 lines of 36) and alone (4 of 54); `|` ends a
 # line.
 crash_note_short="Crash reports go to Sentry (sentry.io) and hold only the build, OS, crash kind and stack offsets - no URLs, pages, files or identifiers."
-crash_note_beside="Sent to the Crane developers' Sentry|(sentry.io): build, OS, crash kind,|stack offsets. Never URLs, pages,|files, environment, location or IDs.|See crane-nightly crash-reports show"
-crash_note_alone="Sent to the Crane developers' Sentry (sentry.io): the|build, OS, crash kind and stack offsets. Never URLs,|pages, files, environment, location or IDs of you.|See crane-nightly crash-reports show"
+# The channel's program names the command (crash_notes, once the channel
+# is known).
+crash_notes() {
+	crash_note_beside="Sent to the Crane developers' Sentry|(sentry.io): build, OS, crash kind,|stack offsets. Never URLs, pages,|files, environment, location or IDs.|See $program crash-reports show"
+	crash_note_alone="Sent to the Crane developers' Sentry (sentry.io): the|build, OS, crash kind and stack offsets. Never URLs,|pages, files, environment, location or IDs of you.|See $program crash-reports show"
+}
 
 settle_crash_reports() {
 	if [ -n "$crash_reports" ]; then
@@ -652,7 +753,7 @@ settle_crash_reports() {
 	if [ $menu = 1 ] && [ $crash_moved = 1 ]; then
 		set_crash_reports "$crash_choice"
 	elif [ -n "$saved" ]; then
-		say "crash reports: $saved (your saved choice; crane-nightly crash-reports on|off changes it)"
+		say "crash reports: $saved (your saved choice; $program crash-reports on|off changes it)"
 	elif [ $menu = 1 ]; then
 		# The row was shown and left as it was: that was the one time it is
 		# asked, and the answer is the default.
@@ -669,6 +770,33 @@ settle_crash_reports() {
 	else
 		say "crash reports: off (not asked: no terminal; --crash-reports=on|off sets it)"
 	fi
+}
+
+# The newest release, vX.Y.Z by version, or nothing: from the releases API
+# (one field to a line once split at its commas, each release's tag_name
+# before its prerelease flag), skipping what GitHub marks a pre-release - a
+# withdrawn release is marked so (docs/releasing.md, "Rolling back"); or,
+# when the API does not answer, from the releases feed, which cannot tell.
+newest_release() {
+	tags=""
+	if [ -n "${GITHUB_TOKEN:-}" ]; then
+		(umask 077 && printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$tmp/auth")
+		set -- -H "@$tmp/auth"
+	else
+		set --
+	fi
+	answered=0
+	if curl -fsSL "$@" -o "$tmp/releases.json" "$api" 2>/dev/null; then
+		answered=1
+		tags=$(tr ',' '\n' <"$tmp/releases.json" | awk '
+			/"tag_name": *"/ { t = $0; sub(/.*"tag_name": *"/, "", t); sub(/".*/, "", t) }
+			/"prerelease": *(true|false)/ { if ($0 ~ /false/ && t ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print t; t = "" }')
+	fi
+	if [ $answered = 0 ] && curl -fsSL -o "$tmp/releases.atom" "$feed" 2>/dev/null; then
+		tags=$(grep -o 'releases/tag/v[0-9][0-9.]*"' "$tmp/releases.atom" | grep -o 'v[0-9][0-9.]*' || true)
+	fi
+	[ -n "$tags" ] || return 0
+	printf '%s\n' "$tags" | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^/v/'
 }
 
 # The newest nightly-YYYY-MM-DD: GitHub's releases API (its "latest" skips
@@ -716,7 +844,27 @@ sum_of() {
 	awk -v a="$2" '$2 == a || $2 == "*" a { print $1 }' "$1"
 }
 
-if [ -n "$version" ]; then tag=$version; else tag=$(newest); fi
+# The tag: --version's; the newest nightly's with --channel nightly; else
+# the newest release's - or, until a release is published and no
+# --channel says release, the newest nightly's.
+if [ -n "$version" ]; then
+	tag=$version
+elif [ "$channel" = nightly ]; then
+	tag=$(newest)
+else
+	tag=$(newest_release)
+	if [ -n "$tag" ]; then
+		channel=release
+	elif [ "$channel" = release ]; then
+		die "no Crane release is published yet (https://github.com/$repo/releases); --channel nightly installs the newest nightly"
+	else
+		say "no Crane release is published yet: installing the newest nightly (--channel nightly)"
+		channel=nightly
+		tag=$(newest)
+	fi
+fi
+use_channel "$channel"
+crash_notes
 lib_tag=libcrane-$tag
 cli_asset=crane-$tag-$target.tar.gz
 symbols_asset=crane-$tag-$target-symbols.tar.gz
@@ -726,7 +874,7 @@ say "Crane $tag for $target"
 # The program and its symbols are the nightly's release; the library is a
 # release of its own, libcrane-<tag>, with its own SHA256SUMS.txt.
 curl -fsSL -o "$tmp/SHA256SUMS.txt" "$base/$tag/SHA256SUMS.txt" ||
-	die "$tag: no such nightly, or GitHub did not answer (https://github.com/$repo/releases/tag/$tag)"
+	die "$tag: no such $kind, or GitHub did not answer (https://github.com/$repo/releases/tag/$tag)"
 cli_sum=$(sum_of "$tmp/SHA256SUMS.txt" "$cli_asset")
 [ -n "$cli_sum" ] || unsupported " ($tag has no $target build)"
 symbols_sum=$(sum_of "$tmp/SHA256SUMS.txt" "$symbols_asset")
@@ -1442,7 +1590,7 @@ draw_choices() {
 		menu_at "$r"
 		printf '%s%s%s for %s' "$bold" "$tag" "$plain" "$target"
 		r=$((r + 2))
-		part_item 1 "$want_cli" "$cli_sum" Program "crane-nightly" "$cli_size"
+		part_item 1 "$want_cli" "$cli_sum" Program "$program" "$cli_size"
 		part_item 2 "$want_lib" "$lib_sum" Library "libcrane.a, crane.h, pkg-config" "$lib_size"
 		part_item 3 "$want_symbols" "$symbols_sum" "Debug symbols" "a crash names its source lines" "$symbols_size"
 		if [ "$crash_choice" = on ]; then crash_box='[x]'; else crash_box='[ ]'; fi
@@ -1604,7 +1752,7 @@ choose_in_menu() {
 	# already holds, so a re-run upgrades everything installed.
 	want_cli=1
 	if [ -n "$lib_sum" ] && [ -f "$install_dir/current/lib/libcrane.a" ]; then want_lib=1; fi
-	if [ -n "$symbols_sum" ] && { [ -e "$install_dir/current/bin/crane-nightly.dSYM" ] || [ -e "$install_dir/current/bin/crane-nightly.debug" ]; }; then
+	if [ -n "$symbols_sum" ] && { [ -e "$install_dir/current/bin/$program.dSYM" ] || [ -e "$install_dir/current/bin/$program.debug" ]; }; then
 		want_symbols=1
 	fi
 	crash_choice=$(crash_reports_setting)
@@ -1801,6 +1949,11 @@ if [ -f "$dest/lib/crane-link.txt" ]; then
 	set -- $(cat "$dest/lib/crane-link.txt")
 	set +f
 	libs="-L\${libdir} -lcrane${*:+ $*}"
+	# A release's version (vX.Y.Z: X.Y.Z), a nightly's date (YYYY.MM.DD).
+	case $channel in
+	release) pc_version=${tag#v} ;;
+	*) pc_version=$(printf '%s' "${tag#nightly-}" | tr - .) ;;
+	esac
 	mkdir -p "$dest/lib/pkgconfig"
 	cat >"$dest/lib/pkgconfig/crane.pc" <<EOF
 # Crane's C library, $tag for $target. Written by Crane's installer from
@@ -1812,14 +1965,14 @@ includedir=\${prefix}/include
 Name: crane
 Description: Crane, a headless web engine, as a C library (libcrane, $tag)
 URL: https://github.com/$repo
-Version: $(printf '%s' "${tag#nightly-}" | tr - .)
+Version: $pc_version
 Cflags: -I\${includedir}
 Libs: $libs
 EOF
 fi
 
-# current -> this nightly; previous -> the one it replaces (kept, for
-# --rollback); every other nightly removed.
+# current -> this install; previous -> the one it replaces (kept, for
+# --rollback); every other of the channel's removed.
 current=$(target_of "$install_dir/current")
 if [ -n "$current" ] && [ "$current" != "$tag" ] && [ -d "$install_dir/$current" ]; then
 	switch_link "$current" "$install_dir/previous"
@@ -1830,7 +1983,7 @@ if [ "$previous" = "$tag" ]; then
 	rm -f "$install_dir/previous"
 	previous=""
 fi
-for dir in "$install_dir"/nightly-*; do
+for dir in "$install_dir"/$tag_glob; do
 	[ -d "$dir" ] || continue
 	case ${dir##*/} in
 	"$tag" | "$previous") ;;
@@ -1839,10 +1992,10 @@ for dir in "$install_dir"/nightly-*; do
 done
 say "installed $tag in $dest: $(parts_of "$dest")"
 link_binary
-if [ -e "$dest/bin/crane-nightly.dSYM" ]; then
-	say "debug symbols: $install_dir/current/bin/crane-nightly.dSYM, beside the program (a crash names its source lines)"
-elif [ -e "$dest/bin/crane-nightly.debug" ]; then
-	say "debug symbols: $install_dir/current/bin/crane-nightly.debug, beside the program (a crash names its source lines)"
+if [ -e "$dest/bin/$program.dSYM" ]; then
+	say "debug symbols: $install_dir/current/bin/$program.dSYM, beside the program (a crash names its source lines)"
+elif [ -e "$dest/bin/$program.debug" ]; then
+	say "debug symbols: $install_dir/current/bin/$program.debug, beside the program (a crash names its source lines)"
 fi
 
 settle_crash_reports

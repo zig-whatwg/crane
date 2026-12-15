@@ -480,6 +480,16 @@ jobs:
             exit 0
           fi
 
+          # Frozen ([ruling rel01-2] R6; docs/releasing.md, "Dependencies"): a
+          # published asset is never replaced - a patch release of Crane rebuilds
+          # from these exact bytes. A rebuild is published under a new tag.
+          existing_assets=$(gh release view "$ZIG_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)
+          for f in dist/*.tar.xz dist/SHA256SUMS; do
+            if printf '%s\n' "$existing_assets" | grep -qxF "$(basename "$f")"; then
+              echo "::error::$ZIG_RELEASE_TAG already has $(basename "$f"): its assets are frozen; publish the rebuild under a new tag (docs/releasing.md)"
+              exit 1
+            fi
+          done
           gh release upload "$ZIG_RELEASE_TAG" dist/*.tar.xz dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --clobber
+            --repo "$GITHUB_REPOSITORY"
           echo "Uploaded new Zig toolchain tarballs and updated SHA256SUMS on $ZIG_RELEASE_TAG"

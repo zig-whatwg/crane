@@ -954,7 +954,7 @@ const test_manifest =
 ;
 
 const run_info_json =
-    \\{"product": "crane", "browser_version": "0.1.0-dev", "os": "mac", "os_version": "27.0", "processor": "arm64", "revision": "afe89a5df4dcc7c6bcb317b07d6eee31a383c466"}
+    \\{"product": "crane", "browser_version": "9.8.7-dev", "os": "mac", "os_version": "27.0", "processor": "arm64", "revision": "afe89a5df4dcc7c6bcb317b07d6eee31a383c466"}
 ;
 
 fn reportJson(allocator: Allocator, results: []const u8) ![]u8 {
@@ -1026,16 +1026,16 @@ test "validateResult accepts wptreport results and rejects what wpt.fyi would" {
 
 test "browser_version must name a Crane commit" {
     const a = testing.allocator;
-    const filled = try resolveBrowserVersion(a, "0.1.0-dev", "93049ebc2aaaabbbbccccddddeeeeffff0000111");
+    const filled = try resolveBrowserVersion(a, "9.8.7-dev", "93049ebc2aaaabbbbccccddddeeeeffff0000111");
     defer a.free(filled);
-    try testing.expectEqualStrings("0.1.0-dev+93049ebc2", filled);
-    const kept = try resolveBrowserVersion(a, "0.1.0-dev+93049ebc2", "93049ebc2aaaa");
+    try testing.expectEqualStrings("9.8.7-dev+93049ebc2", filled);
+    const kept = try resolveBrowserVersion(a, "9.8.7-dev+93049ebc2", "93049ebc2aaaa");
     defer a.free(kept);
-    try testing.expectEqualStrings("0.1.0-dev+93049ebc2", kept);
-    const kept_alone = try resolveBrowserVersion(a, "0.1.0-dev+93049ebc2", null);
+    try testing.expectEqualStrings("9.8.7-dev+93049ebc2", kept);
+    const kept_alone = try resolveBrowserVersion(a, "9.8.7-dev+93049ebc2", null);
     defer a.free(kept_alone);
-    try testing.expectError(error.BrowserVersionHasNoCommit, resolveBrowserVersion(a, "0.1.0-dev", null));
-    try testing.expectError(error.CraneCommitMismatch, resolveBrowserVersion(a, "0.1.0-dev+93049ebc2", "12345678"));
+    try testing.expectError(error.BrowserVersionHasNoCommit, resolveBrowserVersion(a, "9.8.7-dev", null));
+    try testing.expectError(error.CraneCommitMismatch, resolveBrowserVersion(a, "9.8.7-dev+93049ebc2", "12345678"));
 }
 
 test "invalid UTF-8 is repaired to U+FFFD, valid input is left alone" {
@@ -1182,7 +1182,7 @@ test "chunks round-trip through gzip and pass the check; the check catches dupli
     try testing.expectEqual(@as(usize, 1), cr.problems.items.len);
 
     // And the browser_version rule: a chunk whose version names no commit.
-    const no_commit = try std.mem.replaceOwned(u8, a, round.items[0], "0.1.0-dev+93049ebc2", "0.1.0-dev");
+    const no_commit = try std.mem.replaceOwned(u8, a, round.items[0], "9.8.7-dev+93049ebc2", "9.8.7-dev");
     const nc = try checkChunks(a, &.{no_commit});
     try testing.expectEqual(@as(usize, 1), nc.problems.items.len);
 }

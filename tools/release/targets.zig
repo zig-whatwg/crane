@@ -137,13 +137,65 @@ pub fn checkArgs(allocator: std.mem.Allocator, t: Target) std.mem.Allocator.Erro
 
 /// The version a build of `tag` stamps: a nightly's date (the binary's
 /// name says the channel: `crane-nightly 2026-12-03 (<sha>)`), a release's
-/// tag as it is.
+/// tag without its `v` (`crane <version> (<sha>)`), which `releaseVersion`
+/// has checked is build.zig.zon's.
 pub fn versionOf(channel: Channel, tag: []const u8) []const u8 {
     const prefix = "nightly-";
     return switch (channel) {
         .nightly => if (std.mem.startsWith(u8, tag, prefix)) tag[prefix.len..] else tag,
-        .release => tag,
+        .release => if (std.mem.startsWith(u8, tag, "v")) tag[1..] else tag,
     };
+}
+
+/// The channel a tag publishes on: `v<major>.<minor>.<patch>[-<pre>]` a
+/// release (`crane_release release`), `nightly-YYYY-MM-DD` a nightly; null
+/// for every other tag (the library's `libcrane-...`, `v8-prebuilt-...`,
+/// the toolchain's). `build-target` builds the channel its tag names.
+pub fn channelOf(tag: []const u8) ?Channel {
+    if (std.mem.startsWith(u8, tag, "nightly-")) {
+        const date = tag["nightly-".len..];
+        if (date.len != 10 or date[4] != '-' or date[7] != '-') return null;
+        for (date, 0..) |c, i| if (i != 4 and i != 7 and !std.ascii.isDigit(c)) return null;
+        return .nightly;
+    }
+    if (tag.len < 2 or tag[0] != 'v' or !std.ascii.isDigit(tag[1])) return null;
+    _ = std.SemanticVersion.parse(tag[1..]) catch return null;
+    return .release;
+}
+
+/// The version a release tag stamps, checked against build.zig.zon's
+/// `.version` (`zon`, the file's text): the one version string (the user,
+/// 2026-12-15 3:37 AM ET), so a tag can only publish the tree that says
+/// it is that version. A development tree's pre-release version
+/// ("0.2.0-dev") never matches its core's tag.
+pub fn releaseVersion(tag: []const u8, zon: []const u8) error{ NotAReleaseTag, NoVersion, VersionMismatch }![]const u8 {
+    if (channelOf(tag) != .release) return error.NotAReleaseTag;
+    const version = versionOf(.release, tag);
+    const key = ".version = \"";
+    const at = std.mem.indexOf(u8, zon, key) orelse return error.NoVersion;
+    const start = at + key.len;
+    const end = std.mem.indexOfScalarPos(u8, zon, start, '"') orelse return error.NoVersion;
+    if (!std.mem.eql(u8, zon[start..end], version)) return error.VersionMismatch;
+    return version;
+}
+
+/// The commit `git ls-remote <remote> refs/tags/<tag>*` says the tag names:
+/// an annotated tag's peeled line (`refs/tags/<tag>^{}`) when there is one,
+/// else the tag's own line; null when the tag is not there.
+pub fn tagCommit(ls_remote: []const u8, tag: []const u8) ?[]const u8 {
+    var direct: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, ls_remote, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+        const sha = line[0..tab];
+        const ref = line[tab + 1 ..];
+        if (!std.mem.startsWith(u8, ref, "refs/tags/")) continue;
+        const name = ref["refs/tags/".len..];
+        if (std.mem.endsWith(u8, name, "^{}") and std.mem.eql(u8, name[0 .. name.len - 3], tag)) return sha;
+        if (std.mem.eql(u8, name, tag)) direct = sha;
+    }
+    return direct;
 }
 
 /// Where a release is built from when CRANE_RELEASE_ROOT does not say:

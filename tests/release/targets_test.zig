@@ -65,7 +65,7 @@ test "the build arguments name the target, CPU, V8, the channel, the stamp and t
     try testing.expectEqualStrings("-frosetta", mac[mac.len - 1]);
     const native = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .nightly, "v", "s");
     try testing.expectEqual(@as(usize, 6), native.len);
-    const release = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .release, "0.1.0", "s");
+    const release = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .release, "9.8.7", "s");
     try testing.expectEqualStrings("-Dchannel=release", release[3]);
 
     var buffer: [256]u8 = undefined;
@@ -157,8 +157,12 @@ test "a lib directory `zig env` prints relative to its working directory is made
 
 test "a nightly's version is its tag's date: the binary's name says the channel (crane-nightly 2026-12-03)" {
     try testing.expectEqualStrings("2026-12-03", targets.versionOf(.nightly, "nightly-2026-12-03"));
-    try testing.expectEqualStrings("v0.1.0", targets.versionOf(.release, "v0.1.0"));
     try testing.expectEqualStrings("nightly", Channel.nightly.binaryName()["crane-".len..]);
+}
+
+test "a release's version is its tag without the v: crane 9.8.7, never crane v9.8.7" {
+    try testing.expectEqualStrings("9.8.7", targets.versionOf(.release, "v9.8.7"));
+    try testing.expectEqualStrings("9.8.7-rc.1", targets.versionOf(.release, "v9.8.7-rc.1"));
 }
 
 test "the Linux host's llvm-objcopy: its major version, read from --version, must be the recorded one ([ruling infra1-13])" {
@@ -213,4 +217,52 @@ test "a dry run makes a fresh release root as the nightly does: both links and t
     try testing.expectEqual(@as(usize, 0), log.lines.items.len);
     // A relative target is refused: the link would be read from the root.
     try testing.expectError(error.RelativeLinkTarget, targets.prepareRoot(testing.io, root, "toolchain/lib/zig", engine_dir, &log));
+}
+
+test "a tag's channel: v<semver> is a release, nightly-YYYY-MM-DD a nightly, anything else neither" {
+    try testing.expectEqual(@as(?Channel, .release), targets.channelOf("v9.8.7"));
+    try testing.expectEqual(@as(?Channel, .release), targets.channelOf("v9.8.7-rc.1"));
+    try testing.expectEqual(@as(?Channel, .nightly), targets.channelOf("nightly-2026-12-03"));
+    try testing.expectEqual(@as(?Channel, null), targets.channelOf("9.8.7"));
+    try testing.expectEqual(@as(?Channel, null), targets.channelOf("v9.8"));
+    try testing.expectEqual(@as(?Channel, null), targets.channelOf("libcrane-v9.8.7"));
+    try testing.expectEqual(@as(?Channel, null), targets.channelOf("v8-prebuilt-15.7.112.43"));
+}
+
+test "a release tag must name build.zig.zon's version: v9.8.7 of a 9.8.7 tree, nothing else" {
+    const zon =
+        \\.{
+        \\    .name = .crane,
+        \\    .version = "9.8.7",
+        \\    .minimum_zig_version = "0.17.0",
+        \\}
+    ;
+    try testing.expectEqualStrings("9.8.7", try targets.releaseVersion("v9.8.7", zon));
+    try testing.expectError(error.VersionMismatch, targets.releaseVersion("v9.8.8", zon));
+    try testing.expectError(error.NotAReleaseTag, targets.releaseVersion("nightly-2026-12-03", zon));
+    try testing.expectError(error.NoVersion, targets.releaseVersion("v9.8.7", ".{ .name = .crane, .minimum_zig_version = \"9.8.7\" }"));
+    // A development tree (its version a pre-release) is never released under its core.
+    try testing.expectError(error.VersionMismatch, targets.releaseVersion("v9.9.0", ".{ .version = \"9.9.0-dev\" }"));
+}
+
+test "the commit a remote tag names: an annotated tag's peeled line wins, and only that tag's" {
+    const annotated = "1111111111111111111111111111111111111111\trefs/tags/v9.8.7\n2222222222222222222222222222222222222222\trefs/tags/v9.8.7^{}\n";
+    try testing.expectEqualStrings("2222222222222222222222222222222222222222", targets.tagCommit(annotated, "v9.8.7").?);
+    const lightweight = "3333333333333333333333333333333333333333\trefs/tags/v9.8.7\n";
+    try testing.expectEqualStrings("3333333333333333333333333333333333333333", targets.tagCommit(lightweight, "v9.8.7").?);
+    try testing.expect(targets.tagCommit("", "v9.8.7") == null);
+    try testing.expect(targets.tagCommit("4444444444444444444444444444444444444444\trefs/tags/v9.8.70\n", "v9.8.7") == null);
+}
+
+test "a release build is told the full commit, which CDP's Browser.getVersion revision states" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const full = "0123456789abcdef0123456789abcdef01234567";
+    const args = try targets.zigArgs(a, targets.byName("linux-x86_64").?, "/v8", .release, "9.8.7", full);
+    var found = false;
+    for (args) |arg| {
+        if (std.mem.eql(u8, arg, "-Dcrane-git-sha=" ++ full)) found = true;
+    }
+    try testing.expect(found);
 }

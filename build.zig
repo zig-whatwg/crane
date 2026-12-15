@@ -25,6 +25,15 @@ const configure_absence = @import("tools/configure_absence.zig");
 const thread_local_size_scope = @import("tools/thread_local_size_scope.zig");
 const crane_channel = @import("tools/crane_channel.zig");
 
+/// Crane's version: build.zig.zon's `.version`, the one place it is written
+/// (docs/releasing.md, "Versions"). Everything Crane states as its version
+/// derives from it - the CLI's and the console's `--version` and banner
+/// (-Dcrane-version's default), the user agent's product token and client
+/// hints, CDP's Browser.getVersion, the MCP server's serverInfo, WebDriver's
+/// browserVersion and libcrane's `whatwg_version()` (build_options
+/// `crane_version`) - so a release bumps one line and nothing else.
+const package_version: []const u8 = @import("build.zig.zon").version;
+
 // Crane builds with a Zig from the 0.17.x branch pinned at 77c319a0f00a
 // (0.17.1-dev+77c319a0f0) until 0.17.1 ships, and refuses every other Zig by
 // name: anything older than 0.17 (0.16 was retired on 2026-11-21) and 0.17.0
@@ -2495,6 +2504,11 @@ const ModuleConfig = struct {
     startup_data: *std.Build.Module,
     optimize: std.builtin.OptimizeMode,
     build_options: *std.Build.Step.Options,
+    /// `build_options` as ONE module, which every module that imports it
+    /// shares: Zig refuses a compilation that reaches one file through two
+    /// modules ("file exists in modules 'build_options0' and
+    /// 'build_options'"), and each `addOptions` call makes a new module.
+    build_options_module: *std.Build.Module,
     debug_options: *std.Build.Step.Options,
     /// The dom module's own options (refcount_audit).
     dom_options: *std.Build.Step.Options,
@@ -2760,15 +2774,26 @@ pub fn build(b: *std.Build) void {
         "The Chrome DevTools Protocol remote end: the console's --remote-debugging-port, WebDriver's se:cdp, the devtools_transport platform capability (default on)",
     ) orelse true;
 
+    // -Dcrane-version: the version the CLI's and the console's `--version`,
+    // banner and crash reports print. A release's is build.zig.zon's (the
+    // default; the release tool refuses a tag that names another); a
+    // nightly's is its date (tools/release/targets.zig `versionOf`), its
+    // binary's name saying the channel. What Crane states to pages and
+    // clients - the user agent, CDP, MCP, WebDriver, libcrane - is always
+    // build.zig.zon's (`package_version`, build_options.crane_version).
     const crane_version = b.option(
         []const u8,
         "crane-version",
-        "Crane version string embedded in the crane CLI and crash reports (default: 0.1.0)",
-    ) orelse "0.1.0";
+        "Crane version string embedded in the crane CLI and crash reports (default: build.zig.zon's .version, " ++ package_version ++ ")",
+    ) orelse package_version;
+    // -Dcrane-git-sha: the commit, as the release tool passes it (the full
+    // SHA): the version line and the crash report abbreviate it, CDP's
+    // Browser.getVersion revision states it whole ("@<sha>", as Chrome's
+    // names its Chromium commit).
     const crane_git_sha = b.option(
         []const u8,
         "crane-git-sha",
-        "Git commit SHA embedded in the crane CLI and crash reports (default: unknown)",
+        "Git commit SHA embedded in the crane CLI, crash reports and CDP's Browser.getVersion revision (default: unknown)",
     ) orelse "unknown";
     // -Dchannel: the release channel the crane CLI is built for
     // (tools/crane_channel.zig). A nightly is `crane-nightly` - its binary,
@@ -2782,6 +2807,8 @@ pub fn build(b: *std.Build) void {
     ) orelse .release;
     const crane_cli_options = b.addOptions();
     crane_cli_options.addOption([]const u8, "version", crane_version);
+    // build.zig.zon's version, which a release's `version` equals.
+    crane_cli_options.addOption([]const u8, "package_version", package_version);
     crane_cli_options.addOption([]const u8, "git_sha", crane_git_sha);
     crane_cli_options.addOption([]const u8, "channel", @tagName(channel));
     // -Dcrash-report-dsn: where the opt-in crash reports go (GitHub #129), a
@@ -2824,6 +2851,15 @@ pub fn build(b: *std.Build) void {
 
     const build_options = b.addOptions();
     build_options.addOption(bool, "enable_test_utils", enable_test_utils);
+    // Crane's version (build.zig.zon) and commit (-Dcrane-git-sha), for what
+    // Crane states to pages and clients: the user agent (fetch), CDP and MCP
+    // (devtools), WebDriver's browserVersion and libcrane's whatwg_version().
+    build_options.addOption([]const u8, "crane_version", package_version);
+    build_options.addOption([]const u8, "crane_git_sha", crane_git_sha);
+    // The one module of it every importer shares (ModuleConfig
+    // `build_options_module`); options added below are in it too (the file
+    // is written when the build runs).
+    const build_options_module = build_options.createModule();
     // -Dcdp: code outside src/devtools that exists only for CDP compiles out
     // behind it (the engine adapter's inspector bridge, among others).
     build_options.addOption(bool, "cdp", enable_cdp);
@@ -3017,6 +3053,7 @@ pub fn build(b: *std.Build) void {
         .startup_data = if (target_platform == platform_build.tests_platform) tests_startup_data else engine_startup_products.module,
         .optimize = optimize,
         .build_options = build_options,
+        .build_options_module = build_options_module,
         .dom_options = dom_options,
         .runtime_options = runtime_options,
         .engine_adapter_options = engine_adapter_options,
@@ -3523,13 +3560,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_changes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/changes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_signing", .module = b.createModule(.{ .root_source_file = b.path("tools/release/signing.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "crane_channel", .module = release_channel }} }) },
+            .{ .name = "release_notices", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notices.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "crane_channel", .module = release_channel },
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
-            // a change to the script re-runs the tests.
+            // a change to the script re-runs the tests. And the notices every
+            // release asset ships, held to build.zig.zon's packages by
+            // tests/release/notices_test.zig.
             .{ .name = "release_fixtures", .module = release_fixtures: {
                 const options = b.addOptions();
                 options.addOptionPath("install_script", b.path("install"));
+                options.addOptionPath("notices", b.path("THIRD_PARTY_NOTICES.md"));
+                options.addOptionPath("zon", b.path("build.zig.zon"));
                 options.addOptionPath("nightly_unit", b.path("tools/release/systemd/crane-nightly.service"));
                 break :release_fixtures options.createModule();
             } },
@@ -4063,6 +4106,9 @@ pub fn build(b: *std.Build) void {
                 // The Browser's WebAuthn ceremonies, which lane webauthn1's
                 // tests count (webauthn1_ceremony_test.zig).
                 .{ .name = "credentials", .module = testing_graph.credentials },
+                // Crane's version (build.zig.zon), which Browser.getVersion's
+                // product names.
+                .{ .name = "build_options", .module = build_options_module },
             };
             addTestFilesFromDir(b, test_step, "tests/devtools", target, &devtools_imports, true, test_selection) catch |err| {
                 std.debug.print("Warning: Failed to add devtools test files: {}\n", .{err});
@@ -4716,6 +4762,8 @@ pub fn build(b: *std.Build) void {
     });
 
     // Add all the imports that lib_exports.zig needs
+    // whatwg_version(): Crane's version (build_options.crane_version).
+    lib_exports_mod.addImport("build_options", build_options_module);
     lib_exports_mod.addImport("runtime", runtime_mod);
     lib_exports_mod.addImport("webidl", webidl_mod);
     lib_exports_mod.addImport("infra", infra_mod);
@@ -4801,6 +4849,8 @@ pub fn build(b: *std.Build) void {
     });
 
     // Add all module imports
+    // whatwg_version(): Crane's version (build_options.crane_version).
+    crane_mod.addImport("build_options", build_options_module);
     crane_mod.addImport("runtime", runtime_mod);
     crane_mod.addImport("webidl", webidl_mod);
     crane_mod.addImport("infra", infra_mod);
@@ -4891,6 +4941,8 @@ pub fn build(b: *std.Build) void {
         .strip = false,
     });
     if (production_build.modes.sanitize_c) |sanitizer| crane_release_mod.sanitize_c = sanitizer;
+    // whatwg_version(): Crane's version (build_options.crane_version).
+    crane_release_mod.addImport("build_options", build_options_module);
     crane_release_mod.addImport("runtime", production_graph.runtime);
     crane_release_mod.addImport("webidl", production_graph.webidl);
     crane_release_mod.addImport("infra", production_graph.infra);
@@ -5403,6 +5455,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_changes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/changes.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_signing", .module = b.createModule(.{ .root_source_file = b.path("tools/release/signing.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
@@ -7263,6 +7316,37 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_callbacks_module }), "tools-lint_callback_invocations", null).step);
 
     // ========================================================================
+    // LINT: Crane's version is written once, in build.zig.zon
+    // ========================================================================
+    // The user, 2026-12-15 3:37 AM ET: "there should be one version string in
+    // build.zig.zon and it should be used everywhere that needs a version
+    // number." tools/lint_version_literals.zig fails on build.zig.zon's
+    // version - its core and Crane's "Crane/<major>.<minor>" token - written
+    // anywhere in build.zig, the installer, src/, tools/, tests/ (not
+    // upstream WPT) or include/, but for a line tools/
+    // version_literals_allowlist.txt lists as another program's version. Not a
+    // ratchet: any other literal fails.
+    const lint_version_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_version_literals.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_version_exe = b.addExecutable(.{
+        .name = "lint_version_literals",
+        .root_module = lint_version_module,
+    });
+    const lint_version_step = b.step("lint-version-literals", "Fail when Crane's version (build.zig.zon's .version) is written as a literal anywhere else in build.zig, install, src/, tools/, tests/ or include/");
+    const lint_version = b.addRunArtifact(lint_version_exe);
+    // It reads the tree, which the build graph does not track.
+    lint_version.has_side_effects = true;
+    lint_version.setCwd(b.path("."));
+    lint_version.addArg("--version=" ++ package_version);
+    lint_version_step.dependOn(&lint_version.step);
+    test_step.dependOn(&lint_version.step);
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_version_module }), "tools-lint_version_literals", null).step);
+
+    // ========================================================================
     // LINT: every held computed style is released where it was taken
     // ========================================================================
     // dom.style.computedStyle answers a HELD style (a reference on a
@@ -8422,6 +8506,8 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
 
     const options = b.addOptions();
     options.addOption(bool, "debug_enabled", ctx.wpt_debug);
+    // Crane's version (build.zig.zon's): the report's run_info.browser_version.
+    options.addOption([]const u8, "crane_version", package_version);
     // Which build this is (build_mode.zig RunnerBuild): what its banner
     // names, what its journal records carry, and everything main.zig does
     // differently in the bug-finding build.
@@ -8498,7 +8584,6 @@ fn runnerGraph(b: *std.Build, target: std.Build.ResolvedTarget, runner: runner_b
 /// graph, and only that one (a name is registered once).
 fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Platform, config: ModuleConfig, public: bool) CraneModules {
     const optimize = config.optimize;
-    const build_options = config.build_options;
     const debug_options = config.debug_options;
     const system_library = config.kit_options.system_library;
     const enable_http2 = config.kit_options.http2;
@@ -9478,6 +9563,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     fetch_mod.addImport("process", process_mod);
     fetch_mod.addImport("host", host_mod);
     fetch_mod.addImport("referrer_policy", referrer_policy_mod);
+    // The user agent's product token and client hints name Crane's version
+    // (build_options.crane_version; src/fetch/internal/user_agent.zig).
+    fetch_mod.addImport("build_options", config.build_options_module);
     // A request's policy container holds its client's CSP list, which main
     // fetch checks the request against (CSP 4.1).
     fetch_mod.addImport("csp", csp_mod);
@@ -9903,6 +9991,8 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // Execute Script's functions are invoked through their generated
     // invoker (callback Function; lint-callbacks).
     webdriver_mod.addImport("callbacks", callbacks_mod);
+    // New Session's browserVersion: Crane's (build_options.crane_version).
+    webdriver_mod.addImport("build_options", config.build_options_module);
 
     // The Chrome DevTools Protocol remote end (src/devtools; -Dcdp). Off, its
     // root is src/devtools/unavailable.zig, which imports nothing: the
@@ -9930,7 +10020,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         // generated interfaces (DOM.describeNode, Page.getFrameTree), as the
         // console does - never an impl.
         devtools_mod.addImport("interfaces", interfaces_mod);
-        devtools_mod.addOptions("build_options", build_options);
+        devtools_mod.addImport("build_options", config.build_options_module);
         // GET /json/protocol serves the pinned definitions (server.zig
         // protocolJson).
         devtools_mod.addAnonymousImport("browser_protocol.json", .{ .root_source_file = b.path("specs/devtools-protocol/browser_protocol.json") });
@@ -9996,9 +10086,12 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         .{ .name = "fetch", .module = fetch_mod },
         .{ .name = "platform", .module = platform_mod },
         .{ .name = "invariant", .module = invariant_mod },
+        // The one build_options module the graph's other importers share
+        // (ModuleConfig `build_options_module`): a second module of the same
+        // file in one compilation is refused.
+        .{ .name = "build_options", .module = config.build_options_module },
     };
     const options_offered_to_engine = [_]struct { name: []const u8, options: *std.Build.Step.Options }{
-        .{ .name = "build_options", .options = build_options },
         .{ .name = "debug_options", .options = debug_options },
         // The adapter's own build options (its build file's, the engine's
         // `adapterOptions`): this module alone imports them.

@@ -2,12 +2,98 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+A release's version is build.zig.zon's `.version`, the one place it is written
+([docs/releasing.md](docs/releasing.md)).
 
 ## [Unreleased]
 
-### Added - WPT Regression Gating (`tests/wpt_runner/baseline.zig`)
+## [0.1.0] - {{RELEASE_DATE}}
+
+Crane's first release: a headless web platform engine in Zig - the browser,
+minus the pixels. Published as GitHub releases `v0.1.0` (the `crane` program
+and its debug symbols, for linux-x86_64, linux-arm64, macos-arm64 and
+macos-x86_64) and `libcrane-v0.1.0` (the C library), installed by the one-line
+installer.
+
+### Added
+
+- **The engine.** DOM, the HTML parser, the CSS cascade, selectors and
+  computed style, Fetch over HTTP/1.1 and HTTP/2 (libcurl with BoringSSL at
+  Chrome 157's revision, nghttp2), WebSockets, XMLHttpRequest, EventSource,
+  Service Workers, IndexedDB, Web Storage, the Cookie Store API, WebCrypto,
+  Streams, Compression, Encoding, URL and URLPattern, Content Security
+  Policy, Trusted Types, the accessibility tree and HTML's event loop, on V8
+  15.7 (Chrome 157's, with ICU and Temporal). Everything follows the
+  specifications and, where they differ, the browsers (AGENTS.md, golden
+  rule 2).
+- **The `crane` CLI**: a headless browser daemon with the Chrome DevTools
+  Protocol on `127.0.0.1:9222` and a built-in Model Context Protocol server
+  on `127.0.0.1:9223/mcp` (or stdio with `--mcp`), Chrome's and
+  chrome-devtools-mcp's switches, an opt-in crash reporter and a crash log.
+  `crane --version` prints `crane 0.1.0 (<commit>)`.
+- **CDP** for Playwright, Puppeteer and Chrome DevTools: Crane answers
+  `Browser.getVersion` as `Crane/0.1.0`, with its own user agent (Chrome
+  157's reduced user agent plus `Crane/0.1`).
+- **MCP**: the chrome-devtools-mcp 1.13.0 tool set, built in; the
+  2026-12-14 differential has 107 of 121 cases equal and 14 differing only
+  where expected ([MCP parity](https://zig-whatwg.github.io/crane/mcp/)).
+- **WebDriver**: the W3C WebDriver remote end (`crane-webdriver`, built
+  from source).
+- **`crane-lib`**: Crane as a Zig package (the `crane` module) and as a C
+  library (`libcrane.a`, `include/crane.h`), each with the engine's startup
+  snapshot built in.
+- **Releases**: signed and notarized macOS programs; debug information
+  shipped apart (`-symbols` assets, uploaded to the crash service); the
+  installer's release channel, beside the nightlies (`--channel nightly`).
+- **Results at release**, measured at the release commit: Web Platform Tests
+  generation {{GEN_NUMBER}} - {{GEN_PASSING_SUBTESTS}} of
+  {{GEN_TOTAL_SUBTESTS}} WPT subtests passing ({{GEN_PASS_RATE}}) across
+  {{GEN_WPT_FILES}} WPT files, {{GEN_BLOCKING_FILES}} files blocking the 0.1
+  gate ({{GEN_EXEMPT_FILES}} exempt, each with its evidence), and Crane's own
+  tests ({{GEN_CRANE_FILES}} files) with {{GEN_CRANE_BLOCKING}} blocking
+  ([WPT results](https://zig-whatwg.github.io/crane/)); performance
+  round {{PERF_ROUND}}: {{PERF_SUMMARY}}
+  ([performance](https://zig-whatwg.github.io/crane/performance/)).
+
+### Known limitations
+
+- **No layout or pixel rendering.** Crane computes style but not geometry:
+  `getBoundingClientRect`, `elementFromPoint`, scroll positions and the like
+  answer as a document with no layout does, and a canvas draws no pixels.
+  Both are 0.2.
+- **Media decoders are the host's.** Crane decodes no audio or video of its
+  own: a host supplies the decoders (a file that needs one is exempt from
+  the gate as `needs-decoder`).
+- **The 0.1 gate's exemptions.** A worklist file may be exempt from the gate
+  only as one of six kinds, each listed with its evidence in
+  [`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt): all three
+  browsers intentionally differ from the specification, a test bug filed
+  upstream, `needs-renderer`, `needs-decoder`, `follows-majority` and
+  `single-shipper`.
+- **MCP**: WebMCP's two tools (`list_webmcp_tools`, `execute_webmcp_tool`)
+  are not implemented.
+- **Platforms**: macOS 13+ and Linux with glibc 2.31+, on arm64 and x86_64.
+  No Windows or iOS builds are published.
+- **Nightlies** are not signed or notarized on macOS.
+
+### What's next
+
+[Milestone 0.2](https://github.com/zig-whatwg/crane/milestones) and
+[`docs/roadmap.toml`](docs/roadmap.toml): layout and canvas pixels, HTTP/3,
+WebMCP, and the rest of what 0.1 left out. Patch releases `0.1.N` come from
+the `0.1` branch ([docs/releasing.md](docs/releasing.md)); security fixes are
+described in [SECURITY.md](SECURITY.md).
+
+### Development history
+
+These notes were written as each part landed on `main` before the release.
+The versions they name (`v0.2.0` to `v0.8.0`) were development milestones,
+never released, and their "Known Issues" describe the tree as it was then;
+all of it is part of 0.1.0.
+
+#### Added - WPT Regression Gating (`tests/wpt_runner/baseline.zig`)
 
 A recorded expectation per WPT test file, and a comparison that fails when a
 result gets worse. Previously a run reported pass and fail counts but nothing
@@ -28,16 +114,16 @@ Comparison is scoped to the paths the run actually selected, so a job covering
 one category is not told that every other category went missing. Recording
 reaches the same end by merging, so it does not delete them either.
 
-### Fixed - WPT server port sweep (`build.zig`)
+#### Fixed - WPT server port sweep (`build.zig`)
 
 The pre-run sweep did not cover port 9000, where `wpt serve` binds its HTTP/2
 listener. Because `wpt serve` treats any single bind failure as fatal and tears
 down all its other listeners, one orphaned subprocess left nothing serving on
 8000 and every test timed out.
 
-### Added - CookieStore API Implementation (v0.8.0 - 2025-12-05)
+#### Added - CookieStore API Implementation (v0.8.0 - 2025-12-05)
 
-#### WHATWG Cookie Store API (`src/cookiestore/`)
+##### WHATWG Cookie Store API (`src/cookiestore/`)
 Complete implementation of the [WHATWG Cookie Store API](https://cookiestore.spec.whatwg.org/) in native Zig.
 
 - **Core Types** (`src/cookiestore/cookie.zig`)
@@ -86,7 +172,7 @@ Complete implementation of the [WHATWG Cookie Store API](https://cookiestore.spe
   - JSON serialization/deserialization
   - Backend-agnostic (memory, SQLite, LevelDB)
 
-#### WebIDL Interfaces (`src/webidl/impls/`)
+##### WebIDL Interfaces (`src/webidl/impls/`)
 - **CookieStore** - JavaScript API for cookie operations
   - `get(name)` / `get(options)` - Retrieve single cookie
   - `getAll()` / `getAll(name)` / `getAll(options)` - Retrieve all matching cookies
@@ -106,13 +192,13 @@ Complete implementation of the [WHATWG Cookie Store API](https://cookiestore.spe
 - **ExtendableCookieChangeEvent** - Service Worker variant
   - Extends ExtendableEvent for SW lifecycle
 
-#### Window/ServiceWorker Integration
+##### Window/ServiceWorker Integration
 - `Window.cookieStore` attribute
 - `ServiceWorkerGlobalScope.cookieStore` attribute
 - `ServiceWorkerGlobalScope.oncookiechange` handler
 - `ServiceWorkerRegistration.cookies` attribute
 
-#### Security Features
+##### Security Features
 - SecureContext enforcement (HTTPS only)
 - HttpOnly cookies never exposed via JavaScript API
 - SameSite attribute enforcement
@@ -120,15 +206,15 @@ Complete implementation of the [WHATWG Cookie Store API](https://cookiestore.spe
 - Public suffix list validation
 - Cookie prefix validation
 
-#### Test Coverage
+##### Test Coverage
 - 74 core module tests (cookie, jar, algorithms, validation, domain matching, HTTP integration)
 - 17 WebIDL integration tests
 - Zero memory leaks verified
 - WPT test runner configured (55 test files)
 
-### Breaking Changes - Cookie Implementation Migration
+#### Breaking Changes - Cookie Implementation Migration
 
-#### Removed: `src/fetch/cookies/` module
+##### Removed: `src/fetch/cookies/` module
 The standalone cookie implementation has been removed in favor of the unified
 `CurlCookieManager` that integrates with libcurl.
 
@@ -172,9 +258,9 @@ try store.setNameValue("session", "abc123");
 - Cookie extraction from responses is automatic when using `LibcurlBackend`
 - The `HttpFetchOptions.cookie_store` field is replaced by `HttpFetchOptions.cookie_manager`
 
-### Added - Fetch API Implementation (v0.7.0 - 2025-11-27)
+#### Added - Fetch API Implementation (v0.7.0 - 2025-11-27)
 
-#### Core Fetch Infrastructure (`src/fetch/`)
+##### Core Fetch Infrastructure (`src/fetch/`)
 - **Headers** - WHATWG-compliant header list implementation
   - Case-insensitive header name handling
   - append/delete/get/has/set operations
@@ -201,7 +287,7 @@ try store.setNameValue("session", "abc123");
   - Body used/disturbed tracking
   - Stream-based body consumption
 
-#### Fetch Algorithms (`src/fetch/algorithms/`)
+##### Fetch Algorithms (`src/fetch/algorithms/`)
 - **Main Fetch** - Top-level fetch algorithm
   - Request validation and preprocessing
   - Recursive fetch with redirect handling
@@ -224,11 +310,11 @@ try store.setNameValue("session", "abc123");
   - Base64 decoding
   - Percent-decoding
 
-#### WebIDL Integration (`src/fetch/webidl/`)
+##### WebIDL Integration (`src/fetch/webidl/`)
 - **Global fetch()** - Fetch function entry point
 - **Typed interfaces** - Request, Response, Headers with proper WebIDL bindings
 
-#### Test Infrastructure (`tests/fetch/`)
+##### Test Infrastructure (`tests/fetch/`)
 - **MockServer** - Configurable mock HTTP server for testing
   - Route matching (exact, prefix, any)
   - Method-specific routing
@@ -242,22 +328,22 @@ try store.setNameValue("session", "abc123");
   - Data URL processing
   - Mock server interactions
 
-#### WHATWG Specification Compliance
+##### WHATWG Specification Compliance
 - Fetch Standard §4: HTTP Fetch
 - Fetch Standard §5: Requests
 - Fetch Standard §6: Responses
 - Fetch Standard §8: Headers
 - Fetch Standard §9: Body
 
-### Added - Quirks Mode and CSS Property Value Parser (v0.6.0 - 2025-11-26)
+#### Added - Quirks Mode and CSS Property Value Parser (v0.6.0 - 2025-11-26)
 
-#### Quirks Mode Module (`src/quirks/`)
+##### Quirks Mode Module (`src/quirks/`)
 - **QuirksMode enum** - Document compatibility modes: `no_quirks`, `quirks`, `limited_quirks`
 - **QuirksModeContext** - Context object for threading quirks mode through parsers
 - **Property allowlists** - Hashless hex color and unitless length property lists per WHATWG Quirks spec
 - **Selector quirks** - `:active`/`:hover` selector quirk analysis for quirks mode
 
-#### CSS Property Value Parser (`src/css/`)
+##### CSS Property Value Parser (`src/css/`)
 - **CSS Tokenizer** - CSS Syntax Module Level 3 tokenization
   - Token types: ident, function, hash, string, number, dimension, percentage, delim, whitespace
   - Zero-copy design (tokens are slices into source)
@@ -282,7 +368,7 @@ try store.setNameValue("session", "abc123");
   - Property type classification for routing to correct parser
   - Quirks mode integration for both hashless hex and unitless length quirks
 
-#### DOM Integration
+##### DOM Integration
 - **Document quirks mode** - Added `quirks_mode` field to Document InternalState
   - `getQuirksMode()` / `setQuirksMode()` - Get/set document mode
   - `getQuirksModeContext()` - Get context for parser threading
@@ -290,7 +376,7 @@ try store.setNameValue("session", "abc123");
   
 - **Selector MatchingContext** - Added `quirks_mode` field with `hasActiveHoverQuirk()`
 
-#### WHATWG Specification Compliance
+##### WHATWG Specification Compliance
 - Quirks Mode Standard §3.1: The hashless hex color quirk
 - Quirks Mode Standard §3.2: The unitless length quirk  
 - Quirks Mode Standard §3.3: The `:active` and `:hover` quirk
@@ -298,9 +384,9 @@ try store.setNameValue("session", "abc123");
 - CSS Color Level 4: Color value parsing
 - CSS Values and Units Level 4: Length value parsing
 
-### Added - WebIDL async_iterable Codegen Support (v0.5.1 - 2025-11-24)
+#### Added - WebIDL async_iterable Codegen Support (v0.5.1 - 2025-11-24)
 
-#### WebIDL Code Generator
+##### WebIDL Code Generator
 - **async_iterable<T> Declaration Support** (`webidl/codegen/`)
   - Added AsyncIterable type with valueType, keyType, and arguments fields
   - Parser extracts async_iterable declarations with iteration parameters
@@ -327,9 +413,9 @@ try store.setNameValue("session", "abc123");
   };
   ```
 
-### Added - Algorithm Context Architecture (v0.4.0 - 2025-11-24)
+#### Added - Algorithm Context Architecture (v0.4.0 - 2025-11-24)
 
-#### Core Infrastructure
+##### Core Infrastructure
 - **Algorithm Vtable System** (`streams/internal/algorithm.zig`)
   - Vtable-based Algorithm abstraction replacing simple function pointers
   - Supports JavaScript callbacks (backward compatible)
@@ -355,7 +441,7 @@ try store.setNameValue("session", "abc123");
   - Promise-based async handling
   - Error propagation through controller
 
-#### ReadableStream.from() Implementation
+##### ReadableStream.from() Implementation
 - **ReadableStream.call_from()** entry point
   - Creates ReadableStream from async iterable
   - Gets IteratorRecord from async iterable
@@ -363,7 +449,7 @@ try store.setNameValue("session", "abc123");
   - Sets up ReadableStreamDefaultController with algorithms
   - Full error handling with proper cleanup
 
-#### Runtime Integration
+##### Runtime Integration
 - **V8 Context Helpers** (`runtime/root.zig`)
   - `getIsolate(ctx)` - Extract V8 Isolate from runtime Context
   - `getV8Context(ctx)` - Extract V8 Context from runtime Context
@@ -372,13 +458,13 @@ try store.setNameValue("session", "abc123");
 - **V8 Type Exports** (`runtime/engines/v8/root.zig`)
   - Export V8 Function type for iterator protocol
 
-#### Error Handling
+##### Error Handling
 - **Standardized Error Sets** across all stream implementations
   - Added `NoEventLoop` error to all stream ImplError definitions
   - Consistent error propagation patterns
   - Error controller + fulfill promise (not reject promise)
 
-#### Documentation
+##### Documentation
 - **Architecture Documentation** (`ALGORITHM_ARCHITECTURE.md`)
   - Comprehensive vtable pattern documentation
   - Memory management lifecycle
@@ -387,7 +473,7 @@ try store.setNameValue("session", "abc123");
   - Real-world usage examples
   - Extension points and best practices
 
-#### ReadableStream Async Iteration (v0.5.0 - 2025-11-24)
+##### ReadableStream Async Iteration (v0.5.0 - 2025-11-24)
 
 - **ReadableStreamAsyncIterator** (`streams/internal/readable_stream_async_iterator.zig`)
   - Data structure for iterating over ReadableStream chunks
@@ -434,9 +520,9 @@ try store.setNameValue("session", "abc123");
 - f59f07e3 - feat(streams): complete ReadableStream.from() implementation (Phase 5)
 - 723d506b - fix(streams): add NoEventLoop to ReadableStreamBYOBRequest error set
 
-### Added - BYOB (Bring Your Own Buffer) Streams
+#### Added - BYOB (Bring Your Own Buffer) Streams
 
-#### Core Functionality
+##### Core Functionality
 - **ReadableByteStreamController** implementation with full WHATWG Streams spec compliance
   - `get_byobRequest` getter for accessing current BYOB request
   - `get_desiredSize` getter for calculating backpressure  
@@ -461,7 +547,7 @@ try store.setNameValue("session", "abc123");
   - Zero-length buffer rejection
   - Detached buffer detection
 
-#### Integration
+##### Integration
 - **ReadableStream** extended with BYOB support
   - `hasDefaultReader()` / `hasBYOBReader()` reader type checks
   - `getNumReadRequests()` / `getNumReadIntoRequests()` pending request counts
@@ -472,7 +558,7 @@ try store.setNameValue("session", "abc123");
   - Helper functions for cross-component integration
   - Request queue management for controller access
 
-#### Algorithms Implemented
+##### Algorithms Implemented
 
 - **Queue Management**
   - Byte stream queue with buffer/offset/length entries
@@ -492,7 +578,7 @@ try store.setNameValue("session", "abc123");
   - Cross-reader request processing and queue management
   - Stream state coordination (readable/closed/errored)
 
-#### Architecture
+##### Architecture
 
 - **Zero-Copy Design**
   - Pull-into descriptors track buffer ownership
@@ -509,7 +595,7 @@ try store.setNameValue("session", "abc123");
   - Step-by-step spec comments throughout
   - Proper error handling and edge cases
 
-#### Runtime Integration (v0.2.0 - 2025-11-24)
+##### Runtime Integration (v0.2.0 - 2025-11-24)
 
 - **ArrayBufferView Introspection** (`runtime/arraybuffer_view.zig`)
   - ViewType enum for all TypedArray types
@@ -560,9 +646,9 @@ try store.setNameValue("session", "abc123");
 
 **Status**: ✅ BYOB infrastructure COMPLETE for v0.3.0
 
-### Added - WritableStream
+#### Added - WritableStream
 
-#### Core Functionality
+##### Core Functionality
 - **WritableStream** implementation with full WHATWG Streams spec compliance
   - Constructor accepting `UnderlyingSink` and `QueuingStrategy`
   - `locked` getter to check stream lock status
@@ -586,7 +672,7 @@ try store.setNameValue("session", "abc123");
   - Backpressure calculation and signaling
   - Write request tracking and processing
 
-#### Algorithms Implemented
+##### Algorithms Implemented
 
 - **Write Queue Processing**
   - `WritableStreamDefaultControllerWrite` - Queue write operations
@@ -615,7 +701,7 @@ try store.setNameValue("session", "abc123");
   - Close sentinel handling
   - State transition to `closed`
 
-#### Infrastructure
+##### Infrastructure
 
 - **WriteRequest** - Write request record with chunk and promise
   - Tracked in stream's `write_requests` queue
@@ -636,7 +722,7 @@ try store.setNameValue("session", "abc123");
   - Proper promise lifecycle (pending → fulfilled/rejected)
   - Promise cleanup on stream destruction
 
-#### Spec Compliance
+##### Spec Compliance
 
 - **~85% WHATWG Streams spec compliant**
   - Complete state machine implementation
@@ -650,7 +736,7 @@ try store.setNameValue("session", "abc123");
   - Strategy size algorithm callback invocation
   - Full AbortController/AbortSignal implementation
 
-### Documentation
+#### Documentation
 
 - Added comprehensive WritableStream test plan (`tests/WRITABLE_STREAM_TEST_PLAN.md`)
   - 50+ test cases defined
@@ -658,27 +744,27 @@ try store.setNameValue("session", "abc123");
   - Memory safety test requirements
   - Coverage goals: >90% line, >85% branch, 100% function
 
-### Technical Details
+#### Technical Details
 
-#### Memory Management
+##### Memory Management
 - Zero memory leaks with proper `defer` and `errdefer` usage
 - All allocations tracked through allocator parameter threading
 - Testing with `std.testing.allocator` for leak detection
 
-#### Performance
+##### Performance
 - O(1) write enqueue
 - O(1) queue processing per write
 - O(1) backpressure calculation
 - O(n) error handling (n = pending writes)
 
-#### State Machine
+##### State Machine
 ```
 writable ──write──> writable (with queued writes)
          ──error──> erroring ──drain──> errored
          ──close──> closing ──drain──> closed
 ```
 
-### Commits
+#### Commits
 
 This release includes the following commits:
 
@@ -692,27 +778,24 @@ This release includes the following commits:
 d18c09fd - refactor(streams): use internal streams validation and improve code clarity
 ```
 
-### Breaking Changes
+#### Breaking Changes
 
 None - This is the initial WritableStream implementation.
 
-### Deprecations
+#### Deprecations
 
 None
 
-### Known Issues
+#### Known Issues
 
 - Underlying sink callbacks (write/close/abort) are placeholders awaiting runtime support
 - AbortController is a stub implementation
 - Strategy size algorithm callback not invoked (uses size passed to write())
 - Promise re-initialization may need optimization for high-frequency backpressure changes
 
-### Migration Guide
+#### Migration Guide
 
 Not applicable - initial implementation.
 
----
-
-## Previous Releases
-
-No previous releases.
+[Unreleased]: https://github.com/zig-whatwg/crane/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/zig-whatwg/crane/releases/tag/v0.1.0

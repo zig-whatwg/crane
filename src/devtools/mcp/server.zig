@@ -24,9 +24,10 @@ pub const TickClock = @import("tick_clock.zig").TickClock;
 
 const log = std.log.scoped(.mcp);
 
-/// The serverInfo it names (Crane's, not chrome-devtools-mcp's).
+/// The serverInfo it names (Crane's, not chrome-devtools-mcp's): its
+/// version is Crane's, build.zig.zon's.
 pub const server_name = "crane";
-pub const server_version = "0.1.0";
+pub const server_version = @import("build_options").crane_version;
 
 /// What a host configures (chrome-devtools-mcp's --filesystemRoot /
 /// --workspace and --allow-unrestricted-paths).
@@ -457,3 +458,7 @@ pub const Inbox = struct {
         };
     }
 };
+
+test "serverInfo's version is Crane's, build.zig.zon's" {
+    try std.testing.expectEqualStrings(@import("build_options").crane_version, server_version);
+}

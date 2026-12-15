@@ -1,8 +1,8 @@
 //! The user agent's product token is Crane's: the default `User-Agent`
 //! value Fetch sends (HTTP-network-or-cache fetch step 8.15, the environment
 //! default) and navigator.userAgent, which returns the same value, both carry
-//! "Crane/0.1" on every platform - not the old "WhatWG-Zig/1.0" (the user,
-//! 2026-11-20). navigator.vendor is "Crane" (the user's ruling of 2026-11-21
+//! "Crane/<major>.<minor>" of build.zig.zon's version on every platform - not
+//! the old "WhatWG-Zig/1.0" (the user, 2026-11-20). navigator.vendor is "Crane" (the user's ruling of 2026-11-21
 //! 7:32 PM ET, replacing the Chrome mode's "Google Inc." ruled 2026-11-20).
 //!
 //! tests/html is one executable: the engine may already be started.
@@ -11,7 +11,9 @@ const fetch = @import("fetch");
 const helpers = @import("edges_node_holders_helpers.zig");
 const harness = @import("editing4_harness.zig");
 
-const token = "Crane/0.1";
+/// Crane's product token (src/fetch/internal/user_agent.zig computes it from
+/// build.zig.zon's version, and its own tests pin that).
+const token = fetch.internal.user_agent.product_token;
 
 test "the default User-Agent value ends with Crane's product token" {
     const value = fetch.internal.user_agent.default_user_agent;
@@ -25,7 +27,7 @@ test "the default User-Agent value ends with Crane's product token" {
 fn navigatorUserAgent() !void {
     const page = try helpers.Page.open();
     defer page.close();
-    try harness.expectEval(page, "navigator.userAgent.endsWith(' Crane/0.1') && !navigator.userAgent.includes('WhatWG-Zig')", "true");
+    try harness.expectEval(page, "navigator.userAgent.endsWith(' " ++ token ++ "') && !navigator.userAgent.includes('WhatWG-Zig')", "true");
 }
 
 test "navigator.userAgent carries Crane's product token" {

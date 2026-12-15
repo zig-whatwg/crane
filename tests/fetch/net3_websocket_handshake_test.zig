@@ -22,14 +22,14 @@ test "the request goes out in Chrome 157's order, then the URL's credentials" {
     // `Accept: */*` after User-Agent, where Firefox puts it.
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(testing.allocator);
-    try handshake.writeRequest(testing.allocator, &out, .{ .host = "web-platform.test", .port = 8666, .resource = "/echo?x=1" }, "dGhlIHNhbXBsZSBub25jZQ==", "Crane/0.1", "Basic Zm9vOmJhcg==", &.{
+    try handshake.writeRequest(testing.allocator, &out, .{ .host = "web-platform.test", .port = 8666, .resource = "/echo?x=1" }, "dGhlIHNhbXBsZSBub25jZQ==", "Crane/9.8", "Basic Zm9vOmJhcg==", &.{
         .{ .name = "Origin", .value = "http://web-platform.test:8000" },
         .{ .name = "Sec-WebSocket-Protocol", .value = "echo, chat" },
     });
     try testing.expectEqualStrings("GET /echo?x=1 HTTP/1.1\r\n" ++
         "Host: web-platform.test:8666\r\n" ++
         "Connection: Upgrade\r\n" ++
-        "User-Agent: Crane/0.1\r\n" ++
+        "User-Agent: Crane/9.8\r\n" ++
         "Accept: */*\r\n" ++
         "Upgrade: websocket\r\n" ++
         "Origin: http://web-platform.test:8000\r\n" ++

@@ -22,7 +22,7 @@ test "the page ran when its console line is in the output; the banner is the ver
     ;
     try testing.expect(smoke.sawRan(output));
     try testing.expectEqualStrings("crane nightly-2026-11-28 (abc123def)", smoke.bannerOf(output));
-    try testing.expect(!smoke.sawRan("crane 0.1.0 (x)\n[console.log] ran 41\n"));
+    try testing.expect(!smoke.sawRan("crane 9.8.7 (x)\n[console.log] ran 41\n"));
     try testing.expectEqualStrings("", smoke.bannerOf("DevTools listening on ws://x\n"));
 }
 

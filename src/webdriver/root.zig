@@ -59,6 +59,8 @@ pub const Config = @import("server.zig").Config;
 pub const Session = @import("session.zig").Session;
 pub const SessionManager = @import("session.zig").SessionManager;
 pub const protocol = @import("protocol.zig");
+/// Crane's version, build.zig.zon's: New Session's browserVersion.
+pub const crane_version = @import("build_options").crane_version;
 pub const commands = @import("commands.zig");
 /// The remote end steps on the Browser's thread, transport-free: what an
 /// HTTP session and an in-process local end (the WPT runner) both run.

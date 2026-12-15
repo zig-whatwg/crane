@@ -110,11 +110,11 @@ pub fn main(init: std.process.Init) !void {
         \\ ╚██████╗██║  ██║██║  ██║██║ ╚████║███████╗
         \\  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝
         \\
-        \\ Crane WebDriver Browser v0.1.0
+        \\ Crane WebDriver Browser v{s}
         \\ WebDriver endpoint: http://{s}:{d}
         \\
         \\
-    , .{ config.host, config.port });
+    , .{ webdriver.crane_version, config.host, config.port });
 
     // Start server
     var server = Server.init(allocator, config);

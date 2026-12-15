@@ -447,6 +447,16 @@ jobs:
             exit 0
           fi
 
+          # Frozen ([ruling rel01-2] R6; docs/releasing.md, "Dependencies"): a
+          # published asset is never replaced - a patch release of Crane rebuilds
+          # from these exact bytes. A rebuild is published under a new tag.
+          existing_assets=$(gh release view "$V8_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)
+          for f in dist/*.tar.gz dist/SHA256SUMS; do
+            if printf '%s\n' "$existing_assets" | grep -qxF "$(basename "$f")"; then
+              echo "::error::$V8_RELEASE_TAG already has $(basename "$f"): its assets are frozen; publish the rebuild under a new tag (docs/releasing.md)"
+              exit 1
+            fi
+          done
           if [ "$release_exists" -eq 0 ]; then
             gh release create "$V8_RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
@@ -456,6 +466,6 @@ jobs:
               dist/*.tar.gz dist/SHA256SUMS
           else
             gh release upload "$V8_RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS \
-              --repo "$GITHUB_REPOSITORY" --clobber
+              --repo "$GITHUB_REPOSITORY"
           fi
           echo "Published prebuilt V8 tarballs and updated SHA256SUMS on $V8_RELEASE_TAG"
