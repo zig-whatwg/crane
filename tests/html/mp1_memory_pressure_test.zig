@@ -35,7 +35,7 @@
 const std = @import("std");
 const testing = std.testing;
 const platform = @import("platform");
-const clock = @import("clock");
+const give_up = @import("give_up");
 const html = @import("html");
 const browser_mod = @import("browser");
 const memory_release = browser_mod.memory_release;
@@ -94,15 +94,15 @@ fn expectEval(page: helpers.Page, source: []const u8, expected: []const u8) !voi
     try testing.expectEqualStrings(expected, text);
 }
 
-/// Turn the loop until the page expression `done` is "1", at most 20 s.
+/// Turn the loop until the page expression `done` is "1", at most the give-up limit.
 fn turnUntil(page: helpers.Page, done: []const u8) !void {
     const loop = page.browser.event_loop orelse return error.NoEventLoop;
-    const start = clock.monotonicMillis();
+    const deadline = give_up.Deadline.default();
     while (true) {
         const text = try page.evaluate(done);
         defer testing.allocator.free(text);
         if (std.mem.eql(u8, text, "1")) return;
-        if (clock.monotonicMillis() - start > 20_000) return error.NeverDone;
+        if (deadline.expired()) return error.NeverDone;
         _ = loop.runOnceBlocking(5);
     }
 }
@@ -262,12 +262,12 @@ fn registeredWorkers(page: helpers.Page) usize {
     return registry.count();
 }
 
-/// Turn the loop until no worker is registered, at most 20 s.
+/// Turn the loop until no worker is registered, at most the give-up limit.
 fn turnUntilNoWorker(page: helpers.Page) !void {
     const loop = page.browser.event_loop orelse return error.NoEventLoop;
-    const start = clock.monotonicMillis();
+    const deadline = give_up.Deadline.default();
     while (registeredWorkers(page) != 0) {
-        if (clock.monotonicMillis() - start > 20_000) return error.WorkerNeverEnded;
+        if (deadline.expired()) return error.WorkerNeverEnded;
         _ = loop.runOnceBlocking(5);
     }
 }

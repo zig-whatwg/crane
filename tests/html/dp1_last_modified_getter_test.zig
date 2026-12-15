@@ -50,11 +50,17 @@ test "dp1 unknown lastModified is current local time" {
         const after = platform.wallSeconds();
         try std.testing.expect(!std.mem.eql(u8, "01/01/1970 00:00:00", actual.asSlice()));
         if (comptime @hasDecl(platform, "localDateTime")) {
-            var first: [32]u8 = undefined;
-            var last: [32]u8 = undefined;
-            const first_string = try formatted(&first, platform.localDateTime(.{ .ns_since_epoch = before * std.time.ns_per_s }));
-            const last_string = try formatted(&last, platform.localDateTime(.{ .ns_since_epoch = after * std.time.ns_per_s }));
-            try std.testing.expect(std.mem.eql(u8, actual.asSlice(), first_string) or std.mem.eql(u8, actual.asSlice(), last_string));
+            // Any second the two reads bracket - however long a loaded host
+            // took between them, not only the first or the last (lane
+            // count1).
+            var second = before;
+            const matched = while (second <= after) : (second += 1) {
+                var buffer: [32]u8 = undefined;
+                const string = try formatted(&buffer, platform.localDateTime(.{ .ns_since_epoch = second * std.time.ns_per_s }));
+                if (std.mem.eql(u8, actual.asSlice(), string)) break true;
+            } else false;
+            if (!matched) std.debug.print("lastModified {s} is no second between {d} and {d}\n", .{ actual.asSlice(), before, after });
+            try std.testing.expect(matched);
         }
     }
 }

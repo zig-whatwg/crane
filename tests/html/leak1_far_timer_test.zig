@@ -27,6 +27,7 @@ const std = @import("std");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const platform = @import("platform");
+const give_up = @import("give_up");
 
 const is_testing = std.mem.eql(u8, platform.name, "testing");
 
@@ -128,8 +129,8 @@ fn idleBesideFarTimer() !void {
     // An idle period's start bounds it by the next timer (HTML "start an idle
     // period" step 1): the far one.
     try expectPage(browser, "globalThis.ran = false; requestIdleCallback(() => ran = true); 'asked'", "asked");
-    const deadline = platform.monotonicNow().ns + 30 * std.time.ns_per_s;
-    while (platform.monotonicNow().ns < deadline) {
+    const deadline = give_up.Deadline.default();
+    while (!deadline.expired()) {
         _ = try browser.runEventLoopBlocking(50);
         const page = browser.current_context orelse return error.NoPage;
         const ran = try page.evaluateScriptToString("String(ran)", std.testing.allocator);

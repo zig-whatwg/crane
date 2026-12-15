@@ -29,9 +29,9 @@
 const std = @import("std");
 const testing = std.testing;
 const runtime = @import("runtime");
-const platform = @import("platform");
 const engine = @import("engine");
 const browser_mod = @import("browser");
+const give_up = @import("give_up");
 const http = @import("module1_http_server.zig");
 
 const Browser = browser_mod.Browser;
@@ -82,12 +82,12 @@ const Fixture = struct {
     /// Turn the loop until `source`, evaluated in the host page, is "true";
     /// bounded only to stop a test that never meets its condition.
     fn turnUntil(self: *Fixture, source: []const u8) !void {
-        const deadline = platform.monotonicMillis() + 30_000;
+        const deadline = give_up.Deadline.default();
         while (true) {
             const answer = try evaluateIn(try self.realm(), source);
             defer testing.allocator.free(answer);
             if (std.mem.eql(u8, answer, "true")) return;
-            if (platform.monotonicMillis() >= deadline) return error.ConditionNeverMet;
+            if (deadline.expired()) return error.ConditionNeverMet;
             _ = try self.browser.runEventLoopBlocking(10);
         }
     }
@@ -95,9 +95,9 @@ const Fixture = struct {
     /// Turn the loop until the server has had `n` requests for `path`;
     /// bounded the same way.
     fn awaitRequests(self: *Fixture, comptime path: []const u8, n: u32) !void {
-        const deadline = platform.monotonicMillis() + 30_000;
+        const deadline = give_up.Deadline.default();
         while (self.server.count(path) < n) {
-            if (platform.monotonicMillis() >= deadline) return error.RequestsNeverArrived;
+            if (deadline.expired()) return error.RequestsNeverArrived;
             _ = try self.browser.runEventLoopBlocking(10);
         }
     }

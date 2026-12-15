@@ -36,6 +36,7 @@ const engine = @import("engine");
 const html = @import("html");
 const dom = @import("dom");
 const clock = @import("clock");
+const give_up = @import("give_up");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 const helpers = @import("edges_node_holders_helpers.zig");
 
@@ -104,8 +105,8 @@ const Server = struct {
             return;
         }
         _ = (if (missing) &self.missing_requests else &self.shared_requests).fetchAdd(1, .acq_rel);
-        const deadline = clock.monotonicMillis() + 5000;
-        while (!self.listener.isStopping() and !self.released.load(.acquire) and clock.monotonicMillis() < deadline) clock.sleep(std.time.ns_per_ms);
+        const deadline = give_up.Deadline.default();
+        while (!self.listener.isStopping() and !self.released.load(.acquire) and !deadline.expired()) clock.sleep(std.time.ns_per_ms);
         if (self.listener.isStopping()) return;
         if (missing) {
             try writer.interface.writeAll("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");

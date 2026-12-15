@@ -4,14 +4,12 @@
 //! releases cannot keep a connection, or the process, waiting.
 const std = @import("std");
 const clock = @import("clock");
+const give_up = @import("give_up");
 const http = @import("module1_http_server.zig");
 
 const routes = [_]http.Route{
     .{ .path = "/held", .content_type = "text/plain", .body = "late", .held = true },
 };
-
-/// The most a step here waits for the server's thread.
-const limit_ms = 10 * std.time.ms_per_s;
 
 /// A request for `path` on a connection of its own, sent and flushed.
 fn send(server: *const http.Server, path: []const u8) !std.Io.net.Stream {
@@ -27,9 +25,9 @@ fn send(server: *const http.Server, path: []const u8) !std.Io.net.Stream {
 
 /// Wait until the server has counted `n` requests for `path`.
 fn waitForCount(server: *const http.Server, path: []const u8, n: u32) !void {
-    const deadline = clock.monotonicMillis() + limit_ms;
+    const deadline = give_up.Deadline.default();
     while (server.count(path) < n) {
-        if (clock.monotonicMillis() >= deadline) return error.TestRequestNeverArrived;
+        if (deadline.expired()) return error.TestRequestNeverArrived;
         clock.sleep(std.time.ns_per_ms);
     }
 }
@@ -65,8 +63,13 @@ test "stopping the server ends a held request that was never released" {
     defer stream.close(std.testing.io);
     try waitForCount(server, "/held", 1);
     // stop() waits for every connection it is answering: a held one must
-    // not keep it waiting.
-    const started = clock.monotonicMillis();
+    // not keep it waiting. It returns at all - a stop the held request kept
+    // waiting would hang the test to the launcher's limit, never a bound on
+    // its time (lane count1) - and the held connection has ended: the
+    // client reads to its end.
     server.stop();
-    try std.testing.expect(clock.monotonicMillis() - started < limit_ms);
+    var buffer: [1024]u8 = undefined;
+    var reader = stream.reader(std.testing.io, &buffer);
+    // Its end, or its reset: either way it ended.
+    while (true) reader.interface.fillMore() catch break;
 }

@@ -20,7 +20,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const platform = @import("platform");
+const give_up = @import("give_up");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
@@ -32,10 +32,6 @@ const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = t
 /// release) and the two commands that read the count. A loop that turns
 /// every millisecond runs about a thousand.
 const sleeping_turns_per_second = 20;
-
-fn realMs() i64 {
-    return @intCast(@divTrunc(platform.monotonicNow().ns, std.time.ns_per_ms));
-}
 
 fn sleepMs(ms: u64) void {
     std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
@@ -114,42 +110,103 @@ test "a Browser with one idle about:blank tab sleeps too" {
     try testing.expect(turns <= sleeping_turns_per_second);
 }
 
-test "a timer armed in a sleeping Browser fires on time" {
+/// Every wait a sleeping loop is about to make, held against its next
+/// timer (EventLoop.before_wait, on the loop's thread): a wait longer than
+/// the time to the next timer, plus the millisecond its whole-millisecond
+/// rounding gives, sleeps past it.
+const TimerWaits = struct {
+    loop: @FieldType(Browser, "event_loop") = null,
+    waits: std.atomic.Value(u32) = .init(0),
+    past_timer: std.atomic.Value(u32) = .init(0),
+    worst_ns: std.atomic.Value(u64) = .init(0),
+
+    fn run(context: *anyopaque, wait_ns: u64) void {
+        const self: *TimerWaits = @ptrCast(@alignCast(context));
+        const loop = self.loop orelse return;
+        const mgr = loop.timer_manager orelse return;
+        const due_ms = mgr.getNextTimerDeadline() orelse return;
+        _ = self.waits.fetchAdd(1, .monotonic);
+        if (wait_ns > (due_ms + 1) * std.time.ns_per_ms) {
+            _ = self.past_timer.fetchAdd(1, .monotonic);
+            _ = self.worst_ns.fetchMax(wait_ns, .monotonic);
+        }
+    }
+
+    /// On the Browser's thread (BrowserHost.call).
+    fn install(context: ?*anyopaque, b: *Browser) void {
+        const self: *TimerWaits = @ptrCast(@alignCast(context.?));
+        const loop = b.event_loop orelse return;
+        self.loop = loop;
+        loop.before_wait = .{ .context = self, .run = run };
+    }
+
+    fn uninstall(context: ?*anyopaque, b: *Browser) void {
+        _ = context;
+        if (b.event_loop) |loop| loop.before_wait = null;
+    }
+};
+
+test "a timer armed in a sleeping Browser fires on time: no wait of its loop sleeps past it" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try firstTab(host);
-    sleepMs(600);
+    var waits: TimerWaits = .{};
+    try host.call(&waits, TimerWaits.install);
+    defer host.call(&waits, TimerWaits.uninstall) catch {};
 
-    // The page measures the timer's lateness itself: from setTimeout to its
-    // callback on the page's own clock, less the 300 ms asked for.
-    const result = try host.evaluate(allocator, tab, "new Promise((resolve) => { const t0 = performance.now(); setTimeout(() => resolve(Math.round(performance.now() - t0 - 300)), 300); })", .{ .await_promise = true }, 10_000);
+    // The timer fires no sooner than asked - the page's own clock, a lower
+    // bound - and every wait the loop made while it was armed ended by its
+    // deadline: ORDER, checked at each wait, never a bound on how late a
+    // loaded host ran it (lane count1; was "at most 250 ms late").
+    const result = try host.evaluate(allocator, tab, "new Promise((resolve) => { const t0 = performance.now(); setTimeout(() => resolve(Math.round(performance.now() - t0 - 300)), 300); })", .{ .await_promise = true }, 60_000);
     defer result.deinit(allocator);
     try testing.expect(result.kind == .success);
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, result.json, .{});
     defer parsed.deinit();
     const late_ms = parsed.value.object.get("value").?.integer;
-    if (late_ms > 50) std.debug.print("a 300 ms timer fired {d} ms late\n", .{late_ms});
     try testing.expect(late_ms >= 0);
-    // A loaded host may run it late; a loop that sleeps past it would be
-    // late by its whole wait, which has no bound.
-    try testing.expect(late_ms <= 250);
+    try testing.expect(waits.waits.load(.acquire) >= 1);
+    if (waits.past_timer.load(.acquire) != 0) {
+        std.debug.print("{d} of the loop's waits slept past its next timer, the longest {d} ms\n", .{ waits.past_timer.load(.acquire), waits.worst_ns.load(.acquire) / std.time.ns_per_ms });
+        return error.SleptPastTheTimer;
+    }
 }
 
-test "a command posted to a sleeping Browser runs at once" {
+/// The loop's sink, read on the Browser's thread: the Browser's for its life.
+fn sinkOf(host: *BrowserHost) !*@typeInfo(@typeInfo(@TypeOf(EventLoop.taskSink)).@"fn".return_type.?).pointer.child {
+    const Read = struct {
+        sink: ?*@typeInfo(@typeInfo(@TypeOf(EventLoop.taskSink)).@"fn".return_type.?).pointer.child = null,
+        fn run(context: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (b.event_loop) |loop| self.sink = loop.taskSink();
+        }
+    };
+    var read: Read = .{};
+    try host.call(&read, Read.run);
+    return read.sink orelse error.NoEventLoop;
+}
+
+const EventLoop = @typeInfo(@typeInfo(@FieldType(Browser, "event_loop")).optional.child).pointer.child;
+
+// A command posted to a sleeping Browser moves the wake word its loop waits
+// on (TaskSink.post's notify, counted: TaskSink.Probe.notifies) and runs -
+// [ruling count1-11]; was "within 250 ms" of real time. The bare-notify test
+// below pins that a moved word ends the wait. Not covered: a lost futexWake
+// for a waiter already blocked - the OS futex's part, not this code's.
+test "a command posted to a sleeping Browser runs at once: its post wakes the loop" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
+    const sink = try sinkOf(host);
     sleepMs(1_000);
-    const started = realMs();
+    const notified_before = sink.probe.notifies.load(.acquire);
     _ = try turnsOf(host);
-    const waited = realMs() - started;
-    if (waited > 50) std.debug.print("a command waited {d} ms for a sleeping Browser\n", .{waited});
-    try testing.expect(waited <= 250);
+    try testing.expect(sink.probe.notifies.load(.acquire) > notified_before);
 }
 
 test "a sleeping Browser still gives back the heap spans a task emptied" {
@@ -181,9 +238,13 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
     try host.call(&churn, Churn.run);
     try testing.expect(churn.grew);
 
-    // Nothing asks anything of the loop for 1.5 s: past its idle delay
-    // (200 ms) and the spans' age (200 ms), it gives them back by itself.
-    sleepMs(1_500);
+    // Past its idle delay (200 ms) and the spans' age (200 ms), the loop
+    // gives them back on its idle turns - back to within a span (at most
+    // 64 KiB, on any host) of the start. Read until it has, a second apart -
+    // a read is a task, which ends the loop's idle stretch, so the reads
+    // leave it idle stretches several times the 400 ms it needs - with only a
+    // give-up: how soon is the host's ([ruling count1-10]; was one read after
+    // 1.5 s, which a starved loop could miss).
     const Read = struct {
         decommitted: usize = 0,
         committed: usize = 0,
@@ -194,11 +255,17 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
             self.committed = engine.stats().objects.committed_span_bytes;
         }
     };
-    var read: Read = .{};
-    try host.call(&read, Read.run);
-    try testing.expect(read.decommitted > churn.decommitted);
-    // Back to within a span (at most 64 KiB, on any host) of the start.
-    try testing.expect(read.committed <= churn.committed + 64 * 1024);
+    const given_back: give_up.Deadline = .default();
+    while (true) {
+        sleepMs(1_000);
+        var read: Read = .{};
+        try host.call(&read, Read.run);
+        if (read.decommitted > churn.decommitted and read.committed <= churn.committed + 64 * 1024) break;
+        given_back.check("the sleeping Browser's decommit of the emptied spans") catch |err| {
+            std.debug.print("decommitted {d} (was {d}); committed {d} bytes, the start {d}\n", .{ read.decommitted, churn.decommitted, read.committed, churn.committed });
+            return err;
+        };
+    }
 }
 
 test "a bare notify that lands between the turn's look and its wait ends the wait at once" {
@@ -209,7 +276,13 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     // wait: with no millisecond cap on the wait any more, a lost one leaves
     // the loop asleep until its next deadline. The loop's seam
     // (EventLoop.before_wait) puts the notify exactly there, on the loop's
-    // own thread: no timing decides the order.
+    // own thread: no timing decides the order. That it ended the wait is
+    // COUNTED, not timed ([ruling count1-11]): the wait found the wake word
+    // already moved past the one the turn read before its look
+    // (TaskSink.Probe.stale_waits, a test build's), so the futex returned at
+    // once. Dropping the notify, or reading the word after the look, leaves
+    // the count still. Not covered: a lost futexWake for a waiter already
+    // blocked - the OS futex's part, not this code's.
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
     const loop = browser.event_loop orelse return error.NoEventLoop;
@@ -220,14 +293,15 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
         loop: @TypeOf(loop),
         /// The wait the turn was about to make when the notify landed.
         landed_before_ns: ?u64 = null,
-        landed_at_ns: i64 = 0,
+        /// The sink's stale waits just before the notify.
+        stale_before: u64 = 0,
         fn run(context: *anyopaque, wait_ns: u64) void {
             const self: *@This() = @ptrCast(@alignCast(context));
-            // Only a wait of a second or more proves anything: a nearer
-            // deadline would end it anyway.
+            // A wait of a second or more: the sleeping loop's, once the
+            // page's start is behind it.
             if (self.landed_before_ns != null or wait_ns < std.time.ns_per_s) return;
             self.landed_before_ns = wait_ns;
-            self.landed_at_ns = @intCast(platform.monotonicNow().ns);
+            self.stale_before = self.loop.sink.probe.stale_waits;
             self.loop.sink.notify();
         }
     };
@@ -237,12 +311,14 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
 
     // Turns until one is about to sleep a second or more - once the page's
     // start and the idle stretch's release and decommit are behind it.
-    const deadline = realMs() + 15_000;
-    while (land.landed_before_ns == null and realMs() < deadline) _ = loop.runOnceBlocking(2_000);
+    const deadline: give_up.Deadline = .default();
+    while (land.landed_before_ns == null and !deadline.expired()) _ = loop.runOnceBlocking(2_000);
     const wait_ns = land.landed_before_ns orelse return error.NeverAboutToSleep;
-    const woke_after_ms = @divTrunc(@as(i64, @intCast(platform.monotonicNow().ns)) - land.landed_at_ns, std.time.ns_per_ms);
-    if (woke_after_ms > 100) std.debug.print("a notify before a {d} ms wait ended it after {d} ms\n", .{ wait_ns / std.time.ns_per_ms, woke_after_ms });
-    try testing.expect(woke_after_ms <= 250);
+    // The turn whose wait the notify landed before has returned: that wait
+    // found the word moved, and did not sleep.
+    const stale = loop.sink.probe.stale_waits - land.stale_before;
+    if (stale != 1) std.debug.print("a notify before a {d} ms wait: {d} waits found the word moved (want 1)\n", .{ wait_ns / std.time.ns_per_ms, stale });
+    try testing.expectEqual(@as(u64, 1), stale);
 }
 
 test "a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks" {
@@ -258,9 +334,21 @@ test "a loop turned for a goal that changes between turns, with no task, still t
     defer browser.deinit();
     const loop = browser.event_loop orelse return error.NoEventLoop;
     // The idle stretch's release and decommit behind it: nothing of its own
-    // is left to wake the loop.
-    const settled_at = realMs() + 1_500;
-    while (realMs() < settled_at) _ = loop.runOnceBlocking(100);
+    // is left to wake the loop (fifteen turns of up to 100 ms, counted).
+    for (0..15) |_| _ = loop.runOnceBlocking(100);
+
+    // Every wait the spin's turns make is a millisecond at most: the loop
+    // turns, it never sleeps to a wake-up (EventLoop.before_wait).
+    const Waits = struct {
+        longest_ns: u64 = 0,
+        fn run(context: *anyopaque, wait_ns: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.longest_ns = @max(self.longest_ns, wait_ns);
+        }
+    };
+    var waits: Waits = .{};
+    loop.before_wait = .{ .context = &waits, .run = Waits.run };
+    defer loop.before_wait = null;
 
     const Looks = struct {
         polls: u32 = 0,
@@ -271,10 +359,8 @@ test "a loop turned for a goal that changes between turns, with no task, still t
         }
     };
     var looks: Looks = .{};
-    const started = realMs();
-    _ = try browser.spinEventLoopUntil(.{ .context = &looks, .met = Looks.met }, 5_000);
-    const took = realMs() - started;
-    if (took > 100) std.debug.print("a goal met at its third look took {d} ms of turns\n", .{took});
+    _ = try browser.spinEventLoopUntil(.{ .context = &looks, .met = Looks.met }, 60_000);
     try testing.expect(looks.polls >= 3);
-    try testing.expect(took <= 250);
+    if (waits.longest_ns > std.time.ns_per_ms) std.debug.print("a turn of the spin waited {d} us\n", .{waits.longest_ns / std.time.ns_per_us});
+    try testing.expect(waits.longest_ns <= std.time.ns_per_ms);
 }

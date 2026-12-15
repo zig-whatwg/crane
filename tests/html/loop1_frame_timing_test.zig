@@ -67,7 +67,16 @@ test "a short task completes no frame" {
     _ = try browser.evaluateScript("setTimeout(() => { done = true; }, 0);");
     try loop_settle.settle(browser);
     try testing.expect(try truthy(browser, "done"));
-    try testing.expectEqual(before, dom.frame_timing.completedFrames(document).len);
+    // The loop times its tasks on the host's clock, so a loaded host may
+    // stretch even this one past 50 ms: then, and only then, it completes a
+    // frame. Each frame completed is one the threshold allows - its span
+    // 50 ms or more, coarsened (49.875 on the 125 us grid) - never a bet that
+    // the host ran the task fast (lane count1; the threshold's both sides
+    // are pinned with chosen times below).
+    for (dom.frame_timing.completedFrames(document)[before..]) |frame| {
+        if (spanMs(frame) < 49.875) std.debug.print("a frame of {d} ms completed\n", .{spanMs(frame)});
+        try testing.expect(spanMs(frame) >= 49.875);
+    }
 }
 
 test "a 60 ms task followed by a rendering update completes its frame at the update (steps 20 and 21)" {
@@ -110,6 +119,7 @@ test "a long frame after short frames starts at its own task: a root's frames sh
     // starts 150 ms or more after the script; a start left from the first
     // short frame would be within a few ms of it. No upper bound on the
     // span: a loaded host only lengthens it.
+    // wall-clock: lower bound: the long task starts no sooner than its five 30 ms timers allow
     const scheduled_ns: i64 = @intCast(platform.monotonicNow().ns);
     _ = try browser.evaluateScript(
         \\let n = 0;

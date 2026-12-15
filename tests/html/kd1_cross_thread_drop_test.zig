@@ -47,7 +47,7 @@ const browser_mod = @import("browser");
 const engine = @import("engine");
 const helpers = @import("edges_node_holders_helpers.zig");
 const loop_settle = @import("loop_settle.zig");
-const clock = @import("clock");
+const give_up = @import("give_up");
 
 fn openPage() !*browser_mod.Browser {
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
@@ -101,9 +101,9 @@ fn collect(browser: *browser_mod.Browser) !void {
 fn postArrives(browser: *browser_mod.Browser) bool {
     const loop = browser.event_loop orelse return false;
     const sink = loop.taskSink();
-    const deadline = clock.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    const deadline = give_up.Deadline.start(loop_settle.bound_ms);
     while (!sink.hasPosted()) {
-        if (clock.monotonicMillis() >= deadline) return false;
+        if (deadline.expired()) return false;
         std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
     }
     return true;
@@ -292,9 +292,9 @@ fn pageIs(browser: *browser_mod.Browser, source: []const u8) !bool {
 /// only as the guard. Not `settle`: a running worker is pending work, and
 /// the loop never goes idle while one lives.
 fn turnUntil(browser: *browser_mod.Browser, source: []const u8) !void {
-    const deadline = clock.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    const deadline = give_up.Deadline.start(loop_settle.bound_ms);
     while (!try pageIs(browser, source)) {
-        if (clock.monotonicMillis() >= deadline) return error.TimedOut;
+        if (deadline.expired()) return error.TimedOut;
         _ = try browser.runEventLoopBlocking(10);
     }
 }
@@ -302,8 +302,8 @@ fn turnUntil(browser: *browser_mod.Browser, source: []const u8) !void {
 /// Collect, and turn the page's loop, until `source` is true or the guard
 /// (real time) has passed; the caller then asserts `source`.
 fn collectUntil(browser: *browser_mod.Browser, source: []const u8) !void {
-    const deadline = clock.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
-    while (clock.monotonicMillis() < deadline) {
+    const deadline = give_up.Deadline.start(loop_settle.bound_ms);
+    while (!deadline.expired()) {
         try run(browser, "TestUtils.gc(); TestUtils.gc();");
         _ = try browser.runEventLoopBlocking(10);
         if (try pageIs(browser, source)) return;

@@ -328,7 +328,10 @@ test "the cache keeps at most its size, the oldest leaving first" {
 }
 
 test "a page leaves the cache after its time to live, and a traversal back fetches it again" {
-    const fixture = try Fixture.start(.{ .back_forward_cache_ttl_seconds = 1 });
+    // On the virtual clock: the time to live is a timer on the Browser's
+    // clock, which the idle loop moves to it (lane count1; was 1.3 s of real
+    // turns, which a starved loop could end before the timer ran).
+    const fixture = try Fixture.start(.{ .back_forward_cache_ttl_seconds = 1, .platform = .{ .virtual_clock = true } });
     defer fixture.stop();
     const bc = try fixture.openPopup("/a.html");
     try fixture.goTo(bc, "location.href = '/b.html'", "/b.html");

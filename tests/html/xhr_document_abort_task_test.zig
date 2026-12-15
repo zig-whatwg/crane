@@ -8,14 +8,10 @@
 const std = @import("std");
 const browser_mod = @import("browser");
 const document_fetches = @import("dom").document_fetches;
-const clock = @import("clock");
+const give_up = @import("give_up");
 
 /// The never-answering port (tests/html/unanswered_listener.zig).
 const Unanswered = @import("unanswered_listener.zig").Unanswered;
-
-/// The most a test waits for its Browser's event loop to settle. A bound on
-/// a test that would never settle, not a budget the work must fit in.
-const settle_limit_ms = 30 * std.time.ms_per_s;
 
 /// Turn the event loop until it has nothing left to do - every task the
 /// steps before queued has run, and no fetch is in flight - and only then
@@ -24,9 +20,9 @@ const settle_limit_ms = 30 * std.time.ms_per_s;
 /// 0, found 1": the frame's navigation had not committed yet).
 fn settle(browser: *browser_mod.Browser) !void {
     const loop = browser.event_loop orelse return error.TestUnexpectedResult;
-    const deadline = clock.monotonicMillis() + settle_limit_ms;
+    const deadline = give_up.Deadline.default();
     while (loop.hasPendingWork()) {
-        if (clock.monotonicMillis() >= deadline) return error.TestEventLoopNeverSettled;
+        if (deadline.expired()) return error.TestEventLoopNeverSettled;
         _ = try browser.runEventLoopBlocking(20);
     }
 }

@@ -21,11 +21,8 @@ const dom = @import("dom");
 const fetch = @import("fetch");
 const runtime = @import("runtime");
 const http = @import("module1_http_server.zig");
-const clock = @import("clock");
+const give_up = @import("give_up");
 const keepalive_fetch = dom.keepalive_fetch;
-
-/// The most `Page.turnUntil` waits for its condition.
-const turn_limit_ms = 30 * std.time.ms_per_s;
 
 const routes = [_]http.Route{
     // Answered at once.
@@ -155,9 +152,9 @@ const Page = struct {
     /// test whose condition never comes; it is not a budget the work must
     /// fit in (100 turns of 20 ms, as this was, is a bet on the host's load).
     fn turnUntil(self: *Page, context: anytype, comptime done: fn (@TypeOf(context)) bool) !void {
-        const deadline = clock.monotonicMillis() + turn_limit_ms;
+        const deadline = give_up.Deadline.default();
         while (!done(context)) {
-            if (clock.monotonicMillis() >= deadline) return error.TestConditionNeverCame;
+            if (deadline.expired()) return error.TestConditionNeverCame;
             _ = try self.browser.runEventLoopBlocking(20);
         }
     }
