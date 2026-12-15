@@ -63,7 +63,7 @@ const LeakChecked = fixture.LeakChecked;
 
 const guard_ms = stream_mod.guard_ms;
 const sleepMs = stream_mod.sleepMs;
-const nowMs = stream_mod.nowMs;
+const give_up = @import("give_up");
 const Stream = stream_mod.Stream;
 const Legs = stream_mod.Legs;
 const observe = stream_mod.observe;
@@ -106,12 +106,12 @@ fn expectOrder(what: []const u8, legs: Legs) !void {
 fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, work: u32) !void {
     var source_buffer: [64]u8 = undefined;
     const source = try std.fmt.bufPrint(&source_buffer, "(window.n || 0) >= {d}", .{work});
-    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
+    const deadline: give_up.Deadline = .start(guard_ms);
     while (true) {
         const r = try host.evaluate(allocator, tab, source, .{}, guard_ms);
         defer r.deinit(allocator);
         if (std.mem.indexOf(u8, r.json, "true") != null) return;
-        if (nowMs() >= deadline) {
+        if (deadline.expired()) {
             std.debug.print("the page counted under {d} units of work: {s}\n", .{ work, r.json });
             return error.PageNeverBusy;
         }
@@ -192,7 +192,7 @@ fn answerWithin(fx: *fixture.Fixture, id: i64) !?std.json.Parsed(std.json.Value)
     const client = fx.client.?;
     var prefix_buffer: [32]u8 = undefined;
     const prefix = try std.fmt.bufPrint(&prefix_buffer, "{{\"id\":{d},", .{id});
-    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
+    const deadline: give_up.Deadline = .start(guard_ms);
     while (true) {
         for (client.queued.items, 0..) |text, i| {
             if (!std.mem.startsWith(u8, text, prefix)) continue;
@@ -200,7 +200,7 @@ fn answerWithin(fx: *fixture.Fixture, id: i64) !?std.json.Parsed(std.json.Value)
             defer fx.allocator.free(owned);
             return try std.json.parseFromSlice(std.json.Value, fx.allocator, owned, .{});
         }
-        if (nowMs() >= deadline) return null;
+        if (deadline.expired()) return null;
         const r = try fx.call("Browser.getVersion", "{}", "");
         r.deinit();
         sleepMs(5);
@@ -229,12 +229,12 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
     defer answered.deinit();
     try testing.expect(cdp.at(answered.value, "result.frameId") != null);
     // The new page loads: the tab shows it, complete.
-    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
+    const deadline: give_up.Deadline = .start(guard_ms);
     while (true) {
         const result = try fx.host.evaluate(allocator, fx.tab, "location.pathname + ' ' + document.readyState", .{}, guard_ms);
         defer result.deinit(allocator);
         if (std.mem.indexOf(u8, result.json, "/other.html complete") != null) break;
-        if (nowMs() >= deadline) {
+        if (deadline.expired()) {
             std.debug.print("/mixed.html: the new page not loaded: {s}\n", .{result.json});
             return error.NeverLoaded;
         }
