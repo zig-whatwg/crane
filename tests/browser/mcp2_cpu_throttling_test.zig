@@ -14,6 +14,7 @@ const testing = std.testing;
 const platform = @import("platform");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
+const give_up = @import("give_up");
 
 fn realNs() i64 {
     return @intCast(platform.monotonicNow().ns);
@@ -221,7 +222,6 @@ test "Browser JS setTimeout chain slows under EventLoop CPU throttling and resto
 const ThrottledWork = struct {
     rate: f64,
     spin_ns: i64,
-    done_at: std.atomic.Value(i64) = .init(0),
 
     /// The rate, set by a task of its own: the loop decides whether a posted
     /// task is throttled before it runs it (runOnePosted), so the work must
@@ -235,7 +235,6 @@ const ThrottledWork = struct {
         _ = b;
         const self: *ThrottledWork = @ptrCast(@alignCast(ctx.?));
         spinNs(self.spin_ns);
-        self.done_at.store(realNs(), .release);
     }
 
     /// Post the rate, then the work.
@@ -246,63 +245,95 @@ const ThrottledWork = struct {
     fn drop(ctx: ?*anyopaque) void {
         _ = ctx;
     }
-
-    /// Wait (on this thread) until the work has run, then a little more, so
-    /// the Browser's thread is paying the debt.
-    fn waitDone(self: *ThrottledWork) !void {
-        const deadline = realNs() + 5 * std.time.ns_per_s;
-        while (self.done_at.load(.acquire) == 0) {
-            if (realNs() > deadline) return error.WorkNeverRan;
-            platform.sleepThread(std.time.ns_per_ms);
-        }
-        platform.sleepThread(50 * std.time.ns_per_ms);
-    }
 };
 
-test "CPU throttling: a session message posted while the loop pays a 3.8 s debt runs at once, not after the debt" {
-    const host = try browser_mod.BrowserHost.start(testing.allocator, .{ .snapshot_path = "" });
-    defer host.stop();
-    // 200 ms of work at 20x: 3.8 s owed.
-    var work: ThrottledWork = .{ .rate = 20.0, .spin_ns = 200 * std.time.ns_per_ms };
-    try testing.expect(work.post(host));
-    try work.waitDone();
+/// runtime.BrowserPause's test-build record of the throttle's pauses (this
+/// suite does not import runtime; the host's field names the type).
+const ThrottleRecord = std.meta.Child(std.meta.Child(@FieldType(browser_mod.BrowserHost, "pause"))).ThrottleRecord;
 
-    const Message = struct {
-        ran_at: std.atomic.Value(i64) = .init(0),
+/// The CPU throttle's pauses of `host`'s Browser report to `record` from now
+/// on, set on the Browser's thread. `record` must outlive the Browser.
+fn recordThrottle(host: *browser_mod.BrowserHost, record: *ThrottleRecord) !void {
+    const Set = struct {
+        host: *browser_mod.BrowserHost,
+        record: *ThrottleRecord,
         fn run(ctx: ?*anyopaque, b: *Browser) void {
             _ = b;
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
-            self.ran_at.store(realNs(), .release);
+            self.host.pause.?.throttle_record = self.record;
+        }
+    };
+    var set: Set = .{ .host = host, .record = record };
+    try host.call(&set, Set.run);
+}
+
+/// 200 ms of work at 51x: 10 s owed, the most the loop carries
+/// (EventLoop.max_throttle_debt_ns) - far past any stall between the test's
+/// steps, so the pause is still paying it when the test acts.
+const owed_rate = 51.0;
+
+/// Post the throttled work and wait until the loop's pause began to wait on
+/// its debt (the record's `wait`), with only a give-up: ORDER, counted, not
+/// a sleep that bets the pause has begun (lane count1).
+fn startDebt(host: *browser_mod.BrowserHost, record: *ThrottleRecord) !void {
+    try recordThrottle(host, record);
+    var work: ThrottledWork = .{ .rate = owed_rate, .spin_ns = 200 * std.time.ns_per_ms };
+    try testing.expect(work.post(host));
+    const deadline: give_up.Deadline = .default();
+    while (record.count(.wait) == 0) {
+        try deadline.check("the throttle's pause on its debt");
+        platform.sleepThread(std.time.ns_per_ms);
+    }
+}
+
+test "CPU throttling: a session message posted while the loop pays its debt runs at once, not after the debt" {
+    var record: ThrottleRecord = .{};
+    const host = try browser_mod.BrowserHost.start(testing.allocator, .{ .snapshot_path = "" });
+    defer host.stop();
+    try startDebt(host, &record);
+
+    const Message = struct {
+        ran: std.atomic.Value(bool) = .init(false),
+        /// The loop's debt as the message ran: still owed while the pause
+        /// pays it, paid once the pause has ended.
+        debt_ns: std.atomic.Value(i64) = .init(0),
+        fn run(ctx: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (b.event_loop) |loop| self.debt_ns.store(loop.cpu_throttle_debt_ns, .release);
+            self.ran.store(true, .release);
         }
         fn drop(ctx: ?*anyopaque) void {
             _ = ctx;
         }
     };
     var message: Message = .{};
-    const posted_at = realNs();
     try testing.expect(host.postSessionMessage(&message, Message.run, Message.drop));
-    const deadline = posted_at + 5 * std.time.ns_per_s;
-    while (message.ran_at.load(.acquire) == 0 and realNs() < deadline) platform.sleepThread(std.time.ns_per_ms);
-    const latency_ms = @divTrunc(message.ran_at.load(.acquire) - posted_at, std.time.ns_per_ms);
-    if (message.ran_at.load(.acquire) == 0 or latency_ms > 1_000) {
-        std.debug.print("session message ran {d} ms after it was posted (debt 3,800 ms)\n", .{latency_ms});
+    const deadline: give_up.Deadline = .default();
+    while (!message.ran.load(.acquire)) {
+        try deadline.check("the session message posted during the debt");
+        platform.sleepThread(std.time.ns_per_ms);
+    }
+    // It ran inside the pause: the debt still owed, the pause not ended at
+    // its deadline.
+    const debt_ms = @divTrunc(message.debt_ns.load(.acquire), std.time.ns_per_ms);
+    if (debt_ms <= 0 or record.count(.deadline) != 0) {
+        std.debug.print("the session message ran with {d} ms of the debt owed, after {d} pauses ended at their deadline\n", .{ debt_ms, record.count(.deadline) });
         return error.SessionMessageWaitedForTheDebt;
     }
 }
 
-test "CPU throttling: stopping the host while the loop pays a 3.8 s debt returns at once" {
+test "CPU throttling: stopping the host while the loop pays its debt ends the pause, not the debt's deadline" {
+    var record: ThrottleRecord = .{};
     const host = try browser_mod.BrowserHost.start(testing.allocator, .{ .snapshot_path = "" });
-    var work: ThrottledWork = .{ .rate = 20.0, .spin_ns = 200 * std.time.ns_per_ms };
-    try testing.expect(work.post(host));
-    work.waitDone() catch |err| {
+    startDebt(host, &record) catch |err| {
         host.stop();
         return err;
     };
-    const t0 = realNs();
     host.stop();
-    const stop_ms = @divTrunc(realNs() - t0, std.time.ns_per_ms);
-    if (stop_ms > 1_000) {
-        std.debug.print("host.stop() took {d} ms during a 3,800 ms debt\n", .{stop_ms});
-        return error.StopWaitedForTheDebt;
-    }
+    // The stop interrupted the pause (BrowserPause.interruptThrottle; the
+    // flag stays, so every pause after it ends at once too); the 10 s debt
+    // never reached its deadline. A stop that waited for the debt returns
+    // only once it has.
+    try testing.expect(record.count(.interrupted) >= 1);
+    try testing.expectEqual(@as(u32, 0), record.count(.deadline));
 }

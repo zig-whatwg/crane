@@ -19,6 +19,9 @@ const url_policy = @import("url_policy.zig");
 const outbound = @import("../outbound.zig");
 const platform = @import("platform");
 
+/// The clock the server measures its deadlines on (tick_clock.zig).
+pub const TickClock = @import("tick_clock.zig").TickClock;
+
 const log = std.log.scoped(.mcp);
 
 /// The serverInfo it names (Crane's, not chrome-devtools-mcp's).
@@ -36,6 +39,13 @@ pub const Options = struct {
     allow_unrestricted_paths: bool = false,
     /// How long the first tool call waits for the client's roots.
     roots_timeout_ms: i64 = protocol.roots_timeout_ms,
+    /// The clock the server's deadlines are measured on - the roots wait,
+    /// the input tools' locator timeout - and, over HTTP, the transport's
+    /// (http.Options.clock, which replaces this one). The default is the
+    /// platform's monotonic clock; a test passes one it moves itself
+    /// (tick_clock.zig; Chromium's `const base::TickClock* tick_clock =
+    /// nullptr`, net/http/http_server_properties.h).
+    clock: TickClock = .{},
     /// Enable heap snapshot analysis tools (chrome-devtools-mcp's
     /// `--memoryDebugging` / `--memory-debugging`).
     memory_debugging: bool = false,
@@ -113,6 +123,8 @@ pub const McpServer = struct {
     tools_json: []u8,
     protocol: protocol.Protocol,
     roots_timeout_ms: i64 = protocol.roots_timeout_ms,
+    /// Options.clock.
+    clock: TickClock = .{},
 
     pub fn create(allocator: Allocator, devtools: *DevtoolsServer) !*McpServer {
         return createWith(allocator, devtools, .{});
@@ -166,6 +178,7 @@ pub const McpServer = struct {
         session.category_webauthn = options.category_webauthn;
         session.screenshot_format = options.screenshot_format;
         session.experimental_structured_content = options.experimental_structured_content;
+        session.clock = options.clock;
         self.* = .{
             .allocator = allocator,
             .link = link,
@@ -179,6 +192,7 @@ pub const McpServer = struct {
         };
         self.protocol.handler.tools_json = self.tools_json;
         self.roots_timeout_ms = options.roots_timeout_ms;
+        self.clock = options.clock;
         return self;
     }
 
@@ -352,19 +366,23 @@ fn serveLine(allocator: Allocator, server: *McpServer, stdio: *Stdio, line: []co
         return;
     }
     if (try server.protocol.rootsWaitRequest(arena, trimmed)) |request| {
+        // The timeout runs from before the request goes out, on the server's
+        // clock: once the client can see the request, the deadline is set.
+        const deadline = server.clock.nowMs() + server.roots_timeout_ms;
         try stdio.write(request);
-        try waitForRoots(allocator, server, stdio);
+        try waitForRoots(allocator, server, stdio, deadline);
     }
     if (try server.handle(arena, trimmed)) |answer| try stdio.write(answer);
 }
 
 /// Read and handle the client's responses until the roots/list answer the
-/// wait is for comes, or the time is up; any other line waits its turn.
-fn waitForRoots(allocator: Allocator, server: *McpServer, stdio: *Stdio) !void {
+/// wait is for comes, or `deadline` (ms on the server's clock) passes; any
+/// other line waits its turn. The deadline is the clock's; the wait for a
+/// line is real time, and every line that comes reads the clock again.
+fn waitForRoots(allocator: Allocator, server: *McpServer, stdio: *Stdio, deadline: i64) !void {
     defer server.protocol.endRootsWait();
-    const deadline = platform.monotonicMillis() + server.roots_timeout_ms;
     while (server.protocol.waitingForRoots()) {
-        const now = platform.monotonicMillis();
+        const now = server.clock.nowMs();
         if (now >= deadline or stdio.inbox.ended) return;
         const line = stdio.inbox.take(@intCast((deadline - now) * std.time.ns_per_ms)) orelse continue;
         if (isResponse(allocator, line)) {

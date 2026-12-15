@@ -13,6 +13,7 @@ const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const platform = @import("platform");
+const give_up = @import("give_up");
 
 const BrowserHost = browser_mod.BrowserHost;
 
@@ -24,8 +25,16 @@ test "an idle devtools server's acceptor makes one wait and no more, and stop en
     var stopped = false;
     defer if (!stopped) server.stop();
 
-    // Idle for 700 ms: a polling acceptor would have begun three or four
-    // waits by now.
+    // The acceptor's first wait, however late a loaded host starts its
+    // thread (before, a 700 ms sleep alone read 0 when it had not yet).
+    const deadline: give_up.Deadline = .default();
+    while (server.accept_waits.load(.acquire) == 0) {
+        try deadline.check("the acceptor's first wait");
+        platform.sleepThread(std.time.ns_per_ms);
+    }
+    // Then idle for 700 ms: a polling acceptor (200 ms waits) would begin
+    // three or four more. An absence check - a stalled host only hides a
+    // poll, it never fails an acceptor that blocks.
     platform.sleepThread(700 * std.time.ns_per_ms);
     try testing.expectEqual(@as(u32, 1), server.accept_waits.load(.acquire));
 
