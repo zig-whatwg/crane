@@ -122,6 +122,21 @@
 //! (`checkTrain`): the tree that merges.
 //! Every other kind of evidence is the member's own, at its tip.
 //!
+//! A release smoke from the console store (lane gate3; main's rulings
+//! macwork1-3, gate3-1 and gate3-2): a Mac that built the release console as
+//! published for a clean tree keeps it in its store (tmp/remote/
+//! console-store.sh), and a later smoke at that tree needs no rebuild. Its
+//! job's whole command is the store's verb, `bash $HOME/crane-console-store.sh
+//! smoke <tree40>`, which clones the entry, prints its BUILD_INFO, its
+//! SHA256SUMS and their check, and its repl.modes, runs the clone on the
+//! smoke page and prints the repl's exit (`storeSmokeItem`). The console's
+//! identity is what the store recorded when the building job kept it -
+//! BUILD_INFO's tree= with zig=, and SHA256SUMS - never the smoke job's own
+//! commit, so it stands only where tree= is exactly the git tree that
+//! merges: the tip's, or a standing train's (`Context.storeStanding`). No
+//! class of difference carries it, docs included. A MISS (that Mac's store
+//! had no console of the tree) ran nothing and is no gate.
+//!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
 //! cost pair's (lane costfast1, [ruling costfast1-1]; tools/cost_rows.zig).
 //! The row map (tools/merge_gate_cost_rows.txt) says which changed paths
@@ -384,6 +399,14 @@ pub const Git = struct {
         const out = (try g.run(arena, &.{ "rev-parse", "--verify", "--quiet", try std.fmt.allocPrint(arena, "{s}^{{commit}}", .{rev}) })) orelse return null;
         const t = mem.trim(u8, out, " \t\r\n");
         return if (t.len == 40) t else null;
+    }
+
+    /// The git tree `rev` names (`<rev>^{tree}`), or null: a store console's
+    /// identity is a tree, not a commit (lane gate3).
+    pub fn treeOf(g: Git, arena: Allocator, rev: []const u8) !?[]const u8 {
+        const out = (try g.run(arena, &.{ "rev-parse", "--verify", "--quiet", try std.fmt.allocPrint(arena, "{s}^{{tree}}", .{rev}) })) orelse return null;
+        const t = mem.trim(u8, out, " \t\r\n");
+        return if (isFullSha(t)) t else null;
     }
 
     pub fn mergeBase(g: Git, arena: Allocator, a: []const u8, b: []const u8) !?[]const u8 {
@@ -1380,6 +1403,247 @@ fn gateShape(arena: Allocator, log: RemoteLog, inv: Invocation, kind: NativeKind
     return null;
 }
 
+// The release smoke from the console store (lane gate3; main's rulings
+// macwork1-3, gate3-1 and gate3-2). tmp/remote/console-store.sh keeps on
+// each pool Mac the release console a job built as published, keyed by its
+// git tree (~/crane-consoles/<tree40>/console: repl, repl.modes, SHA256SUMS
+// over them, BUILD_INFO). Its `smoke <tree40>` verb, run by a crane-remote
+// job in a mirror on that Mac, clones the entry, prints what it holds and
+// runs the clone on the smoke page - each line after `console-store: smoke: `:
+//
+//   tree <tree40> on <host>: ~/crane-consoles/<tree40>/console (<KEPT>)
+//   BUILD_INFO <each line of BUILD_INFO>
+//   SHA256SUMS <each line of SHA256SUMS>
+//   check <each line of `shasum -a 256 -c SHA256SUMS`>
+//   repl.modes <each line of repl.modes>
+//   run <the clone>/repl '<the smoke page>'
+//   <the repl's own output>
+//   the repl exited <rc>
+//
+// or `MISS ...` (this Mac's store has no console of the tree: nothing ran)
+// or `REFUSED: ...`, exiting non-zero. The console's identity is what the
+// store recorded when the job that built it kept it - BUILD_INFO's tree=
+// (with zig=) and SHA256SUMS - never the smoke job's own commit, which says
+// nothing about the bytes run (lesson
+// workflow-relocating-inputs-must-preserve-their-identity.md). So the job's
+// command is the verb alone, the script the one `console-store.sh install`
+// put on the Mac: beside any other command, a line could be anyone's.
+
+/// The store's script as `console-store.sh install` puts it on a pool Mac.
+const store_script = "crane-console-store.sh";
+/// The verb's line prefix.
+const store_line = "console-store: smoke: ";
+
+/// A segment naming the store script and then `smoke`.
+const StoreVerb = struct {
+    /// The words are exactly `[bash] <script> smoke <one argument>`.
+    exact: bool,
+    /// The script is the one in the Mac's home (`isInstalledStoreScript`).
+    installed: bool,
+    /// The word after `smoke`: the tree asked for.
+    arg: ?[]const u8,
+};
+
+fn storeVerbOf(words: []const []const u8) ?StoreVerb {
+    for (words, 0..) |w, i| {
+        if (!mem.eql(u8, std.fs.path.basename(w), store_script)) continue;
+        if (i + 1 >= words.len or !mem.eql(u8, words[i + 1], "smoke")) continue;
+        const lead = i == 0 or (i == 1 and (mem.eql(u8, words[0], "bash") or mem.eql(u8, words[0], "/bin/bash")));
+        const rest = words[i + 2 ..];
+        return .{ .exact = lead and rest.len == 1, .installed = isInstalledStoreScript(w), .arg = if (rest.len > 0) rest[0] else null };
+    }
+    return null;
+}
+
+/// `$HOME/`, `${HOME}/`, `~/` or `/Users/<user>/` + crane-console-store.sh.
+fn isInstalledStoreScript(p: []const u8) bool {
+    for ([_][]const u8{ "$HOME/", "${HOME}/", "~/" }) |pre| {
+        if (mem.startsWith(u8, p, pre) and mem.eql(u8, p[pre.len..], store_script)) return true;
+    }
+    const home = "/Users/";
+    if (!mem.startsWith(u8, p, home)) return false;
+    const rest = p[home.len..];
+    const slash = mem.indexOfScalar(u8, rest, '/') orelse return false;
+    return slash > 0 and mem.eql(u8, rest[slash + 1 ..], store_script);
+}
+
+/// `target_cpu=apple_m1`, with any `+feature`/`-feature` suffixes: the CPU
+/// the published consoles are built for (console-store.sh put's test).
+fn isAppleM1Cpu(l: []const u8) bool {
+    const head = "target_cpu=apple_m1";
+    if (!mem.startsWith(u8, l, head)) return false;
+    const rest = l[head.len..];
+    if (rest.len == 0) return true;
+    var it = mem.splitAny(u8, rest, "+-");
+    if (it.next().?.len != 0) return false; // the suffix starts with + or -
+    while (it.next()) |f| {
+        if (f.len == 0) return false;
+        for (f) |ch| if (!(std.ascii.isLower(ch) or std.ascii.isDigit(ch) or ch == '_')) return false;
+    }
+    return true;
+}
+
+/// The verb's lines in a job's output. Before its `run` line: the store
+/// entry's; after it, the repl's own output and the verb's last line.
+const StoreOutput = struct {
+    build_info: std.ArrayList(Found) = .empty,
+    sums: u32 = 0,
+    checks: std.ArrayList(Found) = .empty,
+    modes: std.ArrayList(Found) = .empty,
+    miss: ?Found = null,
+    refused: ?Found = null,
+    run: ?Found = null,
+    ran42: ?Found = null,
+    exited: ?Found = null,
+};
+
+fn storeOutput(arena: Allocator, body: []const u8, first_line: usize) !StoreOutput {
+    var out: StoreOutput = .{};
+    var n = first_line;
+    var lines = mem.splitScalar(u8, body, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        const f: Found = .{ .line_no = n, .line = l };
+        if (out.run == null) {
+            if (!mem.startsWith(u8, l, store_line)) continue;
+            const rest = l[store_line.len..];
+            if (mem.startsWith(u8, rest, "BUILD_INFO ")) {
+                try out.build_info.append(arena, f);
+            } else if (mem.startsWith(u8, rest, "SHA256SUMS ")) {
+                out.sums += 1;
+            } else if (mem.startsWith(u8, rest, "check ")) {
+                try out.checks.append(arena, f);
+            } else if (mem.startsWith(u8, rest, "repl.modes ")) {
+                try out.modes.append(arena, f);
+            } else if (mem.startsWith(u8, rest, "MISS ")) {
+                out.miss = f;
+            } else if (mem.startsWith(u8, rest, "REFUSED")) {
+                out.refused = f;
+            } else if (mem.startsWith(u8, rest, "run ")) out.run = f;
+            continue;
+        }
+        if (out.ran42 == null and isRan42(l)) out.ran42 = f;
+        if (mem.startsWith(u8, l, store_line ++ "the repl exited ")) out.exited = f;
+    }
+    return out;
+}
+
+/// The smoke a `console-store.sh smoke` job ran (lane gate3): a gate of
+/// its kind when the job ran the verb alone, on macOS, from a clean tree
+/// naming a commit, and the store had the console (a MISS ran none); it
+/// passes when BUILD_INFO names one tree= - the tree asked for - and a zig=
+/// ([ruling gate3-2]), the SHA256SUMS check holds for every file it lists,
+/// repl and repl.modes among them, repl.modes is the published console's
+/// (ReleaseSafe, apple_m1), and `ran 42` follows the run of the smoke page,
+/// whose repl exited 0. Which tree it stands for is `Context.storeStanding`'s.
+fn storeSmokeItem(arena: Allocator, file: []const u8, log: RemoteLog, verb: StoreVerb, alone: bool) !Item {
+    const out = try storeOutput(arena, log.body, log.body_line);
+    const arg = verb.arg orelse "";
+    const shape: ?[]const u8 = blk: {
+        if (!log.clean) break :blk try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
+        if (!isFullSha(log.tree)) break :blk "the header names no commit";
+        if (log.os == null or log.os.? != .macos) break :blk "not run on macOS: the store holds macOS release consoles";
+        if (!alone or !verb.exact) break :blk "a store smoke's command is the verb alone, `bash $HOME/crane-console-store.sh smoke <tree40>` - no prefix, no other command or argument, no pipe: beside anything else its lines could be anyone's";
+        if (!verb.installed) break :blk "the script is not the store's installed one ($HOME/crane-console-store.sh on the Mac, where `console-store.sh install` puts it)";
+        if (!isFullSha(arg)) break :blk try std.fmt.allocPrint(arena, "the verb's argument {s} is not a 40-hex git tree (`git rev-parse <tip>^{{tree}}`)", .{arg});
+        if (out.miss) |m| if (out.run == null) break :blk try std.fmt.allocPrint(arena, "a MISS ({s}): that Mac's store had no console of the tree, so no console ran", .{try shownLine(arena, file, m)});
+        break :blk null;
+    };
+    // BUILD_INFO's identity words: tree= (one) and zig=.
+    var trees: std.ArrayList([]const u8) = .empty;
+    var zig: ?[]const u8 = null;
+    for (out.build_info.items) |f| {
+        var words = mem.tokenizeScalar(u8, f.line[store_line.len + "BUILD_INFO ".len ..], ' ');
+        while (words.next()) |w| {
+            if (mem.startsWith(u8, w, "tree=")) {
+                const t = w["tree=".len..];
+                const seen = for (trees.items) |x| {
+                    if (mem.eql(u8, x, t)) break true;
+                } else false;
+                if (!seen) try trees.append(arena, t);
+            } else if (mem.startsWith(u8, w, "zig=")) zig = w["zig=".len..];
+        }
+    }
+    var problem: ?[]const u8 = shape;
+    if (problem == null) if (log.exit) |e| {
+        if (e != 0) problem = if (out.refused) |r|
+            try std.fmt.allocPrint(arena, "the job exited {d}: {s}", .{ e, try shownLine(arena, file, r) })
+        else
+            try std.fmt.allocPrint(arena, "the job exited {d}", .{e});
+    } else {
+        problem = "the log has no `crane-remote: exit` trailer (the job was killed, or the log is cut short)";
+    };
+    if (problem == null) {
+        if (out.build_info.items.len == 0) {
+            problem = "no `BUILD_INFO` line: the store console's identity was not printed";
+        } else if (trees.items.len == 0) {
+            problem = "BUILD_INFO names no tree=: a store console is known by the git tree its build recorded ([ruling gate3-2])";
+        } else if (trees.items.len > 1) {
+            problem = try std.fmt.allocPrint(arena, "BUILD_INFO names two trees ({s}, {s})", .{ trees.items[0], trees.items[1] });
+        } else if (!mem.eql(u8, trees.items[0], arg)) {
+            problem = try std.fmt.allocPrint(arena, "BUILD_INFO's tree={s} is not the tree the verb was asked for ({s})", .{ trees.items[0], arg });
+        } else if (zig == null or zig.?.len == 0 or mem.eql(u8, zig.?, "-")) {
+            problem = "BUILD_INFO names no zig= (the Zig that built the console: [ruling gate3-2])";
+        }
+    }
+    if (problem == null) {
+        if (out.checks.items.len == 0) {
+            problem = "no SHA256SUMS check (`check <file>: OK` lines): the bytes run were not shown to be the ones the store kept";
+        } else for (out.checks.items) |f| {
+            if (!mem.endsWith(u8, f.line, ": OK")) {
+                problem = try std.fmt.allocPrint(arena, "a failing SHA256SUMS check: {s}", .{try shownLine(arena, file, f)});
+                break;
+            }
+        }
+        if (problem == null and out.checks.items.len != out.sums) {
+            problem = try std.fmt.allocPrint(arena, "NOT RECONCILED: SHA256SUMS lists {d} file(s), and the check printed {d} line(s)", .{ out.sums, out.checks.items.len });
+        }
+        if (problem == null) for ([_][]const u8{ "repl", "repl.modes" }) |name| {
+            const want = try std.fmt.allocPrint(arena, "{s}check {s}: OK", .{ store_line, name });
+            const covered = for (out.checks.items) |f| {
+                if (mem.eql(u8, f.line, want)) break true;
+            } else false;
+            if (!covered) {
+                problem = try std.fmt.allocPrint(arena, "the SHA256SUMS check does not cover {s}", .{name});
+                break;
+            }
+        };
+    }
+    if (problem == null) {
+        var release = false;
+        var cpu = false;
+        for (out.modes.items) |f| {
+            const rest = f.line[store_line.len + "repl.modes ".len ..];
+            if (mem.startsWith(u8, rest, "optimize=root ReleaseSafe, Crane modules ReleaseSafe")) release = true;
+            if (isAppleM1Cpu(rest)) cpu = true;
+        }
+        if (!release) {
+            problem = "repl.modes is not the published console's: no `optimize=root ReleaseSafe, Crane modules ReleaseSafe` line";
+        } else if (!cpu) problem = "repl.modes is not the published console's: no `target_cpu=apple_m1` line (a console built for another CPU)";
+    }
+    if (problem == null) {
+        if (out.run) |r| {
+            if (mem.indexOf(u8, r.line, smoke_url) == null) {
+                problem = try std.fmt.allocPrint(arena, "the verb ran the console on another page than the smoke page: {s}", .{try shownLine(arena, file, r)});
+            } else if (out.ran42 == null) {
+                problem = "no line `ran 42` after the console's run";
+            } else if (out.exited) |x| {
+                const rc = mem.trim(u8, x.line[store_line.len + "the repl exited ".len ..], " ");
+                if (!mem.eql(u8, rc, "0")) problem = try std.fmt.allocPrint(arena, "the repl exited {s}", .{rc});
+            } else problem = "no `the repl exited` line: the run did not finish";
+        } else problem = "the verb never ran the console (no `run` line)";
+    }
+    var shown: std.ArrayList([]const u8) = .empty;
+    if (problem == null) {
+        for (out.build_info.items) |f| try shown.append(arena, try shownLine(arena, file, f));
+        for (out.checks.items) |f| try shown.append(arena, try shownLine(arena, file, f));
+        for (out.modes.items) |f| try shown.append(arena, try shownLine(arena, file, f));
+        try shown.append(arena, try shownLine(arena, file, out.ran42.?));
+    }
+    const console_tree: ?[]const u8 = if (trees.items.len == 1 and isFullSha(trees.items[0])) trees.items[0] else if (isFullSha(arg)) arg else null;
+    return .{ .kind = .smoke, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .shape = shape, .stamp = log.stamp, .order = 0, .store = true, .console_tree = console_tree };
+}
+
 /// Every gate a crane-remote log holds.
 pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const Item {
     var items: std.ArrayList(Item) = .empty;
@@ -1397,6 +1661,16 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
     // tree is one).
     var repl_built = false;
     var copies: std.ArrayList([]const u8) = .empty;
+    // A smoke run from the console store (lane gate3): the verb, which
+    // builds nothing.
+    var segments: usize = 0;
+    for (segs) |words| {
+        if (words.len > 0) segments += 1;
+    }
+    for (segs) |words| if (storeVerbOf(words)) |verb| {
+        try items.append(arena, try storeSmokeItem(arena, file, log, verb, segments == 1));
+        break;
+    };
     for (segs) |words| {
         if (try invocationOf(arena, words)) |inv| {
             try invs.append(arena, inv);
@@ -2988,6 +3262,7 @@ pub const Context = struct {
     /// Whether run `it` stands for the tip: from a train when it ran at a
     /// train's tree (lane gate2), else by `standing`.
     fn standingOf(c: *Context, it: Item) !Standing {
+        if (it.store) return c.storeStanding(it);
         if (c.trainAt(it.tree)) |t| {
             const short = t.tree[0..@min(10, t.tree.len)];
             if (!inTrainScope(it.kind, it.os)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at the train tree {s}: a train stands for a member's macOS native gate, macOS plain test-verify and release smoke only; {s} on {s} is the lane's own, at its tip", .{ short, kindName(it.kind), if (it.os) |o| @tagName(o) else "an unknown OS" }), .how = "" };
@@ -2995,6 +3270,31 @@ pub const Context = struct {
             return .{ .problem = null, .how = t.how };
         }
         return c.standing(it.tree, reachOf(it.kind));
+    }
+
+    /// Whether a smoke run from the console store stands for the tip (lane
+    /// gate3): only where its console's git tree is exactly the tree that
+    /// merges - the tip's own, or the tree of a train that stands for the
+    /// lane (main fast-forwards to it). No class of difference carries it,
+    /// docs included: the console was built from that tree and no other
+    /// (the brief; lesson debugging-a-mirrors-zig-out-snapshot-is-another-trees).
+    fn storeStanding(c: *Context, it: Item) !Standing {
+        const want = it.console_tree orelse return .{ .problem = "a store smoke that names no git tree", .how = "" };
+        const tip_tree = (try c.git.treeOf(c.arena, c.tip)) orelse
+            return .{ .problem = try std.fmt.allocPrint(c.arena, "the tip {s}'s git tree cannot be read, so whether the store console's tree {s} is the tree that merges cannot be told", .{ c.tip[0..10], want[0..12] }), .how = "" };
+        if (mem.eql(u8, want, tip_tree)) return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "a console from the store whose BUILD_INFO tree= is the tip's own git tree {s}", .{tip_tree[0..12]}) };
+        var others: std.ArrayList(u8) = .empty;
+        for (c.trains) |*t| {
+            const short = t.tree[0..@min(10, t.tree.len)];
+            const train_tree = (try c.git.treeOf(c.arena, t.tree)) orelse continue;
+            if (!mem.eql(u8, want, train_tree)) {
+                try others.print(c.arena, ", the train {s}'s {s}", .{ short, train_tree[0..12] });
+                continue;
+            }
+            if (t.problem) |p| return .{ .problem = try std.fmt.allocPrint(c.arena, "its console's tree {s} is the train {s}'s ({s}), and the train counts for no gate of the lane: {s}", .{ want[0..12], short, t.file, p }), .how = "" };
+            return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "{s}; a console from the store whose BUILD_INFO tree= is the train's git tree {s}", .{ t.how, train_tree[0..12] }) };
+        }
+        return .{ .problem = try std.fmt.allocPrint(c.arena, "the store console's tree {s} is not the tree that merges: the tip's git tree is {s}{s} (a store console stands only for exactly the tree it was built from)", .{ want[0..12], tip_tree[0..12], others.items }), .how = "" };
     }
 
     fn tipFiles(c: *Context) ![]const []const u8 {
