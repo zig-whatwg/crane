@@ -1206,6 +1206,19 @@ test "the repository's cases file is well formed" {
     try std.testing.expectEqualStrings("", try checkCases(cases));
 }
 
+test "a tool not implemented names the public issue that tracks it, never a lane" {
+    // The reason is published (results.json, the results site's MCP page):
+    // WebMCP is milestone 0.2, zig-whatwg/crane#55 (moved 2026-12-01).
+    var not_implemented: usize = 0;
+    for (tool_catalog) |entry| {
+        if ((entry.fixed orelse continue) != .not_implemented) continue;
+        not_implemented += 1;
+        try std.testing.expect(std.mem.indexOf(u8, entry.reason, "zig-whatwg/crane#55") != null);
+        try std.testing.expect(std.mem.indexOf(u8, entry.reason, "lane ") == null);
+    }
+    try std.testing.expectEqual(@as(usize, 2), not_implemented);
+}
+
 test "classifyTools and writeResultsJson produce valid structured summary JSON" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
