@@ -741,6 +741,6 @@ test "the first release's notes point at its changelog in place of a Changes sin
 test "the pool's hosts by their names since the 2026-12-15 rename are internal; the release targets' OS names are not" {
     for ([_][]const u8{ "timed on linux-1", "built on linux-2", "the macos-1 store", "macos-3 was slow", "a macos-2 window", "on server1", "chat3's queue" }) |t|
         try testing.expect(changes.leaks(t));
-    for ([_][]const u8{ "the linux-x86_64 archive", "crane-v0.2.0-macos-arm64.tar.gz", "macOS 13 and Linux" }) |t|
+    for ([_][]const u8{ "the linux-x86_64 archive", "crane-v9.8.7-macos-arm64.tar.gz", "macOS 13 and Linux" }) |t|
         try testing.expect(!changes.leaks(t));
 }
