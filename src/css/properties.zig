@@ -1328,7 +1328,12 @@ const infos: [Longhand.count]Info = blk: {
         .{ .longhand = .visibility, .inherited = true, .initial = Value.kw(.visible), .grammar = .keywords, .keywords = &.{ .visible, .hidden, .collapse } },
         .{ .longhand = .white_space_collapse, .inherited = true, .initial = Value.kw(.collapse), .grammar = .keywords, .keywords = &.{ .collapse, .discard, .preserve, .preserve_breaks, .preserve_spaces, .break_spaces } },
         .{ .longhand = .width, .inherited = false, .initial = Value.kw(.auto), .grammar = .size, .quirky_length = true },
-        .{ .longhand = .writing_mode, .inherited = true, .initial = Value.kw(.horizontal_tb), .grammar = .keywords, .keywords = &.{ .horizontal_tb, .vertical_rl, .vertical_lr, .sideways_rl, .sideways_lr } },
+        // CSS Writing Modes 4 §3.2.1.1: the obsolete SVG 1.1 values parse and
+        // keep their specified keyword - as Blink (css_parser_fast_paths.cc,
+        // kWritingMode) and WebKit (CSSProperties.json, writing-mode's
+        // "deprecated" values) keep it; Gecko aliases them at parse - and
+        // compute as the spec's table says (cascade.zig computeValue).
+        .{ .longhand = .writing_mode, .inherited = true, .initial = Value.kw(.horizontal_tb), .grammar = .keywords, .keywords = &.{ .horizontal_tb, .vertical_rl, .vertical_lr, .sideways_rl, .sideways_lr, .lr, .lr_tb, .rl, .rl_tb, .tb, .tb_rl } },
         .{ .longhand = .z_index, .inherited = false, .initial = Value.kw(.auto), .grammar = .z_index },
         // CSS UI4 §5.1.1; CSS Lists3 §3.3.
         .{ .longhand = .cursor, .inherited = true, .initial = Value.kw(.auto), .grammar = .cursor },

@@ -252,10 +252,21 @@ test "a transferable platform object is handed back, asked about with the caller
     try std.testing.expectEqual(&mock_ports[0], result.platform_objects[0]);
     try std.testing.expectEqual(@as(?*anyopaque, &marker), seen_check_data);
 
-    // Detached (q), and the same object twice, are DataCloneErrors.
+    // Already detached (q): HTML StructuredSerializeWithTransfer refuses it at
+    // step 5.2, after the serialization (step 2.4's note: transferring "needs
+    // to be able to throw first"), in the caller's transfer steps
+    // (dom.transferables.transfer) - so the engine hands it back, and the
+    // caller's check is what reports it detached ([ruling blk10-8];
+    // tests/v8/blk10_transfer_order_test.zig covers the whole path with real
+    // ports).
     const detached = try List.of("[q]");
     defer detached.deinit();
-    try std.testing.expectError(error.DataCloneError, v8.structured_serialization.structuredSerializeWithTransfer(realms[0], .{ .number = 1 }, detached.items, checkPorts, null, allocator));
+    var handed_back = try v8.structured_serialization.structuredSerializeWithTransfer(realms[0], .{ .number = 1 }, detached.items, checkPorts, null, allocator);
+    defer handed_back.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), handed_back.platform_objects.len);
+    try std.testing.expectEqual(&mock_ports[1], handed_back.platform_objects[0]);
+    try std.testing.expectEqual(runtime.TransferableState.detached, checkPorts(null, handed_back.platform_objects[0]));
+    // The same object twice is still a DataCloneError at step 2.3.
     const twice = try List.of("[p, p]");
     defer twice.deinit();
     try std.testing.expectError(error.DataCloneError, v8.structured_serialization.structuredSerializeWithTransfer(realms[0], .{ .number = 1 }, twice.items, checkPorts, null, allocator));

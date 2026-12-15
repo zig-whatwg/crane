@@ -2519,6 +2519,14 @@ const Builder = struct {
             .font_size => return Value.px(self.computeFontSize(v)),
             .font_weight => return .{ .number = self.computeFontWeight(v) },
             .font_width => return @import("font_width.zig").compute(v),
+            // CSS Writing Modes 4 §3.2.1.1: the obsolete SVG 1.1 values
+            // compute to horizontal-tb (lr, lr-tb, rl, rl-tb) and vertical-rl
+            // (tb, tb-rl).
+            .writing_mode => if (v == .keyword) switch (v.keyword) {
+                .lr, .lr_tb, .rl, .rl_tb => return Value.kw(.horizontal_tb),
+                .tb, .tb_rl => return Value.kw(.vertical_rl),
+                else => {},
+            },
             // CSS Text4 §8.2: normal is zero in the computed value.
             .letter_spacing => if (v.isKeyword(.normal)) return Value.px(0),
             // CSS Text4 §8.1: normal computes to zero before inheritance.
