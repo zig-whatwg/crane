@@ -734,7 +734,7 @@ test "Chrome's stderr: QUnit's TAP read back as QUnit's ids, a failure's first m
 // ---------------------------------------------------------------------------
 // Jasmine as web-test-runner runs it in its manual mode (Angular's own
 // `<target>_debug` targets; rules_browsers wtr/wtr.config.mjs): with no
-// session the page is a debug page, and web-test-runner-jasmine 0.2.0 adds
+// session the page is a debug page, and web-test-runner-jasmine (0.2.x) adds
 // its console reporter, which prints the whole run in one console.log at
 // the end - a character per spec ("." passed, "F" failed, "*" pending), then
 // "Failures:" with "N) <full name>" and each failed expectation's message

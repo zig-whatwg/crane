@@ -205,15 +205,17 @@ R=repos/zig-whatwg/crane
 N=$(gh api "$R/milestones?state=all" -q '.[] | select(.title=="X.Y") | .number')
 gh api -X PATCH "$R/milestones/$N" -f state=closed
 gh api "$R/milestones" -f title=X.Y.1 -f description="Patch releases of X.Y, from the X.Y branch"
-# Protect the release branch: changes only through reviewed pull requests, no force-push or deletion.
+# Protect the release branch: changes only through pull requests, no force-push or deletion.
 gh api -X PUT "$R/branches/X.Y/protection" --input - <<'JSON'
 {"required_status_checks": null, "enforce_admins": true,
- "required_pull_request_reviews": {"required_approving_review_count": 1},
+ "required_pull_request_reviews": {"required_approving_review_count": 0},
  "restrictions": null, "allow_force_pushes": false, "allow_deletions": false}
 JSON
 # Private vulnerability reporting, which SECURITY.md points to.
 gh api -X PUT "$R/private-vulnerability-reporting"
 ```
+
+The protection asks for no approving review (`required_approving_review_count: 0`, as main applied to `0.1` on 2026-12-15): with one maintainer, `enforce_admins` plus one required approval would block every patch release, since GitHub never lets an author approve their own pull request.
 
 ## Patch releases
 
