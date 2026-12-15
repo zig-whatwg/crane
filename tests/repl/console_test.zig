@@ -8,7 +8,7 @@ const testing = std.testing;
 const Browser = @import("browser").Browser;
 const engine = @import("engine");
 const printer = @import("console").printer;
-const clock = @import("clock");
+const give_up = @import("give_up");
 const Console = @import("repl").Console;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
@@ -243,12 +243,14 @@ test "an await that never settles returns after the console's deadline" {
     try f.init();
     defer f.deinit();
     f.console.deadline_ms = 300;
-    const start = clock.monotonicMillis();
+    // A lower bound only: the console waited its deadline (load cannot
+    // shorten that). That it stopped waiting at all is the line it printed;
+    // a console that never did would hang the test to the launcher's limit
+    // (tests/AGENTS.md, "Tests come first": no upper bound on time).
+    const asked: give_up.Elapsed = .start();
     const printed = try f.run("await new Promise(() => {})");
-    const waited = clock.monotonicMillis() - start;
-    try testing.expect(waited >= 300);
-    try testing.expect(waited < 10_000);
-    try testing.expect(std.mem.startsWith(u8, printed, "Promise {<pending>}"));
+    try asked.expectAtLeast(300, "the console's wait for a promise that never settles");
+    try testing.expect(std.mem.startsWith(u8, printed, "Promise {<pending>} (still pending after 300 ms: the console stopped waiting)"));
     // The console goes on: the abandoned evaluation is not waited for.
     try f.expect("2 + 2", "4\n");
 }
