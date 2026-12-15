@@ -21,6 +21,7 @@ const logpoints_mod = @import("logpoints.zig");
 const heap_snapshot_mod = @import("heap_snapshot.zig");
 const tools_mod = @import("tools.zig");
 const url_policy_mod = @import("url_policy.zig");
+const TickClock = @import("tick_clock.zig").TickClock;
 
 const log = std.log.scoped(.mcp);
 
@@ -443,6 +444,9 @@ pub const Session = struct {
     screenshot_format: ?[]const u8 = null,
     /// `--experimentalStructuredContent`: results carry structuredContent.
     experimental_structured_content: bool = false,
+    /// The server's clock (server.Options.clock): what the input tools'
+    /// locator measures its timeout on.
+    clock: TickClock = .{},
     /// Whether `--slim` mode is enabled (`navigate`, `evaluate`, `screenshot`).
     slim: bool = false,
     /// `--javascriptEvaluation` (server.Options.javascript_evaluation).

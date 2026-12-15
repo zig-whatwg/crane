@@ -13,18 +13,21 @@
 //! have made room for. Worker agents were never affected: their hosts pass
 //! their loops' sinks (worker_host.zig).
 //!
-//! Each test waits for the EVENT - the posted task ran on the Browser's
-//! thread, a worker's Atomics.notify resolved the window's waitAsync - with
-//! only a give-up, and posts it only while the Browser's own next engine
-//! deadline is further out than the give-up, so a pass is never the
-//! Browser waking for a reason of its own.
+//! Each test asserts the WAKE, counted, and then waits for the EVENT - the
+//! posted task ran on the Browser's thread, a worker's Atomics.notify
+//! resolved the window's waitAsync - with only a give-up (module give_up).
+//! The wake is the loop sink's notify count (TaskSink.Probe.notifies, a test
+//! build's): with no sink, the post notifies nothing and the task waits for
+//! the Browser's own next wake, which comes within the give-up anyway (V8's
+//! memory reducer, 30 s), so the event alone would pass; the count does not
+//! (tests/AGENTS.md, "Tests come first": order is counted, not timed).
 
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
-const platform = @import("platform");
+const give_up = @import("give_up");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 /// The engine adapter's test-build hooks (protocol_agents.zig TestHooks):
@@ -34,21 +37,14 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 extern fn crane_test_engine_task_runner(agent: *anyopaque) ?*anyopaque;
 extern fn crane_test_release_engine_task_runner(runner: *anyopaque) void;
 extern fn crane_test_post_engine_task(runner: *anyopaque, run: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;
-extern fn crane_test_next_engine_task_delay(agent: *anyopaque, nanoseconds: *u64) bool;
 
-const ms = std.time.ns_per_ms;
-/// How long the event may take to come, at most: the give-up.
-const give_up_ms: u64 = 10_000;
-/// The Browser's own next engine deadline must be at least this far out
-/// when the task is posted: past the give-up, with room.
-const quiet_ms: u64 = give_up_ms + 5_000;
-/// How long the Browser may take to become quiet, at most.
-const settle_ms: u64 = 120_000;
+/// The Browser's event loop and its sink (runtime.TaskSink, a module this
+/// directory does not import): the loop's wake, whose test-build probe
+/// counts every notify.
+const EventLoop = @typeInfo(@typeInfo(@FieldType(Browser, "event_loop")).optional.child).pointer.child;
+const LoopSink = @typeInfo(@typeInfo(@TypeOf(EventLoop.taskSink)).@"fn".return_type.?).pointer.child;
 
-fn nowMs() u64 {
-    return @intCast(@divTrunc(platform.monotonicNow().ns, ms));
-}
-
+/// A poll's pace while the test waits for an event: never a bound.
 fn sleepMs(n: u64) void {
     std.Io.sleep(testing.io, .fromMilliseconds(@intCast(n)), .awake) catch {};
 }
@@ -63,51 +59,24 @@ fn firstTab(host: *BrowserHost, allocator: std.mem.Allocator) !Browser.TabId {
 const AgentView = struct {
     runner: ?*anyopaque = null,
     thread: std.Thread.Id = 0,
-    /// The agent's next queued engine deadline, ns; null: none queued.
-    next_ns: ?u64 = null,
+    /// The loop's sink: the Browser's for its life.
+    sink: ?*LoopSink = null,
     take_runner: bool = false,
 
     fn read(ctx: ?*anyopaque, b: *Browser) void {
         const self: *AgentView = @ptrCast(@alignCast(ctx.?));
         const agent = b.getAgent() orelse return;
         self.thread = std.Thread.getCurrentId();
-        var ns: u64 = 0;
-        self.next_ns = if (crane_test_next_engine_task_delay(@ptrCast(agent), &ns)) ns else null;
+        self.sink = b.event_loop.?.taskSink();
         if (self.take_runner) self.runner = crane_test_engine_task_runner(@ptrCast(agent));
     }
 };
 
-/// Read the Browser's window agent (its call wakes the Browser, which runs
-/// any engine task already due before it sleeps again).
+/// Read the Browser's window agent, on its thread.
 fn view(host: *BrowserHost, take_runner: bool) !AgentView {
     var v: AgentView = .{ .take_runner = take_runner };
     try host.call(&v, AgentView.read);
     return v;
-}
-
-/// How long the Browser's turn after a read may take to end, at most: the
-/// read's call returns before the turn that ran it does, and a task posted
-/// meanwhile would be found by that turn rather than by a wake.
-const turn_end_ms: u64 = 1_000;
-
-/// Wait until the Browser's own next engine deadline is past `quiet_ms`
-/// (or none is queued) and the turn that read it has ended: each read wakes
-/// it, and a deadline due by then runs.
-fn waitQuiet(host: *BrowserHost) !void {
-    const start = nowMs();
-    while (nowMs() - start < settle_ms) {
-        const v = try view(host, false);
-        const next = v.next_ns orelse {
-            sleepMs(turn_end_ms);
-            return;
-        };
-        if (next >= quiet_ms * ms) {
-            sleepMs(turn_end_ms);
-            return;
-        }
-        sleepMs(next / ms + 50);
-    }
-    return error.BrowserNeverQuiet;
 }
 
 /// The probe a test thread posts: where and whether it ran.
@@ -122,14 +91,13 @@ const Probe = struct {
     }
 };
 
-/// Wait for `flag` with only a give-up.
-fn waitFor(flag: *const std.atomic.Value(bool)) bool {
-    const start = nowMs();
+/// Wait for `flag`, or fail naming `what` at the give-up limit.
+fn waitFor(flag: *const std.atomic.Value(bool), what: []const u8) !void {
+    const deadline: give_up.Deadline = .default();
     while (!flag.load(.acquire)) {
-        if (nowMs() - start >= give_up_ms) return false;
+        try deadline.check(what);
         sleepMs(10);
     }
-    return true;
 }
 
 test "an idle Browser runs a task another thread posts for its window agent's engine" {
@@ -143,15 +111,21 @@ test "an idle Browser runs a task another thread posts for its window agent's en
     const taken = try view(host, true);
     const runner = taken.runner orelse return error.NoRunner;
     defer crane_test_release_engine_task_runner(runner);
-    try waitQuiet(host);
+    const sink = taken.sink orelse return error.NoSink;
 
-    // From this thread - not the Browser's - with nothing else to wake it.
+    // From this thread - not the Browser's. The post's notify is this
+    // thread's own step, so the count moved by the time the post returns:
+    // the wake the engine protocol's contract asks for
+    // (engine_protocol.zig nextEngineTaskDelay).
     var probe: Probe = .{};
+    const notified_before = sink.probe.notifies.load(.acquire);
     crane_test_post_engine_task(runner, Probe.run, &probe);
-    if (!waitFor(&probe.ran)) {
-        std.debug.print("the task posted for the idle Browser's engine had not run after {d} ms\n", .{give_up_ms});
-        return error.PostedTaskNeverRan;
+    const notified_after = sink.probe.notifies.load(.acquire);
+    if (notified_after == notified_before) {
+        std.debug.print("the task posted for the Browser's engine from another thread notified its loop's sink 0 times\n", .{});
+        return error.PostWokeNoSink;
     }
+    try waitFor(&probe.ran, "the task posted for the Browser's engine");
     // It ran on the Browser's own thread, the agent's.
     try testing.expectEqual(@as(u64, @intCast(taken.thread)), probe.thread.load(.acquire));
 }
@@ -159,10 +133,11 @@ test "an idle Browser runs a task another thread posts for its window agent's en
 // ---- the reach: a window's Atomics.waitAsync, resolved by a worker ----
 
 /// A cross-origin isolated page (SharedArrayBuffer needs it) and its worker,
-/// served on the loopback. The worker asks the server when to notify and the
-/// page tells the server when its waitAsync resolves, so after the page is
-/// quiet the test reaches neither through the page: nothing but the
-/// notify's posted task can wake it.
+/// served on the loopback. The worker asks the server when to notify, and the
+/// page hands its waitAsync's resolution to the worker, which tells the
+/// server: after the page is armed nothing reaches the window - no call of
+/// the test's, no fetch of its own - but the notify's posted task, so the
+/// window loop's sink is notified by that alone.
 const Route = struct { path: []const u8, content_type: []const u8, headers: []const u8 = "", body: []const u8 };
 
 const coi_headers = "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n";
@@ -174,7 +149,7 @@ const page_html =
     \\globalThis.worker = new Worker('/worker.js');
     \\worker.onmessage = () => { document.title = 'armed'; };
     \\worker.postMessage(sab);
-    \\Atomics.waitAsync(cell, 0, 0).value.then((value) => fetch('/woke?' + value));
+    \\Atomics.waitAsync(cell, 0, 0).value.then((value) => worker.postMessage(value));
     \\</script>
 ;
 
@@ -185,7 +160,10 @@ const worker_js =
     \\    if (t === 'go') { Atomics.store(cell, 0, 1); Atomics.notify(cell, 0); } else setTimeout(poll, 100);
     \\  }, () => setTimeout(poll, 100));
     \\}
-    \\onmessage = (e) => { cell = new Int32Array(e.data); postMessage('armed'); poll(); };
+    \\onmessage = (e) => {
+    \\  if (typeof e.data === 'string') { fetch('/woke?' + e.data); return; }
+    \\  cell = new Int32Array(e.data); postMessage('armed'); poll();
+    \\};
 ;
 
 const routes = [_]Route{
@@ -297,16 +275,20 @@ test "an idle window's Atomics.waitAsync resolves when a worker notifies it" {
     allocator.free(committed);
     try testing.expect(try evaluateEquals(host, allocator, tab, "String(self.crossOriginIsolated)", "{\"type\":\"string\",\"value\":\"true\"}"));
     // The worker holds the buffer.
-    const armed_start = nowMs();
+    const armed: give_up.Deadline = .default();
     while (!try evaluateEquals(host, allocator, tab, "document.title", "{\"type\":\"string\",\"value\":\"armed\"}")) {
-        if (nowMs() - armed_start >= give_up_ms) return error.WorkerNeverArmed;
+        try armed.check("the worker's 'armed'");
         sleepMs(20);
     }
-    try waitQuiet(host);
+    const sink = (try view(host, false)).sink orelse return error.NoSink;
+    const notified_before = sink.probe.notifies.load(.acquire);
     // The worker's next ask is answered: it notifies, from its own thread.
     server.go.store(true, .release);
-    if (!waitFor(&server.woke)) {
-        std.debug.print("the idle window's waitAsync had not resolved {d} ms after its worker's notify was due\n", .{give_up_ms});
-        return error.WaitAsyncNeverResolved;
+    try waitFor(&server.woke, "the idle window's waitAsync, resolved by its worker's notify");
+    // The resolution's task woke the window's loop: nothing else notifies
+    // its sink meanwhile (above).
+    if (sink.probe.notifies.load(.acquire) == notified_before) {
+        std.debug.print("the worker's notify resolved the window's waitAsync with no notify of the window loop's sink: it ran on the Browser's own wake\n", .{});
+        return error.NotifyWokeNoSink;
     }
 }

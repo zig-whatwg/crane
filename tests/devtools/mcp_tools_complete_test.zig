@@ -153,7 +153,7 @@ test "mock_network and remove_network_mock: file body, upstream URL, diagnostics
 
     // Temp workspace directory for local mock files.
     const tmp_base = try platform.tempDirectory(a);
-    const work_dir = try std.fmt.allocPrint(a, "{s}/crane-mcp-mock-test-{d}", .{ tmp_base, platform.monotonicMillis() });
+    const work_dir = try std.fmt.allocPrint(a, "{s}/crane-mcp-mock-test-{d}", .{ tmp_base, @as(i64, std.c.getpid()) });
     try platform.makeDirectoryPath(platform.Str.from(work_dir));
     const roots = [_][]const u8{work_dir};
     try configureOptions(&h, .{ .category_network_mocks = true }, &roots);

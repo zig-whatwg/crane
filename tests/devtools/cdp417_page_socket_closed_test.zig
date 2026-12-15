@@ -30,14 +30,11 @@ const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
-
-/// How long any one wait lasts at most: a loaded host still answers well
-/// within it, and a hang fails the test instead of holding the launcher.
-const wait_ms: i64 = 20_000;
 
 const Fixture = struct {
     host: *BrowserHost,
@@ -137,16 +134,15 @@ const Arrival = union(enum) {
     nothing,
 };
 
-/// The next thing `client` receives, if it comes within `ms`.
-fn receiveWithin(client: *cdp.Client, ms: i64) !Arrival {
-    const deadline = platform.monotonicMillis() + ms;
+/// The next thing `client` receives, if it comes within the give-up limit.
+fn receiveWithin(client: *cdp.Client) !Arrival {
+    const deadline = give_up.Deadline.default();
     while (true) {
         // Something read already (a whole frame may wait in `pending`).
         if (client.queued.items.len == 0 and client.pending.items.len == 0) {
-            const left = deadline - platform.monotonicMillis();
-            if (left <= 0) return .nothing;
+            if (deadline.expired()) return .nothing;
             var ready: [1]std.posix.pollfd = .{.{ .fd = client.transport.socket.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
-            const n = std.posix.poll(&ready, @intCast(@min(left, 200))) catch 0;
+            const n = std.posix.poll(&ready, 200) catch 0;
             if (n == 0) continue;
         }
         const got = client.receive() catch |err| switch (err) {
@@ -165,7 +161,7 @@ fn receiveWithin(client: *cdp.Client, ms: i64) !Arrival {
 fn expectDetachedThenEnd(client: *cdp.Client, allocator: std.mem.Allocator, reasons: []const []const u8) !void {
     var seen: usize = 0;
     while (true) {
-        switch (try receiveWithin(client, wait_ms)) {
+        switch (try receiveWithin(client)) {
             .message => |text| {
                 defer allocator.free(text);
                 const parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
@@ -196,7 +192,7 @@ fn expectDetachedThenEnd(client: *cdp.Client, allocator: std.mem.Allocator, reas
             // Chrome sends none: ServerWrapper::Close ends the TCP connection.
             .close_frame => return error.CloseFrame,
             .nothing => {
-                std.debug.print("the page socket: {d} of {d} Inspector.detached and no end in {d} ms\n", .{ seen, reasons.len, wait_ms });
+                std.debug.print("the page socket: {d} of {d} Inspector.detached and no end in {d} ms\n", .{ seen, reasons.len, give_up.default_ms });
                 return error.NothingInTime;
             },
         }
@@ -387,10 +383,10 @@ fn openDescriptorCount() usize {
 
 /// The server's connection threads, once the closed connections' have ended.
 fn liveThreadsSettled(server: *devtools.Server, at_most: u32) u32 {
-    const deadline = platform.monotonicMillis() + wait_ms;
+    const deadline = give_up.Deadline.default();
     while (true) {
         const live = server.live_threads.load(.acquire);
-        if (live <= at_most or platform.monotonicMillis() >= deadline) return live;
+        if (live <= at_most or deadline.expired()) return live;
         platform.sleepThread(5 * std.time.ns_per_ms);
     }
 }

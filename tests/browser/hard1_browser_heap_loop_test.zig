@@ -10,16 +10,12 @@
 const std = @import("std");
 const testing = std.testing;
 const builtin = @import("builtin");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 
 fn engineOf(browser: *Browser) !@TypeOf(browser.scope.existingHeapEngine().?) {
     return browser.scope.existingHeapEngine() orelse error.NoHeap;
-}
-
-fn realNs() i64 {
-    return @intCast(platform.monotonicNow().ns);
 }
 
 test "a Browser's window loop holds what a task frees until the task ends" {
@@ -74,13 +70,19 @@ test "an idle Browser gives its heap's empty spans back" {
     for (blocks) |block| browser.scope.arena.destroyRaw(block, 112, 8);
 
     // The loop idles: past its idle delay (200 ms) and the spans' age
-    // (200 ms), its idle turns decommit them.
-    const began = realNs();
-    while (realNs() - began < 1_800 * std.time.ns_per_ms) _ = loop.runOnceBlocking(100);
-    const after = engine.stats().objects;
-    try testing.expect(after.spans_decommitted > 0);
-    // Back to within a span (at most 64 KiB, on any host) of the start.
-    try testing.expect(after.committed_span_bytes <= start + 64 * 1024);
+    // (200 ms), its idle turns decommit them - back to within a span (at
+    // most 64 KiB, on any host) of the start. The loop turns until they are,
+    // with only a give-up: how soon is the host's (lane count1).
+    const idled: give_up.Deadline = .default();
+    while (true) {
+        _ = loop.runOnceBlocking(100);
+        const now = engine.stats().objects;
+        if (now.spans_decommitted > 0 and now.committed_span_bytes <= start + 64 * 1024) break;
+        idled.check("the idle loop's decommit of the churned spans") catch |err| {
+            std.debug.print("decommitted {d} spans; committed {d} bytes, the start {d}\n", .{ now.spans_decommitted, now.committed_span_bytes, start });
+            return err;
+        };
+    }
 }
 
 test "an idle loop gives back a State span and a general bytes run 200 ms after they emptied, and new work clears the due time it had set" {
@@ -119,14 +121,19 @@ test "an idle loop gives back a State span and a general bytes run 200 ms after 
     try testing.expectEqual(@as(?u32, null), loop.heap_decommit_due_ms);
     try testing.expect(engine.stats().bytes.spans_empty >= 1);
 
-    // Idle 600 ms: past the loop's idle delay (200 ms) and the spans' age
-    // (200 ms), its idle turns decommit both.
-    const idle = realNs();
-    while (realNs() - idle < 600 * std.time.ns_per_ms) _ = loop.runOnceBlocking(40);
-    const after = engine.stats();
-    try testing.expectEqual(@as(usize, 0), after.bytes.spans_empty);
-    try testing.expect(after.bytes.spans_decommitted > before_bytes);
-    try testing.expect(after.objects.spans_decommitted > before_objects);
+    // Idle: past the loop's idle delay (200 ms) and the spans' age (200 ms),
+    // its idle turns decommit both. The loop turns until they have, with
+    // only a give-up (lane count1).
+    const idled: give_up.Deadline = .default();
+    while (true) {
+        _ = loop.runOnceBlocking(40);
+        const now = engine.stats();
+        if (now.bytes.spans_empty == 0 and now.bytes.spans_decommitted > before_bytes and now.objects.spans_decommitted > before_objects) break;
+        idled.check("the idle loop's decommit of the State span and the bytes run") catch |err| {
+            std.debug.print("bytes: {d} empty, {d} decommitted (before {d}); objects: {d} decommitted (before {d})\n", .{ now.bytes.spans_empty, now.bytes.spans_decommitted, before_bytes, now.objects.spans_decommitted, before_objects });
+            return err;
+        };
+    }
 }
 
 test "a Browser's heap runs the build's configuration, and the bug-finding one where the Browser asked for poisoned frees" {

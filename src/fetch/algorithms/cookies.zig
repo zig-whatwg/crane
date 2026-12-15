@@ -98,20 +98,55 @@ fn isTopLevelNavigation(request: *const InternalRequest) bool {
     return request.mode == .navigate and (request.destination == .document or request.main_frame_navigation);
 }
 
-/// Browser-shaped replacement for Fetch's six "determine the same-site
-/// mode" steps, not a literal transcription. The browsers retain Strict
-/// on same-site top-level navigation and permit Lax on cross-site safe
-/// top-level navigation (RFC 6265bis 5.8.3); Fetch steps 2-3 currently
-/// order those decisions differently and step 1 only admits GET/POST.
+/// Fetch "determine the same-site mode" for `request`: a browser-shaped
+/// replacement for its six steps, not a literal transcription. The browsers
+/// retain Strict on same-site top-level navigation and permit Lax on
+/// cross-site safe top-level navigation (RFC 6265bis 5.8.3); Fetch steps 2-3
+/// currently order those decisions differently and step 1 only admits
+/// GET/POST.
 /// Keep site and navigation separate, as Chromium does in
 /// ComputeSameSiteContextForRequest:
 /// https://github.com/chromium/chromium/blob/main/net/cookies/cookie_util.cc
-/// The missing captured client/ancestor facts are tracked below.
 fn sameSiteMode(allocator: Allocator, request: *const InternalRequest) !cookiestore.SameSiteMode {
     const top_level = isTopLevelNavigation(request);
-    // TODO (cookies lane Q3, 2026-10-12): navigation must populate this
-    // initiator, mode/destination and method. The settings/navigation lane
-    // owns those captured facts; do not infer them from a live Window here.
+    // Fetch step 4: "If request's client's has cross-site ancestor is true,
+    // then return "unset-or-less"" - RFC 6265bis 5.2: such a client's "site
+    // for cookies" (5.2.1) is an opaque origin, same-site with no URL, so its
+    // request is cross-site even to its own site, its navigation of itself
+    // included (GH #473; cookies/samesite/iframe.https.html "Cross-site
+    // navigating to cross-site fetches are cross-site",
+    // setcookie-navigation.https.html "Cross-site to cross-site iframe
+    // navigation ..."). Captured from the client when the request was made
+    // (InternalRequest.client_has_cross_site_ancestor), never read from a
+    // live Window here. Crane's cross-site mode is "none": a cookie without
+    // SameSite is Lax (the user's ruling, 2026-10-20). Chromium computes a
+    // frame's SiteForCookies from the frame tree
+    // (content/browser/renderer_host/render_frame_host_impl.cc
+    // ComputeIsolationInfoInternal: a subresource's walk starts at its
+    // frame, a subframe navigation's at the frame's parent, and any
+    // cross-site frame on the way leaves it null), and a null one is
+    // CROSS_SITE (net/cookies/cookie_util.cc ComputeSameSiteContext).
+    //
+    // A frame's navigation follows Chromium, not the step's text (golden
+    // rule 2: the browsers differ from the text, no newer spec; [ruling
+    // ss473-4]): the request's bit is the "has cross-site ancestor" of the
+    // initiator's origin nested in the navigated frame's container
+    // (HTMLIFrameElement crossSiteForCookies), so the navigated frame's
+    // parents count, not the initiator's. The two agree for a frame that
+    // navigates itself or that its parent navigates; for a frame another
+    // frame navigates by name, Chrome 157 (lane ss473's probe, top A) sent
+    // no Strict cookie when a sibling A frame navigated an A frame under a
+    // B frame to A ("case=i-target-under-cross-site-B-initiator-same-site
+    // cookie=None"), and sent it when an A frame under a B frame navigated
+    // an A child of the top to A ("case=ii-initiator-under-cross-site-B-
+    // target-same-site cookie='strict_a.test=1; lax_a.test=1'"). Firefox
+    // and Safari block third-party cookies there; only Chrome answers.
+    //
+    // A top-level navigation keeps its own rules (step 3 and below): its site
+    // for cookies is its URL's own - Chromium's main-frame navigation, which
+    // ComputeSameSiteContext makes SAME_SITE_STRICT for a same-site initiator
+    // whatever the initiator's ancestors.
+    if (!top_level and request.client_has_cross_site_ancestor) return .none;
     const origin = request.top_level_navigation_initiator_origin orelse switch (request.origin) {
         .origin => |origin| origin,
         // A user-agent request without a client starts at its own site.
@@ -142,9 +177,6 @@ fn sameSiteMode(allocator: Allocator, request: *const InternalRequest) !cookiest
         // navpreload and cross-site redirect").
         if (request.dropped_urls_site == .cross_site) same_site = false;
     }
-    // TODO (Q3): a client's cross-site ancestor makes its site for cookies
-    // opaque, even for a fetch to its own origin. That captured client fact
-    // does not yet exist on InternalRequest; settings/navigation owns it.
     if (same_site) return .strict_or_less;
     if (top_level) {
         // RFC 6265bis 5.8.3 step 3: safe top-level navigation permits Lax

@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const platform = @import("platform");
+const give_up = @import("give_up");
 const c = std.c;
 
 pub const Mode = enum(u8) {
@@ -16,7 +17,9 @@ pub const Mode = enum(u8) {
     close,
     /// Keeps the connection open and never answers (until `deinit`).
     stall,
-    /// Answers 200, but only `hold_ms` after the request arrived.
+    /// Answers 200, but only once the test calls `release` - or, with a
+    /// `hold_ms`, after that many 10 ms sleeps (a pace: a loaded host only
+    /// holds longer; no clock is read).
     hold,
 };
 
@@ -33,9 +36,12 @@ pub const Server = struct {
     listener: c.fd_t,
     port: u16,
     mode: std.atomic.Value(u8),
-    /// For `.hold`; set before the server's thread starts.
+    /// For `.hold`; set before the server's thread starts. 0: until
+    /// `release`.
     hold_ms: u64 = 0,
     stop: std.atomic.Value(bool) = .init(false),
+    /// `.hold`'s answers go (`release`).
+    released: std.atomic.Value(bool) = .init(false),
     /// Requests fully read so far.
     received: std.atomic.Value(u32) = .init(0),
     /// Answers sent so far.
@@ -86,11 +92,17 @@ pub const Server = struct {
         return std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/api/7/envelope/", .{self.port});
     }
 
-    /// Wait until `count` requests were read, or `timeout_ms` passed.
-    pub fn waitReceived(self: *Server, count: u32, timeout_ms: u64) bool {
-        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
+    /// `.hold` answers what it holds, and every later request at once.
+    pub fn release(self: *Server) void {
+        self.released.store(true, .release);
+    }
+
+    /// Wait until `count` requests were read, or the give-up limit
+    /// (give_up.default_ms) passed.
+    pub fn waitReceived(self: *Server, count: u32) bool {
+        const deadline = give_up.Deadline.default();
         while (self.received.load(.acquire) < count) {
-            if (platform.monotonicNow().ns >= until) return false;
+            if (deadline.expired()) return false;
             platform.sleepThread(10 * std.time.ns_per_ms);
         }
         return true;
@@ -169,10 +181,14 @@ pub const Server = struct {
                 try self.stalled.append(self.allocator, conn);
             },
             .hold => {
-                // Measured on the clock: a sleep can last far longer than asked
-                // (a pool host's macOS utility QoS stretches them).
-                const until = platform.monotonicNow().ns + self.hold_ms * std.time.ns_per_ms;
-                while (platform.monotonicNow().ns < until and !self.stop.load(.acquire)) platform.sleepThread(10 * std.time.ns_per_ms);
+                // Until released (or the server stops) - or, with a
+                // `hold_ms`, that many 10 ms sleeps: a pace, so a loaded host
+                // (a pool Mac's utility QoS stretches sleeps) only holds longer.
+                var sleeps: u64 = 0;
+                while (!self.released.load(.acquire) and !self.stop.load(.acquire)) : (sleeps += 1) {
+                    if (self.hold_ms != 0 and sleeps * 10 >= self.hold_ms) break;
+                    platform.sleepThread(10 * std.time.ns_per_ms);
+                }
                 self.answer(conn, "200 OK");
             },
         }

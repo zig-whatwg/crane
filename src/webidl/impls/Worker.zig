@@ -433,6 +433,10 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
         // Its cookie jar is needed by the script fetch itself, as well as
         // by the worker global that receives it after the response.
         .cookie_jar = creatorCookieJar(ctx),
+        // The outside settings' "has cross-site ancestor": the script
+        // request's same-site mode (Fetch "determine the same-site mode"
+        // step 4).
+        .client_has_cross_site_ancestor = worker_host.creatorHasCrossSiteAncestor(ctx),
         // The outside settings' policy container: its CSP decides whether
         // the script may be fetched at all.
         .policy_container = worker_host.creatorPolicyContainer(ctx),

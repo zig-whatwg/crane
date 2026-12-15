@@ -19,14 +19,13 @@
 
 const std = @import("std");
 const testing = std.testing;
-const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 const fixture = @import("f3_worker_fixture.zig");
 
 const Fixture = fixture.Fixture;
 const sessionOf = fixture.sessionOf;
 const startBusy = fixture.startBusy;
-const event_deadline_ms = fixture.event_deadline_ms;
 const LeakChecked = fixture.LeakChecked;
 
 test "F3a 1: a dedicated worker is created to the discoverers with Chrome's empty url and title, then attached on its page's session waiting, typed worker with its script URL as url and title" {
@@ -384,7 +383,7 @@ test "F3a 13: a nested dedicated worker attaches on its owner worker's session" 
 /// The target of type `target_type` whose URL is `url` in Target.getTargets,
 /// once it is listed (a round trip a try): its JSON. OWNED (`parsed`).
 fn awaitListed(fx: *Fixture, target_type: []const u8, url: []const u8) !struct { parsed: std.json.Parsed(std.json.Value), index: usize } {
-    const deadline = platform.monotonicMillis() + event_deadline_ms;
+    const deadline = give_up.Deadline.default();
     while (true) {
         const listed = try fx.call("Target.getTargets", "{}", "");
         for (cdp.at(listed.value, "result.targetInfos").?.array.items, 0..) |info, i| {
@@ -393,8 +392,8 @@ fn awaitListed(fx: *Fixture, target_type: []const u8, url: []const u8) !struct {
             return .{ .parsed = listed, .index = i };
         }
         listed.deinit();
-        if (platform.monotonicMillis() >= deadline) {
-            std.debug.print("no {s} at {s} in Target.getTargets in {d} ms\n", .{ target_type, url, event_deadline_ms });
+        if (deadline.expired()) {
+            std.debug.print("no {s} at {s} in Target.getTargets in {d} ms\n", .{ target_type, url, give_up.default_ms });
             return error.TargetNeverListed;
         }
     }
@@ -564,10 +563,10 @@ test "F3a 16b: a shared worker that closeTarget ends while a session's attach wa
 
     // The order the client reads them in: the answer, targetCrashed, the
     // detach on the browser session, targetDestroyed.
-    const deadline = platform.monotonicMillis() + event_deadline_ms;
+    const deadline = give_up.Deadline.default();
     const destroyed_at = while (true) {
         if (try indexOf(&fx, .{ .method = "Target.targetDestroyed", .session = "", .field = "params.targetId", .value = shared_id })) |i| break i;
-        if (platform.monotonicMillis() >= deadline) return error.EventNeverCame;
+        if (deadline.expired()) return error.EventNeverCame;
         const r = try fx.call("Browser.getVersion", "{}", "");
         r.deinit();
     };

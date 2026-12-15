@@ -50,6 +50,16 @@ Fetch the file, read the function, cite it in the commit. Take the DESIGN,
 never the code: the licences differ, and a copied function carries assumptions
 about refcounting, tracing and threading that this engine does not share.
 
+**Other engines' code: what the license allows** (the user, 2026-11-15; moved
+here from AGENTS.md on 2026-12-15 so that file stays under its 24 KB cap;
+AGENTS.md keeps the one-line rule). Reading their source is fine, and so is reproducing an algorithm a browser uses in Crane's own code ("you can reproduce this in Crane, just not directly copy/paste the original code"); cite the file and function you read. Copying (or translating statement by statement) is allowed ONLY where that file's license allows it in Crane, which is MIT-licensed ("unless the project's license allows for it ... if it is the preferred path"): check the license header of the exact upstream FILE, not the project's name.
+
+- **Permissive - BSD-2/BSD-3 (Chromium, V8, most of WebKit's Apple-copyright files), MIT, Apache-2.0:** copying is allowed when it is the preferred path, and the source is always cited (the user: "in those cases we should cite the source"): a comment at the copied block names the upstream repo, file path, revision and license, beside the upstream copyright line and license notice; the same source goes in `THIRD_PARTY_NOTICES.md` and in the commit message.
+- **Copyleft - LGPL (many older WebKit WebCore files, KHTML-derived), MPL 2.0 (Gecko), GPL:** never copy or translate; reproduce the algorithm only. These licenses would bind the copied code (and, for LGPL in a static build, the binary) to their terms.
+- When a file's license is unclear, treat it as copyleft and ask "main".
+
+For BEHAVIOUR, check all three browsers (Chrome, Firefox, Safari: wpt.fyi, their source, a probe), not Chrome alone - golden rule 2 decides between them.
+
 ## Engine work
 
 **Engine work** (V8 handle ownership, allocator lifetimes, teardown order, the
@@ -144,6 +154,11 @@ merge_gate never counts a run of these kinds from a train.
      ```
      zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log("ran", 6*7)</script>'
      ```
+     Or, when a Mac's store already holds the train tree's console (`tmp/remote/console-store.sh find <T>` prints a HIT; lane gate3, [rulings gate3-1, gate3-2]), the smoke builds nothing. Its job's whole command is the store's verb, with the train's git tree written out (`git rev-parse <T>^{tree}`; the host has no git):
+     ```
+     crane-remote.sh --os macos --wall=15 <mirror> 'bash $HOME/crane-console-store.sh smoke <tree40>'
+     ```
+     The verb checks the entry (BUILD_INFO's tree= and zig=, SHA256SUMS, repl.modes ReleaseSafe + apple_m1), runs a clone on the smoke page, and exits with the repl's status. merge_gate counts it only when tree= is exactly the train's git tree. If the job lands on a Mac without the console, it prints `MISS` and exits 1, and that log is no gate. Then `tmp/remote/console-store.sh get <T> <that host> <abs dir>` copies the console into that Mac's store (a Mac with the same toolchain only), and the verb runs again. Or build the smoke as above.
    - Merge nothing into main while they run. If main moves past the train, the train stands for nobody: rebuild it on main and run its jobs again.
 5. Copy the train's directory into each member's evidence, for example `cp -R wpt-results/lanes/train-<T10>/evidence wpt-results/lanes/<a>/evidence/train-<T10>`, and the same for b.
 6. Run merge_gate for each member: `merge_gate --lane=<a> --tip=<tipA>`, then b. Each must PASS. Its NOTE line says how the train stands, and the OK lines of the macOS gate, macOS plain verify and the smoke name "the train <T10> (members ...): the tree that merges".

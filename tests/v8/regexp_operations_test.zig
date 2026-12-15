@@ -32,7 +32,9 @@ const test_process = @import("test_process.zig");
 const runtime = @import("runtime");
 const protocol = @import("engine");
 const interfaces = @import("interfaces");
-const clock = @import("clock");
+const builtin = @import("builtin");
+const instruction_count = @import("instruction_count");
+
 const v8 = @import("v8");
 
 const WindowHost = struct {
@@ -313,14 +315,20 @@ test "a match past the backtrack limit is no match, and returns promptly" {
     // Under the limit the second alternative is reached; past it (~2^26
     // backtracks) the match fails as a whole, as Blink's ScriptRegexp does.
     try page.expectCaptures("^(?:(a+)+$|.*c)$", false, "aaaaaaaaaac", &.{ "aaaaaaaaaac", null });
-    const start = clock.monotonicMillis();
+    // The limit's 1,000,000 backtracks bound the work - counted, not timed
+    // (tests/AGENTS.md, "Tests come first").
+    var counter = try instruction_count.Counter.start();
+    defer counter.deinit();
     try page.expectNoMatch("^(?:(a+)+$|.*c)$", false, buffer[0..27]);
     try page.expectNoMatch("^((\\d+)*)$", false, "12345678901234567890123456789123456789z");
-    const elapsed = clock.monotonicMillis() - start;
-    if (elapsed > 2000) {
-        std.debug.print("two limited matches took {d} ms\n", .{elapsed});
-        return error.TooSlow;
-    }
+    const work = counter.read();
+    // Plain Debug, the pool (lane count1, 2026-12-14): 92,076,953 on Linux
+    // x86-64, 101,678,962 on macOS arm64 - the limit's work, which V8's own
+    // uninstrumented code does (the same under ThreadSanitizer). Ten times
+    // the limit, or no limit, is a billion and more.
+    const limit = instruction_count.budget(if (builtin.os.tag == .macos) 310_000_000 else 280_000_000);
+    std.debug.print("two limited matches: {d} instructions (bound {d})\n", .{ work, limit });
+    if (work > limit) return error.TooMuchWork;
     try page.expectCaptures("^((\\d+)*)$", false, "1234", &.{ "1234", "1234", "1234" });
 }
 

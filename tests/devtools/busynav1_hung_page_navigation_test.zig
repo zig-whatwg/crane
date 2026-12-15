@@ -42,7 +42,7 @@ const LeakChecked = fixture.LeakChecked;
 const Stream = stream_mod.Stream;
 const guard_ms = stream_mod.guard_ms;
 const sleepMs = stream_mod.sleepMs;
-const nowMs = stream_mod.nowMs;
+const give_up = @import("give_up");
 
 /// What a command thread does to the tab, and what came of it.
 const Command = struct {
@@ -125,9 +125,9 @@ fn browserCommandEnds(kind: @FieldType(Command, "kind"), hang_path: []const u8, 
     var other_buffer: [128]u8 = undefined;
     var command: Command = .{ .host = host, .allocator = allocator, .tab = tab, .kind = kind, .url = try site.url(&other_buffer, "/other.html") };
     defer if (command.landed) |u| allocator.free(u);
-    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
+    const deadline: give_up.Deadline = .start(guard_ms);
     const thread = try std.Thread.spawn(.{}, Command.run, .{&command});
-    while (!command.done.load(.acquire) and nowMs() < deadline) sleepMs(10);
+    while (!command.done.load(.acquire) and !deadline.expired()) sleepMs(10);
     if (!command.done.load(.acquire)) {
         std.debug.print("{s}: no answer before the give-up; stopping the host\n", .{@tagName(kind)});
         // Stopping the host stops the script, and the command ends.

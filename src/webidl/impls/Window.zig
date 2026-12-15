@@ -425,8 +425,8 @@ pub fn installHooks() void {
     // window keeps, or a new one (the rules for choosing a navigable).
     @import("dom").auxiliary_navigables.installTopLevelChooser(.{ .choose = &chooseTopLevelTraversable });
     // The user activation algorithms (src/html/user_activation.zig) keep a
-    // window's activation timestamps here.
-    @import("dom").user_activation_state.install(.{ .get = &userActivationTimestamps, .set = &setUserActivationTimestamps });
+    // window's activation timestamps here, on its Browser's clock.
+    @import("dom").user_activation_state.install(.{ .get = &userActivationTimestamps, .set = &setUserActivationTimestamps, .now = &userActivationNow });
     // The close watcher algorithms (src/html/close_watchers.zig) keep a
     // window's close watcher manager here.
     @import("dom").close_watcher_manager.install(.{ .of = &closeWatcherManager });
@@ -532,6 +532,16 @@ fn setUserActivationTimestamps(window: *runtime.Instance, timestamps: @import("d
     if (!isWindow(window)) return;
     const internal = getInternal(window) orelse return;
     internal.user_activation = timestamps;
+}
+
+/// dom.user_activation_state: now on `window`'s Browser's clock
+/// (`browser_clock`, the platform's own unless the Browser has one of its
+/// own), in milliseconds - the clock its activation timestamps are on (GH
+/// #462).
+fn userActivationNow(window: *runtime.Instance) ?f64 {
+    if (!isWindow(window)) return null;
+    const internal = getInternal(window) orelse return null;
+    return @as(f64, @floatFromInt(internal.browser_clock.monotonicNow().ns)) / std.time.ns_per_ms;
 }
 
 /// dom.close_watcher_manager: `window`'s close watcher manager.

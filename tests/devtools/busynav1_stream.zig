@@ -8,7 +8,7 @@
 //! (`guard_ms`), never what a test asserts ([rulings flk453-1, tests-1]).
 
 const std = @import("std");
-const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("busynav1_site.zig");
 
@@ -21,25 +21,21 @@ pub fn sleepMs(ms: u64) void {
     std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
 }
 
-pub fn nowMs() i64 {
-    return platform.monotonicMillis();
-}
-
 /// The messages of a DevTools client, in the order they came: the order the
 /// Browser's thread sent them in (one link per client).
 pub const Stream = struct {
     client: *cdp.Client,
     allocator: std.mem.Allocator,
-    /// Past it, `next` gives up.
-    deadline: i64 = 0,
+    /// Past it, `next` gives up (tests/support/give_up.zig).
+    deadline: give_up.Deadline,
 
     pub fn init(client: *cdp.Client, allocator: std.mem.Allocator) Stream {
-        return .{ .client = client, .allocator = allocator, .deadline = nowMs() + @as(i64, @intCast(guard_ms)) };
+        return .{ .client = client, .allocator = allocator, .deadline = .start(guard_ms) };
     }
 
     /// Give the next wait the whole give-up again.
     pub fn restart(self: *Stream) void {
-        self.deadline = nowMs() + @as(i64, @intCast(guard_ms));
+        self.deadline = .start(guard_ms);
     }
 
     /// The next message, OWNED; error.GaveUp once the give-up passed with
@@ -48,7 +44,7 @@ pub const Stream = struct {
     /// answer, in order.
     pub fn next(self: *Stream) !std.json.Parsed(std.json.Value) {
         while (self.client.queued.items.len == 0) {
-            if (nowMs() >= self.deadline) return error.GaveUp;
+            if (self.deadline.expired()) return error.GaveUp;
             const r = try self.client.call("Browser.getVersion", "{}", "");
             r.deinit();
             if (self.client.queued.items.len == 0) sleepMs(5);

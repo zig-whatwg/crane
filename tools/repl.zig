@@ -600,7 +600,8 @@ pub const Console = struct {
     pub fn init(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.Writer) Console {
         var self: Console = .{ .allocator = allocator, .browser = browser, .out = out, .selected = browser.hostTraversableId() };
         self.selected_tab.store(self.selected orelse 0, .release);
-        if (browser.getAgent()) |agent| self.script_abort.publish(agent);
+        // The abort's microtask bound is measured on the Browser's clock.
+        if (browser.getAgent()) |agent| self.script_abort.publish(agent, if (browser.event_loop) |loop| loop.browser_clock else .real);
         self.noteDocuments(false);
         return self;
     }

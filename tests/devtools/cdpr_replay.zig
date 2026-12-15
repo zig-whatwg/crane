@@ -245,6 +245,14 @@ pub const Site = struct {
     /// what a client sends a proxy (RFC 9112 3.2.2) - the site serving as
     /// one.
     proxied: std.atomic.Value(u32) = .init(0),
+    /// Set by a test before it navigates: the streamed pages' last chunk
+    /// waits for `streamed_released` instead of `streamed_gap_ms` - the
+    /// test orders what it checks before the body ends by holding it, not
+    /// by a bet on the host's speed (lane count1).
+    hold_streamed: std.atomic.Value(bool) = .init(false),
+    streamed_released: std.atomic.Value(bool) = .init(false),
+    /// The site is stopping: a held chunk goes.
+    stopping: std.atomic.Value(bool) = .init(false),
 
     pub const index_html =
         \\<!doctype html><title>replay</title><p id=x>hello</p><iframe name="vitest-iframe" src="/frame.html"></iframe><script src="/app.js"></script>
@@ -262,6 +270,7 @@ pub const Site = struct {
     /// Stop accepting, join, close - in that order - then wait out the
     /// requests being answered.
     pub fn stop(self: *Site) void {
+        self.stopping.store(true, .release);
         self.listener.stop();
         self.thread.?.join();
         self.listener.close();
@@ -297,7 +306,7 @@ pub const Site = struct {
     /// with the head, its last `streamed_gap_ms` later. `content_type`:
     /// `/streamed-charset.html` names its encoding (lane mcp1: a parser
     /// that knows the encoding up front decodes the first chunk at once).
-    fn answerStreamed(stream: std.Io.net.Stream, content_type: []const u8) !void {
+    fn answerStreamed(self: *Site, stream: std.Io.net.Stream, content_type: []const u8) !void {
         var output: [1024]u8 = undefined;
         var writer = stream.writer(std.testing.io, &output);
         const out = &writer.interface;
@@ -305,7 +314,10 @@ pub const Site = struct {
         const last = "<p id=last>last</p>";
         try out.print("HTTP/1.1 200 OK\r\nContent-Type: {s}\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{x}\r\n{s}\r\n", .{ content_type, first.len, first });
         try out.flush();
-        std.Io.sleep(std.testing.io, .fromMilliseconds(streamed_gap_ms), .awake) catch {};
+        if (self.hold_streamed.load(.acquire)) {
+            // Each look 5 ms apart: a pace, never a bound.
+            while (!self.streamed_released.load(.acquire) and !self.stopping.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch {};
+        } else std.Io.sleep(std.testing.io, .fromMilliseconds(streamed_gap_ms), .awake) catch {};
         try out.print("{x}\r\n{s}\r\n0\r\n\r\n", .{ last.len, last });
         try out.flush();
     }
@@ -331,8 +343,8 @@ pub const Site = struct {
             target = if (std.mem.indexOfScalar(u8, authority, '/')) |slash| authority[slash..] else "/";
         }
         const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
-        if (std.mem.eql(u8, path, "/streamed.html")) return answerStreamed(stream, "text/html");
-        if (std.mem.eql(u8, path, "/streamed-charset.html")) return answerStreamed(stream, "text/html; charset=utf-8");
+        if (std.mem.eql(u8, path, "/streamed.html")) return self.answerStreamed(stream, "text/html");
+        if (std.mem.eql(u8, path, "/streamed-charset.html")) return self.answerStreamed(stream, "text/html; charset=utf-8");
         const page: struct { status: u16 = 200, content_type: []const u8 = "text/html", body: []const u8 } =
             if (std.mem.eql(u8, path, "/"))
                 .{ .body = index_html }

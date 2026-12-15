@@ -90,6 +90,11 @@ pub const WorkerScriptFetchOptions = struct {
     /// The creator's Browser jar, valid for the fetch (BORROWED). Fetch's
     /// cookie steps use the locking http_integration entry points.
     cookie_jar: ?*@import("cookiestore").CookieJar = null,
+    /// The outside settings' "has cross-site ancestor" (HTML 8.1.3.2;
+    /// dom.global_settings.hasCrossSiteAncestorOf): the request's client's,
+    /// which Fetch "determine the same-site mode" step 4 reads - a worker
+    /// made under a cross-site ancestor fetches its script cross-site.
+    client_has_cross_site_ancestor: bool = false,
     /// Credentials mode
     credentials: CredentialsMode = .same_origin,
     /// Whether this is for importScripts (stricter rules apply)
@@ -429,8 +434,10 @@ pub fn workerScriptRequest(
     internal_request.network = options.network;
     // HTML "fetch a classic worker script" step 1: the client is the
     // outside settings. Its jar supplies Fetch 3.1.1/3.1.2, including
-    // Set-Cookie on the top-level script response before the worker starts.
+    // Set-Cookie on the top-level script response before the worker starts,
+    // with the same-site mode its "has cross-site ancestor" gives.
     internal_request.cookie_jar = options.cookie_jar;
+    internal_request.client_has_cross_site_ancestor = options.client_has_cross_site_ancestor;
 
     // Set credentials mode
     internal_request.credentials_mode = switch (options.credentials) {
@@ -835,6 +842,11 @@ pub const ServiceWorkerFetchOptions = struct {
     cookie_jar: ?*fetch.internal.CookieJar = null,
     network: ?*fetch.network.NetworkContext = null,
     blob_url_store: ?*anyopaque = null,
+    /// The client's "has cross-site ancestor" (HTML 8.1.3.2): Fetch
+    /// "determine the same-site mode" step 4 makes the request cross-site
+    /// when it is true - a registration a frame under a cross-site ancestor
+    /// makes, a partitioned service worker's imports.
+    client_has_cross_site_ancestor: bool = false,
     /// Fetch "determine the network partition key" for the request: its
     /// service worker's top-level site, serialized (BORROWED; copied into
     /// the request). It selects the HTTP cache partition the script is
@@ -945,6 +957,7 @@ pub fn serviceWorkerScriptRequest(allocator: Allocator, url: []const u8, options
         request.setPolicyContainer(try container.clone(allocator));
     }
     request.cookie_jar = options.cookie_jar;
+    request.client_has_cross_site_ancestor = options.client_has_cross_site_ancestor;
     request.network = options.network;
     request.blob_url_store = options.blob_url_store;
     if (options.network_partition_key) |key| request.network_partition_key = try allocator.dupe(u8, key);
