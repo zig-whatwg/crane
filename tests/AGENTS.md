@@ -383,9 +383,19 @@ before it lands, not after it has an owner-less bug.
 ```bash
 # The changed test files, computed in the checkout (a pool mirror has no .git):
 files=$(git diff --name-only --diff-filter=AMR main...HEAD -- 'tests/*_test.zig' ':!tests/wpt' | paste -sd, -)
-crane-remote.sh <mirror> "zig build test-verify -j2 -Dverify-files=$files"                    # 10 in one process, 5 alone
-crane-remote.sh <mirror> "zig build test-verify -j2 -Dverify-files=$files -Dsanitize-thread"  # once under ThreadSanitizer
+crane-remote.sh <mirror> "zig build test-verify -j2 -Dverify-files=$files"                    # 10 in one process, 5 alone: both OSes
+crane-remote.sh <mirror> "zig build test-verify -j2 -Dverify-files=$files -Dsanitize-thread"  # once under ThreadSanitizer: Linux; macOS only for a macOS-specific diff
 ```
+
+**ThreadSanitizer runs on Linux, and on macOS only for macOS-specific code** (the user, 2026-12-14 2:23 PM ET: "4 yes"; lane gate2, [ruling gate2-1]).
+- The plain run is on both OSes.
+- The sanitizer run is on Linux for every branch.
+- It runs on macOS as well only when the branch's diff touches code that runs on macOS alone, code Linux's sanitizer never executes. That code is:
+  - a path on `tools/merge_gate_macos_paths.txt`. This is main's list, read at the merge base: the darwin adapter, platform code with macOS-only paths, curl's Darwin threading, V8's macOS archives, crash_handler's Mach-O walk, and the tests with a macOS-only path;
+  - or an added or removed code line that names a token of an OS branch or an Apple interface: `os.tag`, `isDarwin`, `__APPLE__`, `linkFramework`, a Mach call, and so on.
+- `merge_gate --verify-plan --tip=<sha>` prints the files and whether macOS needs its sanitizer run, and merge_gate requires exactly that. With no list at the merge base, both OSes.
+- Why: a macOS TSan verify was the Macs' largest root, at 13.8-25.5 GB (tmp/research/sched/, W6).
+- A merge train runs macOS plain verify once for its members, with `-Dverify-files` naming each member's changed tests (docs/agents/working-on-crane.md, "The merge train").
 
 Every test of those files prints `VERIFY PASS <test>: batched 10/10 in one
 process, alone 5/5`; any other run (fail, crash, timeout, leak, logged error, a

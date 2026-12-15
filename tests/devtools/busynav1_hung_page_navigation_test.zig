@@ -12,35 +12,37 @@
 //! shares its thread, so the script is stopped - its tab's, never another's
 //! ([ruling busynav1-1]). Before the fix the command waited behind the
 //! script for good. The pages are busynav1_site.zig's.
+//!
+//! What the tests assert, never in time (GH #453, [rulings flk453-2,
+//! tests-1]): the command ends before the give-up (`guard_ms`; before the
+//! fix it never did), the tab shows the page it should, and - read in the
+//! order the Browser's thread made it, one DevTools session's stream
+//! (busynav1_stream.zig) - the stopped script's task is the old page's last
+//! before the commit: once the test has seen it start, no task of the old
+//! page starts before the new document commits, nor after. The hang watch's
+//! second is a product deadline on the commanding thread's real clock
+//! (BrowserHost.watchHang's waitSignal, the devtools thread's
+//! Server.watchNavigate): no Browser clock a test can stand still reaches it - the
+//! testing platform's virtual clock drives the event loop's timers and idle
+//! periods only (EventLoop step 3a) - so the tests let it run, and assert
+//! only what it leads to.
 
 const std = @import("std");
 const testing = std.testing;
-const platform = @import("platform");
 const browser_mod = @import("browser");
+const cdp = @import("cdp_client.zig");
 const fixture = @import("f3_worker_fixture.zig");
 const site_mod = @import("busynav1_site.zig");
+const stream_mod = @import("busynav1_stream.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
 const Site = site_mod.Site;
 const LeakChecked = fixture.LeakChecked;
-
-/// How long the browser's navigation away from a script that never yields
-/// may take, the new page's load included: the hang watch's second, and
-/// room for a loaded host.
-const bound_ms: i64 = 6_000;
-/// How long the test waits for the command at all before it calls it a
-/// hang: past it the host is stopped (which stops the script) to free the
-/// caller.
-const guard_ms: i64 = 15_000;
-
-fn sleepMs(ms: u64) void {
-    std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
-}
-
-fn nowMs() i64 {
-    return platform.monotonicMillis();
-}
+const Stream = stream_mod.Stream;
+const guard_ms = stream_mod.guard_ms;
+const sleepMs = stream_mod.sleepMs;
+const nowMs = stream_mod.nowMs;
 
 /// What a command thread does to the tab, and what came of it.
 const Command = struct {
@@ -56,7 +58,7 @@ const Command = struct {
 
     fn run(self: *Command) void {
         defer self.done.store(true, .release);
-        const options: BrowserHost.NavigateOptions = .{ .wait = .complete, .timeout_ms = @intCast(guard_ms) };
+        const options: BrowserHost.NavigateOptions = .{ .wait = .complete, .timeout_ms = guard_ms };
         self.result = switch (self.kind) {
             .navigate => if (self.host.navigate(self.allocator, self.tab, self.url, options)) |u| self.keep(u) else |err| err,
             .reload => if (self.host.reload(self.allocator, self.tab, options)) |u| self.keep(u) else |err| err,
@@ -69,49 +71,83 @@ const Command = struct {
     }
 };
 
+/// After a command that ended on a document at `to` (a path): how many of
+/// the old page's tasks started before the main frame committed it, and
+/// after. A Runtime.evaluate on the page's session is the fence: its answer
+/// comes after everything the Browser's thread sent the session before it
+/// ran (one link, first in first out), and the old page has none left to
+/// run then. error.NoCommit when the stream holds no commit to `to`.
+fn tasksAroundCommit(stream: *Stream, session: []const u8, to: []const u8) !struct { before: u32, after: u32 } {
+    const fence = try stream.client.call("Runtime.evaluate", "{\"expression\":\"0\"}", session);
+    fence.deinit();
+    var before: u32 = 0;
+    var after: u32 = 0;
+    var committed = false;
+    for (stream.client.queued.items) |text| {
+        const message = try std.json.parseFromSlice(std.json.Value, stream.allocator, text, .{});
+        defer message.deinit();
+        const v = message.value;
+        if (stream_mod.taskOf(v) != null) {
+            if (committed) after += 1 else before += 1;
+            continue;
+        }
+        if (stream_mod.isEvent(v, "Page.frameNavigated") and stream_mod.endsWithAt(v, "params.frame.url", to) and cdp.at(v, "params.frame.parentId") == null) committed = true;
+    }
+    stream.dropInHand();
+    if (!committed) return error.NoCommit;
+    return .{ .before = before, .after = after };
+}
+
 /// A tab on `hang_path` (after /other.html when `kind` is back), its script
-/// looping; then `kind` from another thread, as WebDriver's thread does:
-/// it returns within the bound, and the tab shows `expect_path`.
+/// looping; then `kind` from another thread, as WebDriver's thread does: it
+/// ends, the tab shows `expect_path`, and the looping task was the old
+/// page's last.
 fn browserCommandEnds(kind: @FieldType(Command, "kind"), hang_path: []const u8, expect_path: []const u8) !void {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    const host = try BrowserHost.start(allocator, .{});
-    var stopped = false;
-    defer if (!stopped) host.stop();
-    const tab = try host.createTab(.{});
+    var fx = try fixture.Fixture.open(allocator, .{});
+    var closed = false;
+    defer if (!closed) fx.close();
+    try stream_mod.observe(fx.client.?, fx.page_session);
+    const host = fx.host;
+    const tab = fx.tab;
 
     var url_buffer: [128]u8 = undefined;
-    if (kind == .back) allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = 30_000 }));
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, hang_path), .{ .wait = .complete, .timeout_ms = 30_000 }));
-    // The script loops from 50 ms after the load.
-    sleepMs(300);
+    if (kind == .back) allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, hang_path), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    // The script loops from 50 ms after the load: its task has started.
+    var stream: Stream = .init(fx.client.?, allocator);
+    try stream.untilChainZero(1);
 
     var other_buffer: [128]u8 = undefined;
     var command: Command = .{ .host = host, .allocator = allocator, .tab = tab, .kind = kind, .url = try site.url(&other_buffer, "/other.html") };
     defer if (command.landed) |u| allocator.free(u);
-    const start = nowMs();
+    const deadline = nowMs() + @as(i64, @intCast(guard_ms));
     const thread = try std.Thread.spawn(.{}, Command.run, .{&command});
-    while (!command.done.load(.acquire) and nowMs() - start < guard_ms) sleepMs(10);
+    while (!command.done.load(.acquire) and nowMs() < deadline) sleepMs(10);
     if (!command.done.load(.acquire)) {
-        std.debug.print("{s}: no answer after {d} ms; stopping the host\n", .{ @tagName(kind), nowMs() - start });
+        std.debug.print("{s}: no answer before the give-up; stopping the host\n", .{@tagName(kind)});
         // Stopping the host stops the script, and the command ends.
-        host.stop();
-        stopped = true;
+        fx.close();
+        closed = true;
         thread.join();
         return error.CommandHung;
     }
     thread.join();
-    const took = nowMs() - start;
-    if (took > bound_ms) std.debug.print("{s}: answered after {d} ms\n", .{ @tagName(kind), took });
     try command.result;
-    try testing.expect(took <= bound_ms);
     const shown = try host.tabUrl(allocator, tab);
     defer allocator.free(shown);
     if (!std.mem.endsWith(u8, shown, expect_path)) std.debug.print("{s}: the tab shows {s}\n", .{ @tagName(kind), shown });
     try testing.expect(std.mem.endsWith(u8, shown, expect_path));
+    // The stopped task was the old page's last: none of its tasks started
+    // after it, before the commit or after.
+    const tasks = try tasksAroundCommit(&stream, fx.page_session, expect_path);
+    if (tasks.before != 0 or tasks.after != 0) std.debug.print("{s}: the old page's tasks after its stopped one: {d} before the commit, {d} after it\n", .{ @tagName(kind), tasks.before, tasks.after });
+    try testing.expectEqual(@as(u32, 0), tasks.before);
+    try testing.expectEqual(@as(u32, 0), tasks.after);
 }
 
 test "hung page 1: the address bar navigates away from a tab whose script never yields - the script is stopped and the new page loads" {
@@ -132,20 +168,27 @@ test "hung page 4: the address bar of one tab never stops another tab's script t
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    const host = try BrowserHost.start(allocator, .{});
-    defer host.stop();
-    const busy = try host.createTab(.{});
+    var fx = try fixture.Fixture.open(allocator, .{});
+    defer fx.close();
+    try stream_mod.observe(fx.client.?, fx.page_session);
+    const host = fx.host;
+    // The observed tab is the busy one; the navigated one is another.
+    const busy = fx.tab;
     const tab = try host.createTab(.{});
     var url_buffer: [128]u8 = undefined;
-    allocator.free(try host.navigate(allocator, busy, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = 30_000 }));
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = 30_000 }));
-    // The busy tab's task runs 1.5 s, then says it finished: past the
-    // watch's second, but it is not the navigated tab's script.
-    const started = try host.evaluate(allocator, busy, "setTimeout(() => { const end = performance.now() + 1500; while (performance.now() < end) {} window.finished = true; }, 0), 'armed'", .{}, 10_000);
+    allocator.free(try host.navigate(allocator, busy, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    var stream: Stream = .init(fx.client.?, allocator);
+    stream.dropInHand();
+    // The busy tab's task runs 3 s, then says it finished: past the watch's
+    // second, but it is not the navigated tab's script. Its start is logged,
+    // so the navigation starts while it runs.
+    const source = std.fmt.comptimePrint("setTimeout(() => {{ console.log('{s}', 0); const end = performance.now() + 3000; while (performance.now() < end) {{}} window.finished = true; }}, 0), 'armed'", .{site_mod.task_log});
+    const started = try host.evaluate(allocator, busy, source, .{}, guard_ms);
     started.deinit(allocator);
-    sleepMs(100);
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html?again"), .{ .wait = .complete, .timeout_ms = 30_000 }));
-    const finished = try host.evaluate(allocator, busy, "String(window.finished)", .{}, 10_000);
+    try stream.untilChainZero(1);
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html?again"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    const finished = try host.evaluate(allocator, busy, "String(window.finished)", .{}, guard_ms);
     defer finished.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"true\"}", finished.json);
 }

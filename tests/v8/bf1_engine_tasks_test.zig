@@ -1,4 +1,6 @@
-//! A sleeping worker needs the next foreground deadline and a posted wake.
+//! A sleeping worker needs the next foreground deadline and a wake: the
+//! engine notifies its sink - a bare notify, no task ([ruling oom422-9]) -
+//! which a loop sees through the wake word it read before its turn looked.
 const std = @import("std");
 const test_process = @import("test_process.zig");
 const runtime = @import("runtime");
@@ -47,6 +49,7 @@ fn check() !void {
         try drain(sink);
         // V8 can have its own delayed memory-reducer work queued already.
         // The waitAsync deadline below must become the next runnable task.
+        const wake_before = sink.wakeWord();
         try engine.runClassicScript(realm, .{ .utf8 =
             \\globalThis.finished = false;
             \\Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
@@ -55,13 +58,17 @@ fn check() !void {
         const delay = nextDelay(agent);
         try std.testing.expect(delay != null);
         try std.testing.expect(delay.? <= 100 * std.time.ns_per_ms);
-        try std.testing.expect(sink.hasPosted());
+        // The engine's task notified the sink, and left nothing in it.
+        try std.testing.expect(sink.wakeWord() != wake_before);
+        try std.testing.expect(!sink.hasPosted());
         try std.testing.expectEqual(@as(u32, 2), sink.refs.load(.acquire));
         const limit = clock.monotonicMillis() + 5000;
         while (true) {
+            // A loop's turn: the word first, then the look.
+            const seen = sink.wakeWord();
             try drain(sink);
             const remaining = nextDelay(agent) orelse return error.LostWaitAsyncDeadline;
-            sink.waitForWork(remaining);
+            sink.waitForWorkSince(seen, remaining);
             while (engine.runEngineTasks(agent)) {}
             try engine.performMicrotaskCheckpoint(agent);
             const text = try engine.evaluateClassicScriptToString(realm, .{ .utf8 = "finished" }, "", null, std.testing.allocator, reporter);
@@ -77,7 +84,7 @@ fn check() !void {
         ffi.v8_Isolate_CloseForegroundTasks(@ptrCast(agent));
         try std.testing.expectEqual(@as(?u64, null), nextDelay(agent));
     }
-    // The agent releases its owned wake target, even with queued no-op wakes.
+    // The agent releases its owned wake target.
     try std.testing.expectEqual(@as(u32, 1), sink.refs.load(.acquire));
 }
 
@@ -129,13 +136,17 @@ fn raceTeardown(comptime can_block: bool) !void {
             }
         };
         var counts: Counts = .{};
+        const seen = sink.wakeWord();
         // The foreign thread holds only the runner, never an isolate pointer.
         const posting = try std.Thread.spawn(.{}, Counts.post, .{ runner, &counts });
         var joined = false;
         defer if (!joined) posting.join();
         while (!counts.first.load(.acquire)) std.Thread.yield() catch {};
-        sink.waitForWork(std.time.ns_per_s);
-        try std.testing.expect(sink.hasPosted());
+        // The first post's wake - a notify, under the runner's lock before
+        // its post returned - has moved the word: the wait ends at once.
+        sink.waitForWorkSince(seen, std.time.ns_per_s);
+        try std.testing.expect(sink.wakeWord() != seen);
+        try std.testing.expect(!sink.hasPosted());
         try std.testing.expectEqual(@as(?u64, 0), nextDelay(agent));
         engine.destroyAgent(agent);
         agent_live = false;

@@ -20,15 +20,19 @@
 //!   sentinel intersects at once, so the page fetches the next page of 25
 //!   posts (each with an image) back to back, its document growing.
 //! - `/mixed.html`: all of the above at once.
-//! - `/heavy.html`: 4 setTimeout(0) chains whose every task runs 500 ms - a
-//!   page whose tasks each return, but whose queue always holds about 2 s
-//!   of them.
-//! - `/heavy-log.html`: /heavy.html whose every task, and its pagehide,
-//!   notes in sessionStorage's `log` what it sees - its time (Date.now()),
-//!   location.pathname, document.title, whether `document` is still the
-//!   Document it loaded with, its readiness - for the next page of the tab
-//!   to read.
-//! - `/hang.html`: a page whose script, 50 ms after its load, never returns.
+//! - `/heavy.html`: `heavy_chains` setTimeout(0) chains whose every task runs
+//!   500 ms - a page whose tasks each return, but whose queue always holds
+//!   one task of each chain. Each task logs its chain to the console as it
+//!   starts (`console.log("busynav1-task", chain)`), so a DevTools session
+//!   with Runtime enabled sees every task's start in the order the Browser
+//!   ran it, among the navigation's events (GH #453).
+//! - `/heavy-log.html`: 4 such chains whose every task, and its pagehide,
+//!   notes in sessionStorage's `log` what it sees - location.pathname,
+//!   document.title, whether `document` is still the Document it loaded
+//!   with, its readiness - for the next page of the tab to read; each task
+//!   logs its start to the console as /heavy.html's do.
+//! - `/hang.html`: a page whose script, 50 ms after its load, never returns;
+//!   that task logs its start as /heavy.html's tasks do (chain 0).
 //! - `/hang-once.html`: the same the first time the tab loads it (its
 //!   sessionStorage remembers), a plain page after.
 //! - `/data?..`: a short text; `/slow?..`: the same after 100 ms;
@@ -97,9 +101,20 @@ const feed_js =
     \\})();
 ;
 
-const heavy_js =
-    \\for (let i = 0; i < 4; i++) { (function f() { const end = performance.now() + 500; while (performance.now() < end) {} window.n = (window.n || 0) + 1; setTimeout(f, 0); })(); }
-;
+/// How many chains /heavy.html runs: its queue always holds one task of
+/// each, so a step that waits for the page's queued tasks waits for this
+/// many of them.
+pub const heavy_chains = 12;
+
+/// The console message each task of /heavy.html and /heavy-log.html logs as
+/// it starts, before its chain's index.
+pub const task_log = "busynav1-task";
+
+/// Each chain is started by a task of its own, so the page's script returns
+/// at once; chain 0 is the first task of every round of them.
+const heavy_js = std.fmt.comptimePrint(
+    \\for (let i = 0; i < {d}; i++) setTimeout(function f() {{ console.log('{s}', i); const end = performance.now() + 500; while (performance.now() < end) {{}} window.n = (window.n || 0) + 1; setTimeout(f, 0); }}, 0);
+, .{ heavy_chains, task_log });
 
 fn page(comptime title: []const u8, comptime body: []const u8, comptime script: []const u8) []const u8 {
     return "<!doctype html><title>" ++ title ++ "</title>" ++ body ++ "<script>window.n = 0;\n" ++ script ++ "</script>";
@@ -117,15 +132,20 @@ const heavy_log_js =
     \\const loaded = document;
     \\function note(kind) {
     \\  const log = JSON.parse(sessionStorage.log || '[]');
-    \\  log.push({ kind, t: Date.now(), path: location.pathname, title: document.title, same: document === loaded, ready: document.readyState });
+    \\  log.push({ kind, path: location.pathname, title: document.title, same: document === loaded, ready: document.readyState });
     \\  sessionStorage.log = JSON.stringify(log);
     \\}
     \\addEventListener('pagehide', () => note('pagehide'));
-    \\for (let i = 0; i < 4; i++) { (function f() { const end = performance.now() + 500; while (performance.now() < end) {} note('task'); setTimeout(f, 0); })(); }
-;
+    \\
+++ std.fmt.comptimePrint(
+    \\for (let i = 0; i < 4; i++) setTimeout(function f() {{ console.log('{s}', i); const end = performance.now() + 500; while (performance.now() < end) {{}} note('task'); setTimeout(f, 0); }}, 0);
+, .{task_log});
 pub const heavy_log_html = page("heavy-log", "<p>heavy-log", heavy_log_js);
-pub const hang_html = page("hang", "<p>hang", "onload = () => setTimeout(() => { for (;;) {} }, 50);");
-pub const hang_once_html = page("hang-once", "<p>hang-once", "if (!sessionStorage.looped) { sessionStorage.looped = '1'; onload = () => setTimeout(() => { for (;;) {} }, 50); }");
+/// The task that never returns logs its start as a busy page's task does
+/// (chain 0), so a test can start its navigation once it runs.
+const hang_task = std.fmt.comptimePrint("setTimeout(() => {{ console.log('{s}', 0); for (;;) {{}} }}, 50)", .{task_log});
+pub const hang_html = page("hang", "<p>hang", "onload = () => " ++ hang_task ++ ";");
+pub const hang_once_html = page("hang-once", "<p>hang-once", "if (!sessionStorage.looped) { sessionStorage.looped = '1'; onload = () => " ++ hang_task ++ "; }");
 pub const mixed_html = page("mixed", "<div id=feed></div>", timers_js ++ messages_js ++ channel_js ++ fetches_js ++ fanout_js ++ feed_js);
 
 /// A 1x1 transparent GIF.
