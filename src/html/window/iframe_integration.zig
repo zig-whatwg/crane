@@ -92,6 +92,11 @@ pub const NavigateRequest = struct {
     /// written, when one started (the navigation observer's navigation_id).
     /// BORROWED for the call.
     started_navigation_id: ?*u64 = null,
+    /// A "browser UI" navigation's page transition, as the host names it
+    /// for the browser's record of the history step (CDP Page.navigate's
+    /// transitionType; joint_history.NavigationEntryRecord, user agent data
+    /// never read by HTML). Null: typed.
+    page_transition: ?@import("../navigation/joint_history.zig").NavigationEntryRecord.Transition = null,
 };
 
 /// An engine context this integration made for a content navigable it no

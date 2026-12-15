@@ -1464,7 +1464,19 @@ pub const Browser = struct {
         /// The request's referrer, a URL. BORROWED for the call.
         referrer: ?[]const u8 = null,
         referrer_policy: @import("fetch").internal.ReferrerPolicy = .empty,
+        /// The page transition the browser records for a traversable's
+        /// navigation (CDP Page.navigate's transitionType: Chrome's
+        /// LoadURLParams transition_type); null: typed. A frame's history
+        /// step takes its top-level step's, whatever is named (Chrome:
+        /// "Subframe navigations get their transition type from the
+        /// renderer", PageHandler::Navigate).
+        transition: ?PageTransition = null,
     };
+
+    /// Chrome's page transition of a history step, as the browser records
+    /// it (joint_history.NavigationEntryRecord.Transition: user agent data,
+    /// never read by HTML).
+    pub const PageTransition = html_mod.navigation.joint_history.NavigationEntryRecord.Transition;
 
     /// HTML "navigate" navigable `id` - a tab, or a frame in one - to `url`
     /// as the browser's UI does (user involvement "browser UI", no
@@ -1482,7 +1494,7 @@ pub const Browser = struct {
         const serialized = serializedUrl(self.allocator, url) orelse return error.InvalidUrl;
         defer self.allocator.free(serialized);
         if (bc.parent == null) if (self.hostContextOf(bc)) |ctx| {
-            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy });
+            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition });
         };
         const integration = integrationOf(bc) orelse return error.NoSuchTab;
         var started: u64 = 0;
@@ -1491,6 +1503,7 @@ pub const Browser = struct {
             .referrer_url = options.referrer,
             .referrer_policy = options.referrer_policy,
             .started_navigation_id = &started,
+            .page_transition = if (bc.parent == null) options.transition else null,
         });
         return started;
     }
@@ -1502,6 +1515,12 @@ pub const Browser = struct {
     /// own location.reload() is "none" and fires it.
     pub fn reloadTraversable(self: *Browser, id: u64) !void {
         const window = self.traversableWindow(id) orelse return error.NoSuchTraversable;
+        // The browser's record of the current history step takes the
+        // reload transition as the reload begins, its id kept (Chrome's
+        // NavigationControllerImpl::Reload: SetTransitionType(RELOAD) on the
+        // entry, then NavigateToExistingPendingEntry). User agent data: a
+        // reload the page makes changes no record (JointHistory.recordReload).
+        if (self.openTraversable(id)) |bc| if (bc.ensureHistoryEntries(&historyDocumentInfo)) |history| history.recordReload() else |_| {};
         @import("dom").history_traversal.reloadWithUserInvolvement(window, .browser_ui);
     }
 
@@ -1758,6 +1777,12 @@ pub const Browser = struct {
         /// `afresh` for the tab the host reloads next (Page.reload of a
         /// crashed tab).
         restore_current: RestoreCurrent = .kept,
+        /// The page transition the browser records for its first
+        /// navigation's history step: CDP Target.createTarget's
+        /// auto_toplevel (Chrome's ChromeDevToolsManagerDelegate::
+        /// CreateNewTarget, NavigateParams(..., PAGE_TRANSITION_AUTO_TOPLEVEL)).
+        /// Null: typed, as the address bar's.
+        transition: ?PageTransition = null,
     };
 
     pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
@@ -1825,7 +1850,7 @@ pub const Browser = struct {
             return id;
         }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
-        try ctx.navigate(serialized);
+        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition });
         return id;
     }
 

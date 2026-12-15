@@ -19,7 +19,8 @@
 const std = @import("std");
 
 const runtime = @import("runtime");
-const Origin = @import("html_core").Origin;
+const html_core = @import("html_core");
+const Origin = html_core.Origin;
 const Hook = @import("hook.zig").Hook;
 
 /// What the host supplies to the record it owns.
@@ -51,6 +52,10 @@ pub const Host = struct {
     committed: ?*const fn (context: *anyopaque, document: *anyopaque, error_page: bool) void = null,
 };
 
+/// Chrome's page transition of a history step, as the browser records it
+/// (html_core.navigation.joint_history.NavigationEntryRecord.Transition).
+pub const PageTransition = html_core.navigation.joint_history.NavigationEntryRecord.Transition;
+
 /// What the embedder's "browser UI" navigation carries besides its URL.
 pub const NavigateOptions = struct {
     /// HTML navigate's `response` argument: the document's markup, supplied
@@ -70,6 +75,12 @@ pub const NavigateOptions = struct {
     /// navigation_id, so a host can match its milestones (CDP Page.navigate's
     /// loaderId). Left as it was otherwise. BORROWED for the call.
     started_navigation_id: ?*u64 = null,
+    /// The page transition the browser records for the navigation's
+    /// history step (user agent data, never read by HTML:
+    /// html_core.navigation.joint_history.NavigationEntryRecord) - CDP
+    /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
+    /// Null: typed, the address bar's.
+    transition: ?PageTransition = null,
 };
 
 /// What HTMLIFrameElement supplies.
