@@ -739,7 +739,7 @@ test "xcode projects: deleting, moving or untracking one is refused; a disposabl
     try expectDenied("git rm -r --cached ios/Dine.xcodeproj", null);
     try expectDenied("mv ios/App.xcodeproj /tmp/", null);
     try expectAllowed("rm -rf .claude/worktrees/lane/ios/App.xcodeproj", null);
-    try expectAllowed("ssh chat.local 'rm -rf ~/crane-work/lane/bindings/swift/.swiftpm/xcode/package.xcworkspace'", null);
+    try expectAllowed("ssh macos-1.local 'rm -rf ~/crane-work/lane/bindings/swift/.swiftpm/xcode/package.xcworkspace'", null);
     try expectAllowed("git worktree remove .claude/worktrees/x", null);
     try expectAllowed("ls bindings/swift/.swiftpm/xcode/package.xcworkspace", null);
     try expectAllowed("xcodegen generate && open ios/App.xcodeproj", null);
@@ -748,14 +748,14 @@ test "xcode projects: deleting, moving or untracking one is refused; a disposabl
 }
 
 test "the pool's shared WPT tree: removing crane-work/main is refused; a lane's mirror or main's cache may go" {
-    try expectDenied("ssh chat2.local 'rm -rf ~/crane-work/main'", null);
+    try expectDenied("ssh macos-2.local 'rm -rf ~/crane-work/main'", null);
     try expectDenied("rm -rf ~/crane-work/main/", null);
     try expectDenied("rm -rf ~/crane-work/main/tests/wpt", null);
-    try expectDenied("ssh chat.local 'rm -rf ~/crane-work/*'", null);
-    try expectDenied("ssh chat2.local \"rm -rf ~/crane-work/main ~/crane-caches/main\"", null);
-    try expectAllowed("ssh chat.local 'rm -rf ~/crane-work/main/tmp/f-build.log'", null);
-    try expectAllowed("ssh chat2.local 'rm -rf ~/crane-caches/main'", null);
-    try expectAllowed("ssh chat.local 'rm -rf ~/crane-work/crashes7 ~/crane-work/crashes7-bins'", null);
+    try expectDenied("ssh macos-1.local 'rm -rf ~/crane-work/*'", null);
+    try expectDenied("ssh macos-2.local \"rm -rf ~/crane-work/main ~/crane-caches/main\"", null);
+    try expectAllowed("ssh macos-1.local 'rm -rf ~/crane-work/main/tmp/f-build.log'", null);
+    try expectAllowed("ssh macos-2.local 'rm -rf ~/crane-caches/main'", null);
+    try expectAllowed("ssh macos-1.local 'rm -rf ~/crane-work/crashes7 ~/crane-work/crashes7-bins'", null);
     try expectAllowed("rsync -a --delete tests/wpt/ host:crane-work/main/tests/wpt/", null);
     try expectAllowed("ls ~/crane-work/main/tests/wpt", null);
     // 2026-11-03 (streamslife1): the shared tree named as a WPT root in a
@@ -786,7 +786,7 @@ test "zig build: mentions in text, help and other zig commands are not builds" {
     try expectAllowed("zig fmt src/ tests/ tools/", null);
     try expectAllowed("zig test .claude/hooks/crane_guard.zig", null);
     try expectAllowed("tmp/remote/crane-remote.sh main 'zig build test -j2'", null);
-    try expectAllowed("ssh chat.local 'ps -axo etime,command | grep -c zig'; pgrep -fl \"zig build test\" | head -3", null);
+    try expectAllowed("ssh macos-1.local 'ps -axo etime,command | grep -c zig'; pgrep -fl \"zig build test\" | head -3", null);
     try expectAllowed("ssh h 'bash -c \"pgrep -fl \\\"wpt_runner|zig build|test_launcher\\\" | head -3\"'", null);
     try expectDenied("zig build | tee build.log", null);
     try expectAllowed("printf -- \"- main: gate = main + lanes; zig build test + crane-check\\n\" >> log.md", null);
@@ -798,7 +798,7 @@ test "zig build: a lane builds in the pool, never on the Mac; the main conversat
     try expectDenied("zig build test -Dspec=dom -j2", "lane-xhigh");
     try expectDenied("cd /x && zig build wpt-runner -j2", "lane");
     try expectAllowed("tmp/remote/crane-remote.sh console1 'zig build test -Dspec=repl -j2'", "lane-xhigh");
-    try expectAllowed("ssh chat.local 'cd ~/crane-work/m && zig build test -j2'", "lane-xhigh");
+    try expectAllowed("ssh macos-1.local 'cd ~/crane-work/m && zig build test -j2'", "lane-xhigh");
     try expectAllowed("zig build test -Dspec=dom -j2", null);
     try expectAllowed("zig build test -Dspec=dom -j2", "Explore");
     try expectAllowed("zig fmt src/", "lane-xhigh");
@@ -854,7 +854,7 @@ test "gh-pages alone may be replaced with a lease (the user, 2026-11-20); nothin
 }
 
 test "pkill and killall are refused; exact pids are not" {
-    try expectDenied("ssh chat.local 'pkill -f wpt_runner'", null);
+    try expectDenied("ssh macos-1.local 'pkill -f wpt_runner'", null);
     try expectDenied("killall zig", null);
     try expectDenied("sleep 1; pkill -f gc_bench", null);
     try expectAllowed("kill 1234 5678", null);
@@ -872,7 +872,7 @@ test "upstream WPT and V8 are never written from the shell" {
     try expectDenied("sed -i '' 's/a/b/' tests/wpt/dom/x.html", null);
     try expectDenied("echo hi > tests/wpt/html/x.js", null);
     try expectDenied("cp tmp/x.html /Users/me/crane/tests/wpt/dom/nodes/x.html", null);
-    try expectDenied("ssh chat.local 'rm -rf ~/crane-work/lane/tests/wpt/'", null);
+    try expectDenied("ssh macos-1.local 'rm -rf ~/crane-work/lane/tests/wpt/'", null);
     try expectDenied("perl -pi -e 's/a/b/' jsengines/v8/include/v8.h", null);
     try expectDenied("git -C jsengines/v8/v8 apply fix.patch", null);
     try expectAllowed("sed -n 1,5p tests/wpt/dom/x.html", null);
