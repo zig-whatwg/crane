@@ -31,7 +31,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
 const platform = @import("platform");
-const clock = @import("clock");
+const give_up = @import("give_up");
 const browser_mod = @import("browser");
 const memory_release = browser_mod.memory_release;
 const helpers = @import("edges_node_holders_helpers.zig");
@@ -86,33 +86,27 @@ fn residentBytes() !u64 {
     return reading.resident_bytes;
 }
 
-/// Turn the loop for `ms` of real time, as a host with nothing to do does.
-fn idleFor(page: helpers.Page, ms: i64) !void {
-    const loop = page.browser.event_loop orelse return error.NoEventLoop;
-    const start = clock.monotonicMillis();
-    while (clock.monotonicMillis() - start < ms) _ = loop.runOnceBlocking(5);
-}
-
 /// Turn the loop until `releases` releases started through `gate` have
-/// ended, at most 20 s.
+/// ended, or the give-up limit (give_up.default_ms).
 fn idleUntilReleased(page: helpers.Page, gate: memory_release.Gate, releases: u64) !void {
     const loop = page.browser.event_loop orelse return error.NoEventLoop;
-    const start = clock.monotonicMillis();
+    const deadline: give_up.Deadline = .default();
     while (gate.count() < releases) {
-        if (clock.monotonicMillis() - start > 20_000) return error.NeverReleased;
+        deadline.check("the idle loop's release") catch return error.NeverReleased;
         _ = loop.runOnceBlocking(5);
     }
 }
 
-/// Turn the loop until the page expression `done` is "1", at most 20 s.
+/// Turn the loop until the page expression `done` is "1", or the give-up
+/// limit.
 fn turnUntil(page: helpers.Page, done: []const u8) !void {
     const loop = page.browser.event_loop orelse return error.NoEventLoop;
-    const start = clock.monotonicMillis();
+    const deadline: give_up.Deadline = .default();
     while (true) {
         const text = try page.evaluate(done);
         defer testing.allocator.free(text);
         if (std.mem.eql(u8, text, "1")) return;
-        if (clock.monotonicMillis() - start > 20_000) return error.NeverDone;
+        deadline.check(done) catch return error.NeverDone;
         _ = loop.runOnceBlocking(5);
     }
 }
@@ -139,10 +133,11 @@ fn idleLoopAsksAndAsksAgainAfterWork() !void {
 
     // The page was made and left alone: its loop asks, once it has been idle
     // for the delay - not at once.
-    const made = clock.monotonicMillis();
+    // A lower bound, which load cannot break (whole milliseconds, each
+    // rounded down: 199).
+    const made: give_up.Elapsed = .start();
     try idleUntilReleased(page, gate, 1);
-    // (Whole milliseconds, each rounded down: 199.)
-    try testing.expect(clock.monotonicMillis() - made >= 199);
+    try made.expectAtLeast(199, "the idle delay before the loop's first release");
     try testing.expect(!loop.memory_idle.armed);
 
     // The page works again (a timer's callback), then nothing: a second
@@ -167,13 +162,13 @@ fn workingLoopDoesNotAsk() !void {
     defer gate.settle();
     const page = try openWithGate(gate);
     defer page.close();
-    // A callback every 20 ms: the loop is never without work for 200 ms.
+    // A callback every 20 ms: the loop is never without work for 200 ms -
+    // a turn that finds the timer due works, however late the host woke it.
+    // Thirty of them, counted (was 600 ms of turns, which a starved host
+    // could fill with fewer than the five the test needed).
     try page.run("globalThis.ticks = 0; globalThis.ticker = setInterval(() => { ticks++; }, 20);");
-    try idleFor(page, 600);
+    try turnUntil(page, "ticks >= 30 ? '1' : '0'");
     try page.run("clearInterval(ticker);");
-    const ticks_text = try page.evaluate("String(ticks)");
-    defer testing.allocator.free(ticks_text);
-    try testing.expect(try std.fmt.parseInt(u32, ticks_text, 10) >= 5);
     try testing.expectEqual(@as(u64, 0), gate.count());
     try testing.expect(!gate.isReleasing());
 }
@@ -260,9 +255,9 @@ fn replyIsHandledWhileAReleaseRuns() !void {
     try turnUntil(page, "String(phase)");
     // The window is idle (it waits for `resume()`): its loop starts a
     // release, which runs - and keeps running - on a thread of its own.
-    const start = clock.monotonicMillis();
+    const asked: give_up.Deadline = .default();
     while (!kept.running.load(.acquire)) {
-        if (clock.monotonicMillis() - start > 20_000) return error.NeverAsked;
+        asked.check("the idle window's release") catch return error.NeverAsked;
         _ = loop.runOnceBlocking(5);
     }
     try testing.expect(gate.isReleasing());
@@ -330,18 +325,17 @@ test "no release is asked for between a window's post to a worker and the reply:
 }
 
 /// A release that outlives its test: the process's own record says one
-/// runs, and a detached thread keeps calling the allocator for 300 ms, then
-/// leaves the record as the test found it. In the C heap: the thread frees
+/// runs, and a detached thread keeps calling the allocator - `calls` times,
+/// a count of work, not a time - then leaves the record as the test found it. In the C heap: the thread frees
 /// it at its end, and a process that exits first never does.
 const OutlivingRelease = struct {
     found: i64,
 
+    const calls = 1000;
+
     fn run(context: ?*anyopaque) callconv(.c) void {
         const self: *OutlivingRelease = @ptrCast(@alignCast(context.?));
-        const start = platform.monotonicNow().ns;
-        while (platform.monotonicNow().ns - start < 300 * std.time.ns_per_ms) {
-            _ = platform.releaseFreeMemory(.idle);
-        }
+        for (0..calls) |_| _ = platform.releaseFreeMemory(.idle);
         memory_release.processGate().hold.not_before_ns.store(self.found, .release);
         std.heap.c_allocator.destroy(self);
     }
@@ -360,14 +354,14 @@ test "a process that exits while a release runs, and never ends the process, exi
     // detached, and still running).
     const hold = memory_release.processGate().hold;
     // Claim the process's record as a release does. Another release may be
-    // running: an earlier repeat of this test in the same process (it ends
-    // within 300 ms), or a Browser's beside it.
-    var waited_us: u64 = 0;
-    const found = while (true) : (waited_us += 100) {
+    // running: an earlier repeat of this test in the same process, or a
+    // Browser's beside it.
+    const free: give_up.Deadline = .default();
+    const found = while (true) {
         const seen = hold.not_before_ns.load(.acquire);
         if (seen != memory_release.HoldOff.releasing and
             hold.not_before_ns.cmpxchgStrong(seen, memory_release.HoldOff.releasing, .acq_rel, .acquire) == null) break seen;
-        if (waited_us > 20 * std.time.us_per_s) return error.RecordNeverFree;
+        free.check("the process's release record") catch return error.RecordNeverFree;
         platform.sleepThread(100 * std.time.ns_per_us);
     };
     const release = std.heap.c_allocator.create(OutlivingRelease) catch {
