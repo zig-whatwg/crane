@@ -1929,9 +1929,9 @@ fn publish(c: *Context, channel: Channel, series: retention.Series, tag: []const
                 const title = if (series == .lib) try std.fmt.allocPrint(c.arena, "libcrane Nightly ({s})", .{date}) else try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{date});
                 try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--prerelease", "--title", title, "--notes-file", notes });
             },
-            // A release: "Crane 0.1.0" on the tag main pushed (`run`
+            // A release: "Crane X.Y.Z" on the tag main pushed (`run`
             // checked it names full_sha), marked the latest release, which
-            // the installer's default reads; and "libcrane 0.1.0", whose
+            // the installer's default reads; and "libcrane X.Y.Z", whose
             // tag GitHub makes at the same commit, never the latest.
             .release => {
                 const version = night[1..];
