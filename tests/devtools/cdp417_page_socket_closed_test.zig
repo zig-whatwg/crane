@@ -26,6 +26,8 @@
 //! keeps running), so that event has no counterpart here.
 
 const std = @import("std");
+// Browser.getVersion's product: Crane and build.zig.zon's version, whole.
+const product = "Crane/" ++ @import("build_options").crane_version;
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
@@ -94,7 +96,7 @@ const Fixture = struct {
     fn expectAlive(self: *Fixture) !void {
         const version = try self.browser.call("Browser.getVersion", "{}", "");
         defer version.deinit();
-        try testing.expectEqualStrings("Crane/0.1", cdp.stringAt(version.value, "result.product").?);
+        try testing.expectEqualStrings(product, cdp.stringAt(version.value, "result.product").?);
     }
 
     /// Keep the Browser's thread busy for `ms` in the first tab, so that a

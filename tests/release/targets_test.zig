@@ -65,7 +65,7 @@ test "the build arguments name the target, CPU, V8, the channel, the stamp and t
     try testing.expectEqualStrings("-frosetta", mac[mac.len - 1]);
     const native = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .nightly, "v", "s");
     try testing.expectEqual(@as(usize, 6), native.len);
-    const release = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .release, "0.1.0", "s");
+    const release = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .release, "9.8.7", "s");
     try testing.expectEqualStrings("-Dchannel=release", release[3]);
 
     var buffer: [256]u8 = undefined;
@@ -157,8 +157,12 @@ test "a lib directory `zig env` prints relative to its working directory is made
 
 test "a nightly's version is its tag's date: the binary's name says the channel (crane-nightly 2026-12-03)" {
     try testing.expectEqualStrings("2026-12-03", targets.versionOf(.nightly, "nightly-2026-12-03"));
-    try testing.expectEqualStrings("v0.1.0", targets.versionOf(.release, "v0.1.0"));
     try testing.expectEqualStrings("nightly", Channel.nightly.binaryName()["crane-".len..]);
+}
+
+test "a release's version is its tag without the v: crane 9.8.7, never crane v9.8.7" {
+    try testing.expectEqualStrings("9.8.7", targets.versionOf(.release, "v9.8.7"));
+    try testing.expectEqualStrings("9.8.7-rc.1", targets.versionOf(.release, "v9.8.7-rc.1"));
 }
 
 test "the Linux host's llvm-objcopy: its major version, read from --version, must be the recorded one ([ruling infra1-13])" {

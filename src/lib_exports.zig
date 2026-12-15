@@ -35,6 +35,8 @@
 //! ```
 
 const std = @import("std");
+// Crane's version (build.zig.zon's, through build.zig): whatwg_version().
+const build_options = @import("build_options");
 
 // No thread-local signal stack: Zig std's default (`signal_stack_size`,
 // 1 << 18) is a 256 KB thread-local array, which every thread that touches
@@ -301,9 +303,8 @@ pub const whatwg_platform_is_compatible = platform.exports.whatwg_platform_is_co
 // Tests
 // ============================================================================
 
-test "lib_exports - version" {
-    const version = whatwg_version();
-    try std.testing.expect(std.mem.len(version) > 0);
+test "lib_exports - whatwg_version is Crane's version, build.zig.zon's" {
+    try std.testing.expectEqualStrings(build_options.crane_version, std.mem.span(whatwg_version()));
 }
 
 test "lib_exports - module compilation" {

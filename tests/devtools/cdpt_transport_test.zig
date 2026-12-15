@@ -9,6 +9,8 @@
 //! now, run every test in one later pass).
 
 const std = @import("std");
+// Browser.getVersion's product: Crane and build.zig.zon's version, whole.
+const product = "Crane/" ++ @import("build_options").crane_version;
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
@@ -51,7 +53,7 @@ test "/json/version names Crane (decision D4), the protocol version and the brow
     try testing.expectEqual(@as(u16, 200), response.status);
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
     defer parsed.deinit();
-    try testing.expectEqualStrings("Crane/0.1", cdp.stringAt(parsed.value, "Browser").?);
+    try testing.expectEqualStrings(product, cdp.stringAt(parsed.value, "Browser").?);
     try testing.expectEqualStrings("1.3", cdp.stringAt(parsed.value, "Protocol-Version").?);
     var url_buffer: [160]u8 = undefined;
     try testing.expectEqualStrings(fixture.server.browserUrl(&url_buffer), cdp.stringAt(parsed.value, "webSocketDebuggerUrl").?);
@@ -131,7 +133,7 @@ test "the browser target answers Browser.getVersion; an unknown method and an un
 
     const version = try client.call("Browser.getVersion", "{}", "");
     defer version.deinit();
-    try testing.expectEqualStrings("Crane/0.1", cdp.stringAt(version.value, "result.product").?);
+    try testing.expectEqualStrings(product, cdp.stringAt(version.value, "result.product").?);
     try testing.expectEqualStrings("1.3", cdp.stringAt(version.value, "result.protocolVersion").?);
 
     const unknown = try client.call("Foo.bar", "{}", "");
@@ -221,7 +223,7 @@ test "the pipe transport: NUL-delimited messages on two descriptors (--remote-de
 
     const version = try client.call("Browser.getVersion", "{}", "");
     defer version.deinit();
-    try testing.expectEqualStrings("Crane/0.1", cdp.stringAt(version.value, "result.product").?);
+    try testing.expectEqualStrings(product, cdp.stringAt(version.value, "result.product").?);
     const unknown = try client.call("Nope.nope", "{}", "");
     defer unknown.deinit();
     try testing.expectEqual(@as(i64, -32601), cdp.at(unknown.value, "error.code").?.integer);

@@ -23,6 +23,8 @@
 //! The devtools thread never touches a DOM or an engine.
 
 const std = @import("std");
+// Crane's version and commit (build.zig.zon, -Dcrane-git-sha): Browser.getVersion.
+const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
 const invariant = @import("invariant");
@@ -3489,3 +3491,8 @@ const NavigateMarker = struct {
         self.release();
     }
 };
+
+test "Browser.getVersion's product is Crane/<build.zig.zon's version>, whole, as Chrome's names its full version" {
+    const defaults: Options = .{ .default_host = undefined };
+    try std.testing.expectEqualStrings("Crane/" ++ build_options.crane_version, defaults.product);
+}

@@ -174,7 +174,7 @@ test "crane CLI: startup banner includes version, SHA, CDP URL, MCP URL, bearer 
     defer out.deinit();
 
     try crane.writeStartupBanner(&out.writer, .{
-        .version = "0.1.0",
+        .version = "9.8.7",
         .git_sha = "8e14eb4dc",
         .cdp_url = "ws://127.0.0.1:9222/devtools/browser/abc",
         .mcp_scheme = "https",
@@ -185,7 +185,7 @@ test "crane CLI: startup banner includes version, SHA, CDP URL, MCP URL, bearer 
     });
 
     const text = out.written();
-    try testing.expect(std.mem.indexOf(u8, text, "crane 0.1.0 (8e14eb4dc)") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "crane 9.8.7 (8e14eb4dc)") != null);
     try testing.expect(std.mem.indexOf(u8, text, "DevTools listening on ws://127.0.0.1:9222/devtools/browser/abc") != null);
     try testing.expect(std.mem.indexOf(u8, text, "MCP listening on https://127.0.0.1:9223/mcp") != null);
     try testing.expect(std.mem.indexOf(u8, text, "MCP bearer token: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") != null);
@@ -360,13 +360,32 @@ test "crane CLI: the version line and the startup banner name the channel's bina
     try crane.writeStartupBanner(&out.writer, .{ .channel = .nightly, .version = "2026-12-03", .git_sha = "abc123def" });
     try testing.expectStringStartsWith(out.written(), "crane-nightly 2026-12-03 (abc123def)\n");
     out.clearRetainingCapacity();
-    try crane.writeStartupBanner(&out.writer, .{ .version = "0.1.0", .git_sha = "abc123def" });
-    try testing.expectStringStartsWith(out.written(), "crane 0.1.0 (abc123def)\n");
+    try crane.writeStartupBanner(&out.writer, .{ .version = "9.8.7", .git_sha = "abc123def" });
+    try testing.expectStringStartsWith(out.written(), "crane 9.8.7 (abc123def)\n");
     out.clearRetainingCapacity();
     try Channel.nightly.writeVersionLine(&out.writer, "2026-12-03", "abc123def");
     try testing.expectEqualStrings("crane-nightly 2026-12-03 (abc123def)\n", out.written());
     // The binary this test is linked into was built for the default channel.
     try testing.expectEqual(Channel.release, crane.channel);
+}
+
+test "crane CLI: the version line names the commit by its first nine hex digits, as `git rev-parse --short=9`" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    // The release tool passes -Dcrane-git-sha the full commit, which CDP's
+    // Browser.getVersion revision states whole.
+    try Channel.release.writeVersionLine(&out.writer, "9.8.7", "0123456789abcdef0123456789abcdef01234567");
+    try testing.expectEqualStrings("crane 9.8.7 (012345678)\n", out.written());
+    out.clearRetainingCapacity();
+    // A short one, or none, is printed as it is.
+    try Channel.release.writeVersionLine(&out.writer, "9.8.7", "unknown");
+    try testing.expectEqualStrings("crane 9.8.7 (unknown)\n", out.written());
+}
+
+test "crane CLI: a build's version is build.zig.zon's unless -Dcrane-version says otherwise" {
+    const crane_options = @import("crane_options");
+    // This test's build passes no -Dcrane-version: the default is the zon's.
+    try testing.expectEqualStrings(crane_options.package_version, crane.build_info.version);
 }
 
 test "crane CLI: each channel names its own binary and profile directory" {

@@ -13,6 +13,8 @@
 //! trace finding names it (G3, G4, G6): it fails until that fix lands.
 
 const std = @import("std");
+// Browser.getVersion's product: Crane and build.zig.zon's version, whole.
+const product = "Crane/" ++ @import("build_options").crane_version;
 const testing = std.testing;
 const cdp = @import("cdp_client.zig");
 const replay = @import("cdpr_replay.zig");
@@ -50,11 +52,13 @@ fn connect(fx: *replay.Fixture, allocator: std.mem.Allocator) ![]u8 {
     const downloads = try rec.send("Browser.setDownloadBehavior", "{\"behavior\":\"allowAndName\",\"downloadPath\":\"/tmp/playwright-artifacts\",\"eventsEnabled\":true}", "");
     try rec.awaitAll(&.{ version, auto, downloads });
 
-    // Decision D4: product Crane/0.1 and Crane's own user agent - the fields
-    // Playwright reads (product for its version, userAgent for headless).
+    // Product "Crane/<build.zig.zon's version>" (decision D4, its version
+    // made whole by the 2026-12-15 release ruling) and Crane's own user agent
+    // - the fields Playwright reads (product for its version, userAgent for
+    // headless).
     const v = try rec.result(version);
     try testing.expectEqualStrings("1.3", cdp.stringAt(v, "protocolVersion").?);
-    try testing.expectEqualStrings("Crane/0.1", cdp.stringAt(v, "product").?);
+    try testing.expectEqualStrings(product, cdp.stringAt(v, "product").?);
     try testing.expect(cdp.stringAt(v, "userAgent").?.len > 0);
     try testing.expect(cdp.stringAt(v, "revision") != null);
     try testing.expect(cdp.stringAt(v, "jsVersion") != null);
