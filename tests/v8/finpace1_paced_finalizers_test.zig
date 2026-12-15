@@ -46,6 +46,8 @@ const ffi = v8.ffi;
 const protocol = @import("engine");
 const interfaces = @import("interfaces");
 const clock = @import("clock");
+const builtin = @import("builtin");
+const instruction_count = @import("instruction_count");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 const ExternalMemory = runtime.gc.ExternalMemory;
@@ -567,26 +569,34 @@ test "inside a callback, a look's cost does not grow with the records that wait"
     try testing.expectEqual(@as(u64, 100_000), before.latest_batch);
     try testing.expectEqual(@as(u64, 0), before.older_waiting);
 
-    // Five looks, each timed whole (every exit asks the clock: no pacing
-    // gap). The slice is 500 us; putting the rest back cost 18 ms (Linux) and
-    // 36 ms (macOS) in Debug at EVERY look. A host that deschedules the thread
-    // inside one look (finflake1: 36 ms on chat2 in 1 of 32 loaded launches)
-    // stretches that look only, so the claim is that the cheapest look stays
-    // within a few slices, never that every look does.
-    page.slicing(.{ .gap_ns = 0, .skip_exits = 0 });
+    // Five looks, each counted whole in retired instructions (every exit
+    // looks: no pacing gap). The slice's time is 0, so each look ends at its
+    // first look at the clock (after kSliceClockEvery = 8 records,
+    // v8_wrapper.cpp v8_Isolate_RunFreshFinalizers) whatever the host's speed
+    // or load: the work of a look is that of a fixed number of records. Putting the unlooked rest
+    // back - a pass over all 100,000 - was 18 ms (Linux) and 36 ms (macOS) of
+    // Debug work at EVERY look. Counted, not timed (tests/AGENTS.md, "Tests
+    // come first"): a host that deschedules the thread inside a look
+    // (finflake1: 36 ms on chat2 in 1 of 32 loaded launches) moves no count.
+    page.slicing(.{ .in_script_ns = 0, .gap_ns = 0, .skip_exits = 0 });
     const looks = 5;
-    var cheapest: i128 = std.math.maxInt(i128);
+    var costliest: u64 = 0;
     for (0..looks) |_| {
-        const t0 = clock.monotonicNanos();
+        var counter = try instruction_count.Counter.start();
+        defer counter.deinit();
         try invoke(page, "look");
-        cheapest = @min(cheapest, clock.monotonicNanos() - t0);
+        costliest = @max(costliest, counter.read());
     }
     const stats = page.stats();
-    if (stats.in_script_slices != looks or cheapest >= 8 * ns_per_ms)
-        std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the cheapest {d} us, the longest slice {d} us, {d} forced finishes\n", .{ stats.in_script_slices, @divTrunc(cheapest, ns_per_us), stats.longest_in_script_ns / ns_per_us, stats.forced_finishes });
+    // Plain Debug, the pool (lane count1, 2026-12-14): a look 120,844
+    // instructions on Linux x86-64, 163,782 on macOS arm64; a pass over the
+    // 100,000 records is tens of millions. Every look is held to it: a count,
+    // unlike a time, has no descheduled look to forgive.
+    const limit = instruction_count.budget(if (builtin.os.tag == .macos) 1_600_000 else 1_200_000);
+    std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the costliest {d} instructions (bound {d}), {d} forced finishes\n", .{ stats.in_script_slices, costliest, limit, stats.forced_finishes });
+    try testing.expect(costliest <= limit);
     try testing.expectEqual(@as(u64, looks), stats.in_script_slices);
     try testing.expectEqual(@as(u64, 0), stats.forced_finishes);
-    try testing.expect(cheapest < 8 * ns_per_ms);
     // None of them was fresh: all wait, for depth zero.
     try testing.expectEqual(@as(usize, 0), self.finalized);
     try testing.expectEqual(@as(usize, 100_000), page.queued());

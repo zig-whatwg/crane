@@ -18,6 +18,13 @@
 //! read without a prompt, which headless cannot show (Firefox and Safari read
 //! same-origin data without one); readText of a clipboard with no text
 //! resolves "" (all three).
+//!
+//! Every Browser here runs on the testing platform's virtual clock (GH #462):
+//! a transient activation lasts 5 s of the Browser's own time
+//! (dom.user_activation_state.currentTime), so a host that stalls between
+//! the activation and the clipboard call - the first script of a process
+//! paging its code in from a disk held in fsync - cannot expire it; the
+//! expiry itself is pinned by moving the clock past 5,000 ms.
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
@@ -31,9 +38,9 @@ const Browser = browser_mod.Browser;
 const secure_url = "https://web-platform.test:8443/clip1/a.html";
 const other_origin_url = "https://www1.web-platform.test:8443/clip1/b.html";
 
-/// A Browser showing an empty page at `url`.
+/// A Browser on the virtual clock, showing an empty page at `url`.
 fn open(url: []const u8) !*Browser {
-    const browser = try Browser.init(testing.allocator, .{});
+    const browser = try Browser.init(testing.allocator, .{ .platform = .{ .virtual_clock = true } });
     errdefer browser.deinit();
     try show(browser, url);
     return browser;
@@ -66,6 +73,14 @@ fn run(browser: *Browser, script: []const u8) !void {
 fn activate(browser: *Browser) void {
     const document = browser.current_context.?.document_instance.?;
     html.user_activation.notifyActivation(document);
+}
+
+/// Move the Browser's virtual clock `ms` on (the testing platform's
+/// advanceClock: nothing runs until the loop turns).
+fn advance(browser: *Browser, ms: u64) !void {
+    const state = browser.scope.existing(html.platform_state.PlatformState) orelse return error.NoPlatformState;
+    const browser_platform = state.browser orelse return error.NoPlatformState;
+    platform.adapter.advanceClock(browser_platform, ms * std.time.ns_per_ms);
 }
 
 /// Run `script`, whose promise chain sets `globalThis.result`, turn the event
@@ -178,6 +193,23 @@ test "writeText puts text/plain on the platform's clipboard" {
     try expectSettled(browser, "navigator.clipboard.writeText('copied').then(() => globalThis.result = 'done', e => globalThis.result = e.name);", "done");
     const back = try platformRead(browser, "text/plain");
     try testing.expectEqualStrings("copied", back.text().?);
+}
+
+test "an activation lasts five seconds of the page's time: writeText resolves within them and rejects NotAllowedError after" {
+    const browser = try open(secure_url);
+    defer browser.deinit();
+    activate(browser);
+    const write = "navigator.clipboard.writeText('copied').then(() => globalThis.result = 'done', e => globalThis.result = e.name);";
+    // HTML 6.4.1: transient while now < last activation + the duration
+    // (5,000 ms, user_activation.transient_activation_duration_ms); writeText
+    // does not consume it ([ruling clip1-1]).
+    try advance(browser, 4_999);
+    try expectSettled(browser, write, "done");
+    try advance(browser, 1);
+    try expectSettled(browser, write, "NotAllowedError");
+    // A new activation starts it again.
+    activate(browser);
+    try expectSettled(browser, write, "done");
 }
 
 test "readText of this origin's data with no text/plain resolves the empty string" {
