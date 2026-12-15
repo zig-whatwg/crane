@@ -37,6 +37,7 @@ const keyboard = @import("../keyboard.zig");
 const elements = @import("../elements.zig");
 const snapshot_tools = @import("snapshot.zig");
 const TickClock = @import("../tick_clock.zig").TickClock;
+const platform = @import("platform");
 
 pub const list = [_]Tool{
     .{ .name = "click", .page_tool = true, .blocked_by_dialog = true, .run = click },
@@ -84,19 +85,18 @@ pub fn locatorTimeoutMs(cpu_throttling_rate: f64, extra_ms: u64) u64 {
 /// the action opened it).
 ///
 /// The timeout is measured on the server's clock (session.clock,
-/// server.Options.clock; tick_clock.zig, [ruling count1-6] (1)); the wait
-/// between two attempts is real time - pumps of the CDP link, which is how
-/// this thread waits and serves the page's events - and a count of them, so
-/// that a clock that does not move (a test's) cannot make it spin.
+/// server.Options.clock; tick_clock.zig, [ruling count1-6] (1)). The pace
+/// between two attempts, RETRY_DELAY, is how this thread waits - pumps of
+/// the CDP link that serve the page's events - so it stays real time: a
+/// pump returns at the page's first event, and pacing on a count of them
+/// would retry as fast as the page sends events. Only its end is capped by
+/// what the timeout leaves on the server's clock.
 const Locator = struct {
     clock: TickClock,
     deadline_ms: i64,
 
     /// RETRY_DELAY.
     const retry_delay_ms: i64 = 100;
-    /// One pump of the link while the locator waits.
-    const pump_ms: i64 = 10;
-    const pump_ns: u64 = 10 * std.time.ns_per_ms;
 
     const Next = enum { again, timed_out, interrupted };
 
@@ -106,18 +106,17 @@ const Locator = struct {
         return .{ .clock = clock, .deadline_ms = clock.nowMs() + timeout };
     }
 
-    /// After a failed attempt: wait RETRY_DELAY (or what is left of the
-    /// timeout) as RETRY_DELAY / 10 ms pumps, then `.again`; `.timed_out` once
-    /// the timeout has passed on the clock; `.interrupted` when a dialog
-    /// opened.
+    /// After a failed attempt: wait RETRY_DELAY of real time (or what is
+    /// left of the timeout on the server's clock, if less), then `.again`;
+    /// `.timed_out` once the timeout has passed on the clock; `.interrupted`
+    /// when a dialog opened.
     fn next(self: Locator, ctx: *Context, page: *Page) !Next {
         if (interrupted(ctx, page)) return .interrupted;
         const now = self.clock.nowMs();
         if (now >= self.deadline_ms) return .timed_out;
-        const pumps = std.math.divCeil(i64, @min(retry_delay_ms, self.deadline_ms - now), pump_ms) catch unreachable;
-        var pumped: i64 = 0;
-        while (pumped < pumps) : (pumped += 1) {
-            _ = try ctx.session.client.pump(pump_ns);
+        const until = platform.monotonicMillis() + @min(retry_delay_ms, self.deadline_ms - now);
+        while (platform.monotonicMillis() < until) {
+            _ = try ctx.session.client.pump(10 * std.time.ns_per_ms);
             if (interrupted(ctx, page)) return .interrupted;
         }
         return .again;
