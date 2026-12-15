@@ -122,6 +122,9 @@ const Fixture = struct {
     a: std.mem.Allocator,
     tmp: testing.TmpDir,
     base: []const u8,
+    /// Releases (vX.Y.Z) the listing marks pre-releases: withdrawn
+    /// (docs/releasing.md, "Rolling back").
+    withdrawn: []const []const u8 = &.{},
 
     fn init(a: std.mem.Allocator) !Fixture {
         var tmp = testing.tmpDir(.{});
@@ -264,6 +267,11 @@ const Fixture = struct {
         if (o.library) try f.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(f.a, "{s}/SHA256SUMS.txt", .{lib_dir}), .data = lib_sums.items });
     }
 
+    fn isWithdrawn(f: Fixture, tag: []const u8) bool {
+        for (f.withdrawn) |w| if (std.mem.eql(u8, w, tag)) return true;
+        return false;
+    }
+
     /// `asset`'s SHA256SUMS.txt line, appended to `sums`.
     fn sum(f: Fixture, sums: *std.ArrayList(u8), asset: []const u8) !void {
         const bytes = try f.tmp.dir.readFileAlloc(testing.io, asset, f.a, .limited(16 << 20));
@@ -295,7 +303,7 @@ const Fixture = struct {
                 \\    "prerelease": {s}
                 \\  }}{s}
                 \\
-            , .{ i, tag, tag, if (tag[0] == 'v' and std.ascii.isDigit(tag[1])) "false" else "true", if (i + 1 == all.items.len) "" else "," });
+            , .{ i, tag, tag, if (tag[0] == 'v' and std.ascii.isDigit(tag[1]) and !f.isWithdrawn(tag)) "false" else "true", if (i + 1 == all.items.len) "" else "," });
             try atom.print(f.a,
                 \\  <entry>
                 \\    <id>tag:github.com,2008:Repository/1/{s}</id>
@@ -1698,6 +1706,20 @@ test "install: the default is the newest release, as crane in ~/.crane/release, 
     try expectContains(listed.stdout, "v9.8.10 (current): program");
     try expectContains(listed.stdout, "nightly-2026-12-15 (current): program");
     try f.expectNoTemp();
+}
+
+test "install: a release GitHub marks a pre-release (withdrawn) is never the default" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    f.withdrawn = &.{"v9.8.11"};
+    try f.listing(&.{ "v9.8.11", "v9.8.10" });
+    try f.release("v9.8.10", &all_targets, "crane");
+    try f.release("v9.8.11", &all_targets, "crane");
+    const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+    try expectOk(try f.run(linux, .file, &.{"--cli"}, &.{}));
+    try testing.expectEqualStrings("crane 9.8.10 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane"));
 }
 
 test "install: --version vX.Y.Z pins a release; a tag of the other channel than --channel is refused" {
