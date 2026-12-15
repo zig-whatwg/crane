@@ -197,9 +197,10 @@ const Pool = struct {
         try testing.expectEqualStrings("go", try self.spinPair(x, y, key, null));
     }
 
-    /// `x` and `y` share a renderer: `x`'s spin looks `apart_looks` times
-    /// for `k_<key>` and ends without seeing it, as `y`'s command runs only
-    /// after it - ORDER, whatever the host's speed.
+    /// `x` and `y` share a renderer: each spin looks `apart_looks` times and
+    /// ends by itself, and whichever runs first, `x` never sees `k_<key>` -
+    /// `y` runs before `x` set `s_<key>` (and gives up) or after `x` was
+    /// done. ORDER, whatever the host's speed.
     fn expectApart(self: *Pool, x: *const Tab, y: *const Tab, key: []const u8) !void {
         try testing.expectEqualStrings("alone", try self.spinPair(x, y, key, apart_looks));
     }
@@ -216,13 +217,17 @@ const Pool = struct {
         const y_id = self.client.next_id;
         self.client.next_id += 1;
         var set_buffer: [1024]u8 = undefined;
-        try self.client.sendText(try std.fmt.bufPrint(&set_buffer, "{{\"id\":{d},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"(() => {{ for (;;) if (document.cookie.indexOf('s_{s}=1') >= 0) {{ document.cookie = 'k_{s}=1; path=/'; return 'set'; }} }})()\",\"returnByValue\":true}},\"sessionId\":\"{s}\"}}", .{ y_id, key, key, y.session }));
+        // `y` looks as many times as `x`: on one renderer whichever command
+        // runs first must end by itself for the other to run at all.
+        try self.client.sendText(try std.fmt.bufPrint(&set_buffer, "{{\"id\":{d},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"(() => {{ for (let n = 0; {s}; n++) if (document.cookie.indexOf('s_{s}=1') >= 0) {{ document.cookie = 'k_{s}=1; path=/'; return 'set'; }} return 'unset'; }})()\",\"returnByValue\":true}},\"sessionId\":\"{s}\"}}", .{ y_id, cap, key, key, y.session }));
         const deadline: give_up.Deadline = .default();
         const x_answer = (try answerBy(self.spinner, x_id, &deadline)) orelse return self.endSpins(x, y);
         defer x_answer.deinit();
         const y_answer = (try answerBy(self.client, y_id, &deadline)) orelse return self.endSpins(x, y);
         defer y_answer.deinit();
-        try testing.expectEqualStrings("set", cdp.stringAt(y_answer.value, "result.result.value") orelse "");
+        // Apart, `y` ran before `x` set its cookie or after `x` was done:
+        // either answer. Together, it saw `x`'s cookie and set its own.
+        if (looks == null) try testing.expectEqualStrings("set", cdp.stringAt(y_answer.value, "result.result.value") orelse "");
         const value = cdp.stringAt(x_answer.value, "result.result.value") orelse return error.NoAnswer;
         if (std.mem.eql(u8, value, "go")) return "go";
         if (std.mem.eql(u8, value, "alone")) return "alone";
