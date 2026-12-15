@@ -8,6 +8,17 @@ This index was moved out of AGENTS.md on 2026-09-29: every agent re-reads
 AGENTS.md on every call, and at ~210 lessons the index was 50 KB of its 86 KB.
 A lane brief now carries the lessons chosen for its batch.
 
+**Pool host names.** Lessons written before 2026-12-15 name the pool's machines by their old names
+(docs/agents/working-on-crane.md, "Pool host names"):
+
+| Before 2026-12-15 | Since | Machine |
+|---|---|---|
+| `server1` | `linux-1` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
+| `server2` | `linux-2` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
+| `chat.local` (`chat`) | `macos-1.local` (`macos-1`) | Mac, M4 Pro, 14 cores, 64 GB |
+| `chat2.local` (`chat2`) | `macos-2.local` (`macos-2`) | MacBook Air, M2, 8 cores, 24 GB |
+| `chat3.local` (`chat3`) | `macos-3.local` (`macos-3`) | Mac mini, M5 Pro, 18 cores, 64 GB |
+
 ### Architecture
 - [A hook only one thread may call is read only on that thread](architecture-a-hook-only-one-thread-may-call-is-read-only-on-that-thread.md) - If a hook may only run on one thread, make the lookup answer null everywhere else, keyed on an atomically published owner id. Never hand out the hook and let it reject the thread itself: the rejection already reads the context. Red it with install/uninstall cycles under TSan while other threads hammer the lookup.
 - [The thread's current isolate is no owner - take a callback's memory from the object it runs for](architecture-the-threads-current-isolate-is-no-owner.md) - "Whatever is current on this thread" is an answer about the thread, not about the memory's owner: take the allocator from the object the work is for; to red-test such a change, give the two candidate owners different counting allocators - a test that only removes the thread's isolate usually cannot reach the code at all.

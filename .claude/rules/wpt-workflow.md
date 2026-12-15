@@ -235,7 +235,7 @@ retired. It is the tip's frozen `zig-out/bin/wpt_ab` (`zig build wpt-ab-exe`, fr
 runners), queued as an `ab` window from the lane's mirror:
 
 ```bash
-crane-pool.sh queue server1 <mirror> ab --est <min> \
+crane-pool.sh queue linux-1 <mirror> ab --est <min> \
   '<bins>/tip-<sha>/zig-out/bin/wpt_ab --tip=<bins>/tip-<sha> --tip-commit=<sha> \
      --base=<bins>/base-<sha> --base-commit=<sha> --wpt-root=$PWD/tests/wpt --measure=$HOME/crane-measure.sh \
      --out=<bins>/ab-<sha> --dirs=<prefix,...> --crane-tests=<crane/...> --label=<lane> --stop-file=<bins>/STOP'
@@ -276,7 +276,7 @@ crane-pool.sh queue server1 <mirror> ab --est <min> \
 **Main's side runs once per base point and is shared** (the user's decision, 2026-12-09 8:42 AM ET,
 "go 1+2"; lane abfast1, [rulings abfast1-1, -2, -4]). Why: A/B windows run one at a time per Linux
 host, and each ran BOTH sides over its list while the base was the same main for every lane that
-merged it in the same hour; on the night of 2026-12-08 server1 held about 3 hours of queued A/Bs. A
+merged it in the same hour; on the night of 2026-12-08 linux-1 held about 3 hours of queued A/Bs. A
 side's time is its list's summed wall time over the runners (snap1's full base: 8,333 s over 16
 runners, 8.7 min), so the base is about a third of a window (base 9, tip 8, bug-finding 9, the rest
 1-2 minutes for a full list).
@@ -303,7 +303,7 @@ runners, 8.7 min), so the base is about a third of a window (base 9, tip 8, bug-
   STALE: the first in-window base run stands in for it, and the window's SHARED BASE section (after
   THE A/B block and ADDED) names it. The verdict stays STRICT ([ruling abfast1-2]): a loss against the
   base still needs a ruling or a timing-bound disposition, as before. Measured before the change: two
-  runs of main 5a4bfd4a7 on server1 an hour apart, two different builds of it, differed in one file of
+  runs of main 5a4bfd4a7 on linux-1 an hour apart, two different builds of it, differed in one file of
   3,981 - service-workers/service-worker/navigation-timing-extended.https.html, the known
   timing-bound one.
 - **`--sample`** adds the fixed 1-in-4 sample of the tip's worklist (`awk 'NR%4==1'` over its
@@ -343,7 +343,7 @@ Replayed over the 62 lane A/Bs of 2026-12-01 to 12-09: the brief's first WIDE se
 src/webidl, src/browser, src/html, the build files) made 57 FULL, the map above 54, where 26 had run
 FULL. Most of the rest touched what the old written rule already sent to FULL (the engine adapter,
 the event loop, codegen output, the curl kit's build): the map enforces it. The time comes from
-sharing main's side: on server2, a store read in place of a base run took stylerecalc1's 6,162-file
+sharing main's side: on linux-2, a store read in place of a base run took stylerecalc1's 6,162-file
 window from 5 to 3 minutes and snap1's full one from 18 to 8, with the original verdicts.
 
 ### The runner's build modes

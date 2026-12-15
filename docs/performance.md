@@ -18,23 +18,23 @@ carries its memory beside its time.
 These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it can:
 
 - **Since 2026-12-10 the published series is measured on Linux** (the user's "yes" at 8:26 PM ET to lane icount1's
-  proposal; lane linperf1): every day on server1, in a closed timed window, read in instructions first ("The Linux
+  proposal; lane linperf1): every day on linux-1, in a closed timed window, read in instructions first ("The Linux
   series", "The daily Linux report, Safari's week, and the browsers on the servers"); Safari, which runs on macOS
-  only, weekly on chat.local in a section of its own; rounds 0-14 stay the archived macOS wall-time series. The rule
+  only, weekly on macos-1.local in a section of its own; rounds 0-14 stay the archived macOS wall-time series. The rule
   below held for those rounds.
-- **Comparisons run only on chat.local**, in a closed timed window, with pinned engine versions
+- **Comparisons run only on macos-1.local**, in a closed timed window, with pinned engine versions
   recorded in every row, the engines in alternating order, the same pages for every engine.
   Never on the Mac. A run anywhere else is a dry run: its numbers are not results.
-  **A lane's cost pair may also run on chat3.local** (the user, 2026-12-02: "allow"; lane
-  chat3cal1): lane cost windows run on chat.local or chat3.local (`perf_bench window`'s
+  **A lane's cost pair may also run on macos-3.local** (the user, 2026-12-02: "allow"; lane
+  chat3cal1): lane cost windows run on macos-1.local or macos-3.local (`perf_bench window`'s
   `timing_hosts`), each pair's two consoles from one build environment - built on the host that
   times it, or a byte copy of a sibling's build with the same toolchain ("Built once per machine
   type"); the published
-  rounds and every browser comparison stay on chat.local. chat3's A/A (two files of one console,
+  rounds and every browser comparison stay on macos-1.local. macos-3's A/A (two files of one console,
   wpt-results/lanes/chat3cal1/evidence/aa2-d186db350/) read mean |tip/base - 1| time .0081,
-  memory-pass steady .0018 and peak .0010, against chat.local's own A/A (lane tools3,
+  memory-pass steady .0018 and peak .0010, against macos-1.local's own A/A (lane tools3,
   control-f598cee2b) .0113, .0043 and .0029, and two real pairs measured on both hosts (lanes
-  smalls3 and retain1) gave chat.local's verdict, every real row reproduced. A host joins the
+  smalls3 and retain1) gave macos-1.local's verdict, every real row reproduced. A host joins the
   list only with an A/A of its own.
 - **Crane is timed in its release build**: the console (`repl <url>`, Crane's headless browser)
   built with `zig build repl-exe -Dwpt-runner-release` - every part
@@ -62,7 +62,7 @@ These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it
   built with the option is a measurement of that option, never the `crane` row; its pin's
   `build=` line names the value.
 - **Browsers launch headless, in the background, never taking focus.** Safari has no headless
-  mode: it runs through `safaridriver` in chat.local's console session, one session at a time.
+  mode: it runs through `safaridriver` in macos-1.local's console session, one session at a time.
   Lightpanda runs through its CDP server. Ladybird runs through the official Alpha release's
   bundled `WebDriver --headless` (performance matrix only: no Ladybird WPT column, and Ladybird
   is never part of golden rule 2's majority).
@@ -82,7 +82,7 @@ same statement, the workload says so: that is its browser equivalent.
 **Why the warm-up has a floor in time** (GitHub #76; lane netthread1's probe, 2026-12-02,
 `wpt-results/lanes/netthread1-q115/probe/analysis.txt`; [ruling netthread1-10]). Each timed
 workload follows the settle time after the one before it (500 ms idle), and after an idle time
-the CPU's clock is still rising when the next workload begins. On chat.local the probe read the
+the CPU's clock is still rising when the next workload begins. On macos-1.local the probe read the
 console's cycles on the P cores every millisecond (RUSAGE_INFO_V6): `fetch.loopback-stream`'s
 warm-up began at about 1.5 GHz and the clock climbed about 0.4 GHz per 10 ms, so the row's 3
 short warm-up runs and its 10 samples, about 55 ms in all, were timed on the rise. Alone, right
@@ -105,7 +105,7 @@ of a lane's cost pair (`--collected`, `--pressure`) ask for `warmup_ms=0`, the r
 (runner.zig `warmupMsOfPass`), because a longer warm-up changes what a memory figure measures:
 it leaves the garbage of the extra runs on the heap when the samples begin. Lane netthread1's
 method run (`wpt-results/lanes/netthread1-q115/method/`: one release console, the whole suite,
-`--warmup-ms=200` against `0`, 7 launches each, chat.local 2026-12-02) read the default pass's
+`--warmup-ms=200` against `0`, 7 launches each, macos-1.local 2026-12-02) read the default pass's
 steady figures from 0.35x (`dom.get-elements-by-class`) to 1.87x
 (`observers.intersection-construct`), geometric mean 0.952. The 3% memory bar reads the memory
 pass, so a cost pair's memory verdicts keep their method.
@@ -289,7 +289,7 @@ A page of its own starts each row with the average unset, so V8 never delays. In
 
 It is the instrument's change, not Crane's. Compare the rows across it only as such.
 
-**Closed by the high-water mark** (queue 81, lane tools3). intersection-construct's peak spread 56.3-68.9 MB across launches whose V8 traces are identical: the 50 ms sampler's phase over a short spike. Measured on one console (chat2, 2026-11-30, 15 launches a rate, the memory pass's settings; wpt-results/lanes/tools3/probe81/): the sampler read 53.3-58.4 MB at 50 ms, 64.5-66.1 at 5 ms and 64.6-66.6 at 1 ms, while the kernel's high-water mark read 66.6-66.7 MB in every launch of the 50 and 5 ms runs (relative MAD 0.02%). A cost pair now reads the peak from that mark ("How it is measured").
+**Closed by the high-water mark** (queue 81, lane tools3). intersection-construct's peak spread 56.3-68.9 MB across launches whose V8 traces are identical: the 50 ms sampler's phase over a short spike. Measured on one console (macos-2, 2026-11-30, 15 launches a rate, the memory pass's settings; wpt-results/lanes/tools3/probe81/): the sampler read 53.3-58.4 MB at 50 ms, 64.5-66.1 at 5 ms and 64.6-66.6 at 1 ms, while the kernel's high-water mark read 66.6-66.7 MB in every launch of the 50 and 5 ms runs (relative MAD 0.02%). A cost pair now reads the peak from that mark ("How it is measured").
 
 ### Crane-only rows
 
@@ -414,11 +414,11 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   lane ev2).
   The settle time is 500 ms, so a `settled` mark reads after the release where the hold-off let
   one start. On Linux (glibc `malloc_trim(0)`) that lowers the rows that follow a large free:
-  server1, the tip against main ca7726f6964, 7 launches a side - settled resident memory x0.943
+  linux-1, the tip against main ca7726f6964, 7 launches a side - settled resident memory x0.943
   over 51 rows with no row above x0.995 (`streams.transform-chain` and `streams.blob-stream` 517
   -> 366 MB; the `dom.*` attribute rows 92.6 -> 81.9 MB; the page peaks x0.955 to x0.995), time
   x0.985 over 50 rows with no row outside the base's own spread. The first three streams rows stay
-  near 510 MB, with the 30-second case or without it (server1, 2026-11-17, the streams page, 7
+  near 510 MB, with the 30-second case or without it (linux-1, 2026-11-17, the streams page, 7
   launches a side, main b411b15afb5 against the 5-second rule: `streams.reader` 502.3 -> 509.1 MB,
   `streams.enqueue-read` 519.5 -> 520.7, `streams.pipe-through-decoder` 520.7 -> 521.8,
   `streams.blob-stream` 374.2 -> 372.1; time x0.992). On both sides the release that lowers the
@@ -427,7 +427,7 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   5-second rule: 3 of 7) - so the page's first release returns at least 1 MiB and the 5-second
   floor, not the 30-second case, is what the first rows end inside. On macOS nothing is
   returned: since macOS 26 the system
-  allocator ignores `malloc_zone_pressure_relief`, the one public call (chat.local, 27.0.1: time
+  allocator ignores `malloc_zone_pressure_relief`, the one public call (macos-1.local, 27.0.1: time
   x0.999, footprint x1.004 on the default pass and x0.992 with `MallocLargeCache=0`; three
   `events.*` rows read 1.5 MB higher on the default pass in every launch and the same, 31 MB,
   with the ring off - the reclaim ring's phase, not bytes held). A row timed while a release
@@ -465,12 +465,12 @@ cell's spread (the runs' relative median absolute deviation) when it is 5% or mo
 ## The CPU target
 
 `build.zig` calls `b.standardTargetOptions(.{})`, which has no default: without `-Dcpu`, a build
-is compiled for the CPU of the host that builds it. The pool's hosts differ (chat.local is an
-M4 Pro, `apple_m4` to Zig; chat2 an M2, `apple_a15`), and two builds of one source for two CPUs
-are two code layouts: on 2026-11-06 a console of lane perf2's tip built on chat2 was 12.6% slower
-on `dom.getter-loop` than the same tip built on chat.local, with the same instructions retired
+is compiled for the CPU of the host that builds it. The pool's hosts differ (macos-1.local is an
+M4 Pro, `apple_m4` to Zig; macos-2 an M2, `apple_a15`), and two builds of one source for two CPUs
+are two code layouts: on 2026-11-06 a console of lane perf2's tip built on macos-2 was 12.6% slower
+on `dom.getter-loop` than the same tip built on macos-1.local, with the same instructions retired
 (docs/lessons/testing-a-frozen-console-is-one-builds-layout.md). Round 0's Crane was built that
-way, natively on chat.local. So, since round 1:
+way, natively on macos-1.local. So, since round 1:
 
 - **Every Crane build a round times is built with `-Dcpu=apple_m1`**, in one build session on the
   timing host (the SDK and linker differ between hosts too).
@@ -481,7 +481,7 @@ way, natively on chat.local. So, since round 1:
   the model's own, and ` (native)` when no `-Dcpu` was given. It is the CPU Zig resolved, not the
   model asked for: `std.zig.system.resolveTargetQuery` drops `fuse_aes` from every Apple Silicon
   model (a workaround for ziglang/zig#37215), so `-Dcpu=apple_m1` records
-  `target_cpu=apple_m1-fuse_aes`, and round 0's native build on chat.local was
+  `target_cpu=apple_m1-fuse_aes`, and round 0's native build on macos-1.local was
   `apple_m4-fuse_aes (native)`. A window checks the model and that it is not native, never an
   exact string, and `perf_bench` holds the builds it compares to one target string.
 - **The pin and every journal row carry it** (`target_cpu`): a `crane`, `crane_fast` or
@@ -594,7 +594,7 @@ ReleaseFast where the round has it). Chrome, Firefox, Safari, Lightpanda and Lad
 last rows. A browser runs again only when it updates, and then only that browser.
 
 A Crane-only window alternates the new Crane (`crane`, the tip) with the frozen previous Crane as
-its base (`crane_base`: round 0's is chat.local `~/crane-work/perf0-bins/crane-9b0f1b1f382/`).
+its base (`crane_base`: round 0's is macos-1.local `~/crane-work/perf0-bins/crane-9b0f1b1f382/`).
 The base is an engine of its own: the same release build's modes (a pin whose `optimize` is not
 ReleaseSafe's is refused), its own column in the round's tables, and its own commit in every row.
 It runs in the run order like any other engine. `run` and `check` refuse a set of pins with:
@@ -633,7 +633,7 @@ testing-two-footprint-levels-with-equal-dirty-bytes-are-one-level-undercounted.m
 its own in-sandbox allocator (lane ab1, `src/runtime/engines/v8/sandbox_allocator.zig`), which
 recommits the pages a block uses before it hands them out, so the footprint is the process's
 dirty pages less about 1 MB in every launch. **The rows read after many ArrayBuffers were freed
-rose with that merge, and the rise is the reading, not memory** (chat.local, 20 launches a side,
+rose with that merge, and the rise is the reading, not memory** (macos-1.local, 20 launches a side,
 the tip against main 4d4cedb50d9; MB, median, with libmalloc's deferred reclamation off in
 brackets): `fetch.loopback-gzip` 105.1 -> 145.4 (78.7 -> 119.7), its peak the same;
 `fetch.loopback-br` steady 130.5 -> 131.7 (101.6 -> 103.2) and peak 131.9 -> 157.0 (101.7 ->
@@ -678,8 +678,8 @@ zig-out/bin/perf_bench report --journals=<round 0's journals + <dir>> --out=<scr
 **A micro row is one build's layout.** A sub-microsecond row can swing by about 15% between two
 builds of the same source, with instructions retired equal within 0.5%: code placement. Builds on
 different pool hosts also differ in code, because each targets its host's CPU. On 2026-11-06,
-dom.getter-loop was +12.6% for a tip console built on chat2 and -0.6% for the same tip built on
-chat.local; main built on chat2 was +0.6%
+dom.getter-loop was +12.6% for a tip console built on macos-2 and -0.6% for the same tip built on
+macos-1.local; main built on macos-2 was +0.6%
 (docs/lessons/testing-a-frozen-console-is-one-builds-layout.md). So:
 - every console of a timed comparison comes from ONE build environment, with the one pinned `-Dcpu`
   the published rounds use ("The CPU target"): built on the host that times it, or built on a sibling
@@ -696,8 +696,8 @@ console, WPT runners and perf_bench are built ONCE per machine type - on one Lin
 - and copied byte for byte to the siblings that time or run them.
 
 **Why a copy stands for a build.** The rule "built on the host that times it" came from lane perf2's
-case (lesson testing-a-frozen-console-is-one-builds-layout.md): its tip was built natively on chat2
-(M2, Xcode's SDK 27.0, ld-27037.1), its base natively on chat.local (M4 Pro, the 27.2 Command Line
+case (lesson testing-a-frozen-console-is-one-builds-layout.md): its tip was built natively on macos-2
+(M2, Xcode's SDK 27.0, ld-27037.1), its base natively on macos-1.local (M4 Pro, the 27.2 Command Line
 Tools, ld-27106.1), and dom.getter-loop read +12.6% at equal instructions. What made the two layouts
 differ was the CPU target (fixed since: `-Dcpu=apple_m1`, `-Dcpu=baseline`, native refused) and the
 toolchain. Where the bytes were timed made no difference. A copy is the same bytes, so:
@@ -712,19 +712,19 @@ toolchain. Where the bytes were timed made no difference. A copy is the same byt
   against SHA256SUMS on Y before anything runs; a copy without `toolchain=` (a freeze from before) is
   refused;
 - **the harness is portable too**: perf_bench rides in every console dir, and build.zig built it for
-  the build graph's host - chat3's was apple_m5 code that chat.local's apple_m4 lacks (lesson
+  the build graph's host - macos-3's was apple_m5 code that macos-1.local's apple_m4 lacks (lesson
   workflow-a-host-target-tool-in-a-frozen-dir-binds-the-dir-to-its-build-hosts-cpu.md). Since this
   lane it takes the build's target, and BUILD_INFO's `tools_cpu=` says which CPU it is for.
 
-On 2026-12-13 chat.local and chat3 had one toolchain (macOS 27.2.1, the Command Line Tools' SDK 27.2,
-ld-27106.1, one Zig and one V8 by sha256) and chat2 another (macOS 27.0.1, Xcode's SDK 27.0,
-ld-27037.1); server1 and server2 had one (Ubuntu 26.04.1, glibc 2.43, one Zig, one V8, one CPU).
+On 2026-12-13 macos-1.local and macos-3 had one toolchain (macOS 27.2.1, the Command Line Tools' SDK 27.2,
+ld-27106.1, one Zig and one V8 by sha256) and macos-2 another (macOS 27.0.1, Xcode's SDK 27.0,
+ld-27037.1); linux-1 and linux-2 had one (Ubuntu 26.04.1, glibc 2.43, one Zig, one V8, one CPU).
 Measured (lane build435, wpt-results/lanes/build435/proof/): two hosts' builds of one commit in one
-mirror path are ONE program but not one file. server2's and server1's builds of 28dbce22e
+mirror path are ONE program but not one file. linux-2's and linux-1's builds of 28dbce22e
 (`-Dcpu=baseline`) differ in whole-file sha256 for repl, wpt_runner and perf_bench, while every section
 with the alloc flag and the program headers are byte-identical (repl and wpt_runner 28 of 28, perf_bench
 25 of 25); what differs is never loaded: the debug sections, and .symtab/.strtab holding the same strings
-in another order. Two chat.local builds of one console source read the same on Mach-O: every section
+in another order. Two macos-1.local builds of one console source read the same on Mach-O: every section
 byte-identical, the load commands identical but LC_UUID, the load-time data in __LINKEDIT (rebase, bind,
 weak and lazy bind, export, function starts, data in code) identical; the symbol table the same set, and
 only the debug map's N_OSO entries (each object file's cache path and mtime) and the code signature differ
@@ -768,27 +768,27 @@ ruling for the first window's base. An instrument change also runs the base's ha
 bytes and compares each row's instructions under the two harnesses.
 
 **Where to build**:
-- Linux: server2 builds (server1 takes no lane builds); the tip console and the A/B runners go to
-  server1 by `crane-pool.sh copy` (or `--copy-to=server1`), never rebuilt there. The cost store:
-  `costbase.sh ensure server1` copies server2's.
-- macOS: the tip console is built ONCE, on chat.local or chat3 (one toolchain), and copied to the other
-  when the memory window goes there. chat3's cost store is the daily run's freeze; chat.local's is a
-  copy of it (`costbase.sh ensure chat.local`, once the daily freeze names `toolchain=`; until then it
-  is built there). A chat2 build pairs only with a chat2 build.
+- Linux: linux-2 builds (linux-1 takes no lane builds); the tip console and the A/B runners go to
+  linux-1 by `crane-pool.sh copy` (or `--copy-to=linux-1`), never rebuilt there. The cost store:
+  `costbase.sh ensure linux-1` copies linux-2's.
+- macOS: the tip console is built ONCE, on macos-1.local or macos-3 (one toolchain), and copied to the other
+  when the memory window goes there. macos-3's cost store is the daily run's freeze; macos-1.local's is a
+  copy of it (`costbase.sh ensure macos-1.local`, once the daily freeze names `toolchain=`; until then it
+  is built there). A macos-2 build pairs only with a macos-2 build.
 - The release smoke stays a job that builds the console as published and runs it (merge_gate reads
   that job's log); a freeze in the same job is the one that is copied.
 
 **Before** (the 30 newest lanes' evidence and the cost stores' build logs, 194 crane-remote jobs, 12-10 10:56
-AM to 12-13 8:47 PM ET): Linux already built each change once - server2 builds, server1 takes copies - with 0
-same-tree builds on two Linux hosts and 3 rebuilds in another server2 mirror (74 build-min). The duplicates were
+AM to 12-13 8:47 PM ET): Linux already built each change once - linux-2 builds, linux-1 takes copies - with 0
+same-tree builds on two Linux hosts and 3 rebuilds in another linux-2 mirror (74 build-min). The duplicates were
 the Macs': 9 jobs rebuilt a tree's console on another Mac (428 build-min, 387 min of slot wait) and 4 in another
-mirror of one Mac (148 min) - chat.local's cost store built again after chat3's, base consoles rebuilt per lane,
+mirror of one Mac (148 min) - macos-1.local's cost store built again after macos-3's, base consoles rebuilt per lane,
 pairs built on both Macs. A Mac release console with perf_bench took 22-43 min (median 32.5) and waited for a
-slot a median 10 min (mean 43, worst 223 on chat3); a Linux one 13-30 min (median 18).
+slot a median 10 min (mean 43, worst 223 on macos-3); a Linux one 13-30 min (median 18).
 
-**After** (lane build435's proof, 12-13/14): a copy replaces each of those rebuilds. server2 to server1 moved a
+**After** (lane build435's proof, 12-13/14): a copy replaces each of those rebuilds. linux-2 to linux-1 moved a
 335 MB console dir in 65 s (the servers talk over Wi-Fi, about 5.5 MB/s), its SHA256SUMS and toolchain checked on
-server1; chat.local to chat3 moved a 118 MB console in 23 s, its toolchain fingerprint (fdd3fac971c07e6b) the same
+linux-1; macos-1.local to macos-3 moved a 118 MB console in 23 s, its toolchain fingerprint (fdd3fac971c07e6b) the same
 on both Macs. Against a 13-43 minute build and its slot wait, the 13 Mac rebuilds of the before figure (576 build-
 min, 404 min of wait) become about 13 copies of under half a minute each where the two Macs share a toolchain.
 
@@ -827,10 +827,10 @@ window runner (`tools/perf_bench/window.zig`); the per-lane `costwin.sh` copies 
 is the tip console's own `perf_bench`, queued as a timed window from the lane's mirror:
 
 ```bash
-crane-pool.sh queue chat.local <mirror> cost --est <min> \
+crane-pool.sh queue macos-1.local <mirror> cost --est <min> \
   '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
      --base=<bins>/main-<sha> --base-commit=<sha> --out=<bins>/costpair-<sha> \
-     --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-chat.local'
+     --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-macos-1.local'
 ```
 
 Each console dir is a frozen release console (repl, repl.modes - and, for a console from before
@@ -850,7 +850,7 @@ the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are
 file in the mirror's `tmp/`: crane-remote's sync runs `rsync --delete` and excludes only `tmp/` and a
 few build directories, so a `.<lane>/tree.head` beside the source is deleted by the next job on that
 mirror - lane survey1, 2026-12-10), a
-host outside the timing hosts, chat.local and chat3.local, named by the Mac's LocalHostName
+host outside the timing hosts, macos-1.local and macos-3.local, named by the Mac's LocalHostName
 (`--any-host`: a mechanism run, never a figure), and a `perf_bench
 check` that fails (an engine with no result for its page, or a Crane console that says it started
 without its snapshot). It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
@@ -868,16 +868,16 @@ went quiet; `crane-pool.sh queue-wait` returns it. `--dry-run` makes every check
 check launches, and keeps nothing.
 
 **Lanes waiting with one base share one window** ([ruling tools3-1], lane tools3, 2026-11-30; queue
-102). chat.local runs one cost window at a time, and every pair window measures main's console again: on
+102). macos-1.local runs one cost window at a time, and every pair window measures main's console again: on
 2026-11-30 flakes4, icon2 and netthread1 each measured main 0d3ce3b39 in a window of its own. A cost window
 queued with `--share` is grouped with the other `--share` cost windows waiting on the host that its tip's
 perf_bench joins, at most four tips, and ONE window measures the base console once beside every member's tip:
 
 ```bash
-crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
+crane-pool.sh queue macos-1.local <mirror> cost --share --est <min> \
   '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
      --base=<bins>/main-<sha> --base-commit=<sha> --out=<bins>/costpair-<sha> \
-     --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-chat.local'
+     --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-macos-1.local'
 ```
 
 - **Who joins.** When the head's drain is quiet, the keeper (tmp/remote/crane-wq.sh) asks the head's
@@ -912,7 +912,7 @@ crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
   for a layout accident in it ("The cost base of the day", below).
 - **Time.** A shared window of N tips takes about (N + 1) / 2 times a pair window, against N pair windows and
   N drains.
-- **The proof** ([ruling tools3-1], [ruling tools3-7]; chat.local, 2026-12-01, wpt-results/lanes/tools3/proof/,
+- **The proof** ([ruling tools3-1], [ruling tools3-7]; macos-1.local, 2026-12-01, wpt-results/lanes/tools3/proof/,
   scoring-f598cee2b.txt with its pre-registered bars). One release console was copied into three files: base
   bvb0, members bvb1 and bvb2, `--same-commit`, the whole suite, 7 + 9 launches, 89 minutes. Every pair read
   within the bar: bvb1/bvb0, bvb2/bvb0, and bvb1/bvb2 from the same journals. Each launch's figure over its
@@ -994,10 +994,10 @@ Without a memory pass it says that memory was not judged.
 
 **Why time and instructions are read level against level** (lane tools2, 2026-12-02, GitHub #82;
 wpt-results/lanes/tools2/item2/). A row's instructions and its median sample can read one of two
-levels per launch, the same build against itself, so a pair marked the row `!` by chance (chat3's
+levels per launch, the same build against itself, so a pair marked the row `!` by chance (macos-3's
 smalls3 pair: blob.slice instructions 1.082, the tip on the high level in 4 launches of 7 and the
 base in none) and could put it OVER whenever one side's lower level sat a hair above the
-other's. Measured on one release console of main 3047b4ab2 against a copy of itself (chat.local,
+other's. Measured on one release console of main 3047b4ab2 against a copy of itself (macos-1.local,
 9 launches a side, the warm-up floor in force):
 - blob.slice instructions 2763-2813 M (8 launches) | 3119-3140 M (10), its median sample 9.1-9.75
   | 11.25-11.9 ms; in 16 of 18 launches the level follows the warm-up's run count (13 runs read
@@ -1012,7 +1012,7 @@ other's. Measured on one release console of main 3047b4ab2 against a copy of its
   or three scavenges.
 
 **What the stalls and the instruction levels are** (lane stalls1, 2026-12-02, GitHub #90;
-wpt-results/lanes/stalls1/: chat.local, a release console of main 1dd1cb284 and an uncommitted
+wpt-results/lanes/stalls1/: macos-1.local, a release console of main 1dd1cb284 and an uncommitted
 probe of the same tree that stamps V8's collections and Crane's finalizer drains, per-thread CPU
 read through libproc every ~1.5 ms, the begin and end POSTs stamped in a scratch copy of the
 harness). Both are Crane's own work on the main thread, not V8's and not another thread's:
@@ -1033,7 +1033,7 @@ harness). Both are Crane's own work on the main thread, not V8's and not another
   debugging-cpu-minus-wall-is-not-off-main-cpu-when-a-mark-lands-mid-work.md).
 
 Rows that read two levels in A/A windows (the same build on both sides; lane tools2's scan of
-chat3's aa2-d186db350, chat.local's control-f598cee2b and the window above): blob.slice
+macos-3's aa2-d186db350, macos-1.local's control-f598cee2b and the window above): blob.slice
 (instructions, time), blob.filereader-memory (instructions), blob.structured-clone (time),
 blob.text-memory (instructions), streams.enqueue-read (instructions),
 streams.pipe-through-decoder (time), fetch.loopback-br (instructions) and
@@ -1054,7 +1054,7 @@ teardown"; v8_wrapper.cpp "The finalizers' slices"):
   bound).
 
 So the published medians of these rows no longer skip the drains: every sample pays its share.
-Lane finpace1's window (chat3, 2026-12-02; main f2216275b against the tip, both with probes; 5
+Lane finpace1's window (macos-3, 2026-12-02; main f2216275b against the tip, both with probes; 5
 launches, memory pass of 3) measured blob.slice at main / at the tip:
 - median 7.75 / 9.69 ms;
 - worst finalizer pause inside the samples 11.2 / 5.0 ms (a forced finish);
@@ -1078,7 +1078,7 @@ times a page, so the depth-zero slices did run, but:
   "made before this callback": a native frame below might hold them;
 - at half the time (0.5 ms gap) the depth-zero slices alone drained 60-70% before the next
   collection queued anything;
-- the bound then finished the rest at once: 160,000-242,000 records, 35-54 ms (chat2, 3 launches).
+- the bound then finished the rest at once: 160,000-242,000 records, 35-54 ms (macos-2, 3 launches).
 Two changes (rulings finpile1-1, finpile1-2):
 - a record a collection queued before the agent last passed a depth-zero safe point is CLEARED
   and runs at callback exits too (v8_wrapper.cpp `IsolateData::cleared_epoch`);
@@ -1122,7 +1122,7 @@ bytes on each.
   does what it always did. Rule (b) reads this figure from the pressure pass (below), after the
   critical memory-pressure notice as well.
 
-**What the figures are worth, measured** (chat.local, 2026-11-17, main 4aa01442561: ONE console
+**What the figures are worth, measured** (macos-1.local, 2026-11-17, main 4aa01442561: ONE console
 as both sides of the pair, so every row's true ratio is 1.000; the attributes and streams pages,
 9 launches a side, the ring off):
 
@@ -1155,7 +1155,7 @@ today's main instead of its own merge base, so up to 4 lanes share one window"; 
 costbase1-1, costbase1-2]). Shared windows almost never formed: from 2026-11-30 to 2026-12-10, 90 `--share`
 requests made 1 group (2 tips; `costbase.sh count`), because lanes rarely share a merge base, so each cost window
 measured its own copy of main, and each lane built that copy's console. On 2026-12-10, main 9e612343f was built
-four times on chat3 (the daily run and three lanes); one lane queued `--share` 2 minutes after another's window
+four times on macos-3 (the daily run and three lanes); one lane queued `--share` 2 minutes after another's window
 on that base had started, and a third queued without `--share` a minute before the second's started.
 
 **What it is.** One main commit a day, pinned:
@@ -1168,18 +1168,18 @@ The pin is its events line in `tmp/plans/held-files.md` - `cost base of the day 
 by <who> ...` - and the last such line is the current pin. Nothing else records it.
 
 **Who pins** (`tmp/remote/costbase.sh`, uncommitted pool tooling like `abbase.sh`):
-- every day, with the daily run of main: `daily-cost.sh` clones its freeze into chat3's store (APFS clonefile on
+- every day, with the daily run of main: `daily-cost.sh` clones its freeze into macos-3's store (APFS clonefile on
   the same host: the same bytes, never a console copied in from another host) and names it in
   `~/crane-costbase/DAILY`. The Mac's LaunchAgent `com.crane.costbase` runs `costbase.sh pin --daily` at 4:45
   and 7:00 AM ET: it pins that commit when it is not the pin already, freezes the A/B base at it and writes the
   one events line naming both. A failure, or no daily console by 7:00 AM ET, is an ALERT line: it never pins
   silently, and the pin stays where it was;
-- when main asks: `costbase.sh pin <sha>` does the same for any commit on main, building chat3's console in the
+- when main asks: `costbase.sh pin <sha>` does the same for any commit on main, building macos-3's console in the
   mirror `costbase-c3` when the daily run has none;
 - a stale pin (main has moved on and lanes need a later base) is main's call, never automatic.
 
-**The stores.** chat3's console is the daily run's own build (or a `costbase-c3` build). chat.local's is built
-when the first lane needs it, once, under a lock (`costbase.sh ensure chat.local`), in the mirror `costbase-c`.
+**The stores.** macos-3's console is the daily run's own build (or a `costbase-c3` build). macos-1.local's is built
+when the first lane needs it, once, under a lock (`costbase.sh ensure macos-1.local`), in the mirror `costbase-c`.
 Each store mirror is pinned to its host for good. A store is built as lanes freeze consoles (`zig build
 repl-exe perf-bench -Dwpt-runner-release -Dcpu=apple_m1`), on its timing host, and refuses to freeze anywhere
 else. `costbase.sh gc --keep=3` deletes older stores, never the pin, never one a queued or running window
@@ -1192,7 +1192,7 @@ tmp/remote/costbase.sh check <worktree>  # USE, ALREADY or OWN BASE, and why
 git -C <worktree> merge --no-edit <pin>  # USE: at the start of the gate round, so the gates,
                                          # the A/B and the pair share one tree
 tmp/remote/costbase.sh host              # the cost host: one where a --share window on the pin
-                                         # waits (chat3 first), else crane-pool.sh cost-host
+                                         # waits (macos-3 first), else crane-pool.sh cost-host
 tmp/remote/costbase.sh ensure <host>     # only when that host has no store yet, beside the tip's freeze
 tmp/remote/costbase.sh words <host>      # --base=<store console> --base-commit=<sha10>
 crane-pool.sh queue <host> <mirror> cost --share --est <min> --note '...' \
@@ -1249,7 +1249,7 @@ before the cut-over is read as before, and its OK line says "before the cost-bas
 line has no date cannot show it came first, so it is checked.
 
 **The one change to what a pair reads: one base build for the day's lanes.** Two builds of one commit are two
-binaries. The three builds of 9e612343f still on chat3 on 2026-12-10 had three different `repl` hashes, so each
+binaries. The three builds of 9e612343f still on macos-3 on 2026-12-10 had three different `repl` hashes, so each
 lane's base console was a layout of its own (lesson testing-a-frozen-console-is-one-builds-layout.md). With the
 pin, every lane of the day reads against the SAME build, so a layout accident in that build is shared by the
 day's lanes instead of drawn per lane. Main accepted that risk ([ruling costbase1-1]). Two things flag it:
@@ -1330,7 +1330,7 @@ adaptive window as it reads any other, and `cost` reads each row on the launches
 full 7 + 9 journals were kept, 27 of them over the bar). Each window was read again by the rule with
 only its first 3 launches a side, every page that rule extends given all its launches, and the rows
 over the bar compared with the full window's. Launch time is weighted by each page's launch length
-in lane conc1's B2 window on chat3:
+in lane conc1's B2 window on macos-3:
 
 | Rule (a row is clear at 3 launches when...) | Windows whose over-bar rows change | Default pass time | Memory pass time |
 |---|---|---|---|
@@ -1342,7 +1342,7 @@ in lane conc1's B2 window on chat3:
 
 The window the 5% guard saves holds rows the full method reads OVER level against level with one
 launch a side on the low level, a level the first 3 launches never reach. Measured on one pair of
-consoles on chat.local (lane snap1's, below): the whole suite at full counts took 77 minutes, adaptive
+consoles on macos-1.local (lane snap1's, below): the whole suite at full counts took 77 minutes, adaptive
 63 (25 of 35 pages went on in the default pass, 21 in the memory pass); a targeted window without the
 memory pass (the parser line's 14 pages) 7. Of the 83 real pairs replayed,
 the row map makes 15 targeted (each `src/webidl/impls/<Name>.zig` maps to the rows that call that
@@ -1350,8 +1350,8 @@ interface; the interfaces every page reaches, the generated interfaces and the c
 and 68 whole-suite: the adaptive launches carry most of the saving.
 
 **The full method's own spread from window to window** (lane costfast1, 2026-12-09). One pair of
-consoles - lane snap1's tip 639f3a99a against main 67495d3b9, both built on chat.local - timed in three
-windows on chat.local:
+consoles - lane snap1's tip 639f3a99a against main 67495d3b9, both built on macos-1.local - timed in three
+windows on macos-1.local:
 
 | Row | snap1's window (12-08, full) | adaptive (12-09 9:40 AM ET) | full, the control (12-09 11:27 AM ET) |
 |---|---|---|---|
@@ -1427,9 +1427,9 @@ by the window-to-window spread above: the daily full run of main is the net unde
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
 and a Linux pair counted no instructions until 2026-12-10 ("perf_bench on Linux"; lane snap1's
-`parser.dom-parser` read instructions 1.096 with its time within the bar). Both are left to **the daily full run of main** on a Mac: on chat3.local
-at 4:00 AM ET (`tmp/remote/daily-cost.sh`, LaunchAgent `com.crane.daily-cost`; chat3's clock is US
-Eastern, and the nightly holds server1 and chat.local, never chat3) ONE window is queued in chat3's
+`parser.dom-parser` read instructions 1.096 with its time within the bar). Both are left to **the daily full run of main** on a Mac: on macos-3.local
+at 4:00 AM ET (`tmp/remote/daily-cost.sh`, LaunchAgent `com.crane.daily-cost`; macos-3's clock is US
+Eastern, and the nightly holds linux-1 and macos-1.local, never macos-3) ONE window is queued in macos-3's
 window queue - it preempts nothing - which fetches main from GitHub into its own clone, builds main's
 release console as the published consoles are built, and runs `perf_bench window --launches=full`, the
 whole suite and every pass, against the previous run's frozen main. `perf_bench daily-report` writes
@@ -1528,7 +1528,7 @@ published rounds are read exactly as before.
 **The proof** (lane mempress1, 2026-11-30, the lane's tip 0cf2a11a3;
 wpt-results/lanes/mempress1/evidence/):
 
-- **Base-vs-base, chat.local** (one release console against itself, `--steps=M,P,C`, 9 launches a
+- **Base-vs-base, macos-1.local** (one release console against itself, `--steps=M,P,C`, 9 launches a
   side, bvb-0cf2a11a3/): no memory figure above the bar. Outside the rows `cost` marks as two
   levels, the memory pass's tip/base ratios are within 1.7% (largest deviation: steady 0.015, peak
   0.017; mean 0.0016 and 0.0014). The pressure pass's collected figure reads a geometric mean of
@@ -1547,7 +1547,7 @@ wpt-results/lanes/mempress1/evidence/):
   demand. P ran for `workloads/fetch.html` only (`fetch.loopback-json` steady 1.033) and took 4
   minutes. Main's console has no Memory domain, so its side read no notice, and `cost` fell back to
   the memory pass's own collected figure (1.002). Verdict: within the bar.
-- **Linux, server1** (base-vs-base, 5 launches a side, the memory pass then a full pressure pass,
+- **Linux, linux-1** (base-vs-base, 5 launches a side, the memory pass then a full pressure pass,
   linux-bvb-0cf2a11a3/): the notice was answered before 415 of the 415 collected readings on each
   side. Against the memory pass's collected figure, the pressure pass reads a geometric mean of
   0.904 (`parser.inner-html-large` 55.4 -> 8.9 MB). Base-vs-base, its collected figure reads a
@@ -1557,8 +1557,8 @@ wpt-results/lanes/mempress1/evidence/):
 
 ## perf_bench on Linux
 
-`perf_bench` runs on Linux (lane tl2, 2026-11-17: `tools/perf_bench/proc_linux.zig`), so a server1
-pair uses the same tool, journal and `cost` table as a chat.local one. What differs is the
+`perf_bench` runs on Linux (lane tl2, 2026-11-17: `tools/perf_bench/proc_linux.zig`), so a linux-1
+pair uses the same tool, journal and `cost` table as a macos-1.local one. What differs is the
 reading, so **a Linux row is compared only with a Linux row of the same host, and every published
 figure stays macOS's**:
 
@@ -1579,7 +1579,7 @@ figure stays macOS's**:
   the timed record's `main_thread_instructions` counter. User space only (`exclude_kernel`), which
   is what `kernel.perf_event_paranoid = 2` lets a user count of their own processes; macOS's figure
   includes the kernel's work for the process, so a Linux count is compared only with a Linux
-  count. server1 and server2 are set to 2 (`/etc/sysctl.d/60-crane-perf.conf`); a host that refuses
+  count. linux-1 and linux-2 are set to 2 (`/etc/sysctl.d/60-crane-perf.conf`); a host that refuses
   the counters (3 or more, as Ubuntu ships) runs as before, its records carry no instructions, and
   each launch's log says `perf_bench: instructions not counted`. The sampler reads memory only (a
   read of an inherited counter reaches every thread of the engine). What the counts are worth,
@@ -1589,7 +1589,7 @@ figure stays macOS's**:
 - `perf_bench gc-bench` runs each row under GNU time (`/usr/bin/time -v`): wall time and the
   largest resident size, which stands for the row's memory; no instructions.
 
-**A Linux pair's memory rows are noisier than macOS's** (server1, 2026-11-17, one console as both
+**A Linux pair's memory rows are noisier than macOS's** (linux-1, 2026-11-17, one console as both
 sides, the attributes and streams pages, 7 launches a side, a plain and a `--collected` pass, 210
 of 210 records ok in each): time read 0.973 to 1.015 and the streams rows' memory 0.978 to 1.001
 on the memory pass, but four rows of the attributes page read 1.029 to 1.065 there, on steady,
@@ -1597,8 +1597,8 @@ peak and collected alike -
 one side's launches of `dom.event-ctor` read 45.6 to 57.3 MB, the other's 47.2 to 54.3, one wide
 level (glibc keeps freed memory in per-thread arenas: lane mem2). So `cost` says OVER THE BAR for
 a pair that is one binary: on Linux, 7 launches a side do not read a 3% memory bar on these rows,
-and a Linux pair's memory verdict is evidence to weigh, not a gate. The bar is read on chat.local
-or chat3.local.
+and a Linux pair's memory verdict is evidence to weigh, not a gate. The bar is read on macos-1.local
+or macos-3.local.
 
 **Lane cost pairs on Linux** (the user, 2026-12-09; lane costfast1, [ruling costfast1-1]). That
 measurement predates the arena cap (lane retain1: Crane caps glibc's arenas at 2 at process start, and
@@ -1622,14 +1622,14 @@ the arenas' free tops were most of the Linux spread). A Linux pair now reads:
   A/A on each server; CPU in 10 ms ticks (not judged); no kernel high-water mark, so the peak is the
   50 ms sampler's;
 - **the bar**: the same 3% and the same rules (a) and (b), a Linux row compared only with the same
-  host's. A server joins `timing_hosts` only with an A/A of its own, as chat3 did: two copies of one
+  host's. A server joins `timing_hosts` only with an A/A of its own, as macos-3 did: two copies of one
   console, the whole suite, 7 + 9 launches, the settings above. It passes when no row is over the bar
   and the mean |tip/base - 1| is within the Macs' (time .012, steady .005, peak .003). Where the
   memory pass reads noisier than that, Linux pairs judge time, and a memory-relevant lane keeps its
   memory pass on a Mac.
 
 **The first Linux A/A failed** ([ruling costfast1-5], 2026-12-09). Two copies of one console of the
-lane's tip f55f8c3e9, built on server1 for `-Dcpu=baseline`, the whole suite at 7 + 9 launches with the
+lane's tip f55f8c3e9, built on linux-1 for `-Dcpu=baseline`, the whole suite at 7 + 9 launches with the
 glibc settings above, in an exclusive window (11:07 AM to 12:35 PM ET, load 0.5 to 2.7;
 wpt-results/lanes/costfast1/evidence/aa-server1/) read OVER THE BAR against itself:
 `url.anchor-href-set` time 1.031 with the launches apart (tip 24.9 to 25.4 ms, base 24.4 to 24.75).
@@ -1638,15 +1638,15 @@ Four more time rows read above 1.03 by their medians and were within or cleared 
 cleared by (a)), and every memory figure above the bar was cleared by (a) or (b). Against the Macs' A/As
 (mean / median |tip/base - 1| over the headline's rows):
 
-| | server1 | chat3.local (lane chat3cal1, aa2-d186db350) | chat.local (lane tools3, control-f598cee2b) |
+| | linux-1 | macos-3.local (lane chat3cal1, aa2-d186db350) | macos-1.local (lane tools3, control-f598cee2b) |
 |---|---|---|---|
 | time | .0167 / .0090 | .0079 / .0044 | .0111 / .0068 |
 | steady (memory pass) | .0227 / .0022 | .0018 / .0009 | .0046 / .0010 |
 | peak (memory pass) | .0067 / .0022 | .0011 / .0005 | .0032 / .0009 |
 
-(server1's steady mean is one two-level row, `streams.body-pipe-to` 2.826 cleared by (a); its 90th
+(linux-1's steady mean is one two-level row, `streams.body-pipe-to` 2.826 cleared by (a); its 90th
 percentile is .0100 against .0048 and .0087.) Every figure is about twice a Mac's, so `timing_hosts`
-stays chat.local and chat3.local; the Linux parts (the x86_64 console model, the glibc settings, a cost
+stays macos-1.local and macos-3.local; the Linux parts (the x86_64 console model, the glibc settings, a cost
 window queued on a Linux host) stay in place for the next A/A. Lane drain1 found that a Linux window ran
 in its ssh session's scope, where the CPU weight given other jobs is not honoured; the A/A runs again
 after windows move into their own scope ([ruling costfast1-6]), and a server that passes joins the list
@@ -1661,7 +1661,7 @@ keeper's `waits` reports `start_in` (lane drain2, [ruling drain2-1], 2026-12-10)
 - the queued windows' estimates.
 
 A host whose `start_in` is within `COST_HOST_LEAD_MIN` (30, about the time a lane takes to freeze its consoles)
-counts as quiet now, and a tie goes to chat3.local. In 12-03..10 a lane's cost window drained 16 minutes at the
+counts as quiet now, and a tie goes to macos-3.local. In 12-03..10 a lane's cost window drained 16 minutes at the
 median and 65 at the 90th percentile, waiting on jobs that were already running when it queued.
 The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
@@ -1674,11 +1674,11 @@ does not (lesson testing-instruction-counts-carry-between-hosts-time-does-not.md
 drained Mac: it runs as a `job` beside the builds.
 
 **The window** (`perf_bench window --verdict=instructions`, window.zig `Verdict`):
-- timed on server1 or server2 (`linux_instruction_hosts`, `hostname -s`), never a Mac; queued as a job:
+- timed on linux-1 or linux-2 (`linux_instruction_hosts`, `hostname -s`), never a Mac; queued as a job:
   `crane-pool.sh queue <server> <mirror> job --est <min> '<perf_bench window ... --verdict=instructions>'`;
 - **no quiet gate**: the log says the load at each pass's start instead;
 - **consoles built on either server** and timed as byte copies on the other: BUILD_INFO's `host=` names
-  server1 or server2, the window checks every file against SHA256SUMS on the timing host, and the pair's two
+  linux-1 or linux-2, the window checks every file against SHA256SUMS on the timing host, and the pair's two
   consoles name one build host or one `toolchain=` (`pairProblem`, "Built once per machine type"). Two builds are two layouts, which moves time; a byte copy is
   the same layout, and a count is what is judged;
 - **D and C only** (`--steps=D,C`): memory verdicts stay on the Macs until the Linux memory pass is
@@ -1693,7 +1693,7 @@ drained Mac: it runs as a `job` beside the builds.
   Half or more reads `OVER - SEPARATE LEVELS WITH THE GC PLACEMENT SIGNATURE`, with each side's low and high
   counts, the one-coin chance and the lesson; less reads `OVER - SEPARATE LEVELS`. The label is evidence for a
   ruling, never a clearing: a change that allocates more carries the same signature, and the row stays over
-  (the second read within the 1.065 cap applies as before). The cause, traced on server1: a V8 concurrent
+  (the second read within the 1.065 cap applies as before). The cause, traced on linux-1: a V8 concurrent
   major collection that lands inside the timed loop in some launches and outside it in others, the same
   work in every launch. In main a94ffc201's A/A, `style.adopted-array-construct` read 2290 M against 3368 M,
   with 79% of the gap on the worker threads (lesson
@@ -1702,11 +1702,11 @@ drained Mac: it runs as a `job` beside the builds.
   the headline's rows, an A/A's reading.
 
 **The A/A on each server** (lane linperf1, 2026-12-10; `wpt-results/lanes/linperf1/c/aa-server2/`, `aa-server1/`): two
-byte copies of one console (C's tip 791036bbd, built on server2), `--verdict=instructions --same-commit --steps=D,C`, the
+byte copies of one console (C's tip 791036bbd, built on linux-2), `--verdict=instructions --same-commit --steps=D,C`, the
 whole suite at seven launches a side, as a job. The approved bar: no instruction row over 3% after rule (a), and mean
 |1 - ratio| of the instructions at most .005.
 
-| | server2 (beside the lanes' builds, load 22-37) | server1 (no build there, load 0.4-0.9) |
+| | linux-2 (beside the lanes' builds, load 22-37) | linux-1 (no build there, load 0.4-0.9) |
 |---|---|---|
 | instruction rows over the bar | 0 (1 above it, cleared by (a): `streams.body-pipe-to` 1.036, two levels) | 0 |
 | instructions, mean / median \|1 - r\| (n=103) | .0047 / .0008 | .0029 / .0005 |
@@ -1716,14 +1716,14 @@ whole suite at seven launches a side, as a job. The approved bar: no instruction
 Both pass. Time under the lanes' builds is what icount1 measured: unusable for a verdict. The instructions are not.
 
 **The Linux memory pass, calibrated once** (lane linperf1, 2026-12-10, `wpt-results/lanes/linperf1/c/memcal-server2/`):
-the same two byte copies on server2, `--steps=M,C --memory-runs=9 --same-commit` with the glibc settings above (the
+the same two byte copies on linux-2, `--steps=M,C --memory-runs=9 --same-commit` with the glibc settings above (the
 first hour beside the lanes' builds, then quiet). Five figures read above the bar on the memory pass -
 `dom.event-ctor` steady 1.108, `observers.mutation-deliver` steady 1.071, `streams.transform-chain` steady 1.085 and
 peak 1.066, `timers.post-message-self` peak 1.030 - and the pressure pass's collected figure cleared all five by
 rule (b); the VERDICT is within the bar. Mean / median |1 - r|: steady .0078 / .0029, peak .0057 / .0018,
 collected .0046 / .0027. The Macs' A/A bar is steady .005 and peak .003, so the Linux memory pass is not
-calibrated yet: memory verdicts stay on the Macs, a memory-relevant lane takes its memory pass from chat3 (the
-split pair), and only the collected figure reads within a Mac's spread. A second calibration on server1 at a quiet hour
+calibrated yet: memory verdicts stay on the Macs, a memory-relevant lane takes its memory pass from macos-3 (the
+split pair), and only the collected figure reads within a Mac's spread. A second calibration on linux-1 at a quiet hour
 (12:23-12:49 AM ET 2026-12-11, load under 1; `c/memcal-server1/`) read one figure above the bar
 (`dom.event-ctor-dict` steady 1.159, cleared by (b), its collected launches in two modes) and steady .0059 / .0022,
 peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
@@ -1740,19 +1740,19 @@ in the code (`Options.linux_verdicts`) for the tests and for a spot check.
 **How a lane runs its Linux job** (in place of the Mac pair for time and instructions since 2026-12-13):
 
 ```bash
-# 1. the tip's console, on server2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
+# 1. the tip's console, on linux-2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
 #    repl, repl.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) built_on=$(hostname -s)
 #    commit=<sha40> v8=<ver> and the line `./zig-out/bin/perf_bench toolchain --v8-dir=jsengines/v8/<root>` prints;
-#    --copy-to=server1 copies it there when the job passes ("Built once per machine type")
-crane-remote.sh --os linux --copy=<bins>/tip-<sha> --copy-to=server1 <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
-# 2. the base: the cost base of the day's Linux store (built once on server2, copied to server1)
-tmp/remote/costbase.sh ensure server2        # and `ensure server1` when the job goes there
+#    --copy-to=linux-1 copies it there when the job passes ("Built once per machine type")
+crane-remote.sh --os linux --copy=<bins>/tip-<sha> --copy-to=linux-1 <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
+# 2. the base: the cost base of the day's Linux store (built once on linux-2, copied to linux-1)
+tmp/remote/costbase.sh ensure linux-2        # and `ensure linux-1` when the job goes there
 # 3. the server a job starts on first: a job waits only for a running window, and when both servers are free it
-#    goes to server1 (no lane builds there; its A/A read .0029 against server2's .0047 beside the builds, near the
+#    goes to linux-1 (no lane builds there; its A/A read .0029 against linux-2's .0047 beside the builds, near the
 #    .005 limit - the integrator, 2026-12-10)
 tmp/remote/crane-pool.sh cost-host --os linux --job
-# 4. on server1, the tip console is the byte copy step 1 made (or: crane-pool.sh copy <wN-l> <bins>/tip-<sha> server1):
-#    SHA256SUMS checked there, copied_to=server1 in its BUILD_INFO
+# 4. on linux-1, the tip console is the byte copy step 1 made (or: crane-pool.sh copy <wN-l> <bins>/tip-<sha> linux-1):
+#    SHA256SUMS checked there, copied_to=linux-1 in its BUILD_INFO
 # 5. the job: the whole suite or the row map's --only, D and C, seven launches a side
 crane-pool.sh queue <server> <mirror> job --est 60 --note '...' \
   '<bins>/tip-<sha>/perf_bench window --verdict=instructions --tip=<bins>/tip-<sha> --tip-commit=<sha> \
@@ -1762,13 +1762,13 @@ tmp/remote/shadow-pair.sh <lane> <mac host> <mac out> <server> <linux out>
 ```
 
 **The shadow week** (`perf_bench shadow --mac=<pair out> --linux=<pair out>`, shadow.zig): every lane pair
-runs on chat3 as before and as a Linux job; the tool compares them row by row and its last line goes to
+runs on macos-3 as before and as a Linux job; the tool compares them row by row and its last line goes to
 held-files.md:
 - an instruction row over the bar on both sides agrees; over on one side only is a DISAGREEMENT, unless
   either side reads the row on two levels with launches on both (EXPLAINED: the engine's own
   nondeterminism, which a median of seven reads by chance on either host);
 - a Mac time row over the bar with the Mac's instructions within is a METHOD GAP: listed, every one, for main
-  and the user, never a disagreement ([ruling linperf1-1] point 5). The daily full run on chat3 is the net
+  and the user, never a disagreement ([ruling linperf1-1] point 5). The daily full run on macos-3 is the net
   under it;
 - memory is not compared;
 - both outs are read whole: `shadow-pair.sh` copies every `journal.jsonl` of the Mac out's `default/` and
@@ -1812,7 +1812,7 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
 - **Where**: real sites, so the network is part of every figure; run it on a Mac pool host in a
   closed window and compare runs from one window only, interleaving the sides. It is a diagnosis
   and a done-when check, never a cost pair: the published performance series stays the suite's.
-- **What #208's measurement read at main 2965c360c** (chat3, 2026-12-08, the same method as a
+- **What #208's measurement read at main 2965c360c** (macos-3, 2026-12-08, the same method as a
   script before this tool; tmp/plans/conc1-design.md section 1): Crane c=1 1,595 ms median; c=5 in the default context 3,571-4,610 ms with the Browser thread
   79-87% busy (style recalculation 63-72% of its samples); c=5 with a context per page 1,531-1,627
   ms; Chrome 157 288 ms at c=1 and 347 ms at c=5.
@@ -1820,7 +1820,7 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   many renderers a browser context's tabs may run on (docs/instances.md, "Profiles and the renderer
   pool"; Crane's default is `RendererPool.defaultCap`, a figure for the machine, since lane conc1
   B6b; `--renderer-process-limit=1` is the one-renderer path).
-- **The renderer pool's first measure** (lane conc1 B2, chat3, 10:42-10:44 PM ET 2026-12-08, the
+- **The renderer pool's first measure** (lane conc1 B2, macos-3, 10:42-10:44 PM ET 2026-12-08, the
   release CLI at 0d678c788, 20 pages at c=5, the two limits interleaved twice): in the default
   context, a limit of 1 (the default then) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
   median 115%, footprint peak 474 and 379 MB); a limit of 5 1,618 and 1,193 ms (wall 11.5 and 9.4 s,
@@ -1832,7 +1832,7 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   closing). That is GH #119, the load event that never fires on those two sites, which section 1's
   runs found at main in every mode - not the pool: one failure was at the default limit, the other
   with a Browser per page.
-- **The default limit's measure** (lane conc1 B6b, [ruling conc1-52]; chat3, 18 cores, 64 GiB, so
+- **The default limit's measure** (lane conc1 B6b, [ruling conc1-52]; macos-3, 18 cores, 64 GiB, so
   `defaultCap` 18; 1:14-1:20 AM ET 2026-12-12, the release CLI and this tool at 2dde96a02, 40 pages,
   each mode twice, interleaved; Chrome 157 for Testing):
 
@@ -1908,7 +1908,7 @@ points (`report.zig` `progress`).
 
 **The user's approval** (2026-12-10 8:26 PM ET, "yes", to lane icount1's proposal; lane linperf1): from round
 14L on, /performance/ is measured on Linux and read in instructions. Why: one console's instruction counts
-agree between server1 and server2 to about 0.1% at the median, under a light load as well, and its ratio to
+agree between linux-1 and linux-2 to about 0.1% at the median, under a light load as well, and its ratio to
 another build carries between x86-64 and arm64, while its wall time moved 2% between the two "identical"
 servers and tens of percent under load (lesson testing-instruction-counts-carry-between-hosts-time-does-not.md).
 Crane's ratios to the browsers do NOT carry from macOS to Linux row by row (8-12% at the median), so the
@@ -1951,7 +1951,7 @@ Linux rounds are a series of their own, joined to the macOS one at round 14.
 (`renderArchive`: report.zig's page under a banner that links back). Round 14's note says what its two
 query rows' memory was: the collector's phase, not a regression (GitHub #319).
 
-**Round 14L** is lane icount1's server1 window W1 (2026-12-10, `wpt-results/lanes/icount1/data/s1/`), which
+**Round 14L** is lane icount1's linux-1 window W1 (2026-12-10, `wpt-results/lanes/icount1/data/s1/`), which
 timed main 9e612343f as `crane_base`, a lane's tip as `crane` and a byte copy of the base as
 `crane_control`, all as round 0, beside Chrome 160.0.8195.19, Firefox 162.0, Lightpanda's 2026-12-10 nightly
 and Ladybird Alpha 2026.50.0 (round 14's releases, their Linux builds), 5 runs. It is published through a
@@ -1966,35 +1966,35 @@ perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
 
 ## The daily Linux report, Safari's week, and the browsers on the servers
 
-**The user's approval** (2026-12-10 8:26 PM ET, "yes"; [ruling linperf1-1]: server1 only, after the nightly releases
+**The user's approval** (2026-12-10 8:26 PM ET, "yes"; [ruling linperf1-1]: linux-1 only, after the nightly releases
 it; the gh-pages push from this Mac, never a key on the servers): /performance/ is published every day from Linux,
 and Safari's section every week from a Mac. The scripts are pool tooling (`tmp/remote/`, outside git):
 
 | When (US Eastern) | Where | What |
 |---|---|---|
-| 2:30 AM daily | server2, systemd user timer `crane-daily-linux-build` | `daily-linux.sh build`: ONE job on server2's keeper - main from GitHub into its own clone, the release console for `-Dcpu=baseline` with perf_bench, frozen (SHA256SUMS, BUILD_INFO `host=server2`), the pages (`tests/perf`) and the first-parent merges since the last round beside it, copied byte for byte to server1 and checked there - never into a window: while server1 is closed (`~/crane-pool-closed`) the copy waits, up to 90 min, then ALERTs and no round runs that day. Main that has not moved builds nothing |
-| 4:00 AM daily | server1, systemd user timer `crane-daily-linux` | `daily-linux.sh enqueue`: ONE short window on server1 (est 170 min), drained like any window, after the nightly's hold; another window there, or a job, goes first and the round starts after it |
-| in the window | server1 | `daily-linux.sh run`: today's console (`crane`; a newest console over 20 h old is the day before's: no round, never a stale one) against the console built before it (`crane_control`), Chrome, Firefox, Lightpanda and Ladybird from `~/crane-browsers` (each checked against its sha256 first), 5 runs, Lightpanda skipping `frames.html`, `storage.html` and `observers-mutation-deliver.html` (`perf_bench run --skip=lightpanda:<page>`: it hangs to the page's timeout there); the journal into `~/crane-perf/linux/<round>/` with its `note.txt` (the merges); the report rendered (`perf_bench report --journals=~/crane-perf/linux --archive=~/crane-perf/macos --safari=~/crane-perf/safari`); one events line |
-| 5:00 AM Sundays | chat.local, LaunchAgent `com.crane.safari-weekly` | `safari-weekly.sh enqueue`: ONE short window on chat.local (est 100): main's apple_m1 console, built in the window, and Safari, 5 runs, the suite but `blob.html` (Safari hangs there); the journal into `~/crane-work/safari-weekly-bins/week-<date>/` |
-| 7:00 to 10:00 AM daily, hourly | this Mac, LaunchAgent `com.crane.perf-publish` | `perf-publish.sh run`, which does nothing while server1 is closed for a window (the daily round's own included; the next hour publishes): Safari's newest week carried to server1's store, the report rendered again there, `performance/` fetched into the dedicated worktree `.claude/worktrees/gh-pages-perf` (detached at origin/gh-pages), committed ("performance: round <n>L (<date>)") and pushed (a rejected push: fetch, rebase, three tries), and the Pages build checked (`gh api .../pages/builds/latest`, a build asked for when it lags) |
+| 2:30 AM daily | linux-2, systemd user timer `crane-daily-linux-build` | `daily-linux.sh build`: ONE job on linux-2's keeper - main from GitHub into its own clone, the release console for `-Dcpu=baseline` with perf_bench, frozen (SHA256SUMS, BUILD_INFO `host=linux-2`), the pages (`tests/perf`) and the first-parent merges since the last round beside it, copied byte for byte to linux-1 and checked there - never into a window: while linux-1 is closed (`~/crane-pool-closed`) the copy waits, up to 90 min, then ALERTs and no round runs that day. Main that has not moved builds nothing |
+| 4:00 AM daily | linux-1, systemd user timer `crane-daily-linux` | `daily-linux.sh enqueue`: ONE short window on linux-1 (est 170 min), drained like any window, after the nightly's hold; another window there, or a job, goes first and the round starts after it |
+| in the window | linux-1 | `daily-linux.sh run`: today's console (`crane`; a newest console over 20 h old is the day before's: no round, never a stale one) against the console built before it (`crane_control`), Chrome, Firefox, Lightpanda and Ladybird from `~/crane-browsers` (each checked against its sha256 first), 5 runs, Lightpanda skipping `frames.html`, `storage.html` and `observers-mutation-deliver.html` (`perf_bench run --skip=lightpanda:<page>`: it hangs to the page's timeout there); the journal into `~/crane-perf/linux/<round>/` with its `note.txt` (the merges); the report rendered (`perf_bench report --journals=~/crane-perf/linux --archive=~/crane-perf/macos --safari=~/crane-perf/safari`); one events line |
+| 5:00 AM Sundays | macos-1.local, LaunchAgent `com.crane.safari-weekly` | `safari-weekly.sh enqueue`: ONE short window on macos-1.local (est 100): main's apple_m1 console, built in the window, and Safari, 5 runs, the suite but `blob.html` (Safari hangs there); the journal into `~/crane-work/safari-weekly-bins/week-<date>/` |
+| 7:00 to 10:00 AM daily, hourly | this Mac, LaunchAgent `com.crane.perf-publish` | `perf-publish.sh run`, which does nothing while linux-1 is closed for a window (the daily round's own included; the next hour publishes): Safari's newest week carried to linux-1's store, the report rendered again there, `performance/` fetched into the dedicated worktree `.claude/worktrees/gh-pages-perf` (detached at origin/gh-pages), committed ("performance: round <n>L (<date>)") and pushed (a rejected push: fetch, rebase, three tries), and the Pages build checked (`gh api .../pages/builds/latest`, a build asked for when it lags) |
 
 Each step's end is one events line through its host's keeper (the relay copies it into held-files.md): a note with
 the round's headline, or an ALERT naming what failed. The rounds are numbered on from 14L: a daily round is the last
 round + 1, labelled `<n>L`, its note generated from the merges.
 
 **Logs and stopping.** The build job's and the window's output are the keeper's job logs on their hosts
-(`~/crane-work/daily-linux-build/tmp/crane-pool-run-<jid>.log` on server2, `~/crane-work/daily-linux/tmp/...` on
-server1, the round's own `run.log` and `report.log` beside its journal under `~/crane-work/daily-linux/tmp/round-*`);
-Safari's under `~/crane-work/safari-weekly/tmp/` on chat.local (the LaunchAgent's own in
+(`~/crane-work/daily-linux-build/tmp/crane-pool-run-<jid>.log` on linux-2, `~/crane-work/daily-linux/tmp/...` on
+linux-1, the round's own `run.log` and `report.log` beside its journal under `~/crane-work/daily-linux/tmp/round-*`);
+Safari's under `~/crane-work/safari-weekly/tmp/` on macos-1.local (the LaunchAgent's own in
 `~/crane-safari-weekly/launchd.log`); the publisher's in `tmp/remote/pool/perf-publish/` on this Mac. To stop: a timer,
-`systemctl --user disable --now crane-daily-linux-build.timer` (server2) or `crane-daily-linux.timer` (server1); a
+`systemctl --user disable --now crane-daily-linux-build.timer` (linux-2) or `crane-daily-linux.timer` (linux-1); a
 LaunchAgent, `perf-publish.sh agent uninstall` (this Mac) or `launchctl bootout gui/$(id -u)/com.crane.safari-weekly`
-(chat.local); a queued job or window, `crane-wq.sh drop <owner>` on its host (owners `daily-linux-build`,
+(macos-1.local); a queued job or window, `crane-wq.sh drop <owner>` on its host (owners `daily-linux-build`,
 `daily-linux`, `safari-weekly`); a round already timing, `touch ~/crane-work/<owner>/STOP` (perf_bench's
 `--stop-file`: it stops between launches).
 
 **The browsers on the servers** (the user, 2026-12-10 8:31 PM ET: permanent, version-pinned copies in
-`~/crane-browsers` on server1 and server2, the user's home only, nothing system-wide; upgraded only on purpose):
+`~/crane-browsers` on linux-1 and linux-2, the user's home only, nothing system-wide; upgraded only on purpose):
 `tmp/remote/crane-browsers-linux.sh`, run on each server:
 - `install`: Chrome for Testing (linux64), Firefox (the linux-x86_64 release), the Lightpanda nightly
   (`lightpanda-x86_64-linux`, by its fixed download URL: the GitHub API answers 403 to the servers' unauthenticated
@@ -2008,7 +2008,7 @@ LaunchAgent, `perf-publish.sh agent uninstall` (this Mac) or `launchctl bootout 
   moves its PINS line, records the change in HISTORY), `pins <dir>` (perf_bench's `.pin` files), `prune`.
 Every row of a round names its browser's version and binary sha256, so the page names exactly what ran.
 
-## The browsers on chat.local
+## The browsers on macos-1.local
 
 Each browser is pinned under `~/crane-browsers/` with a setup script that checks for an update
 and installs it, writing the browser's `.pin`: Chrome for Testing (stable, with chromedriver),
