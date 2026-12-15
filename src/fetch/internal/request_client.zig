@@ -68,6 +68,11 @@ pub const RequestClient = struct {
     policy_container: ?*const PolicyContainer = null,
     /// Mixed Content 4.3's answer for this settings object, captured by value.
     prohibits_mixed_security_contexts: bool = false,
+    /// HTML 8.1.3.2: the settings object's "has cross-site ancestor", as its
+    /// storage key for non-storage purposes records it - what Fetch
+    /// "determine the same-site mode" step 4 reads. False for a global that
+    /// keeps no key.
+    has_cross_site_ancestor: bool = false,
     /// Where the settings object's global hears of CSP violations its
     /// requests cause (CSP §5.5). BORROWED: the request keeps it while its
     /// client is there. Null for a global that reports none.
@@ -134,6 +139,11 @@ pub fn populateRequestFromClient(request: *InternalRequest, client: RequestClien
     // Mixed Content 4.3: take the client's answer now; redirects and clones
     // must not ask a later document or retain the settings object.
     request.prohibits_mixed_security_contexts = client.prohibits_mixed_security_contexts;
+    // Fetch "determine the same-site mode" step 4 reads the request's
+    // client's "has cross-site ancestor": taken now, by value, as Mixed
+    // Content's answer is - a redirect or a clone must not ask a later
+    // document.
+    request.client_has_cross_site_ancestor = client.has_cross_site_ancestor;
 
     // Not a step: whether the client may load local files (scheme fetch
     // "file", file_fetch.zig) - a client whose document is a file: one. The

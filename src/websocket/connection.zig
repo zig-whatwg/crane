@@ -391,6 +391,10 @@ pub const WebSocketConnection = struct {
         /// The network context of the client's Browser (borrowed for the
         /// connection's life): its TLS options and CONNECTING gate.
         network: ?*@import("fetch").network.NetworkContext = null,
+        /// The client's "has cross-site ancestor" (HTML 8.1.3.2), which makes
+        /// the handshake cross-site for its cookies (Fetch "determine the
+        /// same-site mode" step 4).
+        client_has_cross_site_ancestor: bool = false,
     };
 
     /// Establish the WebSocket connection, waiting for it. For callers with
@@ -417,6 +421,7 @@ pub const WebSocketConnection = struct {
             .origin = options.origin,
             .cookie_jar = options.cookie_jar,
             .network = options.network,
+            .client_has_cross_site_ancestor = options.client_has_cross_site_ancestor,
         });
         self.backend = backend;
         self.network = options.network;

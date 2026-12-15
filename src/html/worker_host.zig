@@ -2869,6 +2869,10 @@ const SharedConnect = struct {
             // The script response's cookies belong to the creator's jar,
             // before the new shared worker receives that same borrowed jar.
             .cookie_jar = creatorCookieJar(self.owner_realm),
+            // The outside settings' "has cross-site ancestor": the script
+            // request's same-site mode (Fetch "determine the same-site
+            // mode" step 4).
+            .client_has_cross_site_ancestor = creatorHasCrossSiteAncestor(self.owner_realm),
             .shared = true,
             // The outside settings' policy container: its CSP decides
             // whether the script may be fetched at all.
@@ -3450,6 +3454,18 @@ pub fn creatorTopLevelOrigin(allocator: Allocator, realm: runtime.Context) error
     const origin = (try @import("dom").global_settings.topLevelOriginOf(global)) orelse return null;
     defer global.ctx.allocator.free(origin);
     return try allocator.dupe(u8, origin);
+}
+
+/// The outside settings' "has cross-site ancestor" (HTML 8.1.3.2): the
+/// creator realm `realm`'s global's, as its storage key records it
+/// (dom.global_settings.hasCrossSiteAncestorOf) - what a worker's script
+/// request, whose client the outside settings are, carries for its same-site
+/// mode (Fetch "determine the same-site mode" step 4). A realm with no global
+/// or no key: false; out of memory: true, the answer that shares less.
+pub fn creatorHasCrossSiteAncestor(realm: runtime.Context) bool {
+    const record = realm.getRealm() orelse return false;
+    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return false));
+    return (@import("dom").global_settings.hasCrossSiteAncestorOf(global) catch true) orelse false;
 }
 
 /// The storage key partition a dedicated or shared worker takes from its
