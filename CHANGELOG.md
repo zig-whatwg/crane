@@ -47,10 +47,11 @@ installer.
 - **Releases**: signed and notarized macOS programs; debug information
   shipped apart (`-symbols` assets, uploaded to the crash service); the
   installer's release channel, beside the nightlies (`--channel nightly`).
-- **Results at release**: Web Platform Tests generation 246 -
-  {{GEN246_PASSING_SUBTESTS}} of {{GEN246_TOTAL_SUBTESTS}} subtests passing
-  across {{GEN246_FILES}} files, {{GEN246_BLOCKING_FILES}} files blocking the
-  0.1 gate ([WPT results](https://zig-whatwg.github.io/crane/)); performance
+- **Results at release**: Web Platform Tests generation 246 - 1,908,665 of
+  1,916,839 WPT subtests passing (99.57%) across 15,158 WPT files, 0 files
+  blocking the 0.1 gate (407 exempt, each with its evidence), and Crane's own
+  tests (2,544 files) with 0 blocking
+  ([WPT results](https://zig-whatwg.github.io/crane/)); performance
   round {{PERF_ROUND}}: {{PERF_SUMMARY}}
   ([performance](https://zig-whatwg.github.io/crane/performance/)).
 
