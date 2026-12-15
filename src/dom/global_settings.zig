@@ -158,6 +158,20 @@ pub fn storageKeyForNonStoragePurposesOf(global: *runtime.Instance) error{OutOfM
     return storage.StorageKey.parse(serialized);
 }
 
+/// HTML 8.1.3.2, `global`'s settings object's "has cross-site ancestor": the
+/// bit its storage key for non-storage purposes records (a Window's from its
+/// navigable's parents, Window.zig hasCrossSiteAncestor; a worker's from its
+/// outside settings). It is what RFC 6265bis 5.2.1's "site for cookies"
+/// comes to for a document that reaches the cookie jar: "same site" is an
+/// equivalence, so the site for cookies is the top-level origin exactly when
+/// this is false, and an opaque origin otherwise. Fetch "determine the
+/// same-site mode" step 4 reads it for a request (`requestClient`, a
+/// navigation's source snapshot). Null where the global's kind keeps no key.
+pub fn hasCrossSiteAncestorOf(global: *runtime.Instance) error{OutOfMemory}!?bool {
+    const key = (try storageKeyForNonStoragePurposesOf(global)) orelse return null;
+    return key.has_cross_site_ancestor;
+}
+
 /// Storage "obtain a storage key", given `global`'s settings object: its key
 /// for non-storage purposes, or null - failure - for an opaque origin, or an
 /// opaque top-level site Crane cannot tell apart from another
@@ -377,6 +391,12 @@ pub fn requestClient(global: *runtime.Instance) error{OutOfMemory}!Client {
     // global; and, for a top-level Window, its creation URL - a fetch of it
     // is "top-level-self-fetch".
     client.request.storage_key = try serializedStorageKeyOf(global);
+    // Fetch "determine the same-site mode" step 4: the settings object's
+    // "has cross-site ancestor", which that key records
+    // (`hasCrossSiteAncestorOf`, read from the key just taken).
+    if (client.request.storage_key) |serialized| {
+        if (storage.StorageKey.parse(serialized)) |key| client.request.has_cross_site_ancestor = key.has_cross_site_ancestor;
+    }
     if (isTopLevelWindow(global)) client.request.top_level_creation_url = global.ctx.creationUrl();
     client.request.network = @import("browser_state.zig").networkOf(global.ctx);
     // The policy container "populate request from client" step 3 clones.

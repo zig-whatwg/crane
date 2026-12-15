@@ -1155,6 +1155,12 @@ const Navigation = struct {
     /// Mixed Content 4.3 for the source snapshot's fetch client. Captured
     /// by value; a later document must not change this navigation's policy.
     prohibits_mixed_security_contexts: bool = false,
+    /// The same fetch client's "has cross-site ancestor" (HTML 8.1.3.2), by
+    /// value, for its request's same-site mode (Fetch "determine the
+    /// same-site mode" step 4; RFC 6265bis 5.2): the source document's, or -
+    /// a reload or traversal no document started - the navigable's active
+    /// document's ("apply the history step" step 12.4). False with neither.
+    client_has_cross_site_ancestor: bool = false,
     /// Where the navigation request's CSP violations go: the source
     /// document's global, the request's client's (CSP 2.4.2) - guarded, as
     /// the source document can go while the fetch is in flight. Null with
@@ -1830,6 +1836,10 @@ pub const SourceSnapshot = struct {
     /// Mixed Content 4.3's "prohibits mixed security contexts" of the fetch
     /// client; null when its settings have no answer.
     prohibits_mixed_security_contexts: ?bool = null,
+    /// The fetch client's "has cross-site ancestor" (HTML 8.1.3.2), which
+    /// the navigation's request carries for its same-site mode (Fetch
+    /// "determine the same-site mode" step 4).
+    has_cross_site_ancestor: bool = false,
     /// Step 6.4's initiatorBaseURLSnapshot, taken for an about:blank or
     /// about:srcdoc navigation only.
     base_url: ?[]u8 = null,
@@ -1905,6 +1915,7 @@ fn fillSourceSnapshot(snapshot: *SourceSnapshot, source: *runtime.Instance, targ
         if (dom_module.global_settings.of(global)) |settings| {
             if (settings.prohibits_mixed_security_contexts) |prohibits| snapshot.prohibits_mixed_security_contexts = try prohibits(global);
         }
+        snapshot.has_cross_site_ancestor = (try dom_module.global_settings.hasCrossSiteAncestorOf(global)) orelse false;
     }
     if (!options.about_base_url and (options.srcdoc or navigate_steps.matchesAboutBlank(url) or navigate_steps.matchesAboutSrcdoc(url))) {
         snapshot.base_url = documentBaseUrl(source, allocator);
@@ -2238,6 +2249,8 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         // Step 2's fetch client: Mixed Content 4.3, snapshotted while the
         // source document's settings still described this navigation.
         if (snapshot.prohibits_mixed_security_contexts) |prohibits| record.prohibits_mixed_security_contexts = prohibits;
+        // ... and its "has cross-site ancestor", the same way.
+        record.client_has_cross_site_ancestor = snapshot.has_cross_site_ancestor;
     }
     // Step 2 with a null sourceDocument - the browser's own navigation, its
     // address bar or CDP/MCP Page.navigate (step 5.1 asserts userInvolvement
@@ -2270,6 +2283,15 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
                 record.destroy();
                 return;
             };
+            // That snapshot's fetch client is the active document's
+            // settings object: its "has cross-site ancestor" is the
+            // request's (a frame's location.reload() under a cross-site
+            // ancestor sends no Strict cookie: iframe-reload.https.html
+            // "Reloaded cross-site fetches are cross-site"). Out of memory
+            // answers cross-site: the answer that shares less.
+            if (windowOfRealm(doc.ctx)) |window| {
+                record.client_has_cross_site_ancestor = (dom_module.global_settings.hasCrossSiteAncestorOf(window) catch true) orelse false;
+            }
             // TODO(secfetchuser1, reported to main 11-28): that snapshot's
             // has transient activation is the active document's Window's;
             // the record keeps false. They agree whenever the active
@@ -3254,6 +3276,7 @@ fn startFetch(record: *Navigation) void {
         // destroy terminates it.
         if (record.csp_reporter) |*reporter| request.csp_violation_reporter = reporter.reporter();
         request.prohibits_mixed_security_contexts = record.prohibits_mixed_security_contexts;
+        request.client_has_cross_site_ancestor = record.client_has_cross_site_ancestor;
         // UIR 4.1 step 2.1: GET and POST form navigations both qualify.
         request.form_submission = record.csp_navigation_type == .form_submission;
         // "Create navigation params by fetching" step 3: the request's origin
