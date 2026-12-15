@@ -62,6 +62,8 @@ A patch release must rebuild from tags alone, years later, after any third-party
 | CI | `.github/actions/setup-zig-pinned`, `setup-v8-prebuilt` (the two releases above) | the frozen releases |
 | crane-www | its own repository | tag `vX.Y.Z` at the commit that publishes the release page |
 
+Every archive ships `LICENSE` and `THIRD_PARTY_NOTICES.md`, which holds the copyright lines and full license text of everything a release compiles in or links; [`tools/release/notices.zig`](../tools/release/notices.zig) lists it, and `tests/release/notices_test.zig` fails when a build.zig.zon package is in neither its linked nor its not-linked list, or an entry or a license text is missing. A new dependency, or a V8 or Rust toolchain update that bundles a new component, updates both before it ships.
+
 Host packages the release hosts need (llvm-objcopy 21, qemu-user and Ubuntu's libc6-arm64-cross on Linux; Xcode's tools and Rosetta 2 on macOS) are in [Release host prerequisites](#release-host-prerequisites).
 
 **The commands**, run by main from a checkout of `<sha>` (`gh` authenticated with write access to the zig-whatwg repositories):
