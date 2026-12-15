@@ -799,6 +799,46 @@ pub fn removeContextByKey(key: usize) void {
             // the NEXT realm's Window.
             const window_instance_dom = entry.window_instance;
             if (window_instance_dom) |wi| teardown_window: {
+                // The tasks queued given the Window end first, while the
+                // Window's wrapper record still counts the keeps they hold
+                // (GH #456, lane win456, [ruling win456-3]). A task queued
+                // given a Window keeps that Window until it runs or is dropped
+                // (node_holds.TaskHold): a scroll method's settle task does
+                // (dom.scroll_promises). That keep is a count on the record
+                // that `remove` below takes out. Window.deinitOwn discards the
+                // tasks its Window names too, but only after that removal:
+                // each such task's drop then released a keep no record counted
+                // any more, "releasePlatformObject on Window ... with no
+                // keepPlatformObjectAlive left to end", at every end of a realm
+                // whose Window still had a scroll promise to settle. Lane
+                // win456 traced it in a four-Browser real-site mix
+                // (wpt-results/lanes/win456/trace/); tests/html/
+                // win456_window_task_keep_test.zig makes it happen at a
+                // Browser's end and at a removed frame's. These tasks are
+                // the only holders of keeps on a Window: every other
+                // keepPlatformObjectAlive site outside this adapter keeps an
+                // object of its own (lane win456's audit), and a keep on any
+                // other object is counted on that object's record, which
+                // stays until the cache's end. Discarded here, they leave nothing
+                // for deinitOwn's discard to find. A world realm's Window is
+                // its main realm's, whose tasks end with that realm.
+                //
+                // Neither browser has a count to get wrong. Blink polls each
+                // wrapper's pending activity at the collection and keeps
+                // nothing of a destroyed context (third_party/blink/renderer/
+                // platform/bindings/active_script_wrappable_manager.cc,
+                // ScriptWrappableIsActive: `if (asw.IsContextDestroyed())
+                // return false;`, read at chromium main 2026-12-14). WebKit
+                // discards a stopping context's queued tasks, with what they
+                // hold (Source/WebCore/dom/EventLoop.cpp,
+                // EventLoopTaskGroup::markAsReadyToStop and
+                // stopAndDiscardAllTasks, read at WebKit main 2026-12-14).
+                // Crane counts each keep on the record instead, so every task
+                // that holds one has to end before the record goes.
+                if (entry.world == 0) {
+                    if (ctx_data.getOptionalEventLoop()) |loop| loop.discardDocumentTasks(wi, runtime.SlabAllocator.generationOf(wi));
+                }
+
                 // Remove Window from wrapper cache FIRST to prevent double-free
                 if (ctx_data.getV8WrapperCacheStorage()) |cache_storage| {
                     const cache_ptr: *WrapperCache = @ptrCast(@alignCast(cache_storage));
