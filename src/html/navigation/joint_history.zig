@@ -246,6 +246,12 @@ pub const Entry = struct {
     /// `pending_replaces`.
     pending_push: bool = false,
     pending_replaces: u64 = 0,
+    /// A pending top-level push the browser itself made (a "browser UI"
+    /// fragment navigation: CDP Page.navigate, the address bar): the
+    /// transition its step's record takes when it is listed - typed, or
+    /// the one Page.navigate named - in place of a page's link
+    /// (`setPendingTransition`). Null for every other entry.
+    pending_transition: ?NavigationEntryRecord.Transition = null,
     /// HTML "persisted user state" (implementation-defined): its document's
     /// form control states when the document was left - "save persisted
     /// state" step 2 (html.forms.form_state, dom.saved_form_state's bytes),
@@ -427,14 +433,31 @@ pub const RestoreCurrent = enum {
 /// a child navigable's navigation or a same-document navigation adds clones
 /// the record of the step it was made from, as Chrome's
 /// NavigationEntryImpl::CloneAndReplace copies the title, the transition
-/// and the user-typed URL (a top-level same-document one as a link,
-/// NavigationControllerImpl::RendererDidNavigateToNewEntry); a top-level
-/// cross-document commit records its own (`recordNavigationEntry`); a
-/// replace keeps the record with the entry that takes the replaced one's
-/// place; the current step's record takes the traversable's document's
-/// title (`recordTitle`) and a reload (`recordReload`). Recorded as Chrome
-/// 157 showed it (tests/devtools/mcp1_history_test.zig).
+/// and the user-typed URL (a top-level same-document one as a link, or as
+/// the browser's own navigation names it: typed, or Page.navigate's
+/// transitionType - NavigationControllerImpl::RendererDidNavigateToNewEntry,
+/// UpdateNavigationEntryDetails); a top-level cross-document commit records
+/// its own (`recordNavigationEntry`); a same-document replace, and any
+/// replace in a child navigable, keeps the record whole - its id and its
+/// transition - with the entry that takes the replaced one's place (Chrome
+/// reuses the last committed entry: ClassifyNavigation's EXISTING_ENTRY and
+/// AUTO_SUBFRAME, RendererDidNavigateToExistingEntry, which leaves the
+/// transition as it was); the current step's record takes the traversable's
+/// document's title (`recordTitle`) and the browser's own reload
+/// (`recordReload`). Recorded as Chrome 157 and 160 showed it
+/// (tests/devtools/mcp1_history_test.zig, cdp450_navigation_history_test.zig).
 pub const NavigationEntryRecord = struct {
+    /// Chrome's NavigationEntry unique id (NavigationEntryImpl unique_id_,
+    /// CDP's NavigationEntry id): the id of the session history entry that
+    /// made the record - a step's first entry, a push's new entry, a
+    /// top-level cross-document commit's entry, push or replace (Chrome's
+    /// new NavigationEntry) - kept while the record is: a same-document
+    /// replace, a child navigable's replace, a reload or a traversal changes
+    /// no id (Chrome 160, wpt-results/lanes/cdp450/evidence/probe/). HTML's
+    /// own entry ids do change on a replace (a new session history entry
+    /// takes the replaced one's place), which is why the browser's record
+    /// keeps its own.
+    id: u64 = 0,
     /// The traversable's document's title while the step was current (""
     /// for none). Owned.
     title: []u8 = &.{},
@@ -443,9 +466,13 @@ pub const NavigationEntryRecord = struct {
     /// CreateNavigationEntry to the URL to load, before any redirect). Owned.
     user_typed_url: []u8 = &.{},
 
-    /// Chrome's ui::PageTransition core types that Crane's navigations make
-    /// (CDP's TransitionType names them).
-    pub const Transition = enum { link, typed, auto_toplevel, form_submit, reload };
+    /// Chrome's ui::PageTransition core types a top-level step can have -
+    /// the ones a page's navigations make and the ones CDP's Page.navigate
+    /// can name (content/browser/devtools/protocol/page_handler.cc,
+    /// PageHandler::Navigate; CDP's TransitionType names them). The subframe
+    /// types are never a top-level step's (Page.navigate refuses them for a
+    /// main frame).
+    pub const Transition = enum { link, typed, auto_bookmark, generated, auto_toplevel, form_submit, reload, keyword, keyword_generated };
 
     fn deinit(self: *NavigationEntryRecord, allocator: Allocator) void {
         allocator.free(self.title);
@@ -455,13 +482,14 @@ pub const NavigationEntryRecord = struct {
     fn clone(self: NavigationEntryRecord, allocator: Allocator) !NavigationEntryRecord {
         const title = try allocator.dupe(u8, self.title);
         errdefer allocator.free(title);
-        return .{ .title = title, .transition = self.transition, .user_typed_url = try allocator.dupe(u8, self.user_typed_url) };
+        return .{ .id = self.id, .title = title, .transition = self.transition, .user_typed_url = try allocator.dupe(u8, self.user_typed_url) };
     }
 };
 
-/// One step as `JointHistory.navigationEntries` lists it: the id of the
-/// entry that introduced the step, the traversable's URL at the step, and
-/// the step's record. Strings BORROWED from the history until it changes.
+/// One step as `JointHistory.navigationEntries` lists it: the step's
+/// record's id (`NavigationEntryRecord.id`), the traversable's URL at the
+/// step, and the step's record. Strings BORROWED from the history until it
+/// changes.
 pub const NavigationEntry = struct {
     id: u64,
     url: []const u8,
@@ -1094,7 +1122,8 @@ pub const JointHistory = struct {
         if (self.top_navigable == null) self.top_navigable = navigable;
         if (self.stepRecord(step) == null) {
             const owned = self.allocator.dupe(u8, url) catch return;
-            self.entries.items[self.entries.items.len - 1].navigation_entry = .{ .transition = .auto_toplevel, .user_typed_url = owned };
+            const entry = &self.entries.items[self.entries.items.len - 1];
+            entry.navigation_entry = .{ .id = entry.id, .transition = .auto_toplevel, .user_typed_url = owned };
         }
     }
 
@@ -1248,7 +1277,7 @@ pub const JointHistory = struct {
                 const removed = self.clearForwardListed();
                 const step = self.current_step + 1;
                 try self.append(navigable, step, url, doc_state, document, .null, .undefined, origin, null, reserved);
-                self.introduceStep(self.entries.items.len - 1, false);
+                self.introduceStep(self.entries.items.len - 1, null);
                 return .{ .step = step, .entry = reserved.id, .removed = removed };
             },
             .replace => {
@@ -1529,9 +1558,13 @@ pub const JointHistory = struct {
             listed.step = step;
             listed.pending = false;
             listed.pending_push = false;
-            // A same-document step of the traversable is a link (Chrome's
-            // RendererDidNavigateToNewEntry); a child's is its step's clone.
-            self.introduceStep(at, listed.navigable == self.top_navigable);
+            // A same-document step of the traversable is a link, or the
+            // transition the browser's own navigation gave it (Chrome's
+            // RendererDidNavigateToNewEntry: params.transition); a child's
+            // is its step's clone.
+            const transition: ?NavigationEntryRecord.Transition = if (listed.navigable == self.top_navigable) listed.pending_transition orelse .link else null;
+            listed.pending_transition = null;
+            self.introduceStep(at, transition);
             self.pending_count -= 1;
             self.pending_push_count -= 1;
             // "Apply the push/replace history step" step 20, inline.
@@ -1557,14 +1590,16 @@ pub const JointHistory = struct {
         moved.dropActivation(self.allocator);
         moved.activation = slot.activation;
         slot.activation = null;
-        // The browser's record of the step stays with the entry in the
-        // replaced one's place (a top-level replaceState: a link).
+        // The browser's record of the step stays, whole, with the entry in
+        // the replaced one's place: its id and its transition (Chrome 160:
+        // history.replaceState and location.replace('#x') keep both, at the
+        // top level and in a frame; RendererDidNavigateToExistingEntry
+        // reuses the last committed entry, its transition untouched - the
+        // TODO there, crbug.com/40532777).
         if (moved.navigation_entry) |*record| record.deinit(self.allocator);
         moved.navigation_entry = slot.navigation_entry;
         slot.navigation_entry = null;
-        if (moved.navigation_entry) |*record| {
-            if (moved.navigable == self.top_navigable) record.transition = .link;
-        }
+        moved.pending_transition = null;
         slot.deinit(self.allocator);
         slot.* = moved;
         // The entry moved into its replaced one's place: one rebuild.
@@ -1901,7 +1936,7 @@ pub const JointHistory = struct {
                 self.clearForward();
                 const step = self.current_step + 1;
                 try self.append(navigable, step, url, doc_state, document, state, api_state, origin, null, prepared);
-                self.introduceStep(self.entries.items.len - 1, false);
+                self.introduceStep(self.entries.items.len - 1, null);
                 self.current_step = step;
             },
             .replace => {
@@ -1967,23 +2002,28 @@ pub const JointHistory = struct {
 
     /// The entry at `index` introduces its step: its record is a clone of
     /// the current step's (Chrome's NavigationEntryImpl::CloneAndReplace),
-    /// a link when `link`. A top-level cross-document commit then records
-    /// its own (`recordNavigationEntry`). Out of memory: no record.
-    fn introduceStep(self: *JointHistory, index: usize, link: bool) void {
+    /// under the entry's own id (CloneAndReplace never copies the unique
+    /// id), with `transition` when given. A top-level cross-document commit
+    /// then records its own (`recordNavigationEntry`). Out of memory: no
+    /// record.
+    fn introduceStep(self: *JointHistory, index: usize, transition: ?NavigationEntryRecord.Transition) void {
         var record: NavigationEntryRecord = if (self.stepRecord(self.current_step)) |from|
             from.clone(self.allocator) catch return
         else
             .{};
-        if (link) record.transition = .link;
+        if (transition) |t| record.transition = t;
         const entry = &self.entries.items[index];
+        record.id = entry.id;
         if (entry.navigation_entry) |*old| old.deinit(self.allocator);
         entry.navigation_entry = record;
     }
 
     /// A top-level cross-document commit of entry `entry_id` - how its
     /// navigation came (`transition`) and the URL it was asked for: Chrome's
-    /// new NavigationEntry for the document, which has no title yet. Nothing
-    /// when the entry introduced no step, or out of memory.
+    /// new NavigationEntry for the document, under a new id (the entry's;
+    /// a replace too - RendererDidNavigateToNewEntry's replacement entry),
+    /// which has no title yet. Nothing when the entry introduced no step,
+    /// or out of memory.
     pub fn recordNavigationEntry(self: *JointHistory, entry_id: u64, transition: NavigationEntryRecord.Transition, user_typed_url: []const u8) void {
         const index = self.indexOfId(entry_id) orelse return;
         const entry = &self.entries.items[index];
@@ -1994,6 +2034,18 @@ pub const JointHistory = struct {
         self.allocator.free(record.title);
         record.title = &.{};
         record.transition = transition;
+        record.id = entry_id;
+    }
+
+    /// The pending entry `entry_id` - a same-document push of the
+    /// traversable that the browser itself made - is listed with
+    /// `transition` (`Entry.pending_transition`). Nothing for an entry that
+    /// is not a pending push of the traversable.
+    pub fn setPendingTransition(self: *JointHistory, entry_id: u64, transition: NavigationEntryRecord.Transition) void {
+        const index = self.indexOfId(entry_id) orelse return;
+        const entry = &self.entries.items[index];
+        if (!entry.pending or !entry.pending_push or entry.navigable != self.top_navigable) return;
+        entry.pending_transition = transition;
     }
 
     /// The traversable's active document's title is `title` now: the
@@ -2010,8 +2062,13 @@ pub const JointHistory = struct {
         record.title = owned;
     }
 
-    /// The traversable's reload applies: the current step's record says so
-    /// (Chrome's entry keeps its id and takes the reload transition).
+    /// The browser's own reload of the traversable (its reload button, CDP
+    /// Page.reload) begins: the current step's record says so - Chrome's
+    /// NavigationControllerImpl::Reload sets the entry's transition to
+    /// RELOAD as it starts, the entry keeping its id. A reload the page
+    /// makes (location.reload(), history.go(0)) changes no record: Chrome
+    /// commits it as an existing entry, its transition untouched (Chrome
+    /// 160, the probe's "reload" and "script" cases).
     pub fn recordReload(self: *JointHistory) void {
         const record = self.stepRecord(self.current_step) orelse return;
         record.transition = .reload;
@@ -2177,8 +2234,9 @@ pub const JointHistory = struct {
     }
 
     /// Each step of the history, in order, as the browser lists it - Chrome's
-    /// NavigationController entries: the id of the entry that introduced the
-    /// step, the traversable's URL at the step, the step's record - into
+    /// NavigationController entries: the step's record's id (Chrome's
+    /// NavigationEntry unique id), the traversable's URL at the step, the
+    /// step's record - into
     /// `out` (cleared first; strings borrowed until the history changes).
     /// Returns the current step's index.
     pub fn navigationEntries(self: *JointHistory, allocator: Allocator, out: *std.ArrayList(NavigationEntry)) !usize {
@@ -2208,7 +2266,7 @@ pub const JointHistory = struct {
             for (self.entries.items) |*entry| {
                 if (entry.pending or entry.step != step) continue;
                 if (entry.navigation_entry) |r| {
-                    id = entry.id;
+                    id = r.id;
                     record = r;
                     break;
                 }

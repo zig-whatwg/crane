@@ -7,7 +7,9 @@
 //! the first entry is auto_toplevel; a child's step and a same-document
 //! push clone the record of the step they were made from (NavigationEntry
 //! CloneAndReplace), a same-document one as a link; a title changes the
-//! current step's record only; a reload marks it reload and keeps it.
+//! current step's record only; a reload marks it reload and keeps it; a
+//! same-document replace keeps the record whole, id and transition (Chrome
+//! 160, GH #450).
 
 const std = @import("std");
 const testing = std.testing;
@@ -66,11 +68,15 @@ test "navigation entries: one per step, each with its step's record, as Chrome's
     try testing.expectEqual(before, list.items[3].id);
     try testing.expectEqual(joint.NavigationEntryRecord.Transition.reload, list.items[3].transition);
 
-    // A replace keeps its step's record with the entry that takes its place.
+    // A same-document replace keeps its step's record whole with the entry
+    // that takes its place: its id and its transition (Chrome 160: a
+    // replaceState after a reload leaves the entry "reload", under its id;
+    // tests/devtools/cdp450_navigation_history_test.zig).
     try h.commitSameDocument(top, "http://x.test/replaced", .null, .replace, null);
     _ = try h.navigationEntries(testing.allocator, &list);
     try testing.expectEqual(@as(usize, 4), list.items.len);
-    try expectEntry(list.items[3], "http://x.test/replaced", .link, "http://x.test/", "Changed");
+    try expectEntry(list.items[3], "http://x.test/replaced", .reload, "http://x.test/", "Changed");
+    try testing.expectEqual(before, list.items[3].id);
 }
 
 test "navigation entries: a push from a past step drops the forward steps and their records" {

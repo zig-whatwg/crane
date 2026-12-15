@@ -2323,13 +2323,7 @@ pub const Server = struct {
             const kept = if (target.crash_tab) |*k| k else return false;
             if (std.mem.eql(u8, method, Pg.getNavigationHistory.method)) {
                 const entries = arena.alloc(Pg.NavigationEntry, kept.entries.len) catch return false;
-                for (kept.entries, entries) |e, *out| out.* = .{ .id = @intCast(e.id), .url = e.url, .userTypedURL = e.user_typed_url, .title = e.title, .transitionType = switch (e.transition) {
-                    .link => .link,
-                    .typed => .typed,
-                    .auto_toplevel => .auto_toplevel,
-                    .form_submit => .form_submit,
-                    .reload => .reload,
-                } };
+                for (kept.entries, entries) |e, *out| out.* = .{ .id = @intCast(e.id), .url = e.url, .userTypedURL = e.user_typed_url, .title = e.title, .transitionType = @import("domains/page.zig").transitionTypeOf(e.transition) };
                 const reply: dispatch.Reply(Pg.getNavigationHistory) = .{ .link = link.retain(), .id = command.id };
                 reply.ok(.{ .currentIndex = @intCast(kept.current), .entries = entries });
                 return true;

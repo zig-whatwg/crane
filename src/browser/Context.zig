@@ -2193,6 +2193,11 @@ pub const Context = struct {
         /// the policy, as for any URL referrer). BORROWED for the call.
         referrer: ?[]const u8 = null,
         referrer_policy: fetch.internal.ReferrerPolicy = .empty,
+        /// The page transition the browser records for the navigation's
+        /// history step (CDP Target.createTarget's auto_toplevel,
+        /// Page.navigate's transitionType); null: typed, the address bar's
+        /// (dom.top_level_traversables.NavigateOptions.transition).
+        transition: ?dom_mod.top_level_traversables.PageTransition = null,
     };
 
     /// `navigate` with `options`: the id of the cross-document navigation it
@@ -2208,6 +2213,7 @@ pub const Context = struct {
             .referrer = options.referrer,
             .referrer_policy = options.referrer_policy,
             .started_navigation_id = &started,
+            .transition = options.transition,
         });
         return started;
     }
