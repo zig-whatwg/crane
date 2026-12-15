@@ -1,5 +1,5 @@
 //! The self-hosted runner's security rule, held: the repository is public,
-//! and a GitHub Actions job on a self-hosted runner runs on server1 itself,
+//! and a GitHub Actions job on a self-hosted runner runs on linux-1 itself,
 //! inside the home network. So a workflow with a job on the self-hosted
 //! runner may start only from a push (to main) or by hand
 //! (workflow_dispatch) - never from `pull_request` or `pull_request_target`,
@@ -8,10 +8,10 @@
 //! every .github/workflows/*.yml and fails on a workflow that names the
 //! self-hosted runner and has any trigger but those two.
 //!
-//! The second rule: a job on the self-hosted runner shares server1 with the
+//! The second rule: a job on the self-hosted runner shares linux-1 with the
 //! pool's builds and its timed windows (WPT A/Bs, cost pairs), so it holds a
 //! pool build slot - the same host state crane-remote.sh's jobs claim
-//! (tools/release/pool_slot.zig) - before anything else touches server1
+//! (tools/release/pool_slot.zig) - before anything else touches linux-1
 //! (main's ruling, 2026-11-28: "a full zig build test on server1 during a
 //! lane's A/B or timing window would perturb it"). The runner's job hook
 //! takes it for every job (`crane_release ci-hook`, installed by
@@ -32,7 +32,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// The label the server1 runner registers with, beside GitHub's
+/// The label the linux-1 runner registers with, beside GitHub's
 /// `self-hosted`.
 pub const runner_label = "crane-server1";
 
@@ -282,7 +282,7 @@ pub fn checkPoolSlot(w: Workflow, name: []const u8, out: *std.Io.Writer) std.Io.
     for (w.jobs) |job| {
         if (!job.self_hosted) continue;
         if (!claimsFirst(job)) {
-            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and its first step is not `id: {s}` running `{s}`: the job holds a pool build slot through the runner's job hook before anything else touches server1 (a claim of its own beside the hook's nests a second slot)\n", .{ name, job.name, pool_slot_step, hook_started });
+            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and its first step is not `id: {s}` running `{s}`: the job holds a pool build slot through the runner's job hook before anything else touches linux-1 (a claim of its own beside the hook's nests a second slot)\n", .{ name, job.name, pool_slot_step, hook_started });
             problems += 1;
         }
         if (!job.releases_slot) {

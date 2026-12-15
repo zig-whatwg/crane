@@ -1,4 +1,4 @@
-# Crane's self-hosted GitHub Actions runner on server1 (.github/workflows/
+# Crane's self-hosted GitHub Actions runner on linux-1 (.github/workflows/
 # test.yml: labels self-hosted, Linux, X64, crane-server1), as a user unit:
 # it polls GitHub outbound, so it works from inside the home network. Set up
 # by `crane_release install-runner` (tools/release/main.zig), which registers
@@ -10,7 +10,7 @@
 # runner's job hooks (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in
 # ~/actions-runner/.env, run as `crane_release ci-hook`), read when run.sh
 # starts. A job whose hook waits for a slot while a timed window holds
-# server1 holds no place in the queue (the window's drain does not wait for
+# linux-1 holds no place in the queue (the window's drain does not wait for
 # it) and starts when the window ends. The runner never cancels a hook (an
 # always() step), so `gh run cancel` leaves such a job waiting; to cancel a
 # job waiting in its hook:

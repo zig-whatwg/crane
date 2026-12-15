@@ -7,7 +7,7 @@
 //! systemd's TimeoutStartSec killed it at 8:14 AM ET, and nobody was told.
 //!
 //! The fix has three parts:
-//! - The nightly HOLDS the window queue of each host it builds on (server1
+//! - The nightly HOLDS the window queue of each host it builds on (linux-1
 //!   for Linux, the macOS host for macOS) through the keeper's own command,
 //!   `crane-wq.sh hold nightly <minutes> <reason>`. Holds start at the unit's
 //!   first ExecStartPre, `crane_release nightly-hold`, and are taken again
@@ -20,7 +20,7 @@
 //!   nightly's last build on that host ends.
 //! - The unit's ExecStopPost, `crane_release nightly-end`, runs after every
 //!   end systemd sees: success, a failed step, a timeout, a signal. It
-//!   releases the holds and writes ONE line to server1's window-queue
+//!   releases the holds and writes ONE line to linux-1's window-queue
 //!   events, which the relay copies into held-files.md: a note when the
 //!   nightly published, an ALERT for every other end.
 //!
@@ -238,7 +238,7 @@ pub fn outcome(arena: Allocator, ending: Ending, log: ?LogSeen) !Line {
 }
 
 // A dry run's macOS host (lane drain1; the user, 2026-12-09 8:02 AM ET: "go
-// 1+2", [ruling drain1-5]). A dry run held server1 and chat.local, and on
+// 1+2", [ruling drain1-5]). A dry run held linux-1 and macos-1.local, and on
 // 12-09 snap1's waited about 5 h behind the nightly and other windows. It
 // may now take any macOS pool host that has what the Mac targets need:
 // `crane-pool.sh dryrun` queues it on the Linux host with the shortest queue
@@ -247,7 +247,7 @@ pub fn outcome(arena: Allocator, ending: Ending, log: ?LogSeen) !Line {
 // targets on the ready one that no nightly or other dry run holds and whose
 // running window ends first (`chooseMac`), and holds only that one beside
 // its own. The nightly keeps its macOS host (CRANE_MAC_HOST, default
-// chat.local): CRANE_MAC_HOSTS is read by a dry run only.
+// macos-1.local): CRANE_MAC_HOSTS is read by a dry run only.
 
 /// The environment variable naming the macOS hosts a dry run may take.
 pub const mac_hosts_env = "CRANE_MAC_HOSTS";

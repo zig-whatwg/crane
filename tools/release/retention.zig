@@ -8,7 +8,7 @@
 //!   main relayed the count, 5:10 PM ET 2026-11-27).
 //! - The per-target Zig caches (~/crane-release-assets/caches/<target>):
 //!   kept warm between nightlies, as the user asked (2026-11-27, "keep
-//!   separate copies on server1 of our compiled v8 and compiled crane ... so
+//!   separate copies on linux-1 of our compiled v8 and compiled crane ... so
 //!   that we don't need to do full rebuilds every release"), but a Zig cache
 //!   only grows - each night's crane compile adds its objects - so one over
 //!   `cache_cap_bytes` is deleted whole and the next build fills it again.
@@ -25,7 +25,7 @@ const Allocator = std.mem.Allocator;
 pub const keep_nightlies: usize = 3;
 
 /// A per-target Zig cache past this is deleted before the night's build. A
-/// warm cache after one release build is 2.5-5.4 GB a target (server1,
+/// warm cache after one release build is 2.5-5.4 GB a target (linux-1,
 /// 2026-11-27: linux-arm64 2.5 GB, linux-x86_64 5.4 GB), so this keeps
 /// about two to four nights' growth.
 pub const cache_cap_bytes: u64 = 16 << 30;
@@ -118,7 +118,7 @@ pub fn seriesToPrune(allocator: Allocator, tags: []const []const u8, series: Ser
     return allocator.dupe([]const u8, list.items[keep..]);
 }
 
-/// How long server1 keeps a nightly's debug information
+/// How long linux-1 keeps a nightly's debug information
 /// (~/crane-release-assets/symbols/<tag>/): the user's 90 days, as Sentry
 /// keeps an unused debug file.
 pub const symbols_keep_days: i64 = 90;
