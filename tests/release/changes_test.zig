@@ -720,3 +720,18 @@ test "a number the facts give without a unit may take the unit of its run" {
     var wrong: Mock = .{ .answers = &.{try completion(a, "### Faster\n- **Walk** (#119): 3.4 ms total.\n")} };
     try testing.expect(prose.generate(a, wrong.transport(), facts, issues, null) == .dropped);
 }
+
+test "a release's previous release: the highest vX.Y.Z below it, pre-releases and other tags aside; none before the first" {
+    const tags = [_][]const u8{ "nightly-2026-12-12", "v9.8.6", "v9.8.7", "libcrane-v9.8.6", "v9.7.10", "v9.8.8-rc.1", "v8-prebuilt-15.7.112.43", "toolchain-zig-0.17.1-dev.77c319a0f0" };
+    try testing.expectEqualStrings("v9.8.7", changes.previousRelease(&tags, "v9.8.8").?);
+    try testing.expectEqualStrings("v9.8.6", changes.previousRelease(&tags, "v9.8.7").?);
+    try testing.expectEqualStrings("v9.7.10", changes.previousRelease(&tags, "v9.8.6").?);
+    try testing.expect(changes.previousRelease(&tags, "v9.7.10") == null);
+}
+
+test "the first release's notes point at its changelog in place of a Changes since section" {
+    const a = testing.allocator;
+    const text = try changes.firstRelease(a, "zig-whatwg/crane", "v9.8.7");
+    defer a.free(text);
+    try testing.expectEqualStrings("## What Crane 9.8.7 delivers\n\nCrane's first release. What it delivers and its known limits are in [CHANGELOG.md](https://github.com/zig-whatwg/crane/blob/v9.8.7/CHANGELOG.md).\n\n", text);
+}
