@@ -6,6 +6,7 @@
 const std = @import("std");
 const testing = std.testing;
 const signing = @import("release_signing");
+const fixtures = @import("release_fixtures");
 
 test "signing is required for a release's macOS program only" {
     try testing.expect(signing.required(.release, true));
@@ -107,4 +108,67 @@ test "spctl's assessment of a bare program: accepted, from a notarized Developer
     try testing.expect(signing.spctlAccepted("/out/bin/crane: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Example Person (ABCDE12345)\n"));
     try testing.expect(!signing.spctlAccepted("/out/bin/crane: accepted\nsource=Developer ID\n"));
     try testing.expect(!signing.spctlAccepted("/out/bin/crane: rejected\nsource=Unnotarized Developer ID\n"));
+}
+
+/// The entitlements a plist grants: each `<key>` of its dictionary whose
+/// value is `<true/>`, in order. XML comments are skipped (the plist's own
+/// comment names entitlements); a key whose value is anything but `<true/>`
+/// is an error, so a `<false/>` or a string can never pass for a grant.
+fn grantedEntitlements(a: std.mem.Allocator, plist: []const u8) ![]const []const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    var rest = plist;
+    while (std.mem.indexOf(u8, rest, "<!--")) |open| {
+        try text.appendSlice(a, rest[0..open]);
+        const close = std.mem.indexOfPos(u8, rest, open, "-->") orelse return error.UnclosedComment;
+        rest = rest[close + "-->".len ..];
+    }
+    try text.appendSlice(a, rest);
+    var keys: std.ArrayList([]const u8) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, text.items, at, "<key>")) |start| {
+        const name_start = start + "<key>".len;
+        const name_end = std.mem.indexOfPos(u8, text.items, name_start, "</key>") orelse return error.UnclosedKey;
+        const after = std.mem.trimStart(u8, text.items[name_end + "</key>".len ..], " \t\r\n");
+        if (!std.mem.startsWith(u8, after, "<true/>")) return error.NotTrue;
+        try keys.append(a, text.items[name_start..name_end]);
+        at = name_end;
+    }
+    return keys.items;
+}
+
+test "the release program's entitlements: V8's JIT and unsigned executable memory, both true, nothing else" {
+    // tools/release/crane.entitlements, which codesign signs every release's
+    // macOS program with. allow-jit: V8's MAP_JIT code memory under the
+    // hardened runtime. allow-unsigned-executable-memory: the signed
+    // macos-x86_64 program aborted at start without it (the 0.1 release dry
+    // run, 2026-12-15: v8::base::OS::SetPermissions on the code range in
+    // CodeRange::InitReservation, mprotect refused); GitHub #495 asks why its
+    // code range is not MAP_JIT. Node signs its macOS binary with the same
+    // pair (nodejs/node tools/osx-entitlements.plist).
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plist = try std.Io.Dir.cwd().readFileAlloc(testing.io, fixtures.entitlements, a, .limited(1 << 16));
+    const granted = try grantedEntitlements(a, plist);
+    const want = [_][]const u8{ "com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory" };
+    try testing.expectEqual(want.len, granted.len);
+    for (want) |w| {
+        var found = false;
+        for (granted) |g| found = found or std.mem.eql(u8, g, w);
+        if (!found) std.debug.print("crane.entitlements does not grant {s}\n", .{w});
+        try testing.expect(found);
+    }
+}
+
+test "grantedEntitlements reads the keys set true, skips comments, and refuses a key that is not true" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const granted = try grantedEntitlements(a, "<plist><dict>\n<!-- <key>commented</key><true/> -->\n\t<key>one</key>\n\t<true/>\n\t<key>two</key><true/>\n</dict></plist>\n");
+    try testing.expectEqual(@as(usize, 2), granted.len);
+    try testing.expectEqualStrings("one", granted[0]);
+    try testing.expectEqualStrings("two", granted[1]);
+    try testing.expectError(error.NotTrue, grantedEntitlements(a, "<dict><key>one</key><false/></dict>"));
+    try testing.expectError(error.NotTrue, grantedEntitlements(a, "<dict><key>one</key><string>x</string></dict>"));
+    try testing.expectError(error.UnclosedComment, grantedEntitlements(a, "<!-- <key>one</key><true/>"));
 }
