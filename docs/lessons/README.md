@@ -16,8 +16,8 @@ A lane brief now carries the lessons chosen for its batch.
 | `server1` | `linux-1` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
 | `server2` | `linux-2` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
 | `chat.local` (`chat`) | `macos-1.local` (`macos-1`) | Mac, M4 Pro, 14 cores, 64 GB |
-| `chat2.local` (`chat2`) | `macos-2.local` (`macos-2`) | MacBook Air, M2, 8 cores, 24 GB |
-| `chat3.local` (`chat3`) | `macos-3.local` (`macos-3`) | Mac mini, M5 Pro, 18 cores, 64 GB |
+| `chat3.local` (`chat3`) | `macos-2.local` (`macos-2`) | Mac mini, M5 Pro, 18 cores, 64 GB; the release signing Mac |
+| `chat2.local` (`chat2`) | `macos-3.local` (`macos-3`) | MacBook Air, M2, 8 cores, 24 GB |
 
 ### Architecture
 - [A hook only one thread may call is read only on that thread](architecture-a-hook-only-one-thread-may-call-is-read-only-on-that-thread.md) - If a hook may only run on one thread, make the lookup answer null everywhere else, keyed on an atomically published owner id. Never hand out the hook and let it reject the thread itself: the rejection already reads the context. Red it with install/uninstall cycles under TSan while other threads hammer the lookup.

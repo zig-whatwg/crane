@@ -177,7 +177,8 @@ pub fn sumsProblem(arena: Allocator, io: std.Io, dir: []const u8, required: []co
 
 /// The pool's host rename (the user, 2026-12-15 2:39 PM ET: "I want to
 /// rename the server1 and server2 to linux-1 and linux-2 and chat, chat2,
-/// chat3 to macos-1, macos-2, macos-3"): each old name, as `hostname -s`,
+/// chat3 to macos-1, macos-2, macos-3"; 2:55 PM ET: "chat2 is now macos-3
+/// and chat3 is now macos-2"): each old name, as `hostname -s`,
 /// a Mac's LocalHostName or its mDNS name said it, and the machine's name
 /// now. A console frozen before the rename records the old name in
 /// BUILD_INFO's host=, copied_to= and built_on=, and a machine reports
@@ -186,11 +187,11 @@ const renamed_hosts = [_][2][]const u8{
     .{ "server1", "linux-1" },
     .{ "server2", "linux-2" },
     .{ "chat", "macos-1" },
-    .{ "chat2", "macos-2" },
-    .{ "chat3", "macos-3" },
+    .{ "chat2", "macos-3" },
+    .{ "chat3", "macos-2" },
     .{ "chat.local", "macos-1.local" },
-    .{ "chat2.local", "macos-2.local" },
-    .{ "chat3.local", "macos-3.local" },
+    .{ "chat2.local", "macos-3.local" },
+    .{ "chat3.local", "macos-2.local" },
 };
 
 /// `name` under the machine's name since the 2026-12-15 rename; any other
@@ -286,11 +287,11 @@ test "the pool's host rename (the user, 2026-12-15): each old name is its new na
         .{ "server1", "linux-1" },
         .{ "server2", "linux-2" },
         .{ "chat", "macos-1" },
-        .{ "chat2", "macos-2" },
-        .{ "chat3", "macos-3" },
+        .{ "chat2", "macos-3" },
+        .{ "chat3", "macos-2" },
         .{ "chat.local", "macos-1.local" },
-        .{ "chat2.local", "macos-2.local" },
-        .{ "chat3.local", "macos-3.local" },
+        .{ "chat2.local", "macos-3.local" },
+        .{ "chat3.local", "macos-2.local" },
     };
     for (pairs) |p| {
         try testing.expectEqualStrings(p[1], canonicalHost(p[0]));
@@ -299,8 +300,11 @@ test "the pool's host rename (the user, 2026-12-15): each old name is its new na
         try testing.expect(sameHost(p[1], p[0]));
     }
     // Two machines stay two machines; a name the rename does not list is itself.
-    try testing.expect(!sameHost("chat", "macos-3"));
+    try testing.expect(!sameHost("chat", "macos-2"));
     try testing.expect(!sameHost("server1", "linux-2"));
     try testing.expect(!sameHost("chat3", "chat3.local"));
+    // Not by number (2:55 PM ET): the Mac minis took the lower numbers - chat3 is macos-2, chat2 macos-3.
+    try testing.expect(!sameHost("chat2", "macos-2"));
+    try testing.expect(!sameHost("chat3", "macos-3"));
     for ([_][]const u8{ "Mac", "server3", "chat33", "chat3x", "" }) |h| try testing.expectEqualStrings(h, canonicalHost(h));
 }

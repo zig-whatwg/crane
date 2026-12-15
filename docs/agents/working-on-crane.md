@@ -203,7 +203,8 @@ into `TypeError: t.getBoundingClientRect is not a function` on every load, and e
 ## Pool host names (renamed 2026-12-15)
 
 The pool's machines were renamed on 2026-12-15 (the user, 2:39 PM ET: "I want to rename the server1 and
-server2 to linux-1 and linux-2 and chat, chat2, chat3 to macos-1, macos-2, macos-3"). Scripts, tools,
+server2 to linux-1 and linux-2 and chat, chat2, chat3 to macos-1, macos-2, macos-3", then at 2:55 PM ET:
+"chat2 is now macos-3 and chat3 is now macos-2" - the Mac minis take the lower numbers). Scripts, tools,
 docs and rules use the new names; what was written before keeps the old ones - lessons, handoffs,
 held-files.md, wpt-results/, logs, evidence, commit messages, and the rows already in
 tools/wpt_generation_hosts.txt. They are the same machines:
@@ -213,8 +214,8 @@ tools/wpt_generation_hosts.txt. They are the same machines:
 | `server1` | `linux-1` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
 | `server2` | `linux-2` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
 | `chat.local` (`chat`) | `macos-1.local` (`macos-1`) | Mac, M4 Pro, 14 cores, 64 GB |
-| `chat2.local` (`chat2`) | `macos-2.local` (`macos-2`) | MacBook Air, M2, 8 cores, 24 GB |
-| `chat3.local` (`chat3`) | `macos-3.local` (`macos-3`) | Mac mini, M5 Pro, 18 cores, 64 GB |
+| `chat3.local` (`chat3`) | `macos-2.local` (`macos-2`) | Mac mini, M5 Pro, 18 cores, 64 GB; the release signing Mac |
+| `chat2.local` (`chat2`) | `macos-3.local` (`macos-3`) | MacBook Air, M2, 8 cores, 24 GB |
 
 A console or base store frozen before the rename records the old name (BUILD_INFO `host=`, `copied_to=`,
 an A/B store's MANIFEST): `perf_bench window` and `wpt_ab` read an old name as its machine's
@@ -397,7 +398,7 @@ The scripts are in tmp/remote, and each has a dry self-test.
 - **Its rules:**
   1. A cache not built on this host for 3 days goes.
   2. Over the host's budget, the least recently used cache goes first. A cache used in the last 6 h is spared,
-     unless free disk is under 15%. Budgets: linux-1 150 GB, linux-2 800, macos-3 350, macos-1.local 200, macos-2 150.
+     unless free disk is under 15%. Budgets: linux-1 150 GB, linux-2 800, macos-2 350, macos-1.local 200, macos-3 150.
   3. A warm slot's cache over the mirror cap (200 GB Linux, 150 macOS) is reset between lanes, at `warm-slot.sh
      release`. At a job's start the reset is only a backstop: crane-remote's helper resets a mirror's cache past 1.5x
      the cap ([ruling pool440-5]), so an active lane just over the line is not sent cold mid-gate.

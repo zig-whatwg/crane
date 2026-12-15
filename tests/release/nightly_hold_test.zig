@@ -274,16 +274,16 @@ test "a dry run's macOS hosts: CRANE_MAC_HOSTS split on spaces and commas, each 
     defer arena.deinit();
     const a = arena.allocator();
     try testing.expectEqualStrings("CRANE_MAC_HOSTS", nightly_hold.mac_hosts_env);
-    const hosts = try nightly_hold.macCandidates(a, " macos-3.local, macos-1.local  macos-3.local,,macos-2.local\n");
+    const hosts = try nightly_hold.macCandidates(a, " macos-2.local, macos-1.local  macos-2.local,,macos-3.local\n");
     try testing.expectEqual(@as(usize, 3), hosts.len);
-    try testing.expectEqualStrings("macos-3.local", hosts[0]);
+    try testing.expectEqualStrings("macos-2.local", hosts[0]);
     try testing.expectEqualStrings("macos-1.local", hosts[1]);
-    try testing.expectEqualStrings("macos-2.local", hosts[2]);
+    try testing.expectEqualStrings("macos-3.local", hosts[2]);
     try testing.expectEqual(@as(usize, 0), (try nightly_hold.macCandidates(a, " , ")).len);
 }
 
 test "a Mac's probe line: ready, the minutes its running window has left, its holds, and why not" {
-    const ready = nightly_hold.parseMacProbe("macos-3.local", "Welcome\nready=1 run_left=42 queued_min=90 queued=1 holds=- why=-\n");
+    const ready = nightly_hold.parseMacProbe("macos-2.local", "Welcome\nready=1 run_left=42 queued_min=90 queued=1 holds=- why=-\n");
     try testing.expect(ready.ready);
     try testing.expectEqual(@as(u32, 42), ready.run_left);
     try testing.expectEqualStrings("-", ready.holds);
@@ -292,46 +292,46 @@ test "a Mac's probe line: ready, the minutes its running window has left, its ho
     try testing.expect(held.ready and held.heldByRelease());
     try testing.expect(nightly_hold.parseMacProbe("m", "ready=1 run_left=0 holds=nightly-dryrun why=-").heldByRelease());
     try testing.expect(!nightly_hold.parseMacProbe("m", "ready=1 run_left=0 holds=bshold,nightly-x why=-").heldByRelease());
-    const not = nightly_hold.parseMacProbe("macos-3.local", "ready=0 run_left=0 holds=- why=no writable /opt/crane; no ~/crane-release-assets/sentry-dsn;");
+    const not = nightly_hold.parseMacProbe("macos-2.local", "ready=0 run_left=0 holds=- why=no writable /opt/crane; no ~/crane-release-assets/sentry-dsn;");
     try testing.expect(!not.ready);
     try testing.expectEqualStrings("no writable /opt/crane; no ~/crane-release-assets/sentry-dsn;", not.why);
     // No answer (ssh failed, a login banner only): not ready.
-    const silent = nightly_hold.parseMacProbe("macos-3.local", "ssh: connect to host macos-3.local port 22: Host is down\n");
+    const silent = nightly_hold.parseMacProbe("macos-2.local", "ssh: connect to host macos-2.local port 22: Host is down\n");
     try testing.expect(!silent.ready);
     try testing.expectEqualStrings("no answer", silent.why);
 }
 
 test "a dry run takes the ready Mac whose running window ends first, never one a nightly or another dry run holds" {
     const P = nightly_hold.MacProbe;
-    // 12-09: snap1's dry run waited about 5 h for macos-1.local; macos-3 was free.
+    // 12-09: snap1's dry run waited about 5 h for macos-1.local; macos-2 was free.
     const probes = [_]P{
         .{ .host = "macos-1.local", .ready = true, .run_left = 80, .holds = "-", .why = "-" },
-        .{ .host = "macos-3.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
+        .{ .host = "macos-2.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
     };
-    try testing.expectEqualStrings("macos-3.local", nightly_hold.chooseMac(&probes, "macos-1.local").?);
+    try testing.expectEqualStrings("macos-2.local", nightly_hold.chooseMac(&probes, "macos-1.local").?);
     // Not ready, or held by a release: never taken, however free.
     const skip = [_]P{
-        .{ .host = "macos-2.local", .ready = false, .run_left = 0, .holds = "-", .why = "no writable /opt/crane;" },
-        .{ .host = "macos-3.local", .ready = true, .run_left = 0, .holds = "nightly-dryrun", .why = "-" },
+        .{ .host = "macos-3.local", .ready = false, .run_left = 0, .holds = "-", .why = "no writable /opt/crane;" },
+        .{ .host = "macos-2.local", .ready = true, .run_left = 0, .holds = "nightly-dryrun", .why = "-" },
         .{ .host = "macos-1.local", .ready = true, .run_left = 120, .holds = "-", .why = "-" },
     };
     try testing.expectEqualStrings("macos-1.local", nightly_hold.chooseMac(&skip, "macos-1.local").?);
     // A tie goes to the host that is not the nightly's own, whatever the order.
     const tie = [_]P{
         .{ .host = "macos-1.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
-        .{ .host = "macos-3.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
+        .{ .host = "macos-2.local", .ready = true, .run_left = 0, .holds = "-", .why = "-" },
     };
-    try testing.expectEqualStrings("macos-3.local", nightly_hold.chooseMac(&tie, "macos-1.local").?);
+    try testing.expectEqualStrings("macos-2.local", nightly_hold.chooseMac(&tie, "macos-1.local").?);
     // None can take it: null, and the summary names each host's reason.
     const none = [_]P{
         .{ .host = "macos-1.local", .ready = true, .run_left = 0, .holds = "nightly", .why = "-" },
-        .{ .host = "macos-3.local", .ready = false, .run_left = 0, .holds = "-", .why = "no answer" },
+        .{ .host = "macos-2.local", .ready = false, .run_left = 0, .holds = "-", .why = "no answer" },
     };
     try testing.expectEqual(@as(?[]const u8, null), nightly_hold.chooseMac(&none, "macos-1.local"));
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    try testing.expectEqualStrings("macos-1.local: held by nightly; macos-3.local: not ready (no answer)", try nightly_hold.macSummary(arena.allocator(), &none));
-    try testing.expectEqualStrings("macos-1.local: ready, its running window has 80 min left; macos-3.local: ready, its running window has 0 min left", try nightly_hold.macSummary(arena.allocator(), &probes));
+    try testing.expectEqualStrings("macos-1.local: held by nightly; macos-2.local: not ready (no answer)", try nightly_hold.macSummary(arena.allocator(), &none));
+    try testing.expectEqualStrings("macos-1.local: ready, its running window has 80 min left; macos-2.local: ready, its running window has 0 min left", try nightly_hold.macSummary(arena.allocator(), &probes));
 }
 
 test "the Mac probe, run under bash on a fake host: ready with everything, and says what is missing" {

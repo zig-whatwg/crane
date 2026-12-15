@@ -1,6 +1,6 @@
 //! `perf_bench shadow`: one lane pair read both ways in the shadow week
 //! (lane linperf1; the user's approval of 2026-12-10 8:26 PM ET of lane
-//! icount1's proposal). Every lane pair runs on macos-3 as before AND as a
+//! icount1's proposal). Every lane pair runs on macos-2 as before AND as a
 //! Linux instruction job (`perf_bench window --verdict=instructions`); this
 //! compares the two verdicts row by row and writes the one line held-files.md
 //! gets per pair. main switches lane cost checks to Linux when ten pairs or
@@ -18,7 +18,7 @@
 //!   - time: Linux judges none. A Mac time row over the bar whose
 //!     instructions the Mac reads within it is a METHOD GAP - listed, every
 //!     one, for main and the user, never counted as a disagreement (the
-//!     integrator, [ruling linperf1-1] point 5); the daily full run on macos-3
+//!     integrator, [ruling linperf1-1] point 5); the daily full run on macos-2
 //!     stays the net under it;
 //!   - memory: not compared - memory verdicts stay on the Macs until the
 //!     Linux memory pass is calibrated.

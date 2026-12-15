@@ -269,7 +269,7 @@ pub fn copiedTo(build_info: []const u8, host: []const u8) bool {
 }
 
 /// The hosts a lane's cost pair is timed on (docs/performance.md, "The
-/// rules"): macos-1.local, and macos-3.local since the user's "allow" of
+/// rules"): macos-1.local, and macos-2.local since the user's "allow" of
 /// 2026-12-02 (lane chat3cal1; chat.local and chat3.local before the
 /// 2026-12-15 rename, `canonicalHost`). Published rounds and the browser
 /// comparisons stay on macos-1.local, the perf role. chat3's A/A - two files of
@@ -280,7 +280,7 @@ pub fn copiedTo(build_info: []const u8, host: []const u8) bool {
 /// both hosts (lanes smalls3 and retain1) read chat.local's verdict, every
 /// real row reproduced. A host joins the list only with an A/A of its own.
 /// The names are the Macs' LocalHostNames (`hostName`).
-pub const timing_hosts = [_][]const u8{ "macos-1", "macos-3" };
+pub const timing_hosts = [_][]const u8{ "macos-1", "macos-2" };
 
 /// Whether `name` is one of `hosts` (`sameHost`: an old name is its
 /// machine's).
@@ -289,7 +289,7 @@ pub fn isTimingHost(hosts: []const []const u8, name: []const u8) bool {
     return false;
 }
 
-/// The list as a message names it: "macos-1.local or macos-3.local".
+/// The list as a message names it: "macos-1.local or macos-2.local".
 pub fn timingHostsText(arena: Allocator, hosts: []const []const u8) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     for (hosts, 0..) |h, i| {
@@ -2887,45 +2887,45 @@ test "a shared pass's records counted per console: two tips of one engine, each 
     try testing.expectEqual(@as(u32, 1), (try countRecords(a, records.items, &workloads, 2, &pins)).foreign);
 }
 
-test "the timing hosts: macos-1.local and macos-3.local (the user, 2026-12-02, lane chat3cal1; renamed 2026-12-15)" {
+test "the timing hosts: macos-1.local and macos-2.local (the user, 2026-12-02, lane chat3cal1; renamed 2026-12-15)" {
     // Pinned: a host joins the list only with an A/A of its own (docs/performance.md, "The rules").
     try testing.expectEqual(@as(usize, 2), timing_hosts.len);
     try testing.expectEqualStrings("macos-1", timing_hosts[0]);
-    try testing.expectEqualStrings("macos-3", timing_hosts[1]);
+    try testing.expectEqualStrings("macos-2", timing_hosts[1]);
     try testing.expect(isTimingHost(&timing_hosts, "macos-1"));
-    try testing.expect(isTimingHost(&timing_hosts, "macos-3"));
+    try testing.expect(isTimingHost(&timing_hosts, "macos-2"));
     // Their names before the rename are the same machines (a Mac not yet renamed reports chat3).
     try testing.expect(isTimingHost(&timing_hosts, "chat"));
     try testing.expect(isTimingHost(&timing_hosts, "chat3"));
-    // macos-2, linux-1, a host the network named, a full name and nothing are not.
-    for ([_][]const u8{ "macos-2", "chat2", "linux-1", "server1", "Mac", "macos-3.local", "chat3.local", "macos-3x", "chat3x", "" }) |h| try testing.expect(!isTimingHost(&timing_hosts, h));
+    // macos-3, linux-1, a host the network named, a full name and nothing are not.
+    for ([_][]const u8{ "macos-3", "chat2", "linux-1", "server1", "Mac", "macos-2.local", "chat3.local", "macos-3x", "chat3x", "" }) |h| try testing.expect(!isTimingHost(&timing_hosts, h));
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const said = try timingHostsText(arena.allocator(), &timing_hosts);
-    try testing.expectEqualStrings("macos-1.local or macos-3.local", said);
+    try testing.expectEqualStrings("macos-1.local or macos-2.local", said);
 }
 
 test "the window's host: the Mac's LocalHostName, else hostname -s" {
-    // chat3 (macos-3) on 2026-12-01: LocalHostName chat3, `hostname -s` Mac (HostName unset: the network's name).
-    try testing.expectEqualStrings("macos-3", hostNameFrom("macos-3\n", "Mac\n"));
+    // chat3 (macos-2) on 2026-12-01: LocalHostName chat3, `hostname -s` Mac (HostName unset: the network's name).
+    try testing.expectEqualStrings("macos-2", hostNameFrom("macos-2\n", "Mac\n"));
     // Linux has no scutil: hostname -s.
     try testing.expectEqualStrings("linux-1", hostNameFrom(null, "linux-1\n"));
     try testing.expectEqualStrings("linux-1", hostNameFrom("  \n", "linux-1"));
 }
 
 test "BUILD_INFO's host, and a console timed only on the host that built it" {
-    try testing.expectEqualStrings("macos-3", hostOf("host=macos-3 built 2026-12-01 19:19:55 UTC zig=0.17.1-dev+77c319a0f0 v8=15.7.112.43 tree=main-d186db350 commit=d186db350").?);
+    try testing.expectEqualStrings("macos-2", hostOf("host=macos-2 built 2026-12-01 19:19:55 UTC zig=0.17.1-dev+77c319a0f0 v8=15.7.112.43 tree=main-d186db350 commit=d186db350").?);
     try testing.expectEqual(@as(?[]const u8, null), hostOf("tree=base-d186db350 commit=d186db350 v8=15.7.112.43"));
     try testing.expectEqual(@as(?[]const u8, null), hostOf("host= v8=15.7.112.43"));
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var c: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-3 built 2026-12-01 v8=15.7.112.43 commit=1111111aa" };
-    try testing.expect((try consoleHostProblem(a, c, "macos-3")) == null);
-    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-1")).?, "built on macos-3, timed on macos-1") != null);
+    var c: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 built 2026-12-01 v8=15.7.112.43 commit=1111111aa" };
+    try testing.expect((try consoleHostProblem(a, c, "macos-2")) == null);
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-1")).?, "built on macos-2, timed on macos-1") != null);
     // A console frozen before the 2026-12-15 rename names the old name: the same machine.
     c.build_info = "host=chat3 built 2026-12-01 v8=15.7.112.43 commit=1111111aa";
-    try testing.expect((try consoleHostProblem(a, c, "macos-3")) == null);
+    try testing.expect((try consoleHostProblem(a, c, "macos-2")) == null);
     try testing.expect((try consoleHostProblem(a, c, "macos-1")) != null);
     c.build_info = "tree=main-1 commit=1111111aa v8=15.7.112.43";
     try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-1")).?, "names no host=") != null);
@@ -2935,13 +2935,13 @@ test "a pair's two consoles are built on one host" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-3 v8=15.7.112.43 commit=1111111aa" };
-    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-3 v8=15.7.112.43 commit=2222222bb" };
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 v8=15.7.112.43 commit=1111111aa" };
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 v8=15.7.112.43 commit=2222222bb" };
     try testing.expect((try pairProblem(a, tip, base, false)) == null);
     // The tip frozen before the 2026-12-15 rename, under the same machine's old name: one host.
     tip.build_info = "host=chat3 v8=15.7.112.43 commit=2222222bb";
     try testing.expect((try pairProblem(a, tip, base, false)) == null);
-    tip.build_info = "host=macos-2 v8=15.7.112.43 commit=2222222bb";
+    tip.build_info = "host=macos-3 v8=15.7.112.43 commit=2222222bb";
     try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, false)).?, "two hosts") != null);
     // A base-vs-base pair too: two builds of one commit on two hosts are two layouts.
     var rebuilt = base;
@@ -2961,30 +2961,30 @@ test "a byte copy is timed on the host it was copied to: BUILD_INFO names copied
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var c: Console = .{ .dir = "/b/tip-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-3 built_on=macos-3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-1 from=macos-3 copied_at=2026-12-14T02:10:00Z" };
+    var c: Console = .{ .dir = "/b/tip-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 built_on=macos-2 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-1 from=macos-2 copied_at=2026-12-14T02:10:00Z" };
     // Timed where it was built, and where it was copied to.
-    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-3"));
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-2"));
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-1"));
-    // Not on a host it was never copied to; copied_to names a host by its whole name (macos-1 is not macos-3).
-    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-2")).?, "built on macos-3, timed on macos-2") != null);
-    c.build_info = "host=macos-1 built_on=macos-1 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-3 from=macos-1";
-    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-3"));
-    c.build_info = "host=macos-3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-33 from=macos-3";
+    // Not on a host it was never copied to; copied_to names a host by its whole name (macos-1 is not macos-2).
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-3")).?, "built on macos-2, timed on macos-3") != null);
+    c.build_info = "host=macos-1 built_on=macos-1 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-2 from=macos-1";
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-2"));
+    c.build_info = "host=macos-2 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-33 from=macos-2";
     try testing.expect((try consoleHostProblem(a, c, "macos-1")) != null);
-    try testing.expect((try consoleHostProblem(a, c, "macos-3")) == null);
+    try testing.expect((try consoleHostProblem(a, c, "macos-2")) == null);
     // A copy made before the 2026-12-15 rename names the old names: the same machines.
     c.build_info = "host=chat3 built_on=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=chat from=chat3 copied_at=2026-12-14T02:10:00Z";
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-1"));
-    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-3"));
-    try testing.expect((try consoleHostProblem(a, c, "macos-2")) != null);
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-2"));
+    try testing.expect((try consoleHostProblem(a, c, "macos-3")) != null);
     // A copy with no toolchain= is refused: a freeze from before GH #435 cannot say what built it (main, 12-13).
-    c.build_info = "host=macos-3 v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-1 from=macos-3";
+    c.build_info = "host=macos-2 v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-1 from=macos-2";
     try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-1")).?, "toolchain=") != null);
     // Not copied: the message names the way a copy is made.
-    c.build_info = "host=macos-3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa";
+    c.build_info = "host=macos-2 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa";
     try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-1")).?, "crane-pool.sh copy") != null);
     // The group window's check is the same function; an instruction verdict is unchanged.
-    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, c, "macos-3", .full));
+    try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, c, "macos-2", .full));
 }
 
 test "--same-console: a two-commit pair whose console bytes are one measures the harness; any console byte that differs is refused ([ruling build435-7])" {
@@ -3223,11 +3223,11 @@ test "where a verdict is timed: a full one on the Mac timing hosts; an instructi
     // A server not yet renamed (2026-12-15) is the same machine.
     try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .instructions, &timing_hosts, "server1", .linux));
     try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .instructions, &timing_hosts, "server2", .linux));
-    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .instructions, &timing_hosts, "macos-3", .macos)).?, "linux-1 or linux-2") != null);
+    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .instructions, &timing_hosts, "macos-2", .macos)).?, "linux-1 or linux-2") != null);
     try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .instructions, &timing_hosts, "linux-3", .linux)).?, "linux-1 or linux-2") != null);
-    try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .full, &timing_hosts, "macos-3", .macos));
+    try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .full, &timing_hosts, "macos-2", .macos));
     try testing.expectEqual(@as(?[]const u8, null), try hostProblem(a, .full, &timing_hosts, "chat3", .macos));
-    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .full, &timing_hosts, "linux-1", .linux)).?, "macos-1.local or macos-3.local") != null);
+    try testing.expect(std.mem.indexOf(u8, (try hostProblem(a, .full, &timing_hosts, "linux-1", .linux)).?, "macos-1.local or macos-2.local") != null);
 }
 
 test "an instruction verdict takes a console built on either Linux server and timed on the other; a full verdict, only the timing host's own build" {
@@ -3243,7 +3243,7 @@ test "an instruction verdict takes a console built on either Linux server and ti
     built_old.build_info = "host=server2 v8=15 commit=aaaaaaaaaa";
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, built_old, "linux-1", .instructions));
     var built_mac = built_s2;
-    built_mac.build_info = "host=macos-3 v8=15 commit=aaaaaaaaaa";
+    built_mac.build_info = "host=macos-2 v8=15 commit=aaaaaaaaaa";
     try testing.expect(std.mem.indexOf(u8, (try consoleHostProblemFor(a, built_mac, "linux-1", .instructions)).?, "linux-1 or linux-2") != null);
     var nameless = built_s2;
     nameless.build_info = "v8=15 commit=aaaaaaaaaa";

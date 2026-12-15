@@ -748,13 +748,13 @@ test "xcode projects: deleting, moving or untracking one is refused; a disposabl
 }
 
 test "the pool's shared WPT tree: removing crane-work/main is refused; a lane's mirror or main's cache may go" {
-    try expectDenied("ssh macos-2.local 'rm -rf ~/crane-work/main'", null);
+    try expectDenied("ssh macos-3.local 'rm -rf ~/crane-work/main'", null);
     try expectDenied("rm -rf ~/crane-work/main/", null);
     try expectDenied("rm -rf ~/crane-work/main/tests/wpt", null);
     try expectDenied("ssh macos-1.local 'rm -rf ~/crane-work/*'", null);
-    try expectDenied("ssh macos-2.local \"rm -rf ~/crane-work/main ~/crane-caches/main\"", null);
+    try expectDenied("ssh macos-3.local \"rm -rf ~/crane-work/main ~/crane-caches/main\"", null);
     try expectAllowed("ssh macos-1.local 'rm -rf ~/crane-work/main/tmp/f-build.log'", null);
-    try expectAllowed("ssh macos-2.local 'rm -rf ~/crane-caches/main'", null);
+    try expectAllowed("ssh macos-3.local 'rm -rf ~/crane-caches/main'", null);
     try expectAllowed("ssh macos-1.local 'rm -rf ~/crane-work/crashes7 ~/crane-work/crashes7-bins'", null);
     try expectAllowed("rsync -a --delete tests/wpt/ host:crane-work/main/tests/wpt/", null);
     try expectAllowed("ls ~/crane-work/main/tests/wpt", null);

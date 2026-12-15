@@ -13,7 +13,7 @@ const prose = changes.prose;
 
 /// What the public text may never carry (independent of changes.leaks):
 /// lane and ruling words, hosts, paths, queue numbers, the process words.
-const forbidden = [_][]const u8{ "lane", "ruling", "chat", "server1", "server2", "linux-1", "linux-2", "macos-1", "macos-2", "macos-3", ".local", "/Users", "tmp/", "~/", "queue 1", "queue 2", "queue 3", "main:", "integrator", "post-audit", "ssh ", "w1-", "w2-", "w5-", "(user", "the user", "merge_gate", "perf_bench", "wpt_ab" };
+const forbidden = [_][]const u8{ "lane", "ruling", "chat", "server1", "server2", "linux-1", "linux-2", "macos-1", "macos-3", "macos-2", ".local", "/Users", "tmp/", "~/", "queue 1", "queue 2", "queue 3", "main:", "integrator", "post-audit", "ssh ", "w1-", "w2-", "w5-", "(user", "the user", "merge_gate", "perf_bench", "wpt_ab" };
 
 fn expectNoForbidden(text: []const u8) !void {
     for (forbidden) |needle| {
@@ -589,7 +589,7 @@ test "prose naming an internal thing is dropped whole (the token filter)" {
         "### Fixes\n- **Leaks** (#411): see /Users/someone/tmp/x.\n",
         "### Fixes\n- **Leaks** (#411): the chat3 host.\n",
         "### Fixes\n- **Leaks** (#411): measured on linux-1.\n",
-        "### Fixes\n- **Leaks** (#411): the macos-3 host.\n",
+        "### Fixes\n- **Leaks** (#411): the macos-2 host.\n",
         "### Fixes\n- **Leaks** (#411): from queue 321.\n",
     };
     for (leaky) |text| {
@@ -739,7 +739,7 @@ test "the first release's notes point at its changelog in place of a Changes sin
 }
 
 test "the pool's hosts by their names since the 2026-12-15 rename are internal; the release targets' OS names are not" {
-    for ([_][]const u8{ "timed on linux-1", "built on linux-2", "the macos-1 store", "macos-2 was slow", "a macos-3 window", "on server1", "chat3's queue" }) |t|
+    for ([_][]const u8{ "timed on linux-1", "built on linux-2", "the macos-1 store", "macos-3 was slow", "a macos-2 window", "on server1", "chat3's queue" }) |t|
         try testing.expect(changes.leaks(t));
     for ([_][]const u8{ "the linux-x86_64 archive", "crane-v0.2.0-macos-arm64.tar.gz", "macOS 13 and Linux" }) |t|
         try testing.expect(!changes.leaks(t));
