@@ -1,0 +1,188 @@
+//! What one DevTools session hears, in the order the Browser's thread made
+//! it, for the busynav1 tests (GH #220, #453): the busy pages' task starts
+//! (their console logs, busynav1_site.zig `task_log`) among a navigation's
+//! own events. One link per client, first in first out: a message's place
+//! in the stream is its place in the Browser's order. Every claim the tests
+//! make is a count of the page's tasks between two of these events; wall
+//! time only bounds how long a wait goes on before it gives up
+//! (`guard_ms`), never what a test asserts ([rulings flk453-1, tests-1]).
+
+const std = @import("std");
+const platform = @import("platform");
+const cdp = @import("cdp_client.zig");
+const site_mod = @import("busynav1_site.zig");
+
+/// How long a wait goes on before it calls what it waits for a hang: a
+/// give-up, far past any host's stall, never a claim about how long anything
+/// takes.
+pub const guard_ms: u64 = 30_000;
+
+pub fn sleepMs(ms: u64) void {
+    std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
+}
+
+pub fn nowMs() i64 {
+    return platform.monotonicMillis();
+}
+
+/// The messages of a DevTools client, in the order they came: the order the
+/// Browser's thread sent them in (one link per client).
+pub const Stream = struct {
+    client: *cdp.Client,
+    allocator: std.mem.Allocator,
+    /// Past it, `next` gives up.
+    deadline: i64 = 0,
+
+    pub fn init(client: *cdp.Client, allocator: std.mem.Allocator) Stream {
+        return .{ .client = client, .allocator = allocator, .deadline = nowMs() + @as(i64, @intCast(guard_ms)) };
+    }
+
+    /// Give the next wait the whole give-up again.
+    pub fn restart(self: *Stream) void {
+        self.deadline = nowMs() + @as(i64, @intCast(guard_ms));
+    }
+
+    /// The next message, OWNED; error.GaveUp once the give-up passed with
+    /// none. Each round of the wait is a devtools-thread round trip
+    /// (Browser.getVersion): the client keeps whatever came before its
+    /// answer, in order.
+    pub fn next(self: *Stream) !std.json.Parsed(std.json.Value) {
+        while (self.client.queued.items.len == 0) {
+            if (nowMs() >= self.deadline) return error.GaveUp;
+            const r = try self.client.call("Browser.getVersion", "{}", "");
+            r.deinit();
+            if (self.client.queued.items.len == 0) sleepMs(5);
+        }
+        const text = self.client.queued.orderedRemove(0);
+        defer self.allocator.free(text);
+        return std.json.parseFromSlice(std.json.Value, self.allocator, text, .{});
+    }
+
+    /// Every message in hand now, dropped: what came before the test acts.
+    pub fn dropInHand(self: *Stream) void {
+        for (self.client.queued.items) |text| self.allocator.free(text);
+        self.client.queued.clearRetainingCapacity();
+    }
+
+    /// Read until chain 0's task starts for the `round`th time. Every message
+    /// in hand then came before what the test does next.
+    pub fn untilChainZero(self: *Stream, round: u32) !void {
+        var zeros: u32 = 0;
+        while (zeros < round) {
+            const message = try self.next();
+            defer message.deinit();
+            if (taskOf(message.value)) |chain| {
+                if (chain == 0) zeros += 1;
+            }
+        }
+        self.dropInHand();
+    }
+};
+
+/// Page, Runtime and Network on `session`: the page's console, the
+/// navigation's events and its document's response, in one stream.
+pub fn observe(client: *cdp.Client, session: []const u8) !void {
+    for ([_][]const u8{ "Page.enable", "Runtime.enable", "Network.enable" }) |method| {
+        const r = try client.call(method, "{}", session);
+        defer r.deinit();
+        if (cdp.at(r.value, "result") == null) return error.EnableFailed;
+    }
+}
+
+/// The chain of a busy page's task that has just started (its console log),
+/// or null for any other message.
+pub fn taskOf(value: std.json.Value) ?i64 {
+    const method = cdp.stringAt(value, "method") orelse return null;
+    if (!std.mem.eql(u8, method, "Runtime.consoleAPICalled")) return null;
+    const args = switch (cdp.at(value, "params.args") orelse return null) {
+        .array => |a| a.items,
+        else => return null,
+    };
+    if (args.len < 2) return null;
+    const tag = cdp.stringAt(args[0], "value") orelse return null;
+    if (!std.mem.eql(u8, tag, site_mod.task_log)) return null;
+    return switch (cdp.at(args[1], "value") orelse return null) {
+        .integer => |i| i,
+        .float => |f| @intFromFloat(f),
+        else => null,
+    };
+}
+
+pub fn isEvent(value: std.json.Value, method: []const u8) bool {
+    const m = cdp.stringAt(value, "method") orelse return false;
+    return std.mem.eql(u8, m, method);
+}
+
+pub fn endsWithAt(value: std.json.Value, path: []const u8, suffix: []const u8) bool {
+    const s = cdp.stringAt(value, path) orelse return false;
+    return std.mem.endsWith(u8, s, suffix);
+}
+
+/// The busy page's tasks that started in each leg of a navigation to
+/// `to`, counted in the stream.
+pub const Legs = struct {
+    /// From the last task the test saw when it started the navigation
+    /// until the navigation started (Page.frameStartedNavigating).
+    command: u32 = 0,
+    /// From there until its response was taken: the Page.navigate answer
+    /// (`ready to commit`) or the document's Network.responseReceived.
+    response: u32 = 0,
+    /// From there until the commit (the main frame's Page.frameNavigated).
+    commit: u32 = 0,
+    /// After the commit, until the new page's load event.
+    after_commit: u32 = 0,
+};
+
+/// What marks the response taken: the answer to the Page.navigate with this
+/// id, or the main frame document's Network.responseReceived.
+pub const ResponseMark = union(enum) {
+    answer: i64,
+    response_received,
+};
+
+/// Read the stream after the test started a navigation to `to` (a path):
+/// each leg's count of the busy page's tasks, until the new page's load
+/// event. error.OutOfOrder when the navigation's events come in another
+/// order than start, response, commit, load.
+pub fn readLegs(stream: *Stream, to: []const u8, mark: ResponseMark) !Legs {
+    stream.restart();
+    const Phase = enum { command, response, commit, after_commit };
+    var phase: Phase = .command;
+    var legs: Legs = .{};
+    while (true) {
+        const message = try stream.next();
+        defer message.deinit();
+        const v = message.value;
+        if (taskOf(v) != null) {
+            switch (phase) {
+                .command => legs.command += 1,
+                .response => legs.response += 1,
+                .commit => legs.commit += 1,
+                .after_commit => legs.after_commit += 1,
+            }
+            continue;
+        }
+        const step: ?Phase = step: {
+            if (isEvent(v, "Page.frameStartedNavigating") and endsWithAt(v, "params.url", to)) break :step .command;
+            switch (mark) {
+                .answer => |id| if (cdp.at(v, "id")) |got| if (got == .integer and got.integer == id) {
+                    if (cdp.at(v, "result.frameId") == null) {
+                        std.debug.print("Page.navigate answered with no frameId: {s}\n", .{cdp.stringAt(v, "error.message") orelse "?"});
+                        return error.NoFrameId;
+                    }
+                    break :step .response;
+                },
+                .response_received => if (isEvent(v, "Network.responseReceived") and endsWithAt(v, "params.response.url", to)) break :step .response,
+            }
+            if (isEvent(v, "Page.frameNavigated") and endsWithAt(v, "params.frame.url", to) and cdp.at(v, "params.frame.parentId") == null) break :step .commit;
+            if (isEvent(v, "Page.loadEventFired") and phase == .after_commit) return legs;
+            break :step null;
+        };
+        const at = step orelse continue;
+        if (at != phase) {
+            std.debug.print("the navigation to {s}: its {s} came in the {s} leg ({any})\n", .{ to, @tagName(at), @tagName(phase), legs });
+            return error.OutOfOrder;
+        }
+        phase = @fromBackingInt(@intCast(@backingInt(phase) + 1));
+    }
+}

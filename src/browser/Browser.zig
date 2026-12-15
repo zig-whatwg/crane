@@ -568,6 +568,18 @@ pub const Browser = struct {
         // each is made (html.worker_host.AgentMemoryLimit; GH #418); its window
         // agent's is given below.
         if (config.js_memory_limit) |bytes| (try scope.of(@import("html").worker_host.AgentMemoryLimit)).bytes = bytes;
+        // The loop's cross-thread sink, made before the agent so the agent is
+        // made with it (GH #469): a task the engine posts for the agent from
+        // another thread - the collection a memory-pressure notice asks for
+        // (the cage budget's nudge, GH #422), an Atomics.waitAsync a worker's
+        // notify resolves - wakes the Browser's loop; without it the task
+        // waited for the loop's next wake of its own. A worker's loop exists
+        // before its agent and gives it the same (html/worker_host.zig). The
+        // agent takes a reference of its own (protocol_agents.createAgent,
+        // released at its end); the loop takes this one
+        // (EventLoop.initWithClockAndSink). From the host's memory: its
+        // holders may release it after the Browser ended (EventLoop.initWithClock).
+        const loop_sink = try runtime.TaskSink.create(scope.host_allocator);
         // The agent's host and host state: the Browser's AgentHost.
         const agent = engine.createAgent(@import("dom").agent_hosts.agentOptions(agent_host, .{
             .can_block = false,
@@ -586,14 +598,19 @@ pub const Browser = struct {
             .random_seed = if (seeded) random_seed else null,
             // The agent's memory limit (GH #418).
             .memory_limit = config.js_memory_limit,
-        })) catch return error.V8InitFailed;
+            // Its wake from other threads (GH #469).
+            .engine_task_sink = loop_sink,
+        })) catch {
+            loop_sink.release();
+            return error.V8InitFailed;
+        };
 
         // What the agent really is: one asked for the snapshot is made without
         // it while the process's live isolates were made without it (V8 keeps
         // one read-only heap per process; the engine says so at warn), and
         // its realms are then made afresh rather than failing a restore each.
         const restored = engine.agentRestoredFromSnapshot(agent);
-        return initBrowserWithAgent(memory, agent, agent_host, restored, config, scope, browser_clock);
+        return initBrowserWithAgent(memory, agent, agent_host, restored, config, scope, browser_clock, loop_sink);
     }
 
     /// The network options `config` asks for (NetworkContext.Options), its
@@ -625,13 +642,22 @@ pub const Browser = struct {
         config: BrowserConfig,
         scope: *runtime.BrowserScope,
         browser_clock: platform.BrowserClock,
+        loop_sink: *runtime.TaskSink,
     ) !*Browser {
         errdefer engine.destroyAgent(agent);
 
-        // The agent's event loop, with its timers (the host's).
-        const event_loop = try allocator.create(EventLoop);
+        // The agent's event loop, with its timers (the host's), and the sink
+        // its agent was made with (GH #469): the loop takes `loop_sink`'s
+        // reference; until it has, a failure releases it here.
+        const event_loop = allocator.create(EventLoop) catch |err| {
+            loop_sink.release();
+            return err;
+        };
         errdefer allocator.destroy(event_loop);
-        event_loop.* = try EventLoop.initWithClock(agent, allocator, browser_clock, scope.host_allocator);
+        event_loop.* = EventLoop.initWithClockAndSink(agent, allocator, browser_clock, loop_sink) catch |err| {
+            loop_sink.release();
+            return err;
+        };
         // A start that fails from here ends the loop it made - its timers,
         // its sink, what was queued - before the agent ends (GH #310).
         errdefer event_loop.deinit();
