@@ -102,10 +102,16 @@
 //! on any finding, so a nightly that names its builder is never published
 //! (the user, 2026-12-02: "strip them").
 //!
-//! There is no `release <tag>` mode: the user tags v0.1 and cuts its
-//! release (2026-11-26: "when we can cleanly release our target builds and
-//! have everything stated here done then we will tag v0.1 and cut a 0.1
-//! release"); until then nothing here publishes anything but a nightly.
+//! `release <vX.Y.Z> --commit=<full sha>` ([ruling rel01-2] R4, 2026-12-15:
+//! the release publishes the way the nightlies do): the nightly's run for
+//! the tag main pushed - the same targets, checks, symbols upload and
+//! notes - on the release channel: the program is `crane`, its version the
+//! tag's, which must be build.zig.zon's; each macOS program is signed with
+//! the Developer ID and notarized on the macOS release host, which holds
+//! the signing keychain (CRANE_MAC_HOST; tools/release/signing.zig), and a
+//! macOS asset that is not is refused; the GitHub releases are
+//! `vX.Y.Z` ("Crane X.Y.Z", marked the latest) and `libcrane-vX.Y.Z`, never
+//! pre-releases and never pruned. docs/releasing.md is the whole process.
 
 const std = @import("std");
 const Io = std.Io;
@@ -126,6 +132,7 @@ const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
 const nightly_hold = @import("release_nightly_hold");
+const signing = @import("release_signing");
 const Channel = @import("crane_channel").Channel;
 
 const repo_slug = notes_text.repo_slug;
@@ -297,6 +304,7 @@ const SlotLog = struct {
 
 const usage =
     \\usage: crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<target>,...]
+    \\       crane_release release <vX.Y.Z> --commit=<full sha> [--dry-run] [--targets=<target>,...]
     \\       crane_release changes <nightly tag> [--repo=<git dir>]
     \\       crane_release nightly-hold
     \\       crane_release nightly-end
@@ -408,7 +416,20 @@ pub fn main(init: std.process.Init) !u8 {
             log.line("crane_release: --commit=<full sha> builds that commit in a dry run only ({t})", .{err});
             return 2;
         };
-        return nightly(&c, target_list, ref);
+        return run(&c, .nightly, target_list, ref);
+    }
+    if (std.mem.eql(u8, command, "release")) {
+        const release_tag = positional orelse "";
+        if (targets.channelOf(release_tag) != .release) {
+            log.line("crane_release release: {s}: a release's tag is v<major>.<minor>.<patch> (build.zig.zon's .version)", .{release_tag});
+            return 2;
+        }
+        const full = commit orelse "";
+        if (!isFullSha(full)) {
+            log.line("crane_release release {s}: --commit=<the full 40-digit commit the tag names> is required", .{release_tag});
+            return 2;
+        }
+        return run(&c, .{ .release = release_tag }, target_list, full);
     }
     if (std.mem.eql(u8, command, "build-target")) {
         const t = targets.byName(positional orelse "") orelse {
@@ -471,8 +492,23 @@ pub fn main(init: std.process.Init) !u8 {
     return 2;
 }
 
-/// The nightly: see the file's comment.
-fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
+/// What a run publishes: tonight's nightly, or the release a tag names
+/// ([ruling rel01-2] R4: the same pipeline - its builds, checks, symbols,
+/// notes and GitHub release - for both channels).
+const Run = union(enum) {
+    nightly,
+    release: []const u8,
+
+    fn channel(r: Run) Channel {
+        return switch (r) {
+            .nightly => .nightly,
+            .release => .release,
+        };
+    }
+};
+
+/// The nightly, or a release: see the file's comment.
+fn run(c: *Context, what: Run, target_list: ?[]const u8, ref: []const u8) !u8 {
     const io = c.io;
     try Io.Dir.cwd().createDirPath(io, c.paths.logs);
     try Io.Dir.cwd().createDirPath(io, c.paths.builds);
@@ -487,13 +523,17 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     }
 
     const now = nowSeconds(io);
-    const tag = try tonightTag(c);
+    const tag = switch (what) {
+        .nightly => try tonightTag(c),
+        .release => |t| t,
+    };
+    const channel = what.channel();
 
     var stamp_buffer: [24]u8 = undefined;
     const log_path = try std.fmt.allocPrint(c.arena, "{s}/{s}-{s}.log", .{ c.paths.logs, tag, window_common.utcStamp(&stamp_buffer, now) });
     c.log.file = try Io.Dir.cwd().createFile(io, log_path, .{ .truncate = true });
     defer if (c.log.file) |f| f.close(io);
-    c.log.line("=== Crane nightly {s} ({s}) ===", .{ tag, if (c.dry_run) "dry run: nothing is published or pruned on GitHub" else "publishing" });
+    c.log.line("=== Crane {t} {s} ({s}) ===", .{ channel, tag, if (c.dry_run) "dry run: nothing is published or pruned on GitHub" else "publishing" });
 
     var chosen: std.ArrayList(targets.Target) = .empty;
     if (target_list) |list| {
@@ -525,7 +565,28 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         return 1;
     }
     const short_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "--short=9", "HEAD" });
-    c.log.line("{s} is {s} ({s})", .{ if (std.mem.eql(u8, ref, "main")) "main" else "--commit (dry run)", short_sha, full_sha });
+    c.log.line("{s} is {s} ({s})", .{ if (std.mem.eql(u8, ref, "main")) "main" else "--commit", short_sha, full_sha });
+    // A release publishes only the tree that says it is that version
+    // (build.zig.zon, the one version string) at the commit its pushed tag
+    // names: main tags first, then runs the release.
+    if (what == .release) {
+        const zon = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(c.arena, &.{ c.paths.repo, "build.zig.zon" }), c.arena, .limited(1 << 20));
+        const version = targets.releaseVersion(tag, zon) catch |err| {
+            c.log.line("crane_release release {s}: build.zig.zon at {s} does not say this version ({t}): bump .version there first", .{ tag, short_sha, err });
+            return 1;
+        };
+        const listed = try c.capture(c.paths.repo, &.{ "git", "ls-remote", "--tags", "origin" });
+        if (targets.tagCommit(listed, tag)) |tagged| {
+            if (!std.mem.eql(u8, tagged, full_sha)) {
+                c.log.line("crane_release release {s}: the pushed tag names {s}, not --commit={s}", .{ tag, tagged, full_sha });
+                return 1;
+            }
+        } else if (!c.dry_run) {
+            c.log.line("crane_release release {s}: no such tag on origin: push the tag (docs/releasing.md) before publishing", .{tag});
+            return 1;
+        }
+        c.log.line("release {s}: version {s}, build.zig.zon's, at the tag's commit", .{ tag, version });
+    }
 
     const staging = try std.fmt.allocPrint(c.arena, "{s}/{s}.staging", .{ c.paths.builds, tag });
     Io.Dir.cwd().deleteTree(io, staging) catch {};
@@ -604,7 +665,7 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
             try sums.print(c.arena, "{s}  {s}\n", .{ &hex, asset });
             try entries.append(c.arena, .{ .asset = asset, .summary = switch (kind) {
                 .cli => summary,
-                else => if (t.builder == .macos) notes_text.symbols_summary_dsym else notes_text.symbols_summary_debug,
+                else => notes_text.symbolsSummary(tag, if (t.builder == .macos) .dsym else .debuglink),
             } });
         }
         const lib_asset = try std.fmt.allocPrint(c.arena, "{s}.tar.gz", .{try package.assetName(c.arena, .lib, tag, t.name)});
@@ -613,13 +674,24 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         try window_common.sha256File(io, try std.fs.path.join(c.arena, &.{ lib_staging, lib_asset }), &hex);
         try lib_sums.print(c.arena, "{s}  {s}\n", .{ &hex, lib_asset });
         try lib_entries.append(c.arena, .{ .asset = lib_asset, .summary = summary });
+        // A release's macOS program: Apple's notarization log, published
+        // beside it ([ruling rel01-4]); build-target wrote it.
+        if (signing.required(channel, t.builder == .macos)) {
+            const log_name = try notaryLogName(c.arena, tag, t.name);
+            Io.Dir.cwd().access(io, try std.fs.path.join(c.arena, &.{ staging, log_name }), .{}) catch {
+                c.log.line("{s}: no notarization log {s}: a release's macOS program is notarized, or nothing is published", .{ t.name, log_name });
+                return 1;
+            };
+        }
     }
     var built_buffer: [40]u8 = undefined;
     const built_at = window_common.easternTime(&built_buffer, nowSeconds(io), true);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
     // The "Changes since" facts and their written summary; without them
     // (no earlier nightly, GitHub or git failing) the notes are as before.
-    const since = changesFor(c, tag, full_sha, null);
+    // A release's window is from the release before it; the first release
+    // points at its CHANGELOG.md section instead.
+    const since = changesFor(c, channel, tag, full_sha, null);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = try notes_text.releaseNotesWith(c.arena, tag, short_sha, full_sha, entries.items, built_at, if (since) |s| s.section else null) });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "SHA256SUMS.txt" }), .data = lib_sums.items });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "NOTES.md" }), .data = try notes_text.libraryNotesWith(c.arena, lib_tag, short_sha, full_sha, lib_entries.items, built_at, if (since) |s| s.pointer else null) });
@@ -649,11 +721,18 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         try pruneLocal(c);
         return 0;
     }
-    try publish(c, .cli, tag, full_sha, final, chosen.items);
-    try publish(c, .lib, lib_tag, full_sha, lib_final, chosen.items);
-    try prune(c);
+    try publish(c, channel, .cli, tag, full_sha, final, chosen.items);
+    try publish(c, channel, .lib, lib_tag, full_sha, lib_final, chosen.items);
+    // A release is never pruned (retention.zig: only nightly-* tags are);
+    // the nightlies' prune runs with the nightly.
+    if (what == .nightly) try prune(c);
     c.log.line("=== DONE {s} ===", .{tag});
     return 0;
+}
+
+/// A release's macOS target's notarization log, an asset of its release.
+fn notaryLogName(a: Allocator, tag: []const u8, target: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "crane-{s}-{s}.notary.json", .{ tag, target });
 }
 
 /// The pinned sentry-cli (tools/release/sentry.zig) in
@@ -713,7 +792,8 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
     for (chosen) |t| {
         const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ dir, try package.assetName(a, .symbols, tag, t.name) });
         try c.exec(null, &.{ "tar", "-xzf", asset, "-C", unpacked });
-        const name = Channel.nightly.binaryName();
+        // The tag's channel names the program (a release's is `crane`).
+        const name = (targets.channelOf(tag) orelse .nightly).binaryName();
         // The debug file itself: sentry-cli's `check` reads a file, not a
         // bundle (12-07 dry run #3: the .dSYM directory failed the check),
         // and `upload` takes the file as well.
@@ -808,10 +888,11 @@ fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset: u64
     _ = try c.capture(null, &.{ "tar", "-xzf", cli, "-C", scratch });
     _ = try c.capture(null, &.{ "tar", "-xzf", symbols, "-C", scratch });
     const bin = try std.fmt.allocPrint(c.arena, "{s}/{s}/bin", .{ scratch, try package.topDirectory(c.arena, .cli, tag, t.name) });
-    const program = try std.fmt.allocPrint(c.arena, "{s}/crane-nightly", .{bin});
+    const name = (targets.channelOf(tag) orelse .nightly).binaryName();
+    const program = try std.fmt.allocPrint(c.arena, "{s}/{s}", .{ bin, name });
     const debug = switch (t.builder) {
-        .macos => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.dSYM/Contents/Resources/DWARF/crane-nightly", .{bin}),
-        .linux => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.debug", .{bin}),
+        .macos => try std.fmt.allocPrint(c.arena, "{s}/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ bin, name, name }),
+        .linux => try std.fmt.allocPrint(c.arena, "{s}/{s}.debug", .{ bin, name }),
     };
     const bytes = try Io.Dir.cwd().readFileAlloc(c.io, program, c.arena, .limited(2 << 30));
     const load = panic_sites.loadAddress(bytes) orelse {
@@ -958,8 +1039,8 @@ const ChangesText = struct { section: []const u8, pointer: []const u8 };
 /// `changesInner`, but a failure of any kind (GitHub, git, the writer) is
 /// logged and answers null: the notes publish without the section, and the
 /// release is never failed by it.
-fn changesFor(c: *Context, this_tag: []const u8, this_sha: []const u8, history: ?[]const u8) ?ChangesText {
-    return changesInner(c, this_tag, this_sha, history) catch |err| {
+fn changesFor(c: *Context, channel: Channel, this_tag: []const u8, this_sha: []const u8, history: ?[]const u8) ?ChangesText {
+    return changesInner(c, channel, this_tag, this_sha, history) catch |err| {
         c.log.line("changes: no \"Changes since\" section ({t}); the notes publish without it", .{err});
         return null;
     };
@@ -971,14 +1052,24 @@ fn isFullSha(s: []const u8) bool {
     return true;
 }
 
-fn changesInner(c: *Context, this_tag: []const u8, this_sha: []const u8, history: ?[]const u8) !?ChangesText {
+fn changesInner(c: *Context, channel: Channel, this_tag: []const u8, this_sha: []const u8, history: ?[]const u8) !?ChangesText {
     const a = c.arena;
     const listed = try c.capture(null, &.{ c.gh, "release", "list", "--repo", repo_slug, "--limit", "100", "--json", "tagName" });
     const Release = struct { tagName: []const u8 };
     const releases = try std.json.parseFromSliceLeaky([]const Release, a, listed, .{ .ignore_unknown_fields = true });
     var tags: std.ArrayList([]const u8) = .empty;
     for (releases) |r| try tags.append(a, r.tagName);
-    const prev_tag = changes.previousNightly(tags.items, this_tag) orelse {
+    const prev_tag = switch (channel) {
+        .nightly => changes.previousNightly(tags.items, this_tag),
+        .release => changes.previousRelease(tags.items, this_tag),
+    } orelse {
+        if (channel == .release) {
+            c.log.line("changes: no release before {s}: its notes point at CHANGELOG.md", .{this_tag});
+            return .{
+                .section = try changes.firstRelease(a, repo_slug, this_tag),
+                .pointer = try std.fmt.allocPrint(a, "**What Crane {s} delivers:** see the [program's release notes](https://github.com/{s}/releases/tag/{s}).\n\n", .{ this_tag[1..], repo_slug, this_tag }),
+            };
+        }
         c.log.line("changes: no nightly before {s}: the notes carry no \"Changes since\" section", .{this_tag});
         return null;
     };
@@ -1077,7 +1168,7 @@ fn changesCommand(c: *Context, args: []const []const u8) !u8 {
         return 2;
     };
     const sha = try c.capture(null, &.{ c.gh, "release", "view", this_tag, "--repo", repo_slug, "--json", "targetCommitish", "-q", ".targetCommitish" });
-    const text = changesFor(c, this_tag, sha, history) orelse return 1;
+    const text = changesFor(c, targets.channelOf(this_tag) orelse .nightly, this_tag, sha, history) orelse return 1;
     try Io.File.stdout().writeStreamingAll(c.io, text.section);
     return 0;
 }
@@ -1232,6 +1323,11 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
     try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", c.mac_host, try remote_shell.bashCommand(c.arena, remote) });
     inline for (.{ "crane-{s}-{s}.tar.gz", "crane-{s}-{s}-symbols.tar.gz", "libcrane-{s}-{s}.tar.gz", "crane-{s}-{s}.info" }) |pattern| {
         const name = try std.fmt.allocPrint(c.arena, pattern, .{ tag, t.name });
+        try c.exec(null, &.{ "scp", "-q", "-o", "BatchMode=yes", try std.fmt.allocPrint(c.arena, "{s}:crane-release-assets/dist/{s}", .{ c.mac_host, name }), try std.fs.path.join(c.arena, &.{ staging, name }) });
+    }
+    // A release's notarization log, an asset of its release.
+    if (signing.required(targets.channelOf(tag) orelse .nightly, true)) {
+        const name = try notaryLogName(c.arena, tag, t.name);
         try c.exec(null, &.{ "scp", "-q", "-o", "BatchMode=yes", try std.fmt.allocPrint(c.arena, "{s}:crane-release-assets/dist/{s}", .{ c.mac_host, name }), try std.fs.path.join(c.arena, &.{ staging, name }) });
     }
     // The macOS host keeps no assets: they live on server1 (and GitHub).
@@ -1417,10 +1513,24 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     Io.Dir.cwd().deleteTree(io, zig_out) catch {};
     try Io.Dir.cwd().createDirPath(io, out);
 
-    // Nothing but a nightly is built here (no `release` mode: the file's
-    // comment): a nightly's binary is crane-nightly (tools/crane_channel.zig).
-    const channel: Channel = .nightly;
-    const zig_args = try targets.zigArgs(a, t, engine_dir, channel, targets.versionOf(channel, tag), short_sha);
+    // The tag says the channel: a nightly's binary is crane-nightly
+    // (tools/crane_channel.zig), a release's crane. A release builds only the
+    // tree whose build.zig.zon names its version. The build is told the
+    // full commit (CDP's Browser.getVersion revision states it; the version
+    // line shows nine digits).
+    const channel = targets.channelOf(tag) orelse {
+        c.log.line("{s}: {s} is neither a release's tag (vX.Y.Z) nor a nightly's", .{ t.name, tag });
+        return error.NotAReleaseTag;
+    };
+    const full_sha = try c.capture(repo, &.{ "git", "rev-parse", "HEAD" });
+    const version = switch (channel) {
+        .nightly => targets.versionOf(.nightly, tag),
+        .release => targets.releaseVersion(tag, try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ repo, "build.zig.zon" }), a, .limited(1 << 20))) catch |err| {
+            c.log.line("{s}: build.zig.zon does not say {s} ({t})", .{ t.name, tag, err });
+            return err;
+        },
+    };
+    const zig_args = try targets.zigArgs(a, t, engine_dir, channel, version, full_sha);
     const dsn = try crashReportDsn(c);
     if (dsn.len == 0) c.log.line("{s}: no crash-report DSN (CRANE_SENTRY_DSN or {s}/sentry-dsn): this build never sends crash reports", .{ t.name, c.paths.assets });
     for ([_][]const u8{ "crane-release", "crane-lib-release" }) |step| {
@@ -1464,6 +1574,9 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     // Run it, as the user would: here, under Rosetta, or under qemu-user.
     const log_path = try std.fmt.allocPrint(a, "{s}/crane-{s}-{s}.smoke.log", .{ out, tag, t.name });
     var ran: notes_text.Smoke = .not_run;
+    // A release's macOS program is signed and notarized after its smoke,
+    // then smoke-run again as signed ([ruling rel01-3], rel01-4).
+    var signed = false;
     switch (t.run) {
         .native, .rosetta => {
             const result = try smoke.run(c.gpa, io, &.{}, binary, log_path);
@@ -1471,6 +1584,14 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
             c.log.line("{s}: smoke: {s}, {s}; exit status after SIGINT: {?d}; banner: {s}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", snapshotWords(result), result.exit_status, result.banner });
             if (!result.passed()) return error.Smoke;
             ran = if (t.run == .native) .native else .rosetta;
+            if (signing.required(channel, t.builder == .macos)) {
+                try signAndNotarize(c, t, repo, binary, try std.fs.path.join(a, &.{ out, try notaryLogName(a, tag, t.name) }));
+                const again = try smoke.run(c.gpa, io, &.{}, binary, try std.fmt.allocPrint(a, "{s}/crane-{s}-{s}.signed-smoke.log", .{ out, tag, t.name }));
+                defer c.gpa.free(again.banner);
+                c.log.line("{s}: smoke of the signed program: {s}, {s}; exit status after SIGINT: {?d}", .{ t.name, if (again.ran) "ran 42" else "NO ran 42", snapshotWords(again), again.exit_status });
+                if (!again.passed()) return error.Smoke;
+                signed = true;
+            }
         },
         .qemu => {
             const libc = try t.qemuLdPrefix(a);
@@ -1496,9 +1617,17 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     var floor_text: []const u8 = "";
     if (t.glibcFloor()) |f| floor_text = try std.fmt.allocPrint(a, "glibc {s}+", .{f});
     if (t.macosFloor()) |f| floor_text = try std.fmt.allocPrint(a, "macOS {s}+", .{f});
+    // A release refuses a macOS program that is not signed and notarized.
+    signing.gate(channel, t.builder == .macos, signed) catch |err| {
+        c.log.line("{s}: a release's macOS program must be signed and notarized, and this one is not: nothing is packaged", .{t.name});
+        return err;
+    };
     // Run under an emulator: the builder is another architecture.
     const cross = t.run != .native;
-    const summary_line = try notes_text.summaryLine(a, cross, floor_text, ran);
+    const summary_line = if (signed)
+        try std.fmt.allocPrint(a, "{s}; signed (Developer ID) and notarized", .{try notes_text.summaryLine(a, cross, floor_text, ran)})
+    else
+        try notes_text.summaryLine(a, cross, floor_text, ran);
     const build_info = try notes_text.buildInfo(a, .{
         .target = t.name,
         .tag = tag,
@@ -1535,6 +1664,86 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     }
     // GitHub #116: a C program links the library asset alone and runs.
     try libraryConsumerCheck(c, t, repo, out, tag);
+}
+
+/// A release's macOS program, signed with the Developer ID and notarized
+/// (tools/release/signing.zig, steps 1-4): on the macOS release host, from
+/// its release keychain. Nothing secret reaches a command line or the log:
+/// the keychain's password goes to `security -i` on its standard input,
+/// the identity and the notary credentials are named, never read. The
+/// notary's log is written to `notary_log` whatever the answer.
+fn signAndNotarize(c: *Context, t: targets.Target, repo: []const u8, binary: []const u8, notary_log: []const u8) !void {
+    const a = c.arena;
+    const io = c.io;
+    const keychain = try std.fs.path.join(a, &.{ c.paths.home, signing.keychain_in_home });
+    const password_path = try std.fs.path.join(a, &.{ c.paths.home, signing.password_in_home });
+    Io.Dir.cwd().access(io, keychain, .{}) catch {
+        c.log.line("{s}: no release keychain ({s}) on this host: a release's macOS targets build on the host that holds it (docs/releasing.md, \"Signing\")", .{ t.name, keychain });
+        return error.Unsigned;
+    };
+    // 1. Unlock the keychain for this session.
+    {
+        const pass = Io.Dir.cwd().readFileAlloc(io, password_path, a, .limited(4096)) catch |err| {
+            c.log.line("{s}: cannot read the release keychain's password file {s} ({t})", .{ t.name, password_path, err });
+            return error.Unsigned;
+        };
+        const command = signing.unlockCommand(a, keychain, pass) catch |err| switch (err) {
+            error.UnsafePassword => {
+                c.log.line("{s}: the release keychain's password, or its path, holds white space, a quote or a control character, which security -i cannot take: set one without", .{t.name});
+                return error.Unsigned;
+            },
+            else => |e| return e,
+        };
+        @memset(pass, 0);
+        c.log.line("$ security -i (unlock-keychain {s}; the password on its standard input)", .{keychain});
+        var child = try std.process.spawn(io, .{ .argv = &.{ "security", "-i" }, .stdin = .pipe, .stdout = .ignore, .stderr = .ignore });
+        child.stdin.?.writeStreamingAll(io, command) catch {};
+        @memset(command, 0);
+        child.stdin.?.close(io);
+        child.stdin = null;
+        const term = try child.wait(io);
+        switch (term) {
+            .exited => |code| if (code != 0) {
+                c.log.line("{s}: security -i exited {d}: the release keychain did not unlock", .{ t.name, code });
+                return error.Unsigned;
+            },
+            else => return error.Unsigned,
+        }
+    }
+    // 2. Sign: the Developer ID, the hardened runtime, a secure timestamp,
+    // V8's JIT entitlement.
+    const entitlements = try std.fs.path.join(a, &.{ repo, signing.entitlements_in_repo });
+    const named = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ c.paths.home, signing.identity_in_home }), a, .limited(4096)) catch "";
+    const sign_as = if (std.mem.trim(u8, named, " \t\r\n").len > 0) std.mem.trim(u8, named, " \t\r\n") else signing.identity;
+    try c.exec(null, try signing.codesignArgv(a, keychain, entitlements, sign_as, binary));
+    // 3. Notarize: Apple's answer, and its log whatever it is.
+    const zip = try std.fmt.allocPrint(a, "{s}.notarize.zip", .{binary});
+    defer Io.Dir.cwd().deleteFile(io, zip) catch {};
+    try c.exec(null, try signing.zipArgv(a, binary, zip));
+    const submitted = try std.process.run(a, io, .{ .argv = try signing.notarySubmitArgv(a, zip, keychain) });
+    const answer = signing.parseNotary(a, submitted.stdout) catch {
+        c.log.line("{s}: notarytool gave no answer ({any}): {s}", .{ t.name, submitted.term, std.mem.trim(u8, submitted.stderr, " \t\r\n") });
+        return error.Notarization;
+    };
+    c.exec(null, try signing.notaryLogArgv(a, answer.id, keychain, notary_log)) catch c.log.line("{s}: the notary's log of {s} could not be fetched", .{ t.name, answer.id });
+    if (!answer.accepted()) {
+        c.log.line("{s}: notarization {s}: {s} (its log: {s})", .{ t.name, answer.id, answer.status, notary_log });
+        return error.Notarization;
+    }
+    c.log.line("{s}: notarized ({s}: Accepted)", .{ t.name, answer.id });
+    // 4. Check what was signed, as a user's Mac will.
+    try c.exec(null, &.{ "codesign", "--verify", "--strict", "--verbose=2", binary });
+    const shown = try std.process.run(a, io, .{ .argv = &.{ "codesign", "-dvv", binary } });
+    signing.check(signing.parseDisplay(shown.stderr)) catch |err| {
+        c.log.line("{s}: codesign -dvv: {t}", .{ t.name, err });
+        return error.Unsigned;
+    };
+    const assessed = try std.process.run(a, io, .{ .argv = try signing.spctlArgv(a, binary) });
+    if (!signing.spctlAccepted(assessed.stderr) and !signing.spctlAccepted(assessed.stdout)) {
+        c.log.line("{s}: spctl does not accept it as a notarized Developer ID program: {s}", .{ t.name, std.mem.trim(u8, assessed.stderr, " \t\r\n") });
+        return error.Unsigned;
+    }
+    c.log.line("{s}: signed (Developer ID, hardened runtime, timestamp) and notarized; spctl accepts it", .{t.name});
 }
 
 /// The shipped program without its debug information (queue 268,
@@ -1686,12 +1895,14 @@ fn snapshotWords(result: smoke.Result) []const u8 {
 /// One of the night's pre-releases on GitHub (`series`: the CLI's, with its
 /// symbols assets, or the library's), created or (a second run the same
 /// night) updated.
-fn publish(c: *Context, series: retention.Series, tag: []const u8, full_sha: []const u8, dir: []const u8, published: []const targets.Target) !void {
+fn publish(c: *Context, channel: Channel, series: retention.Series, tag: []const u8, full_sha: []const u8, dir: []const u8, published: []const targets.Target) !void {
     const night = if (series == .lib) tag["libcrane-".len..] else tag;
     var assets: std.ArrayList([]const u8) = .empty;
     for (published) |t| {
         const kinds: []const package.Asset = if (series == .lib) &.{.lib} else &.{ .cli, .symbols };
         for (kinds) |kind| try assets.append(c.arena, try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dir, try package.assetName(c.arena, kind, night, t.name) }));
+        // A release's macOS program's notarization log ([ruling rel01-4]).
+        if (series == .cli and signing.required(channel, t.builder == .macos)) try assets.append(c.arena, try std.fs.path.join(c.arena, &.{ dir, try notaryLogName(c.arena, night, t.name) }));
     }
     try assets.append(c.arena, try std.fs.path.join(c.arena, &.{ dir, "SHA256SUMS.txt" }));
     const notes = try std.fs.path.join(c.arena, &.{ dir, "NOTES.md" });
@@ -1706,9 +1917,24 @@ fn publish(c: *Context, series: retention.Series, tag: []const u8, full_sha: []c
     } else {
         try argv.appendSlice(c.arena, &.{ c.gh, "release", "create", tag });
         try argv.appendSlice(c.arena, assets.items);
-        const date = night["nightly-".len..];
-        const title = if (series == .lib) try std.fmt.allocPrint(c.arena, "libcrane Nightly ({s})", .{date}) else try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{date});
-        try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--prerelease", "--title", title, "--notes-file", notes });
+        switch (channel) {
+            .nightly => {
+                const date = night["nightly-".len..];
+                const title = if (series == .lib) try std.fmt.allocPrint(c.arena, "libcrane Nightly ({s})", .{date}) else try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{date});
+                try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--prerelease", "--title", title, "--notes-file", notes });
+            },
+            // A release: "Crane 0.1.0" on the tag main pushed (`run`
+            // checked it names full_sha), marked the latest release, which
+            // the installer's default reads; and "libcrane 0.1.0", whose
+            // tag GitHub makes at the same commit, never the latest.
+            .release => {
+                const version = night[1..];
+                switch (series) {
+                    .cli => try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--verify-tag", "--latest", "--title", try std.fmt.allocPrint(c.arena, "Crane {s}", .{version}), "--notes-file", notes }),
+                    .lib => try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--latest=false", "--title", try std.fmt.allocPrint(c.arena, "libcrane {s}", .{version}), "--notes-file", notes }),
+                }
+            },
+        }
         try c.exec(null, argv.items);
     }
     c.log.line("published https://github.com/{s}/releases/tag/{s}", .{ repo_slug, tag });

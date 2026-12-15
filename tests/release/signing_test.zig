@@ -24,7 +24,7 @@ test "a release refuses an unsigned macOS program; a nightly's or a Linux one pa
 test "codesign: the Developer ID from the release keychain, the hardened runtime, a secure timestamp, the JIT entitlement" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const argv = try signing.codesignArgv(arena.allocator(), "/k/crane-release.keychain-db", "/src/tools/release/crane.entitlements", "/out/bin/crane");
+    const argv = try signing.codesignArgv(arena.allocator(), "/k/crane-release.keychain-db", "/src/tools/release/crane.entitlements", signing.identity, "/out/bin/crane");
     const want = [_][]const u8{ "codesign", "--force", "--options", "runtime", "--timestamp", "--entitlements", "/src/tools/release/crane.entitlements", "--keychain", "/k/crane-release.keychain-db", "--sign", "Developer ID Application", "/out/bin/crane" };
     try testing.expectEqual(want.len, argv.len);
     for (want, argv) |w, got| try testing.expectEqualStrings(w, got);
