@@ -33,8 +33,24 @@ const browser_state = @import("browser_state.zig");
 /// environment" is the request's reserved client, whose creation URL is the
 /// blob URL and whose origin is therefore the blob URL's. OWNED (`allocator`).
 pub fn nestedStorageKey(allocator: std.mem.Allocator, container: storage.StorageKey, origin: []const u8) error{OutOfMemory}![]u8 {
-    const has_cross_site_ancestor = container.has_cross_site_ancestor or !try sameSite(allocator, container.origin, origin);
+    const has_cross_site_ancestor = try nestedHasCrossSiteAncestor(allocator, container, origin);
     return storage.StorageKey.initBorrowed(origin, container.top_level_site, has_cross_site_ancestor).serialize(allocator);
+}
+
+/// HTML 8.1.3.2's "has cross-site ancestor" of a window environment of
+/// `origin` (serialized) nested in a container whose environment's key is
+/// `container`: "2-3. If parentDocument's relevant settings object's has
+/// cross-site ancestor is true, then return true. 4. If parentDocument's
+/// origin is not same site with window's associated Document's origin, then
+/// return true. 5. Return false." What `nestedStorageKey` records, and what a
+/// frame's navigation carries for its cookies' same-site mode (the
+/// initiator's origin nested in the navigated frame's container: Chromium's
+/// site for cookies of a subframe navigation, HTMLIFrameElement's source
+/// snapshot, GH #473). It lives here, not beside storage.StorageKey: "same
+/// site" needs the public suffix list, which is cookiestore's, and
+/// cookiestore imports storage.
+pub fn nestedHasCrossSiteAncestor(allocator: std.mem.Allocator, container: storage.StorageKey, origin: []const u8) error{OutOfMemory}!bool {
+    return container.has_cross_site_ancestor or !try sameSite(allocator, container.origin, origin);
 }
 
 /// HTML "same site" for two serialized origins. Crane has no identity for an

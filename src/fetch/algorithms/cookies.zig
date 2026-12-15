@@ -125,14 +125,22 @@ fn sameSiteMode(allocator: Allocator, request: *const InternalRequest) !cookiest
     // ComputeIsolationInfoInternal: a subresource's walk starts at its
     // frame, a subframe navigation's at the frame's parent, and any
     // cross-site frame on the way leaves it null), and a null one is
-    // CROSS_SITE (net/cookies/cookie_util.cc ComputeSameSiteContext). For a
-    // frame navigated by itself or by its parent the two walks agree: the
-    // navigated frame's parent chain, and the URL's site against the
-    // initiator's, are what this bit and the initiator check below compare.
-    // They could differ only for a frame another frame navigates (a
-    // sibling's location set by name): Chromium walks the navigated frame's
-    // parents, the spec the initiator's. This is the spec's; no WPT file or
-    // probe measures that case in the browsers.
+    // CROSS_SITE (net/cookies/cookie_util.cc ComputeSameSiteContext).
+    //
+    // A frame's navigation follows Chromium, not the step's text (golden
+    // rule 2: the browsers differ from the text, no newer spec; [ruling
+    // ss473-4]): the request's bit is the "has cross-site ancestor" of the
+    // initiator's origin nested in the navigated frame's container
+    // (HTMLIFrameElement crossSiteForCookies), so the navigated frame's
+    // parents count, not the initiator's. The two agree for a frame that
+    // navigates itself or that its parent navigates; for a frame another
+    // frame navigates by name, Chrome 157 (lane ss473's probe, top A) sent
+    // no Strict cookie when a sibling A frame navigated an A frame under a
+    // B frame to A ("case=i-target-under-cross-site-B-initiator-same-site
+    // cookie=None"), and sent it when an A frame under a B frame navigated
+    // an A child of the top to A ("case=ii-initiator-under-cross-site-B-
+    // target-same-site cookie='strict_a.test=1; lax_a.test=1'"). Firefox
+    // and Safari block third-party cookies there; only Chrome answers.
     //
     // A top-level navigation keeps its own rules (step 3 and below): its site
     // for cookies is its URL's own - Chromium's main-frame navigation, which

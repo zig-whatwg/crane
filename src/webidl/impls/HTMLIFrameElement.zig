@@ -1155,11 +1155,14 @@ const Navigation = struct {
     /// Mixed Content 4.3 for the source snapshot's fetch client. Captured
     /// by value; a later document must not change this navigation's policy.
     prohibits_mixed_security_contexts: bool = false,
-    /// The same fetch client's "has cross-site ancestor" (HTML 8.1.3.2), by
-    /// value, for its request's same-site mode (Fetch "determine the
-    /// same-site mode" step 4; RFC 6265bis 5.2): the source document's, or -
-    /// a reload or traversal no document started - the navigable's active
-    /// document's ("apply the history step" step 12.4). False with neither.
+    /// Whether the request is cross-site for cookies whatever its URL
+    /// (InternalRequest.client_has_cross_site_ancestor), by value: for a
+    /// child navigable, HTML's "has cross-site ancestor" of an environment of
+    /// the initiator's origin nested in the navigable's container
+    /// (`crossSiteForCookies`) - the source document's origin, or for a
+    /// reload or traversal no document started the active document's ("apply
+    /// the history step" step 12.4). False for a top-level traversable, whose
+    /// navigation keeps its own rules.
     client_has_cross_site_ancestor: bool = false,
     /// Where the navigation request's CSP violations go: the source
     /// document's global, the request's client's (CSP 2.4.2) - guarded, as
@@ -1791,6 +1794,38 @@ fn documentOriginOf(document: *runtime.Instance, allocator: std.mem.Allocator) ?
     return originOfWindow(window, allocator) catch null;
 }
 
+/// Whether a navigation of `target` started by a document whose origin is
+/// `initiator_origin` (serialized; null when it could not be read) is
+/// cross-site for cookies whatever its URL (Fetch "determine the same-site
+/// mode", InternalRequest.client_has_cross_site_ancestor): for a child
+/// navigable, HTML's "has cross-site ancestor" of an environment of the
+/// initiator's origin nested in the navigable's container document
+/// (dom.blob_partition.nestedHasCrossSiteAncestor) - true when the container
+/// has a cross-site ancestor, or the initiator is not same site with the
+/// container. With the URL list checked against the initiator (cookies.zig),
+/// that is Chromium's site for cookies of a subframe navigation: its walk
+/// starts at the navigated frame's PARENT
+/// (content/browser/renderer_host/render_frame_host_impl.cc
+/// ComputeIsolationInfoInternal), and the request is same-site only when the
+/// URL chain is same-site with it and with the initiator
+/// (net/cookies/cookie_util.cc ComputeSameSiteContext). Golden rule 2 - the
+/// browsers differ from the text, no newer spec ([ruling ss473-4]): Fetch
+/// step 4 reads the initiator's own client, so the two differ only for a
+/// frame another frame navigates, and Chrome 157 answers by the navigated
+/// frame's parents (lane ss473's probe, tmp/probes/ss473: a sibling same-site
+/// frame's navigation of a same-site frame under a cross-site frame sent no
+/// Strict cookie; a same-site frame under a cross-site frame navigating a
+/// same-site child of the top sent it). Firefox and Safari block third-party
+/// cookies there, so only Chrome answers. A top-level traversable's
+/// navigation keeps its own rules: false. A container with no window or no
+/// key answers false, as a client that keeps none does.
+fn crossSiteForCookies(allocator: std.mem.Allocator, target: *html_core.BrowsingContext, initiator_origin: ?[]const u8) error{OutOfMemory}!bool {
+    const parent = target.parent orelse return false;
+    const container: *runtime.Instance = @ptrCast(@alignCast(parent.getActiveWindow() orelse return false));
+    const key = (try dom_module.global_settings.storageKeyForNonStoragePurposesOf(container)) orelse return false;
+    return dom_module.blob_partition.nestedHasCrossSiteAncestor(allocator, key, initiator_origin orelse return true);
+}
+
 /// HTML "navigate"'s reads of its sourceDocument, taken at one moment: step
 /// 2's "snapshotting source snapshot params" (its has transient activation,
 /// its sandboxing flags as step 6.2 checks them, its fetch client, its
@@ -1836,9 +1871,8 @@ pub const SourceSnapshot = struct {
     /// Mixed Content 4.3's "prohibits mixed security contexts" of the fetch
     /// client; null when its settings have no answer.
     prohibits_mixed_security_contexts: ?bool = null,
-    /// The fetch client's "has cross-site ancestor" (HTML 8.1.3.2), which
-    /// the navigation's request carries for its same-site mode (Fetch
-    /// "determine the same-site mode" step 4).
+    /// What the navigation's request carries for its cookies' same-site
+    /// mode: `crossSiteForCookies` of the target and sourceDocument's origin.
     has_cross_site_ancestor: bool = false,
     /// Step 6.4's initiatorBaseURLSnapshot, taken for an about:blank or
     /// about:srcdoc navigation only.
@@ -1915,12 +1949,12 @@ fn fillSourceSnapshot(snapshot: *SourceSnapshot, source: *runtime.Instance, targ
         if (dom_module.global_settings.of(global)) |settings| {
             if (settings.prohibits_mixed_security_contexts) |prohibits| snapshot.prohibits_mixed_security_contexts = try prohibits(global);
         }
-        snapshot.has_cross_site_ancestor = (try dom_module.global_settings.hasCrossSiteAncestorOf(global)) orelse false;
     }
     if (!options.about_base_url and (options.srcdoc or navigate_steps.matchesAboutBlank(url) or navigate_steps.matchesAboutSrcdoc(url))) {
         snapshot.base_url = documentBaseUrl(source, allocator);
     }
     snapshot.origin = documentOriginOf(source, allocator);
+    snapshot.has_cross_site_ancestor = try crossSiteForCookies(allocator, target, snapshot.origin);
     // The record: its serialization resolved where step 6.3's
     // initiatorOriginSnapshot is given to a document - a javascript: URL's
     // and about:blank's ("determining the origin" step 2) - and as it is
@@ -2283,15 +2317,15 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
                 record.destroy();
                 return;
             };
-            // That snapshot's fetch client is the active document's
-            // settings object: its "has cross-site ancestor" is the
-            // request's (a frame's location.reload() under a cross-site
-            // ancestor sends no Strict cookie: iframe-reload.https.html
-            // "Reloaded cross-site fetches are cross-site"). Out of memory
-            // answers cross-site: the answer that shares less.
-            if (windowOfRealm(doc.ctx)) |window| {
-                record.client_has_cross_site_ancestor = (dom_module.global_settings.hasCrossSiteAncestorOf(window) catch true) orelse false;
-            }
+            // That snapshot's document is the initiator for the request's
+            // cookies (`crossSiteForCookies`): a frame's location.reload()
+            // under a cross-site ancestor sends no Strict cookie
+            // (iframe-reload.https.html "Reloaded cross-site fetches are
+            // cross-site"). Out of memory answers cross-site: the answer
+            // that shares less.
+            const active_origin = documentOriginOf(doc, allocator);
+            defer if (active_origin) |o| allocator.free(o);
+            record.client_has_cross_site_ancestor = crossSiteForCookies(allocator, browsing_context, active_origin) catch true;
             // TODO(secfetchuser1, reported to main 11-28): that snapshot's
             // has transient activation is the active document's Window's;
             // the record keeps false. They agree whenever the active
