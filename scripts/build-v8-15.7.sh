@@ -148,6 +148,10 @@ V8_TAG=15.7.112.43
 # commit. Chrome 157.0.8103.51 (stable, 2026-11-10) ships 15.7.112.23 (440c1c463e2e); .24-.43 are
 # [M157] merges with an identical include/ (v8-version.h aside).
 V8_COMMIT=307108153d1e35e6e74528ee55f97b0cd59bf182
+# depot_tools (gclient, gn's wrapper) at the commit both 15.7.112.43 build
+# hosts' checkouts were at when the published archives were built
+# (2026-11-09; read from ~/v8-15.7.112.43/depot_tools on each, 2026-12-15).
+DEPOT_TOOLS_COMMIT=c4cdaeebba9b9ed92d041997317ffdbd042158ac
 V8_ROOT="${V8_ROOT:-$HOME/v8-$V8_TAG}"
 V8="$V8_ROOT/v8"
 CRANE_V8="${CRANE_V8:-$HOME/projects/crane/jsengines/v8}"
@@ -315,14 +319,19 @@ step_checkout() {
   check_stop checkout
   mkdir -p "$V8_ROOT"
   cd "$V8_ROOT"
+  # depot_tools at the commit the published 15.7.112.43 archives were built
+  # with (DEPOT_TOOLS_COMMIT, above), never its moving HEAD: a patch
+  # release rebuilds V8 from pins alone (docs/releasing.md, "Dependencies").
   if [ ! -d depot_tools ]; then
-    log "depot_tools (shallow)"
-    git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git depot_tools
+    log "depot_tools at $DEPOT_TOOLS_COMMIT"
+    git clone -q https://chromium.googlesource.com/chromium/tools/depot_tools.git depot_tools
   fi
+  git -C depot_tools cat-file -e "$DEPOT_TOOLS_COMMIT^{commit}" 2>/dev/null || git -C depot_tools fetch -q origin
+  git -C depot_tools checkout -q --detach "$DEPOT_TOOLS_COMMIT"
   # No telemetry (the user): DEPOT_TOOLS_METRICS=0 and gclient's opt-out.
-  export PATH="$V8_ROOT/depot_tools:$PATH" DEPOT_TOOLS_METRICS=0
+  # No self-update either (DEPOT_TOOLS_UPDATE=0), before its bootstrap runs.
+  export PATH="$V8_ROOT/depot_tools:$PATH" DEPOT_TOOLS_METRICS=0 DEPOT_TOOLS_UPDATE=0
   ( cd depot_tools && ./ensure_bootstrap ) > /dev/null
-  export DEPOT_TOOLS_UPDATE=0
   gclient metrics --opt-out > /dev/null 2>&1 || true
   cat > .gclient <<'GCLIENT'
 solutions = [
