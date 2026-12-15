@@ -166,9 +166,11 @@ pub fn channelOf(tag: []const u8) ?Channel {
 /// The version a release tag stamps, checked against build.zig.zon's
 /// `.version` (`zon`, the file's text): the one version string (the user,
 /// 2026-12-15 3:37 AM ET), so a tag can only publish the tree that says
-/// it is that version. A development tree's pre-release version
-/// ("0.2.0-dev") never matches its core's tag.
-pub fn releaseVersion(tag: []const u8, zon: []const u8) error{ NotAReleaseTag, NoVersion, VersionMismatch }![]const u8 {
+/// it is that version. A development tree - main between releases, its
+/// version the next release's `-dev` pre-release (docs/releasing.md
+/// "Versions") - is never released: not under its core's tag ("v9.9.0" of
+/// a "9.9.0-dev" tree does not match), and not under its own ("v9.9.0-dev").
+pub fn releaseVersion(tag: []const u8, zon: []const u8) error{ NotAReleaseTag, NoVersion, VersionMismatch, DevelopmentVersion }![]const u8 {
     if (channelOf(tag) != .release) return error.NotAReleaseTag;
     const version = versionOf(.release, tag);
     const key = ".version = \"";
@@ -176,7 +178,18 @@ pub fn releaseVersion(tag: []const u8, zon: []const u8) error{ NotAReleaseTag, N
     const start = at + key.len;
     const end = std.mem.indexOfScalarPos(u8, zon, start, '"') orelse return error.NoVersion;
     if (!std.mem.eql(u8, zon[start..end], version)) return error.VersionMismatch;
+    if (isDevelopmentVersion(version)) return error.DevelopmentVersion;
     return version;
+}
+
+/// Whether `version` (a semantic version) is a development tree's: its
+/// pre-release's first identifier is `dev` ("9.9.0-dev", "9.9.0-dev.2"). A
+/// release candidate's ("9.8.7-rc.1") is a release's own.
+pub fn isDevelopmentVersion(version: []const u8) bool {
+    const parsed = std.SemanticVersion.parse(version) catch return false;
+    const pre = parsed.pre orelse return false;
+    const first = pre[0 .. std.mem.indexOfScalar(u8, pre, '.') orelse pre.len];
+    return std.mem.eql(u8, first, "dev");
 }
 
 /// The commit `git ls-remote <remote> refs/tags/<tag>*` says the tag names:
