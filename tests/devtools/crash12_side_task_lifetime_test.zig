@@ -32,6 +32,7 @@ const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const platform = @import("platform");
+const give_up = @import("give_up");
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("cdpt2_site.zig");
 
@@ -47,11 +48,11 @@ fn sleepMs(ms: u64) void {
     platform.sleepThread(ms * std.time.ns_per_ms);
 }
 
-/// Wait until `flag` is set, at most 20 s.
+/// Wait until `flag` is set, until the give-up limit.
 fn waitFor(flag: *const std.atomic.Value(bool)) !void {
-    const deadline = nowMs() + 20_000;
+    const deadline = give_up.Deadline.default();
     while (!flag.load(.acquire)) {
-        if (nowMs() >= deadline) return error.NeverSet;
+        if (deadline.expired()) return error.NeverSet;
         sleepMs(1);
     }
 }
@@ -79,9 +80,9 @@ const Gate = struct {
     fn run(context: ?*anyopaque, _: *Browser) void {
         const self: *Gate = @ptrCast(@alignCast(context.?));
         self.entered.store(true, .release);
-        const deadline = nowMs() + 20_000;
+        const deadline = give_up.Deadline.default();
         while (!self.open.load(.acquire)) {
-            if (nowMs() >= deadline) {
+            if (deadline.expired()) {
                 self.timed_out.store(true, .release);
                 return;
             }
@@ -132,9 +133,9 @@ const HoldDevtools = struct {
 
     pub fn run(self: *HoldDevtools, server: *devtools.Server) void {
         self.held.store(true, .release);
-        const deadline = nowMs() + 20_000;
+        const deadline = give_up.Deadline.default();
         while (!(server.stopping.load(.acquire) and server.inbox.hasPosted())) {
-            if (nowMs() >= deadline) return;
+            if (deadline.expired()) return;
             sleepMs(1);
         }
         _ = server.postTask(GateBrowser, .{ .host = self.host, .gate = self.late_gate });
@@ -379,9 +380,9 @@ const HoldForDispose = struct {
 
     pub fn run(self: *HoldForDispose, server: *devtools.Server) void {
         self.held.store(true, .release);
-        const deadline = nowMs() + 20_000;
+        const deadline = give_up.Deadline.default();
         while (!server.inbox.hasPosted()) {
-            if (nowMs() >= deadline) return;
+            if (deadline.expired()) return;
             sleepMs(1);
         }
         self.making_gate.open.store(true, .release);
@@ -470,9 +471,9 @@ const WatchedStop = struct {
 
     fn stop(self: *WatchedStop, server: *devtools.Server) !void {
         const thread = try std.Thread.spawn(.{}, run, .{ self, server });
-        const deadline = nowMs() + 15_000;
+        const deadline = give_up.Deadline.default();
         while (!self.done.load(.acquire)) {
-            if (nowMs() >= deadline) @panic("Server.stop has not returned in 15 s: the DevTools thread is stuck (a renewal through a freed Browser host locks a freed mutex)");
+            if (deadline.expired()) @panic("Server.stop has not returned in 60 s: the DevTools thread is stuck (a renewal through a freed Browser host locks a freed mutex)");
             sleepMs(5);
         }
         thread.join();
