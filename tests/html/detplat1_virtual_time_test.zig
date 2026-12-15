@@ -201,8 +201,10 @@ test "two Browsers in one process keep independent virtual clocks and seeds" {
 }
 
 /// A chain of `count` timers, each `delay_ms` after the last; its virtual
-/// (or real) duration on performance.now(), and the real time it took (ms).
-fn runChain(options: platform.PlatformBrowserOptions, count: u32, delay_ms: u32) !struct { page_ms: f64, real_ms: f64 } {
+/// (or real) duration on performance.now(), the real time it took (ms), and
+/// how many times the loop blocked in a wait meanwhile (TaskSink.Probe.waits,
+/// a test build's count).
+fn runChain(options: platform.PlatformBrowserOptions, count: u32, delay_ms: u32) !struct { page_ms: f64, real_ms: f64, waits: u64 } {
     const browser = try open(options);
     defer browser.deinit();
     var source_buffer: [512]u8 = undefined;
@@ -214,14 +216,19 @@ fn runChain(options: platform.PlatformBrowserOptions, count: u32, delay_ms: u32)
         \\setTimeout(step, {d});
         \\'chained';
     , .{ count, delay_ms, delay_ms });
+    const sink = (browser.event_loop orelse return error.NoEventLoop).taskSink();
+    // wall-clock: lower bound: a real-time chain takes its timers' delays at least
     const real_start = platform.monotonicNow().ns;
+    const waits_before = sink.probe.waits;
     const chained = try evaluate(browser, source);
     defer std.testing.allocator.free(chained);
     try runUntilIdle(browser);
+    const waits = sink.probe.waits - waits_before;
+    // wall-clock: lower bound: the end of the same span
     const real_ns = platform.monotonicNow().ns - real_start;
     const elapsed = try evaluate(browser, "done ? String(elapsed) : 'unfinished'");
     defer std.testing.allocator.free(elapsed);
-    return .{ .page_ms = try std.fmt.parseFloat(f64, elapsed), .real_ms = @as(f64, @floatFromInt(real_ns)) / std.time.ns_per_ms };
+    return .{ .page_ms = try std.fmt.parseFloat(f64, elapsed), .real_ms = @as(f64, @floatFromInt(real_ns)) / std.time.ns_per_ms, .waits = waits };
 }
 
 fn timerHeavyIsFast() !void {
@@ -234,14 +241,14 @@ fn timerHeavyIsFast() !void {
     const virtual_rate = virtual.page_ms / virtual.real_ms;
     const real_rate = real.page_ms / real.real_ms;
     std.debug.print("detplat1: virtual time ran {d:.0} ms of timers in {d:.1} ms real ({d:.0}x); real time ran {d:.0} ms in {d:.1} ms ({d:.2}x)\n", .{ virtual.page_ms, virtual.real_ms, virtual_rate, real.page_ms, real.real_ms, real_rate });
-    // Far faster: the chain never waits in real time, so it is bounded only
-    // by its 2,000 callbacks - 83 times real time on a quiet host (240 ms for
-    // the 20 s), 12 times under the whole suite's load (1.6 s). The bound is
-    // a quarter of the page's time, so load cannot flip it: a speed the test
-    // races is not a pass (docs/lessons/testing-a-result-that-flips-with-
-    // speed-is-a-race-over-a-missing-check.md), while a loop that slept for
-    // its timers would take the full 20 s.
-    try std.testing.expect(virtual.real_ms * 4 < virtual.page_ms);
+    // Far faster because the chain never waits in real time: the loop moves
+    // the virtual clock to each timer instead of blocking for it. COUNTED,
+    // not timed (lane count1): a loop that slept for its timers blocks once
+    // a timer, 2,000 times; this one does not block for them at all (a few
+    // waits for its own start are allowed). Was "a quarter of the page's
+    // time in real time", a speed a starved host could still lose.
+    if (virtual.waits > 10) std.debug.print("the virtual chain's loop blocked {d} times\n", .{virtual.waits});
+    try std.testing.expect(virtual.waits <= 10);
 }
 
 test "virtual clock: a timer-heavy page runs far faster than real time (measured)" {
