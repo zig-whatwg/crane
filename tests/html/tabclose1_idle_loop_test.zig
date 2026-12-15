@@ -240,9 +240,11 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
 
     // Past its idle delay (200 ms) and the spans' age (200 ms), the loop
     // gives them back on its idle turns - back to within a span (at most
-    // 64 KiB, on any host) of the start. Read until it has, 100 ms apart,
-    // with only a give-up: how soon is the host's ([ruling count1-10]; was
-    // one read after 1.5 s, which a starved loop could miss).
+    // 64 KiB, on any host) of the start. Read until it has, a second apart -
+    // a read is a task, which ends the loop's idle stretch, so the reads
+    // leave it idle stretches several times the 400 ms it needs - with only a
+    // give-up: how soon is the host's ([ruling count1-10]; was one read after
+    // 1.5 s, which a starved loop could miss).
     const Read = struct {
         decommitted: usize = 0,
         committed: usize = 0,
@@ -255,7 +257,7 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
     };
     const given_back: give_up.Deadline = .default();
     while (true) {
-        sleepMs(100);
+        sleepMs(1_000);
         var read: Read = .{};
         try host.call(&read, Read.run);
         if (read.decommitted > churn.decommitted and read.committed <= churn.committed + 64 * 1024) break;
