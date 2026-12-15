@@ -502,6 +502,15 @@ pub const Keyword = enum(u16) {
     pan_x,
     pan_y,
     pinch_zoom,
+    // CSS Writing Modes 4 §3.2.1: the obsolete SVG 1.1 writing-mode values,
+    // which compute to horizontal-tb (lr, lr-tb, rl, rl-tb) or vertical-rl
+    // (tb, tb-rl).
+    lr,
+    lr_tb,
+    rl,
+    rl_tb,
+    tb,
+    tb_rl,
 
     /// The keyword's CSS spelling.
     pub fn name(self: Keyword) []const u8 {
