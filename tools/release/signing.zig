@@ -180,47 +180,196 @@ pub fn spctlAccepted(text: []const u8) bool {
 }
 
 // ---- The signing host, checked before a release builds (GitHub #494) ----
+//
+// On 2026-12-15 the 0.1 release dry run built for several minutes, then
+// failed its macos-x86_64 target: the signing host had no Rosetta 2, which
+// runs that target's x86_64 snapshot generator, and nothing had asked. A
+// release (and its dry run) now asks the signing host first, before any
+// build: the probe every dry-run Mac answers (tools/release/nightly_hold.zig
+// `macProbeScript`, Rosetta 2 among it) and `hostProbeScript`'s checks of
+// what signing needs. The probe prints facts as `sign.<key>=<value>` lines;
+// `parseHostProbe` reads them and `hostProblems` decides, so the decisions
+// are tested with fixtures. Nothing secret is read into its output: the
+// keychain's password goes from its file straight into `security -i`'s
+// standard input, as `signAndNotarize` gives it (main.zig), and the
+// notarytool profile is only asked for its history.
 
 /// A valid code-signing identity, as `security find-identity -v -p
-/// codesigning <keychain>` lists it.
+/// codesigning <keychain>` lists it: `  1) <SHA-1> "<name>"`.
 pub const Identity = struct {
     sha1: []const u8,
     name: []const u8,
 
+    /// A Developer ID Application identity, the one a release signs with.
     pub fn developerId(id: Identity) bool {
-        _ = id;
-        return false;
+        return std.mem.startsWith(u8, id.name, identity ++ ":");
+    }
+
+    /// `~/.crane-release/identity` names it: its SHA-1 (any case) or its
+    /// full name.
+    pub fn namedBy(id: Identity, named: []const u8) bool {
+        return std.ascii.eqlIgnoreCase(id.sha1, named) or std.mem.eql(u8, id.name, named);
     }
 };
 
+/// One line of `security find-identity -v`'s listing, or null for any other
+/// line (its "N valid identities found" summary).
 pub fn parseIdentityLine(line: []const u8) ?Identity {
-    _ = line;
-    return null;
+    const t = std.mem.trim(u8, line, " \t\r");
+    const paren = std.mem.indexOf(u8, t, ") ") orelse return null;
+    if (paren == 0) return null;
+    for (t[0..paren]) |c| if (!std.ascii.isDigit(c)) return null;
+    const rest = t[paren + 2 ..];
+    if (rest.len < 40 + 3) return null;
+    const sha1 = rest[0..40];
+    for (sha1) |c| if (!std.ascii.isHex(c)) return null;
+    const quoted = std.mem.trim(u8, rest[40..], " ");
+    if (quoted.len < 2 or quoted[0] != '"') return null;
+    const close = std.mem.lastIndexOfScalar(u8, quoted, '"') orelse return null;
+    if (close == 0) return null;
+    return .{ .sha1 = sha1, .name = quoted[1..close] };
 }
 
+/// What the signing host answered to `hostProbeScript`.
 pub const HostProbe = struct {
+    /// The probe ran (its first line came back).
     answered: bool = false,
+    /// The release keychain exists.
     keychain: bool = false,
+    /// Its password file exists and is not empty (never read here).
     password: bool = false,
+    /// Whether `security -i` unlocked it; null when not tried.
     unlocked: ?bool = null,
+    /// The keychain's valid code-signing identities.
     identities: []const Identity = &.{},
+    /// What `~/.crane-release/identity` names (a SHA-1 or a full name).
     named: ?[]const u8 = null,
+    /// `xcrun notarytool history`'s exit status; null when not run.
     notary: ?u32 = null,
+    /// The first line notarytool wrote when it failed.
     notary_said: []const u8 = "",
 };
 
+/// `hostProbeScript`'s answer: its `sign.<key>=<value>` lines, any other
+/// line (a login banner, the base probe's `ready=` line) skipped.
 pub fn parseHostProbe(a: Allocator, output: []const u8) Allocator.Error!HostProbe {
-    _ = a;
-    _ = output;
-    return .{};
+    var probe: HostProbe = .{};
+    var identities: std.ArrayList(Identity) = .empty;
+    var lines = std.mem.splitScalar(u8, output, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (!std.mem.startsWith(u8, line, "sign.")) continue;
+        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = line["sign.".len..eq];
+        const value = line[eq + 1 ..];
+        if (std.mem.eql(u8, key, "answered")) {
+            probe.answered = std.mem.eql(u8, value, "1");
+        } else if (std.mem.eql(u8, key, "keychain")) {
+            probe.keychain = std.mem.eql(u8, value, "1");
+        } else if (std.mem.eql(u8, key, "password")) {
+            probe.password = std.mem.eql(u8, value, "1");
+        } else if (std.mem.eql(u8, key, "unlocked")) {
+            probe.unlocked = std.mem.eql(u8, value, "1");
+        } else if (std.mem.eql(u8, key, "identity")) {
+            if (parseIdentityLine(value)) |id| try identities.append(a, id);
+        } else if (std.mem.eql(u8, key, "named")) {
+            const n = std.mem.trim(u8, value, " \t");
+            if (n.len > 0) probe.named = n;
+        } else if (std.mem.eql(u8, key, "notary")) {
+            probe.notary = std.fmt.parseUnsigned(u32, std.mem.trim(u8, value, " "), 10) catch 255;
+        } else if (std.mem.eql(u8, key, "notary_said")) {
+            probe.notary_said = std.mem.trim(u8, value, " \t");
+        }
+    }
+    probe.identities = identities.items;
+    return probe;
 }
 
+/// What keeps the signing host from signing and notarizing a release's
+/// macOS programs, one sentence each, in the order signing needs them;
+/// empty when nothing does. No identity's name or SHA-1 is repeated.
 pub fn hostProblems(a: Allocator, probe: HostProbe) Allocator.Error![]const []const u8 {
-    _ = a;
-    _ = probe;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    if (!probe.answered) {
+        try out.append(a, "no answer to the signing checks");
+        return out.items;
+    }
+    if (!probe.keychain) {
+        try out.append(a, "no release keychain (~/" ++ keychain_in_home ++ "): the account holder sets it up once (docs/releasing.md, \"Signing\")");
+        return out.items;
+    }
+    if (!probe.password) {
+        try out.append(a, "no keychain password file (~/" ++ password_in_home ++ ", mode 600): the release cannot unlock the keychain to sign");
+    } else if (probe.unlocked) |unlocked| {
+        if (!unlocked) try out.append(a, "the release keychain did not unlock with ~/" ++ password_in_home ++ " (security -i, the password on its standard input)");
+    }
+    var developer_ids: usize = 0;
+    var named_valid = false;
+    for (probe.identities) |id| {
+        if (!id.developerId()) continue;
+        developer_ids += 1;
+        if (probe.named) |n| {
+            if (id.namedBy(n)) named_valid = true;
+        }
+    }
+    if (probe.named != null) {
+        if (!named_valid) try out.append(a, "~/" ++ identity_in_home ++ " names no valid Developer ID Application identity of the release keychain");
+    } else if (developer_ids == 0) {
+        try out.append(a, "no valid Developer ID Application identity in the release keychain (security find-identity -v -p codesigning lists it only with its private key and Apple's Developer ID G2 intermediate and DeveloperIDCA certificates)");
+    } else if (developer_ids > 1) {
+        try out.append(a, try std.fmt.allocPrint(a, "{d} valid Developer ID Application identities in the release keychain: name the one to sign with by its SHA-1 in ~/" ++ identity_in_home, .{developer_ids}));
+    }
+    if (probe.unlocked orelse false) {
+        if (probe.notary) |status| {
+            if (status != 0) try out.append(a, try std.fmt.allocPrint(a, "the notarytool profile " ++ notary_profile ++ " does not answer (xcrun notarytool history exited {d}: {s})", .{ status, if (probe.notary_said.len > 0) probe.notary_said else "it said nothing" }));
+        } else try out.append(a, "the notarytool profile " ++ notary_profile ++ " was not asked");
+    }
+    return out.items;
 }
 
+/// The bash script that checks the signing host, run there under bash
+/// (tools/release/remote.zig) after the base probe. Each fact is one
+/// `sign.<key>=<value>` line:
+///   - `answered`, first, so a probe that never ran is told from one that
+///     found nothing;
+///   - `keychain`, `password`: the release keychain and its password file
+///     exist (the file is tested, not read);
+///   - `named`: the first line of ~/.crane-release/identity (not a secret:
+///     every signed program shows its certificate);
+///   - `unlocked`: `security -i` unlocked the keychain, its password piped
+///     from the file into its standard input - never into a variable, an
+///     argument or this output;
+///   - `identity`: each line of `security find-identity -v -p codesigning`
+///     over the keychain;
+///   - `notary`, `notary_said`: `xcrun notarytool history` with the stored
+///     profile (Apple answers; nothing is submitted), its exit status and,
+///     when it failed, the first line it wrote, printable characters only.
 pub fn hostProbeScript(a: Allocator) Allocator.Error![]const u8 {
-    return a.dupe(u8, "true\n");
+    return a.dupe(u8,
+        \\echo "sign.answered=1"
+        \\kc="$HOME/
+    ++ keychain_in_home ++
+        \\"; pf="$HOME/
+    ++ password_in_home ++
+        \\"; idf="$HOME/
+    ++ identity_in_home ++
+        \\"
+        \\if [ -f "$kc" ]; then echo "sign.keychain=1"; else echo "sign.keychain=0"; fi
+        \\if [ -s "$pf" ]; then echo "sign.password=1"; else echo "sign.password=0"; fi
+        \\if [ -s "$idf" ]; then echo "sign.named=$(head -n 1 "$idf" | tr -cd '[:print:]')"; fi
+        \\unlocked=0
+        \\if [ -f "$kc" ] && [ -s "$pf" ]; then
+        \\  if { printf 'unlock-keychain -p '; tr -d '\r\n' < "$pf"; printf ' %s\n' "$kc"; } | security -i > /dev/null 2>&1; then unlocked=1; fi
+        \\  echo "sign.unlocked=$unlocked"
+        \\fi
+        \\if [ -f "$kc" ]; then security find-identity -v -p codesigning "$kc" 2>&1 | sed 's/^/sign.identity=/'; fi
+        \\if [ "$unlocked" = 1 ]; then
+        \\  said=$(xcrun notarytool history --keychain-profile
+    ++ " " ++ notary_profile ++
+        \\ --keychain "$kc" --output-format json 2>&1 > /dev/null); rc=$?
+        \\  echo "sign.notary=$rc"
+        \\  [ "$rc" = 0 ] || echo "sign.notary_said=$(printf '%s\n' "$said" | head -n 1 | tr -cd '[:print:]' | cut -c 1-200)"
+        \\fi
+        \\
+    );
 }
