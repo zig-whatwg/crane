@@ -2454,7 +2454,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved", @"floor-removed" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved", @"floor-removed", @"floor-retired" };
 
 pub const Ruling = struct {
     id: []const u8,
@@ -2736,6 +2736,25 @@ fn floorMovedRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite
         return .{ .ruling = r, .key = k };
     }
     return null;
+}
+
+/// STUB (red commit): see the implementation commit.
+pub const FloorRetired = struct {
+    suite: []const u8,
+    files: []const []const u8,
+    pub fn parse(arena: Allocator, key: []const u8) Allocator.Error!?FloorRetired {
+        _ = arena;
+        _ = key;
+        return null;
+    }
+};
+
+/// STUB (red commit).
+pub fn embedFileTargets(arena: Allocator, file: []const u8, text: []const u8) ![]const []const u8 {
+    _ = arena;
+    _ = file;
+    _ = text;
+    return &.{};
 }
 
 /// Main's `floor-removed` ruling for `suite` (lane mgfix1, post-audit 407),
@@ -8685,6 +8704,215 @@ test "the per-suite floor: a suite main removed from the build is not expected; 
         try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "suite tests-gone did not run"));
         const r1 = try check(ar, g.git(), opts, try goneEvidence(ar, removed), held, policy);
         try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "cannot be checked"));
+    }
+}
+
+// Lane mgfix2, fix 1: a `floor-retired` ruling. rename3 (#519, 2026-12-16)
+// deleted four source files with their 26 test blocks; the src-platform suite
+// ran 13 tests against a reference of 39. `floor-moved` needs a destination
+// suite and `floor-removed` refuses a suite the build still names, so main
+// merged it by hand ([ruling rename3-8]).
+
+const retired_reference_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: src-platform: seed 0x9, batch 10: PASS 39 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 1023/1023 tests passed
+    \\
+;
+
+fn retiredRunBody(comptime platform: []const u8) []const u8 {
+    return "test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: src-platform: seed 0x9, batch 10: PASS " ++ platform ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "global state: 219 variables, none above the baseline (214).\n" ++
+        "  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0\n" ++
+        "engine boundary: 0 references in 0 files, none above the baseline.\n" ++
+        "Build Summary: 1056/1056 steps succeeded; 997/997 tests passed\n";
+}
+
+/// A Zig file with `n` top-level test blocks, and lines that are no test
+/// block: an indented `test "` (inside a struct), a comment and a decl name.
+fn zigWithTests(ar: Allocator, n: usize) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(ar, "const std = @import(\"std\");\n// test \"commented out\" {}\nconst S = struct {\n    test \"inside a struct\" {}\n};\nfn testing_helper() void {}\n");
+    for (0..n) |i| try text.print(ar, "test \"case {d}\" {{\n    try std.testing.expect(true);\n}}\n", .{i});
+    return text.items;
+}
+
+const retired_files = [_]struct { path: []const u8, blocks: usize }{
+    .{ .path = "src/platform/clock.zig", .blocks = 5 },
+    .{ .path = "src/platform/files.zig", .blocks = 5 },
+    .{ .path = "src/platform/net.zig", .blocks = 2 },
+    .{ .path = "src/platform/timers.zig", .blocks = 14 },
+};
+const retired_key = "src-platform\tsrc/platform/clock.zig,src/platform/files.zig,src/platform/net.zig,src/platform/timers.zig\n";
+
+/// floorRepo, the four files at the run's merge base (sha_m) with their
+/// test blocks, and absent at the tip (sha_b) unless `at_tip` names one.
+fn retiredRepo(ar: Allocator, g: *FakeGit, at_tip: ?usize) !void {
+    try floorRepo(ar, g);
+    for (retired_files, 0..) |f, i| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:{s}", .{ sha_m, f.path }), try zigWithTests(ar, f.blocks));
+        if (at_tip != null and at_tip.? == i) try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:{s}", .{ sha_b, f.path }), try zigWithTests(ar, f.blocks));
+    }
+}
+
+fn retiredEvidence(ar: Allocator, comptime body: []const u8, extra: []const u8) !Evidence {
+    var ev = try randomEvidence(ar, body);
+    var bad: std.ArrayList([]const u8) = .empty;
+    ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
+    ev.bad_rulings = bad.items;
+    ev.floor = try floorFiles(ar, sha_m, retired_reference_body);
+    return ev;
+}
+
+test "a `floor-retired` ruling: the suite and the files, repo-relative" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-1\tfloor-retired\t" ++ retired_key ++ "x-2\tfloor-retired\tsrc-platform\nx-3\tfloor-retired\tsrc-platform\t\nx-4\tfloor-retired\tsrc-platform\t/abs/a.zig\nx-5\tfloor-retired\tsrc-platform\t../a.zig\nx-6\tfloor-retired\tsrc-platform\ta.zig,\nx-7\tfloor-retired\ttwo words\ta.zig\nx-8\tfloor-retired\tsrc-platform\ta.zig\tb.zig\n", &bad);
+    try testing.expectEqual(@as(usize, 1), rs.len);
+    try testing.expectEqual(@as(usize, 6), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: floor-retired wants") != null);
+    const k = (try FloorRetired.parse(ar, rs[0].key)).?;
+    try testing.expectEqualStrings("src-platform", k.suite);
+    try testing.expectEqual(@as(usize, 4), k.files.len);
+    try testing.expectEqualStrings("src/platform/timers.zig", k.files[3]);
+}
+
+test "the per-suite floor: tests that left with files the branch deleted stand by main's `floor-retired` ruling (mgfix2; rename3's case)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const held = held_text ++ "- 1:00 PM ET main: [ruling lane1-21] floor-retired: the branch deletes four src/platform files with their 26 test blocks\n";
+    const retired = "lane1-21\tfloor-retired\t" ++ retired_key;
+
+    // The reference ran 39 tests of src-platform, this run 13: without the
+    // ruling no kind covers it, and the floor refuses.
+    {
+        var g: FakeGit = .{};
+        try retiredRepo(ar, &g, null);
+        const r0 = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), ""), held, policy);
+        try testing.expect(reportHas(&r0, "MISSING zig build test on linux", "per-suite floor: src-platform ran 13 tests, the reference 39"));
+
+        // With it: 5 + 5 + 2 + 14 = 26 test blocks leave the reference (39 -> 13).
+        const r1 = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), retired), held, policy);
+        for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r1.problems);
+        try testing.expect(reportHas(&r1, "OK   per-suite floor", "src-platform retired 26 test blocks of 4 files by [ruling lane1-21]"));
+        try testing.expect(reportHas(&r1, "OK   per-suite floor", "src/platform/timers.zig"));
+        try testing.expect(reportHas(&r1, "OK   per-suite floor", "the reference ran 39 tests, 13 after"));
+
+        // The lane's own id moves nothing.
+        const r2 = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), "lane1-22\tfloor-retired\t" ++ retired_key), held, policy);
+        try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "src-platform ran 13 tests, the reference 39"));
+
+        // Then the usual slack: 13 - 3 passes, 9 does not.
+        const r3 = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("10"), retired), held, policy);
+        try testing.expectEqual(@as(u32, 0), r3.problems);
+        const r4 = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("9"), retired), held, policy);
+        try testing.expect(reportHas(&r4, "MISSING zig build test on linux", "src-platform ran 9 tests"));
+        try testing.expect(reportHas(&r4, "MISSING zig build test on linux", "13 after [ruling lane1-21] retired 26"));
+    }
+    // A file still at the tip is no retired file.
+    {
+        var g: FakeGit = .{};
+        try retiredRepo(ar, &g, 2);
+        const r = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), retired), held, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "src/platform/net.zig is still present at the tip"));
+    }
+    // A file the merge base never had, and a file with no test block.
+    {
+        var g: FakeGit = .{};
+        try retiredRepo(ar, &g, null);
+        try g.put(ar, "show " ++ sha_m ++ ":src/platform/files.zig", "const x = 1;\n");
+        const r = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), retired), held, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "src/platform/files.zig has no test block at the merge base"));
+        var g2: FakeGit = .{};
+        try retiredRepo(ar, &g2, null);
+        _ = g2.answers.remove("show " ++ sha_m ++ ":src/platform/clock.zig");
+        const r2 = try check(ar, g2.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), retired), held, policy);
+        try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "src/platform/clock.zig does not exist at the merge base"));
+    }
+    // A suite the reference did not run, and more blocks than the reference ran.
+    {
+        var g: FakeGit = .{};
+        try retiredRepo(ar, &g, null);
+        const r = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), "lane1-21\tfloor-retired\tsrc-nowhere\tsrc/platform/net.zig\n"), held, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "src-nowhere"));
+        try g.put(ar, "show " ++ sha_m ++ ":src/platform/net.zig", try zigWithTests(ar, 60));
+        const r2 = try check(ar, g.git(), opts, try retiredEvidence(ar, retiredRunBody("13"), "lane1-21\tfloor-retired\tsrc-platform\tsrc/platform/net.zig\n"), held, policy);
+        try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "more test blocks (60) than the reference ran (39)"));
+    }
+}
+
+// Lane mgfix2, fix 2: Markdown under src/ that no build step reads is docs.
+// cdp2a (2026-12-16) added prose to src/devtools/README.md after its gates;
+// merge_gate counted the file as a lane file and voided every gate, and main
+// needed two evidence-stands lines ([ruling cdp2a-7]).
+
+test "embedFileTargets: each @embedFile path resolved against the file's directory, comments skipped" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const text =
+        \\const a = @embedFile("README.md");
+        \\const b = @embedFile("../docs/NOTES.md");
+        \\    // const c = @embedFile("old.md");
+        \\const d = @embedFile("sub/x.md") ++ @embedFile("./y.md");
+        \\
+    ;
+    const got = try embedFileTargets(ar, "src/devtools/panel.zig", text);
+    try testing.expectEqual(@as(usize, 4), got.len);
+    try testing.expectEqualStrings("src/devtools/README.md", got[0]);
+    try testing.expectEqualStrings("src/docs/NOTES.md", got[1]);
+    try testing.expectEqualStrings("src/devtools/sub/x.md", got[2]);
+    try testing.expectEqualStrings("src/devtools/y.md", got[3]);
+    // A file at the repository's root, and a path that climbs out of it.
+    const root = try embedFileTargets(ar, "build.zig", "const a = @embedFile(\"x.md\");\nconst b = @embedFile(\"../../out.md\");\n");
+    try testing.expectEqual(@as(usize, 1), root.len);
+    try testing.expectEqualStrings("x.md", root[0]);
+}
+
+test "the check: Markdown under src/ is docs unless a .zig file embeds it or build.zig names it (mgfix2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const readme = "src/devtools/README.md";
+    const Case = enum { unread, embedded, in_build, embedded_at_evidence_only };
+    for ([_]Case{ .unread, .embedded, .in_build, .embedded_at_evidence_only }) |case| {
+        var g: FakeGit = .{};
+        try fakeRepo(ar, &g);
+        // The lane changed the README after its gates (the tip adds it to the
+        // lane's own diff, and to the diff between the evidence and the tip).
+        try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00" ++ readme ++ "\x00");
+        try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00" ++ readme ++ "\x00");
+        try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/css/m.zig\x00docs/lessons/l.md\x00" ++ readme ++ "\x00");
+        for ([_][]const u8{ sha_a, sha_b }) |t| try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:build.zig", .{t}), if (case == .in_build) "const docs = \"src/devtools/README.md\";\n" else "const std = @import(\"std\");\n");
+        const embed = "const t = @embedFile(\"README.md\");\n";
+        if (case == .embedded or case == .embedded_at_evidence_only) {
+            try g.put(ar, "grep -l --no-color -F -e @embedFile " ++ sha_a ++ " -- *.zig", sha_a ++ ":src/devtools/panel.zig\n");
+            try g.put(ar, "show " ++ sha_a ++ ":src/devtools/panel.zig", embed);
+        }
+        if (case == .embedded) {
+            try g.put(ar, "grep -l --no-color -F -e @embedFile " ++ sha_b ++ " -- *.zig", sha_b ++ ":src/devtools/panel.zig\n");
+            try g.put(ar, "show " ++ sha_b ++ ":src/devtools/panel.zig", embed);
+        }
+        const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
+        if (case == .unread) {
+            for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+            try testing.expectEqual(@as(u32, 0), r.problems);
+            try testing.expect(reportHas(&r, "OK zig build test on linux", "2 docs, 0 test files, 0 gate data files and 1 files of main's"));
+        } else {
+            try testing.expect(reportHas(&r, "MISSING zig build test on linux", readme ++ " (a file the lane changes"));
+            try testing.expect(reportHas(&r, "MISSING release console smoke on macos", readme ++ " (a file the lane changes"));
+        }
     }
 }
 
