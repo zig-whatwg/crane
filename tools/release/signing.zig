@@ -178,3 +178,49 @@ pub fn spctlAccepted(text: []const u8) bool {
     }
     return accepted and notarized;
 }
+
+// ---- The signing host, checked before a release builds (GitHub #494) ----
+
+/// A valid code-signing identity, as `security find-identity -v -p
+/// codesigning <keychain>` lists it.
+pub const Identity = struct {
+    sha1: []const u8,
+    name: []const u8,
+
+    pub fn developerId(id: Identity) bool {
+        _ = id;
+        return false;
+    }
+};
+
+pub fn parseIdentityLine(line: []const u8) ?Identity {
+    _ = line;
+    return null;
+}
+
+pub const HostProbe = struct {
+    answered: bool = false,
+    keychain: bool = false,
+    password: bool = false,
+    unlocked: ?bool = null,
+    identities: []const Identity = &.{},
+    named: ?[]const u8 = null,
+    notary: ?u32 = null,
+    notary_said: []const u8 = "",
+};
+
+pub fn parseHostProbe(a: Allocator, output: []const u8) Allocator.Error!HostProbe {
+    _ = a;
+    _ = output;
+    return .{};
+}
+
+pub fn hostProblems(a: Allocator, probe: HostProbe) Allocator.Error![]const []const u8 {
+    _ = a;
+    _ = probe;
+    return &.{};
+}
+
+pub fn hostProbeScript(a: Allocator) Allocator.Error![]const u8 {
+    return a.dupe(u8, "true\n");
+}

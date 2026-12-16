@@ -362,6 +362,14 @@ pub fn macSummary(arena: Allocator, probes: []const MacProbe) ![]const u8 {
     return out.items;
 }
 
+/// A release's macOS host (CRANE_MAC_HOST, the signing host): what keeps it
+/// from building the release's macOS targets, or null.
+pub fn releaseMacProblem(arena: Allocator, p: MacProbe) Allocator.Error!?[]const u8 {
+    _ = arena;
+    _ = p;
+    return null;
+}
+
 /// The bash script that probes a macOS host for a dry run, run there under
 /// bash (tools/release/remote.zig): the release root `root_dir` writable,
 /// the pinned Zig `zig` (as buildOnMac names it: "$HOME/..." is expanded
