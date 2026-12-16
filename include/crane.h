@@ -272,6 +272,19 @@ typedef struct {
     char *json;                 /* else a BiDi script.RemoteValue */
 } crane_evaluate_result_t;
 
+/* What crane_tab_evaluate_with_options takes besides the source. */
+#define CRANE_EVAL_TIMEOUT_NONE 0xffffffffu  /* timeout_ms: wait for as long as it takes */
+typedef struct {
+    uint32_t struct_size;
+    uint32_t flags;             /* CRANE_EVAL_* */
+    uint32_t timeout_ms;        /* how long the call waits for the evaluation's
+                                   answer - an awaited promise's settling
+                                   included - before CRANE_ERR_TIMEOUT; the
+                                   script itself is not stopped. 0: 30,000 ms,
+                                   crane_tab_evaluate's (WebDriver's default
+                                   script timeout) */
+} crane_evaluate_options_t;
+
 crane_status crane_tab_create(crane_browser_t *browser, const char *url /* NULL: about:blank */,
                               bool background, crane_tab_id *out);
 crane_status crane_tab_list(crane_browser_t *browser, crane_tab_info_t **out, size_t *count);
@@ -283,8 +296,17 @@ crane_status crane_tab_reload(crane_browser_t *browser, crane_tab_id tab, crane_
                               crane_navigate_result_t *out /* may be NULL */);
 void         crane_navigate_result_free(crane_navigate_result_t *result);
 crane_status crane_tab_traverse_history(crane_browser_t *browser, crane_tab_id tab, int32_t delta);
+/* Evaluate `len` bytes of UTF-8 `source` in a tab (BiDi script.evaluate),
+ * waiting at most 30 s for its answer: crane_tab_evaluate_with_options with
+ * these flags and timeout_ms 0. */
 crane_status crane_tab_evaluate(crane_browser_t *browser, crane_tab_id tab, const char *source, size_t len,
                                 uint32_t flags, crane_evaluate_result_t *out);
+/* The same, with options (NULL: crane_tab_evaluate's, no flags): each call
+ * says how long it waits, as CDP's Runtime.evaluate takes `timeout` and
+ * WebDriver's session script timeout may change between commands. */
+crane_status crane_tab_evaluate_with_options(crane_browser_t *browser, crane_tab_id tab, const char *source,
+                                             size_t len, const crane_evaluate_options_t *options,
+                                             crane_evaluate_result_t *out);
 void         crane_evaluate_result_free(crane_evaluate_result_t *result);
 /* prompt_unload: the page's beforeunload runs, and a prompt it asks for is
  * answered (answers_dialogs: by the embedder) before the call returns;

@@ -55,6 +55,8 @@ pub const NavigateResult = types.NavigateResult;
 pub const EvaluateResult = types.EvaluateResult;
 pub const eval_await_promise = types.eval_await_promise;
 pub const eval_user_activation = types.eval_user_activation;
+pub const eval_timeout_none = types.eval_timeout_none;
+pub const EvaluateOptions = types.EvaluateOptions;
 pub const McpOptions = types.McpOptions;
 pub const McpInfo = types.McpInfo;
 
