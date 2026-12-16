@@ -437,8 +437,27 @@ pub const Findings = struct {
     }
 };
 
+/// STUB (red commit).
+pub const Sides = struct { upstream: Side = .{}, crane: Side = .{} };
+
+/// STUB (red commit).
+pub fn isCraneTest(path: []const u8) bool {
+    _ = path;
+    return false;
+}
+
+/// STUB (red commit).
+pub fn splitSide(arena: Allocator, records: []const journal.Record, list: []const []const u8) !Sides {
+    _ = arena;
+    _ = records;
+    _ = list;
+    return .{};
+}
+
 /// The A/B's summary lines: each side's figures and the deltas.
-pub fn writeSides(w: *Io.Writer, base: Side, tip: Side) !void {
+pub fn writeSides(w: *Io.Writer, base_sides: Sides, tip_sides: Sides) !void {
+    const base = base_sides.upstream;
+    const tip = tip_sides.upstream;
     try w.print("  files: base {d} tip {d}; OK {d} -> {d}; ERROR {d} -> {d}; TIMEOUT {d} -> {d}; CRASH {d} -> {d}\n", .{ base.files, tip.files, base.ok, tip.ok, base.@"error", tip.@"error", base.timeout, tip.timeout, base.crash, tip.crash });
     const bp: i64 = @intCast(base.passed);
     const tp: i64 = @intCast(tip.passed);
@@ -1442,9 +1461,9 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                         }
                     }
                 }
-                const base_side = (try countSide(arena, base_records, compared, true)).side;
+                const base_side = try splitSide(arena, base_records, compared);
                 // The tip over the files the base has too; the added ones go to their own section.
-                const tip_side = if (added.len > 0) (try countSide(arena, tip_records, compared, true)).side else e.side;
+                const tip_side = try splitSide(arena, tip_records, compared);
                 const files = try fileChanges(arena, base_records, tip_records, compared);
                 const subs = try subtestChanges(arena, &base_run, &tip_run, compared);
                 changed = try changedFiles(arena, files, subs);
@@ -1857,15 +1876,45 @@ test "a subtest that loses its PASS is a finding even when its file's passed cou
     try testing.expectEqual(@as(u32, 0), Findings.of(&.{}, &harness).lost_subtests);
 }
 
-test "the A/B's summary lines" {
-    var buf: [512]u8 = undefined;
+test "the A/B's summary lines: upstream WPT first, Crane's own tests on a line of their own" {
+    var buf: [1024]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
-    try writeSides(&w, .{ .files = 3, .ok = 3, .passed = 15, .blocking = 0 }, .{ .files = 3, .ok = 2, .crash = 1, .passed = 13, .blocking = 2 });
+    const none: Side = .{};
+    try writeSides(
+        &w,
+        .{ .upstream = .{ .files = 3, .ok = 3, .passed = 15, .blocking = 0 }, .crane = .{ .files = 2, .ok = 2, .passed = 7, .blocking = 0 } },
+        .{ .upstream = .{ .files = 3, .ok = 2, .crash = 1, .passed = 13, .blocking = 2 }, .crane = .{ .files = 2, .ok = 1, .timeout = 1, .passed = 9, .blocking = 1 } },
+    );
     try testing.expectEqualStrings(
-        \\  files: base 3 tip 3; OK 3 -> 2; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 1
-        \\  passed subtests: base 15 tip 13 (-2); blocking files: base 0 tip 2 (+2)
+        \\  upstream WPT: files base 3 tip 3; OK 3 -> 2; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 1
+        \\  upstream WPT: passed subtests: base 15 tip 13 (-2); blocking files: base 0 tip 2 (+2)
+        \\  Crane's own tests (crane/): files base 2 tip 2; passed subtests: base 7 tip 9 (+2); blocking files: base 0 tip 1 (+1)
         \\
     , w.buffered());
+    // No Crane test in the list: the line is still there, all zero.
+    var w2: Io.Writer = .fixed(&buf);
+    try writeSides(&w2, .{ .upstream = .{ .files = 1, .ok = 1, .passed = 2 }, .crane = none }, .{ .upstream = .{ .files = 1, .ok = 1, .passed = 2 }, .crane = none });
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "  Crane's own tests (crane/): files base 0 tip 0; passed subtests: base 0 tip 0 (+0); blocking files: base 0 tip 0 (+0)\n") != null);
+}
+
+test "a side splits into upstream WPT and Crane's own tests: every crane/ file is excluded from the upstream figures" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const list = [_][]const u8{ "crane/a.html", "crane/b.html", "css/c.html", "url/d.any.js", "cranefile/e.html" };
+    const records = [_]journal.Record{ rec("crane/a.html", .ok, 40, 0), rec("crane/b.html", .ok, 0, 3), rec("css/c.html", .ok, 5, 1), rec("url/d.any.js", .crash, 0, 0), rec("cranefile/e.html", .ok, 2, 0), rec("dom/x.html", .ok, 99, 0) };
+    const s = try splitSide(a, &records, &list);
+    // cranefile/ is not crane/: it is upstream.
+    try testing.expectEqual(@as(u32, 3), s.upstream.files);
+    try testing.expectEqual(@as(u64, 7), s.upstream.passed);
+    try testing.expectEqual(@as(u32, 1), s.upstream.blocking);
+    try testing.expectEqual(@as(u32, 1), s.upstream.crash);
+    try testing.expectEqual(@as(u32, 2), s.crane.files);
+    try testing.expectEqual(@as(u64, 40), s.crane.passed);
+    try testing.expectEqual(@as(u32, 1), s.crane.blocking);
+    try testing.expect(isCraneTest("crane/a.html"));
+    try testing.expect(!isCraneTest("cranefile/e.html"));
+    try testing.expect(!isCraneTest("css/crane/x.html"));
 }
 
 test "against a generation, a listed file its worklist lacks is ADDED, not missing: the base is compared on the rest" {
