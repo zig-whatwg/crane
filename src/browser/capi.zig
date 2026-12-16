@@ -323,12 +323,24 @@ fn dupeZ(text: []const u8) ![*:0]u8 {
 /// run Crane (engine.initializeBeforeThreadCreation: V8's thread isolation
 /// key on x86-64 Linux, which only threads made after it can read).
 pub export fn crane_process_init(options: ?*const ProcessOptions) callconv(.c) Status {
+    // Only the fields the caller's struct_size covers, as every options
+    // struct of crane.h is read (crane_browser_create's): a struct too
+    // small to hold struct_size is refused, and what a shorter one lacks
+    // keeps its default. Until GitHub #537 its fields were read whatever
+    // struct_size said.
+    var o: ProcessOptions = .{ .struct_size = @sizeOf(ProcessOptions) };
+    if (options) |given| {
+        if (given.struct_size < @sizeOf(u32)) return .invalid_argument;
+        const covered = @min(given.struct_size, @sizeOf(ProcessOptions));
+        const from: [*]const u8 = @ptrCast(given);
+        @memcpy(std.mem.asBytes(&o)[0..covered], from[0..covered]);
+    }
     // The platform's part of the process start before any thread (glibc's
     // one shared malloc arena; docs/platform-protocol.md 6.1), then the
     // engine's, whose platform starts the engine's workers.
     @import("platform").initializeBeforeThreadCreation();
     engine.initializeBeforeThreadCreation();
-    const snapshot: ?[]const u8 = if (options) |o| (if (o.snapshot_path) |p| std.mem.span(p) else null) else null;
+    const snapshot: ?[]const u8 = if (o.snapshot_path) |p| std.mem.span(p) else null;
     Process.ensureStarted(.{ .snapshot_path = snapshot }) catch return .internal;
     return .ok;
 }
