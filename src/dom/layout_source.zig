@@ -114,19 +114,23 @@ pub fn nodeOf(anchor: *const Instance, id: LayoutNode) ?*Instance {
 /// The source's context: one per Browser, kept by its platform state.
 pub const Source = struct {
     allocator: std.mem.Allocator,
-    /// The Browser's heap window, which every id of the Browser names a
-    /// slot in.
-    window_base: u64,
+    /// The Browser whose heap issues its nodes: every id of the Browser
+    /// names a slot in that heap's window.
+    scope: *runtime.BrowserScope,
     /// What `text` answers for a pseudo-element: valid until the next read.
     scratch: std.ArrayList(u8) = .empty,
 
-    /// The source of `scope`'s Browser, whose heap issues its nodes.
+    /// The source of `scope`'s Browser. Its heap may not exist yet - the
+    /// platform state is made as the Browser starts, the heap with its first
+    /// object (BrowserScope.heapEngine) - so its window is read when an id
+    /// is resolved, by which time a node exists to name.
     pub fn init(allocator: std.mem.Allocator, scope: *runtime.BrowserScope) Source {
-        return .{ .allocator = allocator, .window_base = if (scope.heap) |heap| windowBase(@intFromPtr(heap)) else 0 };
+        return .{ .allocator = allocator, .scope = scope };
     }
 
     fn resolveId(self: *const Source, id: LayoutNode) ?Resolved {
-        return resolveIn(self.window_base, id);
+        const heap = self.scope.heap orelse return null;
+        return resolveIn(windowBase(@intFromPtr(heap)), id);
     }
 
     pub fn deinit(self: *Source) void {
@@ -325,9 +329,9 @@ fn quirksMode(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Quirks
 /// The document's layout input revision (geo-design 3): its DOM tree
 /// version, which every mutation moves; its style engine's generation,
 /// sheets and slot versions, which a style sheet, a media query or a slot
-/// assignment moves; its environment revision; and the viewport. A change
-/// none of them sees (an image's natural size arriving, a dynamic state the
-/// style invalidation handled) reaches the renderer by invalidateLayout.
+/// assignment moves, and the dynamic state changes its invalidation handled
+/// (:hover, :focus); its environment revision; and the viewport. An image's
+/// natural size arriving reaches the renderer by invalidateLayout.
 fn revision(context: ?*anyopaque, id: LayoutNode) callconv(.c) u64 {
     const resolved = sourceOf(context).resolveId(id) orelse return 0;
     const document = resolved.node;
@@ -338,9 +342,11 @@ fn revision(context: ?*anyopaque, id: LayoutNode) callconv(.c) u64 {
         const generation = engine.generation;
         const sheets = engine.sheets_version;
         const slot_version = engine.slotVersion();
+        const states = engine.dynamicStateChanges();
         hash.update(std.mem.asBytes(&generation));
         hash.update(std.mem.asBytes(&sheets));
         hash.update(std.mem.asBytes(&slot_version));
+        hash.update(std.mem.asBytes(&states));
     }
     const environment = style_hooks.environmentRevision(document);
     hash.update(std.mem.asBytes(&environment));
