@@ -141,7 +141,7 @@
     'get-element-by-id-miss': [100000, 100000],
     'get-element-by-id-renamed': [15000, 15000],
     'get-elements-by-tag-live': [1500, 100],
-    'get-elements-by-name': [6000, 6000],
+    'get-elements-by-name': [3000, 3000],
     'get-elements-by-name-mutated': [500, 30],
     'closest-hit': [200000, 150000],
     'closest-miss': [100000, 100000],
@@ -178,7 +178,7 @@
     'agent-by-role': [150, 10],
     'agent-by-text': [18, 1],
     'agent-by-label': [1000, 60],
-    'agent-by-test-id': [2500, 6000],
+    'agent-by-test-id': [2500, 100],
     'agent-aria-scan': [80, 4],
     'agent-interactive': [50, 2],
   };
