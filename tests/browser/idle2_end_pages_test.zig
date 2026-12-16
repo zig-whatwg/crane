@@ -124,13 +124,17 @@ test "endPages ends a page with hundreds of busy tasks queued: none of them star
 
 /// A timer whose callback runs at least 60 ms - past the 50 ms of a long
 /// animation frame (Long Animation Frames §3.2.1, dom.frame_timing
-/// .long_frame_threshold_ms) - says so, and never returns. The data: URL
-/// keeps each line break as %0A: the URL parser drops raw ones.
+/// .long_frame_threshold_ms) - says so, and never returns. It is queued from
+/// an animation frame callback, so it runs after that rendering update with
+/// none coming (no callback or frame request left): its frame ends with the
+/// task ("record task end time" step 8), not at a rendering update a killed
+/// agent never reaches. The data: URL keeps each line break as %0A: the URL
+/// parser drops raw ones.
 const long_frame_page =
-    \\data:text/html,<script>setTimeout(()=>{console.log('tick');%0A
+    \\data:text/html,<script>requestAnimationFrame(()=>setTimeout(()=>{console.log('tick');%0A
     \\// wall-clock: lower bound: the callback must outlast a long animation frame's 50 ms, which load only lengthens%0A
     \\const t0=performance.now();while(performance.now()-t0<60){}%0A
-    \\console.log('tick');for(;;){}},0)</script>
+    \\console.log('tick');for(;;){}},0))</script>
 ;
 
 test "endPages ends a task whose script ran past a long animation frame: the Browser ends without a crash, its frame never queued" {
