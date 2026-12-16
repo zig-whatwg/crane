@@ -43,6 +43,7 @@ const refcount = @import("refcount.zig");
 const document_internals = @import("document_internals.zig");
 const character_data = @import("character_data.zig");
 const image_sources = @import("image_sources.zig");
+const html_pseudo_classes = @import("html_pseudo_classes.zig");
 
 const Instance = runtime.Instance;
 pub const LayoutNode = platform.LayoutNode;
@@ -300,7 +301,25 @@ fn style(context: ?*anyopaque, id: LayoutNode, out: *LayoutStyle) callconv(.c) b
     const held = (style_engine.computedStyle(resolved.node, pseudo) catch return false) orelse return false;
     defer held.release();
     fill(held.style, out);
+    if (resolved.pseudo == .none) elementState(resolved.node, held.style, out);
     return true;
+}
+
+/// What an element's box takes from HTML's state rather than its style: an
+/// editing host keeps a line when empty (it matches :read-write and its
+/// parent does not - an input's or a textarea's box is replaced anyway);
+/// a customizable select (appearance: base-select) lays out its children,
+/// its picker's while it matches :open.
+fn elementState(element: *runtime.Instance, computed: *const ComputedStyle, out: *LayoutStyle) void {
+    if (html_pseudo_classes.matches(element, .read_write)) {
+        const parent = a11y.parent(element);
+        out.line_if_empty = if (parent) |p| !html_pseudo_classes.matches(p, .read_write) else true;
+    }
+    const data = element_data.of(element) orelse return;
+    if (std.mem.eql(u8, data.localName(), "select") and computed.keyword(.appearance) == .base_select) {
+        out.base_select = true;
+        out.picker_open = html_pseudo_classes.matches(element, .open);
+    }
 }
 
 /// An image's decoded size (HTML "check the usability of the image

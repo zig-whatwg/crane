@@ -241,7 +241,10 @@ pub const Builder = struct {
         const is_br = html and std.mem.eql(u8, local, "br");
         const role: HtmlRole = if (!html) .other else if (parent == none) .root else if (std.mem.eql(u8, local, "body")) .body else if (std.mem.eql(u8, local, "table")) .table else if (std.mem.eql(u8, local, "td") or std.mem.eql(u8, local, "th")) .cell else .other;
         const foreign_svg = !html and node_kind == .element and std.mem.eql(u8, local, "svg") and parent != none;
-        const replaced: Replaced = if (html) try self.replacedKind(node, local) else if (foreign_svg) .svg else .no;
+        // A customizable select (appearance: base-select) is no replaced
+        // box: it lays out its own children (HTML 15.5.16).
+        const base_select = html and style.base_select and std.mem.eql(u8, local, "select");
+        const replaced: Replaced = if (base_select) .no else if (html) try self.replacedKind(node, local) else if (foreign_svg) .svg else .no;
         const out_of_flow: OutOfFlow = switch (style.position) {
             .absolute => .absolute,
             .fixed => .fixed,
@@ -288,38 +291,76 @@ pub const Builder = struct {
             if (content.len > 0) _ = try self.append(index, .{ .node = .none, .element = originating, .node_kind = .text, .kind = .text, .style = style, .text = content });
             return index;
         }
-        try self.childrenOf(index, node, style);
+        if (base_select) {
+            try self.selectChildren(index, node, style);
+        } else {
+            try self.childrenOf(index, node, style);
+        }
         return index;
+    }
+
+    /// A customizable select's children (HTML 15.5.16): its first button
+    /// child is the select's own content; the rest is its picker's, laid
+    /// out only while the picker is open - as an absolutely positioned
+    /// anonymous block at its static position below the button, where the
+    /// UA's ::picker(select) anchors below the select (Blink, the only
+    /// shipping implementation, puts the picker in the top layer; its
+    /// options have no box while it is closed).
+    fn selectChildren(self: *Builder, parent: Index, node: LayoutNode, style: *const LayoutStyle) Allocator.Error!void {
+        var kept_button = false;
+        var picker: Index = none;
+        for (try self.reader.children(node)) |child| {
+            const kind = self.reader.kind(child);
+            if (!kept_button and kind == .element) {
+                const named = self.reader.name(child);
+                if (named[1] == .html and std.mem.eql(u8, named[0], "button")) {
+                    kept_button = true;
+                    try self.childOf(parent, child, style);
+                    continue;
+                }
+            }
+            if (!style.picker_open) continue;
+            if (picker == none) {
+                const picker_style = try self.arena.create(LayoutStyle);
+                picker_style.* = anonymousStyle(style);
+                picker_style.position = .absolute;
+                picker = try self.append(parent, .{ .node = .none, .element = self.tree.get(parent).element, .node_kind = .none, .kind = .block, .style = picker_style, .out_of_flow = .absolute });
+            }
+            try self.childOf(picker, child, style);
+        }
     }
 
     /// The boxes of `node`'s flat-tree children, under `parent`.
     fn childrenOf(self: *Builder, parent: Index, node: LayoutNode, parent_style: *const LayoutStyle) Allocator.Error!void {
-        for (try self.reader.children(node)) |child| {
-            switch (self.reader.kind(child)) {
-                .text => {
-                    const data = try self.reader.text(child);
-                    if (data.len == 0) continue;
-                    const index = try self.append(parent, .{ .node = child, .element = self.tree.get(parent).element, .node_kind = .text, .kind = .text, .style = parent_style, .text = data });
-                    if (!self.tree.by_node.contains(child.id)) try self.tree.by_node.put(self.arena, child.id, index);
-                },
-                .element, .before, .after, .marker => |kind| {
-                    const style = (try self.reader.style(child)) orelse continue;
-                    switch (style.display.box) {
-                        .none => continue,
-                        .contents => {
-                            if (kind == .element) try self.childrenOf(parent, child, style);
-                            continue;
-                        },
-                        else => {},
-                    }
-                    // An outside ::marker sits outside its list item's
-                    // content box and moves nothing in it.
-                    if (kind == .marker and style.list_style_position == .outside) continue;
-                    const originating = self.tree.get(parent).element;
-                    _ = try self.element(parent, child, kind, style, if (kind == .element) child else originating);
-                },
-                .document, .none => {},
-            }
+        for (try self.reader.children(node)) |child| try self.childOf(parent, child, parent_style);
+    }
+
+    /// The boxes of flat-tree child `child`, under `parent`.
+    fn childOf(self: *Builder, parent: Index, child: LayoutNode, parent_style: *const LayoutStyle) Allocator.Error!void {
+        switch (self.reader.kind(child)) {
+            .text => {
+                const data = try self.reader.text(child);
+                if (data.len == 0) return;
+                const index = try self.append(parent, .{ .node = child, .element = self.tree.get(parent).element, .node_kind = .text, .kind = .text, .style = parent_style, .text = data });
+                if (!self.tree.by_node.contains(child.id)) try self.tree.by_node.put(self.arena, child.id, index);
+            },
+            .element, .before, .after, .marker => |kind| {
+                const style = (try self.reader.style(child)) orelse return;
+                switch (style.display.box) {
+                    .none => return,
+                    .contents => {
+                        if (kind == .element) try self.childrenOf(parent, child, style);
+                        return;
+                    },
+                    else => {},
+                }
+                // An outside ::marker sits outside its list item's content
+                // box and moves nothing in it.
+                if (kind == .marker and style.list_style_position == .outside) return;
+                const originating = self.tree.get(parent).element;
+                _ = try self.element(parent, child, kind, style, if (kind == .element) child else originating);
+            },
+            .document, .none => {},
         }
     }
 

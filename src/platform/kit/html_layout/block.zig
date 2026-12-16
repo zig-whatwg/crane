@@ -359,10 +359,20 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
         const lines = try inline_layout.layout(ctx, index, content_width, child_available);
         content_height = lines.height;
         if (lines.first_baseline) |b| box.baseline = box.border[top] + box.padding[top] + b;
-        // Line boxes separate the top margin from the bottom one; with
-        // none (or only zero-height ones: CSS 2 9.4.2) the box may collapse
-        // through.
-        if (lines.height <= 0 and !lines.has_lines and may_collapse_through) {
+        if (!lines.has_lines and style.line_if_empty) {
+            // An empty editing host keeps one line, the strut's (its
+            // out-of-flow children are no content): Blink's
+            // LayoutBlock::HasLineIfEmpty; Gecko and WebKit give an empty
+            // editable block a line too, for the caret.
+            const font = text_metrics.Font.of(style);
+            const line_height = style_mod.lineHeight(style, font);
+            content_height = line_height;
+            const half_leading = (line_height - (font.ascent() + font.descent())) / 2;
+            box.baseline = box.border[top] + box.padding[top] + half_leading + font.ascent();
+        } else if (lines.height <= 0 and !lines.has_lines and may_collapse_through) {
+            // Line boxes separate the top margin from the bottom one; with
+            // none (or only zero-height ones: CSS 2 9.4.2) the box may
+            // collapse through.
             result.collapses_through = true;
         }
     } else {
