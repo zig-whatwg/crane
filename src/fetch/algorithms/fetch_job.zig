@@ -1033,7 +1033,7 @@ pub const FetchJob = struct {
         const route = self.request.document_resources orelse return;
         self.request.document_resources = null;
         if (!document_resources.step11Applies(self.request)) return;
-        if (route.consume(route.context, self.request, true)) |entry| {
+        if (route.consume(route.context, self.request, self.can_wait_for_document_resource)) |entry| {
             self.document_entry = entry;
             return;
         }
@@ -1069,6 +1069,9 @@ pub const FetchJob = struct {
 
     /// The `.document_resource` step, for a driver that cannot wait (the
     /// blocking fetch): the candidate is let go, and the request is fetched.
+    /// Fetch step 11 told the route it cannot wait, so a route answers it no
+    /// pending candidate (dom.document_resources `consume`); this is the
+    /// fallback for one that would.
     pub fn abandonDocumentResource(self: *FetchJob) FetchError!Step {
         if (self.document_entry) |entry| {
             if (entry.state != .pending) return self.serveDocumentResource();

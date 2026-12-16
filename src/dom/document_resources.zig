@@ -121,9 +121,11 @@ pub const DocumentResources = struct {
     /// then the document's reuse of what it loaded; `load_complete`: the
     /// document has completely loaded, after which a fetch reuses only a
     /// resource still being fetched (Chrome's DetermineRevalidationPolicy-
-    /// Internal: !IsLoadComplete(), or IsLoading()). Retained for the caller.
+    /// Internal: !IsLoadComplete(), or IsLoading()). `can_wait`: the caller
+    /// can wait for an entry still pending - a blocking fetch (a synchronous
+    /// XHR) cannot, and a pending entry is left where it is. Retained for
+    /// the caller.
     pub fn consume(self: *DocumentResources, request: *const InternalRequest, load_complete: bool, can_wait: bool) ?*Entry {
-        _ = can_wait;
         // 1-4. The preload with request's preload key.
         if (find(self.preloads.items, request)) |index| {
             const item = self.preloads.items[index];
@@ -144,6 +146,32 @@ pub const DocumentResources = struct {
             // options", issue #116: a string comparison here); otherwise the
             // preload is not consumed and the request is fetched.
             if (request.integrity_metadata.len == 0 or std.mem.eql(u8, request.integrity_metadata, item.integrity)) {
+                // Golden rule 2, a departure from the spec ([ruling
+                // flk502-7]; docs/deviations.md): a consumer that cannot
+                // wait - a blocking fetch, a synchronous XHR - and a preload
+                // whose response is still null: return false, leaving
+                // preloads[key] in the map. The spec removes it ("Remove
+                // preloads[key]") and sets the consumer as its "on response
+                // available"; a synchronous XHR then pauses its event loop
+                // until that response, which comes in the preload's
+                // processResponseConsumeBody - a task on that same loop - so
+                // it would wait forever.
+                // - Chrome never matches a preload for a synchronous request
+                //   (ResourceFetcher::MatchPreload: Resource::CanReuse answers
+                //   kSynchronousFlagDoesNotMatch before preloads_.erase): it
+                //   fetches again even when the response is in.
+                // - Firefox has no synchronous check (XMLHttpRequestMainThread
+                //   ::FindPreload): its synchronous XHR consumes the preload
+                //   and waits in a nested event loop (SendInternal's
+                //   SpinEventLoopUntil), where the preload's channel finishes.
+                // - Safari consumes no preload for an XHR
+                //   (preload/preload-xhr.html: 0/2).
+                // Crane's blocking fetch runs no nested loop. A response that
+                // is in is taken, as the spec says, with no second fetch; one
+                // still on its way stays for a consumer that can wait - the
+                // way Chrome keeps it - where this used to take it out of the
+                // map and then fetch anyway, so a later consumer missed it.
+                if (!can_wait and item.entry.state == .pending) return null;
                 // 8. Remove preloads[key].
                 _ = self.preloads.orderedRemove(index);
                 const entry = item.entry;
@@ -169,6 +197,9 @@ pub const DocumentResources = struct {
         const index = find(self.loaded.items, request) orelse return null;
         const item = self.loaded.items[index];
         if (!item.entry.reusable()) return null;
+        // A resource still on its way, for a consumer that cannot wait for
+        // it: fetched (it stays in the map either way).
+        if (!can_wait and item.entry.state == .pending) return null;
         // While the document loads - or the resource is still on its way.
         if (load_complete and item.entry.state != .pending) {
             self.pruneLoaded();
