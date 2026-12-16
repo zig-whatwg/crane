@@ -81,6 +81,9 @@ pub const capabilities: engine.Capabilities = .{
     .script_abort = .native,
     // Isolate::RequestInterrupt (protocol_agents.zig).
     .script_interrupt = .native,
+    // memory_limit.zig's killed state, set by the host, then
+    // Isolate::TerminateExecution (protocol_agents.killAgent).
+    .agent_kill = .native,
     .window_agent_microtask_queues = .native,
     // Isolate::SetModifyCodeGenerationFromStringsCallback and
     // SetAllowWasmCodeGenerationCallback (protocol_agents.zig).
@@ -1674,6 +1677,10 @@ pub fn abortRunningScript(agent: *Agent) void {
 
 pub fn resumeScripts(agent: *Agent) void {
     protocol_agents.resumeScripts(agent);
+}
+
+pub fn killAgent(agent: *Agent) void {
+    protocol_agents.killAgent(agent);
 }
 // ---- end lane: speed ----
 

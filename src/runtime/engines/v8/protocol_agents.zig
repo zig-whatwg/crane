@@ -2203,6 +2203,29 @@ pub fn abortRunningScript(agent: *Agent) void {
     ffi.v8_Isolate_TerminateExecution(@ptrCast(@alignCast(agent)));
 }
 
+/// engine.killAgent [agent_kill]: the agent ends for good, from any thread -
+/// the same end as memory_limit.zig's kill at the agent's limit (GH #418),
+/// without the host hook: the host asked. The killed state FIRST, under the
+/// agents' lock (the record of an agent whose end began is not reached):
+/// every withdrawal of a termination - resumeScripts, the interrupted
+/// abort's ends - reads it and leaves the termination in force, and every
+/// later entry into the agent's script, callback, checkpoint or engine task
+/// refuses a killed agent; then Isolate::TerminateExecution, which any
+/// thread may ask (v8-isolate.h), ends the script running now at its next
+/// stack check, a microtask checkpoint with it. An isolate createAgent did
+/// not make has no record: its running script is terminated, nothing more.
+pub fn killAgent(agent: *Agent) void {
+    const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
+    {
+        std.Io.Threaded.mutexLockUncancelable(&agents_lock);
+        defer std.Io.Threaded.mutexUnlock(&agents_lock);
+        if (agents.get(isolate)) |record| {
+            if (!record.ending) memory_limit.markKilled(&record.memory_limit);
+        }
+    }
+    ffi.v8_Isolate_TerminateExecution(isolate);
+}
+
 /// engine.resumeScripts: Isolate::CancelTerminateExecution. V8 also ends the
 /// termination by itself once it has unwound past the outermost script (a
 /// TryCatch at call depth zero clears it); a termination requested while no
