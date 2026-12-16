@@ -12,10 +12,8 @@
 //! to two modules in one compile
 //! (docs/lessons/architecture-a-module-bound-twice-cannot-share-a-compile.md).
 //!
-//! Not covered: layout_backend.zig and layout_adapter.zig (retired by step 12).
-//! They import `runtime` (and layout_backend `impls`), and every module graph
-//! that has those also has the facade, so they cannot compile beside the old
-//! root.
+//! Not covered: layout_backend.zig and layout_adapter.zig, deleted by GitHub
+//! #511 (the platform's layout is protocol 6.9's, kit/html_layout).
 
 const std = @import("std");
 const old = @import("platform_legacy");

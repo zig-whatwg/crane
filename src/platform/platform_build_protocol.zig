@@ -484,10 +484,6 @@ pub const Choice = struct {
     without: []const []const u8,
     /// -Dplatform-static: the link-plan items compiled from the kit.
     static: []const []const u8,
-    /// -Dhtml-layout: the built-in platforms' layout capability is the HTML
-    /// headless renderer's approximate layout (kit/html_layout). Off until
-    /// GitHub #511's second batch switches its consumers on.
-    html_layout: bool = false,
 };
 
 /// Declare the platform protocol's options - -Dplatform-without,
@@ -509,8 +505,7 @@ pub fn choose(b: *std.Build, target: std.Build.ResolvedTarget) Choice {
         std.process.exit(1);
     }
     const static = optionList(b, "platform-static", b.option([]const u8, "platform-static", "Link-plan items to compile statically instead of linking the system library (comma-separated, or all)"), &static_items);
-    const html_layout = b.option(bool, "html-layout", "The built-in platforms lay out with the HTML headless renderer's approximate layout (kit/html_layout; default off until its consumers are on)") orelse false;
-    return .{ .platform = platform, .module_path = module_path, .without = without, .static = static, .html_layout = html_layout };
+    return .{ .platform = platform, .module_path = module_path, .without = without, .static = static };
 }
 
 /// Whether `name` is a listed adapter's name.
@@ -668,8 +663,6 @@ pub const BindingOptions = struct {
     without: []const []const u8 = &.{},
     static: []const []const u8 = &.{},
     http2: bool,
-    /// -Dhtml-layout (`Choice.html_layout`).
-    html_layout: bool = false,
     /// The C libraries the kit built for the graph (kit.libraries).
     libraries: kit.Libraries,
     /// Register the facade by name (the public graph).
@@ -692,7 +685,6 @@ pub fn binding(b: *std.Build, target: std.Build.ResolvedTarget, options: Binding
     platform_options.addOption([]const []const u8, "platform_without", options.without);
     platform_options.addOption([]const []const u8, "platform_static", options.static);
     platform_options.addOption(bool, "http2", options.http2);
-    platform_options.addOption(bool, "html_layout", options.html_layout);
     const options_mod = platform_options.createModule();
 
     // Registered by name in the public graph (one name cannot be registered

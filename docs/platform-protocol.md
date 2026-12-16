@@ -611,8 +611,9 @@ mutation, style change and viewport change - run no script and change nothing. C
 (src/dom/layout_source.zig) answers what the DOM holds and CSS computed, never a size or a position: a
 SwiftUI or Compose renderer reads the same. `discardLayout` ends a document's layout at the document's
 end. The HTML headless renderer's approximate layout (src/platform/kit/html_layout, imported only by
-the adapters; `check-impls-boundary` rejects any other import) implements every read; the built-in
-platforms alias it with `-Dhtml-layout` (GitHub #511 batch 1: off until its consumers are on).
+the adapters; `check-impls-boundary` rejects any other import) implements every read, and every
+built-in platform aliases it (the user, 2026-12-15: on in every build; `-Dplatform-without=layout` compiles
+its consumers out).
 
 **Crane never computes a box itself** (D3, the user 2026-11-09 22:21 UTC): geometry is a READ on
 whatever rendering engine the compiled-in platform plugs in - layoutBox, clientRects, hitTest,

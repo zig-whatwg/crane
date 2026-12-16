@@ -2531,8 +2531,6 @@ const ModuleConfig = struct {
     platform_without: []const []const u8,
     platform_static: []const []const u8,
     platform_module: ?[]const u8,
-    /// -Dhtml-layout (platform_build.Choice.html_layout).
-    html_layout: bool,
     /// Tables computed once by build steps and embedded (`addGeneratedTables`).
     tables: GeneratedTables,
     /// The impls, one module each (`implModuleNames`, `addImplModules`).
@@ -3067,7 +3065,6 @@ pub fn build(b: *std.Build) void {
         .platform_without = platform_without,
         .platform_static = chosen_platform.static,
         .platform_module = chosen_platform.module_path,
-        .html_layout = chosen_platform.html_layout,
         .tables = addGeneratedTables(b),
         .impl_names = implModuleNames(b),
     };
@@ -4585,7 +4582,6 @@ pub fn build(b: *std.Build) void {
                 .libraries = libraries,
                 .without = binding.without,
                 .http2 = enable_http2 and !system_library,
-                .html_layout = chosen_platform.html_layout,
                 .clock = testing_graph.clock,
                 .host = testing_graph.host,
                 .memory = testing_graph.memory,
@@ -9733,7 +9729,6 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         .without = config.platform_without,
         .static = config.platform_static,
         .http2 = enable_http2 and !system_library,
-        .html_layout = config.html_layout,
         .public = public,
         .clock = clock_mod,
         .host = host_mod,

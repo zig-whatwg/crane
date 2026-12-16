@@ -725,40 +725,112 @@ test "image decoding: PNG, JPEG, GIF, BMP and SVG decode through the bound platf
 // clientRects, hitTest, isRendered, forceLayout, invalidateLayout). Crane
 // never computes a box itself, so the protocol has no operation that sizes a
 // box from facts Crane hands over - decision 19b's replacedElementBox and its
-// ReplacedElementFacts are gone - and no built-in platform plugs a renderer
-// in yet: each answers layout as kit/headless does, with no box anywhere.
+// ReplacedElementFacts are gone. Every built-in platform plugs in the HTML
+// headless renderer's approximate layout (kit/html_layout, GitHub #511),
+// which reads Crane's tree through the LayoutSource Crane hands it.
 test "the protocol has no replaced-element box: geometry is only read from a renderer" {
     try testing.expect(!@hasDecl(platform, "replacedElementBox"));
     try testing.expect(!@hasDecl(platform, "ReplacedElementFacts"));
     try testing.expect(!@hasDecl(platform.adapter, "replacedElementBox"));
 }
 
-test "every built-in platform answers layout as headless does: no renderer, no box" {
-    // -Dhtml-layout: the HTML headless renderer's layout answers instead
-    // (kit/html_layout; tests below).
-    if (platform_options.html_layout) return;
-    try testing.expectEqual(platform.Support.unsupported, platform.capabilities.layout);
-    // The adapter's own answers, which the facade's gate keeps Crane from
-    // asking while the capability is unsupported (CSSOM View's no-box
-    // answers above the protocol).
+/// A two-node page for the layout conformance test: a document (1) whose
+/// root element (2) is a block 30px high.
+const TwoNodeSource = struct {
+    fn children(context: ?*anyopaque, node: platform.LayoutNode, out: [*]platform.LayoutNode, capacity: u32) callconv(.c) u32 {
+        _ = context;
+        if (node.id != 1) return 0;
+        if (capacity > 0) out[0] = .{ .id = 2 };
+        return 1;
+    }
+    fn kind(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) platform.LayoutNodeKind {
+        _ = context;
+        return switch (node.id) {
+            1 => .document,
+            2 => .element,
+            else => .none,
+        };
+    }
+    fn text(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) platform.Str {
+        _ = .{ context, node };
+        return .empty;
+    }
+    fn name(context: ?*anyopaque, node: platform.LayoutNode, namespace: *platform.LayoutNamespace) callconv(.c) platform.Str {
+        _ = .{ context, node };
+        namespace.* = .html;
+        return platform.Str.from("html");
+    }
+    fn attribute(context: ?*anyopaque, node: platform.LayoutNode, attribute_name: platform.Str, present: *bool) callconv(.c) platform.Str {
+        _ = .{ context, node, attribute_name };
+        present.* = false;
+        return .empty;
+    }
+    fn style(context: ?*anyopaque, node: platform.LayoutNode, out: *platform.LayoutStyle) callconv(.c) bool {
+        _ = context;
+        if (node.id != 2) return false;
+        out.display = .{ .outer = .block };
+        out.height = platform.LayoutLength.fixed(30);
+        return true;
+    }
+    fn naturalSize(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) platform.NaturalSize {
+        _ = .{ context, node };
+        return .{};
+    }
+    fn viewportSize(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) platform.Size {
+        _ = .{ context, node };
+        return .{ .width = 800, .height = 600 };
+    }
+    fn quirksMode(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) platform.QuirksMode {
+        _ = .{ context, node };
+        return .no_quirks;
+    }
+    fn revision(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) u64 {
+        _ = .{ context, node };
+        return 1;
+    }
+    const source: platform.LayoutSource = .{
+        .children = children,
+        .kind = kind,
+        .text = text,
+        .name = name,
+        .attribute = attribute,
+        .style = style,
+        .naturalSize = naturalSize,
+        .viewportSize = viewportSize,
+        .quirksMode = quirksMode,
+        .revision = revision,
+    };
+};
+
+test "every built-in platform lays out through the source it is handed: the HTML headless renderer's layout" {
+    if (platform.capabilities.layout == .unsupported) return error.SkipZigTest;
+    try testing.expectEqual(platform.Support.emulated, platform.capabilities.layout);
     const allocator = testing.allocator;
     const browser = try platform.createBrowserPlatform(allocator, &.{}, no_events);
     defer platform.destroyBrowserPlatform(browser);
     const document: platform.LayoutNode = .{ .id = 1 };
-    const node: platform.LayoutNode = .{ .id = 2 };
-    platform.adapter.invalidateLayout(browser, document, node, .attribute);
+    const root: platform.LayoutNode = .{ .id = 2 };
+    // No source yet: nothing has a box.
+    try testing.expectEqual(@as(?platform.BoxMetrics, null), platform.adapter.layoutBox(browser, document, root));
+    platform.adapter.setLayoutSource(browser, TwoNodeSource.source);
     platform.adapter.forceLayout(browser, document);
-    // A source handed to no renderer, and a document's end, change nothing.
-    platform.adapter.discardLayout(browser, document);
-    try testing.expectEqual(@as(?platform.BoxMetrics, null), platform.adapter.layoutBox(browser, document, node));
-    const rects = try platform.adapter.clientRects(browser, document, node, allocator);
+    const box = platform.adapter.layoutBox(browser, document, root) orelse return error.NoBox;
+    try testing.expectEqual(@as(f64, 800), box.offset.width);
+    try testing.expectEqual(@as(f64, 30), box.offset.height);
+    const rects = try platform.adapter.clientRects(browser, document, root, allocator);
     defer allocator.free(rects);
-    try testing.expectEqual(@as(usize, 0), rects.len);
-    const hits = try platform.adapter.hitTest(browser, document, .{}, allocator);
+    try testing.expectEqual(@as(usize, 1), rects.len);
+    const hits = try platform.adapter.hitTest(browser, document, .{ .x = 5, .y = 5 }, allocator);
     defer allocator.free(hits);
-    try testing.expectEqual(@as(usize, 0), hits.len);
-    try testing.expect(!platform.adapter.isRendered(browser, document, node));
-    try testing.expect((try platform.adapter.renderedText(browser, document, node, allocator)) == null);
+    try testing.expectEqual(@as(usize, 1), hits.len);
+    try testing.expectEqual(@as(u64, 2), hits[0].id);
+    try testing.expect(platform.adapter.isRendered(browser, document, root));
+    try testing.expect(!platform.adapter.isRendered(browser, document, .{ .id = 3 }));
+    try testing.expect((try platform.adapter.renderedText(browser, document, root, allocator)) == null);
+    platform.adapter.invalidateLayout(browser, document, root, .attribute);
+    // The document's end: its layout goes; a later read lays out afresh.
+    platform.adapter.discardLayout(browser, document);
+    try testing.expect(platform.adapter.layoutBox(browser, document, root) != null);
 }
 
 // ---------------------------------------------------------------------------

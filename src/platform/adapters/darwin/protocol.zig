@@ -30,11 +30,10 @@ const platform = @import("platform");
 const platform_options = @import("platform_options");
 const posix = @import("kit_posix");
 const headless = @import("kit_headless");
-/// The HTML headless renderer's layout (kit/html_layout, protocol 6.9), on
-/// with -Dhtml-layout (GitHub #511 batch 1: off by default until batch 2
-/// switches its consumers on).
+/// The HTML headless renderer's layout (kit/html_layout, protocol 6.9;
+/// GitHub #511): on in every build - `-Dplatform-without=layout` compiles
+/// its consumers out.
 const html_layout = @import("kit_html_layout");
-const html_layout_on = platform_options.html_layout;
 /// The remote debugging transport (protocol 6.12) over kit/posix's
 /// sockets - macOS only: iOS has no remote debugging (kit/headless answers
 /// it) - unless devtools_transport is compiled out (`-Dcdp=false`).
@@ -243,8 +242,11 @@ pub const protocol = struct {
         // -Dplatform-without=pdf_viewer.
         c.pdf_viewer = .native;
         // The HTML headless renderer's approximate layout (kit/html_layout,
-        // GitHub #511), behind -Dhtml-layout until its consumers are on.
-        if (html_layout_on) c.layout = .emulated;
+        // GitHub #511; the user, 2026-12-15: on everywhere). Deviations: an
+        // approximation - block and inline layout with per-face advance
+        // tables (no shaping), flex, grid, floats, positioning and tables
+        // approximated, no scrolling or transforms yet (geo-design 5, 6).
+        c.layout = .emulated;
         break :blk c;
     };
 
@@ -361,20 +363,20 @@ pub const protocol = struct {
     pub const rsaVerify = crypto.rsaVerify;
     pub const rsaEncrypt = crypto.rsaEncrypt;
     pub const rsaDecrypt = crypto.rsaDecrypt;
-    pub const layoutBox = if (html_layout_on) layout_ops.layoutBox else headless.layoutBox;
-    pub const clientRects = if (html_layout_on) layout_ops.clientRects else headless.clientRects;
+    pub const layoutBox = layout_ops.layoutBox;
+    pub const clientRects = layout_ops.clientRects;
     pub const scrollPosition = headless.scrollPosition;
     pub const setScrollPosition = headless.setScrollPosition;
-    pub const hitTest = if (html_layout_on) layout_ops.hitTest else headless.hitTest;
-    pub const isRendered = if (html_layout_on) layout_ops.isRendered else headless.isRendered;
-    pub const renderedText = if (html_layout_on) layout_ops.renderedText else headless.renderedText;
+    pub const hitTest = layout_ops.hitTest;
+    pub const isRendered = layout_ops.isRendered;
+    pub const renderedText = layout_ops.renderedText;
     pub const viewport = headless.viewport;
     pub const cssEnvironmentVariable = headless.cssEnvironmentVariable;
     pub const cssEnvironmentRevision = headless.cssEnvironmentRevision;
-    pub const invalidateLayout = if (html_layout_on) layout_ops.invalidateLayout else headless.invalidateLayout;
-    pub const forceLayout = if (html_layout_on) layout_ops.forceLayout else headless.forceLayout;
-    pub const setLayoutSource = if (html_layout_on) layout_ops.setLayoutSource else headless.setLayoutSource;
-    pub const discardLayout = if (html_layout_on) layout_ops.discardLayout else headless.discardLayout;
+    pub const invalidateLayout = layout_ops.invalidateLayout;
+    pub const forceLayout = layout_ops.forceLayout;
+    pub const setLayoutSource = layout_ops.setLayoutSource;
+    pub const discardLayout = layout_ops.discardLayout;
     pub const platformPermissionState = headless.platformPermissionState;
     pub const requestPermission = headless.requestPermission;
     pub const cancelRequest = headless.cancelRequest;

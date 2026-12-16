@@ -54,7 +54,6 @@ pub const MediaVTable = vtables.MediaVTable;
 
 // === Legacy Backends (For Backward Compatibility) ===
 pub const timer_backend = @import("timer_backend.zig");
-pub const layout_backend = @import("layout_backend.zig");
 pub const clipboard_backend = @import("clipboard_backend.zig");
 pub const notification_backend = @import("notification_backend.zig");
 pub const push_backend = @import("push_backend.zig");
@@ -69,16 +68,6 @@ pub const timer_adapter = @import("timer_adapter.zig");
 pub const TimerVTableAdapter = timer_adapter.TimerVTableAdapter;
 pub const TimerBackendAdapter = timer_adapter.TimerBackendAdapter;
 pub const createMockVTableAdapter = timer_adapter.createMockVTableAdapter;
-
-pub const LayoutBackend = layout_backend.LayoutBackend;
-pub const StubLayoutBackend = layout_backend.StubLayoutBackend;
-pub const DOMRect = layout_backend.DOMRect;
-pub const DOMRectList = layout_backend.DOMRectList;
-
-// Layout Adapter (bridges old and new interfaces)
-pub const layout_adapter = @import("layout_adapter.zig");
-pub const LayoutVTableAdapter = layout_adapter.LayoutVTableAdapter;
-pub const LayoutBackendAdapter = layout_adapter.LayoutBackendAdapter;
 
 pub const ClipboardBackend = clipboard_backend.ClipboardBackend;
 pub const StubClipboardBackend = clipboard_backend.StubClipboardBackend;
