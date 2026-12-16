@@ -9157,23 +9157,17 @@ test "the check: Markdown under src/ is docs unless a .zig file embeds it or bui
 // tests/platform/platform_backend_test.zig, and every lane after it ran
 // tests-platform 295 tests against a reference of 327.
 
-const main_gone_reference_body =
-    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
-    \\test_launcher: tests-platform: seed 0x9, batch 10: PASS 327 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
-    \\global state: 219 variables, none above the baseline (214).
-    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
-    \\engine boundary: 0 references in 0 files, none above the baseline.
-    \\Build Summary: 1056/1056 steps succeeded; 1311/1311 tests passed
-    \\
-;
-
-fn mainGoneRunBody(comptime platform: []const u8) []const u8 {
+fn mainGoneBody(comptime suite: []const u8, comptime platform: []const u8) []const u8 {
     return "test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
-        "test_launcher: tests-platform: seed 0x9, batch 10: PASS " ++ platform ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: " ++ suite ++ ": seed 0x9, batch 10: PASS " ++ platform ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
         "global state: 219 variables, none above the baseline (214).\n" ++
         "  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0\n" ++
         "engine boundary: 0 references in 0 files, none above the baseline.\n" ++
         "Build Summary: 1056/1056 steps succeeded; 1279/1279 tests passed\n";
+}
+
+fn mainGoneRunBody(comptime platform: []const u8) []const u8 {
+    return mainGoneBody("tests-platform", platform);
 }
 
 const gone_file = "tests/platform/platform_backend_test.zig";
@@ -9199,11 +9193,15 @@ fn mainGoneRepo(ar: Allocator, g: *FakeGit, at_base: bool, at_run: bool, at_tip:
 }
 
 fn mainGoneEvidence(ar: Allocator, comptime body: []const u8, extra: []const u8) !Evidence {
+    return mainGoneEvidenceFor(ar, body, extra, mainGoneBody("tests-platform", "327"));
+}
+
+fn mainGoneEvidenceFor(ar: Allocator, comptime body: []const u8, extra: []const u8, comptime reference: []const u8) !Evidence {
     var ev = try randomEvidence(ar, body);
     var bad: std.ArrayList([]const u8) = .empty;
     ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
     ev.bad_rulings = bad.items;
-    ev.floor = try floorFiles(ar, sha_o, main_gone_reference_body);
+    ev.floor = try floorFiles(ar, sha_o, reference);
     return ev;
 }
 
