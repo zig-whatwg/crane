@@ -216,6 +216,11 @@ pub const Options = struct {
     /// itself (`<link rel="alternate" type="text/markdown">`) prints that
     /// file as served, instead of being converted (#465).
     html_markdown_alternate: bool = false,
+    /// `--html-markdown-negotiate`: each page's navigation asks for Markdown
+    /// first (`negotiate_accept`), and a text/markdown answer is printed as
+    /// served (#465; off by default, so a run's navigation is exactly a
+    /// browser's).
+    html_markdown_negotiate: bool = false,
 
     // The dump's run (#465 "When the dump happens", "Several URLs and
     // machine output"): the navigation's flags, not the HTML engine's, so
@@ -311,6 +316,11 @@ pub const MarkdownOptions = browser_mod.page_dump.MarkdownOptions;
 pub const max_dump_formats = 4;
 /// How many URLs one dump run loads.
 pub const max_dump_urls = 64;
+
+/// `--html-markdown-negotiate`'s Accept, on each page's navigation request
+/// alone (#465: "`Accept: text/markdown` ahead of `text/html`"): Markdown
+/// first, then what a browser's navigation asks for.
+pub const negotiate_accept = "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9, */*;q=0.8";
 
 /// What a dump waits for before it reads a page (#465 "When the dump
 /// happens"; Puppeteer's page.goto waitUntil names them): its document's
@@ -1076,6 +1086,10 @@ fn takeDumpFlag(args: []const []const u8, index: *usize, options: *Options, bad:
         options.html_markdown_alternate = true;
         return true;
     }
+    if (std.mem.eql(u8, arg, "--html-markdown-negotiate")) {
+        options.html_markdown_negotiate = true;
+        return true;
+    }
     if (try takeFlagValue(args, index, "--html-dump")) |value| {
         bad.* = value;
         var names = std.mem.splitScalar(u8, value, ',');
@@ -1700,8 +1714,13 @@ const DumpPage = struct {
     /// (`--html-markdown-alternate`), and where it came from. OWNED.
     markdown: ?[]u8 = null,
     markdown_source: MarkdownSource = .converted,
+    /// The navigation's answer, as ready_to_commit told it: its status and
+    /// URL (OWNED) - a page answered with text/markdown has no document of
+    /// its own to read them from.
+    ready_status: u16 = 0,
+    ready_url: ?[]u8 = null,
 
-    const MarkdownSource = enum { converted, alternate };
+    const MarkdownSource = enum { converted, alternate, negotiated };
 
     fn deinit(self: *DumpPage, allocator: std.mem.Allocator) void {
         if (self.error_text) |text| allocator.free(text);
@@ -1710,6 +1729,8 @@ const DumpPage = struct {
         self.served_markdown = null;
         if (self.markdown) |text| allocator.free(text);
         self.markdown = null;
+        if (self.ready_url) |url| allocator.free(url);
+        self.ready_url = null;
     }
 
     /// The navigation failed: the name `--json` gives it, as CDP's
@@ -1754,6 +1775,9 @@ const DumpRun = struct {
             .ready_to_commit => |answer| {
                 // The navigation was under way, however few turns it took.
                 page.seen_navigating = true;
+                page.ready_status = answer.status;
+                if (page.ready_url) |old| self.allocator.free(old);
+                page.ready_url = self.allocator.dupe(u8, answer.url) catch null;
                 page.network_error = answer.outcome == .network_error;
                 page.no_document = answer.outcome == .no_document or answer.outcome == .download;
                 if (page.error_text) |old| self.allocator.free(old);
@@ -1871,19 +1895,32 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
     try browser.addListener(run.listener());
     defer browser.removeListener(run.listener());
 
-    // Each page's tab and navigation.
+    // Each page's tab and navigation - with --html-markdown-negotiate, its
+    // request asking for Markdown first: that request alone, as an embedder
+    // adds headers to one navigation (Browser.NavigateNavigableOptions
+    // .request_headers).
+    const formats = options.dumpFormats();
+    const negotiate = options.html_markdown_negotiate and std.mem.indexOfScalar(DumpFormat, formats, .markdown) != null;
+    const negotiate_headers = [_]Browser.RequestHeader{.{ .name = "Accept", .value = negotiate_accept }};
+    const request_headers: []const Browser.RequestHeader = if (negotiate) &negotiate_headers else &.{};
     for (pages, 0..) |*page, i| {
         page.navigates = !std.mem.eql(u8, page.requested, "about:blank");
         if (i == 0) {
             page.tab = first_tab;
             if (!page.navigates) continue;
             if (browser.traversableState(first_tab)) |state| page.generation = state.document_generation;
-            browser.navigateTraversable(first_tab, page.requested) catch |err| {
-                page.failure = if (err == error.InvalidUrl) "net::ERR_INVALID_URL" else @errorName(err);
-            };
+            if (negotiate) {
+                _ = browser.navigateNavigable(first_tab, page.requested, .{ .request_headers = request_headers }) catch |err| {
+                    page.failure = if (err == error.InvalidUrl) "net::ERR_INVALID_URL" else @errorName(err);
+                };
+            } else {
+                browser.navigateTraversable(first_tab, page.requested) catch |err| {
+                    page.failure = if (err == error.InvalidUrl) "net::ERR_INVALID_URL" else @errorName(err);
+                };
+            }
             continue;
         }
-        const tab = browser.createTab(.{ .url = page.requested }) catch |err| {
+        const tab = browser.createTab(.{ .url = page.requested, .request_headers = request_headers }) catch |err| {
             page.failure = if (err == error.InvalidUrl) "net::ERR_INVALID_URL" else @errorName(err);
             continue;
         };
@@ -1909,7 +1946,10 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
         try err_out.print("{s}: {s}: not ready after {d} ms; dumping what is there\n", .{ program, page.requested, options.timeout_ms });
     };
     const crashed = browser.crashed() != null;
-    const formats = options.dumpFormats();
+    // A text/markdown answer to a page's own navigation: what was asked for.
+    for (pages) |*page| if (page.served_markdown != null) {
+        page.markdown_source = .negotiated;
+    };
     if (options.html_markdown_alternate and !crashed and std.mem.indexOfScalar(DumpFormat, formats, .markdown) != null) {
         try loadMarkdownAlternates(allocator, browser, program, &options, pages, err_out);
     }
@@ -1927,7 +1967,7 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
             continue;
         }
         const tab = page.tab.?;
-        const status = browser.traversableStatus(tab);
+        const status = if (page.served_markdown != null) page.ready_status else browser.traversableStatus(tab);
         if (options.fail_on_http_error and status >= 400) {
             code = 1;
             try err_out.print("{s}: {s}: HTTP status {d}\n", .{ program, page.requested, status });
@@ -1937,6 +1977,7 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
             continue;
         }
         for (formats) |format| {
+            if (try noDocumentFor(err_out, program, page, format)) continue;
             var dump = pageDump(allocator, browser, &options, page, format) catch |err| {
                 try writeDumpError(err_out, program, &options, page.requested, format, err);
                 code = 1;
@@ -1989,7 +2030,7 @@ fn loadMarkdownAlternates(allocator: std.mem.Allocator, browser: *Browser, progr
     defer browser.removeListener(run.listener());
     var any = false;
     for (pages, alternates, urls) |*page, *alternate, *url| {
-        if (page.failed() != null) continue;
+        if (page.failed() != null or page.served_markdown != null) continue;
         const tab = page.tab orelse continue;
         url.* = browser_mod.page_dump.markdownAlternate(browser, tab, allocator) catch null;
         const link = url.* orelse continue;
@@ -2037,6 +2078,14 @@ fn dumpRequest(options: *const Options, format: DumpFormat) browser_mod.page_dum
         .markdown = options.html_markdown,
         .with_frames = options.html_with_frames,
     };
+}
+
+/// A page answered with text/markdown (`--html-markdown-negotiate`) has no
+/// HTML document for `format` (html, links): stderr says so, and true.
+fn noDocumentFor(err_out: *std.Io.Writer, program: []const u8, page: *const DumpPage, format: DumpFormat) !bool {
+    if (page.served_markdown == null or format == .markdown) return false;
+    try err_out.print("{s}: {s}: the server answered text/markdown: no HTML document for --html-dump={t}\n", .{ program, page.requested, format });
+    return true;
 }
 
 /// `page`'s dump in `format`: the HTML engine's, or for markdown the
@@ -2102,7 +2151,11 @@ fn writeJsonPage(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.W
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const final_url = browser.traversableUrl(arena, tab) catch try arena.dupe(u8, page.requested);
+    const negotiated = page.served_markdown != null;
+    const final_url = if (negotiated)
+        page.ready_url orelse page.requested
+    else
+        browser.traversableUrl(arena, tab) catch try arena.dupe(u8, page.requested);
 
     // Every format first, so that a failing one is the object's error.
     const formats = options.dumpFormats();
@@ -2111,6 +2164,7 @@ fn writeJsonPage(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.W
     var fell_back = false;
     var dump_error: ?[]const u8 = null;
     for (formats, 0..) |format, i| {
+        if (try noDocumentFor(err_out, program, page, format)) continue;
         const dump = pageDump(arena, browser, options, page, format) catch |err| {
             dump_error = dumpErrorName(err);
             break;
@@ -2121,7 +2175,7 @@ fn writeJsonPage(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.W
     }
     if (fell_back) try err_out.print("{s}: {s}: --html-markdown-mode=fit would remove most of the page's text; it is printed raw\n", .{ program, page.requested });
     // The page's crawl signals, whatever the formats.
-    const record_text = browser_mod.page_dump.pageRecord(browser, tab, arena) catch null;
+    const record_text = if (negotiated) null else browser_mod.page_dump.pageRecord(browser, tab, arena) catch null;
     const record: ?std.json.Value = if (record_text) |text| (std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{}) catch null) else null;
 
     var s: std.json.Stringify = .{ .writer = out };

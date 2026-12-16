@@ -196,6 +196,8 @@ pub const usage =
     \\  --html-markdown-alternate     the page's own Markdown version (<link rel=alternate
     \\                                type=text/markdown>) as served, when it loads as
     \\                                text/markdown or text/plain
+    \\  --html-markdown-negotiate     ask each page's navigation for Markdown first (Accept:
+    \\                                text/markdown, ...); a text/markdown answer as served
     \\  --wait-until=load|domcontentloaded
     \\                                what each page waits for before its dump (default load);
     \\                                at most --timeout, then what is there is dumped

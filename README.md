@@ -184,6 +184,7 @@ The Markdown is built directly from the live DOM after the page's scripts have r
 | `--html-markdown-front-matter` | a YAML header: `title`, `url`, `canonical`, `lang`, `description` |
 | `--html-with-frames` | frames' documents too: inline in the Markdown under a heading naming their URL, and their links |
 | `--html-markdown-alternate` | when the page links a Markdown version of itself (`<link rel="alternate" type="text/markdown">`), load it and print it as served instead of converting the page - if it comes back as `text/markdown` or `text/plain`; otherwise the page is converted and stderr says why. With `--json`, `markdown_source` says which (`alternate` or `converted`) |
+| `--html-markdown-negotiate` | ask each page's navigation for Markdown first (`Accept: text/markdown, text/html;q=0.9, ...`, on that request and its redirects alone - the page's own requests keep the browser's) and print a `text/markdown` answer as served (`markdown_source` `negotiated`); an HTML answer is converted as usual. Off by default: a navigation is exactly a browser's |
 
 `fit` mode also scores the blocks the landmarks did not name - link density, tag weight (`article` and `p` up, `div` and `span` down) and class or id words (nav, menu, sidebar, ads, cookie banners, newsletter, share bars, related lists, breadcrumbs, popups, Wikipedia's edit-section links and navboxes) - and drops the low ones, never the block that holds most of the page's text.
 
