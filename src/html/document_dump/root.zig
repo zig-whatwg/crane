@@ -24,10 +24,10 @@ pub const markdown = @import("markdown.zig");
 pub const markdown_writer = @import("markdown_writer.zig");
 pub const MarkdownOptions = markdown.Options;
 
-pub const Format = enum { html, markdown };
+pub const Format = enum { html, markdown, links };
 
 /// The formats this HTML engine provides.
-pub const formats = [_]Format{ .html, .markdown };
+pub const formats = [_]Format{ .html, .markdown, .links };
 
 pub const Request = struct {
     format: Format,
@@ -39,6 +39,9 @@ pub const Request = struct {
     /// A soft cap on the output's bytes.
     max_bytes: ?usize = null,
     markdown: MarkdownOptions = .{},
+    /// `--html-with-frames`: each frame's document inline (Markdown), its
+    /// links too (links).
+    with_frames: bool = false,
 };
 
 pub const Dump = struct {
@@ -85,6 +88,8 @@ pub fn dump(allocator: Allocator, document: *runtime.Instance, request: Request)
             const output = try markdown.write(allocator, owner, root, request.markdown);
             break :blk .{ .text = output.text, .fell_back_to_raw = output.fell_back_to_raw };
         },
+        // TODO(md1 batch 2): the link dump (red: tests/html/md1_links_test.zig).
+        .links => .{ .text = try allocator.dupe(u8, "") },
     };
     errdefer allocator.free(result.text);
     if (request.max_bytes) |max| {
