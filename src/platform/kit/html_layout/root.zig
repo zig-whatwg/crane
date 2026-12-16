@@ -175,7 +175,8 @@ fn layOut(doc: *DocumentLayout, allocator: Allocator, src: platform.LayoutSource
     var builder: box_tree.Builder = .{ .arena = arena, .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = quirks };
     defer builder.deinit();
     try builder.build(document);
-    var ctx: block.Context = .{ .tree = &doc.tree, .arena = arena, .allocator = allocator, .viewport = viewport, .quirks = quirks };
+    var ctx: block.Context = .{ .tree = &doc.tree, .allocator = allocator, .viewport = viewport, .quirks = quirks };
+    defer ctx.positioned.deinit(allocator);
     try block.layoutDocument(&ctx);
     if (doc.tree.root != box_tree.none) _ = fragments.computeOverflow(&doc.tree, doc.tree.root);
 }

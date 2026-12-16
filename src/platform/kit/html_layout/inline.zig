@@ -74,7 +74,11 @@ const Collector = struct {
     container_width: f64,
 
     fn emit(self: *Collector, piece: Piece) Allocator.Error!void {
-        try self.pieces.append(self.ctx.arena, piece);
+        try self.pieces.append(self.ctx.allocator, piece);
+    }
+
+    fn deinit(self: *Collector) void {
+        self.pieces.deinit(self.ctx.allocator);
     }
 
     fn collect(self: *Collector, parent: Index) Allocator.Error!void {
@@ -121,7 +125,8 @@ const Collector = struct {
         const keep_newlines = style.white_space_collapse != .collapse;
         const wrap = style.text_wrap_mode == .wrap;
         const break_all = style.word_break == .break_all;
-        const data = try transformed(self.ctx.arena, box.text, style.text_transform);
+        const data = try transformed(self.ctx.allocator, box.text, style.text_transform);
+        defer if (style.text_transform != .none) self.ctx.allocator.free(data);
         var i: usize = 0;
         var word_start: ?usize = null;
         while (i < data.len) {
@@ -184,10 +189,11 @@ fn isIdeographic(cp: u21) bool {
 }
 
 /// CSS Text 3 2.1's text-transform, for ASCII letters (APPROXIMATION: the
-/// full Unicode mappings change few widths).
-fn transformed(arena: Allocator, data: []const u8, transform: LayoutStyle.TextTransform) Allocator.Error![]const u8 {
+/// full Unicode mappings change few widths): `data` itself for none, else a
+/// copy the caller frees.
+fn transformed(allocator: Allocator, data: []const u8, transform: LayoutStyle.TextTransform) Allocator.Error![]const u8 {
     if (transform == .none) return data;
-    const out = try arena.dupe(u8, data);
+    const out = try allocator.dupe(u8, data);
     var word_start = true;
     for (out) |*c| {
         switch (transform) {
@@ -224,12 +230,16 @@ const Line = struct {
 pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Available) Allocator.Error!Lines {
     const tree = ctx.tree;
     const container = tree.get(index);
+    // The pieces, lines and spans are this formatting context's working
+    // lists: freed when it is laid out ([ruling geo2-21] (a)).
     var collector: Collector = .{ .ctx = ctx, .available = available, .container_width = width };
+    defer collector.deinit();
     try collector.collect(index);
     const pieces = collector.pieces.items;
     if (pieces.len == 0) return .{};
 
     var lines: std.ArrayList(Line) = .empty;
+    defer lines.deinit(ctx.allocator);
     const strut_height = style_mod.lineHeight(container.style, Font.of(container.style));
     var breaker: Breaker = .{ .ctx = ctx, .available = available, .width = width, .line_estimate = strut_height };
     try breaker.breakLines(pieces, &lines, style_mod.resolveOr(container.style.text_indent, width, 0));
@@ -238,6 +248,7 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
     const strut_font = Font.of(container.style);
     const strut = metricsOf(container.style, strut_font);
     var open: std.ArrayList(Index) = .empty;
+    defer open.deinit(ctx.allocator);
     var y: f64 = 0;
     var result: Lines = .{};
     for (lines.items, 0..) |*line, line_index| {
@@ -492,7 +503,7 @@ const Breaker = struct {
                 p.x = w;
                 if (!p.skipped and p.kind != .forced_break) w += p.width;
             }
-            try lines.append(self.ctx.arena, .{ .start = start, .end = end, .width = w, .left = band_left, .room = band_right - band_left });
+            try lines.append(self.ctx.allocator, .{ .start = start, .end = end, .width = w, .left = band_left, .room = band_right - band_left });
             start = end;
             first = false;
             y += self.line_estimate;
@@ -516,7 +527,7 @@ fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, 
     for (pieces[line.start..line.end]) |*p| {
         p.x += @max(0, shift);
         switch (p.kind) {
-            .open => try open.append(ctx.arena, p.box),
+            .open => try open.append(ctx.allocator, p.box),
             .close => {
                 if (std.mem.lastIndexOfScalar(Index, open.items, p.box)) |at| _ = open.orderedRemove(at);
             },
@@ -530,7 +541,7 @@ fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, 
             .out_of_flow => {
                 const o = tree.get(p.box);
                 switch (o.out_of_flow) {
-                    .absolute, .fixed => try ctx.positioned.append(ctx.arena, .{ .box = p.box, .origin_box = index, .static_x = p.x, .static_y = line.top }),
+                    .absolute, .fixed => try ctx.positioned.append(ctx.allocator, .{ .box = p.box, .origin_box = index, .static_x = p.x, .static_y = line.top }),
                     // Placed as the lines were built (Breaker).
                     .float_left, .float_right => {},
                     .no => {},
@@ -549,26 +560,30 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
     // Per line, a span per box: [first x, last x] - and which boxes were
     // open at its start.
     var line_of_start = std.AutoHashMapUnmanaged(usize, usize).empty;
-    for (lines, 0..) |line, i| try line_of_start.put(ctx.arena, line.start, i);
+    defer line_of_start.deinit(ctx.allocator);
+    for (lines, 0..) |line, i| try line_of_start.put(ctx.allocator, line.start, i);
     const Span = struct { box: Index, line: usize, x0: f64, x1: f64, starts: bool, ends: bool };
     var spans: std.ArrayList(Span) = .empty;
+    defer spans.deinit(ctx.allocator);
     var open: std.ArrayList(usize) = .empty; // indexes into spans, per box currently open
+    defer open.deinit(ctx.allocator);
     var open_boxes: std.ArrayList(Index) = .empty;
+    defer open_boxes.deinit(ctx.allocator);
     for (lines, 0..) |line, li| {
         // Boxes open from before continue on this line.
         open.clearRetainingCapacity();
         for (open_boxes.items) |b| {
-            try spans.append(ctx.arena, .{ .box = b, .line = li, .x0 = std.math.inf(f64), .x1 = -std.math.inf(f64), .starts = false, .ends = false });
-            try open.append(ctx.arena, spans.items.len - 1);
+            try spans.append(ctx.allocator, .{ .box = b, .line = li, .x0 = std.math.inf(f64), .x1 = -std.math.inf(f64), .starts = false, .ends = false });
+            try open.append(ctx.allocator, spans.items.len - 1);
         }
         var text_span: ?usize = null;
         for (pieces[line.start..line.end]) |p| {
             switch (p.kind) {
                 .open => {
                     const b = tree.get(p.box);
-                    try spans.append(ctx.arena, .{ .box = p.box, .line = li, .x0 = p.x + b.margin[left], .x1 = p.x + p.width, .starts = true, .ends = false });
-                    try open.append(ctx.arena, spans.items.len - 1);
-                    try open_boxes.append(ctx.arena, p.box);
+                    try spans.append(ctx.allocator, .{ .box = p.box, .line = li, .x0 = p.x + b.margin[left], .x1 = p.x + p.width, .starts = true, .ends = false });
+                    try open.append(ctx.allocator, spans.items.len - 1);
+                    try open_boxes.append(ctx.allocator, p.box);
                     text_span = null;
                 },
                 .close => {
@@ -602,14 +617,14 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
                         // line's end (BRFrame.cpp), WebKit as a
                         // RenderLineBreak (RenderLineBreak.cpp); each
                         // reports that box from getClientRects.
-                        try spans.append(ctx.arena, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = p.x, .starts = true, .ends = true });
+                        try spans.append(ctx.allocator, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = p.x, .starts = true, .ends = true });
                         text_span = null;
                     } else if (p.kind == .word or p.kind == .space) {
                         if (text_span) |ts| if (spans.items[ts].box == p.box) {
                             spans.items[ts].x1 = @max(spans.items[ts].x1, x1);
                             continue;
                         };
-                        try spans.append(ctx.arena, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = x1, .starts = true, .ends = true });
+                        try spans.append(ctx.allocator, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = x1, .starts = true, .ends = true });
                         text_span = spans.items.len - 1;
                     } else {
                         text_span = null;
@@ -621,10 +636,14 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
     }
     // Fragments in box order: each box's spans become its rects.
     var by_box = std.AutoArrayHashMapUnmanaged(Index, std.ArrayList(Span)).empty;
+    defer {
+        for (by_box.values()) |*list| list.deinit(ctx.allocator);
+        by_box.deinit(ctx.allocator);
+    }
     for (spans.items) |s| {
-        const entry = try by_box.getOrPut(ctx.arena, s.box);
+        const entry = try by_box.getOrPut(ctx.allocator, s.box);
         if (!entry.found_existing) entry.value_ptr.* = .empty;
-        try entry.value_ptr.append(ctx.arena, s);
+        try entry.value_ptr.append(ctx.allocator, s);
     }
     var it = by_box.iterator();
     while (it.next()) |entry| {
@@ -681,6 +700,7 @@ pub fn intrinsic(ctx: *block.Context, index: Index) Allocator.Error!block.Intrin
     const tree = ctx.tree;
     var out: block.Intrinsic = .{};
     var flat: std.ArrayList(Piece) = .empty;
+    defer flat.deinit(ctx.allocator);
     try flatten(ctx, index, &flat);
     var line: f64 = 0;
     var run: f64 = 0;
@@ -736,6 +756,7 @@ pub fn intrinsic(ctx: *block.Context, index: Index) Allocator.Error!block.Intrin
 /// inlines by their max-content contribution.
 fn flatten(ctx: *block.Context, index: Index, out: *std.ArrayList(Piece)) Allocator.Error!void {
     var collector: Collector = .{ .ctx = ctx, .available = .{ .width = 0, .height = null }, .container_width = 0 };
+    errdefer collector.deinit();
     try flattenInto(&collector, index);
     out.* = collector.pieces;
 }

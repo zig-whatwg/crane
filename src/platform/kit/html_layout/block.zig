@@ -62,8 +62,10 @@ pub const Strut = struct {
 
 pub const Context = struct {
     tree: *Tree,
-    arena: Allocator,
-    /// The Browser's general allocator: the tree's lists (box_tree.Tree).
+    /// The Browser's general allocator: the tree's lists (box_tree.Tree)
+    /// and the pass's working lists, each freed when the formatting context
+    /// or measurement it serves is done ([ruling geo2-21] (a): in the
+    /// document's arena they stayed until the next layout).
     allocator: Allocator,
     viewport: platform.Size,
     quirks: platform.QuirksMode,
@@ -135,7 +137,11 @@ pub const FloatContext = struct {
     /// CSS 2 9.5.1: a float of margin box `w` x `h` placed as high as it
     /// can be (no higher than `y_min` nor an earlier float's top), then as
     /// far to its side as it can, below the floats it does not fit beside.
-    pub fn place(self: *FloatContext, arena: Allocator, side: Side, w: f64, h: f64, y_min: f64, left_edge: f64, right_edge: f64) Allocator.Error!struct { f64, f64 } {
+    pub fn deinit(self: *FloatContext, allocator: Allocator) void {
+        self.items.deinit(allocator);
+    }
+
+    pub fn place(self: *FloatContext, allocator: Allocator, side: Side, w: f64, h: f64, y_min: f64, left_edge: f64, right_edge: f64) Allocator.Error!struct { f64, f64 } {
         var y = y_min;
         for (self.items.items) |f| y = @max(y, f.y0);
         var tries: usize = 0;
@@ -151,7 +157,7 @@ pub const FloatContext = struct {
             }
             y = next orelse break;
         }
-        try self.items.append(arena, .{ .side = side, .x0 = x, .x1 = x + w, .y0 = y, .y1 = y + h });
+        try self.items.append(allocator, .{ .side = side, .x0 = x, .x1 = x + w, .y0 = y, .y1 = y + h });
         return .{ x, y };
     }
 
@@ -327,6 +333,7 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     // A box that establishes a formatting context keeps its own floats
     // (CSS 2 9.4.1), the rest share their context's.
     var own_floats: FloatContext = .{};
+    defer own_floats.deinit(ctx.allocator);
     const shares = !bfc and available.floats != null;
     const definite_height = if (specified_height orelse ratio_height) |h| style_mod.clamp(h, style.min_height, style.max_height, height_basis, extra_v) else null;
     const child_available: Available = .{
@@ -510,6 +517,7 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
     // The self-collapsing children after the last child with content: where
     // margin-trim block-end puts them when it discards their margins.
     var trailing_through: std.ArrayList(Index) = .empty;
+    defer trailing_through.deinit(ctx.allocator);
     var it = tree.children(index);
     while (it.next()) |child| {
         const c = tree.get(child);
@@ -568,7 +576,7 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
                 cb.y = cursor + pending.join(r.top).sum();
                 pending = pending.join(through);
             }
-            if (trim.margin_trim_block_end) try trailing_through.append(ctx.arena, child);
+            if (trim.margin_trim_block_end) try trailing_through.append(ctx.allocator, child);
             continue;
         }
         trailing_through.clearRetainingCapacity();
@@ -610,7 +618,7 @@ pub fn layoutOutOfFlow(ctx: *Context, child: Index, parent: Index, available: Av
     switch (c.out_of_flow) {
         .no => {},
         .float_left, .float_right => try placeFloat(ctx, child, available, static_y),
-        .absolute, .fixed => try ctx.positioned.append(ctx.arena, .{ .box = child, .origin_box = parent, .static_x = 0, .static_y = static_y }),
+        .absolute, .fixed => try ctx.positioned.append(ctx.allocator, .{ .box = child, .origin_box = parent, .static_x = 0, .static_y = static_y }),
     }
 }
 
@@ -632,7 +640,7 @@ pub fn placeFloat(ctx: *Context, child: Index, available: Available, static_y: f
         // 9.5.1 rule 10).
         var y_min = available.bfc_y + static_y;
         if (floats.clearance(f.style.clear)) |bottom_edge| y_min = @max(y_min, bottom_edge);
-        const x, const y = try floats.place(ctx.arena, side, w, h, y_min, available.bfc_x, available.bfc_x + available.width);
+        const x, const y = try floats.place(ctx.allocator, side, w, h, y_min, available.bfc_x, available.bfc_x + available.width);
         f.x = x - available.bfc_x + f.margin[left];
         f.y = y - available.bfc_y + f.margin[top];
     } else {
