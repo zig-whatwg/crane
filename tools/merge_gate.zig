@@ -9267,14 +9267,7 @@ test "the per-suite floor: tests of a file main deleted lower the reference with
     {
         var g: FakeGit = .{};
         try mainGoneRepo(ar, &g, false, false, false);
-        var ev = try mainGoneEvidence(ar, mainGoneRunBody("295"), "");
-        const renamed = try std.mem.replaceOwned(u8, ar, ev.floor[0].suites[1].name, "tests-platform", "platform_protocol_x");
-        for (ev.floor) |it| for (it.suites) |*sc| if (mem.eql(u8, sc.name, "tests-platform")) {
-            @constCast(sc).name = renamed;
-        };
-        for (ev.items) |it| for (it.suites) |*sc| if (mem.eql(u8, sc.name, "tests-platform")) {
-            @constCast(sc).name = renamed;
-        };
+        const ev = try mainGoneEvidenceFor(ar, mainGoneBody("wpt_runner-platform", "295"), "", mainGoneBody("wpt_runner-platform", "327"));
         const r = try check(ar, g.git(), opts, ev, held_text, policy);
         try testing.expect(reportHas(&r, "MISSING zig build test on linux", "cannot be derived from its name"));
     }
