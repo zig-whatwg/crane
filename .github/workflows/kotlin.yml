@@ -39,8 +39,8 @@ jobs:
           # visibly instead of being swallowed by `|| true`:
           #   * only arm64-v8a is attempted, so three of the four ABI
           #     directories created above are always left empty;
-          #   * whatwg/src/main/cpp/jni_bridge.cpp calls whatwg_version_string,
-          #     whatwg_context_create, whatwg_context_evaluate and other C
+          #   * whatwg/src/main/cpp/jni_bridge.cpp calls whatwg_context_create,
+          #     whatwg_context_evaluate and other C
           #     symbols that no Zig code exports, so the JNI layer cannot link
           #     even once this command starts succeeding.
           # Do not re-add `|| true`. Fix the Android build or the C exports.

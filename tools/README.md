@@ -49,6 +49,21 @@ zig run tools/url/generate_psl.zig
 zig test tools/url/tests/test_simple.zig
 ```
 
+### Approximate geometry harness (`tools/geo_compare/`)
+
+Scores a layout against a reference browser's (GitHub #53): a corpus of local pages (`corpus.zon`: WPT css/
+pages and the TodoMVC apps) read over CDP in Chrome and in Crane, compared element by element (all four edges of
+getBoundingClientRect within 1, 4 and 16 CSS px) and at each clickable's centre (elementFromPoint), per feature
+and per group. `main.zig` documents the commands.
+
+```bash
+zig build geo-compare -j2
+./zig-out/bin/geo_compare collect --engine=chrome --binary=<chrome> --corpus=tools/geo_compare/corpus.zon \
+  --wpt-root=tests/wpt --fw-dir=<fw_matrix fetch dir> --out=chrome.jsonl
+./zig-out/bin/geo_compare collect --engine=crane --binary=<crane> ... --out=crane.jsonl --probes=chrome.jsonl
+./zig-out/bin/geo_compare score --reference=chrome.jsonl --candidate=crane.jsonl --out=<dir>
+```
+
 ## Tool Development
 
 Tools are standalone executables that run at build-time. They are NOT part of the runtime library.

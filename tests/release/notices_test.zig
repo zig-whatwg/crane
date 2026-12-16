@@ -152,3 +152,123 @@ test "the program's and the library's assets ship LICENSE and THIRD_PARTY_NOTICE
         }
     }
 }
+
+// ---- V8's license manifest (GitHub #493) ----
+//
+// THIRD_PARTY_NOTICES.md listed what V8's archives bundle by hand, read once
+// from the archives and the V8 tree. scripts/build-v8-15.7.sh's `licenses`
+// step now writes the list - each component, its version, its license and
+// the full text of its license files - and Crane commits it as
+// tools/release/engine_licenses.txt. These tests hold the notices to it, so a V8
+// update that adds a component, or changes one's version or license, fails
+// here instead of shipping stale notices.
+
+test "THIRD_PARTY_NOTICES.md covers every component V8's license manifest lists, at its version, under its license" {
+    const a = testing.allocator;
+    const manifest = try readRepoFile(a, fixtures.engine_licenses);
+    defer a.free(manifest);
+    const text = try readRepoFile(a, fixtures.notices);
+    defer a.free(text);
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    const problems = try notices.checkV8(a, text, manifest, &out.writer);
+    if (problems != 0) std.debug.print("{s}", .{out.written()});
+    try testing.expectEqual(@as(usize, 0), problems);
+}
+
+const sha_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const sha_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+const fixture_manifest = "# The manifest's own comment.\n" ++
+    "v8 15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182\n" ++
+    "graph 0237aa4f9b6e target_cpu = \"x64\"\n" ++
+    "link 056aac9494de 1372 inputs\n\n" ++
+    "component .\nname V8\nversion 15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182\nlicense BSD-3-Clause\nhow linked\n" ++
+    "license-file LICENSE " ++ sha_a ++ "\n\n" ++
+    "component third_party/alpha\nname Alpha\nversion 1.2.3\nlicense MIT\nhow gn-dep\n" ++
+    "license-file third_party/alpha/LICENSE " ++ sha_b ++ "\n\n" ++
+    "component third_party/beta\nname beta\nversion -\nlicense -\nhow gn-source\nlicense-file -\n\n" ++
+    "text " ++ sha_a ++ " LICENSE\n| Example permission text.\n|\n| More of it.\nend\n\n" ++
+    "text " ++ sha_b ++ " third_party/alpha/LICENSE\n| Permission is hereby granted, free of charge\nend\n";
+
+test "V8's license manifest: the V8 it describes, each component with its license files, each text once" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const m = try notices.parseV8Manifest(arena.allocator(), fixture_manifest);
+    try testing.expectEqualStrings("15.7.112.43", m.version);
+    try testing.expectEqualStrings("307108153d1e35e6e74528ee55f97b0cd59bf182", m.commit);
+    try testing.expectEqual(@as(usize, 3), m.components.len);
+    try testing.expectEqualStrings(".", m.components[0].dir);
+    try testing.expectEqualStrings("15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182", m.components[0].version);
+    const alpha = m.components[1];
+    try testing.expectEqualStrings("third_party/alpha", alpha.dir);
+    try testing.expectEqualStrings("Alpha", alpha.name);
+    try testing.expectEqualStrings("1.2.3", alpha.version);
+    try testing.expectEqualStrings("MIT", alpha.license);
+    try testing.expectEqual(@as(usize, 1), alpha.texts.len);
+    try testing.expectEqualStrings(sha_b, alpha.texts[0]);
+    try testing.expectEqual(@as(usize, 0), m.components[2].texts.len);
+    try testing.expectEqualStrings("Example permission text.\n\nMore of it.\n", m.text(sha_a).?);
+    try testing.expectEqualStrings("Permission is hereby granted, free of charge\n", m.text(sha_b).?);
+    try testing.expectEqual(@as(?[]const u8, null), m.text(sha_b[0..63] ++ "c"));
+    // A file that is not one: refused.
+    try testing.expectError(error.V8Manifest, notices.parseV8Manifest(arena.allocator(), "component x\n"));
+    try testing.expectError(error.V8Manifest, notices.parseV8Manifest(arena.allocator(), "v8 15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182\ncomponent x\nlicense-file a " ++ sha_a ++ "\n"));
+    try testing.expectError(error.V8Manifest, notices.parseV8Manifest(arena.allocator(), "v8 15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182\ntext " ++ sha_a ++ " x\n| unended\n"));
+}
+
+const manifest_example = notices.License{ .title = "Example License", .marker = "Example permission text" };
+const manifest_mit = notices.License{ .title = "Alpha's LICENSE", .marker = "Permission is hereby granted" };
+const manifest_apache = notices.License{ .title = "Apache", .marker = "TERMS AND CONDITIONS" };
+const manifest_notices =
+    \\## Compiled into Crane
+    \\### V8
+    \\- V8 15.7.112.43, commit `307108153d1e35e6e74528ee55f97b0cd59bf182`, with beta's files.
+    \\### Alpha
+    \\- Alpha 1.2.3.
+    \\## License texts
+    \\
+;
+
+fn engineProblemsOf(text: []const u8, deps: []const notices.Dependency, out: *std.Io.Writer.Allocating) !usize {
+    return notices.checkV8With(testing.allocator, text, fixture_manifest, deps, &out.writer);
+}
+
+test "V8's manifest against the notices: every component claimed once, at its version, under a license its texts carry" {
+    const a = testing.allocator;
+    const engine_entry = notices.Dependency{ .name = "V8", .licenses = &.{manifest_example}, .v8 = &.{ ".", "third_party/beta" } };
+    const alpha_entry = notices.Dependency{ .name = "Alpha", .licenses = &.{manifest_mit}, .v8 = &.{"third_party/alpha"} };
+    {
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        const n = try engineProblemsOf(manifest_notices, &.{ engine_entry, alpha_entry }, &out);
+        if (n != 0) std.debug.print("{s}", .{out.written()});
+        try testing.expectEqual(@as(usize, 0), n);
+    }
+    const Case = struct { text: []const u8, deps: []const notices.Dependency, says: []const u8 };
+    const no_version = try std.mem.replaceOwned(u8, a, manifest_notices, "Alpha 1.2.3.", "Alpha 1.2.4.");
+    defer a.free(no_version);
+    const other_commit = try std.mem.replaceOwned(u8, a, manifest_notices, "307108153d1e", "000000000000");
+    defer a.free(other_commit);
+    const cases = [_]Case{
+        // A new component of V8's: nobody claims it.
+        .{ .text = manifest_notices, .deps = &.{engine_entry}, .says = "V8 bundles third_party/alpha (Alpha 1.2.3, MIT), which no notices.linked entry claims" },
+        // A component the manifest no longer lists: a stale claim.
+        .{ .text = manifest_notices, .deps = &.{ engine_entry, .{ .name = "Alpha", .licenses = &.{manifest_mit}, .v8 = &.{ "third_party/alpha", "third_party/gamma" } } }, .says = "Alpha claims V8 component third_party/gamma, which tools/release/engine_licenses.txt does not list" },
+        // Claimed twice.
+        .{ .text = manifest_notices, .deps = &.{ engine_entry, alpha_entry, .{ .name = "V8", .licenses = &.{manifest_mit}, .v8 = &.{"third_party/alpha"} } }, .says = "third_party/alpha is claimed by both Alpha and V8" },
+        // A new version the entry does not state.
+        .{ .text = no_version, .deps = &.{ engine_entry, alpha_entry }, .says = "the \"### Alpha\" entry does not state third_party/alpha's version (1.2.3)" },
+        // A license the entry does not name.
+        .{ .text = manifest_notices, .deps = &.{ engine_entry, .{ .name = "Alpha", .licenses = &.{manifest_apache}, .v8 = &.{"third_party/alpha"} } }, .says = "third_party/alpha's license files (MIT) carry the words of none of the \"### Alpha\" entry's licenses" },
+        // Another V8.
+        .{ .text = other_commit, .deps = &.{ engine_entry, alpha_entry }, .says = "the \"### V8\" entry does not state V8's commit 307108153d1e35e6e74528ee55f97b0cd59bf182" },
+    };
+    for (cases) |c| {
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        try testing.expect(try engineProblemsOf(c.text, c.deps, &out) > 0);
+        if (std.mem.indexOf(u8, out.written(), c.says) == null) std.debug.print("expected \"{s}\" in:\n{s}", .{ c.says, out.written() });
+        try testing.expect(std.mem.indexOf(u8, out.written(), c.says) != null);
+    }
+}

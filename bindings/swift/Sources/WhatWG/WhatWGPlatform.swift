@@ -411,16 +411,11 @@ public final class WhatWGPlatform {
     
     // MARK: - Version Information
     
-    /// Returns the library version string.
-    ///
-    /// - Note: Currently returns a hardcoded version as the C library
-    ///   does not yet implement `whatwg_version_string()`.
-    public static var version: String {
-        // whatwg_version_string() is not yet implemented in the C library.
-        // Return a placeholder version for now.
-        return "0.1.0-dev"
-    }
-    
+    // No library version string: libwhatwg (whatwg.h) has none, and the
+    // placeholder this returned ("0.1.0-dev") went with the header's
+    // undefined whatwg_version_string() (GitHub #492). The ABI version is
+    // what this library's compatibility is checked by.
+
     /// Returns the expected ABI version.
     public static var abiVersion: UInt32 {
         whatwg_platform_expected_version()

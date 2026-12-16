@@ -352,6 +352,8 @@ test "the Mac probe, run under bash on a fake host: ready with everything, and s
     // A C compiler on PATH, as the library consumer check needs.
     try tmp.dir.createDirPath(testing.io, "bin");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "bin/cc", .data = "#!/bin/sh\n", .flags = .{ .permissions = .executable_file } });
+    // Rosetta 2: `arch -x86_64 /usr/bin/true` runs (GitHub #494).
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "bin/arch", .data = rosetta_arch, .flags = .{ .permissions = .executable_file } });
     const root_dir = try std.fs.path.join(a, &.{ home, "opt-crane" });
     const script = try nightly_hold.macProbeScript(a, root_dir, "$HOME/crane-toolchains/zig/bin/zig", "15.7.112.43");
     var env: std.process.Environ.Map = .init(testing.allocator);
@@ -379,4 +381,36 @@ test "the Mac probe, run under bash on a fake host: ready with everything, and s
     try testing.expect(std.mem.indexOf(u8, not.why, "sentry-dsn") != null);
     try testing.expect(std.mem.indexOf(u8, not.why, "macos-x86_64-static") != null);
     try testing.expect(std.mem.indexOf(u8, not.why, "macos-arm64-static") == null);
+    try testing.expect(std.mem.indexOf(u8, not.why, "Rosetta") == null);
+    // GitHub #494: without Rosetta 2 a Mac cannot build macos-x86_64 (its
+    // snapshot generator is an x86_64 program): the 0.1 release dry run,
+    // 2026-12-15, failed that target after several minutes with InvalidExe.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "crane-release-assets/sentry-dsn", .data = "https://key@example.invalid/1\n" });
+    try tmp.dir.createDirPath(testing.io, "crane-release-assets/v8/15.7.112.43/macos-x86_64-static");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "bin/arch", .data = no_rosetta_arch, .flags = .{ .permissions = .executable_file } });
+    const no_rosetta = try run.probe(a, &env, command);
+    try testing.expect(!no_rosetta.ready);
+    try testing.expectEqualStrings("no Rosetta 2 (arch -x86_64 /usr/bin/true fails: the macos-x86_64 target runs its snapshot generator under it; softwareupdate --install-rosetta --agree-to-license);", no_rosetta.why);
+}
+
+/// `arch` on a Mac with Rosetta 2: an x86_64 program runs.
+const rosetta_arch = "#!/bin/sh\n[ \"$1\" = -x86_64 ] && [ \"$2\" = /usr/bin/true ] && exit 0\nexit 2\n";
+/// `arch` on an Apple silicon Mac without it, as macos-2 answered on 2026-12-15.
+const no_rosetta_arch = "#!/bin/sh\necho \"arch: posix_spawnp: $2: Bad CPU type in executable\" >&2\nexit 1\n";
+
+test "a release's signing host: not ready, or a nightly or dry run building there, refuses it; ready and free passes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ready = nightly_hold.parseMacProbe("macos-2.local", "ready=1 run_left=30 queued_min=0 queued=0 holds=bshold why=-");
+    try testing.expectEqual(@as(?[]const u8, null), try nightly_hold.releaseMacProblem(a, ready));
+    const not = nightly_hold.parseMacProbe("macos-2.local", "ready=0 run_left=0 holds=- why=no Rosetta 2 (arch -x86_64 /usr/bin/true fails);");
+    try testing.expectEqualStrings("macos-2.local cannot build the macOS targets: no Rosetta 2 (arch -x86_64 /usr/bin/true fails);", (try nightly_hold.releaseMacProblem(a, not)).?);
+    const silent = nightly_hold.parseMacProbe("macos-2.local", "");
+    try testing.expectEqualStrings("macos-2.local cannot build the macOS targets: no answer", (try nightly_hold.releaseMacProblem(a, silent)).?);
+    // A nightly or a dry run builds in the same release root's checkout:
+    // a release started beside it would build and sign whatever commit
+    // that checkout holds when its build starts.
+    const held = nightly_hold.parseMacProbe("macos-2.local", "ready=1 run_left=0 holds=nightly-dryrun why=-");
+    try testing.expectEqualStrings("macos-2.local is held by nightly-dryrun: a nightly or a dry run builds in its release root now; wait for it to end (or, if it died, `bash ~/crane-wq.sh unhold nightly-dryrun <note>` there)", (try nightly_hold.releaseMacProblem(a, held)).?);
 }
