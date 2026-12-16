@@ -9005,7 +9005,7 @@ test "a `floor-retired` ruling: the suite and the files, repo-relative" {
     var bad: std.ArrayList([]const u8) = .empty;
     const rs = try parseRulings(ar, "x-1\tfloor-retired\t" ++ retired_key ++ "x-2\tfloor-retired\tsrc-platform\nx-3\tfloor-retired\tsrc-platform\t\nx-4\tfloor-retired\tsrc-platform\t/abs/a.zig\nx-5\tfloor-retired\tsrc-platform\t../a.zig\nx-6\tfloor-retired\tsrc-platform\ta.zig,\nx-7\tfloor-retired\ttwo words\ta.zig\nx-8\tfloor-retired\tsrc-platform\ta.zig\tb.zig\n", &bad);
     try testing.expectEqual(@as(usize, 1), rs.len);
-    try testing.expectEqual(@as(usize, 6), bad.items.len);
+    try testing.expectEqual(@as(usize, 7), bad.items.len);
     try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: floor-retired wants") != null);
     const k = (try FloorRetired.parse(ar, rs[0].key)).?;
     try testing.expectEqualStrings("src-platform", k.suite);
