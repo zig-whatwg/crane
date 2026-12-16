@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Layout: a style write, then a geometry read, in a loop (layout thrashing)</title>
+<script src="../harness.js"></script>
+<style>
+body { font: 14px sans-serif; margin: 8px; }
+.row { margin: 2px 0; padding: 2px 4px; border: 1px solid rgb(210, 210, 210); }
+.row .label { display: inline-block; width: 120px; }
+.row .value { font-weight: bold; }
+.row p { margin: 0; }
+</style>
+<body>
+<div id="host"></div>
+<script>
+// Layout thrashing (tmp/plans/geo-design.md 3, GitHub #511): a script writes a style, then reads
+// offsetWidth, which must answer the new layout - CSSOM View's offsetWidth on a box laid out
+// after the write (Blink's HTMLElement::offsetWidth starts with
+// Document::UpdateStyleAndLayoutForNode, a full layout when anything is dirty). jQuery's
+// dimensions, React's layout effects and test drivers' actionability checks read geometry this
+// way. The HTML headless renderer lays out the whole document when its input revision moved, so
+// each read after a write is a layout of `-100` or `-1000` rows (5 elements each): the two rows'
+// ratio shows what a read costs per element.
+(function () {
+  function build(rows) {
+    const host = document.getElementById('host');
+    let html = '';
+    for (let i = 0; i < rows; i++) {
+      html += '<div class="row"><span class="label">Item ' + i + '</span>' +
+        '<span class="value">' + (i * 7 % 100) + '</span><p>Some text that wraps in its row ' + i + '.</p></div>';
+    }
+    host.innerHTML = html;
+    return Array.from(host.querySelectorAll('.row'));
+  }
+  function clear() { document.getElementById('host').textContent = ''; }
+  function thrash(rows, ops) {
+    return {
+      ops,
+      setup() { this.rows = build(rows); this.rows[0].offsetWidth; },
+      run(n) {
+        const list = this.rows;
+        let k = 0;
+        for (let i = 0; i < n; i++) {
+          const row = list[(i * 13) % list.length];
+          row.style.width = (200 + (i % 50)) + 'px';
+          k += row.offsetWidth;
+        }
+        this.sink = k;
+      },
+      teardown() { clear(); },
+    };
+  }
+  perf.add('layout.thrash-100', thrash(100, 200));
+  perf.add('layout.thrash-1000', thrash(1000, 50));
+  // Reads with nothing written between them: the revision check alone.
+  perf.add('layout.read-1000', {
+    ops: 20000,
+    setup() { this.rows = build(1000); this.rows[0].offsetWidth; },
+    run(n) { const list = this.rows; let k = 0; for (let i = 0; i < n; i++) k += list[i % list.length].offsetWidth; this.sink = k; },
+    teardown() { clear(); },
+  });
+})();
+</script>
+</body>
