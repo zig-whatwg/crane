@@ -1,0 +1,385 @@
+// The query workloads' shared document and rows (GitHub #548; docs/performance.md, "What each
+// workload measures"). Loaded by workloads/query-*.html after ../harness.js, in every engine: it
+// uses only what the harness uses and what every browser has (the DOM, querySelector,
+// innerHTML), and no Crane-only API. A page names its size ('small': about 3,000 elements,
+// 'large': about 53,000) and one set of rows; the rows' names end with the size, so a report
+// shows how each kind's cost scales.
+//
+// The document is made by string concatenation from the card's index alone (no random numbers),
+// so every engine parses byte-for-byte the same page. It is a real-world-shaped page: sections
+// of cards inside columns and rows, each card an article with a header (title, tag, link), a
+// body that sits 1 to 8 wrapper divs deep (a list of four items with a leaf and a button each, a
+// form with a label and an input) and a footer; about 60 classes, data and ARIA attributes.
+// Elements per card: 27 plus its wrapper depth.
+//
+// Every row is a fixed `ops`; `run(n)` does n operations and keeps a sum in `this.sink` so no
+// engine can drop the work. The selectors are the same strings in every engine. A selector a
+// browser has not shipped (an engine without `:has()` or `:nth-child(... of ...)`) is probed in
+// the row's setup, and the row is marked unsupported there (perf.Unsupported), never timed on
+// an error.
+(function () {
+  'use strict';
+
+  const SIZES = {
+    // cards, cards per section
+    small: { cards: 100, perSection: 20 },
+    large: { cards: 1700, perSection: 20 },
+  };
+  const X = ['y', 'z', 'w'];
+
+  function card(i) {
+    const depth = (i % 8) + 1;
+    const cls = 'card k' + (i % 12) + (i % 3 === 0 ? ' featured' : '') + (i % 11 === 0 ? ' pinned' : '') +
+      (i % 17 === 0 ? ' hidden' : '') + ' u' + ((i * 7) % 30) + ' u' + ((i * 13) % 30);
+    let h = '<article class="' + cls + '" id="c-' + i + '" role="article" data-rank="' + (i % 10) +
+      '" data-x="' + X[i % 3] + '" data-testid="card-' + i + '">';
+    h += '<header class="card-head flex items-center"><h3 class="title">Card ' + i + '</h3>' +
+      '<span class="tag t' + (i % 7) + '">tag ' + (i % 7) + '</span>' +
+      '<a class="link" href="/p/' + i + '" data-x="' + X[(i + 1) % 3] + '">Open ' + i + '</a></header>';
+    for (let d = 0; d < depth; d++) {
+      h += '<div class="w w' + d + (d % 2 ? ' flex' : '') + '"' + (d === depth - 1 && i % 5 === 0 ? ' data-x="y"' : '') +
+        (d === 0 && i % 13 === 0 ? ' aria-hidden="true"' : '') + '>';
+    }
+    h += '<p class="text">Text <em>of</em> card ' + i + '</p><ul class="items">';
+    for (let j = 0; j < 4; j++) {
+      h += '<li class="item' + (j % 2 ? ' odd' : '') + (j === 3 ? ' last' : '') + ((i + j) % 4 === 0 ? ' hot' : '') +
+        '" data-id="' + i + '-' + j + '"' + ((i + j) % 5 === 0 ? ' data-x="Y"' : '') + '>' +
+        '<span class="leaf"' + (j === 2 ? ' tabindex="0"' : j === 3 ? ' tabindex="-1"' : '') + '>' + (j ? 'b' : 'a') + '</span>' +
+        '<button class="btn' + (j === 0 ? ' primary' : '') + '" type="button" aria-label="Action ' + j + ' ' + i + '"' +
+        (j === 1 ? ' aria-expanded="false"' : '') + (j === 3 && i % 6 === 0 ? ' disabled' : '') + '>Go ' + j + '</button></li>';
+    }
+    h += '</ul><form class="reply" role="form"><label for="f-' + i + '">Reply ' + i + '</label>' +
+      '<input id="f-' + i + '" name="f' + (i % 5) + '" type="text"' + (i % 4 === 0 ? ' aria-required="true"' : '') +
+      (i % 9 === 0 ? ' disabled' : '') + '><button type="submit" class="btn">Send</button></form>';
+    for (let d = 0; d < depth; d++) h += '</div>';
+    h += '<footer class="card-foot"><span class="meta">' + (i % 7) + ' replies</span>' +
+      '<a class="link" href="/q/' + i + '">more</a></footer></article>';
+    return h;
+  }
+
+  function documentHtml(size) {
+    const s = SIZES[size];
+    const parts = ['<nav id="top" aria-label="Main"><a href="/">Home</a><a href="/news">News</a><a href="/about">About</a></nav>',
+      '<main id="app" class="page"><div class="col"><div class="row">'];
+    for (let i = 0; i < s.cards; i++) {
+      if (i % s.perSection === 0) parts.push('<section class="group g' + ((i / s.perSection) % 8) + '" id="s-' + (i / s.perSection) +
+        '"><h2 class="group-title">Group ' + (i / s.perSection) + '</h2>');
+      parts.push(card(i));
+      if (i % s.perSection === s.perSection - 1 || i === s.cards - 1) parts.push('</section>');
+    }
+    parts.push('</div></div></main><footer id="bottom"><a href="/terms">Terms</a></footer>');
+    return parts.join('');
+  }
+
+  // The selector kinds of #548, each a selector the document has matches for.
+  const KINDS = [
+    ['attr-presence', 'attr', '[data-x]'],
+    ['attr-equals', 'attr', '[data-x="y"]'],
+    ['attr-prefix', 'attr', 'a[href^="/p/1"]'],
+    ['attr-substring', 'attr', 'a[href*="/p/12"]'],
+    ['attr-case-insensitive', 'attr', '[data-x="Y" i]'],
+    ['nth-child-of', 'structural', 'li:nth-child(2n+1 of .hot)'],
+    ['nth-of-type', 'structural', 'li:nth-of-type(2n)'],
+    ['first-child', 'structural', 'li:first-child'],
+    ['only-child', 'structural', 'em:only-child'],
+    ['is', 'logical', '.card :is(h3, .tag, a.link)'],
+    ['where', 'logical', ':where(.card-head, .card-foot) > a'],
+    ['not-list', 'logical', 'li:not(.hot, .last, [data-x="Y"])'],
+    ['has', 'relational', 'article:has(li.hot > .leaf)'],
+    ['sibling-general', 'relational', '.title ~ .link'],
+    ['sibling-adjacent', 'relational', '.title + .tag'],
+    ['long-compound', 'compound', 'article.card.featured.k3[data-rank="3"][role="article"][data-testid^="card-"]:not(.pinned):not(.hidden)'],
+  ];
+  // Per family: four selectors, hits and misses in turn, for the querySelector and matches rows.
+  const FAMILIES = {
+    attr: ['[data-x="y"]', 'a[href^="/nope"]', '[data-x="Y" i]', '[data-nope]'],
+    structural: ['li:nth-child(2n+1 of .hot)', 'li:nth-child(2n+1 of .nope)', 'li:first-child', 'em:only-child.nope'],
+    logical: ['.card :is(h3, .tag, a.link)', ':is(.nope, .nada) > li', 'li:not(.hot, .last)', ':where(.nope) a'],
+    relational: ['article:has(li.hot > .leaf)', 'article:has(.nope)', '.title ~ .link', '.nope + .tag'],
+    compound: [
+      'article.card.featured.k3[data-rank="3"][role="article"][data-testid^="card-"]:not(.pinned):not(.hidden)',
+      'article.card.featured.k3[data-rank="3"][role="nope"]:not(.pinned):not(.hidden)',
+      'section.group article.card.featured > .w.w0 .items li.hot > span.leaf',
+      'section.group article.card.pinned.hidden .w.w7 .btn.nope',
+    ],
+  };
+  // A mix of 32 different selectors: the kinds and variants of them.
+  const MIX = KINDS.map((k) => k[2]).concat([
+    '#c-7 .leaf', '.k5 > header > .tag', 'a.link[href$="9"]', 'li.item.odd:not(.last)',
+    'article:not(.featured) > footer', 'ul.items > li:last-child', 'h3.title', '.w3 > .w4 > .w5',
+    'button[aria-label^="Action 2"]', 'input[name="f3"]', 'label[for]', 'span.tag.t2',
+    'section > h2.group-title', '.card.pinned', 'li:nth-last-child(2)', 'p.text > em',
+  ]);
+
+  function probe(selector) {
+    try { document.querySelector(selector); } catch (e) { throw new perf.Unsupported('selector not supported: ' + selector); }
+  }
+
+  let current = null;
+
+  // Makes the page's document; returns { size, cards, elements }.
+  function mount(size) {
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
+    root.innerHTML = documentHtml(size);
+    const elements = document.getElementsByTagName('*').length;
+    current = { size, cards: SIZES[size].cards, elements, root };
+    return current;
+  }
+
+  function name(base) { return 'query.' + base + '-' + current.size; }
+
+  // `count` elements spread evenly over the document's elements of a kind (a selector).
+  function spread(selector, count) {
+    const all = document.querySelectorAll(selector);
+    const out = [];
+    for (let i = 0; i < count; i++) out.push(all[Math.floor(i * all.length / count)]);
+    return out;
+  }
+
+  // ops per row: a document of 53,000 elements costs 17 times a document of 3,000.
+  function scaled(small, large) { return current.size === 'small' ? small : large; }
+
+  function lookups() {
+    const n = current.cards;
+    perf.add(name('get-element-by-id-hit'), {
+      ops: 50000,
+      run(c) { let k = 0; for (let i = 0; i < c; i++) { const e = document.getElementById('c-' + (i % n)); if (e) k++; } this.sink = k; },
+    });
+    perf.add(name('get-element-by-id-miss'), {
+      ops: 50000,
+      run(c) { let k = 0; for (let i = 0; i < c; i++) { const e = document.getElementById('x-' + (i % n)); if (e) k++; } this.sink = k; },
+    });
+    // The id changed and looked up under the new and the old: the lookup table's update.
+    perf.add(name('get-element-by-id-renamed'), {
+      ops: 20000,
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const j = i % n;
+          const e = document.getElementById('c-' + j);
+          e.id = 'r-' + j;
+          if (document.getElementById('r-' + j) === e) k++;
+          if (document.getElementById('c-' + j) === null) k++;
+          e.id = 'c-' + j;
+        }
+        this.sink = k;
+      },
+    });
+    // A live collection, read after a mutation of the tree it covers: each op appends a list
+    // item or removes it, then reads the collection's length and an item.
+    perf.add(name('get-elements-by-tag-live'), {
+      ops: scaled(2000, 100),
+      setup() { this.items = document.getElementsByTagName('li'); this.list = document.querySelector('ul.items'); this.extra = null; },
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          if (this.extra) { this.list.removeChild(this.extra); this.extra = null; }
+          else { this.extra = document.createElement('li'); this.list.appendChild(this.extra); }
+          k += this.items.length + this.items[i % 50].tagName.length;
+        }
+        if (this.extra) { this.list.removeChild(this.extra); this.extra = null; }
+        this.sink = k;
+      },
+    });
+    perf.add(name('get-elements-by-name'), {
+      ops: scaled(5000, 500),
+      run(c) { let k = 0; for (let i = 0; i < c; i++) { const l = document.getElementsByName('f' + (i % 5)); k += l.length + l[i % 20].id.length; } this.sink = k; },
+    });
+    // The name changed on one input, then looked up under its new name.
+    perf.add(name('get-elements-by-name-mutated'), {
+      ops: scaled(2000, 200),
+      setup() { this.inputs = spread('input', 20); },
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const e = this.inputs[i % 20];
+          e.setAttribute('name', 'g' + (i % 3));
+          k += document.getElementsByName('g' + (i % 3)).length;
+          e.setAttribute('name', 'f' + (i % 5));
+        }
+        this.sink = k;
+      },
+    });
+    // closest() from the deepest nodes: 256 leaves, the nearest article (a hit 8 to 15 steps up)
+    // and a class nothing has (the walk to the root).
+    perf.add(name('closest-hit'), {
+      ops: 50000,
+      setup() { this.leaves = spread('.w7 .leaf, .w6 .leaf, .w5 .leaf', 256); },
+      run(c) { let k = 0; for (let i = 0; i < c; i++) if (this.leaves[i % 256].closest('article.card')) k++; this.sink = k; },
+    });
+    perf.add(name('closest-miss'), {
+      ops: 20000,
+      setup() { this.leaves = spread('.w7 .leaf, .w6 .leaf, .w5 .leaf', 256); },
+      run(c) { let k = 0; for (let i = 0; i < c; i++) if (this.leaves[i % 256].closest('.nothing-has-this')) k++; this.sink = k; },
+    });
+  }
+
+  function selectorKinds() {
+    const qsaOps = { small: 400, large: 20 };
+    for (const kind of KINDS) {
+      const sel = kind[2];
+      perf.add(name('qsa-' + kind[0]), {
+        ops: kind[0] === 'has' || kind[0] === 'nth-child-of' ? Math.floor(qsaOps[current.size] / 4) : qsaOps[current.size],
+        setup() { probe(sel); },
+        run(c) { let k = 0; for (let i = 0; i < c; i++) k += document.querySelectorAll(sel).length; this.sink = k; },
+      });
+    }
+    for (const fam of Object.keys(FAMILIES)) {
+      const sels = FAMILIES[fam];
+      // querySelector: two hits and two misses; the misses scan the whole document.
+      perf.add(name('qs-' + fam), {
+        ops: scaled(1000, 50),
+        setup() { for (const s of sels) probe(s); },
+        run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector(sels[i % 4])) k++; this.sink = k; },
+      });
+      // matches: 256 elements spread over the document (articles, titles, tags, links, items,
+      // leaves, ems and buttons) against the family's four selectors.
+      perf.add(name('matches-' + fam), {
+        ops: 50000,
+        setup() {
+          for (const s of sels) probe(s);
+          this.els = [];
+          const per = ['article', 'h3', '.tag', 'header > .link', 'li.item', '.leaf', 'em', '.btn'];
+          for (const p of per) for (const e of spread(p, 32)) this.els.push(e);
+        },
+        run(c) { let k = 0; const els = this.els; for (let i = 0; i < c; i++) if (els[i % els.length].matches(sels[(i + (i >> 8)) % 4])) k++; this.sink = k; },
+      });
+    }
+  }
+
+  function mixes() {
+    perf.add(name('qsa-mix'), {
+      ops: scaled(640, 32),
+      setup() { for (const s of MIX) probe(s); },
+      run(c) { let k = 0; for (let i = 0; i < c; i++) k += document.querySelectorAll(MIX[i % 32]).length; this.sink = k; },
+    });
+    perf.add(name('qs-mix'), {
+      ops: scaled(3200, 320),
+      setup() { for (const s of MIX) probe(s); },
+      run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector(MIX[i % 32])) k++; this.sink = k; },
+    });
+    perf.add(name('matches-mix'), {
+      ops: 50000,
+      setup() {
+        for (const s of MIX) probe(s);
+        this.els = [];
+        const per = ['article', 'h3', '.tag', 'header > .link', 'li.item', '.leaf', 'em', '.btn'];
+        for (const p of per) for (const e of spread(p, 32)) this.els.push(e);
+      },
+      run(c) { let k = 0; const els = this.els; for (let i = 0; i < c; i++) if (els[i % els.length].matches(MIX[(i * 7 + (i >> 8)) % 32])) k++; this.sink = k; },
+    });
+    // Selectors made per operation: none is parsed twice in a row, so a cache of the last
+    // selector, or of a few, carries nothing.
+    perf.add(name('qsa-generated'), {
+      ops: scaled(600, 30),
+      run(c) {
+        const n = current.cards;
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          let s;
+          switch (i % 6) {
+            case 0: s = '[data-id="' + (i % n) + '-' + (i % 4) + '"]'; break;
+            case 1: s = '.k' + (i % 12) + '.t' + (i % 7); break;
+            case 2: s = '#c-' + (i % n) + ' .leaf'; break;
+            case 3: s = 'article[data-rank="' + (i % 10) + '"] > header .tag.t' + (i % 7); break;
+            case 4: s = 'a[href="/p/' + (i % n) + '"]'; break;
+            default: s = 'li[data-id^="' + (i % n) + '-"]:not(.last)'; break;
+          }
+          k += document.querySelectorAll(s).length;
+        }
+        this.sink = k;
+      },
+    });
+  }
+
+  // Typical agent and testing-library queries, written the way those libraries write them
+  // (a candidate selector, then a filter in script).
+  function agent() {
+    const n = current.cards;
+    perf.add(name('agent-by-role'), {
+      ops: scaled(200, 12),
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const want = 'Action ' + (i % 4) + ' ' + (i % n);
+          const cands = document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], summary');
+          for (let j = 0; j < cands.length; j++) {
+            const e = cands[j];
+            const label = e.getAttribute('aria-label') || e.textContent.trim();
+            if (label === want) k++;
+          }
+        }
+        this.sink = k;
+      },
+    });
+    // getByText: every element whose own text nodes read the wanted text.
+    perf.add(name('agent-by-text'), {
+      ops: scaled(40, 3),
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const want = 'Open ' + (i % n);
+          const all = document.querySelectorAll('*');
+          for (let j = 0; j < all.length; j++) {
+            const nodes = all[j].childNodes;
+            let text = '';
+            for (let m = 0; m < nodes.length; m++) if (nodes[m].nodeType === 3) text += nodes[m].textContent;
+            if (text.trim() === want) k++;
+          }
+        }
+        this.sink = k;
+      },
+    });
+    // getByLabelText: the label with the wanted text, then the control it names.
+    perf.add(name('agent-by-label'), {
+      ops: scaled(200, 12),
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const want = 'Reply ' + (i % n);
+          const labels = document.querySelectorAll('label');
+          for (let j = 0; j < labels.length; j++) {
+            if (labels[j].textContent.trim() === want && document.getElementById(labels[j].getAttribute('for'))) k++;
+          }
+        }
+        this.sink = k;
+      },
+    });
+    perf.add(name('agent-by-test-id'), {
+      ops: scaled(1000, 50),
+      run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector('[data-testid="card-' + (i % n) + '"]')) k++; this.sink = k; },
+    });
+    // An ARIA attribute scan: every element that has an accessibility attribute, its role and
+    // label read.
+    perf.add(name('agent-aria-scan'), {
+      ops: scaled(100, 6),
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const els = document.querySelectorAll('[aria-label], [aria-labelledby], [aria-describedby], [aria-hidden="true"], [aria-expanded], [aria-required], [role]');
+          for (let j = 0; j < els.length; j++) {
+            const e = els[j];
+            k += (e.getAttribute('role') || '').length + (e.getAttribute('aria-label') || '').length;
+          }
+        }
+        this.sink = k;
+      },
+    });
+    // The elements an agent can act on, minus those hidden by an ancestor.
+    perf.add(name('agent-interactive'), {
+      ops: scaled(60, 4),
+      run(c) {
+        let k = 0;
+        for (let i = 0; i < c; i++) {
+          const els = document.querySelectorAll('a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"], summary');
+          for (let j = 0; j < els.length; j++) if (!els[j].closest('[aria-hidden="true"], [hidden]')) k++;
+        }
+        this.sink = k;
+      },
+    });
+  }
+
+  globalThis.queryDoc = { mount, lookups, selectorKinds, mixes, agent, documentHtml };
+})();
