@@ -39,7 +39,7 @@ if (comptime !devtools.enabled) return fail(devtools.unavailable_message);
 - `protocol.<Domain>.<Type>` for the protocol's types. Optional fields are `?T = null`; string enums
   are Zig enums; `any` and property-less objects are `std.json.Value`; a type that contains itself
   holds it through `*const T`.
-- Whole domains: Audits, Browser, DOM, Emulation, Fetch, IO, Input, Inspector, Log, Network, Page,
+- Whole domains: Audits, Browser, DOM, DOMSnapshot, Emulation, Fetch, IO, Input, Inspector, Log, Network, Page,
   Performance, Runtime, Security, Target, WebAuthn (`full_domains` in the generator); other domains only the
   types those use. `protocol.findMethod(name)` knows every command of both files, and
   `Domain.origin()` says whether V8's inspector implements it (js_protocol).
@@ -103,6 +103,42 @@ Fetch.disable stay on the page session.
 - Interception holds a request at the request stage, its answer at the response stage, and
   HTTP-network-or-cache fetch's prompt at the auth stage, in both fetch drivers (the event loop's
   and the blocking one's); ids are Chrome's `interception-job-<job>.<redirects>`.
+
+## CSS and DOMSnapshot (domains/css.zig, css_sheets.zig, css_source.zig, domains/dom_snapshot.zig)
+
+- Blink's InspectorCSSAgent and InspectorStyleSheet (Chrome 157.0.8103.78), compared step by step with
+  Chrome for Testing 157 (tests/devtools/cdp2a_css_chrome_trace_test.zig; harness cdp2a_trace.zig).
+- A bound sheet keeps its text; its source data comes from parsing that text again with Crane's own
+  CSS parser asked for source ranges (css.rules.parseStyleSheetSource, the rule model's SourceSink:
+  Blink's CSSParserObserver) - never a second parser. A page rule finds its source data by Blink's
+  mapping: both rule trees flattened in CSSOM order and matched by serialization (LCS).
+- How the three engines' inspectors get source ranges, and why Crane does it Blink's and WebKit's way:
+  - Blink (inspector_css_parser_observer.cc; InspectorStyleSheet::ParseText, Chrome 157.0.8103.78) and
+    WebKit (Source/WebCore/inspector/InspectorStyleSheet.cpp, `StyleSheetHandler : CSSParserObserver`,
+    CSSParser::parseStyleSheetForInspector and parseDeclarationListForInspector; WebKit main
+    3da0d77f2e06) parse the text again with the engine's own parser and an observer on the PARSER
+    (CSSParserImpl's `observer_`) that hears each rule header, selector, body, property and comment as
+    offsets.
+  - Gecko (mozilla-firefox/firefox main 4be2d223d1d8) keeps only each rule's line and column, set when
+    Stylo parses it (layout/inspector/InspectorUtils.cpp GetRuleLine / GetRuleColumn). Its DevTools
+    server finds the rest by lexing the text again in JavaScript: style-rule.js getRuleText for a rule's
+    body, devtools/shared/css/parsing-utils.js parseDeclarations over InspectorCSSParser tokens for
+    declaration and comment offsets (commented-out declarations included), and
+    InspectorUtils.replaceBlockRuleBodyTextInStylesheet for an edit.
+  - Crane: the observer, because the CSS domain answers with Chrome's ranges for headers, selectors,
+    declarations and disabled declarations, and ranges taken from the parser that built the rules cannot
+    disagree with what it accepted. Gecko's second lexer and declaration splitter is a second parser kept
+    in step with the first; a declaration Stylo drops still gets offsets there. The log sits on the
+    rules Parser, never the Tokenizer that every value parse shares
+    (docs/lessons/architecture-an-observer-a-single-parse-asks-for-lives-in-that-parser-not-the-shared-tokenizer.md).
+- Which sheets a document has is read from the style engine at the document's rendering update and
+  before a command reads them (styleSheetAdded / Removed; CSSOM edits by contents version:
+  styleSheetChanged). Style sheet ids are kept on the sheet (SheetRecord.inspector_id), so DOM's
+  adoptedStyleSheets and CSS name one sheet alike. forcePseudoState reaches selector matching through
+  dom.inspector_probes.forcePseudoState, behind the DOM agents' gate.
+- Geometry - DOMSnapshot's layout tree and text boxes, getBackgroundColors' overlapping boxes,
+  getPlatformFontsForNode - is read only through the layout protocol (docs/platform-protocol.md 6.9):
+  with no renderer every node answers as Blink's does with no layout object.
 
 ## Cookies (cookies.zig, domains/network.zig, domains/storage.zig)
 
