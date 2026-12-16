@@ -31,7 +31,7 @@
 //!     library since queue 276); `sqlite3_*`, `SQLITE_*`.
 //! Exempt: src/platform/ (the facade, the kit, the platforms), build-time code
 //! (tools/, src/webidl/codegen/, src/webidl/parser/, the snapshot generator,
-//! src/main.zig, and the build side of the engine protocol: its build file,
+//! and the build side of the engine protocol: its build file,
 //! each adapter's engine_build.zig and build/ directory, which the configure
 //! step runs), src/webdriver/ while it is a separate executable (decision
 //! 18), tests/, and `test` declarations; synchronisation, allocators,
@@ -67,11 +67,8 @@ pub const transitional_names = [_][]const u8{
     "ClipboardItem",
     "StubClipboardBackend",
     "DeniedClipboardBackend",
-    "PlatformBackend",
-    "platform_backend",
-    "stub_platform_backend",
-    "vtables",
-    "exports",
+    // Recipes step 15's old C ABI (PlatformBackend, platform_backend,
+    // stub_platform_backend, vtables, exports) left the facade: GitHub #519.
 };
 
 /// How a file is held to the boundary.
@@ -93,7 +90,7 @@ pub fn scopeOf(path: []const u8) Scope {
     if (std.mem.startsWith(u8, path, "tests/") or std.mem.startsWith(u8, path, "tools/")) return .facade_rules;
     const build_time = [_][]const u8{ "src/webidl/codegen/", "src/webidl/parser/", "src/webdriver/" };
     for (build_time) |prefix| if (std.mem.startsWith(u8, path, prefix)) return .facade_rules;
-    const entry_files = [_][]const u8{ "src/main.zig", "src/runtime/engines/v8/snapshot_generator.zig" };
+    const entry_files = [_][]const u8{"src/runtime/engines/v8/snapshot_generator.zig"};
     for (entry_files) |file| if (std.mem.eql(u8, path, file)) return .facade_rules;
     if (isEngineBuildFile(path)) return .facade_rules;
     if (std.mem.startsWith(u8, path, "src/")) return .full;
@@ -726,7 +723,6 @@ test "scope: the platform, upstream WPT and this tool are not scanned; build-tim
     try testing.expectEqual(Scope.facade_rules, scopeOf("src/webdriver/server.zig"));
     try testing.expectEqual(Scope.facade_rules, scopeOf("src/webidl/codegen/writer.zig"));
     try testing.expectEqual(Scope.facade_rules, scopeOf("src/webidl/parser/lexer.zig"));
-    try testing.expectEqual(Scope.facade_rules, scopeOf("src/main.zig"));
     try testing.expectEqual(Scope.facade_rules, scopeOf("src/runtime/engines/v8/snapshot_generator.zig"));
     try testing.expectEqual(Scope.full, scopeOf("src/fetch/network/curl_backend.zig"));
     try testing.expectEqual(Scope.full, scopeOf("src/runtime/engines/v8/context_manager.zig"));
