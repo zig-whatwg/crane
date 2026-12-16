@@ -107,8 +107,9 @@ pub const Context = struct {
     crash_jar_owned: bool = false,
     /// This renderer's Browser ended with its last target (GH #196): a
     /// renderer with no tab, frame or worker holds no thread and no engine
-    /// instance, as Chrome's renderer process ends with its last frame
-    /// (RenderProcessHostImpl::Cleanup). Its host and side stand ended, as a
+    /// instance, as a content process ends with its last page in all three
+    /// browsers (Server.retireIfUnused compares Blink's, Gecko's and
+    /// WebKit's). Its host and side stand ended, as a
     /// crashed one's do, until the context's next tab - or a command that
     /// needs its Browser - revives it (Server.reviveRenderer). The context's
     /// web state is its Profile's, which outlives it.

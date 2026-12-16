@@ -677,13 +677,18 @@ pub const Servers = if (devtools.enabled) struct {
 /// The daemon's end, once SIGINT, SIGTERM or Browser.close woke it, up to
 /// its Browser's. First every page ends - its Browser's and every Browser
 /// the DevTools server made (BrowserHost.endPages, Server.endPages: each
-/// agent killed, each Browser ended without a word) - as a browser
-/// terminates its renderers at shutdown and never waits for their script:
+/// agent killed, each Browser ended without a word) - as a browser ends its
+/// content processes at shutdown and never waits for their script:
 /// headless Chrome's SIGINT handler destroys its browser contexts
 /// (headless_browser_main_parts_posix.cc BrowserShutdownHandler ->
 /// HeadlessBrowserImpl::Shutdown) and each renderer process is terminated
 /// (child_process_launcher.cc ~ChildProcessLauncher ->
-/// ForceNormalProcessTerminationSync; chromium 354778f756b8). Then the MCP
+/// ForceNormalProcessTerminationSync; chromium 354778f756b8); Gecko cancels
+/// content script first (ContentParent::SignalImpendingShutdownToContentJS)
+/// and kills a child only after 20 s; WebKit's WebContent process exits
+/// from its connection's queue when the UI process goes (WebProcess.cpp
+/// callExit). BrowserHost.endPages says why Crane, a thread per Browser,
+/// takes Gecko's way. Then the MCP
 /// server stops, then the DevTools server - each taken out of `servers` -
 /// none of them waiting on a page any more. Then its caller lets the logger
 /// go of the Browser (Logger.detach) and stops the Browser

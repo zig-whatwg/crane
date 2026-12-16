@@ -159,8 +159,11 @@ pub const BrowserHost = struct {
     /// command is dropped (error.BrowserGone), as after a crash, until `stop`
     /// joins the thread and frees the host. For a host whose Browser goes
     /// before another takes its place: DevTools' renderer of a context whose
-    /// last tab closed, as Chrome ends a renderer process with its last frame
-    /// (RenderProcessHostImpl::Cleanup; GH #196). Not from the Browser's own
+    /// last tab closed, as each browser ends a content process with its last
+    /// page (Blink's RenderProcessHostImpl::Cleanup, Gecko's
+    /// ContentParent::MaybeBeginShutDown, WebKit's
+    /// WebProcessProxy::maybeShutDown; Server.retireIfUnused compares them;
+    /// GH #196). Not from the Browser's own
     /// thread; at once when the Browser has ended already.
     pub fn end(self: *BrowserHost) void {
         invariant.assert(!self.isBrowserThread(), @src());
@@ -176,17 +179,38 @@ pub const BrowserHost = struct {
         self.ended.wait();
     }
 
-    /// End the Browser's pages for good, as a browser terminates its
-    /// renderer processes at shutdown: Chrome's browser process never waits
-    /// for a page's script then - headless Chrome's SIGINT handler destroys
-    /// its browser contexts on the UI thread (headless/lib/browser/
-    /// headless_browser_main_parts_posix.cc BrowserShutdownHandler ->
-    /// HeadlessBrowserImpl::Shutdown), and each renderer process is
-    /// terminated, its script with it (content/browser/
-    /// child_process_launcher.cc ~ChildProcessLauncher ->
-    /// ForceNormalProcessTerminationSync: process.Terminate(
-    /// RESULT_CODE_NORMAL_EXIT), never counted a crash; chromium
-    /// 354778f756b8). The Browser's agent is killed (engine.killAgent): the
+    /// End the Browser's pages for good, as a browser ends its content
+    /// processes at shutdown, none of the three waiting for a page's script:
+    /// - Blink: headless Chrome's SIGINT handler destroys its browser
+    ///   contexts on the UI thread (headless/lib/browser/
+    ///   headless_browser_main_parts_posix.cc BrowserShutdownHandler ->
+    ///   HeadlessBrowserImpl::Shutdown), and each renderer process is
+    ///   terminated, its script with it (content/browser/
+    ///   child_process_launcher.cc ~ChildProcessLauncher ->
+    ///   ForceNormalProcessTerminationSync: process.Terminate(
+    ///   RESULT_CODE_NORMAL_EXIT), never counted a crash; chromium
+    ///   354778f756b8).
+    /// - Gecko: the parent first cancels the content script from another
+    ///   thread - the child's hang-monitor thread calls
+    ///   JS_RequestInterruptCallback and HangMonitorChild::InterruptCallback
+    ///   returns false for content script (dom/ipc/ContentParent.cpp
+    ///   SignalImpendingShutdownToContentJS; dom.abort_script_on_child_
+    ///   shutdown, true by default) - then sends Shutdown, and kills the
+    ///   process only after dom.ipc.tabs.shutdownTimeoutSecs, 20 s
+    ///   (ForceKillTimerCallback -> KillHard("ShutDownKill"); firefox
+    ///   4be2d223d1d8).
+    /// - WebKit: a WebContent process exits from its IPC connection's queue
+    ///   once the UI process's connection closes, "in case the main thread
+    ///   is unresponsive" (Source/WebKit/WebProcess/WebProcess.cpp
+    ///   initializeConnection, callExit; GTK and WPE let the main thread
+    ///   exit under a 10 s watchdog; WebKit 3da0d77f2e06).
+    /// Crane's pages run on a Browser's thread, not in a process of their
+    /// own, and a thread cannot be ended from outside without skipping its
+    /// teardown (its heap, its agent, its trees), so Crane takes Gecko's
+    /// design: the script is ended from another thread, for good, and the
+    /// Browser's thread then runs its ordinary end - with no kill timer,
+    /// since killed script never runs again and the end runs none.
+    /// The Browser's agent is killed (engine.killAgent): the
     /// script running now ends - a microtask checkpoint with it - and no
     /// task, timer, microtask or engine task of the pages runs again; a
     /// dialog or debugger pause ends unanswered. The Browser's thread then

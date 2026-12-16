@@ -123,7 +123,11 @@ pub const Event = union(enum) {
     /// while its tabs are still listed. No crash: Chrome terminates its
     /// renderers at shutdown with RESULT_CODE_NORMAL_EXIT
     /// (content/browser/child_process_launcher_helper_{linux,mac}.cc
-    /// ForceNormalProcessTerminationSync) and tells DevTools nothing of it.
+    /// ForceNormalProcessTerminationSync) and tells DevTools nothing of it;
+    /// Gecko's content script cancelled at shutdown
+    /// (HangMonitorChild::InterruptCallback) and WebKit's WebContent exit at
+    /// its connection's close (WebProcess.cpp callExit, EXIT_SUCCESS) are no
+    /// crash either.
     /// The Browser runs no script from here on, and every command posted to
     /// it from here on is dropped: a listener that keeps state on the
     /// Browser's thread lets it go now (DevTools' BrowserSide uninstalls, as

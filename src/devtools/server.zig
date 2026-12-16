@@ -809,11 +809,27 @@ pub const Server = struct {
 
     /// Devtools thread: `context`'s renderer has no target left - no tab,
     /// made or pending, no frame, no worker - so its Browser ends: its
-    /// thread, its engine instance, its heap. Chrome ends a renderer process
-    /// the same way once no frame, keep-alive, worker or navigation refers to
-    /// it, and keeps the browser context's state in the browser process
-    /// (content/browser/renderer_host/render_process_host_impl.cc,
-    /// RenderProcessHostImpl::Cleanup; chromium 354778f756b8). A client that
+    /// thread, its engine instance, its heap. All three browsers end an
+    /// unused content process, and none keeps the session's web state in
+    /// it (cookies and storage are the browser process's, Gecko's parent's,
+    /// WebKit's network process's):
+    /// - Blink, once no frame, keep-alive, worker or navigation refers to it
+    ///   (content/browser/renderer_host/render_process_host_impl.cc,
+    ///   RenderProcessHostImpl::Cleanup; chromium 354778f756b8);
+    /// - Gecko, once no tab keeps it alive (dom/ipc/ContentParent.cpp
+    ///   MaybeBeginShutDown: mKeepAlivesPerBrowserId empty), at once by
+    ///   default (dom.ipc.processReuse.unusedGraceMs 0); a pool is kept only
+    ///   where dom.ipc.keepProcessesAlive.<type> says, which all.js sets for
+    ///   privileged about: pages alone (firefox 4be2d223d1d8);
+    /// - WebKit, once it has no page, suspended or provisional page, frame
+    ///   or service worker (Source/WebKit/UIProcess/WebProcessProxy.cpp
+    ///   maybeShutDown, canTerminateAuxiliaryProcess), unless the client
+    ///   opted into the WebProcessCache (usesWebProcessCache, false by
+    ///   default; Safari's, up to 30 min on Cocoa; WebKit 3da0d77f2e06).
+    /// Crane's renderer is a Browser - a thread with its own engine instance
+    /// and heap - whose context's web state is its Profile's, so ending it
+    /// loses nothing, as in all three; a cache of ended renderers, Safari's
+    /// opt-in, would keep exactly what GH #196 is about. A client that
     /// opens pages in fresh contexts and never disposes them -
     /// chrome-devtools-mcp's isolated contexts - kept a Browser for every
     /// context it ever used (GH #196). The record stays, `retired`; the
@@ -821,7 +837,8 @@ pub const Server = struct {
     /// `reviveRenderer`). Only a renderer the server made, of a context whose
     /// web state is its Profile's (which outlives it): never the embedder's,
     /// nor during a shutdown, nor while a tab whose making was cancelled is
-    /// still to be made and closed on it. At once, with no delay: Chrome
+    /// still to be made and closed on it. At once, with no delay, as Gecko's
+    /// default and WebKit's without a cache: Chrome
     /// delays a renderer's end only for a deleted SUBFRAME, for same-site
     /// reuse by a later subframe (render_frame_host_impl.cc: DelayProcessShutdown
     /// only `if (!is_main_frame() && IsActive())`, kSubframeProcessShutdownDelay
