@@ -28,7 +28,7 @@ test "TAB_CREATED and TAB_DESTROYED, with struct_size, the context and the opene
 }
 
 test "TAB_CREATED names the URL the tab's first navigation goes to" {
-    // Waits for its issue: TAB_CREATED's url is always about:blank.
+    // Waits for GitHub #535: TAB_CREATED's url is always about:blank.
     // When it is fixed: try run(&crane_c_case_events_tab_created_names_its_first_url);
     _ = &crane_c_case_events_tab_created_names_its_first_url;
     return error.SkipZigTest;
@@ -51,7 +51,7 @@ test "NAVIGATION_SAME_DOCUMENT for a fragment, pushState, replaceState and a tra
 }
 
 test "NAVIGATION_SAME_DOCUMENT for the navigation API's intercept()" {
-    // Waits for its issue: an intercepted navigation is reported as a push.
+    // Waits for GitHub #533: an intercepted navigation is reported as a push.
     // When it is fixed: try run(&crane_c_case_events_same_document_intercept);
     _ = &crane_c_case_events_same_document_intercept;
     return error.SkipZigTest;
@@ -62,14 +62,14 @@ test "NAVIGATION_READY's outcomes: no document for a 204, a download, a network 
 }
 
 test "NAVIGATION_ABORTED superseded: the page navigates again while a navigation waits for its response" {
-    // Waits for its issue: a replaced navigation is reported stopped.
+    // Waits for GitHub #531: a replaced navigation is reported stopped.
     // When it is fixed: try run(&crane_c_case_events_aborted_superseded_by_the_page);
     _ = &crane_c_case_events_aborted_superseded_by_the_page;
     return error.SkipZigTest;
 }
 
 test "NAVIGATION_ABORTED superseded: the embedder navigates again while a navigation waits for its response" {
-    // Waits for its issue: a replaced navigation is reported stopped.
+    // Waits for GitHub #531: a replaced navigation is reported stopped.
     // When it is fixed: try run(&crane_c_case_events_aborted_superseded_by_the_embedder);
     _ = &crane_c_case_events_aborted_superseded_by_the_embedder;
     return error.SkipZigTest;
@@ -80,23 +80,22 @@ test "NAVIGATION_ABORTED stopped: window.stop() while a navigation waits for its
 }
 
 test "NAVIGATION_ABORTED navigable gone: the tab closed while a navigation waits for its response" {
-    // Waits for its issue: a navigation whose tab closes is reported stopped.
+    // Waits for GitHub #531: a navigation whose tab closes is reported stopped.
     // When it is fixed: try run(&crane_c_case_events_aborted_navigable_gone);
     _ = &crane_c_case_events_aborted_navigable_gone;
     return error.SkipZigTest;
 }
 
 test "NAVIGATION_ABORTED canceled by beforeunload: the embedder answers the page's prompt with stay" {
-    // Waits for its issue: canceling beforeunload on an embedder's navigation is a use after free (the process aborts).
-    // When it is fixed: try run(&crane_c_case_events_aborted_canceled_by_beforeunload);
-    _ = &crane_c_case_events_aborted_canceled_by_beforeunload;
-    return error.SkipZigTest;
+    // GitHub #530: canceling beforeunload on an embedder's navigation read
+    // the ended navigation's record after its free.
+    try run(&crane_c_case_events_aborted_canceled_by_beforeunload);
 }
 
 test "NAVIGATION_ABORTED blocked: a navigation refused before its request" {
-    // CRANE_ABORT_BLOCKED is declared by crane.h, and nothing emits it yet:
-    // the navigation observer's only abort site never picks it. Its own
-    // issue; this test waits for it (no case is written until the engine
+    // GitHub #532: CRANE_ABORT_BLOCKED is declared by crane.h, and nothing
+    // emits it yet: the navigation observer's only abort site never picks
+    // it. This test waits for it (no case is written until the engine
     // reports the reason).
     return error.SkipZigTest;
 }
@@ -114,7 +113,7 @@ test "a popup's page shown again from the back/forward cache commits with CRANE_
 }
 
 test "an embedder tab's page shown again from the back/forward cache commits with CRANE_COMMITTED_RESTORED" {
-    // Waits for its issue: an embedder tab's page is never restored from the back/forward cache.
+    // Waits for GitHub #534: an embedder tab's page is never restored from the back/forward cache.
     // When it is fixed: try run(&crane_c_case_events_restored_in_an_embedder_tab);
     _ = &crane_c_case_events_restored_in_an_embedder_tab;
     return error.SkipZigTest;
