@@ -379,6 +379,9 @@ pub fn installHooks() void {
     @import("dom").update_the_rendering.installStep(.fullscreen, &fullscreenStep);
     @import("dom").mutation.registerRemovingStepsCallback(&@import("html").fullscreen.removingSteps) catch @panic("fullscreen removing steps allocation");
     @import("dom").unloading_cleanup.installDocumentOnly(&@import("html").fullscreen.unloadingCleanup);
+    // The platform's layout of a document ends with it (protocol 6.9
+    // discardLayout; html.platform_state).
+    @import("dom").unloading_cleanup.installDocumentOnly(&@import("html").platform_state.unloadingCleanup);
     @import("dom").visibility_state.install(.{ .update = &updateVisibilityStateFromHook, .set_initial = &setInitialVisibilityStateFromHook });
     // The selector matchers ask whether an element matches :focus,
     // :focus-within and :focus-visible through this one (html.focus, which

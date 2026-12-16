@@ -201,21 +201,20 @@ pub fn browserClockOf(realm: runtime.Context) platform.BrowserClock {
     return platform.browserClock(browser);
 }
 
-/// The platform owner installs the style provider once, at process start,
-/// and the end of a document's layout (protocol 6.9 discardLayout).
+/// The platform owner installs the style provider once, at process start.
 pub fn installHooks() void {
     @import("dom").style.environment_variables.install(.{
         .value = &environmentValue,
         .revision = &environmentRevision,
     });
-    if (platform.capabilities.layout != .unsupported) dom.unloading_cleanup.installDocumentOnly(&discardLayoutOf);
 }
 
 /// An unloading document cleanup step (HTML 7.5.x "unload" / "destroy a
 /// document"): `realm`'s document is going, and with it what the platform's
 /// layout keeps for it (protocol 6.9 discardLayout; geo-design 2.3) - the
-/// point that ends its style engine too, never a collector.
-fn discardLayoutOf(realm: runtime.Context) void {
+/// point that ends its style engine too, never a collector. Document's
+/// process hooks install it beside fullscreen's (a document's alone).
+pub fn unloadingCleanup(realm: runtime.Context) void {
     if (platform.capabilities.layout == .unsupported) return;
     const browser = of(realm) orelse return;
     const window = dom.global_settings.liveGlobalOf(realm) orelse return;
