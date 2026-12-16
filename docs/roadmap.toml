@@ -1010,7 +1010,9 @@ why = """The user, 2026-11-21: CDP split in two; part 2 (0.2) is the breadth bey
 punted framework suites need."""
 done_when = """DOMSnapshot, the CSS domain, Storage, Emulation beyond the basics, Debugger, \
 Profiler, Tracing and the remaining domains Puppeteer/Playwright/chromedp users rely on."""
-progress = []
+progress = [
+  "lane cdp2a batch A (2026-12-15): DOMSnapshot (GH #503) equal to Chrome for Testing 157 on all 12 steps of its raw-CDP differential (layout tree, text boxes and scroll/content sizes through the layout protocol only: none until a renderer, #53; one ruled deviation, #54); the CSS domain (GH #504) rebuilt as Blink's InspectorCSSAgent over the CSS parser's own source ranges, equal on 68 of 69 steps; batch B (#504): resolveValues, fontsUpdated, running-animation styles, forceStartingStyle's effect",
+]
 
   [[infra.items]]
   name = "Domains beyond part 1"
