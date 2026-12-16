@@ -20,6 +20,7 @@ const PageSession = @import("page_session.zig").PageSession;
 const dom_domain = @import("domains/dom.zig");
 const accessibility_domain = @import("domains/accessibility.zig");
 const css_domain = @import("domains/css.zig");
+const dom_snapshot_domain = @import("domains/dom_snapshot.zig");
 
 /// How many DOM agents are enabled in the process (the probes' gate).
 pub fn enabledAgentCount() u32 {
@@ -67,6 +68,25 @@ pub fn registerAccessibility(side: *BrowserSide, session: *PageSession) std.mem.
 pub fn unregisterAccessibility(side: *BrowserSide, session: *PageSession) void {
     for (side.ax_agents.sessions.items, 0..) |s, i| if (s == session) {
         _ = side.ax_agents.sessions.orderedRemove(i);
+        inspector_probes.agentDisabled();
+        return;
+    };
+}
+
+/// `session`'s DOMSnapshot agent was enabled: it hears the insertion and
+/// character data probes (Blink: InspectorDOMSnapshotAgent::EnableAndReset
+/// -> AddInspectorDOMSnapshotAgent), behind the same gate (lane cdp2a,
+/// GitHub #503).
+pub fn registerSnapshot(side: *BrowserSide, session: *PageSession) std.mem.Allocator.Error!void {
+    try side.snapshot_agents.sessions.append(side.allocator, session);
+    inspector_probes.agentEnabled();
+}
+
+/// `session`'s DOMSnapshot agent was disabled, or its session is ending
+/// (RemoveInspectorDOMSnapshotAgent).
+pub fn unregisterSnapshot(side: *BrowserSide, session: *PageSession) void {
+    for (side.snapshot_agents.sessions.items, 0..) |s, i| if (s == session) {
+        _ = side.snapshot_agents.sessions.orderedRemove(i);
         inspector_probes.agentDisabled();
         return;
     };
@@ -147,12 +167,22 @@ fn axAgentsOf(context: *anyopaque, buffer: []*PageSession) []*PageSession {
     return buffer[0..n];
 }
 
+/// The DOMSnapshot agents a probe goes to, a copy as `agentsOf`'s.
+fn snapshotAgentsOf(context: *anyopaque, buffer: []*PageSession) []*PageSession {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    const sessions = side.snapshot_agents.sessions.items;
+    const n = @min(sessions.len, buffer.len);
+    @memcpy(buffer[0..n], sessions[0..n]);
+    return buffer[0..n];
+}
+
 const max_agents = 64;
 
 fn didInsertDOMNode(context: *anyopaque, node: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
     for (agentsOf(context, &buffer)) |session| dom_domain.didInsertDOMNode(session, node);
     for (axAgentsOf(context, &buffer)) |session| accessibility_domain.didInsertDOMNode(session, node);
+    for (snapshotAgentsOf(context, &buffer)) |session| dom_snapshot_domain.didInsertDOMNode(session, node);
 }
 
 fn willRemoveDOMNode(context: *anyopaque, node: *runtime.Instance) void {
@@ -171,6 +201,7 @@ fn characterDataModified(context: *anyopaque, node: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
     for (agentsOf(context, &buffer)) |session| dom_domain.characterDataModified(session, node);
     for (axAgentsOf(context, &buffer)) |session| accessibility_domain.characterDataModified(session, node);
+    for (snapshotAgentsOf(context, &buffer)) |session| dom_snapshot_domain.characterDataModified(session, node);
 }
 
 fn didInvalidateStyleAttr(context: *anyopaque, element: *runtime.Instance) void {

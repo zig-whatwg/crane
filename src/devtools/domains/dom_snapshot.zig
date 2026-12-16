@@ -34,6 +34,7 @@ const frames = @import("../frames.zig");
 const contexts = @import("../contexts.zig");
 const NodeIds = @import("../node_ids.zig").NodeIds;
 const dom_domain = @import("dom.zig");
+const dom_events = @import("../dom_events.zig");
 
 const S = protocol.DOMSnapshot;
 const D = protocol.DOM;
@@ -60,7 +61,9 @@ fn clearOrigins(session: *PageSession) void {
 
 /// The session ends: its map goes.
 pub fn sessionEnded(session: *PageSession) void {
-    session.states.DOMSnapshot.enabled = false;
+    const s = &session.states.DOMSnapshot;
+    if (s.enabled) if (session.side) |side| dom_events.unregisterSnapshot(side, session);
+    s.enabled = false;
     clearOrigins(session);
 }
 
@@ -71,6 +74,7 @@ pub fn enable(session: *PageSession, params: S.enable.Params) !S.enable.Result {
     const s = &session.states.DOMSnapshot;
     if (s.enabled) return .{};
     clearOrigins(session);
+    if (session.side) |side| try dom_events.registerSnapshot(side, session);
     s.enabled = true;
     return .{};
 }
@@ -81,6 +85,7 @@ pub fn disable(session: *PageSession, params: S.disable.Params) !S.disable.Resul
     _ = params;
     const s = &session.states.DOMSnapshot;
     if (!s.enabled) return session.fail("DOM snapshot agent hasn't been enabled.");
+    if (session.side) |side| dom_events.unregisterSnapshot(side, session);
     s.enabled = false;
     clearOrigins(session);
     return .{};
