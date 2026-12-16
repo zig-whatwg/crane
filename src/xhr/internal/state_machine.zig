@@ -619,6 +619,42 @@ test "State - setClient keeps its own clone of the client's policy container" {
 
 fn testReport(_: *anyopaque, _: *const fetch.internal.CspViolation) void {}
 
+fn testRoute(_: *anyopaque, _: *const fetch.internal.InternalRequest) ?*fetch.internal.document_resources.Entry {
+    return null;
+}
+fn testIntegrityReport(_: *anyopaque, _: *const fetch.internal.request.IntegrityViolation) void {}
+fn testCoepReport(_: *anyopaque, _: *const fetch.internal.request.CoepViolation) void {}
+
+test "State - setClient keeps every field of the client it does not copy: the document's preloads, the cross-site ancestor bit and the SRI and COEP reporters (GH #395)" {
+    const allocator = std.testing.allocator;
+    var state = XMLHttpRequestState.init(allocator);
+    defer state.deinit();
+    var document: u8 = 0;
+    var global: u8 = 0;
+    try state.setClient(.{
+        .has_cross_site_ancestor = true,
+        .document_resources = .{ .context = &document, .consume = &testRoute, .register = &testRoute },
+        .integrity_violation_reporter = .{ .context = &global, .report = &testIntegrityReport },
+        .coep_violation_reporter = .{ .context = &global, .report = &testCoepReport },
+    });
+    // Fetch step 11 reaches the client's document's map of preloaded
+    // resources through it: an XHR that follows a link rel=preload of its
+    // key is answered by the preload (preload/preload-xhr.html).
+    const route = state.client.document_resources orelse return error.TestExpectedRoute;
+    try std.testing.expect(route.context == @as(*anyopaque, &document));
+    try std.testing.expect(state.client.has_cross_site_ancestor);
+    const integrity = state.client.integrity_violation_reporter orelse return error.TestExpectedIntegrityReporter;
+    try std.testing.expect(integrity.context == @as(*anyopaque, &global));
+    const coep = state.client.coep_violation_reporter orelse return error.TestExpectedCoepReporter;
+    try std.testing.expect(coep.context == @as(*anyopaque, &global));
+    // A client with none leaves none.
+    try state.setClient(.{});
+    try std.testing.expect(state.client.document_resources == null);
+    try std.testing.expect(!state.client.has_cross_site_ancestor);
+    try std.testing.expect(state.client.integrity_violation_reporter == null);
+    try std.testing.expect(state.client.coep_violation_reporter == null);
+}
+
 test "State - setClient keeps the client's CSP violation reporter" {
     const allocator = std.testing.allocator;
     var state = XMLHttpRequestState.init(allocator);
