@@ -26,6 +26,7 @@ pub const NetworkContext = @import("../network/network_context.zig").NetworkCont
 pub const CapturedBlobEntry = @import("url_record").URLRecord.BlobEntry;
 
 const fetch_timing = @import("fetch_timing.zig");
+const UserAgentMetadata = @import("user_agent.zig").Metadata;
 const load_priority = @import("load_priority.zig");
 
 /// What a request's client hears of the request's timing once its response
@@ -399,6 +400,9 @@ pub const OverrideSnapshot = struct {
     accept_language: ?[]const u8 = null,
     extra_headers: []const ExtraHeader = &.{},
     network_rules: []const NetworkRule = &.{},
+    /// The user agent override's client hints (`setUserAgentMetadata`);
+    /// read only with `user_agent`.
+    user_agent_metadata: ?*UserAgentMetadata = null,
 
     /// A copy of the given override, or null when it overrides nothing.
     pub fn create(allocator: Allocator, user_agent: ?[]const u8, accept_language: ?[]const u8, extra_headers: []const ExtraHeader) Allocator.Error!?*OverrideSnapshot {
@@ -443,10 +447,22 @@ pub const OverrideSnapshot = struct {
     }
 
     pub fn clone(self: *const OverrideSnapshot, allocator: Allocator) Allocator.Error!?*OverrideSnapshot {
-        return createWithNetwork(allocator, self.user_agent, self.accept_language, self.extra_headers, self.network_rules);
+        const copy = (try createWithNetwork(allocator, self.user_agent, self.accept_language, self.extra_headers, self.network_rules)) orelse return null;
+        errdefer copy.destroy(allocator);
+        try copy.setUserAgentMetadata(allocator, self.user_agent_metadata);
+        return copy;
+    }
+
+    /// Replace the snapshot's client hints with a copy of `metadata` (null:
+    /// none).
+    pub fn setUserAgentMetadata(self: *OverrideSnapshot, allocator: Allocator, metadata: ?*const UserAgentMetadata) Allocator.Error!void {
+        const copy = if (metadata) |given| try given.clone(allocator) else null;
+        if (self.user_agent_metadata) |old| old.destroy(allocator);
+        self.user_agent_metadata = copy;
     }
 
     pub fn destroy(self: *OverrideSnapshot, allocator: Allocator) void {
+        if (self.user_agent_metadata) |metadata| metadata.destroy(allocator);
         if (self.user_agent) |ua| allocator.free(ua);
         if (self.accept_language) |al| allocator.free(al);
         for (self.extra_headers) |header| {
@@ -969,6 +985,15 @@ pub const InternalRequest = struct {
         const copy = try OverrideSnapshot.createWithNetwork(self.allocator, user_agent, accept_language, extra_headers, network_rules);
         if (self.override_snapshot) |old| old.destroy(self.allocator);
         self.override_snapshot = copy;
+    }
+
+    /// Give `override_snapshot` a copy of the override's client hints
+    /// (`metadata`; null: none). A snapshot holds them only with a user
+    /// agent, so nothing is kept when there is none.
+    pub fn setOverrideSnapshotUserAgentMetadata(self: *Self, metadata: ?*const UserAgentMetadata) Allocator.Error!void {
+        const snapshot = self.override_snapshot orelse return;
+        if (snapshot.user_agent == null) return;
+        try snapshot.setUserAgentMetadata(self.allocator, metadata);
     }
 
     /// Deinitialize the request.

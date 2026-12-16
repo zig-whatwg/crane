@@ -33,6 +33,7 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
         const overrides = &bc.getTop().host_overrides;
         return .{
             .user_agent = overrides.user_agent,
+            .user_agent_metadata = overrides.user_agent_metadata,
             .accept_language = overrides.accept_language,
             .extra_headers = overrides.extra_headers,
             .network_rules = overrides.network_rules,
@@ -79,6 +80,7 @@ pub fn ofNavigable(navigable: *dom.browser_state.BrowsingContext) http_fetch.Use
     const overrides = &navigable.getTop().host_overrides;
     return .{
         .user_agent = overrides.user_agent,
+        .user_agent_metadata = overrides.user_agent_metadata,
         .accept_language = overrides.accept_language,
         .extra_headers = overrides.extra_headers,
         .network_rules = overrides.network_rules,
