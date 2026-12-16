@@ -3194,6 +3194,16 @@ test "protocol: this build's threshold - a page that leaves more than it behind 
         std.testing.allocator.free(made);
     }
     try std.testing.expect(heapHeld() >= threshold + 4 * megabyte);
+    // V8 has compiled that loop in the background (TurboFan, Maglev): a
+    // compile job still running when the page is left holds its function, its
+    // context and so the whole page, through its persistent handles, until it
+    // ends - and the navigation's collection takes nothing (GitHub #542: once
+    // in a loaded run, "V8 still holds 23228 KB"; with V8's
+    // --concurrent-recompilation-delay=1500 in every run, and none with
+    // --no-concurrent-recompilation). The claim here is what the collection
+    // takes of a page nothing holds, so no job is left in flight. Whether the
+    // navigation's collection itself should wait for such jobs is GitHub #546.
+    ffi.v8_test_Isolate_FinishConcurrentCompiles(test_isolate.?);
 
     var host_c: WindowHost = .{};
     const c = try navigate(b, &host_c);
