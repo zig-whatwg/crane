@@ -372,7 +372,9 @@ pub const Builder = struct {
         if (eql(u8, local, "canvas")) return .canvas;
         if (eql(u8, local, "iframe")) return .iframe;
         if (eql(u8, local, "embed")) return .embed;
-        if (eql(u8, local, "object")) return .object;
+        // HTML 15.4.1: an object is replaced unless it represents its
+        // nested content, which lays out as an ordinary element.
+        if (eql(u8, local, "object")) return if (self.reader.naturalSize(node).nested_content) .no else .object;
         if (eql(u8, local, "audio")) return .audio;
         if (eql(u8, local, "textarea")) return .textarea;
         if (eql(u8, local, "select")) return .select;

@@ -1959,6 +1959,10 @@ pub const NaturalSize = extern struct {
     width: f64 = 0,
     height: f64 = 0,
     ratio: f64 = 0,
+    /// An object element that represents its nested content (its fallback):
+    /// an ordinary element whose children are laid out, not a replaced box
+    /// (HTML 15.4.1).
+    nested_content: bool = false,
 };
 
 pub const QuirksMode = enum(u8) { no_quirks = 0, quirks = 1, limited_quirks = 2 };

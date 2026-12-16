@@ -355,6 +355,7 @@ pub const focus_matching = @import("focus_matching.zig");
 /// files, a DataTransfer's files): the hook FileList installs.
 pub const file_lists = @import("file_lists.zig");
 pub const rect_lists = @import("rect_lists.zig");
+pub const embedded_rendering = @import("embedded_rendering.zig");
 /// A Touch's unadjusted target and its place in a TouchEvent's touch target
 /// list (DOM 2.2, Touch Events "Retargeting"): the hook Touch installs.
 pub const touch_points = @import("touch_points.zig");

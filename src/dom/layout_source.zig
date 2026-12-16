@@ -44,6 +44,7 @@ const document_internals = @import("document_internals.zig");
 const character_data = @import("character_data.zig");
 const image_sources = @import("image_sources.zig");
 const html_pseudo_classes = @import("html_pseudo_classes.zig");
+const embedded_rendering = @import("embedded_rendering.zig");
 
 const Instance = runtime.Instance;
 pub const LayoutNode = platform.LayoutNode;
@@ -328,6 +329,7 @@ fn naturalSize(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Natur
     const resolved = sourceOf(context).resolveId(id) orelse return .{};
     if (resolved.pseudo != .none) return .{};
     const data = element_data.of(resolved.node) orelse return .{};
+    if (std.mem.eql(u8, data.localName(), "object")) return .{ .nested_content = embedded_rendering.representsNestedContent(resolved.node) };
     if (!std.mem.eql(u8, data.localName(), "img")) return .{};
     return switch (image_sources.imageUsability(resolved.node)) {
         .good => |source| .{ .has_width = true, .has_height = true, .width = @floatFromInt(source.width), .height = @floatFromInt(source.height) },
