@@ -6436,6 +6436,30 @@ pub fn build(b: *std.Build) void {
     // tools/mcp_diff/ (finishTestVerify).
     test_step.dependOn(&addSuiteRun(b, launch, mcp_diff_tests, "tools-mcp_diff", null).step);
 
+    // The approximate-geometry measurement harness (tools/geo_compare/,
+    // lane geo1, GitHub #53; design tmp/plans/geo-design.md): a corpus of
+    // local pages read over CDP in a reference browser and in Crane
+    // (getBoundingClientRect, elementFromPoint), scored per element and per
+    // feature. A tool: std only, with perf_bench's WebSocket CDP client and
+    // fw_matrix's static server.
+    const geo_compare_module = b.createModule(.{
+        .root_source_file = b.path("tools/geo_compare/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{
+            .{ .name = "fw_server", .module = b.createModule(.{ .root_source_file = b.path("tools/fw_matrix/server.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            .{ .name = "cdp_ws", .module = b.createModule(.{ .root_source_file = b.path("tools/perf_bench/cdp.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+        },
+    });
+    const geo_compare_exe = b.addExecutable(.{ .name = "geo_compare", .root_module = geo_compare_module });
+    b.step("geo-compare", "Build the approximate-geometry harness alone (zig-out/bin/geo_compare)").dependOn(&b.addInstallArtifact(geo_compare_exe, .{}).step);
+    const geo_compare_tests = b.addTest(.{ .root_module = geo_compare_module });
+    // Its files are verified from this executable, the one rooted in
+    // tools/geo_compare/ (finishTestVerify).
+    const run_geo_compare_tests = addSuiteRun(b, launch, geo_compare_tests, "tools-geo_compare", null);
+    test_step.dependOn(&run_geo_compare_tests.step);
+    b.step("geo-compare-test", "Run tools/geo_compare's tests alone").dependOn(&run_geo_compare_tests.step);
+
     // tools/build_probe.zig: what the configure would ask the machine, asked
     // at make time.
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = build_probe_module }), "tools-build_probe", null).step);
