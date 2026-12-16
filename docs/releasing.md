@@ -26,6 +26,8 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 
 ## Versions
 
+**Semantic versioning is for now only** (the user, 2026-12-16 10:12 AM ET: "when we get closer to 1.0 or for 1.0 we're going to abandon the semantic versioning of Crane. Being a browser that should remain backwards compatible 'forever' means that we cannot really follow semver. For now semver is fine"). A browser keeps old pages working indefinitely, so a "breaking change" major version does not fit it. The scheme that replaces semver is decided near or at 1.0; until then, versions stay `X.Y.Z`.
+
 `build.zig.zon`'s `.version` is Crane's version, written nowhere else (the user, 2026-12-15 3:37 AM ET: "there should be one version string in build.zig.zon and it should be used everywhere that needs a version number"). build.zig reads it (`package_version`) and hands it on; `zig build lint-version-literals` (part of `zig build test`; [`tools/lint_version_literals.zig`](../tools/lint_version_literals.zig)) fails when the version - `X.Y.Z`, or the user agent's `Crane/X.Y` - is written as a literal anywhere in build.zig, the installer, `src/`, `tools/`, `tests/` or `include/`, except a line [`tools/version_literals_allowlist.txt`](../tools/version_literals_allowlist.txt) lists as another program's version. **A version bump is one edit, to build.zig.zon; the lint proves nothing else needs changing.**
 
 | What states it | Where | A release reads | A nightly reads |
