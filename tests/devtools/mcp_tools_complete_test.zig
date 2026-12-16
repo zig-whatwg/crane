@@ -128,9 +128,8 @@ test "click_at with --experimentalVision clicks what the renderer's estimated bo
     // A click at a point outside the button reaches no listener of it.
     const outside = try h.tool("click_at", "{\"pageId\":1,\"x\":300,\"y\":300}");
     try testing.expect(!outside.is_error);
-    // The clicks' coordinates (clientX/clientY) are not checked: Crane's
-    // pointer events carry 0 there until the input layer takes the point
-    // (its own issue).
+    // GH #525: the clicks' coordinates (clientX/clientY) are not checked
+    // yet - point-targeted pointer events carry 0; extend this when fixed.
     const read = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => hits.join(';')\"}");
     if (std.mem.indexOf(u8, read.text, "1@b;1@b;2@b\"") == null) std.debug.print("the button's clicks: {s}\n", .{read.text});
     try testing.expect(std.mem.indexOf(u8, read.text, "1@b;1@b;2@b\"") != null);
