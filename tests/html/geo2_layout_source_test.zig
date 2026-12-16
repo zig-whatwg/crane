@@ -175,6 +175,9 @@ test "the revision moves with a mutation and a style change, and not with a read
     defer page.close();
     const r = page.reads();
     const document = try page.id("document");
+    // The first style read builds the style engine's sheets, which moves
+    // its generation once; from then on a read moves nothing.
+    _ = try page.style(try page.id("document.getElementById('t')"));
     const first = r.revision(r.context, document);
     try testing.expect(first != 0);
     _ = try page.style(try page.id("document.getElementById('t')"));

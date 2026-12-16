@@ -26,16 +26,15 @@ pub const BoxMetrics = platform.BoxMetrics;
 /// steps 2-3, a border-area rect per box fragment, or the SVG layout box's
 /// bounding box - owned by the caller (free with `allocator`). Empty when the
 /// element has no box: always, with no renderer, and for an element that is
-/// not connected, which no document lays out (the renderer is not asked), or
-/// whose realm has no platform state.
+/// not connected, which no document lays out, or whose document is not its
+/// Window's (a document with no browsing context renders nothing: Blink
+/// makes no LayoutObject for it), or whose realm has no platform state.
 pub fn clientRects(element: *runtime.Instance, allocator: std.mem.Allocator) ![]const Rect {
     if (platform.capabilities.layout == .unsupported) {
         return &.{};
     } else {
-        if (!(interfaces.Node.get_isConnected(element) catch false)) return &.{};
-        const browser = platform_state.of(element.ctx) orelse return &.{};
-        const document = interfaces.Node.get_ownerDocument(element) catch null;
-        return platform.clientRects(browser, dom.image_sources.layoutNode(document), dom.image_sources.layoutNode(element), allocator);
+        const browser, const document = laidOut(element) orelse return &.{};
+        return platform.clientRects(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(element), allocator);
     }
 }
 
@@ -45,8 +44,20 @@ pub fn layoutBox(element: *runtime.Instance) ?BoxMetrics {
     if (platform.capabilities.layout == .unsupported) {
         return null;
     } else {
-        const browser = platform_state.of(element.ctx) orelse return null;
-        const document = interfaces.Node.get_ownerDocument(element) catch null;
-        return platform.layoutBox(browser, dom.image_sources.layoutNode(document), dom.image_sources.layoutNode(element));
+        const browser, const document = laidOut(element) orelse return null;
+        return platform.layoutBox(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(element));
     }
+}
+
+/// The Browser and the document `node` is laid out in: a connected node of
+/// the document its Window shows.
+fn laidOut(node: *runtime.Instance) ?struct { *platform.BrowserPlatform, *runtime.Instance } {
+    if (!(interfaces.Node.get_isConnected(node) catch false)) return null;
+    const browser = platform_state.of(node.ctx) orelse return null;
+    const document = (interfaces.Node.get_ownerDocument(node) catch null) orelse return null;
+    const window = dom.global_settings.liveGlobalOf(node.ctx) orelse return null;
+    if (window.stateAs(interfaces.Window.State) == null) return null;
+    const shown = interfaces.Window.get_document(window) catch return null;
+    if (shown != document) return null;
+    return .{ browser, document };
 }

@@ -59,17 +59,14 @@ test "an id kept past its node's end resolves to nothing, even once the slot hol
     try testing.expect(layout_source.resolve(doc, id) == null);
     // Reissue slots until one lands on the freed one (the slab hands a
     // freed slot to the next Instance of the Browser once its task ended).
-    var reissued = false;
     for (0..64) |_| {
         const span = try nodes.element(doc, "span");
         if (span == div) {
-            reissued = true;
             try testing.expect(layout_source.idOf(span, .none).id != id.id);
             break;
         }
     }
     try testing.expect(layout_source.resolve(doc, id) == null);
-    _ = reissued;
 }
 
 test "the source's reads of an id answer nothing once its node is gone" {
