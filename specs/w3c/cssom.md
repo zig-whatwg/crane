@@ -125,11 +125,11 @@ concatenation of, for each character of the identifier:
 - If the character is the first character and is a \"`-`\" (U+002D), and
  there is no second character, then the
  [escaped](#escape-a-character) character.
-- If the character is not handled by one of the above rules and is
- greater than or equal to U+0080, is \"`-`\" (U+002D) or \"`_`\"
- (U+005F), or is in one of the ranges \[0-9\] (U+0030 to U+0039),
- \[A-Z\] (U+0041 to U+005A), or \[a-z\] (U+0061 to U+007A), then the
- character itself.
+- If the character is not handled by one of the above rules and is a
+ [non-ASCII ident code
+ point](https://drafts.csswg.org/css-syntax-3/#non-ascii-ident-code-point), is \"`-`\" (U+002D) or \"`_`\" (U+005F), or is in
+ one of the ranges \[0-9\] (U+0030 to U+0039), \[A-Z\] (U+0041 to
+ U+005A), or \\\[a-z\] (U+0061 to U+007A), then the character itself.
 - Otherwise, the
  [escaped](#escape-a-character) character.
 
@@ -841,7 +841,7 @@ A [CSS style sheet](#css-style-sheet) has a number of associated state items:
  sheet](#css-style-sheet), which can be the empty string.
 
  :::
- (#example-a945fdba) In the following, the
+ (#example-a827db37) In the following, the
  [title](#concept-css-style-sheet-title) is non-empty for the first style sheet, but is
  empty for the second and third style sheets.
  <style title="papaya whip">
@@ -874,7 +874,7 @@ A [CSS style sheet](#css-style-sheet) has a number of associated state items:
 [alternate flag]
 : Specified when created. Either set or unset. Unset by default.
  :::
- (#example-cd0d9c55) The following [CSS style
+ (#example-e5e03baf) The following [CSS style
  sheets](#css-style-sheet) have their [alternate
  flag](#concept-css-style-sheet-alternate-flag) set:
  <?xml-stylesheet alternate="yes" title="x" href="data:text/css,…"?>
@@ -1816,7 +1816,7 @@ case-insensitive](https://infra.spec.whatwg.org/#ascii-case-insensitive) match f
  `processTheResponse`, given `response`, being
  the following steps:
 
- (#issue-45012e41) What if the HTML parser hasn't
+ (#issue-8bf14440) What if the HTML parser hasn't
  decided on quirks/non-quirks yet?
 
  1. [Create a CSS style
@@ -1959,7 +1959,7 @@ with the [CSS rule](#css-rule)'s
  4. The string \"`;`\", i.e., SEMICOLON (U+003B).
 
  :::
- (#example-844003e0)
+ (#example-a0739adf)
  @import url("import.css");
 
  @import url("print.css") print;
@@ -2045,12 +2045,12 @@ with the [CSS rule](#css-rule)'s
  10. A single SPACE (U+0020), followed by the string \"}\", i.e.,
  RIGHT CURLY BRACKET (U+007D).
 
- (#issue-f92cf3b3) Need to define how the
+ (#issue-56c2f27a) Need to define how the
  [`CSSFontFaceRule`](https://drafts.csswg.org/css-fonts-5/#cssfontfacerule) descriptors\' values are serialized.
 
 [`CSSPageRule`](#csspagerule)
 
-: (#issue-be6dc86c) Need to define how
+: (#issue-2fca44b7) Need to define how
  [`CSSPageRule`](#csspagerule) is serialized.
 
 [`CSSNamespaceRule`](#cssnamespacerule)
@@ -2330,8 +2330,8 @@ Otherwise
 several constants to *identify* the integers is a legacy design practice
 that is no longer used in Web APIs. Instead, to tell what type of rule a
 given object is, it is recommended to check
-`rule.constructor.name`, which will return a string like
-`"CSSStyleRule"`. This enumeration is thus frozen in its
+`rule.constructor.name`, which
+will return a string like `"CSSStyleRule"`. This enumeration is thus frozen in its
 current state, and no new new values will be added to reflect additional
 at-rules; all at-rules beyond the ones listed above will return 0.
 
@@ -2721,8 +2721,8 @@ To [parse a CSS declaration block] from a string
 `string`, follow these steps:
 
 1. Let `declarations` be the returned declarations from
- invoking [parse a block's
- contents](https://drafts.csswg.org/css-syntax-3/#parse-a-blocks-contents) with `string`.
+ invoking [parse a list of
+ declarations](https://drafts.csswg.org/css-syntax-3/#parse-a-list-of-declarations) with `string`.
 2. Let `parsed declarations` be a new empty list.
 3. For each item `declaration` in `declarations`,
  follow these substeps:
@@ -2981,9 +2981,8 @@ The [preferred shorthand order] of a list of shorthand properties
  retaining their relative order.
 
 5. Order `shorthands` by the number of longhand properties
- that map to it, with the greatest number first,
-
-retaining their relative order.
+ that map to it, with the greatest number first, retaining their
+ relative order.
 
 #### 6.6.1. The [`CSSStyleDeclaration` Interface]
 The `CSSStyleDeclaration` interface represents a [CSS declaration
@@ -3712,7 +3711,9 @@ follows:
 
  If
  [\<color\>](https://drafts.csswg.org/css-color-5/#typedef-color) is a component of a declared
- value, then for sRGB values, see [CSS Color 4 § 15.1 Resolving sRGB
+ value, then
+
+ for sRGB values, see [CSS Color 4 § 15.1 Resolving sRGB
  values](https://drafts.csswg.org/css-color-4/#resolving-sRGB-values).
  For other color functions, see [CSS Color 4 §  15. Resolving
  \<color\>
@@ -3818,7 +3819,7 @@ follows:
  string](https://url.spec.whatwg.org/#absolute-url-string) [serialized as
  URL](#serialize-a-url).
 
- (#issue-c9f9e4e6) This should differentiate declared
+ (#issue-93eec9a7) This should differentiate declared
  and computed
  [\<url\>](https://drafts.csswg.org/css-values-4/#url-value) values, see
  [#3195](https://github.com/w3c/csswg-drafts/issues/3195).
@@ -4001,13 +4002,13 @@ run these steps:
  value](https://drafts.csswg.org/css-cascade-5/#computed-value) for `obj` is not the [guaranteed-invalid
  value](https://drafts.csswg.org/css-variables-2/#guaranteed-invalid-value).
 
- (#issue-28428295) There are UAs that handle
+ (#issue-95546743) There are UAs that handle
  shorthands, and all UAs handle shorthands that used to be longhands
  like
  [overflow](https://drafts.csswg.org/css-overflow-3/#propdef-overflow), see
  [#2529](https://github.com/w3c/csswg-drafts/issues/2529).
 
- (#issue-0b704bc1) Order of custom properties is
+ (#issue-34d226de) Order of custom properties is
  currently undefined, see
  [#4947](https://github.com/w3c/csswg-drafts/issues/4947).
 
@@ -4190,9 +4191,9 @@ The `CSS` namespace holds useful CSS-related functions that do not
 belong elsewhere.
 
 ```
-[Exposed=Window]
+[Exposed=(Window, Worker, PaintWorklet, LayoutWorklet)]
 namespace CSS {
- CSSOMString escape(CSSOMString ident);
+ [Exposed=Window] CSSOMString escape(CSSOMString ident);
 };
 ```
 
