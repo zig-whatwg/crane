@@ -140,7 +140,7 @@ test "an idle console sleeps at its prompt: a handful of loop turns a second, no
     try exit.start(1_000);
     defer exit.stop();
     const before = f.turns();
-    const outcome = try f.browser.spinEventLoopUntil(.{ .context = &f.console, .met = Console.exitGoal }, give_up.floor_ms);
+    const outcome = try f.browser.spinEventLoopUntil(.{ .context = &f.console, .met = Console.exitGoal, .next_look = Console.nextLook }, give_up.floor_ms);
     const idle_turns = f.turns() - before;
     if (idle_turns >= sleeping_turns_per_second) std.debug.print("an idle console's loop turned {d} times in a second\n", .{idle_turns});
     try testing.expectEqual(Browser.SpinOutcome.met, outcome);

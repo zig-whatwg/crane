@@ -1216,9 +1216,12 @@ pub const Browser = struct {
     /// run - tasks, timers, the network, posted work, microtask checkpoints
     /// - exactly as `runEventLoopBlocking` runs them, until `goal` is met or
     /// `timeout_ms` (real time) passes. The goal is asked before the first
-    /// turn and after each, so a goal a checkpoint meets is seen at once; a
-    /// turn waits at most a millisecond for a timer or I/O (native_timer's
-    /// slice), so a goal is seen within about one of being met.
+    /// turn and after each, so a goal a checkpoint meets is seen at once. An
+    /// idle turn sleeps until the loop's next wake-up - a timer, an idle
+    /// period, an engine task, a post from another thread - so what meets
+    /// the goal must be one of those, or a time the goal names
+    /// (`SpinGoal.next_look`): nothing turns the loop just to look (GH
+    /// #201).
     ///
     /// The spec's steps, for a caller with no running task: 1-4 there is no
     /// task to stop and the JavaScript execution context stack is empty; 5
