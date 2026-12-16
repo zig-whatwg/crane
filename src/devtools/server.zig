@@ -838,7 +838,7 @@ pub const Server = struct {
         self.dropNavigateWatches(context);
         // Its listener goes, then the Browser - with no page, at once.
         browser_side.uninstallAndWaitAborting(context.side, 0);
-        if (comptime @hasDecl(host_bridge.BrowserHost, "end")) context.host.end();
+        context.host.end();
     }
 
     /// A new renderer of `context`: a Browser on its own thread made with
