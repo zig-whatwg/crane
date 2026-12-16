@@ -481,3 +481,45 @@ test "lines beside a float are shortened; clear moves a block below it (CSS 2 9.
     try testing.expectEqual(@as(f64, 40), rects[1].x);
     try testing.expectEqual(@as(f64, 25), (try f.rect(after)).y);
 }
+
+test "quirks mode: an auto-height root fills the viewport and the body fills the root, less their margins (Quirks Mode 3.6, 3.7)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    f.tree.quirks = .quirks;
+    const html, const body = try test_tree.page(&f.tree);
+    f.tree.nodes.items[body - 1].style = withMargins(test_tree.block(), .{ 8, 8, 8, 8 });
+    const p = try f.tree.element(body, "p", sized(test_tree.block(), null, 20));
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 800, .height = 600 }, try f.rect(html));
+    // 600 less the body's 8 + 8.
+    try expectRect(.{ .x = 8, .y = 8, .width = 784, .height = 584 }, try f.rect(body));
+    try testing.expectEqual(@as(f64, 20), (try f.rect(p)).height);
+}
+
+test "quirks mode: a body taller than the viewport keeps its height; a sized or floated body does not fill (Quirks Mode 3.7)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    f.tree.quirks = .quirks;
+    _, const body = try test_tree.page(&f.tree);
+    _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 900));
+    f.start();
+    try testing.expectEqual(@as(f64, 900), (try f.rect(body)).height);
+
+    var g = try Fixture.init();
+    defer g.deinit();
+    g.tree.quirks = .quirks;
+    _, const sized_body = try test_tree.page(&g.tree);
+    g.tree.nodes.items[sized_body - 1].style = sized(test_tree.block(), null, 50);
+    g.start();
+    try testing.expectEqual(@as(f64, 50), (try g.rect(sized_body)).height);
+}
+
+test "no-quirks mode: the root and the body are as tall as their content" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const html, const body = try test_tree.page(&f.tree);
+    _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 30));
+    f.start();
+    try testing.expectEqual(@as(f64, 30), (try f.rect(html)).height);
+    try testing.expectEqual(@as(f64, 30), (try f.rect(body)).height);
+}

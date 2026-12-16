@@ -369,13 +369,55 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     if (specified_height) |h| content_height = h;
     if (ratio_height) |h| content_height = @max(content_height, h);
     content_height = style_mod.clamp(content_height, style.min_height, style.max_height, available.height, extra_v);
-    // The root fills the viewport's height only when its height says so;
-    // the body in quirks mode fills the root (the body-height quirk, HTML
-    // 15.3.3 / Quirks Mode 3.6) - left out: phase 3.
+    // Quirks Mode 3.6 and 3.7: the root fills the viewport, the body the
+    // root - each at least its normal size.
+    if (quirkFill(ctx, index, available)) |fill| content_height = @max(content_height, fill - frame_v);
     box.height = content_height + frame_v;
     if (box.height > 0 or frame_v > 0) result.collapses_through = false;
     box.laid_out = true;
     return result;
+}
+
+/// The border-box height Quirks Mode 3.6 or 3.7 gives box `index` (its
+/// margins already resolved), or null where neither applies. Horizontal
+/// writing modes only: a vertical one would fill the width (TODO: phase 3
+/// lays out vertical writing modes).
+fn quirkFill(ctx: *const Context, index: Index, available: Available) ?f64 {
+    if (ctx.quirks != .quirks) return null;
+    const tree = ctx.tree;
+    const box = tree.get(index);
+    const style = box.style;
+    if (style.height.kind != .auto or style.writing_mode != .horizontal_tb) return null;
+    switch (box.html_role) {
+        // 3.6 The html element fills the viewport quirk: 1. margins, its
+        // top and bottom; 2. size, the initial containing block's height
+        // less them; 3. the bigger of size and the normal height (the
+        // caller's max).
+        .root => return rootFill(ctx, box),
+        // 3.7 The body element fills the html element quirk: the document's
+        // body (the root's body child) when it is not positioned out of
+        // flow, not floated and not inline-level (a multi-column spanner
+        // cannot be one here: no multicol yet).
+        .body => {
+            if (box.parent == box_tree.none or tree.get(box.parent).html_role != .root) return null;
+            if (box.out_of_flow != .no or box.kind != .block) return null;
+            // 1. margins; 2. size, the parent's content box height less
+            // them - the root's, which is its own quirk's fill, else its
+            // definite height; 3. the caller's max.
+            const parent = tree.get(box.parent);
+            const parent_frame = parent.padding[top] + parent.padding[bottom] + parent.border[top] + parent.border[bottom];
+            const parent_content = if (rootFill(ctx, parent)) |fill| fill - parent_frame else available.height orelse return null;
+            return parent_content - box.margin[top] - box.margin[bottom];
+        },
+        else => return null,
+    }
+}
+
+/// Quirks Mode 3.6's size for the root `box`, when it applies.
+fn rootFill(ctx: *const Context, box: *const Box) ?f64 {
+    if (ctx.quirks != .quirks or box.html_role != .root) return null;
+    if (box.style.height.kind != .auto or box.style.writing_mode != .horizontal_tb) return null;
+    return ctx.viewport.height - box.margin[top] - box.margin[bottom];
 }
 
 const FlowResult = struct {
