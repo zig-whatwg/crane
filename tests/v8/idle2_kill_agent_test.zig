@@ -95,11 +95,15 @@ test "killAgent ends a microtask checkpoint whose microtasks queue themselves fo
     const tab = try tabRealm(agent);
     defer protocol.destroyWindowRealm(tab, .global_detached);
 
-    // The chain is queued; the host's checkpoint runs it, and it never ends
-    // by itself: every microtask queues the next.
-    try expectRuns(tab, "globalThis.turns = 0; (async () => { for (;;) { turns++; await null; } })(); 'queued'", "queued");
+    // The chain runs in a checkpoint that never ends by itself: every
+    // microtask queues the next. The script's own clean up performs it (HTML
+    // "clean up after running script": the stack is empty), so the kill must
+    // come while the evaluation runs.
+    try expectRuns(tab, "globalThis.turns = 0; 'ready'", "ready");
     const killer = try std.Thread.spawn(.{}, Killer.run, .{ agent, 50 });
-    protocol.performMicrotaskCheckpoint(agent) catch {};
+    if (run(tab, "(async () => { for (;;) { turns++; await null; } })(); 'queued'")) |text| {
+        testing.allocator.free(text);
+    } else |_| {}
     killer.join();
     // It ended, and nothing of the agent runs after it: not the chain's next
     // microtask at the next checkpoint, nor a script.
