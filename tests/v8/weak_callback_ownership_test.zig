@@ -541,6 +541,48 @@ test "an agent that ends with finalizers queued runs each once while it is alive
     freed = true;
 }
 
+// A test that fails returns through its defers, which close the probe
+// (`defer closeQueueProbe()`, declared after `defer test_agent.close()`, runs
+// first) and then end the agent, whose last forced collections unlink what
+// is still armed and run what is still queued. Those callbacks are the
+// probe's: with the probe closed they only let their handle go, as its
+// owner would, so the test reports its own failure. Before, each one read
+// `queue_probe.?`, and the failing assertion surfaced as a panic inside
+// engine teardown: destroyAgent -> endAgent -> queueFinalize (GitHub #520;
+// lesson testing-a-tests-error-path-must-end-what-its-hooks-report-into.md).
+// The probe cannot close after the agent ends instead: its target is a
+// handle of the agent's isolate.
+test "a probe's callbacks that run after the probe closed only let their handle go, as a failing test's defers make them" {
+    defer test_agent.close();
+    const e = try env();
+    const baseline = ffi.v8_Debug_LiveWeakCallbackData();
+    try openQueueProbe(e, true);
+    var closed = false;
+    defer if (!closed) closeQueueProbe();
+
+    var armed: [2]Armed = .{ .{ .index = 0 }, .{ .index = 1 } };
+    // One found dead and queued: its finalizer waits.
+    try armForQueue(e, &armed[0]);
+    ffi.v8_Debug_CollectHoldingFinalizers(e.isolate);
+    try testing.expectEqual(@as(usize, 1), queue_probe.?.unlinks);
+    try testing.expectEqual(@as(usize, 1), ffi.v8_Debug_QueuedFinalizers(e.isolate));
+    // One armed and not found dead yet.
+    try armForQueue(e, &armed[1]);
+
+    // What a failing test's defers do first.
+    closeQueueProbe();
+    closed = true;
+
+    // The agent's safe points come all the same: a forced collection finds
+    // the second dead (its first pass) and runs both finalizers before it
+    // returns, as the agent's end does.
+    ffi.v8_Isolate_RequestGarbageCollection(e.isolate);
+    while (ffi.v8_Platform_PumpMessageLoop(e.isolate)) {}
+    for (armed) |a| try testing.expect(a.handle == null);
+    try testing.expectEqual(@as(usize, 0), ffi.v8_Debug_QueuedFinalizers(e.isolate));
+    try testing.expectEqual(baseline, ffi.v8_Debug_LiveWeakCallbackData());
+}
+
 // A collection the adapter did not force. V8 collects by itself, in the middle
 // of whatever allocated, when an allocation fails: Heap::CollectAllAvailableGarbage
 // (15.7.112.43 src/heap/heap-allocator.cc:201-218 and :528, the last resort
