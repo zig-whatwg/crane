@@ -9,6 +9,9 @@
 //!   serialization of the node itself).
 //! - `markdown`: Markdown built from the flat tree (markdown.zig); no HTML
 //!   serialization runs on that path.
+//! - `links`: every link of the page as JSON lines after one record of the
+//!   page's crawl signals (links.zig), from the whole flat tree whatever
+//!   fit mode drops.
 //!
 //! A dump names its subtree by a CSS selector (the first match) or by a
 //! node, and may be capped in bytes: a soft cap, cut at a line end or a
@@ -21,13 +24,14 @@ const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 
 pub const markdown = @import("markdown.zig");
+pub const links = @import("links.zig");
 pub const markdown_writer = @import("markdown_writer.zig");
 pub const MarkdownOptions = markdown.Options;
 
-pub const Format = enum { html, markdown };
+pub const Format = enum { html, markdown, links };
 
 /// The formats this HTML engine provides.
-pub const formats = [_]Format{ .html, .markdown };
+pub const formats = [_]Format{ .html, .markdown, .links };
 
 pub const Request = struct {
     format: Format,
@@ -39,6 +43,9 @@ pub const Request = struct {
     /// A soft cap on the output's bytes.
     max_bytes: ?usize = null,
     markdown: MarkdownOptions = .{},
+    /// `--html-with-frames`: each frame's document inline (Markdown), its
+    /// links too (links).
+    with_frames: bool = false,
 };
 
 pub const Dump = struct {
@@ -82,9 +89,12 @@ pub fn dump(allocator: Allocator, document: *runtime.Instance, request: Request)
     var result: Dump = switch (request.format) {
         .html => .{ .text = try serialized(allocator, document, root) },
         .markdown => blk: {
-            const output = try markdown.write(allocator, owner, root, request.markdown);
+            var options = request.markdown;
+            options.with_frames = request.with_frames;
+            const output = try markdown.write(allocator, owner, root, options);
             break :blk .{ .text = output.text, .fell_back_to_raw = output.fell_back_to_raw };
         },
+        .links => .{ .text = try links.write(allocator, owner, root, .{ .with_frames = request.with_frames }) },
     };
     errdefer allocator.free(result.text);
     if (request.max_bytes) |max| {
@@ -113,4 +123,5 @@ fn serialized(allocator: Allocator, document: *runtime.Instance, root: *runtime.
 
 test {
     _ = markdown_writer;
+    _ = @import("fit_scoring.zig");
 }
