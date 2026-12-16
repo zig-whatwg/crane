@@ -93,6 +93,12 @@ pub const Response = struct {
     /// matchedStyles: CssFormatter.toJSON, and its pagination when paged.
     css_json: ?std.json.Value = null,
     css_pagination_json: ?std.json.Value = null,
+    /// A Crane tool's structuredContent (its definition's outputSchema, in
+    /// schemas/crane.json): always sent, whatever
+    /// --experimentalStructuredContent says - MCP 2025-06-18 has a tool that
+    /// declares an outputSchema return conforming structuredContent. Chrome's
+    /// tools never set it (GitHub #465, [ruling md1-2]).
+    structured_crane: ?std.json.Value = null,
 
     /// A structuredContent member: its name and value.
     pub const Member = struct {
@@ -182,6 +188,7 @@ pub const Response = struct {
                 break :blk .{ .object = item };
             } else try self.structuredContent(session);
         }
+        if (self.structured_crane) |value| result.structured = value;
         return result;
     }
 

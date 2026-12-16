@@ -44,6 +44,9 @@ pub const html_insertion = @import("html_insertion.zig");
 pub const stream_html = @import("stream_html.zig");
 pub const inner_text = @import("inner_text.zig");
 pub const serialization = @import("serialization.zig");
+/// The HTML engine's document dumps (GitHub #465): `html` and `markdown`,
+/// what the CLI's --html-dump and Crane's MCP server ask for.
+pub const document_dump = @import("document_dump/root.zig");
 // The Editing spec's delete and forwardDelete commands (execCommand and the
 // Backspace/Delete keys), on the generated interfaces.
 pub const execcommand = @import("execcommand/root.zig");

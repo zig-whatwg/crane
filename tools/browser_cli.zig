@@ -196,7 +196,31 @@ pub const Options = struct {
     /// summary, printed before exiting.
     memory_map: bool = false,
 
+    // The HTML engine's dumps (GitHub #465): both front ends load the URL,
+    // print the document in each format asked for and exit (`runDump`).
+    /// `--html-dump=<format>[,<format>]` (html, markdown) and Chrome's
+    /// headless `--dump-dom` (html), in the order given.
+    html_dump: [max_dump_formats]DumpFormat = undefined,
+    html_dump_count: usize = 0,
+    /// `--html-dump-selector=<css>`: dump only the first element it matches.
+    html_dump_selector: ?[]const u8 = null,
+    /// `--html-dump-max-bytes=<n>`: a soft cap on each dump.
+    html_dump_max_bytes: ?usize = null,
+    /// `--html-markdown-mode`, `--html-markdown-links`,
+    /// `--html-markdown-images`, `--html-markdown-front-matter`.
+    html_markdown: MarkdownOptions = .{},
+
     pub const Viewport = struct { width: i32, height: i32 };
+
+    /// Whether a dump is asked for: the run is `runDump`'s.
+    pub fn dumping(self: *const Options) bool {
+        return self.html_dump_count > 0;
+    }
+
+    /// The formats asked for, in order.
+    pub fn dumpFormats(self: *const Options) []const DumpFormat {
+        return self.html_dump[0..self.html_dump_count];
+    }
 
     /// Whether remote debugging is asked for: then Chrome's other switches
     /// are accepted and ignored, as a launcher passes many.
@@ -243,7 +267,15 @@ pub const Categories = if (devtools.enabled) devtools.mcp.tools.Categories else 
     network: bool = true,
     debugging: bool = true,
     memory: bool = true,
+    content: bool = true,
 };
+
+/// A format the HTML engine dumps (browser.page_dump: html, markdown).
+pub const DumpFormat = browser_mod.page_dump.Format;
+/// The Markdown dump's options (#465's --html-markdown-*).
+pub const MarkdownOptions = browser_mod.page_dump.MarkdownOptions;
+/// How many formats one run dumps.
+pub const max_dump_formats = 4;
 
 /// devtools.mcp.server's options, as both servers (stdio, HTTP) take them.
 const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct {
@@ -288,6 +320,14 @@ pub const OptionsError = error{
     InvalidScreenshotQuality,
     InvalidScreenshotMaxWidth,
     InvalidScreenshotMaxHeight,
+    /// `--html-dump` names no format the HTML engine dumps; `bad` is it.
+    InvalidHtmlDump,
+    /// `--html-dump-max-bytes` is not a whole number from 1.
+    InvalidMaxBytes,
+    /// `--html-markdown-mode|links|images` is not one of the option's values.
+    InvalidMarkdownMode,
+    InvalidMarkdownLinks,
+    InvalidMarkdownImages,
 };
 
 /// What a front end prints for a command line `parse` refused, then the
@@ -397,6 +437,11 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
             error.InvalidViewport => "expected <width>x<height> with positive integers",
             error.InvalidRendererLimit => "not a number of renderers (expected a whole number from 1)",
             error.InvalidTimeout => "not a number of milliseconds",
+            error.InvalidHtmlDump => "not a dump format (expected html or markdown, comma-separated)",
+            error.InvalidMaxBytes => "not a number of bytes (expected a whole number from 1)",
+            error.InvalidMarkdownMode => "expected raw or fit",
+            error.InvalidMarkdownLinks => "expected inline, references or none",
+            error.InvalidMarkdownImages => "expected keep, alt or none",
             error.RefusedOption, error.InvalidMaxNavigationSaved, error.InvalidScreenshotFormat, error.InvalidScreenshotQuality, error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight => unreachable,
         },
         usage,
@@ -458,6 +503,8 @@ const category_flags = [_]BoolFlag{
     .{ .names = &.{ "categoryNetwork", "category-network" }, .field = "network" },
     .{ .names = &.{ "categoryDebugging", "category-debugging" }, .field = "debugging" },
     .{ .names = &.{ "categoryMemory", "category-memory" }, .field = "memory" },
+    // Crane's own category (GitHub #465, [ruling md1-1]): get_page_markdown.
+    .{ .names = &.{ "categoryContent", "category-content" }, .field = "content" },
 };
 
 /// The boolean flag `names` spell at `args[index.*]`, as yargs-parser
@@ -880,6 +927,7 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
                 continue;
             }
         }
+        if (try takeDumpFlag(args, &index, &options, bad)) continue;
         if (mode == .crane) {
             if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "-V")) {
                 options.version = true;
@@ -924,11 +972,72 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
     }
     // Stdio MCP and the CDP pipe have no TCP listener of their own: the CLI's
     // default ports apply only when neither is asked for, unless a port is.
-    if (options.mcp or options.remote_debugging_pipe) {
+    // A dump loads, prints and exits, as Chrome's --dump-dom does: no
+    // listener unless one is asked for by its port.
+    if (options.mcp or options.remote_debugging_pipe or options.dumping()) {
         if (!options.remote_debugging_port_explicit) options.remote_debugging_port = null;
         if (!options.mcp_port_explicit) options.mcp_port = null;
     }
     return options;
+}
+
+/// #465's dump flags at `args[index.*]`, every one `--name=<v>` or `--name
+/// <v>` (the boolean `--html-markdown-front-matter` alone): true when one
+/// was taken.
+fn takeDumpFlag(args: []const []const u8, index: *usize, options: *Options, bad: *[]const u8) OptionsError!bool {
+    const arg = args[index.*];
+    if (std.mem.eql(u8, arg, "--dump-dom")) {
+        try addDumpFormat(options, .html);
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--html-markdown-front-matter")) {
+        options.html_markdown.front_matter = true;
+        return true;
+    }
+    if (try takeFlagValue(args, index, "--html-dump")) |value| {
+        bad.* = value;
+        var names = std.mem.splitScalar(u8, value, ',');
+        while (names.next()) |name| {
+            const format = std.meta.stringToEnum(DumpFormat, std.mem.trim(u8, name, " ")) orelse return error.InvalidHtmlDump;
+            try addDumpFormat(options, format);
+        }
+        return true;
+    }
+    if (try takeFlagValue(args, index, "--html-dump-selector")) |value| {
+        options.html_dump_selector = value;
+        return true;
+    }
+    if (try takeFlagValue(args, index, "--html-dump-max-bytes")) |value| {
+        bad.* = value;
+        const n = std.fmt.parseUnsigned(usize, value, 10) catch return error.InvalidMaxBytes;
+        if (n == 0) return error.InvalidMaxBytes;
+        options.html_dump_max_bytes = n;
+        return true;
+    }
+    if (try takeFlagValue(args, index, "--html-markdown-mode")) |value| {
+        bad.* = value;
+        options.html_markdown.mode = std.meta.stringToEnum(@TypeOf(options.html_markdown.mode), value) orelse return error.InvalidMarkdownMode;
+        return true;
+    }
+    if (try takeFlagValue(args, index, "--html-markdown-links")) |value| {
+        bad.* = value;
+        options.html_markdown.links = std.meta.stringToEnum(@TypeOf(options.html_markdown.links), value) orelse return error.InvalidMarkdownLinks;
+        return true;
+    }
+    if (try takeFlagValue(args, index, "--html-markdown-images")) |value| {
+        bad.* = value;
+        options.html_markdown.images = std.meta.stringToEnum(@TypeOf(options.html_markdown.images), value) orelse return error.InvalidMarkdownImages;
+        return true;
+    }
+    return false;
+}
+
+/// One more format to dump; a format already asked for is dumped once.
+fn addDumpFormat(options: *Options, format: DumpFormat) OptionsError!void {
+    for (options.dumpFormats()) |f| if (f == format) return;
+    if (options.html_dump_count == max_dump_formats) return error.TooManyArguments;
+    options.html_dump[options.html_dump_count] = format;
+    options.html_dump_count += 1;
 }
 
 // ============================================================================
@@ -1433,6 +1542,109 @@ pub fn openFirstWindow(host: *browser_mod.BrowserHost, options: Options) !void {
     var first: FirstWindow = .{ .url = options.url, .need_nav = need_nav, .viewport = options.viewport };
     host.call(&first, FirstWindow.run) catch return error.FirstWindow;
     if (first.failed) return error.FirstWindow;
+}
+
+// ============================================================================
+// The HTML engine's dumps (GitHub #465)
+// ============================================================================
+
+/// What `runDump` waits for: the first window's navigation to the URL has
+/// settled and its document's load event has run (Chrome's --dump-dom
+/// waits for load) - or the navigation ended with no new document (a 204,
+/// a download), or the Browser crashed.
+const LoadGoal = struct {
+    browser: *Browser,
+    id: u64,
+    generation: u64,
+    seen_navigating: bool = false,
+
+    fn met(context: *anyopaque) bool {
+        const self: *LoadGoal = @ptrCast(@alignCast(context));
+        if (self.browser.crashed() != null) return true;
+        const state = self.browser.traversableState(self.id) orelse return true;
+        if (state.navigating or state.document_generation != self.generation) self.seen_navigating = true;
+        return self.seen_navigating and !state.navigating and state.loaded;
+    }
+};
+
+/// `--html-dump` (and `--dump-dom`): the first window loads `options.url`
+/// (about:blank by default) through the browser UI's navigation, as both
+/// front ends open their first page, waits for its load event (at most the
+/// console's `--timeout`; the CLI's default 30 s), then writes the document
+/// in each format asked for to `out`, in order - the HTML engine's dump
+/// (browser.page_dump), never a front end's - and exits. With several
+/// formats each is headed by a line `<!-- crane html-dump: <format> -->`
+/// (an HTML comment: a line a reader of either format never sees). Fit mode
+/// that fell back to raw says so on `err_out`. 0, or 1 when the page could
+/// not be loaded or the selector matches nothing.
+pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Options, out: *std.Io.Writer, err_out: *std.Io.Writer) !u8 {
+    var proxy_rules = try chromeProxyRules(allocator, options);
+    defer if (proxy_rules) |*rules| rules.deinit();
+    const default_profile = try defaultProfile(allocator, options);
+    defer if (default_profile) |p| p.release();
+    const config = browserConfigWith(options, if (proxy_rules) |*rules| rules else null, default_profile);
+    const browser = Browser.init(allocator, config) catch |err| {
+        try err_out.print("{s}: the browser could not start: {t}\n", .{ program, err });
+        try err_out.flush();
+        return 1;
+    };
+    defer browser.deinit();
+    countTabs(browser);
+    const id = browser.hostTraversableId() orelse {
+        try err_out.print("{s}: the first window could not open\n", .{program});
+        try err_out.flush();
+        return 1;
+    };
+    if (options.viewport) |vp| {
+        browser_mod.viewport.setWindowBounds(browser.scope, id, .{ .width = vp.width, .height = vp.height }) catch {};
+    }
+    if (!std.mem.eql(u8, options.url, "about:blank")) {
+        const before = browser.traversableState(id);
+        browser.navigateTraversable(id, options.url) catch |err| {
+            try err_out.print("{s}: {s}: {s}\n", .{ program, options.url, if (err == error.InvalidUrl) "not a URL" else @errorName(err) });
+            try err_out.flush();
+            return 1;
+        };
+        var goal: LoadGoal = .{ .browser = browser, .id = id, .generation = if (before) |b| b.document_generation else 0 };
+        const outcome = browser.spinEventLoopUntil(.{ .context = &goal, .met = LoadGoal.met }, options.timeout_ms) catch |err| {
+            try err_out.print("{s}: {s}: {t}\n", .{ program, options.url, err });
+            try err_out.flush();
+            return 1;
+        };
+        if (browser.crashed() != null) {
+            try err_out.print("{s}: {s}: the page crashed\n", .{ program, options.url });
+            try err_out.flush();
+            return 1;
+        }
+        // #465: give up waiting and dump what is there.
+        if (outcome == .timed_out) try err_out.print("{s}: {s}: not loaded after {d} ms; dumping what is there\n", .{ program, options.url, options.timeout_ms });
+    }
+    const formats = options.dumpFormats();
+    for (formats) |format| {
+        var dump = browser_mod.page_dump.dumpTraversable(browser, id, allocator, .{
+            .format = format,
+            .selector = options.html_dump_selector,
+            .max_bytes = options.html_dump_max_bytes,
+            .markdown = options.html_markdown,
+        }) catch |err| {
+            switch (err) {
+                error.NoMatch => try err_out.print("{s}: --html-dump-selector={s}: no element matches\n", .{ program, options.html_dump_selector orelse "" }),
+                error.InvalidSelector => try err_out.print("{s}: --html-dump-selector={s}: not a valid CSS selector\n", .{ program, options.html_dump_selector orelse "" }),
+                error.NoDocument => try err_out.print("{s}: {s}: the page has no document\n", .{ program, options.url }),
+                else => try err_out.print("{s}: --html-dump={t}: {t}\n", .{ program, format, err }),
+            }
+            try err_out.flush();
+            try out.flush();
+            return 1;
+        };
+        defer dump.deinit(allocator);
+        if (formats.len > 1) try out.print("<!-- crane html-dump: {t} -->\n", .{format});
+        try out.writeAll(dump.text);
+        if (dump.fell_back_to_raw) try err_out.print("{s}: --html-markdown-mode=fit would remove most of the page's text; it is printed raw\n", .{program});
+    }
+    try out.flush();
+    try err_out.flush();
+    return 0;
 }
 
 /// `--mcp`: Crane's own MCP server on stdin/stdout - what an agent's MCP
