@@ -23,6 +23,15 @@ A release's version is build.zig.zon's `.version`, the one place it is written
   fixed "0.1.0-dev") and the Kotlin binding's `WhatWGPlatform.version`, which
   called it; their ABI version (`abiVersion`) stays (#492).
 
+### Fixed
+
+- `THIRD_PARTY_NOTICES.md` names two components V8's archives compile in that
+  0.1.0's notices missed - LLVM libc's math functions (Apache-2.0 with LLVM
+  Exceptions, and its legacy University of Illinois/NCSA license) and the
+  port of CPython's list sort behind `Array.prototype.sort` (the PSF License)
+  - with their full license texts; the notices are now held to a license
+  manifest the V8 build writes (#493).
+
 ## [0.1.0] - 2026-12-15
 
 Crane's first release: a headless web platform engine in Zig - the browser,
