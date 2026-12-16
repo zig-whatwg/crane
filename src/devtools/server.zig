@@ -821,7 +821,13 @@ pub const Server = struct {
     /// `reviveRenderer`). Only a renderer the server made, of a context whose
     /// web state is its Profile's (which outlives it): never the embedder's,
     /// nor during a shutdown, nor while a tab whose making was cancelled is
-    /// still to be made and closed on it.
+    /// still to be made and closed on it. At once, with no delay: Chrome
+    /// delays a renderer's end only for a deleted SUBFRAME, for same-site
+    /// reuse by a later subframe (render_frame_host_impl.cc: DelayProcessShutdown
+    /// only `if (!is_main_frame() && IsActive())`, kSubframeProcessShutdownDelay
+    /// 2 s), and only on Mac and Windows (render_process_host_impl.cc,
+    /// ShouldDelayProcessShutdown); a closed tab's renderer ends at Cleanup.
+    /// Crane has no out-of-process subframe.
     pub fn retireIfUnused(self: *Server, context: *targets.Context) void {
         if (!context.owned or context.disposed or context.crashed or context.retired) return;
         if (context.group().profile == null) return;
