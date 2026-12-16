@@ -570,3 +570,37 @@ test "margin-trim: block-start alone leaves the last child's block-end margin; n
     try testing.expectEqual(@as(f64, 42), (try f.rect(container)).height);
     try testing.expectEqual(@as(f64, 42 + 1 + 30), (try f.rect(plain_child)).y);
 }
+
+test "vertical-align text-top and text-bottom align an inline box's line-height box with its parent's content area (CSS 2 10.8.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var container = test_tree.block();
+    container.font_size = 30;
+    container.line_height = .{ .kind = .length, .value = 10 };
+    const div = try f.tree.element(body, "div", container);
+    var top_style = test_tree.inlineBox();
+    top_style.font_size = 30;
+    top_style.line_height = .{ .kind = .length, .value = 10 };
+    top_style.vertical_align = .{ .kind = .text_top };
+    var plain_style = top_style;
+    plain_style.vertical_align = .{};
+    var bottom_style = top_style;
+    bottom_style.vertical_align = .{ .kind = .text_bottom };
+    const raised = try f.tree.element(div, "span", top_style);
+    _ = try f.tree.text(raised, "XX");
+    const plain = try f.tree.element(div, "span", plain_style);
+    _ = try f.tree.text(plain, "XX");
+    const lowered = try f.tree.element(div, "span", bottom_style);
+    _ = try f.tree.text(lowered, "XX");
+    f.start();
+    // Ahem 30px: ascent 24, descent 6; line-height 10: half-leading -10,
+    // so each line-height box is 14 above and -4 below its baseline.
+    // text-top raises by 10 (its top meets the parent's 24 ascent),
+    // text-bottom lowers by 10: the line is 24 + 6 = 30 tall (Chrome's
+    // vertical-align-negative-leading-001).
+    try testing.expectEqual(@as(f64, 30), (try f.rect(div)).height);
+    try testing.expectEqual(@as(f64, -10), (try f.rect(raised)).y);
+    try testing.expectEqual(@as(f64, 0), (try f.rect(plain)).y);
+    try testing.expectEqual(@as(f64, 10), (try f.rect(lowered)).y);
+}
