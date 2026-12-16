@@ -303,7 +303,7 @@ pub fn topDocument(session: *PageSession) ?*runtime.Instance {
 }
 
 /// The Browser's node ids.
-fn nodeIds(session: *PageSession) ?*NodeIds {
+pub fn nodeIds(session: *PageSession) ?*NodeIds {
     const browser = session.browser orelse return null;
     return browser.scope.of(NodeIds) catch null;
 }
@@ -1915,12 +1915,12 @@ const Build = struct {
 /// The pseudo-elements CDP's DOM.Node lists, in ForEachSupportedPseudo's
 /// order (inspector_dom_agent.cc): each with its key kind (NodeIds.
 /// pseudoKey), its node name (PseudoElementTagName: "::before") and type.
-const PseudoKind = struct {
+pub const PseudoKind = struct {
     kind: u3,
     name: []const u8,
     pseudo_type: D.PseudoType,
 };
-const pseudo_kinds = [_]PseudoKind{
+pub const pseudo_kinds = [_]PseudoKind{
     .{ .kind = 1, .name = "::before", .pseudo_type = .before },
     .{ .kind = 2, .name = "::after", .pseudo_type = .after },
     .{ .kind = 3, .name = "::marker", .pseudo_type = .marker },
@@ -2230,7 +2230,7 @@ fn isHtmlElementNamed(element: *runtime.Instance, comptime name: []const u8) boo
 /// BuildArrayForElementAttributes: QualifiedName::ToString and the value),
 /// read from the attribute list itself - not through Element.attributes,
 /// whose NamedNodeMap would make an Attr node for each.
-fn attributesOf(arena: Allocator, element: *runtime.Instance) Allocator.Error!?[]const []const u8 {
+pub fn attributesOf(arena: Allocator, element: *runtime.Instance) Allocator.Error!?[]const []const u8 {
     const count = dom.element_attributes.count(element);
     if (count == 0) return &.{};
     const out = try arena.alloc([]const u8, count * 2);
@@ -2253,7 +2253,7 @@ fn qualifiedName(arena: Allocator, prefix: ?[]const u8, local_name: []const u8) 
 
 /// The content navigable of a frame owner element (an iframe's), in the
 /// session's tab.
-fn contentNavigableOf(session: *PageSession, element: *runtime.Instance) ?*frames.BrowsingContext {
+pub fn contentNavigableOf(session: *PageSession, element: *runtime.Instance) ?*frames.BrowsingContext {
     const top = frames.navigable(session, session.tab) orelse return null;
     return findByContainer(top, element);
 }
