@@ -59,7 +59,7 @@ and per group. `main.zig` documents the commands.
 ```bash
 zig build geo-compare -j2
 ./zig-out/bin/geo_compare collect --engine=chrome --binary=<chrome> --corpus=tools/geo_compare/corpus.zon \
-  --wpt-root=tests/wpt --frameworks-dir=<fw_matrix fetch dir> --out=chrome.jsonl
+  --wpt-root=tests/wpt --fw-dir=<fw_matrix fetch dir> --out=chrome.jsonl
 ./zig-out/bin/geo_compare collect --engine=crane --binary=<crane> ... --out=crane.jsonl --probes=chrome.jsonl
 ./zig-out/bin/geo_compare score --reference=chrome.jsonl --candidate=crane.jsonl --out=<dir>
 ```

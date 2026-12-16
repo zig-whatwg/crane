@@ -6,10 +6,10 @@
 //! answers (docs/platform-protocol.md 6.9), and the harness needs no change
 //! when that implementation does.
 //!
-//!   geo_compare check --corpus=<zon> [--wpt-root=<dir>] [--frameworks-dir=<dir>]
+//!   geo_compare check --corpus=<zon> [--wpt-root=<dir>] [--fw-dir=<dir>]
 //!       the corpus read strictly; with a root, every page under it exists
 //!   geo_compare collect --engine=chrome|crane --binary=<path> --corpus=<zon>
-//!                       [--wpt-root=<dir>] [--frameworks-dir=<dir>] --out=<file.jsonl>
+//!                       [--wpt-root=<dir>] [--fw-dir=<dir>] --out=<file.jsonl>
 //!                       [--probes=<reference.jsonl>] [--only=<case prefix>]
 //!                       [--limit=<n>] [--case-timeout=<s>] [--host=<name>]
 //!       every case laid out in the engine and read (collect.zig); --probes:
@@ -30,9 +30,9 @@ const collect = @import("collect.zig");
 const page_script = @import("page_script.zig");
 
 const usage =
-    \\usage: geo_compare check --corpus=<zon> [--wpt-root=<dir>] [--frameworks-dir=<dir>]
+    \\usage: geo_compare check --corpus=<zon> [--wpt-root=<dir>] [--fw-dir=<dir>]
     \\       geo_compare collect --engine=chrome|crane --binary=<path> --corpus=<zon>
-    \\                           [--wpt-root=<dir>] [--frameworks-dir=<dir>] --out=<file.jsonl>
+    \\                           [--wpt-root=<dir>] [--fw-dir=<dir>] --out=<file.jsonl>
     \\                           [--probes=<reference.jsonl>] [--only=<case prefix>] [--limit=<n>]
     \\                           [--case-timeout=<s>] [--host=<name>]
     \\       geo_compare score --reference=<file.jsonl> --candidate=<file.jsonl> --out=<dir>
@@ -90,7 +90,7 @@ pub fn main(init: std.process.Init) !void {
         const corpus = try readCorpus(gpa, arena, io, path);
         const cases = try corpus_mod.cases(arena, corpus);
         var missing_total: usize = 0;
-        inline for (.{ .{ "--wpt-root", corpus_mod.Root.wpt }, .{ "--frameworks-dir", corpus_mod.Root.frameworks } }) |pair| {
+        inline for (.{ .{ "--wpt-root", corpus_mod.Root.wpt }, .{ "--fw-dir", corpus_mod.Root.frameworks } }) |pair| {
             if (optionValue(rest, pair[0])) |root| {
                 var dir = try Io.Dir.cwd().openDir(io, root, .{});
                 defer dir.close(io);
@@ -116,7 +116,7 @@ pub fn main(init: std.process.Init) !void {
             .binary = need(rest, "--binary"),
             .corpus_path = need(rest, "--corpus"),
             .wpt_root = optionValue(rest, "--wpt-root"),
-            .frameworks_dir = optionValue(rest, "--frameworks-dir"),
+            .frameworks_dir = optionValue(rest, "--fw-dir"),
             .out = need(rest, "--out"),
             .probes = optionValue(rest, "--probes"),
             .only = optionValue(rest, "--only"),

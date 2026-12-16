@@ -444,7 +444,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, options: Options) !void {
                 browser.?.stop(gpa, io);
                 browser = null;
             }
-        } else status = "no root given for this case (--wpt-root / --frameworks-dir)";
+        } else status = "no root given for this case (--wpt-root / --fw-dir)";
         if (page != null) ok += 1;
         var line: std.Io.Writer.Allocating = .init(case_arena);
         try line.writer.print("{{\"schema\":\"{s}\",\"kind\":\"case\",\"case\":{f},\"group\":{f},\"status\":{f},\"ms\":{d},\"page\":{s}}}\n", .{
