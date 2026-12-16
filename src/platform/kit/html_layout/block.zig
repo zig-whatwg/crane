@@ -379,6 +379,13 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     if (bfc and specified_height == null) if (own_floats.lowest()) |bottom_edge| {
         content_height = @max(content_height, bottom_edge);
     };
+    // CSS Contain 2 3.2: size containment lays the contents out but sizes
+    // the box as if it had none - its auto height is contain-intrinsic-
+    // height (CSS Sizing 4 5.1), else 0.
+    if (style.size_containment == .size and box.replaced == .no) {
+        content_height = @max(0, style.contain_intrinsic_height);
+        box.baseline = null;
+    }
     if (specified_height) |h| content_height = h;
     if (ratio_height) |h| content_height = @max(content_height, h);
     content_height = style_mod.clamp(content_height, style.min_height, style.max_height, available.height, extra_v);
@@ -631,6 +638,13 @@ pub fn intrinsicContent(ctx: *Context, index: Index) Allocator.Error!Intrinsic {
     if (box.replaced != .no) {
         const size = replaced.contentSize(box, 0, null, 0, 0, false);
         return .{ .min = size[0], .max = size[0] };
+    }
+    // CSS Contain 2 3.2, 3.3: under size or inline-size containment the
+    // inline size is the empty box's - contain-intrinsic-width (CSS Sizing
+    // 4 5.1), else 0.
+    if (box.style.size_containment != .none) {
+        const width = @max(0, box.style.contain_intrinsic_width);
+        return .{ .min = width, .max = width };
     }
     if (hasOnlyInlineChildren(tree, index)) return inline_layout.intrinsic(ctx, index);
     var out: Intrinsic = .{};
