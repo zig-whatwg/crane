@@ -223,6 +223,21 @@ pub const EvaluateResult = extern struct {
 pub const eval_await_promise: u32 = 1;
 pub const eval_user_activation: u32 = 2;
 
+/// EvaluateOptions.timeout_ms: no limit (WebDriver's null script timeout).
+pub const eval_timeout_none: u32 = 0xffff_ffff;
+
+/// What crane_tab_evaluate_with_options takes besides the source (GitHub
+/// #545): its flags and how long the call waits.
+pub const EvaluateOptions = extern struct {
+    struct_size: u32,
+    /// eval_await_promise, eval_user_activation.
+    flags: u32 = 0,
+    /// How long the call waits for the evaluation's answer, an awaited
+    /// promise's settling included, before CRANE_ERR_TIMEOUT; the script is
+    /// not stopped. 0: 30,000 ms, crane_tab_evaluate's.
+    timeout_ms: u32 = 0,
+};
+
 pub const McpOptions = extern struct {
     struct_size: u32,
     host: ?[*:0]const u8 = null,

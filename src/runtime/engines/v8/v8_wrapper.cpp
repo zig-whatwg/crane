@@ -8229,6 +8229,22 @@ extern "C" bool v8_test_Isolate_CppHeapIsMarking(Isolate* isolate) {
     return heap && cppgc::subtle::HeapState::IsMarking(heap->GetHeapHandle());
 }
 
+/// tests/v8: `isolate`'s concurrent optimizing compiles have ended and are
+/// disposed when this returns - V8's test API Isolate::ClearCachesForTesting,
+/// AbortConcurrentOptimization(kBlock) over TurboFan's and Maglev's
+/// dispatchers (it clears the compilation cache too, which Crane starts V8
+/// without). A compile job in flight holds its function through persistent
+/// handles, and with it the function's context: a page left while one runs
+/// survives the collection that should take it (GitHub #542). The product's
+/// own notices abort without blocking (ContextDisposedNotification,
+/// FreeCachesOnMemoryPressure: kDontBlock), so a running job lives on;
+/// whether the product should wait is GitHub #546. Never called from
+/// product code. On the isolate's thread, the isolate entered.
+extern "C" void v8_test_Isolate_FinishConcurrentCompiles(Isolate* isolate) {
+    if (!isolate) return;
+    isolate->ClearCachesForTesting();
+}
+
 Isolate* v8_Isolate_NewWithOptions(const CraneIsolateOptions* options);
 
 Isolate* v8_Isolate_New() {

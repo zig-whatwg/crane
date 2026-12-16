@@ -3488,6 +3488,12 @@ pub extern fn v8_test_Isolate_StartIncrementalMarking(isolate: *Isolate) bool;
 /// tests/v8: whether `isolate`'s C++ heap is marking now.
 pub extern fn v8_test_Isolate_CppHeapIsMarking(isolate: *Isolate) bool;
 
+/// tests/v8: `isolate`'s concurrent optimizing compiles have ended and are
+/// disposed (Isolate::ClearCachesForTesting): no compile job in flight holds a
+/// function, or its context, through its persistent handles (GitHub #542).
+/// Never called from product code. On the isolate's thread, entered.
+pub extern fn v8_test_Isolate_FinishConcurrentCompiles(isolate: *Isolate) void;
+
 /// Clear weak reference and restore strong reference
 ///
 /// Arguments:
