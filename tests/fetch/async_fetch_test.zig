@@ -187,16 +187,29 @@ fn refusedConnectionEndsWithNetworkError(port: u16) !void {
     try testing.expect(recorder.network_error);
 }
 
-/// A port nothing answers on (red stage, GH #509: the fixed 59999).
+/// A port nothing answers on, and nothing else can take while the test
+/// holds it (GH #509): a socket bound to 127.0.0.1 on a port the kernel
+/// picks, never listening - a connection to it is refused (a reset), and no
+/// other socket can bind the port before `close`. A fixed port is not one:
+/// 59999 lies in the ephemeral range on Linux and macOS, where any parallel
+/// process's listener or client may hold it.
 const RefusedPort = struct {
-    port: u16 = 59999,
+    fd: std.c.fd_t,
+    port: u16,
 
     fn open() !RefusedPort {
-        return .{};
+        const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+        if (fd < 0) return error.SocketFailed;
+        errdefer _ = std.c.close(fd);
+        var address: std.c.sockaddr.in = .{ .port = 0, .addr = std.mem.nativeToBig(u32, 0x7f000001) };
+        if (std.c.bind(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) != 0) return error.BindFailed;
+        var length: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
+        if (std.c.getsockname(fd, @ptrCast(&address), &length) != 0) return error.GetsocknameFailed;
+        return .{ .fd = fd, .port = std.mem.bigToNative(u16, address.port) };
     }
 
     fn close(self: *RefusedPort) void {
-        _ = self;
+        _ = std.c.close(self.fd);
     }
 };
 
@@ -210,7 +223,9 @@ const Squatter = struct {
 
     fn start(self: *Squatter, port: u16) !void {
         const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(port) };
-        self.* = .{ .server = try address.listen(std.testing.io, .{ .reuse_address = false }), .port = port, .thread = undefined };
+        // SO_REUSEADDR: a re-run binds the port through the last run's
+        // TIME_WAITs (without it the launcher's re-runs were skipped).
+        self.* = .{ .server = try address.listen(std.testing.io, .{ .reuse_address = true }), .port = port, .thread = undefined };
         errdefer self.server.deinit(std.testing.io);
         self.thread = try std.Thread.spawn(.{}, serve, .{self});
     }
