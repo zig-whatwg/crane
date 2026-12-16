@@ -5158,7 +5158,6 @@ pub fn build(b: *std.Build) void {
     const c_api_test_imports = [_]std.Build.Module.Import{
         // crane_version()'s answer is build.zig.zon's version.
         .{ .name = "build_options", .module = build_options_module },
-        .{ .name = "c_api_programs", .module = c_api_programs.createModule() },
     };
     const test_c_abi_step = b.step("test-c-abi", "Run libcrane's C API tests from C (tests/c_abi/), linked against the bundled archive");
     test_browser_step.dependOn(test_c_abi_step);
@@ -5168,6 +5167,10 @@ pub fn build(b: *std.Build) void {
     }) |c_abi_tests| {
         const m = c_abi_tests.root_module;
         linkLikeAnEmbedder(b, m, target, crane_lib_bundle);
+        // Added here, not with the directory's imports: check-test-file (in
+        // `test`) links an empty file with those, and this one would build
+        // the library for it.
+        m.addImport("c_api_programs", c_api_programs.createModule());
         // Plain C11; c_api.h asks the C library for POSIX beside it.
         m.addCSourceFiles(.{ .root = b.path("tests/c_abi"), .files = &c_api_test_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers" } });
     }
