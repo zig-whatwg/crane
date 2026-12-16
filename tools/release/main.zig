@@ -20,6 +20,7 @@
 //!     crane_release slot-exec --name=<holder> -- <command...>
 //!     crane_release ci-hook started|completed
 //!     crane_release scan <asset.tar.gz>... [--home=<dir>] [--user=<name>]
+//!     crane_release mac-check
 //!
 //! Every build this tool runs on a pool host - a target, the package check
 //! - holds a pool build slot on that host first, the way a crane-remote.sh
@@ -111,7 +112,13 @@
 //! the signing keychain (CRANE_MAC_HOST; tools/release/signing.zig), and a
 //! macOS asset that is not is refused; the GitHub releases are
 //! `vX.Y.Z` ("Crane X.Y.Z", marked the latest) and `libcrane-vX.Y.Z`, never
-//! pre-releases and never pruned. docs/releasing.md is the whole process.
+//! pre-releases and never pruned. Before anything builds, it checks the
+//! signing host (`checkSigningHost`, GitHub #494): what any macOS release
+//! host needs (Rosetta 2 among it), the release keychain and its password
+//! file, one valid Developer ID Application identity, the notarytool
+//! profile answering, and no nightly or dry run building there; it refuses
+//! with each thing missing. `mac-check` runs that check alone.
+//! docs/releasing.md is the whole process.
 
 const std = @import("std");
 const Io = std.Io;
@@ -318,6 +325,7 @@ const usage =
     \\       crane_release slot-exec --name=<holder> -- <command...>
     \\       crane_release ci-hook started|completed
     \\       crane_release scan <asset.tar.gz>... [--home=<dir>] [--user=<name>]
+    \\       crane_release mac-check
     \\targets: linux-x86_64, linux-arm64, macos-arm64, macos-x86_64
     \\
 ;
@@ -373,6 +381,10 @@ pub fn main(init: std.process.Init) !u8 {
         log.line("changes: FAILED: {t}", .{err});
         return 1;
     };
+    if (std.mem.eql(u8, command, "mac-check")) {
+        checkSigningHost(&c) catch return 1;
+        return 0;
+    }
     if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
     if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
@@ -600,6 +612,10 @@ fn publishRun(c: *Context, what: Run, target_list: ?[]const u8, ref: []const u8)
     for (chosen.items) |t| if (t.builder == .macos) {
         if (what == .release) {
             c.log.line("release: the macOS targets build and are signed on {s} (CRANE_MAC_HOST)", .{c.mac_host});
+            checkSigningHost(c) catch |err| {
+                c.log.line("=== the signing host {s} cannot build and sign this release ({t}): nothing was built ===", .{ c.mac_host, err });
+                return 1;
+            };
             break;
         }
         if (c.env.get(nightly_hold.mac_hosts_env)) |list| {
@@ -1296,6 +1312,30 @@ fn chooseDryRunMac(c: *Context, list: []const u8) ![]const u8 {
     const host = nightly_hold.chooseMac(probes, c.mac_host) orelse return error.NoMacHost;
     c.log.line("dry run: the macOS targets build on {s}; its window queue is held from the Mac phase's start, as the nightly's is", .{host});
     return host;
+}
+
+/// A release's signing host, CRANE_MAC_HOST, asked before anything builds
+/// (GitHub #494: the 0.1 release dry run, 2026-12-15, failed its
+/// macos-x86_64 target minutes in on a host with no Rosetta 2). One ssh
+/// call runs the base probe every dry-run Mac answers
+/// (nightly_hold.macProbeScript) and the signing checks
+/// (signing.hostProbeScript); each problem is logged, and any refuses the
+/// release (error.SigningHost). Only verdicts are logged: no identity, no
+/// path of the host's beyond the release's own, nothing secret.
+fn checkSigningHost(c: *Context) !void {
+    const base = try nightly_hold.macProbeScript(c.arena, c.paths.root_dir, mac_zig, engine_version);
+    const script = try std.mem.concat(c.arena, u8, &.{ base, try signing.hostProbeScript(c.arena) });
+    const command = try remote_shell.bashCommand(c.arena, script);
+    const out: []const u8 = if (std.process.run(c.arena, c.io, .{ .argv = &.{ "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", c.mac_host, command } })) |r| r.stdout else |_| "";
+    var problems: std.ArrayList([]const u8) = .empty;
+    if (try nightly_hold.releaseMacProblem(c.arena, nightly_hold.parseMacProbe(c.mac_host, out))) |p| try problems.append(c.arena, p);
+    try problems.appendSlice(c.arena, try signing.hostProblems(c.arena, try signing.parseHostProbe(c.arena, out)));
+    if (problems.items.len == 0) {
+        c.log.line("signing host {s}: ready - the release root, the pinned Zig, the DSN, both macOS V8 archives, a C compiler, Rosetta 2, the release keychain with one valid Developer ID Application identity, the notarytool profile answering", .{c.mac_host});
+        return;
+    }
+    for (problems.items) |p| c.log.line("signing host {s}: {s}", .{ c.mac_host, p });
+    return error.SigningHost;
 }
 
 /// The macOS targets are built on the macOS host, by this tool built there

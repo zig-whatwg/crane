@@ -63,6 +63,7 @@ const NetworkResponse = network.NetworkResponse;
 const NetworkError = network.NetworkError;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 const kit = @import("kit_curl_share");
+const log = std.log.scoped(.dns1_resolver_test);
 
 const quick_name = "quick.dns1.test";
 const held_name = "held.dns1.test";
@@ -500,52 +501,151 @@ test "a transfer cancelled during its lookup leaves the network thread free whil
     try testing.expect(!held_outcome.ended);
 }
 
-/// Which of the process's descriptors (below `fd_limit`) are open.
-const fd_limit = 4096;
+// THE ABANDONED LOOKUP'S DESCRIPTORS. A lookup holds one thing the system
+// gives it: its wakeup, which curl makes with lib/socketpair.h's
+// wakeup_create in addr_ctx_create (lib/asyn-thrdd.c) - an eventfd where curl
+// has one (USE_EVENTFD: Linux), a pipe elsewhere (HAVE_PIPE: macOS). The
+// abandoned-lookup test finds the held lookup's as the descriptors of that
+// kind that opened between two reads, and checks them closed in a third.
+//
+// A read compares what each descriptor IS, its identity, never its number
+// alone: the kernel hands a freed number out again at once (GH #278). And an
+// identity is compared only where it names one file, because the launcher
+// runs a directory's tests in shared processes, so another thread - one a test
+// left, or the system's - may open and close descriptors while the test reads
+// them (GH #502):
+// - Only the wakeup's kind counts. On macOS fstat gives every socket and
+//   kqueue device 0 and inode 0 (XNU: soo_stat, kqueue_stat), as the old
+//   reads gave a descriptor that closed between their fcntl scan and their
+//   fstat, so a socket another thread had open between the first two reads
+//   and another at its number in the third read as one descriptor kept open.
+// - A read takes each descriptor's identity as it finds it open: one that
+//   closes during the read is read as closed, never as open with no identity.
+// - An identity is compared only while its file is held (`Pins`): Linux hands
+//   a closed eventfd's eventfd-id to the next eventfd at once (the kernel's
+//   ida gives out its lowest free id: 1,000 of 1,000 back-to-back), and a
+//   pipe's inode on macOS is its kernel address, which "may be recycled
+//   relatively quickly" (XNU bsd/kern/sys_pipe.c pipe_stat).
+
+/// The descriptor numbers a read looks at: a test process's own are far
+/// below it (a pin taking a number past it fails the test, `Pins.hold`).
+const fd_limit = 1024;
 const FdSet = std.bit_set.StaticBitSet(fd_limit);
 
-fn openDescriptors() FdSet {
-    var set: FdSet = .empty;
-    for (0..fd_limit) |fd| {
-        if (std.c.fcntl(@intCast(fd), std.c.F.GETFD) != -1) set.set(fd);
-    }
-    return set;
-}
-
-/// What an open descriptor refers to - on Linux its /proc/self/fd link
-/// ("pipe:[<inode>]", "socket:[<inode>]") and, for an eventfd, whose link
-/// every eventfd shares ("anon_inode:[eventfd]"), its own id from
-/// /proc/self/fdinfo/<fd> ("eventfd-id"); elsewhere its device and inode. A
-/// number open in two reads as two things was closed and handed out again
-/// between them.
+/// What a wakeup-kind descriptor is: on Linux an eventfd's own id from
+/// /proc/self/fdinfo/<fd> ("eventfd-id"; every eventfd shares one /proc link,
+/// "anon_inode:[eventfd]"), on macOS a pipe's device and inode.
 const Identity = struct { dev: u64 = 0, ino: u64 = 0, eventfd: u64 = 0 };
 
-/// Identities are kept for the descriptors below this (a test process's
-/// own are far below it); above it a number alone stands for a descriptor.
-const identity_limit = 256;
+/// The identity of `fd` if it is open now and of the wakeup's kind; null if
+/// it is closed, another kind, or one whose identity cannot be told (an
+/// eventfd on a kernel that shows no eventfd-id: such a kernel finds no
+/// lookup descriptor at all, and the test says so).
+fn wakeupIdentity(fd: usize) ?Identity {
+    if (builtin.os.tag == .linux) {
+        var path_buf: [64]u8 = undefined;
+        const text = std.fmt.bufPrint(path_buf[0..63], "/proc/self/fd/{d}", .{fd}) catch return null;
+        path_buf[text.len] = 0;
+        var link_buf: [64]u8 = undefined;
+        const n = std.c.readlink(@ptrCast(&path_buf), &link_buf, link_buf.len);
+        if (n <= 0) return null;
+        if (!std.mem.eql(u8, link_buf[0..@intCast(n)], "anon_inode:[eventfd]")) return null;
+        // 0: closed since the readlink, or no eventfd-id shown.
+        const id = eventfdId(fd);
+        if (id == 0) return null;
+        return .{ .eventfd = id };
+    }
+    var st: std.c.Stat = undefined;
+    if (std.c.fstat(@intCast(fd), &st) != 0) return null;
+    if (@as(u32, @intCast(st.mode)) & std.c.S.IFMT != std.c.S.IFIFO) return null;
+    // A kqueue reads as a FIFO too, with inode 0 (XNU kern_event.c
+    // kqueue_stat); a pipe's inode is a hash of its kernel address.
+    if (st.ino == 0) return null;
+    return .{ .dev = wide(st.dev), .ino = wide(st.ino) };
+}
 
-/// The process's open descriptors, each with its identity.
+/// Duplicates that hold files while the test compares their identities, so
+/// that no other file takes one of them meanwhile (see above). Reads skip
+/// the duplicates themselves.
+const Pins = struct {
+    held: FdSet = .empty,
+
+    /// Hold the file of every descriptor of `which` that is still the one
+    /// `read` found there (one that has closed since holds nothing).
+    fn hold(self: *Pins, which: FdSet, read: *const Descriptors) !void {
+        var it = which.iterator(.{});
+        while (it.next()) |fd| {
+            const dup = std.c.fcntl(@intCast(fd), std.c.F.DUPFD_CLOEXEC, @as(c_int, 0));
+            if (dup < 0) continue;
+            const id = wakeupIdentity(@intCast(dup));
+            if (id == null or !std.meta.eql(id.?, read.ids[fd])) {
+                _ = std.c.close(dup);
+                continue;
+            }
+            if (dup >= fd_limit) {
+                _ = std.c.close(dup);
+                return error.PinPastFdLimit;
+            }
+            self.held.set(@intCast(dup));
+        }
+    }
+
+    fn release(self: *Pins) void {
+        var it = self.held.iterator(.{});
+        while (it.next()) |fd| _ = std.c.close(@intCast(fd));
+        self.held = .empty;
+    }
+};
+
+/// A descriptor of the kind curl makes a lookup's wakeup with: an eventfd on
+/// Linux, a pipe elsewhere.
+const Wakeup = struct {
+    fds: [2]std.c.fd_t = .{ -1, -1 },
+
+    fn open() !Wakeup {
+        var self: Wakeup = .{};
+        if (builtin.os.tag == .linux) {
+            const fd = std.c.eventfd(0, 0);
+            if (fd < 0) return error.EventfdFailed;
+            self.fds[0] = fd;
+        } else if (std.c.pipe(&self.fds) != 0) return error.PipeFailed;
+        return self;
+    }
+
+    fn close(self: *Wakeup) void {
+        for (&self.fds) |*fd| {
+            if (fd.* >= 0) _ = std.c.close(fd.*);
+            fd.* = -1;
+        }
+    }
+};
+
+/// The process's open descriptors of the wakeup's kind, each with its
+/// identity - read one descriptor at a time, each as it is found.
 const Descriptors = struct {
     open: FdSet,
-    ids: [identity_limit]Identity,
+    ids: [fd_limit]Identity,
 
-    fn read() Descriptors {
-        var self: Descriptors = .{ .open = openDescriptors(), .ids = @splat(.{}) };
-        for (&self.ids, 0..) |*id, fd| {
-            if (self.open.isSet(fd)) id.* = identityOf(fd);
+    /// Every descriptor but `pins`' own duplicates.
+    fn read(pins: *const Pins) Descriptors {
+        var self: Descriptors = .{ .open = .empty, .ids = @splat(.{}) };
+        for (0..fd_limit) |fd| {
+            if (pins.held.isSet(fd)) continue;
+            const id = wakeupIdentity(fd) orelse continue;
+            self.open.set(fd);
+            self.ids[fd] = id;
         }
         return self;
     }
 
-    /// Whether `fd` is open in both reads as the same thing.
+    /// Whether `fd` is open in both reads as the same file.
     fn same(self: *const Descriptors, other: *const Descriptors, fd: usize) bool {
         if (!self.open.isSet(fd) or !other.open.isSet(fd)) return false;
-        if (fd >= identity_limit) return true;
         return std.meta.eql(self.ids[fd], other.ids[fd]);
     }
 
     /// The descriptors of this read that `before` did not have: a number
-    /// closed then, or open then as something else.
+    /// closed then, or open then as another file.
     fn newSince(self: *const Descriptors, before: *const Descriptors) FdSet {
         var set: FdSet = .empty;
         var it = self.open.iterator(.{});
@@ -554,28 +654,13 @@ const Descriptors = struct {
     }
 
     /// Whether any of `which`, as this read found them, is still open as
-    /// the same thing in `now`.
+    /// the same file in `now` - exact while `which` is pinned.
     fn anyStillOpen(self: *const Descriptors, which: FdSet, now: *const Descriptors) bool {
         var it = which.iterator(.{});
         while (it.next()) |fd| if (self.same(now, fd)) return true;
         return false;
     }
 };
-
-fn identityOf(fd: usize) Identity {
-    if (builtin.os.tag == .linux) {
-        var path_buf: [64]u8 = undefined;
-        const text = std.fmt.bufPrint(path_buf[0..63], "/proc/self/fd/{d}", .{fd}) catch return .{};
-        path_buf[text.len] = 0;
-        var link_buf: [256]u8 = undefined;
-        const n = std.c.readlink(@ptrCast(&path_buf), &link_buf, link_buf.len);
-        if (n <= 0) return .{};
-        return .{ .ino = std.hash.Wyhash.hash(0, link_buf[0..@intCast(n)]), .eventfd = eventfdId(fd) };
-    }
-    var st: std.c.Stat = undefined;
-    if (std.c.fstat(@intCast(fd), &st) != 0) return .{};
-    return .{ .dev = wide(st.dev), .ino = wide(st.ino) };
-}
 
 fn wide(value: anytype) u64 {
     return switch (@typeInfo(@TypeOf(value)).int.signedness) {
@@ -604,6 +689,55 @@ fn eventfdId(fd: usize) u64 {
     return std.fmt.parseUnsigned(u64, std.mem.trim(u8, rest, " \t"), 10) catch 0;
 }
 
+test "the abandoned-lookup check counts only what the lookup holds, however the process hands out numbers and identities" {
+    // The launcher runs a directory's tests in shared processes (tests/
+    // AGENTS.md, "A test directory is one executable"), so a thread another
+    // test left - or one of the system's - may open and close descriptors
+    // while a test reads them. This test's own thread stands in for it,
+    // around the three reads the abandoned-lookup test makes (GH #502).
+    var pins: Pins = .{};
+    defer pins.release();
+    const before = Descriptors.read(&pins);
+    try pins.hold(before.open, &before);
+    // Between the first two reads: a socket, and a file of the kind a
+    // lookup's wakeup is.
+    const socket_a = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+    if (socket_a < 0) return error.SocketFailed;
+    var socket_a_open = true;
+    defer if (socket_a_open) {
+        _ = std.c.close(socket_a);
+    };
+    var wakeup_a = try Wakeup.open();
+    defer wakeup_a.close();
+    const after = Descriptors.read(&pins);
+    const opened = after.newSince(&before);
+    try pins.hold(opened, &after);
+
+    // Both close, and the process opens new ones in their places:
+    // - another socket takes the first one's number (dup2 replaces it in one
+    //   step, so no other thread can take the number between);
+    const socket_b = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+    if (socket_b < 0) return error.SocketFailed;
+    if (std.c.dup2(socket_b, socket_a) != socket_a) return error.Dup2Failed;
+    _ = std.c.close(socket_b);
+    // - the wakeup closes before the next one is made, which takes its
+    //   number - the kernel's lowest free one - and may take what it was:
+    //   Linux hands a closed eventfd's eventfd-id to the next eventfd.
+    const wakeup_a_fd = wakeup_a.fds[0];
+    wakeup_a.close();
+    var wakeup_b = try Wakeup.open();
+    defer wakeup_b.close();
+    const now = Descriptors.read(&pins);
+    _ = std.c.close(socket_a);
+    socket_a_open = false;
+
+    // Neither new one is what was open between the first two reads.
+    if (after.anyStillOpen(opened, &now)) {
+        log.err("descriptors opened between the reads read as still open: the socket at {d}, the wakeup at {d} (its successor at {d})", .{ socket_a, wakeup_a_fd, wakeup_b.fds[0] });
+        return error.ReplacedDescriptorReadAsKept;
+    }
+}
+
 test "a Browser's network ends without waiting for a lookup in flight, and the lookup frees what it holds when it answers" {
     try network.globalInit();
     defer network.globalCleanup();
@@ -629,29 +763,33 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     // handle closes it and makes the new one in its place: the same number,
     // and on Linux an eventfd with the same eventfd-id, so the held lookup
     // would seem to open nothing (GH #278). curl resolves a literal itself
-    // on Linux; on macOS it asks getaddrinfo (USE_RESOLVE_ON_IPS) through a
-    // pipe or socketpair, whose inode tells a new one from the one before.
+    // on Linux; on macOS it asks getaddrinfo (USE_RESOLVE_ON_IPS), with a
+    // wakeup pipe that the network thread closes with the warm-up's handle
+    // after its agent heard the end - so it may still be open at the first
+    // read, which pins it: the held lookup's pipe may take its number, never
+    // its identity.
     var quick_buf: [96]u8 = undefined;
     const quick = get(try server.url(&quick_buf, "127.0.0.1"), &context);
     var quick_outcome: Outcome = .{};
     _ = try scheduler.start(testing.allocator, &quick, Outcome.record, &quick_outcome);
     if (!waitForEnd(&scheduler, &quick_outcome, 10_000)) return error.QuickTransferNeverEnded;
     try testing.expect(quick_outcome.body_ok);
-    const before = Descriptors.read();
+    var pins: Pins = .{};
+    defer pins.release();
+    const before = Descriptors.read(&pins);
+    try pins.hold(before.open, &before);
     var held_buf: [96]u8 = undefined;
     const held = get(try server.url(&held_buf, held_name), &context);
     var held_outcome: Outcome = .{};
     _ = try scheduler.start(testing.allocator, &held, Outcome.record, &held_outcome);
     try waitForHeldLookup();
-    // The lookup's own descriptors: curl's wakeup pipe (or eventfd) for it -
-    // what is open now and was not, as that same thing, before. By identity,
-    // not number: the quick lookup's wakeup descriptor lives as long as its
-    // easy handle (lib/asyn-thrdd.c: Curl_async_is_resolved keeps the
-    // lookup; the handle's reset or next resolve, Curl_async_shutdown,
-    // closes it), so it can close between the two reads on the network's
-    // thread and hand its number to the held lookup's (GH #278).
-    const after = Descriptors.read();
+    // The lookup's own descriptors: its wakeup - the descriptors of that kind
+    // open now that were not, as the same file, before ("THE ABANDONED
+    // LOOKUP'S DESCRIPTORS" above). Pinned, so that no other file can take
+    // their identities before the last read.
+    const after = Descriptors.read(&pins);
     const lookup_fds = after.newSince(&before);
+    try pins.hold(lookup_fds, &after);
 
     // The agent ends, then the Browser's network - with the lookup held.
     scheduler.deinit();
@@ -669,8 +807,12 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     stub.release();
     // Its thread's end is the moment after its last unlink.
     stub.waitForLookupThreads(10_000) catch return error.AbandonedLookupNeverEnded;
-    const now = Descriptors.read();
-    if (after.anyStillOpen(lookup_fds, &now)) return error.AbandonedLookupKeptItsDescriptors;
+    const now = Descriptors.read(&pins);
+    if (after.anyStillOpen(lookup_fds, &now)) {
+        var it = lookup_fds.iterator(.{});
+        while (it.next()) |fd| if (after.same(&now, fd)) log.err("the abandoned lookup's descriptor {d} is still open: {any}", .{ fd, now.ids[fd] });
+        return error.AbandonedLookupKeptItsDescriptors;
+    }
 }
 
 test "kit/curl's quick-exit option is curl.h's CURLOPT_QUICK_EXIT" {

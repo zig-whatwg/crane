@@ -268,7 +268,7 @@ pub fn macCandidates(arena: Allocator, text: []const u8) ![]const []const u8 {
 pub const MacProbe = struct {
     host: []const u8,
     /// It has the release root, the pinned Zig, the DSN, both macOS V8
-    /// archives, a C compiler and a window queue.
+    /// archives, a C compiler, Rosetta 2 and a window queue.
     ready: bool,
     /// Minutes the window running there has left by its estimate (0 at
     /// least; 0 with none). A dry run's hold stops a drain and starts no
@@ -362,12 +362,34 @@ pub fn macSummary(arena: Allocator, probes: []const MacProbe) ![]const u8 {
     return out.items;
 }
 
+/// A release's macOS host (CRANE_MAC_HOST, the signing host; GitHub #494):
+/// what keeps it from building the release's macOS targets, or null. Its
+/// probe must say ready - a release builds both Mac targets there, so the
+/// same checks hold - and no nightly or dry run may hold it: they build in
+/// the same release root's checkout, and a release started beside one
+/// would build and sign whatever commit that checkout holds then. A dry
+/// run skips such a Mac (`chooseMac`); a release has only the one.
+pub fn releaseMacProblem(arena: Allocator, p: MacProbe) Allocator.Error!?[]const u8 {
+    if (!p.ready) return try std.fmt.allocPrint(arena, "{s} cannot build the macOS targets: {s}", .{ p.host, p.why });
+    if (p.heldByRelease()) {
+        var it = std.mem.tokenizeScalar(u8, p.holds, ',');
+        const holder = while (it.next()) |w| {
+            if (std.mem.eql(u8, w, who) or std.mem.eql(u8, w, dry_run_who)) break w;
+        } else p.holds;
+        return try std.fmt.allocPrint(arena, "{s} is held by {s}: a nightly or a dry run builds in its release root now; wait for it to end (or, if it died, `bash ~/crane-wq.sh unhold {s} <note>` there)", .{ p.host, holder, holder });
+    }
+    return null;
+}
+
 /// The bash script that probes a macOS host for a dry run, run there under
 /// bash (tools/release/remote.zig): the release root `root_dir` writable,
 /// the pinned Zig `zig` (as buildOnMac names it: "$HOME/..." is expanded
 /// there), ~/crane-release-assets/sentry-dsn, both macOS V8 archives of
-/// `engine_version`, a C compiler (the library consumer check), and its
-/// window queue's `waits` (crane-wq.sh). It prints one "ready=..." line.
+/// `engine_version`, a C compiler (the library consumer check), Rosetta 2
+/// (GitHub #494: the macos-x86_64 target runs its x86_64 snapshot generator
+/// and smoke under it; `arch -x86_64 /usr/bin/true` answers "Bad CPU type
+/// in executable" without it), and its window queue's `waits`
+/// (crane-wq.sh). It prints one "ready=..." line.
 pub fn macProbeScript(arena: Allocator, root_dir: []const u8, zig: []const u8, engine_version: []const u8) ![]const u8 {
     return std.fmt.allocPrint(arena,
         \\r="{s}"; z="{s}"; v="$HOME/crane-release-assets/v8/{s}"; why=""
@@ -376,6 +398,7 @@ pub fn macProbeScript(arena: Allocator, root_dir: []const u8, zig: []const u8, e
         \\[ -s "$HOME/crane-release-assets/sentry-dsn" ] || why="$why no ~/crane-release-assets/sentry-dsn;"
         \\for t in macos-arm64 macos-x86_64; do [ -d "$v/$t-static" ] || why="$why no V8 archive $t-static;"; done
         \\command -v cc > /dev/null 2>&1 || why="$why no cc;"
+        \\arch -x86_64 /usr/bin/true > /dev/null 2>&1 || why="$why no Rosetta 2 (arch -x86_64 /usr/bin/true fails: the macos-x86_64 target runs its snapshot generator under it; softwareupdate --install-rosetta --agree-to-license);"
         \\w=""
         \\if [ -f "$HOME/crane-wq.sh" ]; then w=$(bash "$HOME/crane-wq.sh" waits 2> /dev/null | tail -n 1); else why="$why no ~/crane-wq.sh;"; fi
         \\case "$w" in run_left=*) ;; *) [ ! -f "$HOME/crane-wq.sh" ] || why="$why its window queue did not answer;"; w="run_left=0 holds=-" ;; esac

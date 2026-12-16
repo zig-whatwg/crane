@@ -51,11 +51,12 @@ extern "C" {
  */
 uint32_t whatwg_platform_expected_version(void);
 
-/**
- * @brief Get the library version string.
- * @return Version string (e.g., "1.0.0")
+/*
+ * No library version string here: whatwg_version_string() was declared
+ * until GitHub #492, and no library ever exported it. The platform
+ * backend's compatibility is its ABI version, above; Crane's own version
+ * is libcrane's crane_version() (include/crane.h), build.zig.zon's.
  */
-const char* whatwg_version_string(void);
 
 /* ============================================================================
  * Platform Lifecycle

@@ -34,7 +34,7 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 | CDP `Browser.getVersion` product, `/json/version` Browser | [`src/devtools/server.zig`](../src/devtools/server.zig) | `Crane/0.1.0`, revision `@<sha>` | the same (the zon's version) |
 | The user agent's product token; UA-CH brand and full version | [`src/fetch/internal/user_agent.zig`](../src/fetch/internal/user_agent.zig) | `Crane/0.1`; `0`, `0.1.0` | the same |
 | MCP `serverInfo.version`; WebDriver `browserVersion` | `src/devtools/mcp/server.zig`, `src/webdriver/protocol.zig` | `0.1.0` | the same |
-| libcrane `whatwg_version()` | [`src/lib_exports.zig`](../src/lib_exports.zig) | `0.1.0` | the same |
+| libcrane `crane_version()` (`include/crane.h`) | [`src/lib_exports.zig`](../src/lib_exports.zig) | `0.1.0` | the same |
 | WPT reports' `browser_version` | `tests/wpt_runner/wpt_test_ids.zig` | `0.1.0+<sha9>` | (runs on main: the zon's) |
 | `crane.pc` `Version:` | the installer | `0.1.0` | `2026.12.15` |
 
@@ -48,13 +48,13 @@ A patch release must rebuild from tags alone, years later, after any third-party
 
 | Dependency | Pinned as | Held for a patch release by |
 | :--- | :--- | :--- |
-| curl (Crane's fork) | build.zig.zon `git+https://github.com/zig-whatwg/curl#61f0347745309932face8da70290317158215df5`, content hash | tag `crane-X.Y.Z` on zig-whatwg/curl (a branch can be force-pushed; a tag keeps the commit reachable) |
-| nghttp2 (Crane's fork) | `git+https://github.com/zig-whatwg/nghttp2#c62429a6f83c576c5ff46d31ec69dea6ecb7d214` | tag `crane-X.Y.Z` on zig-whatwg/nghttp2 |
+| curl (Crane's fork) | build.zig.zon `git+https://github.com/zig-whatwg/curl#<commit>`, content hash (`e3e1c4a9cfc9` since GitHub #230 dropped the package's dead brotli dependency) | tag `crane-X.Y.Z` on zig-whatwg/curl (a branch can be force-pushed; a tag keeps the commit reachable) |
+| nghttp2 (Crane's fork) | `git+https://github.com/zig-whatwg/nghttp2#<commit>` (`c62429a6f83c`) | tag `crane-X.Y.Z` on zig-whatwg/nghttp2 |
 | BoringSSL | release asset of zig-whatwg/boringssl `source-5b83e5d1abf0`, content hash | that release (Crane's own mirror of googlesource's archive, GitHub #209); never re-uploaded |
 | Brotli, libjpeg-turbo, NanoSVG, Expat, Mbed TLS | `codeload.github.com` archives of upstream commits, content hashes | the `deps-vX.Y.Z` mirror (below) |
 | SQLite | `www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz` | the mirror |
 | zlib | `git+https://github.com/allyourcodebase/zlib#d3b5519d3b73...` | the mirror |
-| curl's own packages, fetched by its build though Crane links its own: allyourcodebase/openssl (and its openssl/openssl 3.3.2 source), allyourcodebase/zlib 1.3.1-1 | curl's build.zig.zon | the mirror |
+| curl's own packages - allyourcodebase's zlib, zstd, openssl, mbedtls and boringssl, and what those pull in (OpenSSL's source, nasm, patch, googletest) - which `--fetch=all` fetches though no build compiles one (Crane links its own zlib, BoringSSL and Mbed TLS) | curl's build.zig.zon | the mirror |
 | V8 15.7.112.43 with ICU (Chrome 157) | `jsengines/v8/15.7.112.43-icu` on each host, `~/crane-release-assets/v8/15.7.112.43/<target>-static` on the release hosts; built by [`scripts/build-v8-15.7.sh`](../scripts/build-v8-15.7.sh) from tag 15.7.112.43 (`307108153d1e`), depot_tools pinned at `c4cdaeebba9b` | zig-whatwg/crane release `v8-prebuilt-15.7.112.43`, frozen: `build-v8.yml` refuses to replace an asset, so a rebuild is a new tag |
 | Zig 0.17.1-dev+77c319a0f0 | [`tools/zig_toolchain.zig`](../tools/zig_toolchain.zig), `~/crane-toolchains/zig-0.17.1-dev+77c319a0f0` | zig-whatwg/crane release `toolchain-zig-0.17.1-dev.77c319a0f0`, frozen the same way (`build-zig-toolchain.yml`) |
 | WPT (Crane's fork, tests only) | the `tests/wpt` gitlink | tag `crane-X.Y.Z` on zig-whatwg/wpt |
@@ -62,7 +62,7 @@ A patch release must rebuild from tags alone, years later, after any third-party
 | CI | `.github/actions/setup-zig-pinned`, `setup-v8-prebuilt` (the two releases above) | the frozen releases |
 | crane-www | its own repository | tag `vX.Y.Z` at the commit that publishes the release page |
 
-Every archive ships `LICENSE` and `THIRD_PARTY_NOTICES.md`, which holds the copyright lines and full license text of everything a release compiles in or links; [`tools/release/notices.zig`](../tools/release/notices.zig) lists it, and `tests/release/notices_test.zig` fails when a build.zig.zon package is in neither its linked nor its not-linked list, or an entry or a license text is missing. A new dependency, or a V8 or Rust toolchain update that bundles a new component, updates both before it ships.
+Every archive ships `LICENSE` and `THIRD_PARTY_NOTICES.md`, which holds the copyright lines and full license text of everything a release compiles in or links; [`tools/release/notices.zig`](../tools/release/notices.zig) lists it, and `tests/release/notices_test.zig` fails when a build.zig.zon package is in neither its linked nor its not-linked list, or an entry or a license text is missing. What V8's archives bundle is not listed by hand: the V8 build script's `licenses` step ([`scripts/build-v8-15.7.sh`](../scripts/build-v8-15.7.sh), its "LICENSES" header) writes `LICENSES.txt` beside the archives - each component, its version, its license and the full text of its license files, from d8's link and GN's graph of the archives' targets - and Crane commits it as [`tools/release/engine_licenses.txt`](../tools/release/engine_licenses.txt); the same test fails when a component it lists is claimed by no notices entry (`notices.zig`, an entry's `.v8`), when the entry does not state the component's version, or when the component's license files carry none of the entry's licenses (GitHub #493). The 15.7.112.43 manifest was written without a rebuild, from the published `v8-prebuilt-15.7.112.43` archives' `args.gn` and `d8-link-inputs.txt` and the V8 checkout (`LICENSE_ARGS`, `LICENSE_LINK_INPUTS`); a V8 update runs the step (`all` does), copies its `LICENSES.txt` to `tools/release/engine_licenses.txt`, and changes the notices until the test passes. A new dependency, or a Rust toolchain update that bundles a new component, updates both before it ships.
 
 Host packages the release hosts need (llvm-objcopy 21, qemu-user and Ubuntu's libc6-arm64-cross on Linux; Xcode's tools and Rosetta 2 on macOS) are in [Release host prerequisites](#release-host-prerequisites).
 
@@ -70,19 +70,23 @@ Host packages the release hosts need (llvm-objcopy 21, qemu-user and Ubuntu's li
 
 ```bash
 V=X.Y.Z SHA=<sha>
-# 1. The forks: a lightweight tag at the commit each pin names.
-gh api repos/zig-whatwg/curl/git/refs -f ref=refs/tags/crane-$V -f sha=61f0347745309932face8da70290317158215df5
-gh api repos/zig-whatwg/nghttp2/git/refs -f ref=refs/tags/crane-$V -f sha=c62429a6f83c576c5ff46d31ec69dea6ecb7d214
+# 1. The forks: a lightweight tag at the commit each pin names, read from build.zig.zon at <sha>.
+for fork in curl nghttp2; do
+  pin=$(git show $SHA:build.zig.zon | sed -n "s|.*github.com/zig-whatwg/$fork#\([0-9a-f]\{40\}\).*|\1|p")
+  [ ${#pin} = 40 ] || { echo "no $fork pin in build.zig.zon"; break; }
+  gh api repos/zig-whatwg/$fork/git/refs -f ref=refs/tags/crane-$V -f sha=$pin
+done
 gh api repos/zig-whatwg/wpt/git/refs -f ref=refs/tags/crane-$V -f sha=$(git ls-tree $SHA tests/wpt | awk '{print $3}')
 
 # 2. The mirror: every package a build of <sha> fetches, lazy ones included, as
 #    the global cache holds it, one tarball per package named by its hash
-#    (on a Linux pool host, in a checkout of <sha>):
-export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d)
+#    (on a Linux pool host, in a checkout of <sha>), the package directory empty too, so
+#    every package comes from the network (GitHub #230's proof ran with both empty):
+export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d) ZIG_LOCAL_PKG_DIR=$(mktemp -d)
 zig build --fetch=all -j2
-#    It exits 1 on curl's lazy brotli (hexops/brotli): that repository is gone, and Crane never
-#    uses it (curl_build.zig passes .brotli = false and links Crane's own Brotli; GitHub #496).
-#    Any OTHER failed package is a real gap: stop.
+#    It exits 0: any failed package is a real gap, stop. (Until GitHub #230 it exited 1 on the
+#    curl fork's lazy brotli package, whose github.com/hexops/brotli is gone; the fork dropped
+#    it at e3e1c4a9cfc9. At that pin it fetched 27 packages.)
 #    Zig 0.17's global cache keeps each package as the FILE p/<hash>.tar.gz (the extracted
 #    trees go to the project's zig-pkg/), so the mirror is those files, copied unchanged:
 mkdir -p deps && cp "$ZIG_GLOBAL_CACHE_DIR"/p/*.tar.gz deps/
@@ -127,13 +131,15 @@ git -C /opt/crane/src fetch --depth 1 origin $SHA && git -C /opt/crane/src reset
 (cd /opt/crane/src && zig build release-tool -j2 --cache-dir "$HOME/crane-release-assets/caches/release-tool" --prefix "$HOME/crane-release-assets/tool-release" --summary line)
 T="$HOME/crane-release-assets/tool-release/bin/crane_release"
 
+# The signing host, alone (seconds; the release and its dry run run the same check first):
+"$T" mac-check
 # A dry run before the tag is pushed (it may run before; it publishes nothing):
 "$T" release vX.Y.Z --commit=$SHA --dry-run
 # The release, after `git push origin vX.Y.Z`:
 "$T" release vX.Y.Z --commit=$SHA
 ```
 
-What it does (the nightly's run, `publishRun` in main.zig): it refuses a tag whose version is not build.zig.zon's at `<sha>`, or that origin's tag does not name `<sha>`; builds the four targets as `crane` (`-Dchannel=release -Dcrane-version=X.Y.Z -Dcrane-git-sha=<sha>`), each checked for its linkage and floors, smoke-run, and on macOS signed, notarized and smoke-run again; packages and scans each asset; runs the package check (crane-lib fetched by URL and hash, its Zig and C consumers print `ran 42`); uploads the debug files to Sentry and archives them (a release's are never pruned); then publishes:
+What it does (the nightly's run, `publishRun` in main.zig): it refuses a tag whose version is not build.zig.zon's at `<sha>`, or that origin's tag does not name `<sha>`; before anything builds it asks the signing host (`CRANE_MAC_HOST`, one ssh call: `checkSigningHost`, GitHub #494) for what a macOS release host needs ([Release host prerequisites](#release-host-prerequisites), Rosetta 2 among it) and what signing needs - the release keychain and its password file, one valid Developer ID Application identity in it (or the one `~/.crane-release/identity` names), the notarytool profile answering `notarytool history` - and refuses, naming each thing missing, as it does when a nightly or dry run holds that host (the two would share its release root's checkout); builds the four targets as `crane` (`-Dchannel=release -Dcrane-version=X.Y.Z -Dcrane-git-sha=<sha>`), each checked for its linkage and floors, smoke-run, and on macOS signed, notarized and smoke-run again; packages and scans each asset; runs the package check (crane-lib fetched by URL and hash, its Zig and C consumers print `ran 42`); uploads the debug files to Sentry and archives them (a release's are never pruned); then publishes:
 
 - **`vX.Y.Z`, "Crane X.Y.Z"**, the latest release (never a pre-release): `crane-vX.Y.Z-<target>.tar.gz`, `crane-vX.Y.Z-<target>-symbols.tar.gz` for each of linux-x86_64, linux-arm64, macos-arm64 and macos-x86_64, `crane-vX.Y.Z-macos-<arch>.notary.json` (Apple's notarization logs), `SHA256SUMS.txt` (the tarballs), and its notes: the assets with how each was checked, the install line pinned to the tag, and "Changes since" the previous release (`changes.previousRelease`) - for the first release, a pointer to its CHANGELOG.md section instead.
 - **`libcrane-vX.Y.Z`, "libcrane X.Y.Z"**: `libcrane-vX.Y.Z-<target>.tar.gz` and its `SHA256SUMS.txt`, never marked latest.
@@ -149,7 +155,7 @@ A release's macOS program is signed with the Developer ID and notarized ([ruling
 3. **Notarize**: `ditto -c -k --keepParent bin/crane <zip>`, then `xcrun notarytool submit <zip> --keychain-profile crane-notary --keychain <keychain> --wait --output-format json`. Anything but `Accepted` fails the target; `notarytool log` writes Apple's log, published as `crane-vX.Y.Z-<target>.notary.json`. A program outside an app bundle cannot carry a stapled ticket (stapling works on apps, disk images and installer packages), so Gatekeeper checks it online the first time it runs.
 4. **Check** it as a user's Mac will: `codesign --verify --strict`, `codesign -dvv` showing a Developer ID Application authority, the runtime flag and a timestamp, and `spctl -a -vv -t open --context context:primary-signature` answering `accepted` with `source=Notarized Developer ID`. The smoke then runs again, on the signed program. A release refuses a macOS program that is not signed and notarized (`signing.gate`).
 
-**The signing host (macos-2) holds**, set up once by the account holder with `tmp/remote/macos-signing-setup.sh`, nothing of it in this repository, a log or a message:
+**The signing host (macos-2) holds**, set up once by the account holder with `tmp/remote/macos-signing-setup.sh`, nothing of it in this repository, a log or a message (`crane_release mac-check` checks it: it unlocks the keychain the way signing does, the password from its file into `security -i`'s standard input, and logs only verdicts):
 
 - the keychain above, holding the **Developer ID Application** certificate and its private key, and Apple's **Developer ID G2 intermediate** and **DeveloperIDCA** certificates - without the intermediates the identity is invalid there (`security find-identity -v -p codesigning <keychain>` lists it as valid only with them);
 - the notarytool credentials `crane-notary` in that keychain, an App Store Connect API key (`xcrun notarytool store-credentials crane-notary --key <AuthKey_ID.p8> --key-id <id> --issuer <issuer> --keychain <keychain>`);
@@ -258,7 +264,8 @@ A change to these asset names or layouts is a change to the installer too. On a 
 
 ### Release host prerequisites
 
-- **Linux (the nightly's host, linux-1, and any Linux host that takes it over):** `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
+- **macOS (the nightly's Mac, macos-1, the signing host, macos-2, and any Mac a dry run takes):** Xcode (the system `cc`, `codesign`, `xcrun notarytool`; the library consumer links with the system's `cc`), and **Rosetta 2** (`softwareupdate --install-rosetta --agree-to-license`): the macos-x86_64 target runs its x86_64 snapshot generator and its smoke under it, and without it that target fails minutes in (`InvalidExe`; `arch -x86_64 /usr/bin/true` answers "Bad CPU type in executable"; the 0.1.0 dry run, 2026-12-15). Every dry-run Mac probe and the release's own check ask for it (`nightly_hold.macProbeScript`); the release asks the signing host for its keychain, identity and notary profile too ([Signing](#signing)).
+- **Linux (the nightly's host, linux-1, and any Linux host that takes it over):** `qemu-user` and Ubuntu's `libc6-arm64-cross` (the linux-arm64 smoke and library consumer run under `qemu-aarch64 -L`), and `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
 - **Network:** a cold build fetches its packages from GitHub only. BoringSSL's source, which boringssl.googlesource.com makes on demand (a 503 there failed a cold build on 2026-12-07), comes from a byte-for-byte mirror, the release asset https://github.com/zig-whatwg/boringssl/releases/tag/source-5b83e5d1abf0, with the same content hash (GitHub #209). A new BoringSSL pin gets its own mirrored asset the same way: download googlesource's `+archive/<commit>.tar.gz` into an empty directory, upload it unchanged to a `source-<short commit>` release of that fork, and check that `zig fetch <asset URL>` into an empty global cache prints the hash `zig fetch` gives for googlesource's URL before build.zig.zon names it.
 - **Both release hosts:** `~/crane-release-assets/sentry-dsn` (the DSN built into the binary); on the Linux host also `sentry-auth-token` (an organization token, owner-only) and `sentry-project` (`<org>/<project>`), which the nightly's debug-file upload reads before it publishes anything.
 
@@ -273,7 +280,7 @@ The user decided this on 2026-12-09 ("go 1+2"; lane drain1). Before, a dry run h
 - **The Linux host.** `crane-pool.sh dryrun <mirror> --commit <full sha>` queues the dry run as a short window on the Linux pool host where a window queued now starts first, by its keeper's `crane-wq.sh waits`.
   - Only a host that can build the release counts: the release root, the three Sentry files and sentry-cli, the Linux V8 archives, llvm-objcopy 21 and the arm64 emulator. When none can, the command refuses and says what each host lacks.
   - The window runs `tmp/remote/release-dryrun.sh <sha>`, which builds the tool from the commit into `~/crane-release-assets/tool-dryrun` and runs it.
-- **The Mac.** With `CRANE_MAC_HOSTS` set (the pool's macOS hosts, which `dryrun` passes), `nightly --dry-run` probes each Mac at its start: the release root writable, the pinned Zig, `sentry-dsn`, both macOS V8 archives, a C compiler, and its window queue's `waits`.
+- **The Mac.** With `CRANE_MAC_HOSTS` set (the pool's macOS hosts, which `dryrun` passes), `nightly --dry-run` probes each Mac at its start: the release root writable, the pinned Zig, `sentry-dsn`, both macOS V8 archives, a C compiler, Rosetta 2 (GitHub #494), and its window queue's `waits`.
   - It builds the macOS targets on the ready Mac that no nightly or other dry run holds and whose running window ends first. A tie goes away from the nightly's own Mac.
   - Queued windows do not count: the dry run's hold stops any drain there, so its builds wait only for the running window.
   - When no Mac can take it, the dry run stops at once and names each Mac's reason (`tools/release/nightly_hold.zig` `chooseMac`).

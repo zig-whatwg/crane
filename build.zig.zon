@@ -72,7 +72,9 @@
             .lazy = true,
         },
         // libcurl - HTTP client library for Fetch network requests. Crane's
-        // fork, zig-whatwg/curl branch crane/8.18.0-boringssl1-net2-h2: curl
+        // fork, zig-whatwg/curl branch crane/8.18.0-boringssl1-net2-h2 (its
+        // e3e1c4a9 drops the package's lazy brotli dependency, whose
+        // github.com/hexops/brotli is gone: GitHub #230): curl
         // 8.18.0 with the Zig packaging of allyourcodebase/curl 5184bb9
         // (building its own tree), CURLOPT_HTTP_LENIENT (HTTP/1 responses
         // read as browsers read them), a CONNECT_ONLY connection left raw
@@ -86,8 +88,8 @@
         // CURLOPT_HTTP1_CONNECTION_IN_PLACE; queue 248-H2). Drafted for
         // upstream curl (THIRD_PARTY_NOTICES.md).
         .curl = .{
-            .url = "git+https://github.com/zig-whatwg/curl#61f0347745309932face8da70290317158215df5",
-            .hash = "curl-8.18.0-mFDAWH5mYADdYx2_GoYMeB-5k-v0RVDLt1TlrRXUEKZP",
+            .url = "git+https://github.com/zig-whatwg/curl#e3e1c4a9cfc99bfc54a35715405b5578f7c012b7",
+            .hash = "curl-8.18.0-mFDAWAhnYAC7ZzbpDVPXgQLWJs4eNACAmLg5qkL0AmYJ",
             .lazy = true, // Only fetch when fetch module is used
         },
         // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW: the

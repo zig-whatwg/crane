@@ -11,12 +11,6 @@ internal object JNIBridge {
     // MARK: - Version
 
     /**
-     * Returns the library version string.
-     */
-    @JvmStatic
-    external fun versionString(): String
-
-    /**
      * Returns the expected ABI version.
      */
     @JvmStatic
