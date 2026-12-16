@@ -21,6 +21,7 @@ const frames = @import("../frames.zig");
 const E = protocol.Emulation;
 
 const host_overrides = @import("html").window.host_overrides;
+const user_agent = @import("fetch").internal.user_agent;
 
 /// Per-session state of the domain.
 pub const State = struct {
@@ -322,10 +323,28 @@ pub fn setTouchEmulationEnabled(session: *PageSession, params: E.setTouchEmulati
 }
 
 /// The tab's user agent: navigator.userAgent, navigator.platform and its
-/// languages (from acceptLanguage). Its fetches' User-Agent and
-/// Accept-Language headers are lane cdpt's (Network, P5).
+/// languages (from acceptLanguage), and its client hints - navigator.
+/// userAgentData and the Sec-CH-UA headers - from userAgentMetadata (GH
+/// #501). Its fetches' User-Agent and Accept-Language headers are lane
+/// cdpt's (Network, P5). Network.setUserAgentOverride is this command
+/// (browser_protocol.pdl: `redirect Emulation`).
 pub fn setUserAgentOverride(session: *PageSession, params: E.setUserAgentOverride.Params) !E.setUserAgentOverride.Result {
     const bc = tabOf(session) orelse return session.fail("Target is not a page");
+    // Chrome 157's EmulationHandler::SetUserAgentOverride
+    // (content/browser/devtools/protocol/emulation_handler.cc) and
+    // InspectorEmulationAgent::setUserAgentOverride (third_party/blink/
+    // renderer/core/inspector/inspector_emulation_agent.cc): metadata needs a
+    // user agent, and is checked whole before it applies. Chrome's browser
+    // half has already taken the user agent and Accept-Language when it
+    // refuses the metadata, while its renderer half has not; Crane has one
+    // override, so a refused call changes nothing.
+    var metadata: ?*host_overrides.UserAgentMetadata = null;
+    defer if (metadata) |m| m.destroy(bc.allocator);
+    if (params.userAgentMetadata) |given| {
+        if (params.userAgent.len == 0) return session.failWithCode(.invalid_params, "Empty userAgent invalid with userAgentMetadata provided");
+        if (refusedMetadata(given)) |message| return session.failWithCode(.invalid_params, message);
+        metadata = try metadataOf(session.arena orelse bc.allocator, bc.allocator, given);
+    }
     // Each field applies only when non-empty (EmulationHandler::
     // ApplyOverrides): `userAgent: ""` with an acceptLanguage - Playwright's
     // call for every locale - overrides the languages and leaves the user
@@ -338,7 +357,85 @@ pub fn setUserAgentOverride(session: *PageSession, params: E.setUserAgentOverrid
         return .{};
     }
     try bc.host_overrides.setUserAgent(bc.allocator, owner(session), params.userAgent, params.platform, params.acceptLanguage);
+    // "user_agent_metadata_ = std::nullopt" on every call, then the given
+    // metadata (setUserAgent cleared it).
+    bc.host_overrides.adoptUserAgentMetadata(bc.allocator, metadata);
+    metadata = null;
     return .{};
+}
+
+/// EmulationHandler::SetUserAgentOverride's checks of userAgentMetadata, in
+/// its order, then InspectorEmulationAgent::setUserAgentOverride's form
+/// factor check: the InvalidParams message, or null when it may apply.
+/// Every string is a client hint string (ValidateClientHintString: printable
+/// ASCII, the characters a structured-field string may hold).
+fn refusedMetadata(given: E.UserAgentMetadata) ?[]const u8 {
+    if (given.brands) |list| for (list) |entry| {
+        if (!clientHintString(entry.brand)) return "Invalid brand string";
+        if (!clientHintString(entry.version)) return "Invalid brand version string";
+    };
+    if (given.fullVersionList) |list| for (list) |entry| {
+        if (!clientHintString(entry.brand)) return "Invalid brand string";
+        if (!clientHintString(entry.version)) return "Invalid brand version string";
+    };
+    if (given.fullVersion) |text| if (!clientHintString(text)) return "Invalid full version string";
+    if (!clientHintString(given.platform)) return "Invalid platform string";
+    if (!clientHintString(given.platformVersion)) return "Invalid platform version string";
+    if (!clientHintString(given.architecture)) return "Invalid architecture string";
+    if (!clientHintString(given.model)) return "Invalid model string";
+    if (given.bitness) |text| if (!clientHintString(text)) return "Invalid bitness string";
+    if (given.formFactors) |list| for (list) |form| {
+        if (!clientHintString(form)) return "Invalid form factor string";
+    };
+    // The renderer's: blink::UserAgentMetadata::IsValidFormFactor
+    // (third_party/blink/common/user_agent/user_agent_metadata.cc).
+    if (given.formFactors) |list| for (list) |form| {
+        const valid = for ([_][]const u8{ "Desktop", "Automotive", "Mobile", "Tablet", "XR", "EInk", "Watch" }) |name| {
+            if (std.mem.eql(u8, form, name)) break true;
+        } else false;
+        if (!valid) return "Can't specify UserAgentMetadata with invalid form factors.";
+    };
+    return null;
+}
+
+/// ValidateClientHintString: every character printable ASCII.
+fn clientHintString(text: []const u8) bool {
+    for (text) |c| if (c < 0x20 or c > 0x7e) return false;
+    return true;
+}
+
+/// The metadata `given` names, OWNED by `allocator`: each optional field it
+/// leaves out is the browser's own (brands, fullVersionList, fullVersion,
+/// bitness, wow64, formFactors: "Missing optional values will be filled in
+/// by the target with what it would normally use"), as Chrome fills them
+/// from GetContentClient()->browser()->GetUserAgentMetadata(). `scratch`
+/// holds the brand lists until they are copied.
+fn metadataOf(scratch: Allocator, allocator: Allocator, given: E.UserAgentMetadata) !*host_overrides.UserAgentMetadata {
+    const own = user_agent.own_metadata;
+    const brands = if (given.brands) |list| try brandListOf(scratch, list) else own.brands;
+    defer if (given.brands != null) scratch.free(brands);
+    const full_version_list = if (given.fullVersionList) |list| try brandListOf(scratch, list) else own.full_version_list;
+    defer if (given.fullVersionList != null) scratch.free(full_version_list);
+    const metadata: host_overrides.UserAgentMetadata = .{
+        .brands = brands,
+        .full_version_list = full_version_list,
+        .full_version = given.fullVersion orelse own.full_version,
+        .platform = given.platform,
+        .platform_version = given.platformVersion,
+        .architecture = given.architecture,
+        .model = given.model,
+        .mobile = given.mobile,
+        .bitness = given.bitness orelse own.bitness,
+        .wow64 = given.wow64 orelse own.wow64,
+        .form_factors = given.formFactors orelse own.form_factors,
+    };
+    return metadata.clone(allocator);
+}
+
+fn brandListOf(allocator: Allocator, list: []const E.UserAgentBrandVersion) ![]user_agent.BrandVersion {
+    const out = try allocator.alloc(user_agent.BrandVersion, list.len);
+    for (list, out) |entry, *to| to.* = .{ .brand = entry.brand, .version = entry.version };
+    return out;
 }
 
 /// The default locale of the tab's Intl. V8's Intl reads it from ICU's
@@ -447,6 +544,8 @@ pub const Carry = struct {
     user_agent: ?[]u8 = null,
     platform: ?[]u8 = null,
     accept_language: ?[]u8 = null,
+    /// OWNED (the session's allocator).
+    user_agent_metadata: ?*host_overrides.UserAgentMetadata = null,
     geolocation: ?host_overrides.GeolocationOverride = null,
 };
 
@@ -469,6 +568,7 @@ pub fn carryOut(session: *PageSession, carry: *Carry) void {
         carry.user_agent = if (overrides.user_agent) |v| session.allocator.dupe(u8, v) catch null else null;
         carry.platform = if (overrides.platform) |v| session.allocator.dupe(u8, v) catch null else null;
         carry.accept_language = if (overrides.accept_language) |v| session.allocator.dupe(u8, v) catch null else null;
+        carry.user_agent_metadata = if (overrides.user_agent_metadata) |m| m.clone(session.allocator) catch null else null;
     }
 }
 
@@ -485,7 +585,10 @@ pub fn carryIn(session: *PageSession, carry: *Carry) void {
         mediaChanged(bc);
     }
     if (carry.max_touch_points) |points| overrides.setMaxTouchPoints(o, points);
-    if (carry.has_user_agent) overrides.setUserAgent(bc.allocator, o, carry.user_agent, carry.platform, carry.accept_language) catch {};
+    if (carry.has_user_agent) {
+        overrides.setUserAgent(bc.allocator, o, carry.user_agent, carry.platform, carry.accept_language) catch {};
+        if (carry.user_agent_metadata) |m| overrides.adoptUserAgentMetadata(bc.allocator, m.clone(bc.allocator) catch null);
+    }
     if (carry.geolocation) |g| @import("html").geolocation.setEmulatedPositionData(bc, o, g);
     if (carry.focus_emulated) {
         session.states.Emulation.focus_emulated = true;
@@ -501,6 +604,7 @@ pub fn freeCarry(allocator: Allocator, carry: *Carry) void {
     if (carry.user_agent) |v| allocator.free(v);
     if (carry.platform) |v| allocator.free(v);
     if (carry.accept_language) |v| allocator.free(v);
+    if (carry.user_agent_metadata) |m| m.destroy(allocator);
     carry.* = .{};
 }
 

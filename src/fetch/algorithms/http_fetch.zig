@@ -1643,10 +1643,36 @@ fn appendClientHints(allocator: Allocator, request: *InternalRequest, added: *st
     //      has no ch-* policy-controlled features yet; their default
     //      allowlist is "*" (Client Hints Infrastructure 7.2), which allows
     //      every origin unless a policy narrows it.
+    // The values: Crane's own (user_agent.zig) - or, under a host's user
+    // agent override, its metadata, and none at all when it carries none, as
+    // Chrome 157's UpdateNavigationRequestClientUaHeadersImpl
+    // (content/browser/client_hints/client_hints.cc: "if devtools says to
+    // override client hints but provides no value, disable them") and
+    // FrameFetchContext::AddClientHintsIfNecessary (Blink: "Only send User
+    // Agent hints if the info is available") do; CDP's
+    // Emulation.setUserAgentOverride: "`userAgentMetadata` must be set for
+    // Client Hint headers to be sent" (GH #501).
+    const override = userAgentOverrideOf(request);
+    if (override.user_agent != null) {
+        const metadata = override.user_agent_metadata orelse return;
+        // 6.3-6.5. Append each hint's value.
+        try addOwnedHeader(allocator, added, "sec-ch-ua", try user_agent.serializeBrandList(allocator, metadata.brands));
+        try addHeader(allocator, added, "sec-ch-ua-mobile", if (metadata.mobile) "?1" else "?0");
+        try addOwnedHeader(allocator, added, "sec-ch-ua-platform", try user_agent.serializeString(allocator, metadata.platform));
+        return;
+    }
     // 6.3-6.5. Append each hint's value.
     try addHeader(allocator, added, "sec-ch-ua", user_agent.sec_ch_ua);
     try addHeader(allocator, added, "sec-ch-ua-mobile", user_agent.sec_ch_ua_mobile);
     try addHeader(allocator, added, "sec-ch-ua-platform", user_agent.sec_ch_ua_platform);
+}
+
+/// `value` (OWNED by `allocator`) appended as a header `added` then owns.
+fn addOwnedHeader(allocator: Allocator, added: *std.ArrayListUnmanaged(NetworkRequest.Header), name: []const u8, value: []u8) !void {
+    added.append(allocator, .{ .name = name, .value = value }) catch |err| {
+        allocator.free(value);
+        return err;
+    };
 }
 
 /// Who builds `request`, in Chrome's terms (network/wire_order.zig): a
@@ -1711,6 +1737,10 @@ pub const UserAgentOverride = struct {
     /// Emulated network conditions (CDP Network.emulateNetworkConditions*):
     /// URL-matched rules, the first match winning.
     network_rules: []const NetworkRule = &.{},
+    /// The user agent override's client hints (CDP's userAgentMetadata),
+    /// read only with `user_agent`: null then means the override carries
+    /// none, and no UA client hint is sent (Chrome). BORROWED as the strings.
+    user_agent_metadata: ?*const user_agent.Metadata = null,
     /// The tab these overrides are of - its top-level traversable's
     /// navigable id - for a request made now from them and fetched away
     /// from its Window (a navigation's, a Window's worker's script request):
@@ -1749,6 +1779,7 @@ pub fn installUserAgentOverrideReader(reader: UserAgentOverrideReader) void {
 pub fn userAgentOverrideOf(request: *const InternalRequest) UserAgentOverride {
     if (request.override_snapshot) |snapshot| return .{
         .user_agent = snapshot.user_agent,
+        .user_agent_metadata = snapshot.user_agent_metadata,
         .accept_language = snapshot.accept_language,
         .extra_headers = snapshot.extra_headers,
         .network_rules = snapshot.network_rules,
