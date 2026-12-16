@@ -604,3 +604,23 @@ test "vertical-align text-top and text-bottom align an inline box's line-height 
     try testing.expectEqual(@as(f64, 0), (try f.rect(plain)).y);
     try testing.expectEqual(@as(f64, 10), (try f.rect(lowered)).y);
 }
+
+test "quirks mode: a percentage height resolves against the nearest ancestor whose height is not auto (Quirks Mode 3.5); no-quirks: it is auto" {
+    for ([_]platform.QuirksMode{ .quirks, .no_quirks }) |mode| {
+        var f = try Fixture.init();
+        defer f.deinit();
+        f.tree.quirks = mode;
+        _, const body = try test_tree.page(&f.tree);
+        const outer = try f.tree.element(body, "div", sized(test_tree.block(), null, 100));
+        const middle = try f.tree.element(outer, "div", test_tree.block());
+        var half = test_tree.block();
+        half.height = LayoutLength.percentage(50);
+        const inner = try f.tree.element(middle, "div", half);
+        // A percentage of the viewport when no ancestor has a height.
+        const top_level = try f.tree.element(body, "div", half);
+        f.start();
+        const expected: f64 = if (mode == .quirks) 50 else 0;
+        try testing.expectEqual(expected, (try f.rect(inner)).height);
+        try testing.expectEqual(@as(f64, if (mode == .quirks) 300 else 0), (try f.rect(top_level)).height);
+    }
+}
