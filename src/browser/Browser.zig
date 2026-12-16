@@ -1474,7 +1474,19 @@ pub const Browser = struct {
         /// "Subframe navigations get their transition type from the
         /// renderer", PageHandler::Navigate).
         transition: ?PageTransition = null,
+        /// Headers the host adds to this navigation's request alone - kept
+        /// through its redirects, never on its document's later requests -
+        /// each replacing a same-name header before main fetch adds its
+        /// defaults: Chrome's LoadURLParams.extra_headers, Gecko's
+        /// LoadURIOptions.headers, WebKit's loadRequest with an
+        /// NSURLRequest's headers (GitHub #465's --html-markdown-negotiate;
+        /// [rulings md1-9 G5, md1-12]). BORROWED for the call.
+        request_headers: []const RequestHeader = &.{},
     };
+
+    /// One header of a navigation's own (`request_headers`): fetch's
+    /// name/value pair.
+    pub const RequestHeader = @import("dom").top_level_traversables.RequestHeader;
 
     /// Chrome's page transition of a history step, as the browser records
     /// it (joint_history.NavigationEntryRecord.Transition: user agent data,
@@ -1497,7 +1509,7 @@ pub const Browser = struct {
         const serialized = serializedUrl(self.allocator, url) orelse return error.InvalidUrl;
         defer self.allocator.free(serialized);
         if (bc.parent == null) if (self.hostContextOf(bc)) |ctx| {
-            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition });
+            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition, .request_headers = options.request_headers });
         };
         const integration = integrationOf(bc) orelse return error.NoSuchTab;
         var started: u64 = 0;
@@ -1507,6 +1519,7 @@ pub const Browser = struct {
             .referrer_policy = options.referrer_policy,
             .started_navigation_id = &started,
             .page_transition = if (bc.parent == null) options.transition else null,
+            .request_headers = options.request_headers,
         });
         return started;
     }
@@ -1786,6 +1799,10 @@ pub const Browser = struct {
         /// CreateNewTarget, NavigateParams(..., PAGE_TRANSITION_AUTO_TOPLEVEL)).
         /// Null: typed, as the address bar's.
         transition: ?PageTransition = null,
+        /// Headers for its first navigation's request alone
+        /// (`NavigateNavigableOptions.request_headers`). BORROWED for the
+        /// call.
+        request_headers: []const RequestHeader = &.{},
     };
 
     pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
@@ -1853,7 +1870,7 @@ pub const Browser = struct {
             return id;
         }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
-        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition });
+        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition, .request_headers = options.request_headers });
         return id;
     }
 
