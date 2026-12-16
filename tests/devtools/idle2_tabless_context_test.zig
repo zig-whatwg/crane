@@ -69,10 +69,13 @@ const Baseline = struct {
     }
 
     /// What `expectBack` counts besides the live agents.
-    const Also = enum {
-        /// The process's threads too (Linux): no renderer, and no network
-        /// thread a renderer started.
-        threads,
+    const Also = union(enum) {
+        /// The process's threads too (Linux): none of the renderers', and at
+        /// most `profiles` more - the threads of the contexts' Profiles,
+        /// which outlive their renderers (each Profile's own thread, and the
+        /// network thread of one whose pages fetched; their idle exit is a
+        /// follow-up of GH #196).
+        threads: struct { profiles: usize },
         /// The agents alone.
         agents_only,
     };
@@ -84,7 +87,10 @@ const Baseline = struct {
         while (true) {
             const agents = try liveAgents();
             const threads = threadCount();
-            const threads_back = if (also == .agents_only) true else if (self.threads) |base| threads.? <= base else true;
+            const threads_back = switch (also) {
+                .agents_only => true,
+                .threads => |t| if (self.threads) |base| threads.? <= base + t.profiles else true,
+            };
             if (agents <= self.agents and threads_back) return;
             if (deadline.expired()) {
                 std.debug.print("{s}: {d} live agents (baseline {d}), {?d} threads (baseline {?d})\n", .{ what, agents, self.agents, threads, self.threads });
@@ -183,13 +189,13 @@ const Fixture = struct {
     }
 };
 
-test "a context's renderer ends with its last tab, in every fresh context, cycle after cycle: live agents and threads back at the baseline" {
+test "a context's renderer ends with its last tab, in every fresh context, cycle after cycle: live agents back at the baseline, and no thread of any renderer left" {
     const f = try Fixture.start(testing.allocator);
     defer f.stop();
     const baseline = try Baseline.take();
     // chrome-devtools-mcp's pattern: fresh isolated contexts per cycle, a
     // page opened and closed in each, the contexts never disposed.
-    for (0..3) |_| {
+    for (0..3) |cycle| {
         var contexts: [3][]u8 = undefined;
         var made: usize = 0;
         defer for (contexts[0..made]) |c| testing.allocator.free(c);
@@ -200,7 +206,7 @@ test "a context's renderer ends with its last tab, in every fresh context, cycle
             defer testing.allocator.free(tab);
             try f.closeTab(tab);
         }
-        try baseline.expectBack("three fresh contexts, each with its tab closed", .threads);
+        try baseline.expectBack("three fresh contexts, each with its tab closed", .{ .threads = .{ .profiles = 3 * (cycle + 1) } });
     }
 }
 
