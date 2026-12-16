@@ -311,6 +311,16 @@ test "lib_exports - whatwg_version is Crane's version, build.zig.zon's" {
     try std.testing.expectEqualStrings(build_options.crane_version, std.mem.span(whatwg_version()));
 }
 
+// GitHub #492: crane.h declares crane_version(); tests/c_abi/crane_version.c
+// includes that header and calls it from C, linked against this library's
+// export (build.zig adds the C file to this suite).
+test "lib_exports - crane_version, called from C through include/crane.h, is build.zig.zon's version" {
+    const c = struct {
+        extern fn crane_c_abi_version() callconv(.c) [*:0]const u8;
+    };
+    try std.testing.expectEqualStrings(build_options.crane_version, std.mem.span(c.crane_c_abi_version()));
+}
+
 test "lib_exports - module compilation" {
     forceModuleCompilation();
 }

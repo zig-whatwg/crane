@@ -4826,6 +4826,10 @@ pub fn build(b: *std.Build) void {
     // compiles it apart in a sanitizer build, as every other test
     // executable's does.
     const lib_exports_test = addModuleTestWithEngine(b, lib_exports_mod, target, tests_engine_link);
+    // GitHub #492: the C ABI's version call from C - compiled against the
+    // shipped header (include/crane.h), linked against the library's export.
+    lib_exports_test.root_module.addCSourceFile(.{ .file = b.path("tests/c_abi/crane_version.c") });
+    lib_exports_test.root_module.addIncludePath(b.path("include"));
     // In the library's own mode, as it was tested on the library's module.
     lib_exports_test.root_module.optimize = lib_exports_mod.optimize;
     test_browser_step.dependOn(&addSuiteRun(b, launch, lib_exports_test, "lib-exports", null).step);
