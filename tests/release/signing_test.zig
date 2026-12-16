@@ -7,6 +7,7 @@ const std = @import("std");
 const testing = std.testing;
 const signing = @import("release_signing");
 const fixtures = @import("release_fixtures");
+const remote = @import("release_remote");
 
 test "signing is required for a release's macOS program only" {
     try testing.expect(signing.required(.release, true));
@@ -171,4 +172,215 @@ test "grantedEntitlements reads the keys set true, skips comments, and refuses a
     try testing.expectError(error.NotTrue, grantedEntitlements(a, "<dict><key>one</key><false/></dict>"));
     try testing.expectError(error.NotTrue, grantedEntitlements(a, "<dict><key>one</key><string>x</string></dict>"));
     try testing.expectError(error.UnclosedComment, grantedEntitlements(a, "<!-- <key>one</key><true/>"));
+}
+
+// ---- The signing host, checked before a release builds (GitHub #494) ----
+//
+// On 2026-12-15 the 0.1 release dry run built for several minutes before
+// its macos-x86_64 target failed on a host with no Rosetta 2; nothing had
+// asked the signing host first. A release (and its dry run) now asks it at
+// the start: the base probe (Rosetta 2 among it, tools/release/
+// nightly_hold.zig) and these signing checks - the release keychain, its
+// password file, one valid Developer ID Application identity, and the
+// notarytool profile answering - and refuses with what is missing. The
+// probe prints facts (`sign.<key>=<value>` lines); these pure functions
+// decide. No secret is read into the probe's output or the log.
+
+const dev_id_sha = "0123456789ABCDEF0123456789ABCDEF01234567";
+const other_sha = "89ABCDEF0123456789ABCDEF0123456789ABCDEF";
+
+/// What `security find-identity -v -p codesigning <keychain>` prints.
+const one_identity =
+    \\  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Example Person (ABCDE12345)"
+    \\     1 valid identities found
+;
+
+test "find-identity's lines: a valid identity's SHA-1 and name; its summary line is no identity" {
+    const id = signing.parseIdentityLine("  1) " ++ dev_id_sha ++ " \"Developer ID Application: Example Person (ABCDE12345)\"").?;
+    try testing.expectEqualStrings(dev_id_sha, id.sha1);
+    try testing.expectEqualStrings("Developer ID Application: Example Person (ABCDE12345)", id.name);
+    try testing.expect(id.developerId());
+    const dev = signing.parseIdentityLine("  2) " ++ other_sha ++ " \"Apple Development: Example Person (ZZZZZ99999)\"").?;
+    try testing.expect(!dev.developerId());
+    try testing.expectEqual(@as(?signing.Identity, null), signing.parseIdentityLine("     1 valid identities found"));
+    try testing.expectEqual(@as(?signing.Identity, null), signing.parseIdentityLine("  1) not-a-sha1 \"Developer ID Application: X\""));
+    try testing.expectEqual(@as(?signing.Identity, null), signing.parseIdentityLine(""));
+}
+
+fn probeText(a: std.mem.Allocator, lines: []const []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "ready=1 run_left=0 holds=- why=-\nsign.answered=1\n");
+    for (lines) |l| {
+        try out.appendSlice(a, l);
+        try out.append(a, '\n');
+    }
+    return out.items;
+}
+
+fn identityLines(a: std.mem.Allocator, listing: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var it = std.mem.splitScalar(u8, listing, '\n');
+    while (it.next()) |l| try out.print(a, "sign.identity={s}\n", .{l});
+    return out.items;
+}
+
+fn problemsOf(a: std.mem.Allocator, text: []const u8) ![]const []const u8 {
+    return signing.hostProblems(a, try signing.parseHostProbe(a, text));
+}
+
+fn expectProblems(got: []const []const u8, want: []const []const u8) !void {
+    if (got.len != want.len) {
+        for (got) |g| std.debug.print("problem: {s}\n", .{g});
+    }
+    try testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try testing.expectEqualStrings(w, g);
+}
+
+test "a signing host with everything: no problem" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try probeText(a, &.{ "sign.keychain=1", "sign.password=1", "sign.unlocked=1", try identityLines(a, one_identity), "sign.notary=0" });
+    const probe = try signing.parseHostProbe(a, text);
+    try testing.expect(probe.answered and probe.keychain and probe.password);
+    try testing.expectEqual(@as(?bool, true), probe.unlocked);
+    try testing.expectEqual(@as(usize, 1), probe.identities.len);
+    try testing.expectEqual(@as(?u32, 0), probe.notary);
+    try expectProblems(try signing.hostProblems(a, probe), &.{});
+}
+
+test "a signing host says what is missing, each once, in the order a release needs it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // No answer at all (ssh failed): one line.
+    try expectProblems(try problemsOf(a, "ssh: connect to host macos-2.local port 22: Host is down\n"), &.{"no answer to the signing checks"});
+    // No keychain: nothing else can be checked.
+    try expectProblems(try problemsOf(a, try probeText(a, &.{ "sign.keychain=0", "sign.password=0" })), &.{
+        "no release keychain (~/Library/Keychains/crane-release.keychain-db): the account holder sets it up once (docs/releasing.md, \"Signing\")",
+    });
+    // The keychain, no password file: the identity is still listed (it
+    // needs no unlock), the notary profile cannot be asked.
+    try expectProblems(try problemsOf(a, try probeText(a, &.{ "sign.keychain=1", "sign.password=0", try identityLines(a, one_identity) })), &.{
+        "no keychain password file (~/.crane-release/keychain.pass, mode 600): the release cannot unlock the keychain to sign",
+    });
+    // The password does not unlock it.
+    try expectProblems(try problemsOf(a, try probeText(a, &.{ "sign.keychain=1", "sign.password=1", "sign.unlocked=0", try identityLines(a, one_identity) })), &.{
+        "the release keychain did not unlock with ~/.crane-release/keychain.pass (security -i, the password on its standard input)",
+    });
+    // The notary profile does not answer: what notarytool said, never more.
+    try expectProblems(try problemsOf(a, try probeText(a, &.{ "sign.keychain=1", "sign.password=1", "sign.unlocked=1", try identityLines(a, one_identity), "sign.notary=69", "sign.notary_said=Error: HTTP status code: 401. Unable to authenticate." })), &.{
+        "the notarytool profile crane-notary does not answer (xcrun notarytool history exited 69: Error: HTTP status code: 401. Unable to authenticate.)",
+    });
+}
+
+test "the identity: exactly one valid Developer ID Application, or the one ~/.crane-release/identity names" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ok = [_][]const u8{ "sign.keychain=1", "sign.password=1", "sign.unlocked=1", "sign.notary=0" };
+    const with = struct {
+        fn lines(ar: std.mem.Allocator, extra: []const []const u8) ![]const u8 {
+            return probeText(ar, try std.mem.concat(ar, []const u8, &.{ &ok, extra }));
+        }
+    };
+    // None valid: the certificate without its key or its intermediates, or
+    // only a development identity.
+    const dev_only = "  1) " ++ other_sha ++ " \"Apple Development: Example Person (ZZZZZ99999)\"\n     1 valid identities found";
+    const none_valid = "     0 valid identities found";
+    const want_none = "no valid Developer ID Application identity in the release keychain (security find-identity -v -p codesigning lists it only with its private key and Apple's Developer ID G2 intermediate and DeveloperIDCA certificates)";
+    for ([_][]const u8{ dev_only, none_valid }) |listing| {
+        try expectProblems(try problemsOf(a, try with.lines(a, &.{try identityLines(a, listing)})), &.{want_none});
+    }
+    // Two: codesign --sign "Developer ID Application" is ambiguous.
+    const two = "  1) " ++ dev_id_sha ++ " \"Developer ID Application: Example Person (ABCDE12345)\"\n  2) " ++ other_sha ++ " \"Developer ID Application: Example Person (ABCDE12345)\"\n     2 valid identities found";
+    try expectProblems(try problemsOf(a, try with.lines(a, &.{try identityLines(a, two)})), &.{
+        "2 valid Developer ID Application identities in the release keychain: name the one to sign with by its SHA-1 in ~/.crane-release/identity",
+    });
+    // Named by SHA-1 (any case) or by full name: that one, if it is valid.
+    const lower = try std.ascii.allocLowerString(a, other_sha);
+    for ([_][]const u8{ other_sha, lower, "Developer ID Application: Example Person (ABCDE12345)" }) |named| {
+        const line = try std.fmt.allocPrint(a, "sign.named={s}", .{named});
+        try expectProblems(try problemsOf(a, try with.lines(a, &.{ line, try identityLines(a, two) })), &.{});
+    }
+    // Named, but not among the valid Developer ID identities.
+    try expectProblems(try problemsOf(a, try with.lines(a, &.{ "sign.named=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", try identityLines(a, two) })), &.{
+        "~/.crane-release/identity names no valid Developer ID Application identity of the release keychain",
+    });
+    try expectProblems(try problemsOf(a, try with.lines(a, &.{ "sign.named=" ++ other_sha, try identityLines(a, dev_only) })), &.{
+        "~/.crane-release/identity names no valid Developer ID Application identity of the release keychain",
+    });
+}
+
+/// `security` on a fake signing host: `-i` unlocks the keychain only when its
+/// standard input carries the right password for the right keychain;
+/// `find-identity -v -p codesigning <keychain>` lists one Developer ID.
+const fake_security =
+    \\#!/bin/sh
+    \\kc="$HOME/Library/Keychains/crane-release.keychain-db"
+    \\case "$1" in
+    \\  -i) read -r line; [ "$line" = "unlock-keychain -p Correct_Horse-1 $kc" ] && exit 0; exit 1 ;;
+    \\  find-identity) [ "$2 $3 $4 $5" = "-v -p codesigning $kc" ] || exit 2
+    \\    printf '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Example Person (ABCDE12345)"\n     1 valid identities found\n'; exit 0 ;;
+    \\esac
+    \\exit 2
+    \\
+;
+
+/// `xcrun notarytool history` on a fake signing host: Apple answers when
+/// $HOME/notary-ok exists, else a 401.
+const fake_xcrun =
+    \\#!/bin/sh
+    \\[ "$1 $2 $3 $4 $5 $6" = "notarytool history --keychain-profile crane-notary --keychain $HOME/Library/Keychains/crane-release.keychain-db" ] || exit 2
+    \\if [ -f "$HOME/notary-ok" ]; then echo '{"history":[]}'; exit 0; fi
+    \\echo "Error: HTTP status code: 401. Unable to authenticate." >&2
+    \\exit 69
+    \\
+;
+
+test "the signing probe, run under bash on a fake signing host: it unlocks through standard input and never prints the password" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const home = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+    try tmp.dir.createDirPath(testing.io, "bin");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "bin/security", .data = fake_security, .flags = .{ .permissions = .executable_file } });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "bin/xcrun", .data = fake_xcrun, .flags = .{ .permissions = .executable_file } });
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try env.put("HOME", home);
+    try env.put("PATH", try std.fmt.allocPrint(a, "{s}/bin:/usr/bin:/bin", .{home}));
+    const command = try remote.bashCommand(a, try signing.hostProbeScript(a));
+    const run = struct {
+        fn probe(ar: std.mem.Allocator, e: *const std.process.Environ.Map, cmd: []const u8) ![]const []const u8 {
+            const r = try std.process.run(ar, testing.io, .{ .argv = &.{ "/bin/sh", "-c", cmd }, .environ_map = e });
+            try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, r.term);
+            // The password is never in what the probe prints.
+            try testing.expect(std.mem.indexOf(u8, r.stdout, "Correct_Horse") == null);
+            try testing.expect(std.mem.indexOf(u8, r.stderr, "Correct_Horse") == null);
+            return signing.hostProblems(ar, try signing.parseHostProbe(ar, r.stdout));
+        }
+    };
+    // Nothing set up: no keychain.
+    try expectProblems(try run.probe(a, &env, command), &.{
+        "no release keychain (~/Library/Keychains/crane-release.keychain-db): the account holder sets it up once (docs/releasing.md, \"Signing\")",
+    });
+    try tmp.dir.createDirPath(testing.io, "Library/Keychains");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "Library/Keychains/crane-release.keychain-db", .data = "fixture" });
+    try tmp.dir.createDirPath(testing.io, ".crane-release");
+    // A wrong password: it does not unlock, and the notary is not asked.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = ".crane-release/keychain.pass", .data = "Wrong_Horse-2\n" });
+    try expectProblems(try run.probe(a, &env, command), &.{
+        "the release keychain did not unlock with ~/.crane-release/keychain.pass (security -i, the password on its standard input)",
+    });
+    // The right one; Apple refuses the profile's key.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = ".crane-release/keychain.pass", .data = "Correct_Horse-1\n" });
+    try expectProblems(try run.probe(a, &env, command), &.{
+        "the notarytool profile crane-notary does not answer (xcrun notarytool history exited 69: Error: HTTP status code: 401. Unable to authenticate.)",
+    });
+    // Apple answers: ready to sign.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "notary-ok", .data = "" });
+    try expectProblems(try run.probe(a, &env, command), &.{});
 }

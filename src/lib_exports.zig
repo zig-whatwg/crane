@@ -35,7 +35,7 @@
 //! ```
 
 const std = @import("std");
-// Crane's version (build.zig.zon's, through build.zig): whatwg_version().
+// Crane's version (build.zig.zon's, through build.zig): crane_version().
 const build_options = @import("build_options");
 
 // No thread-local signal stack: Zig std's default (`signal_stack_size`,
@@ -255,11 +255,12 @@ pub export fn whatwg_runtime_shutdown() callconv(.c) void {
     engine.deinitializeEngine();
 }
 
-/// Get the library version: Crane's, build.zig.zon's `.version` (it read
-/// "1.0.0", a version Crane never had, until the 0.1 release).
-///
-/// @return Version string (null-terminated)
-pub export fn whatwg_version() callconv(.c) [*:0]const u8 {
+/// Crane's version, include/crane.h's `crane_version()`: build.zig.zon's
+/// `.version`, a static NUL-terminated string. Until GitHub #492 this export
+/// was `whatwg_version()`, which no header declared (it read "1.0.0", a
+/// version Crane never had, until the 0.1 release), while include/whatwg.h
+/// declared a `whatwg_version_string()` no library exported.
+pub export fn crane_version() callconv(.c) [*:0]const u8 {
     return version_z;
 }
 
@@ -307,8 +308,18 @@ pub const whatwg_platform_is_compatible = platform.exports.whatwg_platform_is_co
 // Tests
 // ============================================================================
 
-test "lib_exports - whatwg_version is Crane's version, build.zig.zon's" {
-    try std.testing.expectEqualStrings(build_options.crane_version, std.mem.span(whatwg_version()));
+test "lib_exports - crane_version is Crane's version, build.zig.zon's" {
+    try std.testing.expectEqualStrings(build_options.crane_version, std.mem.span(crane_version()));
+}
+
+// GitHub #492: crane.h declares crane_version(); tests/c_abi/crane_version.c
+// includes that header and calls it from C, linked against this library's
+// export (build.zig adds the C file to this suite).
+test "lib_exports - crane_version, called from C through include/crane.h, is build.zig.zon's version" {
+    const c = struct {
+        extern fn crane_c_abi_version() callconv(.c) [*:0]const u8;
+    };
+    try std.testing.expectEqualStrings(build_options.crane_version, std.mem.span(c.crane_c_abi_version()));
 }
 
 test "lib_exports - module compilation" {

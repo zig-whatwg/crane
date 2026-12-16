@@ -30,7 +30,7 @@ const crane_channel = @import("tools/crane_channel.zig");
 /// derives from it - the CLI's and the console's `--version` and banner
 /// (-Dcrane-version's default), the user agent's product token and client
 /// hints, CDP's Browser.getVersion, the MCP server's serverInfo, WebDriver's
-/// browserVersion and libcrane's `whatwg_version()` (build_options
+/// browserVersion and libcrane's `crane_version()` (build_options
 /// `crane_version`) - so a release bumps one line and nothing else.
 const package_version: []const u8 = @import("build.zig.zon").version;
 
@@ -2853,7 +2853,7 @@ pub fn build(b: *std.Build) void {
     build_options.addOption(bool, "enable_test_utils", enable_test_utils);
     // Crane's version (build.zig.zon) and commit (-Dcrane-git-sha), for what
     // Crane states to pages and clients: the user agent (fetch), CDP and MCP
-    // (devtools), WebDriver's browserVersion and libcrane's whatwg_version().
+    // (devtools), WebDriver's browserVersion and libcrane's crane_version().
     build_options.addOption([]const u8, "crane_version", package_version);
     build_options.addOption([]const u8, "crane_git_sha", crane_git_sha);
     // The one module of it every importer shares (ModuleConfig
@@ -3566,8 +3566,9 @@ pub fn build(b: *std.Build) void {
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
             // a change to the script re-runs the tests. And the notices every
-            // release asset ships, held to build.zig.zon's packages by
-            // tests/release/notices_test.zig.
+            // release asset ships, held to build.zig.zon's packages and to
+            // the JavaScript engine's license manifest (its build script's
+            // `licenses` step; GitHub #493) by tests/release/notices_test.zig.
             .{ .name = "release_fixtures", .module = release_fixtures: {
                 const options = b.addOptions();
                 options.addOptionPath("install_script", b.path("install"));
@@ -3575,6 +3576,7 @@ pub fn build(b: *std.Build) void {
                 options.addOptionPath("zon", b.path("build.zig.zon"));
                 options.addOptionPath("nightly_unit", b.path("tools/release/systemd/crane-nightly.service"));
                 options.addOptionPath("entitlements", b.path("tools/release/crane.entitlements"));
+                options.addOptionPath("engine_licenses", b.path("tools/release/engine_licenses.txt"));
                 break :release_fixtures options.createModule();
             } },
         };
@@ -4763,7 +4765,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // Add all the imports that lib_exports.zig needs
-    // whatwg_version(): Crane's version (build_options.crane_version).
+    // crane_version(): Crane's version (build_options.crane_version).
     lib_exports_mod.addImport("build_options", build_options_module);
     lib_exports_mod.addImport("runtime", runtime_mod);
     lib_exports_mod.addImport("webidl", webidl_mod);
@@ -4826,6 +4828,10 @@ pub fn build(b: *std.Build) void {
     // compiles it apart in a sanitizer build, as every other test
     // executable's does.
     const lib_exports_test = addModuleTestWithEngine(b, lib_exports_mod, target, tests_engine_link);
+    // GitHub #492: the C ABI's version call from C - compiled against the
+    // shipped header (include/crane.h), linked against the library's export.
+    lib_exports_test.root_module.addCSourceFile(.{ .file = b.path("tests/c_abi/crane_version.c") });
+    lib_exports_test.root_module.addIncludePath(b.path("include"));
     // In the library's own mode, as it was tested on the library's module.
     lib_exports_test.root_module.optimize = lib_exports_mod.optimize;
     test_browser_step.dependOn(&addSuiteRun(b, launch, lib_exports_test, "lib-exports", null).step);
@@ -4850,7 +4856,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // Add all module imports
-    // whatwg_version(): Crane's version (build_options.crane_version).
+    // crane_version(): Crane's version (build_options.crane_version).
     crane_mod.addImport("build_options", build_options_module);
     crane_mod.addImport("runtime", runtime_mod);
     crane_mod.addImport("webidl", webidl_mod);
@@ -4942,7 +4948,7 @@ pub fn build(b: *std.Build) void {
         .strip = false,
     });
     if (production_build.modes.sanitize_c) |sanitizer| crane_release_mod.sanitize_c = sanitizer;
-    // whatwg_version(): Crane's version (build_options.crane_version).
+    // crane_version(): Crane's version (build_options.crane_version).
     crane_release_mod.addImport("build_options", build_options_module);
     crane_release_mod.addImport("runtime", production_graph.runtime);
     crane_release_mod.addImport("webidl", production_graph.webidl);
