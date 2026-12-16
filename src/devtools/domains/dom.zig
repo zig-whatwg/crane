@@ -891,7 +891,7 @@ fn sweepCreationStacks(session: *PageSession) void {
 
 /// The agent's editor over its history (made with the agent; an agent not
 /// enabled has no bound nodes to edit).
-fn editorOf(session: *PageSession) !dom_editor.Editor {
+pub fn editorOf(session: *PageSession) !dom_editor.Editor {
     const history = session.states.DOM.history orelse return session.fail("DOM agent hasn't been enabled");
     return .{ .allocator = session.allocator, .history = history };
 }
@@ -2268,7 +2268,7 @@ fn findByContainer(bc: *frames.BrowsingContext, element: *runtime.Instance) ?*fr
 }
 
 /// The navigable whose active document `document` is, in the session's tab.
-fn frameOfDocument(session: *PageSession, document: *runtime.Instance) ?*frames.BrowsingContext {
+pub fn frameOfDocument(session: *PageSession, document: *runtime.Instance) ?*frames.BrowsingContext {
     const top = frames.navigable(session, session.tab) orelse return null;
     return findByDocument(top, document);
 }

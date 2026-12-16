@@ -19,6 +19,7 @@ const BrowserSide = @import("browser_side.zig").BrowserSide;
 const PageSession = @import("page_session.zig").PageSession;
 const dom_domain = @import("domains/dom.zig");
 const accessibility_domain = @import("domains/accessibility.zig");
+const css_domain = @import("domains/css.zig");
 
 /// How many DOM agents are enabled in the process (the probes' gate).
 pub fn enabledAgentCount() u32 {
@@ -105,7 +106,15 @@ const vtable: inspector_probes.VTable = .{
     .focused_area_changed = focusedAreaChanged,
     .control_value_changed = controlValueChanged,
     .style_element_created = styleElementCreated,
+    .force_pseudo_state = forcePseudoState,
 };
+
+/// Whether a CSS agent of the Browser forces `which` on `element`.
+fn forcePseudoState(context: *anyopaque, element: *runtime.Instance, which: inspector_probes.ForcedPseudo) bool {
+    var buffer: [max_agents]*PageSession = undefined;
+    for (agentsOf(context, &buffer)) |session| if (css_domain.forcesPseudoState(session, element, which)) return true;
+    return false;
+}
 
 fn styleElementCreated(context: *anyopaque, element: *runtime.Instance, start_line: u32, start_col: u32) void {
     const side: *BrowserSide = @ptrCast(@alignCast(context));
@@ -205,7 +214,11 @@ fn flushSlotDistribution(context: *anyopaque, node: *runtime.Instance, flatten: 
 
 fn renderingUpdated(context: *anyopaque, document: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
-    for (agentsOf(context, &buffer)) |session| dom_domain.renderingUpdated(session, document);
+    for (agentsOf(context, &buffer)) |session| {
+        dom_domain.renderingUpdated(session, document);
+        // The CSS agent's pending notifications (it needs the DOM agent).
+        css_domain.renderingUpdated(session, document);
+    }
 }
 
 /// A focused area or a control's value changed: the Accessibility agents'

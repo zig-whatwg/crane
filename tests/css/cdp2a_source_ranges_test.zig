@@ -34,10 +34,10 @@ test "a style rule's header, its selectors split at top-level commas, its body, 
     try testing.expectEqualStrings("color: red;", text[13..24]);
     try expectRange(.{ .start = 45, .end = 72 }, style.declarations[1].source);
 
-    // An at-rule's header from its at-keyword, the whitespace before its
-    // "{" left out; a declaration with no ";" ends at its last token.
+    // An at-rule's header is its prelude, the whitespace before its "{"
+    // left out; a declaration with no ";" ends at its last token.
     const media = rules.items[1];
-    try expectRange(.{ .start = 75, .end = 98 }, media.source.header);
+    try expectRange(.{ .start = 82, .end = 98 }, media.source.header);
     try expectRange(.{ .start = 100, .end = 124 }, media.source.body);
     try testing.expectEqual(@as(usize, 1), media.children.len);
     const nested = media.children[0];

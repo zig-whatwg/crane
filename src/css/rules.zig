@@ -502,7 +502,12 @@ const Parser = struct {
     /// dropped, and its block's contents are left for the enclosing block.
     fn consumeAtRule(self: *Parser, nested: bool) Allocator.Error!?Rule {
         const keyword = self.next();
-        const header_start = if (self.observe) self.offsetOf(keyword) else 0;
+        // Blink's StartRuleHeader for an at-rule: its prelude's first token,
+        // the at-keyword and the whitespace after it left out.
+        const header_start = if (self.observe) header: {
+            while (self.peek().token_type == .whitespace) _ = self.next();
+            break :header self.offsetOf(self.peek());
+        } else 0;
         const name = try tokenizer.decode(self.allocator, keyword.value);
         errdefer self.allocator.free(name);
         _ = std.ascii.lowerString(name, name);
@@ -510,7 +515,8 @@ const Parser = struct {
         // style features keep authored source. Token payloads cannot
         // recover function/url starts, so bound it by stream positions.
         const authored_prelude = std.mem.eql(u8, name, "container");
-        const prelude_start = self.tokens.pos;
+        // (A parse that observes has peeked the prelude's first token.)
+        const prelude_start: usize = if (self.peeked) |t| self.offsetOf(t) else self.tokens.pos;
         var prelude_end = prelude_start;
         var prelude: Serializer = .{ .allocator = self.allocator };
         errdefer prelude.deinit();

@@ -170,8 +170,28 @@ fn pseudoWithoutUserAgent(arena: std.mem.Allocator, list: *std.json.Value) !void
     list.* = .{ .array = kept };
 }
 
+/// A list Blink builds from a hash set, in no order: sorted.
+fn sortStrings(list: *std.json.Value) void {
+    if (list.* != .array) return;
+    std.mem.sort(std.json.Value, list.array.items, {}, struct {
+        fn less(_: void, a: std.json.Value, b: std.json.Value) bool {
+            if (a == .integer and b == .integer) return a.integer < b.integer;
+            if (a == .string and b == .string) return std.mem.lessThan(u8, a.string, b.string);
+            return false;
+        }
+    }.less);
+}
+
 fn rewrite(arena: std.mem.Allocator, method: []const u8, value: *std.json.Value) anyerror!void {
     if (value.* != .object) return;
+    // InspectorStyleSheet::CollectClassNames and the updated node ids:
+    // HashSets.
+    if (std.mem.eql(u8, method, "CSS.collectClassNames")) {
+        if (value.object.getPtr("classNames")) |list| sortStrings(list);
+    }
+    if (std.mem.eql(u8, method, "CSS.takeComputedStyleUpdates")) {
+        if (value.object.getPtr("nodeIds")) |list| sortStrings(list);
+    }
     if (std.mem.eql(u8, method, "CSS.getMatchedStylesForNode")) {
         if (value.object.getPtr("matchedCSSRules")) |list| try withoutUserAgent(arena, list);
         if (value.object.getPtr("pseudoElements")) |list| try pseudoWithoutUserAgent(arena, list);
@@ -212,6 +232,9 @@ test "the CSS domain's answers and events for one page and one list of commands 
                 .{ .key = "styleSheetId", .kind = "sheet" },
                 .{ .key = "backendNodeId", .kind = "backend" },
                 .{ .key = "ownerNode", .kind = "backend" },
+                // A rule's tree scope root, by its DOMNodeId (Blink's
+                // BuildObjectForRule: RootNode().GetDomNodeId()).
+                .{ .key = "originTreeScopeNodeId", .kind = "backend" },
                 .{ .key = "frameId", .kind = "frame" },
                 .{ .key = "loaderId", .kind = "loader" },
             },
