@@ -52,6 +52,8 @@ const Piece = struct {
     /// Set by line building.
     x: f64 = 0,
     skipped: bool = false,
+    /// A float piece already placed (line building may pass a piece twice).
+    placed: bool = false,
 };
 
 pub const Lines = struct {
@@ -205,6 +207,11 @@ const Line = struct {
     start: usize,
     end: usize,
     width: f64,
+    /// The band beside the floats the line is in: its left edge and its
+    /// room, from the container's content box (CSS 2 9.5: line boxes beside
+    /// a float are shortened).
+    left: f64 = 0,
+    room: f64 = 0,
     top: f64 = 0,
     height: f64 = 0,
     baseline: f64 = 0,
@@ -223,7 +230,9 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
     if (pieces.len == 0) return .{};
 
     var lines: std.ArrayList(Line) = .empty;
-    try breakLines(ctx.arena, pieces, &lines, width, style_mod.resolveOr(container.style.text_indent, width, 0), container.style.text_wrap_mode == .wrap);
+    const strut_height = style_mod.lineHeight(container.style, Font.of(container.style));
+    var breaker: Breaker = .{ .ctx = ctx, .available = available, .width = width, .line_estimate = strut_height };
+    try breaker.breakLines(pieces, &lines, style_mod.resolveOr(container.style.text_indent, width, 0));
 
     // Vertical metrics per line, then positions.
     const strut_font = Font.of(container.style);
@@ -284,7 +293,7 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
             if (result.first_baseline == null) result.first_baseline = line.top + line.baseline;
         }
         _ = line_index;
-        try place(ctx, index, pieces, line, &open, width);
+        try place(ctx, index, pieces, line, &open);
     }
     result.height = y;
     try collectFragments(ctx, index, pieces, lines.items);
@@ -326,89 +335,130 @@ fn atomicBaseline(a: *const Box) f64 {
     return outer;
 }
 
-fn breakLines(arena: Allocator, pieces: []Piece, lines: *std.ArrayList(Line), width: f64, indent: f64, wrap_container: bool) Allocator.Error!void {
-    _ = wrap_container;
-    var start: usize = 0;
-    var first = true;
-    while (start < pieces.len) {
-        var x: f64 = if (first) indent else 0;
-        var has_content = false;
-        var last_break: ?usize = null;
-        var i = start;
-        var end: usize = pieces.len;
-        while (i < pieces.len) : (i += 1) {
-            const p = &pieces[i];
-            p.skipped = false;
-            switch (p.kind) {
-                .forced_break => {
-                    p.x = x;
-                    end = i + 1;
-                    break;
-                },
-                .space => {
-                    if (p.collapsible and !has_content) {
-                        p.skipped = true;
-                        p.x = x;
-                        continue;
-                    }
-                    p.x = x;
-                    x += p.width;
-                    if (p.break_after) last_break = i;
-                },
-                .open, .close, .out_of_flow => {
-                    p.x = x;
-                    x += p.width;
-                },
-                .word, .atomic => {
-                    // A break before an atomic inline.
-                    if (p.kind == .atomic and has_content and i > start) {
-                        if (last_break == null or last_break.? < i - 1) last_break = i - 1;
-                    }
-                    if (has_content and x + p.width > width + 0.001 and last_break != null and last_break.? + 1 > start) {
-                        end = last_break.? + 1;
-                        break;
-                    }
-                    p.x = x;
-                    x += p.width;
-                    has_content = true;
-                    if (p.break_after) last_break = i;
-                },
-            }
-        } else {
-            end = pieces.len;
-        }
-        // A space ending the line hangs: it is not measured (4.1.2).
-        var line_width = x;
-        var j = end;
-        while (j > start) : (j -= 1) {
-            const p = &pieces[j - 1];
-            if (p.kind == .space and p.collapsible) {
-                if (!p.skipped) line_width = @min(line_width, p.x);
-                p.skipped = true;
-                continue;
-            }
-            if (p.kind == .close or p.kind == .out_of_flow or p.kind == .forced_break) continue;
-            break;
-        }
-        // Re-measure the line's pieces up to `end` (a break moved some).
-        var w: f64 = if (first) indent else 0;
-        for (pieces[start..end]) |*p| {
-            p.x = w;
-            if (!p.skipped and p.kind != .forced_break) w += p.width;
-        }
-        line_width = w;
-        try lines.append(arena, .{ .start = start, .end = end, .width = line_width });
-        start = end;
-        first = false;
+/// Line breaking (CSS Text 3 5) into the bands beside the floats: each
+/// line's band is taken at its estimated top (the lines above at the
+/// strut's height; APPROXIMATION: a taller line moves the floats' bands by
+/// its extra height), and a float met in the content is placed at the line
+/// it is met on (CSS 2 9.5.1 rule 8), the lines after it shortened.
+const Breaker = struct {
+    ctx: *block.Context,
+    available: block.Available,
+    width: f64,
+    line_estimate: f64,
+
+    /// The band of a line whose top is `y` below the container's content
+    /// box's top: its left edge and right edge, from that content box.
+    fn band(self: *const Breaker, y: f64) struct { f64, f64 } {
+        const floats = self.available.floats orelse return .{ 0, self.width };
+        if (floats.items.items.len == 0) return .{ 0, self.width };
+        const x0 = self.available.bfc_x;
+        const y0 = self.available.bfc_y + y;
+        const l, const r = floats.band(y0, y0 + @max(self.line_estimate, 1), x0, x0 + self.width);
+        return .{ l - x0, @max(l - x0, r - x0) };
     }
-}
+
+    fn breakLines(self: *Breaker, pieces: []Piece, lines: *std.ArrayList(Line), indent: f64) Allocator.Error!void {
+        var start: usize = 0;
+        var first = true;
+        var y: f64 = 0;
+        while (start < pieces.len) {
+            var band_left: f64 = undefined;
+            var band_right: f64 = undefined;
+            var end: usize = pieces.len;
+            // A float placed while the line is built shortens the line it
+            // is on too: the line is built again in its new band.
+            line: while (true) {
+                band_left, band_right = self.band(y);
+                var x: f64 = band_left + (if (first) indent else 0);
+                var has_content = false;
+                var last_break: ?usize = null;
+                var i = start;
+                end = pieces.len;
+                while (i < pieces.len) : (i += 1) {
+                    const p = &pieces[i];
+                    p.skipped = false;
+                    switch (p.kind) {
+                        .forced_break => {
+                            p.x = x;
+                            end = i + 1;
+                            break;
+                        },
+                        .space => {
+                            if (p.collapsible and !has_content) {
+                                p.skipped = true;
+                                p.x = x;
+                                continue;
+                            }
+                            p.x = x;
+                            x += p.width;
+                            if (p.break_after) last_break = i;
+                        },
+                        .open, .close => {
+                            p.x = x;
+                            x += p.width;
+                        },
+                        .out_of_flow => {
+                            p.x = x;
+                            const o = self.ctx.tree.get(p.box);
+                            if (!p.placed and (o.out_of_flow == .float_left or o.out_of_flow == .float_right)) {
+                                p.placed = true;
+                                var container_available = self.available;
+                                container_available.width = self.width;
+                                try block.placeFloat(self.ctx, p.box, container_available, y);
+                                continue :line;
+                            }
+                        },
+                        .word, .atomic => {
+                            // A break before an atomic inline.
+                            if (p.kind == .atomic and has_content and i > start) {
+                                if (last_break == null or last_break.? < i - 1) last_break = i - 1;
+                            }
+                            if (has_content and x + p.width > band_right + 0.001 and last_break != null and last_break.? + 1 > start) {
+                                end = last_break.? + 1;
+                                break;
+                            }
+                            p.x = x;
+                            x += p.width;
+                            has_content = true;
+                            if (p.break_after) last_break = i;
+                        },
+                    }
+                } else {
+                    end = pieces.len;
+                }
+                break :line;
+            }
+            // A space ending the line hangs: it is not measured (4.1.2).
+            var j = end;
+            while (j > start) : (j -= 1) {
+                const p = &pieces[j - 1];
+                if (p.kind == .space and p.collapsible) {
+                    p.skipped = true;
+                    continue;
+                }
+                if (p.kind == .close or p.kind == .out_of_flow or p.kind == .forced_break) continue;
+                break;
+            }
+            // Re-measure the line's pieces up to `end` (a break moved some).
+            var w: f64 = band_left + (if (first) indent else 0);
+            for (pieces[start..end]) |*p| {
+                p.x = w;
+                if (!p.skipped and p.kind != .forced_break) w += p.width;
+            }
+            try lines.append(self.ctx.arena, .{ .start = start, .end = end, .width = w, .left = band_left, .room = band_right - band_left });
+            start = end;
+            first = false;
+            y += self.line_estimate;
+        }
+    }
+};
 
 /// Positions on `line`: x by text-align, each piece's line, atomic boxes'
 /// positions; `open` tracks the inline boxes open across lines.
-fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, open: *std.ArrayList(Index), width: f64) Allocator.Error!void {
+fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, open: *std.ArrayList(Index)) Allocator.Error!void {
     const tree = ctx.tree;
     const container = tree.get(index);
-    const slack = width - line.width;
+    const slack = line.room - (line.width - line.left);
     const shift: f64 = switch (container.style.text_align) {
         .right => slack,
         .center => slack / 2,
@@ -432,11 +482,8 @@ fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, 
                 const o = tree.get(p.box);
                 switch (o.out_of_flow) {
                     .absolute, .fixed => try ctx.positioned.append(ctx.arena, .{ .box = p.box, .origin_box = index, .static_x = p.x, .static_y = line.top }),
-                    .float_left, .float_right => {
-                        _ = try block.layoutBlockLevel(ctx, p.box, .{ .width = width, .height = null }, .shrink);
-                        o.y = line.top + o.margin[top];
-                        o.x = if (o.out_of_flow == .float_left) o.margin[left] else width - o.width - o.margin[right];
-                    },
+                    // Placed as the lines were built (Breaker).
+                    .float_left, .float_right => {},
                     .no => {},
                 }
             },

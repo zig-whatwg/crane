@@ -410,3 +410,54 @@ test "aspect-ratio gives an auto width from a definite height, and an auto heigh
     try expectRect(.{ .x = 0, .y = 0, .width = 100, .height = 50 }, try f.rect(a));
     try expectRect(.{ .x = 0, .y = 50, .width = 120, .height = 40 }, try f.rect(b));
 }
+
+fn floated(style: platform.LayoutStyle, side: platform.LayoutStyle.Float) platform.LayoutStyle {
+    var s = style;
+    s.float = side;
+    return s;
+}
+
+test "floats sit side by side, the next below when it does not fit; a formatting context root's height contains them (CSS 2 9.5.1, 10.6.7)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var root_style = sized(test_tree.block(), 100, null);
+    root_style.display = .{ .outer = .block, .inner = .flow_root };
+    const container = try f.tree.element(body, "div", root_style);
+    var half = floated(sized(test_tree.block(), null, 10), .left);
+    half.width = LayoutLength.percentage(50);
+    const a = try f.tree.element(container, "div", half);
+    const b = try f.tree.element(container, "div", half);
+    const c = try f.tree.element(container, "div", floated(sized(test_tree.block(), 60, 20), .left));
+    const r = try f.tree.element(container, "div", floated(sized(test_tree.block(), 30, 5), .right));
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 50, .height = 10 }, try f.rect(a));
+    try expectRect(.{ .x = 50, .y = 0, .width = 50, .height = 10 }, try f.rect(b));
+    try expectRect(.{ .x = 0, .y = 10, .width = 60, .height = 20 }, try f.rect(c));
+    // The right float is no higher than the float before it.
+    try expectRect(.{ .x = 70, .y = 10, .width = 30, .height = 5 }, try f.rect(r));
+    try testing.expectEqual(@as(f64, 30), (try f.rect(container)).height);
+}
+
+test "lines beside a float are shortened; clear moves a block below it (CSS 2 9.5, 9.5.2)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", sized(test_tree.block(), 100, null));
+    const fl = try f.tree.element(p, "span", floated(sized(test_tree.block(), 40, 25), .left));
+    const span = try f.tree.element(p, "span", test_tree.inlineBox());
+    _ = try f.tree.text(span, "XX XX XX");
+    var clearing = sized(test_tree.block(), null, 5);
+    clearing.clear = .left;
+    const after = try f.tree.element(body, "div", clearing);
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 40, .height = 25 }, try f.rect(fl));
+    // 60px beside the float: "XX XX" (50) fits, "XX" wraps; three lines of
+    // 10 are all beside it.
+    const rects = try f.layout.clientRects(TestTree.document, .{ .id = span }, testing.allocator);
+    defer testing.allocator.free(rects);
+    try testing.expectEqual(@as(usize, 2), rects.len);
+    try testing.expectEqual(@as(f64, 40), rects[0].x);
+    try testing.expectEqual(@as(f64, 40), rects[1].x);
+    try testing.expectEqual(@as(f64, 25), (try f.rect(after)).y);
+}

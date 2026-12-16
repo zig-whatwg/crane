@@ -85,6 +85,89 @@ pub const Available = struct {
     width: f64,
     /// Definite height, or null (percentages of it are auto: CSS 2 10.5).
     height: ?f64,
+    /// The block formatting context's floats (null: a context of its own).
+    floats: ?*FloatContext = null,
+    /// Where the containing block's content box's left edge is, in the
+    /// float context's coordinates.
+    bfc_x: f64 = 0,
+    /// Given to layoutBlockLevel: where the box's border box's top is
+    /// (estimated before its margins collapse); given to a box's contents:
+    /// its content box's top - in the float context's coordinates.
+    bfc_y: f64 = 0,
+};
+
+/// A block formatting context's floats (CSS 2 9.5): their margin boxes, in
+/// the coordinates of the context root's content box. Blink LayoutNG keeps
+/// them as an NGExclusionSpace of exclusion rects queried for a layout
+/// opportunity, Gecko as nsFloatManager's float list with band queries
+/// (GetFlowArea), WebKit (LayoutNG-era) as a FloatingObjects set per
+/// formatting context: all three hold rects per context and answer "the
+/// band at y"; a list of rects is that design at this approximation's
+/// scale (read for the design; no code taken).
+pub const FloatContext = struct {
+    items: std.ArrayList(Float) = .empty,
+
+    pub const Side = enum { left, right };
+    pub const Float = struct { side: Side, x0: f64, x1: f64, y0: f64, y1: f64 };
+
+    /// The room between the floats beside [y0, y1), within [left, right).
+    pub fn band(self: *const FloatContext, y0: f64, y1: f64, left_edge: f64, right_edge: f64) struct { f64, f64 } {
+        var l = left_edge;
+        var r = right_edge;
+        for (self.items.items) |f| {
+            if (!(f.y0 < y1 and f.y1 > y0)) continue;
+            switch (f.side) {
+                .left => l = @max(l, f.x1),
+                .right => r = @min(r, f.x0),
+            }
+        }
+        return .{ l, r };
+    }
+
+    /// CSS 2 9.5.1: a float of margin box `w` x `h` placed as high as it
+    /// can be (no higher than `y_min` nor an earlier float's top), then as
+    /// far to its side as it can, below the floats it does not fit beside.
+    pub fn place(self: *FloatContext, arena: Allocator, side: Side, w: f64, h: f64, y_min: f64, left_edge: f64, right_edge: f64) Allocator.Error!struct { f64, f64 } {
+        var y = y_min;
+        for (self.items.items) |f| y = @max(y, f.y0);
+        var tries: usize = 0;
+        var x: f64 = undefined;
+        while (true) : (tries += 1) {
+            const l, const r = self.band(y, y + @max(h, 0.01), left_edge, right_edge);
+            x = if (side == .left) l else r - w;
+            if (r - l >= w - 0.001 or tries > self.items.items.len) break;
+            // Down to the next float bottom beside it.
+            var next: ?f64 = null;
+            for (self.items.items) |f| {
+                if (f.y0 < y + @max(h, 0.01) and f.y1 > y) next = if (next) |n| @min(n, f.y1) else f.y1;
+            }
+            y = next orelse break;
+        }
+        try self.items.append(arena, .{ .side = side, .x0 = x, .x1 = x + w, .y0 = y, .y1 = y + h });
+        return .{ x, y };
+    }
+
+    /// The bottom a box with `clear` must clear (CSS 2 9.5.2); null when
+    /// no float of those sides is placed.
+    pub fn clearance(self: *const FloatContext, clear: LayoutStyle.Clear) ?f64 {
+        var y: ?f64 = null;
+        for (self.items.items) |f| {
+            const applies = switch (clear) {
+                .none => false,
+                .left => f.side == .left,
+                .right => f.side == .right,
+                .both => true,
+            };
+            if (applies) y = if (y) |v| @max(v, f.y1) else f.y1;
+        }
+        return y;
+    }
+
+    pub fn lowest(self: *const FloatContext) ?f64 {
+        var y: ?f64 = null;
+        for (self.items.items) |f| y = if (y) |v| @max(v, f.y1) else f.y1;
+        return y;
+    }
 };
 
 pub const Result = struct {
@@ -231,14 +314,21 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     // Sizing 4), as a minimum the content may exceed (its automatic minimum).
     const ratio_height = if (replaced_height == null and style_mod.isAuto(style.height, available.height)) ratioHeight(style, content_width, extra_h, extra_v) else null;
     const specified_height = if (replaced_height) |h| h else style_mod.contentSize(style, style.height, available.height, extra_v);
+    const bfc = establishesBfc(tree, box);
+    // A box that establishes a formatting context keeps its own floats
+    // (CSS 2 9.4.1), the rest share their context's.
+    var own_floats: FloatContext = .{};
+    const shares = !bfc and available.floats != null;
     const child_available: Available = .{
         .width = content_width,
         .height = if (specified_height orelse ratio_height) |h| style_mod.clamp(h, style.min_height, style.max_height, available.height, extra_v) else null,
+        .floats = if (shares) available.floats else &own_floats,
+        .bfc_x = if (shares) available.bfc_x + box.margin[left] + box.border[left] + box.padding[left] else 0,
+        .bfc_y = if (shares) available.bfc_y + box.border[top] + box.padding[top] else 0,
     };
 
     var result: Result = .{ .top = Strut.of(box.margin[top]), .bottom = Strut.of(box.margin[bottom]) };
     var content_height: f64 = 0;
-    const bfc = establishesBfc(tree, box);
     const top_separated = bfc or box.border[top] > 0 or box.padding[top] > 0 or box.replaced != .no;
     const bottom_separated = bfc or box.border[bottom] > 0 or box.padding[bottom] > 0 or specified_height != null or box.replaced != .no or style_mod.resolveOr(style.min_height, available.height, 0) > 0;
     box.baseline = null;
@@ -271,6 +361,11 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
         box.baseline = flow.first_baseline;
         if (box.baseline) |b| box.baseline = b + box.border[top] + box.padding[top];
     }
+    // CSS 2 10.6.7: a formatting context root's auto height contains its
+    // floats.
+    if (bfc and specified_height == null) if (own_floats.lowest()) |bottom_edge| {
+        content_height = @max(content_height, bottom_edge);
+    };
     if (specified_height) |h| content_height = h;
     if (ratio_height) |h| content_height = @max(content_height, h);
     content_height = style_mod.clamp(content_height, style.min_height, style.max_height, available.height, extra_v);
@@ -313,9 +408,36 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
             try layoutOutOfFlow(ctx, child, index, available, cursor + pending.sum());
             continue;
         }
-        const r = try layoutBlockLevel(ctx, child, available, .normal);
+        // The child's border-box top as its margins would put it, for the
+        // floats beside it (its own collapse may move it later).
+        const estimated = cursor + pending.join(Strut.of(style_mod.resolveOr(c.style.margin[top], available.width, 0))).sum();
+        var child_available = available;
+        child_available.bfc_y = available.bfc_y + estimated;
+        // CSS 2 9.5: a box that establishes a formatting context does not
+        // overlap the floats beside it: its room shrinks to the band.
+        var shift: f64 = 0;
+        if (available.floats) |floats| if (floats.items.items.len > 0 and establishesBfc(tree, c)) {
+            const l, const r = floats.band(child_available.bfc_y, child_available.bfc_y + 1, available.bfc_x, available.bfc_x + available.width);
+            shift = l - available.bfc_x;
+            child_available.width = @max(0, r - l);
+            child_available.bfc_x = l;
+        };
+        const r = try layoutBlockLevel(ctx, child, child_available, .normal);
         const cb = tree.get(child);
-        cb.x = cb.margin[left];
+        cb.x = cb.margin[left] + shift;
+        // CSS 2 9.5.2: clearance puts the border box below the floats it
+        // clears; the margins above it then do not collapse with it.
+        if (c.style.clear != .none) if (available.floats) |floats| if (floats.clearance(c.style.clear)) |bottom_edge| {
+            const clear_y = bottom_edge - available.bfc_y;
+            if (cursor + pending.join(r.top).sum() < clear_y) {
+                cb.y = clear_y;
+                at_top = false;
+                collapses_through = false;
+                cursor = cb.y + cb.height;
+                pending = r.bottom;
+                continue;
+            }
+        };
         if (r.collapses_through) {
             const through = r.top.join(r.bottom);
             if (at_top) {
@@ -355,13 +477,35 @@ pub fn layoutOutOfFlow(ctx: *Context, child: Index, parent: Index, available: Av
     const c = tree.get(child);
     switch (c.out_of_flow) {
         .no => {},
-        .float_left, .float_right => {
-            _ = try layoutBlockLevel(ctx, child, available, .shrink);
-            const f = tree.get(child);
-            f.y = static_y + f.margin[top];
-            f.x = if (f.out_of_flow == .float_left) f.margin[left] else available.width - f.width - f.margin[right];
-        },
+        .float_left, .float_right => try placeFloat(ctx, child, available, static_y),
         .absolute, .fixed => try ctx.positioned.append(ctx.arena, .{ .box = child, .origin_box = parent, .static_x = 0, .static_y = static_y }),
+    }
+}
+
+/// A float met at `static_y` of its containing block's content box (whose
+/// content-box top, in the float context, is `available.bfc_y`): its
+/// shrink-to-fit size, then its place beside the floats before it (CSS 2
+/// 9.5.1); x and y relative to the containing block's content box.
+pub fn placeFloat(ctx: *Context, child: Index, available: Available, static_y: f64) Allocator.Error!void {
+    const tree = ctx.tree;
+    var float_available = available;
+    float_available.floats = null;
+    _ = try layoutBlockLevel(ctx, child, float_available, .shrink);
+    const f = tree.get(child);
+    const w = f.width + f.margin[left] + f.margin[right];
+    const h = f.height + f.margin[top] + f.margin[bottom];
+    const side: FloatContext.Side = if (f.out_of_flow == .float_left) .left else .right;
+    if (available.floats) |floats| {
+        // A float's own clear keeps it below the floats it clears (CSS 2
+        // 9.5.1 rule 10).
+        var y_min = available.bfc_y + static_y;
+        if (floats.clearance(f.style.clear)) |bottom_edge| y_min = @max(y_min, bottom_edge);
+        const x, const y = try floats.place(ctx.arena, side, w, h, y_min, available.bfc_x, available.bfc_x + available.width);
+        f.x = x - available.bfc_x + f.margin[left];
+        f.y = y - available.bfc_y + f.margin[top];
+    } else {
+        f.y = static_y + f.margin[top];
+        f.x = if (side == .left) f.margin[left] else available.width - f.width - f.margin[right];
     }
 }
 
