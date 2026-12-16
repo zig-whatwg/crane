@@ -3,70 +3,40 @@
 
 ## What Crane is
 
-**The goal is web spec conformance, not compatibility with any one framework.**
+**The goal is the best web engine, not compatibility with any one framework.**
 Crane is a general-purpose browser engine: the target is everything a headless
 browser engine can run, with rendering and layout the single deliberate
 exclusion. A framework's test suite - React's, or anything else's - is a way to
 VERIFY that, never a way to scope it.
 
-- "Framework X does not use this" is never a reason to leave something out, nor to stop halfway through an algorithm: implement what the spec says and let WPT, the judge of conformance, report the gap.
-- Where the spec text and the browsers disagree, golden rule 2 decides: the browsers win, unless they are only behind a newer spec.
-- **Stuck on HOW to implement something?** Read how V8, WebKit, Blink or Gecko did it BEFORE designing a mechanism, and cite it in the commit; take the design, never the code.
+- "Framework X does not use this" is never a reason to leave something out, nor to stop halfway through an algorithm: the spec is the starting point and WPT measures the gap.
+- Where the spec, or the browsers, could go more than one way, golden rule 2 decides: the best solution for Crane, never a vote.
+- **Stuck on HOW to implement something?** Read how Blink, Gecko and WebKit each did it (V8 for the engine) BEFORE designing, and choose what fits Crane's architecture, citing all three and why; never one engine by default. Take the design, never the code.
 - **Other engines' code: what the license allows** (the user, 2026-11-15): reading their source and reproducing a browser's algorithm in Crane's own code is fine ("you can reproduce this in Crane, just not directly copy/paste the original code"; cite the file and function); copying or translating is allowed ONLY where the exact upstream FILE's license allows it in MIT-licensed Crane ("unless the project's license allows for it ... if it is the preferred path"): BSD, MIT or Apache-2.0, the source cited ("in those cases we should cite the source"); never LGPL, MPL or GPL; unclear counts as copyleft (ask "main"). For BEHAVIOUR, check all three browsers (docs/agents/working-on-crane.md).
-- **No invented paths** (the user, 2026-11-04): every behaviour follows the spec and what browsers do, and reaches the engine through the paths a browser has. That holds for hosts and the repl too: the repl IS the headless browser, so it reaches pages only through a browser's algorithms (browser-UI navigation, traversal, window.open), never a host-only shortcut. A host- or console-only path is a defect to remove, not a place to patch; a fix that keeps a copy in sync instead of reading the spec's source is not a fix.
+- **No invented paths** (the user, 2026-11-04): every behaviour reaches the engine through the paths a browser has. That holds for hosts and the repl too: the repl IS the headless browser, so it reaches pages only through a browser's algorithms (browser-UI navigation, traversal, window.open), never a host-only shortcut. A host- or console-only path is a defect to remove, not a place to patch; a fix that keeps a copy in sync instead of reading the spec's source is not a fix.
 
 **Not everything has a spec.** V8 handle ownership, allocator lifetimes and
 teardown order are engine concerns — read the code, not `specs/`.
 
 ## Golden rules
 
-1. **Algorithm precision.** WHATWG specs define web platform behaviour.
-   Implement exactly as specified, step by step, with numbered comments. Small
-   deviations break browser compatibility. Where the browsers do otherwise,
-   rule 2 wins.
-2. **Browsers decide - unless they are only behind the spec.** Where the
-   browsers and the spec text disagree, find out WHY before choosing (the
-   user, 2026-10-08, refined 2026-10-17):
-   - **The spec was updated and at least one of Chrome, Firefox and Safari
-     ships the newer behaviour:** implement the NEWER spec, even when the
-     other two do not ("if one implements but two don't then we implement").
-   - **The spec was updated and none of the three ships it yet, because they
-     have not caught up:** implement the NEWER spec. Evidence of a lag: the
-     change was merged with implementer support (WHATWG PRs list an
-     implementation bug per engine), those engine bugs are open, not WontFix,
-     and WPT was updated to the new behaviour.
-   - **The spec was updated and ALL THREE have intentionally not implemented
-     it:** do what the browsers do. This needs all three aligned, each with
-     evidence of intent - a negative or deferred standards position
-     (mozilla/standards-positions, WebKit/standards-positions), a WontFix
-     engine bug, an implementer's objection on the spec PR or issue. One
-     browser declining while another merely lags is not alignment: implement
-     the newer spec.
-   - **No newer spec is involved** - the browsers simply differ from the
-     spec text: do what the browsers do. Where they split, follow the
-     majority of Chrome, Firefox and Safari and say so. With no majority -
-     all three differ - compare them mechanism by mechanism: if each
-     mechanism has a majority AND those majorities together are one shipping
-     browser's behaviour, do that; otherwise follow the spec (the user,
-     2026-10-17; lesson
-     spec-compliance-a-fatal-decode-drops-input-not-handler-state.md). Ask the
-     integrator only when even that leaves the choice open.
-   - **Crane already follows the spec and the browsers just haven't
-     implemented it** (the user, 2026-12-02: "if we are passing the spec and
-     browsers just haven't implemented it yet keep what we've done"): keep
-     the spec behaviour. Switch to the browsers' behaviour only with evidence
-     that all three intentionally reject the spec text (a negative standards
-     position, a WontFix bug, an implementer's objection); a reverted attempt
-     with its bug still open, or a failing test with no stated plan, is "not
-     yet implemented", not rejection.
-
-   Whichever you choose, state it in a comment citing the evidence: the
-   wpt.fyi results (Chrome, Firefox, Safari), the engine code, the spec
-   change and its implementation bugs, the standards positions. A browser
-   that does not ship the feature at all does not count toward a majority.
-   Not a licence to skip spec work: where they agree with the spec, the
-   spec's steps are the implementation.
-3. **Performance matters**, but spec compliance comes first. Never sacrifice
+1. **The spec is the starting point.** Implement spec algorithms step by
+   step, with numbered comments, unless rule 2 chooses otherwise.
+2. **Choose the best solution - never a vote** (the user, 2026-12-16 12:33
+   AM ET: "stop following the browser majority. I want you to select the
+   best solution"; asked whether that includes departing from the spec:
+   "B"). Where the spec leaves a choice, where Chrome, Firefox and Safari
+   differ, or where the spec or every browser is worse than another way:
+   read the spec and all three browsers (and any better idea), then choose
+   the best solution for Crane on its merits - correctness, what real pages
+   and agents need, security, performance, simplicity. A browser majority is
+   evidence, not the decision. Every departure from the spec is recorded:
+   a comment at the code citing the spec step, what each browser does and
+   why Crane's choice is better, and a line in docs/deviations.md with the
+   WPT subtests it changes. The integrator rules on each one. (Rule 2 until
+   2026-12-16, browsers-decide with the majority as tie-break, is kept as
+   history in docs/agents/working-on-crane.md.)
+3. **Performance matters**, but correctness comes first. Never sacrifice
    correctness for speed.
 4. **Commit after every logical unit of work.** A feature, a fix, a passing
    test, a refactor — commit it. Do not accumulate changes.
