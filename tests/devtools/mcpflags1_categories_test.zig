@@ -56,7 +56,7 @@ test "every default-on category off: only the off-by-default categories' tools r
     try testing.expect(defaults.len > 0);
 
     var h: Harness = .{ .options = .{
-        .categories = .{ .input = false, .navigation = false, .emulation = false, .performance = false, .network = false, .debugging = false, .memory = false },
+        .categories = .{ .input = false, .navigation = false, .emulation = false, .performance = false, .network = false, .debugging = false, .memory = false, .content = false },
         .memory_debugging = true,
         .category_network_mocks = true,
         .category_experimental_third_party = true,

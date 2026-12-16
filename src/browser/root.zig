@@ -81,6 +81,8 @@ pub const platform_events = @import("platform_events.zig");
 /// A top-level traversable's viewport: the platform's window rect and a
 /// host's override (CDP Emulation.setDeviceMetricsOverride).
 pub const viewport = @import("viewport.zig");
+/// A tab's document dumped by the HTML engine (GitHub #465): html, markdown.
+pub const page_dump = @import("page_dump.zig");
 
 pub const Context = @import("Context.zig").Context;
 pub const back_forward_cache = @import("back_forward_cache.zig");
