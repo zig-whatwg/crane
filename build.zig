@@ -8059,7 +8059,7 @@ pub fn build(b: *std.Build) void {
         .{ "dom", dom_mod },
         .{ "html", html_mod },
         .{ "browser", browser_mod },
-        .{ "whatwg", whatwg_mod },
+        .{ "crane_specs", crane_specs_mod },
         .{ "crane", crane_mod },
         .{ "engine_adapter", engine_impl_mod },
     }) |case| addImplsBoundaryCase(b, impls_boundary_step, target, b.fmt("{s}_to_html_layout", .{case[0]}), case[1], "@import(\"kit_html_layout\")", "no module named 'kit_html_layout' available within module 'root'");
