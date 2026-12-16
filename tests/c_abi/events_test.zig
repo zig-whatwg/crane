@@ -21,6 +21,9 @@ extern fn crane_c_case_events_aborted_superseded_by_a_traversal(why: [*]u8, len:
 extern fn crane_c_case_events_aborted_stopped(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_navigable_gone(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_canceled_by_beforeunload(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_events_aborted_blocked_by_the_navigation_rate_limit(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_events_aborted_blocked_file_url_from_web_content(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_events_aborted_blocked_self_referential_frame(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_document_opened(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_window_open_then_popup_tab(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_restored_from_the_back_forward_cache(why: [*]u8, len: usize) c_int;
@@ -102,12 +105,19 @@ test "NAVIGATION_ABORTED canceled by beforeunload: the embedder answers the page
     try run(&crane_c_case_events_aborted_canceled_by_beforeunload);
 }
 
-test "NAVIGATION_ABORTED blocked: a navigation refused before its request" {
-    // GitHub #532: CRANE_ABORT_BLOCKED is declared by crane.h, and nothing
-    // emits it yet: the navigation observer's only abort site never picks
-    // it. This test waits for it (no case is written until the engine
-    // reports the reason).
-    return error.SkipZigTest;
+test "NAVIGATION_ABORTED blocked, with no STARTED: the navigation rate limit refuses a page's navigation" {
+    // GitHub #532: CRANE_ABORT_BLOCKED had no emitter.
+    try run(&crane_c_case_events_aborted_blocked_by_the_navigation_rate_limit);
+}
+
+test "NAVIGATION_ABORTED blocked, with no STARTED: a web page's navigation to a file: URL" {
+    // GitHub #532.
+    try run(&crane_c_case_events_aborted_blocked_file_url_from_web_content);
+}
+
+test "NAVIGATION_ABORTED blocked, after its STARTED: a frame's self-referential navigation" {
+    // GitHub #532: reported stopped before.
+    try run(&crane_c_case_events_aborted_blocked_self_referential_frame);
 }
 
 test "DOCUMENT_OPENED when document.open() runs, with the document's URL" {

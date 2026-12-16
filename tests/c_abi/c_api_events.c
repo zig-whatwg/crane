@@ -418,6 +418,84 @@ CRANE_C_CASE(events_aborted_canceled_by_beforeunload) {
     return 0;
 }
 
+/* ABORTED blocked (GitHub #532): the navigation `script` starts in a tab of
+ * the server's /page is refused before its request, with no STARTED - its
+ * navigable never started loading, so no STOPPED_LOADING either - and the
+ * tab keeps its page. */
+static int blocked_before_it_starts(crane_c_test *t, const char *script) {
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    size_t from = crane_c_event_count(events);
+    char json[256];
+    CHECK_OK(crane_c_eval(b, tab, script, 0, json, sizeof json));
+    size_t at = 0;
+    WAIT_DETAIL_AT(at, events, CRANE_EVENT_NAVIGATION_ABORTED, tab, CRANE_ABORT_BLOCKED, from);
+    crane_c_event e = crane_c_event_at(events, at);
+    CHECK(e.navigation_id != 0);
+    CHECK_MSG(crane_c_find(events, CRANE_EVENT_NAVIGATION_STARTED, tab, from) < 0,
+              "a navigation refused before it starts reported NAVIGATION_STARTED");
+    CHECK_MSG(crane_c_find(events, CRANE_EVENT_STOPPED_LOADING, tab, at) < 0,
+              "a navigation refused before it starts reported STOPPED_LOADING");
+    CHECK_EVAL(b, tab, "document.title", "{\"type\":\"string\",\"value\":\"page\"}");
+    return 0;
+}
+
+CRANE_C_CASE(events_aborted_blocked_by_the_navigation_rate_limit) {
+    /* HTML navigate step 12: the navigable's "allowed to perform a
+     * navigation or history update" returns blocked - every call counts,
+     * and Crane allows 200 in its window - so the 201st, a navigation,
+     * ends before it starts. */
+    return blocked_before_it_starts(t, "for (let i = 0; i < 200; i++) {"
+                                       " try { history.replaceState(null, '', '?' + i); } catch (e) {} }"
+                                       " location.href = '/a'; 1");
+}
+
+CRANE_C_CASE(events_aborted_blocked_file_url_from_web_content) {
+    /* A web page's navigation of its tab to a file: URL: refused, as every
+     * browser refuses local resources to web content. */
+    return blocked_before_it_starts(t, "location.href = 'file:///'; 1");
+}
+
+CRANE_C_CASE(events_aborted_blocked_self_referential_frame) {
+    /* A frame's navigation to the URL two of its ancestors show is canceled
+     * before its request (Chromium's self-reference bound): it started, so
+     * its ABORTED follows its STARTED. */
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    size_t from = crane_c_event_count(events);
+    char json[256];
+    /* /page in a frame of /page is one level of self-reference, allowed;
+     * /page in a frame of that frame is the second. */
+    CHECK_OK(crane_c_eval(b, tab,
+                          "new Promise((resolve) => {"
+                          " const outer = document.createElement('iframe');"
+                          " outer.onload = () => {"
+                          "  if (outer.contentWindow.location.pathname !== '/page') return;"
+                          "  const inner = outer.contentDocument.createElement('iframe');"
+                          "  outer.contentDocument.body.append(inner);"
+                          "  inner.contentWindow.location.href = '/page';"
+                          "  resolve(1);"
+                          " };"
+                          " document.body.append(outer);"
+                          " outer.contentWindow.location.href = '/page';"
+                          "})",
+                          CRANE_EVAL_AWAIT_PROMISE, json, sizeof json));
+    size_t at = 0;
+    WAIT_DETAIL_AT(at, events, CRANE_EVENT_NAVIGATION_ABORTED, 0, CRANE_ABORT_BLOCKED, from);
+    crane_c_event aborted = crane_c_event_at(events, at);
+    CHECK(aborted.tab != tab);
+    long started = crane_c_find(events, CRANE_EVENT_NAVIGATION_STARTED, aborted.tab, from);
+    CHECK_MSG(started >= 0 && (size_t)started < at, "the frame's blocked navigation reported no NAVIGATION_STARTED before it");
+    CHECK_U64(crane_c_event_at(events, (size_t)started).navigation_id, aborted.navigation_id);
+    return 0;
+}
+
 CRANE_C_CASE(events_document_opened) {
     crane_c_events *events = NULL;
     crane_browser_t *b = NULL;
