@@ -18,6 +18,13 @@
 //! against pages of closetab_site.zig, and reads each context's Browser on
 //! its own thread: its agent's heap (engine.heapStatistics) and its loop's
 //! turn count.
+//!
+//! Since GH #196 a context's renderer - its Browser, thread and engine
+//! instance - ends with its last tab, as Chrome's renderer process does
+//! (RenderProcessHostImpl::Cleanup), and the context's next tab starts one
+//! again: what a closed page held goes with its renderer, and the tests
+//! count the engine's live agents back at their baseline after the close,
+//! the stronger form of "its heap came back and its loop sleeps".
 
 const std = @import("std");
 const testing = std.testing;
@@ -29,17 +36,32 @@ const BrowserHost = browser_mod.BrowserHost;
 const Harness = @import("mcp1_harness.zig").Harness;
 const site_mod = @import("closetab_site.zig");
 
-/// How many reads of a context's Browser - each a task on its loop, 1 ms
-/// apart - the closed page's heap may take to come back once its last tab
-/// closed. Chrome's renderer stops running the page at the close and its
-/// process has gone 5-25 s later (lane tabclose1's probe of
-/// chrome-devtools-mcp 1.13.0 and Chrome for Testing 157); Crane's Browser
-/// collects at the loop's next task (Browser.releaseIfNoTabLeft), then frees
-/// the trees in slices between tasks. V8's memory reducer, the path before
-/// GH #138, comes 30 s after the close - tens of thousands of reads at this
-/// pace. Counted, not timed (lane count1): a loaded host slows the reads
-/// with the Browser, so it cannot make the count run out first.
-const collected_within_reads = 5_000;
+/// The engine's live agents: one per Browser, one per running worker.
+fn liveAgents() !i64 {
+    const counters = try engine.diagnosticCounters(testing.allocator);
+    defer testing.allocator.free(counters);
+    for (counters) |c| if (std.mem.eql(u8, c.name, "live_agents")) return c.value;
+    return error.CounterMissing;
+}
+
+/// Until the live agents are back at `baseline`: every renderer whose last
+/// tab closed has ended (GH #196), the closed pages' heaps and workers with
+/// them. Chrome's renderer process has gone 5-25 s after the close (lane
+/// tabclose1's probe); before GH #138 a closed page's heap came back only
+/// with V8's memory reducer, 30 s on. The give-up turns a renderer that
+/// never ends into a failure; nothing is timed.
+fn awaitAgentsBack(baseline: i64, what: []const u8) !void {
+    const deadline: give_up.Deadline = .default();
+    while (true) {
+        const agents = try liveAgents();
+        if (agents <= baseline) return;
+        if (deadline.expired()) {
+            std.debug.print("{s}: {d} live agents, the baseline {d}\n", .{ what, agents, baseline });
+            return error.RendererStillRunning;
+        }
+        std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
+    }
+}
 
 /// What a page the tests load holds once `heavy` ran in it: 2,000 elements,
 /// 300,000 objects, a frame with 50,000 more, a 10 ms timer, an animation
@@ -146,31 +168,16 @@ fn closePage(h: *Harness, id: u32) !void {
     try testing.expect(!closed.is_error);
 }
 
-/// Wait until `host`'s heap is down to `at_most_used` bytes with at most
-/// `at_most_realms` realms and none detached; the stats then, or the last
-/// read with error.NotCollected.
-fn awaitCollected(host: *BrowserHost, at_most_used: usize, at_most_realms: usize, at_most_wrappers: ?i64) !Stats {
-    var reads: usize = 0;
-    while (true) : (reads += 1) {
-        const s = try statsOf(host);
-        const wrappers_back = if (at_most_wrappers) |w| s.wrappers <= w else true;
-        if (s.used <= at_most_used and s.realms <= at_most_realms and s.detached == 0 and wrappers_back) return s;
-        if (reads == collected_within_reads) {
-            std.debug.print("not collected in {d} reads: used {d} (at most {d}), realms {d} (at most {d}), detached {d}, wrappers {d} (at most {?d})\n", .{ collected_within_reads, s.used, at_most_used, s.realms, at_most_realms, s.detached, s.wrappers, at_most_wrappers });
-            return error.NotCollected;
-        }
-        std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
-    }
-}
-
 const mib = 1024 * 1024;
 
-test "the last tab of a context closed: its Browser gives the page's heap back at once, not 30 s later" {
+test "the last tab of a context closed: its renderer ends, and the page's heap with it, not 30 s later" {
+    if (engine.capabilities.diagnostic_counters == .unsupported) return error.SkipZigTest;
     var h: Harness = .{};
     try h.start();
     defer h.stop();
     const site = try site_mod.Site.start(h.gpa.allocator());
     defer site.stop();
+    const baseline = try liveAgents();
 
     const a = h.arena.allocator();
     var buffer: [96]u8 = undefined;
@@ -188,34 +195,39 @@ test "the last tab of a context closed: its Browser gives the page's heap back a
     try testing.expect(loaded.used >= open.used + 10 * mib);
 
     try closePage(&h, id);
-    // The page's realm is gone, and its heap with it: no more than the page
-    // held before it ran anything.
-    _ = try awaitCollected(host, open.used + 2 * mib, open.realms -| 1, null);
+    // The context's renderer ends with its last tab (GH #196): the page's
+    // realm, its heap and its worker go with it.
+    try awaitAgentsBack(baseline, "the context's only tab closed");
 }
 
 test "three cycles of three contexts' tabs opened and closed: the closed pages stop, and each cycle ends where the first did" {
+    if (engine.capabilities.diagnostic_counters == .unsupported) return error.SkipZigTest;
     var h: Harness = .{};
     try h.start();
     defer h.stop();
     const site = try site_mod.Site.start(h.gpa.allocator());
     defer site.stop();
+    // Before any context exists: each cycle ends here again.
+    const baseline = try liveAgents();
 
     const names = [_][]const u8{ "a", "b", "c" };
-    var first: [names.len]Stats = undefined;
     var cycle: usize = 0;
     while (cycle < 3) : (cycle += 1) {
-        var ids: [names.len]u32 = undefined;
-        var opened: [names.len]Stats = undefined;
-        for (names, 0..) |name, i| {
-            ids[i] = try openHeavy(&h, site, name);
-            opened[i] = try statsOf(try hostOf(&h, name));
-        }
-        // The pages run: their tickers reach the site.
+        // After the first cycle, each context's new_page starts its
+        // renderer again (GH #196), and its heavy page runs there.
         var tick_targets: [names.len][]const u8 = undefined;
+        var before_open: [names.len]usize = undefined;
         for (names, 0..) |name, i| {
             tick_targets[i] = try std.fmt.allocPrint(h.arena.allocator(), "/page.html?tick-{s}", .{name});
+            before_open[i] = site.countOf(tick_targets[i]);
+        }
+        var ids: [names.len]u32 = undefined;
+        for (names, 0..) |name, i| ids[i] = try openHeavy(&h, site, name);
+        // The pages run - this cycle's, on each context's renderer: their
+        // tickers reach the site again.
+        for (names, 0..) |_, i| {
             const ticked: give_up.Deadline = .default();
-            while (site.countOf(tick_targets[i]) == 0) {
+            while (site.countOf(tick_targets[i]) == before_open[i]) {
                 try ticked.check(tick_targets[i]);
                 h.settle(10) catch {};
             }
@@ -236,30 +248,16 @@ test "three cycles of three contexts' tabs opened and closed: the closed pages s
             try testing.expect(landed <= 1);
         }
 
-        // Still the same three contexts: one Browser each, besides the
-        // default one.
+        // Still the same three contexts, besides the default one: a
+        // context outlives its renderer.
         var owned: usize = 0;
         for (h.server.contexts.items) |c| {
             if (c.owned and !c.disposed) owned += 1;
         }
         try testing.expectEqual(names.len, owned);
 
-        for (names, 0..) |name, i| {
-            const host = try hostOf(&h, name);
-            // Each context ends its cycle where its first did: its realms
-            // gone, its heap back, no more wrappers than then.
-            const after = if (cycle == 0)
-                try awaitCollected(host, opened[i].used + 2 * mib, opened[i].realms -| 1, null)
-            else
-                try awaitCollected(host, first[i].used + 2 * mib, first[i].realms, first[i].wrappers);
-            if (cycle == 0) first[i] = after;
-            // A context with no tab sleeps (tests/html/tabclose1_idle_loop_test.zig).
-            const before = try statsOf(host);
-            std.Io.sleep(std.testing.io, .fromMilliseconds(500), .awake) catch {};
-            const later = try statsOf(host);
-            const turns = later.turns - before.turns;
-            if (turns > 10) std.debug.print("context {s}'s loop turned {d} times in 500 ms with no tab\n", .{ name, turns });
-            try testing.expect(turns <= 10);
-        }
+        // Each cycle ends where the first began: every context's renderer
+        // ended with its last tab, nothing of its page left.
+        try awaitAgentsBack(baseline, "three contexts' tabs closed");
     }
 }

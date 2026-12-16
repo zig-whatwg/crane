@@ -66,13 +66,14 @@ pub const BrowserPause = struct {
     /// The host is stopping the Browser: a CPU throttle's debt
     /// (`pauseUntilDeadline`) ends now. Any thread sets it.
     throttle_interrupted: std.atomic.Value(bool) = .init(false),
-    /// The Browser's window agent was killed at its memory limit (its
-    /// AgentHost's memory_limit_exceeded, which Browser.init points this at;
-    /// GH #418): a pause that runs session messages - the debugger's, a
-    /// throttle's - ends after the message whose script reached the limit,
-    /// and waits no more. A debugger pause ends as if quit, so V8 resumes
-    /// the paused script into the agent's termination and it unwinds; the
-    /// Browser's loop then sees the crash. Null: no such flag.
+    /// The Browser's window agent was killed - at its memory limit (GH
+    /// #418), or by its host at shutdown (GH #161) - its AgentHost's
+    /// `killed`, which Browser.init points this at: a pause that runs
+    /// session messages - the debugger's, a throttle's - ends after the
+    /// message whose script reached the limit, and waits no more, and a
+    /// dialog's pause ends unanswered. A debugger pause ends as if quit, so
+    /// V8 resumes the paused script into the agent's termination and it
+    /// unwinds; the Browser's loop then sees the kill. Null: no such flag.
     agent_killed: ?*const std.atomic.Value(bool) = null,
     /// A test build's record of the CPU throttle's pauses (`ThrottleRecord`);
     /// void in any other, where nothing names the record's type.

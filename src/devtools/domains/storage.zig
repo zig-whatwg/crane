@@ -33,6 +33,7 @@ const targets = @import("../targets.zig");
 const host_bridge = @import("../host_bridge.zig");
 const browser_side = @import("../browser_side.zig");
 const cookies = @import("../cookies.zig");
+const cookiestore = @import("cookiestore");
 const platform = @import("platform");
 const Session = targets.Session;
 const Server = @import("../server.zig").Server;
@@ -129,6 +130,25 @@ fn answer(session: *Session, arena: std.mem.Allocator, command: *const json_rpc.
         }
         return dispatch.sendError(link, command.id, @backingInt(json_rpc.Code.server_error), "Browser context management is not supported.", null);
     };
+    // A context whose renderer ended with its last tab (GH #196): its
+    // cookies are its Profile's jar, answered here on the devtools thread -
+    // as Chrome answers all three from the browser context's storage
+    // partition in the browser process, never through a renderer
+    // (content/browser/devtools/protocol/storage_handler.cc, StorageHandler::
+    // GetCookies, SetCookies, ClearCookies: FindStoragePartition, then
+    // GetCookieManagerForBrowserProcess(); chromium 354778f756b8). The jar is
+    // the one every Browser of the Profile shares across threads; a crashed
+    // tab's cookie commands use it here too (network.answerWithJar). A live
+    // renderer answers on its Browser's thread, below, as before.
+    if (context.retired) if (context.profile) |profile| if (profile.scope.existing(cookiestore.CookieJar)) |jar| {
+        // The cookies' JSON is this message's arena's, which outlives the call.
+        CookieTask.answerWith(jar, switch (op) {
+            .get => .{ .get = .{ .link = link.retain(), .id = command.id } },
+            .set => .{ .set = .{ .reply = .{ .link = link.retain(), .id = command.id }, .cookies_json = cookies_json.? } },
+            .clear => .{ .clear = .{ .link = link.retain(), .id = command.id } },
+        }, session.link.allocator);
+        return;
+    };
     const side = context.side;
     const task = try side.allocator.create(CookieTask);
     errdefer side.allocator.destroy(task);
@@ -149,22 +169,30 @@ fn answer(session: *Session, arena: std.mem.Allocator, command: *const json_rpc.
 /// One Storage cookie command, run on its context's Browser thread.
 const CookieTask = struct {
     side: *browser_side.BrowserSide,
-    op: union(enum) {
+    op: Op,
+
+    const Op = union(enum) {
         get: dispatch.Reply(GetCookies),
         set: struct { reply: dispatch.Reply(SetCookies), cookies_json: []u8 },
         clear: dispatch.Reply(ClearCookies),
-    },
+    };
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *CookieTask = @ptrCast(@alignCast(context.?));
         const side = task.side;
         defer side.release();
         defer task.free();
-        const jar = b.cookie_jar;
-        var arena_state = std.heap.ArenaAllocator.init(side.allocator);
+        answerWith(b.cookie_jar, task.op, side.allocator);
+    }
+
+    /// `op` answered from `jar`: the Browser's, on its thread, or a context's
+    /// Profile's once its renderer ended (on the devtools thread). The
+    /// replies are `op`'s; its cookies' JSON stays its caller's.
+    fn answerWith(jar: *cookiestore.CookieJar, op: Op, allocator: std.mem.Allocator) void {
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
-        switch (task.op) {
+        switch (op) {
             // StorageHandler::GetCookies: every cookie (GetAllCookies).
             .get => |reply| {
                 const all = cookies.all(arena, jar) catch return reply.fail(.internal_error, "Out of memory");

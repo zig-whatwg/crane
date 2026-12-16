@@ -116,6 +116,23 @@ pub const Event = union(enum) {
     /// CDP's Inspector.targetCrashed and Target.targetCrashed for each tab
     /// (Chrome: RenderFrameDevToolsAgentHost::RenderProcessExited).
     crashed: struct { reason: CrashReason },
+    /// The Browser ends because its host ended its pages for good at a
+    /// shutdown - its agent killed, as a browser terminates a renderer
+    /// process then (BrowserHost.endPages; GH #161): sent once, by the
+    /// Browser's host, on the Browser's thread before it ends the Browser,
+    /// while its tabs are still listed. No crash: Chrome terminates its
+    /// renderers at shutdown with RESULT_CODE_NORMAL_EXIT
+    /// (content/browser/child_process_launcher_helper_{linux,mac}.cc
+    /// ForceNormalProcessTerminationSync) and tells DevTools nothing of it;
+    /// Gecko's content script cancelled at shutdown
+    /// (HangMonitorChild::InterruptCallback) and WebKit's WebContent exit at
+    /// its connection's close (WebProcess.cpp callExit, EXIT_SUCCESS) are no
+    /// crash either.
+    /// The Browser runs no script from here on, and every command posted to
+    /// it from here on is dropped: a listener that keeps state on the
+    /// Browser's thread lets it go now (DevTools' BrowserSide uninstalls, as
+    /// at a crash).
+    ended_by_host,
 
     pub const TabCreated = struct {
         tab: TabId,

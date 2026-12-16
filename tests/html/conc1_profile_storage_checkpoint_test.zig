@@ -23,6 +23,7 @@ const browser_mod = @import("browser");
 const engine = @import("engine");
 const html_mod = @import("html");
 const platform = @import("platform");
+const runtime = @import("runtime");
 const http = @import("hc1_http_server.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
@@ -433,6 +434,10 @@ const Look = struct {
     done: std.atomic.Value(bool) = .init(false),
     seen: bool = false,
     failure: ?anyerror = null,
+    /// The loop of a Browser spinning until `done` (its sink), woken when
+    /// the look ends: no task of that loop meets its goal, and an idle loop
+    /// sleeps until something wakes it (GH #201).
+    wake: ?*runtime.TaskSink = null,
 
     fn run(self: *Look) void {
         while (!self.go.load(.acquire)) std.Io.sleep(testing.io, .fromMilliseconds(2), .awake) catch {};
@@ -440,6 +445,7 @@ const Look = struct {
             self.failure = err;
         };
         self.done.store(true, .release);
+        if (self.wake) |sink| sink.notify();
     }
 
     fn steps(self: *Look) !void {
@@ -474,7 +480,7 @@ fn spinWithNoTask() !void {
     // step is the end of a task (the microtasks pending from before it, then
     // the checkpoint), so the write reaches the shared area at the first
     // turn, with no task run.
-    var during: Look = .{ .profile = profile, .check = "localStorage.getItem('s') === 'before the spin'" };
+    var during: Look = .{ .profile = profile, .check = "localStorage.getItem('s') === 'before the spin'", .wake = browser.event_loop.?.taskSink() };
     const during_thread = try std.Thread.spawn(.{}, Look.run, .{&during});
     const Goal = struct {
         fn met(context: *anyopaque) bool {

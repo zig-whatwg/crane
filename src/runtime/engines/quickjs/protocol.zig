@@ -40,6 +40,7 @@ pub const capabilities: engine.Capabilities = .{
     .diagnostic_counters = .unsupported,
     .script_abort = .unsupported,
     .script_interrupt = .unsupported,
+    .agent_kill = .unsupported,
     .window_agent_microtask_queues = .unsupported,
     .code_generation_checks = .unsupported,
     // No engine linked. Linked, it can be native: a JS_CFUNC_constructor
@@ -860,6 +861,8 @@ pub fn interruptedInMicrotask(_: *Agent) bool {
     return false;
 }
 pub fn abortInterruptedScript(_: *Agent) void {}
+/// [agent_kill] is unsupported: never reached (the protocol gates it).
+pub fn killAgent(_: *Agent) void {}
 pub fn diagnosticCounters(_: Allocator) Error![]engine.Counter {
     return error.NotSupported;
 }
