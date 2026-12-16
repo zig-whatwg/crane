@@ -622,13 +622,29 @@ pub fn get_y(instance: *runtime.Instance) anyerror!i32 {
 /// LocalToAbsolutePoint(kIgnoreTransforms) (chromium/chromium 1509ea574,
 /// third_party/blink/renderer/core/html/html_image_element.cc). With no
 /// `layout` capability - every platform Crane builds - the img has no box.
+///
+/// With a renderer: the first client rect's origin - the first fragment's
+/// border box in viewport coordinates, which is the initial containing
+/// block's while the viewport is not scrolled and nothing is transformed
+/// (the HTML headless renderer's layout scrolls and transforms in
+/// approximate geometry's phase 4, which adds the scroll offset back here).
 fn boxOrigin(instance: *runtime.Instance) ?struct { x: i32, y: i32 } {
-    _ = instance;
     if (platform.capabilities.layout == .unsupported) {
         return null;
     } else {
-        @compileError("HTMLImageElement x/y with a renderer: 6.9 has no read for a box's border-edge origin relative to the initial containing block with transforms ignored (layoutBox's offset is relative to the offsetParent); a rendering host adds it with GH #309's reads before it enables `layout`");
+        const allocator = instance.ctx.allocator;
+        const rects = @import("html").layout_reads.clientRects(instance, allocator) catch return null;
+        defer allocator.free(rects);
+        if (rects.len == 0) return null;
+        return .{ .x = scaled(rects[0].x), .y = scaled(rects[0].y) };
     }
+}
+
+/// CSSOM View 8's "scaled" coordinate as a long: truncated toward zero
+/// (Blink's HTMLImageElement::x casts LayoutUnit::ToInt).
+fn scaled(value: f64) i32 {
+    if (!std.math.isFinite(value)) return 0;
+    return @intFromFloat(std.math.clamp(@trunc(value), @as(f64, std.math.minInt(i32)), @as(f64, std.math.maxInt(i32))));
 }
 
 /// The hooks this type owns (src/dom), installed once, at process start,

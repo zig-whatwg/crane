@@ -1953,11 +1953,26 @@ pub fn call_getClientRects(instance: *runtime.Instance) anyerror!*runtime.Instan
     defer allocator.free(rects);
     // Step 1: no associated box.
     if (rects.len == 0) return interfaces.DOMRectList.init(runtime.allocatorOf(instance), instance.ctx) catch return error.OutOfMemory;
-    // Steps 2-3: a DOMRect per rect the renderer gave.
+    // Steps 2-3: a DOMRect per rect the renderer gave, in content order,
+    // the list keeping each (dom.rect_lists: traced entries, GitHub #309).
     if (@import("platform").capabilities.layout == .unsupported) {
         invariant.fail(@src(), "an element has client rects only with a renderer");
     } else {
-        @compileError("Element.getClientRects with a renderer: DOMRectList holds no DOMRect entries yet (traced entries), which GitHub #309 adds and a rendering host needs before it enables `layout`; getBoundingClientRect already reads the same rects (clientRectsOf)");
+        const list = interfaces.DOMRectList.init(runtime.allocatorOf(instance), instance.ctx) catch return error.OutOfMemory;
+        for (rects) |r| {
+            const rect = interfaces.DOMRect.call_constructor(
+                instance.ctx,
+                webidl.Opt(f64).passed(r.x),
+                webidl.Opt(f64).passed(r.y),
+                webidl.Opt(f64).passed(r.width),
+                webidl.Opt(f64).passed(r.height),
+            ) catch return error.OutOfMemory;
+            dom.rect_lists.append(list, rect) catch |err| return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.InvalidStateError,
+            };
+        }
+        return list;
     }
 }
 
