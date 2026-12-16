@@ -35,6 +35,9 @@ pub const full_domains = [_][]const u8{
     "CSS",
     "DOM",
     "DOMDebugger",
+    // The DOM snapshot agent (lane cdp2a, GitHub #503;
+    // src/devtools/domains/dom_snapshot.zig).
+    "DOMSnapshot",
     "Emulation",
     "Fetch",
     "IO",

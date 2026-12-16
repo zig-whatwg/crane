@@ -43,6 +43,8 @@ pub const network_resources = @import("network_resources.zig");
 /// The DOM agents' sink: the DOM's probes to every DOM-enabled session
 /// (dom_events.zig).
 pub const dom_events = @import("dom_events.zig");
+/// A style sheet text's source data, for the CSS domain (css_source.zig).
+pub const css_source = @import("css_source.zig");
 
 /// The remote end's server: the devtools thread, its listener, pipe and
 /// connections (server.zig).
