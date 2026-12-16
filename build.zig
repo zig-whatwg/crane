@@ -2437,7 +2437,7 @@ fn targetCheckOf(b: *std.Build, exe: *std.Build.Step.Compile, compile_only: *std
 /// `b.addTest(.{ .root_module = mod })` does **not** give the test its own
 /// module: the Compile's `root_module` *is* `mod`, shared with every artifact
 /// that imports it. Linking the engine there would add the adapter's sources
-/// and the engine's archives to `crane`, `wpt_runner`, `full_static_lib` and
+/// and the engine's archives to `crane`, `wpt_runner`, `crane_lib` and
 /// the rest - each of which already adds them - and the link would fail on
 /// duplicate symbols.
 ///
@@ -3181,7 +3181,7 @@ pub fn build(b: *std.Build) void {
     const shared_c: CModes = .{ .optimize = optimize, .sanitize_c = null };
     const production_c: CModes = if (system_library) shared_c else .libraries(production_build.modes);
     const bug_finding_c: CModes = if (system_library) shared_c else .libraries(bug_finding_build.modes);
-    const whatwg_mod = crane_graph.whatwg;
+    const crane_specs_mod = crane_graph.crane_specs;
     const clock_mod = crane_graph.clock;
     const host_mod = crane_graph.host;
     const memory_mod = crane_graph.memory;
@@ -3491,14 +3491,14 @@ pub fn build(b: *std.Build) void {
     }
 
     // What -Dtarget can build without running anything there: the artifacts
-    // that link no engine are built (libwhatwg, the image codecs, the platform
+    // that link no engine are built (the image codecs, the platform
     // conformance tests); those that link the engine (crane, wpt_runner) are
     // compiled without a binary, which analyses all their Zig and compiles
     // the engine adapter's C++, and never links - the engine's prebuilt
     // archives exist for the build machine's target only. A platform
     // adapter's cross-target check runs it for its targets
     // (platform_build.cross_checks); `crane-check` is the host's crane compile.
-    const check_target_step = b.step("check-target", "Build what -Dtarget can build (libwhatwg, codecs, platform tests); compile crane and wpt_runner without linking");
+    const check_target_step = b.step("check-target", "Build what -Dtarget can build (codecs, platform tests); compile crane and wpt_runner without linking");
     // The platform tests check-target compiles without linking, for a target
     // with no sysroot here (targetCheckOf).
     var target_compile_only: std.ArrayList(*std.Build.Step.Compile) = .empty;
@@ -3951,7 +3951,7 @@ pub fn build(b: *std.Build) void {
         //   `engine.link(b, testing_graph.html, .{})` - link it in place:
         //     844 `error: duplicate symbol definition:` (_crane_callback_*,
         //     CallbackManager::instance_, ...)
-        //   because `testing_graph.html` is a dependency of `wpt_runner`, `full_static_lib`,
+        //   because `testing_graph.html` is a dependency of `wpt_runner`, `crane_lib`,
         //   `crane` and `crane_exe`, each of which already compiles
         //   the engine adapter's C++ into itself. A module's link objects belong to every
         //   artifact downstream of it.
@@ -4564,20 +4564,14 @@ pub fn build(b: *std.Build) void {
         // recipes step that replaces it retires it (tests/platform/
         // retained_old_platform.zig). Its own executable: the old root shares
         // files with the facade, so it cannot join a compile that has `platform`.
-        // Fetch now reaches that facade for SRI. The retained adapter uses
-        // only network.backend, so keep its real code in a narrow test graph.
-        const retained_fetch = b.createModule(.{
-            .root_source_file = b.path("src/fetch/retained_network_root.zig"),
-            .target = target,
-            .imports = &.{.{ .name = kit_build.network_share_import, .module = testing_graph.fetch.import_table.get(kit_build.network_share_import).? }},
-        });
+        // (Its network adapter and the narrow fetch graph it needed went with
+        // recipes step 15's VTables, GitHub #519.)
         const old_platform = b.createModule(.{
             .root_source_file = b.path("src/platform/root.zig"),
             .target = target,
             .imports = &.{
                 .{ .name = "clock", .module = testing_graph.clock },
                 .{ .name = "host", .module = testing_graph.host },
-                .{ .name = "fetch", .module = retained_fetch },
             },
         });
         // Its files import `invariant` as the graph's do (#180): the testing
@@ -4707,77 +4701,7 @@ pub fn build(b: *std.Build) void {
     }) |exe| check_storage_tests.dependOn(&exe.step);
 
     // ========================================================================
-    // EXECUTABLE (optional CLI tool)
-    // ========================================================================
-
-    const exe = b.addExecutable(.{
-        .name = "whatwg",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "whatwg", .module = whatwg_mod },
-            },
-        }),
-    });
-
-    b.installArtifact(exe);
-
-    const run_cmd = b.addRunArtifact(exe);
-    run_cmd.step.dependOn(b.getInstallStep());
-    run_cmd.addPassthruArgs();
-
-    const run_step = b.step("run", "Run the WHATWG CLI tool");
-    run_step.dependOn(&run_cmd.step);
-
-    // ========================================================================
-    // C LIBRARY TARGET (for Swift/Kotlin/C integration)
-    // ========================================================================
-
-    // Static library (libwhatwg.a). exports.zig allocates with
-    // std.heap.c_allocator, so it links libc: some systems link their libc
-    // whatever the module says, others only when asked, and without it
-    // c_allocator is a compile error there.
-    const static_lib = b.addLibrary(.{
-        .linkage = .static,
-        .name = "whatwg",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/exports.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    b.installArtifact(static_lib);
-
-    // Shared library (libwhatwg.so / libwhatwg.dylib), libc as above.
-    const shared_lib = b.addLibrary(.{
-        .linkage = .dynamic,
-        .name = "whatwg",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/exports.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    b.installArtifact(shared_lib);
-
-    // Built into the cache, not installed: a cross check must not replace the
-    // host's zig-out/lib/libwhatwg.a.
-    check_target_step.dependOn(&static_lib.step);
-    check_target_step.dependOn(&shared_lib.step);
-
-    // Build step for just the C library
-    const lib_step = b.step("lib", "Build the C-compatible static and shared libraries");
-    const install_static = b.addInstallArtifact(static_lib, .{});
-    const install_shared = b.addInstallArtifact(shared_lib, .{});
-    lib_step.dependOn(&install_static.step);
-    lib_step.dependOn(&install_shared.step);
-
-    // ========================================================================
-    // FULL BROWSER RUNTIME LIBRARY (includes all WebIDL interfaces + the engine)
+    // THE C LIBRARY'S ROOT, src/lib_exports.zig, for its own tests
     // ========================================================================
 
     // Create lib_exports module with all necessary imports
@@ -4821,31 +4745,19 @@ pub fn build(b: *std.Build) void {
     lib_exports_mod.addImport("intl", intl_mod);
     lib_exports_mod.addImport("platform", platform_mod);
 
-    // Static library with full browser runtime (libwhatwg_full.a)
-    const full_static_lib = b.addLibrary(.{
-        .linkage = .static,
-        .name = "whatwg_full",
-        .root_module = lib_exports_mod,
-    });
+    // libcrane.a (`crane-lib`, below) is this file's library, on a module of
+    // its own; until GitHub #519 this module was also built as
+    // libwhatwg_full.a (`lib-full`), which libcrane covers.
 
-    // What the target's C needs that Zig does not find by itself (its OS
-    // side's prepareC: an SDK's paths); without it the C sources below fail on
-    // <stdio.h> and the link on the system's libc.
-    if (platform_build.prepareC(target)) |prepare| prepare.module(full_static_lib.root_module);
-    // The engine: its adapter's sources, its archives and their C++ runtime.
-    engine.link(b, full_static_lib.root_module, .{});
-
-    b.installArtifact(full_static_lib);
-
-    // The C ABI's own tests - a browser created and destroyed through it under
-    // std.testing.allocator - run with the browser tests: nothing else compiles
-    // this module for the host. On a module of their own, with the tests'
-    // engine link (addModuleTestWithEngine), never libwhatwg_full's own
-    // module: that one carries the PRODUCT link - the engine adapter's C++
-    // compiled in the module - and under -Dsanitize-thread the
-    // instrumentation pass (instrumentForThreadSanitizer, over every suite's
-    // executable) instrumented it, so the adapter's C++ compiled in an
-    // instrumented compilation, where Zig puts its own libc++'s -D_LIBCPP_*
+    // The C ABI's own tests - a browser made under std.testing.allocator,
+    // the process started from the built-in snapshot - run with the browser
+    // tests. On a module of their own, with the tests' engine link
+    // (addModuleTestWithEngine), never a product's module: a product's
+    // carries the PRODUCT link - the engine adapter's C++ compiled in the
+    // module (libwhatwg_full's was this one, until GitHub #519) - and under
+    // -Dsanitize-thread the instrumentation pass (instrumentForThreadSanitizer,
+    // over every suite's executable) instrumented it, so the adapter's C++
+    // compiled in an instrumented compilation, where Zig puts its own libc++'s -D_LIBCPP_*
     // macros beside the engine's libc++'s: "'_LIBCPP_HARDENING_MODE' macro
     // redefined" and 23 more errors (lane flk4, 2026-11-22). The tests' link
     // compiles it apart in a sanitizer build, as every other test
@@ -4858,11 +4770,6 @@ pub fn build(b: *std.Build) void {
     // In the library's own mode, as it was tested on the library's module.
     lib_exports_test.root_module.optimize = lib_exports_mod.optimize;
     test_browser_step.dependOn(&addSuiteRun(b, launch, lib_exports_test, "lib-exports", null).step);
-
-    // Build step for the full browser runtime library
-    const lib_full_step = b.step("lib-full", "Build the full browser runtime library with all WebIDL interfaces");
-    const install_full_static = b.addInstallArtifact(full_static_lib, .{});
-    lib_full_step.dependOn(&install_full_static.step);
 
     // ========================================================================
     // CRANE BROWSER (Self-contained browser, the engine linked in)
@@ -6681,7 +6588,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "whatwg", .module = whatwg_mod },
+                .{ .name = "crane-specs", .module = crane_specs_mod },
                 .{ .name = "infra", .module = infra_mod },
                 .{ .name = "webidl", .module = webidl_mod },
                 .{ .name = "runtime", .module = runtime_mod },
@@ -7466,6 +7373,43 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_page_allocator_module }), "tools-lint_page_allocator", null).step);
 
     // ========================================================================
+    // LINT: Crane's public names say crane, never whatwg (GitHub #519)
+    // ========================================================================
+    // The project's first name stayed on its public surface after it became
+    // Crane - headers, libraries, exported symbols, the bindings, a build
+    // module - until GitHub #519 renamed or retired each.
+    // tools/lint_product_names.zig fails on any such name coming back: a path
+    // under include/, bindings/, examples/ or tests/c_abi/, a name in code
+    // there, an exported Zig symbol, a build product or module name. The
+    // standards body's addresses (whatwg.org) and the zig-whatwg organization
+    // are not product names. Not a ratchet: any name fails.
+    const lint_product_names_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_product_names.zig"),
+        // Build-time tool: runs on the host, as codegen does. Optimized with
+        // its safety checks: it reads every file of src/ in every
+        // `zig build test` (only a file that holds the name is tokenized).
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const lint_product_names_exe = b.addExecutable(.{
+        .name = "lint_product_names",
+        .root_module = lint_product_names_module,
+    });
+    const lint_product_names_step = b.step("lint-product-names", "Fail on a public name that says whatwg - a header, library, exported symbol, binding module or package, build module (-- --list prints every site)");
+    const lint_product_names = b.addRunArtifact(lint_product_names_exe);
+    // It reads include/, bindings/, examples/, tests/c_abi/, src/ and
+    // build.zig, which the build graph does not track.
+    lint_product_names.has_side_effects = true;
+    lint_product_names.setCwd(b.path("."));
+    lint_product_names.addPassthruArgs();
+    lint_product_names_step.dependOn(&lint_product_names.step);
+    const lint_product_names_check = b.addRunArtifact(lint_product_names_exe);
+    lint_product_names_check.has_side_effects = true;
+    lint_product_names_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_product_names_check.step);
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_product_names_module }), "tools-lint_product_names", null).step);
+
+    // ========================================================================
     // LINT: a callback is invoked through its generated invoker
     // ========================================================================
     // WebIDL "invoke a callback function" converts each argument in F's
@@ -8240,8 +8184,8 @@ pub fn build(b: *std.Build) void {
     checkEveryTestRunsThroughTheLauncher(b, launch, test_step);
     // Only the generated layer imports an impl: known here, once every
     // module of every step exists. The negative test first: a file in a
-    // module that imports what dom, html, browser, whatwg, the full library's
-    // and the crane browser's lib_exports modules and the engine adapter's
+    // module that imports what dom, html, browser, crane-specs, the lib-exports
+    // suite's and libcrane's lib_exports modules and the engine adapter's
     // module import - their tables as they are now, final - cannot import the
     // impls; and one that imports the mixins cannot reach a mixin's impl
     // through them. Then the walk, which sees those cases too.
@@ -8250,7 +8194,7 @@ pub fn build(b: *std.Build) void {
         .{ "dom", dom_mod },
         .{ "html", html_mod },
         .{ "browser", browser_mod },
-        .{ "whatwg", whatwg_mod },
+        .{ "crane_specs", crane_specs_mod },
         .{ "lib_exports", lib_exports_mod },
         .{ "crane", crane_mod },
         .{ "engine_adapter", engine_impl_mod },
@@ -8328,7 +8272,7 @@ pub fn build(b: *std.Build) void {
     // Each check hangs off its executable's own suite run, not off `test`:
     // hung off `test` for every executable any step runs, it made
     // `zig build test -Dtest-file=X` compile every suite the selection had
-    // skipped - test-browser's libwhatwg_full test executable, a whole
+    // skipped - test-browser's lib-exports test executable, a whole
     // engine link, among them (lane flk4, 2026-11-22).
     //
     // Not under -Dsanitize-thread: an instrumented executable carries
@@ -8510,7 +8454,9 @@ const CraneModules = struct {
     platform_options: *std.Build.Module,
     /// The platform binding's <time.h> module (tests/platform reads it).
     c_time: *std.Build.Module,
-    whatwg: *std.Build.Module,
+    /// src/root.zig, every module: public as "crane-specs" (until GitHub
+    /// #519, "whatwg").
+    crane_specs: *std.Build.Module,
     clock: *std.Build.Module,
     host: *std.Build.Module,
     memory: *std.Build.Module,
@@ -8771,7 +8717,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // LIBRARY MODULE
     // ========================================================================
 
-    const whatwg_mod = graphModule(b, public, "whatwg", .{
+    const crane_specs_mod = graphModule(b, public, "crane-specs", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
     });
@@ -10218,30 +10164,30 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     intl_mod.addImport("host", host_mod);
     html_mod.addImport("intl", intl_mod);
 
-    // Wire spec modules into whatwg module
-    whatwg_mod.addImport("infra", infra_mod);
-    whatwg_mod.addImport("webidl", webidl_mod);
-    whatwg_mod.addImport("runtime", runtime_mod);
-    whatwg_mod.addImport("dom", dom_mod);
-    whatwg_mod.addImport("encoding", encoding_mod);
-    whatwg_mod.addImport("url", url_mod);
-    whatwg_mod.addImport("console", console_mod);
-    whatwg_mod.addImport("streams", streams_mod);
-    whatwg_mod.addImport("mimesniff", mimesniff_mod);
-    whatwg_mod.addImport("interfaces", interfaces_mod);
-    whatwg_mod.addImport("quirks", quirks_mod);
-    whatwg_mod.addImport("css", css_mod);
-    whatwg_mod.addImport("file", file_mod);
-    whatwg_mod.addImport("fs", fs_mod);
-    whatwg_mod.addImport("fetch", fetch_mod);
-    whatwg_mod.addImport("trusted_types", trusted_types_mod);
-    whatwg_mod.addImport("csp", csp_mod);
-    whatwg_mod.addImport("hr_time", hr_time_mod);
-    whatwg_mod.addImport("websocket", websocket_mod);
-    whatwg_mod.addImport("permissions", permissions_mod);
-    whatwg_mod.addImport("html", html_mod);
-    whatwg_mod.addImport("browser", browser_mod);
-    whatwg_mod.addImport("intl", intl_mod);
+    // Wire spec modules into the crane-specs module
+    crane_specs_mod.addImport("infra", infra_mod);
+    crane_specs_mod.addImport("webidl", webidl_mod);
+    crane_specs_mod.addImport("runtime", runtime_mod);
+    crane_specs_mod.addImport("dom", dom_mod);
+    crane_specs_mod.addImport("encoding", encoding_mod);
+    crane_specs_mod.addImport("url", url_mod);
+    crane_specs_mod.addImport("console", console_mod);
+    crane_specs_mod.addImport("streams", streams_mod);
+    crane_specs_mod.addImport("mimesniff", mimesniff_mod);
+    crane_specs_mod.addImport("interfaces", interfaces_mod);
+    crane_specs_mod.addImport("quirks", quirks_mod);
+    crane_specs_mod.addImport("css", css_mod);
+    crane_specs_mod.addImport("file", file_mod);
+    crane_specs_mod.addImport("fs", fs_mod);
+    crane_specs_mod.addImport("fetch", fetch_mod);
+    crane_specs_mod.addImport("trusted_types", trusted_types_mod);
+    crane_specs_mod.addImport("csp", csp_mod);
+    crane_specs_mod.addImport("hr_time", hr_time_mod);
+    crane_specs_mod.addImport("websocket", websocket_mod);
+    crane_specs_mod.addImport("permissions", permissions_mod);
+    crane_specs_mod.addImport("html", html_mod);
+    crane_specs_mod.addImport("browser", browser_mod);
+    crane_specs_mod.addImport("intl", intl_mod);
 
     // The engine adapter's module imports what its build file lists
     // (`facts.imports`), in the list's order - the order is part of every
@@ -10292,14 +10238,14 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // Every Crane module imports `invariant` (queue 273). After the engine
     // adapter's own list, which names it, and before the impls share their
     // imports, so each impl has it too.
-    importInEveryModule(b, &.{ whatwg_mod, engine_impl_mod, impls_mod }, "invariant", invariant_mod);
+    importInEveryModule(b, &.{ crane_specs_mod, engine_impl_mod, impls_mod }, "invariant", invariant_mod);
 
     // Last: every import the impls share is known, so each impl becomes a
     // module of its own (`addImplModules`).
     addImplModules(b, impls_mod, target, config.impl_names);
 
     const result: CraneModules = .{
-        .whatwg = whatwg_mod,
+        .crane_specs = crane_specs_mod,
         .clock = clock_mod,
         .host = host_mod,
         .memory = memory_mod,

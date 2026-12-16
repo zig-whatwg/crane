@@ -81,8 +81,8 @@ const Published = struct {
     }
 };
 
-/// Initialise the process Io. Call once, early, from `main` (or from
-/// `whatwg_runtime_init` in the library build).
+/// Initialise the process Io. Call once, early, from `main`; a library
+/// build (libcrane, which has no `main`) gets it from the first `io()`.
 ///
 /// `gpa` must outlive the process and must itself be thread-safe:
 /// `Io.Threaded` allocates from it on worker threads.

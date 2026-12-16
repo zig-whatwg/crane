@@ -1,38 +1,30 @@
-//! Full Browser Runtime Library Exports
+//! libcrane: Crane's C library (include/crane.h)
 //!
-//! This module exports C ABI functions for the complete browser runtime,
-//! including all WebIDL interfaces, V8 bindings, and browser initialization.
-//!
-//! ## Purpose
-//!
-//! Unlike platform/exports.zig which only exports platform VTables for mobile/native
-//! integration, this module exports the full browser runtime for use cases that need:
-//! - All WebIDL interfaces (Document, Element, Window, etc.)
-//! - All WebIDL namespaces (console, CSS, etc.)
-//! - V8 JavaScript engine bindings
-//! - Browser initialization APIs
-//!
-//! ## Usage
+//! The root of libcrane.a (the crane-lib and crane-lib-release build steps):
+//! it exports the host API include/crane.h declares - crane_version(), and
+//! the process, Browser, tab and MCP calls src/browser/capi.zig and
+//! src/devtools/capi.zig export - and compiles every module a Browser needs.
 //!
 //! ```c
-//! // Initialize the browser runtime
-//! WhatwgBrowser* browser = whatwg_browser_create();
+//! #include "crane.h"
 //!
-//! // Navigate to a URL
-//! whatwg_browser_navigate(browser, "https://example.com");
-//!
-//! // Execute JavaScript
-//! const char* result = whatwg_browser_evaluate(browser, "document.title");
-//!
-//! // Cleanup
-//! whatwg_browser_destroy(browser);
+//! crane_process_init(NULL);
+//! crane_browser_t *browser = NULL;
+//! crane_browser_create(NULL, &browser);
+//! crane_tab_id tab = 0;
+//! crane_tab_create(browser, "https://example.com", false, &tab);
+//! crane_evaluate_result_t result;
+//! crane_tab_evaluate(browser, tab, "document.title", 14, 0, &result);
+//! crane_evaluate_result_free(&result);
+//! crane_browser_destroy(browser);
 //! ```
 //!
-//! ## Build
-//!
-//! ```bash
-//! zig build lib-full  # Builds libwhatwg_full.a (~60MB with all interfaces)
-//! ```
+//! Until GitHub #519 it also exported a header-less whatwg_* API -
+//! whatwg_runtime_init/shutdown, whatwg_browser_create/destroy/navigate/
+//! evaluate, whatwg_interface_count - which crane.h's calls replace, and
+//! re-exported the platform backend's whatwg_platform_* calls, its old C ABI,
+//! which was retired with them.
+//! examples/c-consumer/main.c is the C program the nightly links against it.
 
 const std = @import("std");
 // Crane's version (build.zig.zon's, through build.zig): crane_version().
@@ -124,9 +116,6 @@ fn forceModuleCompilation() void {
 
     // Reference streams (access via internal.common)
     _ = streams.internal.common;
-
-    // Reference platform
-    _ = platform.PlatformBackend;
 }
 
 // ============================================================================
@@ -138,122 +127,14 @@ fn forceModuleCompilation() void {
 comptime {
     _ = browser.capi;
     _ = devtools.capi;
+    // What whatwg_interface_count's body referenced, until GitHub #519
+    // retired it: the same modules analyzed, as before.
+    forceModuleCompilation();
 }
 
 // ============================================================================
-// C ABI Exports - Browser Lifecycle
+// C ABI Exports - the library's version
 // ============================================================================
-
-/// Opaque browser handle for C API
-pub const WhatwgBrowser = browser.Browser;
-
-/// Create a new browser instance with default configuration.
-///
-/// The browser manages a single V8 isolate and supports multiple navigation
-/// contexts. Storage (cookies, localStorage, IndexedDB) persists across
-/// navigations.
-///
-/// @return Pointer to browser instance, or null on failure
-pub export fn whatwg_browser_create() callconv(.c) ?*WhatwgBrowser {
-    // direct-allocator: C ABI entry point has no Zig host allocator
-    return createBrowser(std.heap.c_allocator);
-}
-
-/// A browser made from `allocator`, or null on failure. The browser records
-/// its allocator, and `Browser.deinit` frees it with that allocator - which
-/// is all `whatwg_browser_destroy` has to do.
-fn createBrowser(allocator: std.mem.Allocator) ?*WhatwgBrowser {
-    return browser.Browser.init(allocator, .{}) catch null;
-}
-
-/// Destroy a browser instance and free all resources.
-///
-/// This also destroys the V8 isolate and all associated contexts.
-/// `Browser.deinit` frees the browser itself, with the allocator it was
-/// made from; freeing it again here was a double free on every destroy.
-///
-/// @param b Pointer to browser instance to destroy
-pub export fn whatwg_browser_destroy(b: ?*WhatwgBrowser) callconv(.c) void {
-    if (b) |ptr| ptr.deinit();
-}
-
-/// Navigate the browser to a URL.
-///
-/// This creates a new V8 context while preserving storage state.
-/// The previous context is destroyed.
-///
-/// @param b Pointer to browser instance
-/// @param url URL to navigate to (null-terminated C string)
-/// @return 0 on success, non-zero error code on failure
-pub export fn whatwg_browser_navigate(b: ?*WhatwgBrowser, url_cstr: [*:0]const u8) callconv(.c) i32 {
-    if (b) |ptr| {
-        const url_slice = std.mem.span(url_cstr);
-        // navigate() takes URL and context type (default to window)
-        ptr.navigate(url_slice, .window) catch |err| {
-            return switch (err) {
-                error.OutOfMemory => -1,
-                error.NotInitialized => -2,
-                else => -99,
-            };
-        };
-        return 0;
-    }
-    return -100;
-}
-
-/// Evaluate JavaScript code in the current browser context.
-///
-/// @param b Pointer to browser instance
-/// @param code JavaScript code to evaluate (null-terminated C string)
-/// @param result_buf Buffer to receive the result string
-/// @param result_buf_len Length of result buffer
-/// @return Length of result written, or negative error code
-pub export fn whatwg_browser_evaluate(
-    b: ?*WhatwgBrowser,
-    code: [*:0]const u8,
-    result_buf: [*]u8,
-    result_buf_len: usize,
-) callconv(.c) i32 {
-    if (b) |ptr| {
-        const code_slice = std.mem.span(code);
-        const ctx = ptr.current_context orelse return -1;
-        // The completion value, ToString'd; what the script throws fails the
-        // call.
-        // direct-allocator: C ABI string copy scratch buffer
-        const result_alloc = std.heap.c_allocator;
-        const result = ctx.evaluateScriptToString(code_slice, result_alloc) catch return -99;
-        defer result_alloc.free(result);
-        const copy_len = @min(result.len, result_buf_len);
-        @memcpy(result_buf[0..copy_len], result[0..copy_len]);
-        return @intCast(copy_len);
-    }
-    return -100;
-}
-
-// ============================================================================
-// C ABI Exports - Runtime Initialization
-// ============================================================================
-
-/// Start the engine (call once at program start), before creating any
-/// browser instance: engine.initializeEngine, which on V8 sets the RUNTIME
-/// flag set before starting the platform. (`--predictable` and
-/// `--hash-seed=0` belong to snapshot generation: applied to an embedding
-/// application they would disable V8's parallelism, make `Math.random()`
-/// deterministic and drop hash-flooding protection.)
-pub export fn whatwg_runtime_init() callconv(.c) void {
-    // crane.Process: the engine and every hook, once (docs/instances.md),
-    // from the snapshot built into the library (browser process.zig
-    // `own_snapshot`, GitHub #211) - this entry point takes no path, and none
-    // is searched for: crane_process_init takes an override.
-    browser.Process.ensureStarted(.{}) catch {};
-}
-
-/// End the engine (call once at program end), after destroying all browser
-/// instances. An engine that cannot start again in the same process - V8 -
-/// keeps its platform until the process exits.
-pub export fn whatwg_runtime_shutdown() callconv(.c) void {
-    engine.deinitializeEngine();
-}
 
 /// Crane's version, include/crane.h's `crane_version()`: build.zig.zon's
 /// `.version`, a static NUL-terminated string. Until GitHub #492 this export
@@ -266,43 +147,6 @@ pub export fn crane_version() callconv(.c) [*:0]const u8 {
 
 /// `build_options.crane_version`, NUL-terminated for the C ABI.
 const version_z: [:0]const u8 = std.fmt.comptimePrint("{s}", .{build_options.crane_version});
-
-// ============================================================================
-// C ABI Exports - Interface Registration
-// ============================================================================
-
-/// Get the number of registered WebIDL interfaces.
-///
-/// This is useful for debugging and introspection.
-///
-/// @return Number of registered interfaces
-pub export fn whatwg_interface_count() callconv(.c) u32 {
-    // Force reference to interfaces module to ensure it's compiled
-    comptime {
-        forceModuleCompilation();
-    }
-    // Return approximate count based on registered interfaces
-    return 800; // Approximate number of interfaces in the full runtime
-}
-
-// ============================================================================
-// Re-export Platform VTables for backward compatibility
-// ============================================================================
-
-// Re-export all platform VTable exports so existing code continues to work
-// Note: Using the platform module which provides the exports
-
-// Platform capability constants (re-export from platform module)
-pub const WHATWG_CAP_CLIPBOARD = platform.exports.WHATWG_CAP_CLIPBOARD;
-pub const WHATWG_CAP_TIMER = platform.exports.WHATWG_CAP_TIMER;
-pub const WHATWG_CAP_NETWORK = platform.exports.WHATWG_CAP_NETWORK;
-pub const WHATWG_CAP_STORAGE = platform.exports.WHATWG_CAP_STORAGE;
-
-// Platform lifecycle exports (re-export from platform module)
-pub const whatwg_platform_create = platform.exports.whatwg_platform_create;
-pub const whatwg_platform_destroy = platform.exports.whatwg_platform_destroy;
-pub const whatwg_platform_get_version = platform.exports.whatwg_platform_get_version;
-pub const whatwg_platform_is_compatible = platform.exports.whatwg_platform_is_compatible;
 
 // ============================================================================
 // Tests
@@ -326,25 +170,6 @@ test "lib_exports - module compilation" {
     forceModuleCompilation();
 }
 
-// An embedder that destroys a browser: Browser.deinit ends with its own
-// `allocator.destroy(self)`, and whatwg_browser_destroy then freed the same
-// pointer again with the C heap - a double free on every destroy. Under
-// std.testing.allocator the second free reaches a pointer the C heap never
-// handed out.
-test "whatwg_browser_destroy frees a browser once" {
-    const b = createBrowser(std.testing.allocator) orelse return error.BrowserCreateFailed;
-    whatwg_browser_destroy(b);
-}
-
-test "whatwg_browser_create and whatwg_browser_destroy pair up on the C heap" {
-    const b = whatwg_browser_create() orelse return error.BrowserCreateFailed;
-    whatwg_browser_destroy(b);
-}
-
-test "whatwg_browser_destroy takes null" {
-    whatwg_browser_destroy(null);
-}
-
 // GitHub #211: libcrane.a carries the engine's startup snapshot, as every
 // shipped program does - a C host that passes no snapshot_path starts from
 // it, as Node's embedded snapshot starts a node binary
@@ -361,9 +186,9 @@ test "crane_process_init with no snapshot_path starts from the snapshot built in
     try std.testing.expect(browser.Process.hasSnapshot());
 }
 
-test "a Browser made through the C library restores its realms from the built-in snapshot" {
-    const b = createBrowser(std.testing.allocator) orelse return error.BrowserCreateFailed;
-    defer whatwg_browser_destroy(b);
+test "a Browser made in the C library's module graph restores its realms from the built-in snapshot" {
+    const b = try browser.Browser.init(std.testing.allocator, .{});
+    defer b.deinit();
     try std.testing.expect(browser.Process.hasSnapshot());
     try std.testing.expect(b.isUsingSnapshot());
 }

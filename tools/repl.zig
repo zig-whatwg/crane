@@ -183,7 +183,8 @@ pub const usage =
     \\                           crash log (README "Crash reports")
     \\
     \\Dump the page and exit (the HTML engine's dumps; waits for load, at most --timeout):
-    \\  --html-dump=<formats>         html and/or markdown, comma-separated, in that order
+    \\  --html-dump=<formats>         html, markdown and/or links (JSON lines), comma-separated,
+    \\                                in that order, from one page load
     \\  --dump-dom                    Chrome's spelling of --html-dump=html
     \\  --html-dump-selector=<css>    only the first element the selector matches
     \\  --html-dump-max-bytes=<n>     cut each dump at about n bytes, then a [truncated] line
@@ -191,6 +192,7 @@ pub const usage =
     \\  --html-markdown-links=inline|references|none
     \\  --html-markdown-images=keep|alt|none
     \\  --html-markdown-front-matter  a YAML header: title, url, canonical, lang, description
+    \\  --html-with-frames            frames' documents too: inline in the Markdown, their links
     \\
     \\Remote debugging (Chrome's switches; the console then reads no input and runs
     \\until Browser.close, the pipe's end, or a signal):
