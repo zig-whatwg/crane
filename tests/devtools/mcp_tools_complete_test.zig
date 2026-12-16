@@ -34,14 +34,17 @@ fn configureOptions(h: *Harness, opts: mcp.tools.ListOptions, roots: ?[]const []
     if (roots) |r| h.mcp_server.session.paths.configured = r;
 }
 
-test "default tools/list returns all 32 tools (33 minus Chrome-only lighthouse_audit) and lighthouse_audit is disabled" {
+test "default tools/list returns all 32 tools (33 minus Chrome-only lighthouse_audit), then Crane's content tools, and lighthouse_audit is disabled" {
     var h: Harness = .{};
     try h.start();
     defer h.stop();
 
     const list_resp = try h.send("tools/list", "{}");
     const tools_arr = list_resp.object.get("result").?.object.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 32), tools_arr.len);
+    // chrome-devtools-mcp's 32, then Crane's own content category (GitHub
+    // #465, [ruling md1-1] Q2: get_page_markdown).
+    try testing.expectEqual(@as(usize, 32 + 1), tools_arr.len);
+    try testing.expectEqualStrings("get_page_markdown", tools_arr[32].object.get("name").?.string);
 
     const required_renderer = [_][]const u8{
         "take_screenshot",
