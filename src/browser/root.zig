@@ -95,6 +95,7 @@ pub const isolated_worlds = @import("isolated_worlds.zig");
 test {
     _ = @import("Browser.zig");
     _ = @import("BrowserHost.zig");
+    _ = @import("capi.zig");
     _ = @import("RendererPool.zig");
     _ = @import("host_events.zig");
     _ = @import("remote_value.zig");
