@@ -182,6 +182,26 @@ fn sortStrings(list: *std.json.Value) void {
     }.less);
 }
 
+fn sortUsage(list: *std.json.Value) void {
+    if (list.* != .array) return;
+    std.mem.sort(std.json.Value, list.array.items, {}, struct {
+        fn offset(v: std.json.Value, key: []const u8) f64 {
+            const o = v.object.get(key) orelse return 0;
+            return switch (o) {
+                .integer => |n| @floatFromInt(n),
+                .float => |f| f,
+                else => 0,
+            };
+        }
+        fn less(_: void, a: std.json.Value, b: std.json.Value) bool {
+            const sa = offset(a, "startOffset");
+            const sb = offset(b, "startOffset");
+            if (sa != sb) return sa < sb;
+            return offset(a, "endOffset") < offset(b, "endOffset");
+        }
+    }.less);
+}
+
 fn rewrite(arena: std.mem.Allocator, method: []const u8, value: *std.json.Value) anyerror!void {
     if (value.* != .object) return;
     // InspectorStyleSheet::CollectClassNames and the updated node ids:
@@ -191,6 +211,15 @@ fn rewrite(arena: std.mem.Allocator, method: []const u8, value: *std.json.Value)
     }
     if (std.mem.eql(u8, method, "CSS.takeComputedStyleUpdates")) {
         if (value.object.getPtr("nodeIds")) |list| sortStrings(list);
+    }
+    // Rule usage comes in the order each engine's style updates used the
+    // rules (Blink: StyleRuleUsageTracker, a map of sheets to rule lists):
+    // compared by offsets.
+    if (std.mem.eql(u8, method, "CSS.takeCoverageDelta")) {
+        if (value.object.getPtr("coverage")) |list| sortUsage(list);
+    }
+    if (std.mem.eql(u8, method, "CSS.stopRuleUsageTracking")) {
+        if (value.object.getPtr("ruleUsage")) |list| sortUsage(list);
     }
     if (std.mem.eql(u8, method, "CSS.getMatchedStylesForNode")) {
         if (value.object.getPtr("matchedCSSRules")) |list| try withoutUserAgent(arena, list);
@@ -228,6 +257,11 @@ test "the CSS domain's answers and events for one page and one list of commands 
         .events = &.{"CSS."},
         .fixture = "cdp2a-css-chrome157-trace.txt",
         .canon = .{
+            // pending: #504 batch B [ruling cdp2a-4] - CSS.resolveValues
+            // needs a style-engine operation that computes one longhand
+            // value in an element's context; until then it answers as any
+            // unimplemented command does.
+            .pending = &.{"resolveValues"},
             .renames = &.{
                 .{ .key = "styleSheetId", .kind = "sheet" },
                 .{ .key = "backendNodeId", .kind = "backend" },

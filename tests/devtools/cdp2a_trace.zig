@@ -55,6 +55,10 @@ pub const Save = struct { name: []const u8, path: []const u8 };
 pub const Rename = struct { key: []const u8, kind: []const u8 };
 
 pub const Canon = struct {
+    /// Steps left out of the comparison on both sides - each a command a
+    /// later batch implements, named with its ruling where the test
+    /// declares it (still run, and recorded, in both browsers).
+    pending: []const []const u8 = &.{},
     renames: []const Rename = &.{},
     /// Object keys left out wherever they appear: geometry the layout
     /// protocol does not answer yet, Chrome-only state.
@@ -476,6 +480,7 @@ pub fn canonicalTrace(allocator: Allocator, raw: []const u8, canon: Canon) ![]u8
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     var lines = std.mem.splitScalar(u8, raw, '\n');
+    var skipping = false;
     while (lines.next()) |line| {
         // "#" lines: a partial recording's notes.
         if (line.len == 0 or line[0] == '#') continue;
@@ -485,6 +490,11 @@ pub fn canonicalTrace(allocator: Allocator, raw: []const u8, canon: Canon) ![]u8
             const method_end = std.mem.indexOfScalarPos(u8, rest, label_end + 1, ' ') orelse return error.BadTrace;
             const label = rest[0..label_end];
             const method = rest[label_end + 1 .. method_end];
+            skipping = false;
+            for (canon.pending) |p| if (std.mem.eql(u8, p, label)) {
+                skipping = true;
+            };
+            if (skipping) continue;
             try out.print(allocator, "step {s} {s}\n", .{ label, method });
             var value = try std.json.parseFromSliceLeaky(std.json.Value, arena, rest[method_end + 1 ..], .{});
             if (value.object.get("error")) |e| {
@@ -500,6 +510,7 @@ pub fn canonicalTrace(allocator: Allocator, raw: []const u8, canon: Canon) ![]u8
             try writeCanonical(allocator, arena, &names, canon, value, &out);
             try out.append(allocator, '\n');
         } else if (std.mem.startsWith(u8, line, "event ")) {
+            if (skipping) continue;
             const value = try std.json.parseFromSliceLeaky(std.json.Value, arena, line["event ".len..], .{});
             const method = value.object.get("method").?.string;
             var params = value.object.get("params") orelse .null;
@@ -696,6 +707,20 @@ test "canonical form: keys sorted, ids renamed by kind in order of first appeara
         \\  answer {ids:[sheet2,sheet1]}
         \\
     , got);
+}
+
+test "a pending step is left out on both sides, its events with it" {
+    const allocator = testing.allocator;
+    const raw =
+        \\step a X {"result":{}}
+        \\step b Y {"error":{"code":-32601,"message":"'Y' wasn't found"}}
+        \\event {"method":"Z","params":{}}
+        \\step c X {"result":{}}
+        \\
+    ;
+    const got = try canonicalTrace(allocator, raw, .{ .pending = &.{"b"} });
+    defer allocator.free(got);
+    try testing.expectEqualStrings("step a X\n  answer {}\nstep c X\n  answer {}\n", got);
 }
 
 test "data URLs keep the page's text and escape what would end or alter it" {

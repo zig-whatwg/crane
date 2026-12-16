@@ -208,6 +208,7 @@ fn didInvalidateStyleAttr(context: *anyopaque, element: *runtime.Instance) void 
     var buffer: [max_agents]*PageSession = undefined;
     for (agentsOf(context, &buffer)) |session| dom_domain.didInvalidateStyleAttr(session, element);
     for (axAgentsOf(context, &buffer)) |session| accessibility_domain.didInvalidateStyleAttr(session, element);
+    for (agentsOf(context, &buffer)) |session| css_domain.inlineStyleMayHaveChanged(session, element);
 }
 
 fn didPushShadowRoot(context: *anyopaque, host: *runtime.Instance, root: *runtime.Instance) void {

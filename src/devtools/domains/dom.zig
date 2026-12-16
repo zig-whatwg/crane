@@ -52,6 +52,7 @@ const Bindings = @import("../dom_node_map.zig").Bindings;
 const dom_events = @import("../dom_events.zig");
 const dom_search = @import("../dom_search.zig");
 const dom_editor = @import("../dom_editor.zig");
+const css_domain = @import("css.zig");
 const dom_patch = @import("../dom_patch.zig");
 const dom = @import("dom");
 const infra = @import("infra");
@@ -1218,6 +1219,8 @@ pub fn didModifyDOMAttr(session: *PageSession, element: *runtime.Instance, name:
     var arena_state = std.heap.ArenaAllocator.init(session.allocator);
     defer arena_state.deinit();
     const qualified = qualifiedName(arena_state.allocator(), name.prefix, name.local_name) catch return;
+    // NotifyDidModifyDOMAttr: the session's CSS agent hears it first.
+    css_domain.inlineStyleMayHaveChanged(session, element);
     if (value) |v| {
         session.emit(D.attributeModified, .{ .nodeId = id, .name = qualified, .value = v });
     } else {
@@ -1368,6 +1371,8 @@ fn styleAttributeInvalidated(session: *PageSession) void {
         const element = pending.get() orelse continue;
         const id = map.boundId(element);
         if (id == 0) continue;
+        // NotifyDidModifyDOMAttr, for the session's CSS agent.
+        css_domain.inlineStyleMayHaveChanged(session, element);
         ids[n] = id;
         n += 1;
     }

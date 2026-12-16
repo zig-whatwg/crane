@@ -52,6 +52,9 @@ const InlineSheet = struct {
 const DocumentSheets = struct {
     generation: u64,
     sheets_version: u64 = 0,
+    /// The media environment at the last flush: a change is
+    /// mediaQueryResultChanged.
+    media: ?css.media_queries.MediaValues = null,
     records: std.ArrayListUnmanaged(*SheetRecord) = .empty,
 };
 
@@ -78,7 +81,13 @@ pub const State = struct {
     track_node: ?i64 = null,
     track_node_version: u64 = 0,
     coverage: bool = false,
+    /// The rules takeCoverageDelta reported, by address (held by their
+    /// sheets; cleared with the tracking).
+    coverage_reported: std.AutoArrayHashMapUnmanaged(usize, void) = .empty,
     local_fonts: bool = true,
+    /// A client's own edit is running (Blink's FrontendOperationScope): its
+    /// sheet changes are not announced back.
+    frontend_operation: bool = false,
 
     fn clear(self: *State, allocator: Allocator) void {
         for (self.sheets.items) |s| s.destroy();
@@ -90,6 +99,7 @@ pub const State = struct {
         self.forced.clearRetainingCapacity();
         self.forced_starting.clearRetainingCapacity();
         self.position_try.clearRetainingCapacity();
+        self.coverage_reported.clearRetainingCapacity();
         self.clearTracking(allocator);
     }
 
@@ -119,6 +129,7 @@ pub const State = struct {
         self.tracked.deinit(allocator);
         self.tracked_values.deinit(allocator);
         self.updated_nodes.deinit(allocator);
+        self.coverage_reported.deinit(allocator);
     }
 };
 
@@ -204,6 +215,13 @@ fn flushDocument(session: *PageSession, document: *runtime.Instance) !void {
         if (known.sheets_version != version or known.generation != runtime.SlabAllocator.generationOf(document)) try updateActiveStyleSheets(session, document);
     } else if (document == dom_domain.topDocument(session)) {
         try updateActiveStyleSheets(session, document);
+    }
+    // MediaQueryResultChanged: the media environment the document's media
+    // queries read moved (a viewport or emulated media change).
+    if (st.documents.getPtr(document)) |known| {
+        const media = dom.style.hooks.mediaValues(document);
+        if (known.media) |before| if (!before.eql(media)) session.emit(C.mediaQueryResultChanged, .{});
+        known.media = media;
     }
     // DidMutateStyleSheet: a bound sheet CSSOM changed is marked for sync
     // and announced changed.
@@ -396,6 +414,9 @@ const StyleOf = struct {
     text: []const u8 = "",
     lines: ?*const css_source.Lines = null,
     sheet_id: ?[]const u8 = null,
+    /// A descriptor rule's declarations as its CSSOM style reads them (in
+    /// place of a declaration block's): @property's.
+    descriptors: []const C.CSSProperty = &.{},
 };
 
 /// InspectorStyle::StyleWithProperties and BuildObjectForStyle: the source
@@ -420,8 +441,11 @@ fn buildStyle(arena: Allocator, of: StyleOf) !C.CSSStyle {
             try properties.append(arena, property);
         }
     }
+    try properties.appendSlice(arena, of.descriptors);
     if (of.block) |block| {
+        // getPropertyValue grows the buffer with the block's allocator.
         var buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(block.allocator);
         var i: usize = 0;
         while (block.item(i)) |name| : (i += 1) {
             buf.clearRetainingCapacity();
@@ -534,12 +558,18 @@ fn sourceRangeOf(c: *const SheetContext, r: css_source.Range) C.SourceRange {
 fn selectorList(arena: Allocator, rule: *Rule, data: ?*const RuleData, c: ?*const SheetContext) !C.SelectorList {
     var values: std.ArrayList(C.Value) = .empty;
     const list = rule.matchingSelectors();
+    // The selectors as written, where `&` still stands (a nested rule's
+    // matching list has it resolved).
+    const authored: ?*const @TypeOf(list.?.*) = switch (rule.data) {
+        .style => |*st| &st.selectors,
+        else => null,
+    };
     if (data != null and c != null and data.?.selectors.len != 0) {
         for (data.?.selectors, 0..) |r, i| {
             const text = try withoutComments(arena, c.?.sheet.text[r.start..r.end]);
             var value: C.Value = .{ .text = std.mem.trim(u8, text, " \t\n\r\x0c"), .range = sourceRangeOf(c.?, r) };
             if (list) |l| if (i < l.selectors.len) {
-                value.specificity = try specificity(arena, &l.selectors[i]);
+                value.specificity = try specificity(arena, &l.selectors[i], if (authored) |a| (if (i < a.selectors.len) &a.selectors[i] else null) else null);
             };
             try values.append(arena, value);
         }
@@ -548,7 +578,7 @@ fn selectorList(arena: Allocator, rule: *Rule, data: ?*const RuleData, c: ?*cons
         var i: usize = 0;
         while (parts.next()) |part| : (i += 1) {
             var value: C.Value = .{ .text = std.mem.trim(u8, part, " \t\n\r\x0c") };
-            if (i < l.selectors.len) value.specificity = try specificity(arena, &l.selectors[i]);
+            if (i < l.selectors.len) value.specificity = try specificity(arena, &l.selectors[i], if (authored) |a| (if (i < a.selectors.len) &a.selectors[i] else null) else null);
             try values.append(arena, value);
         }
     }
@@ -573,23 +603,32 @@ fn withoutComments(arena: Allocator, text: []const u8) ![]const u8 {
 
 /// BuildSpecificity: the selector's (a, b, c), and each simple selector that
 /// counts, in source order.
-fn specificity(arena: Allocator, complex: anytype) !C.Specificity {
+/// `authored`, the selector as written when it differs from the one
+/// matched (`&` resolved), names its components: Blink keeps `&` a simple
+/// selector of its own, counting as its parent selector.
+fn specificity(arena: Allocator, complex: anytype, authored: anytype) !C.Specificity {
     const s = complex.calculateSpecificity();
     var components: std.ArrayList(C.SpecificityComponent) = .empty;
     // Compounds are kept right to left: the leftmost is the last pair's.
+    const same_shape = if (authored) |a| a.combinators.len == complex.combinators.len else false;
     var i = complex.combinators.len;
     while (i > 0) {
         i -= 1;
-        try compoundComponents(arena, &complex.combinators[i].compound, &components);
+        try compoundComponents(arena, &complex.combinators[i].compound, if (same_shape) &authored.?.combinators[i].compound else null, &components);
     }
-    try compoundComponents(arena, &complex.compound, &components);
+    try compoundComponents(arena, &complex.compound, if (same_shape) &authored.?.compound else null, &components);
     return .{ .a = s.id, .b = s.class, .c = s.element, .components = components.items };
 }
 
-fn compoundComponents(arena: Allocator, compound: anytype, out: *std.ArrayList(C.SpecificityComponent)) !void {
-    for (compound.simple_selectors) |*simple| {
+fn compoundComponents(arena: Allocator, compound: anytype, authored: anytype, out: *std.ArrayList(C.SpecificityComponent)) !void {
+    const parallel = if (authored) |a| a.simple_selectors.len == compound.simple_selectors.len else false;
+    for (compound.simple_selectors, 0..) |*simple, index| {
         const s = simple.calculateSpecificity();
         if (s.id == 0 and s.class == 0 and s.element == 0) continue;
+        if (parallel and authored.?.simple_selectors[index] == .Nesting) {
+            try out.append(arena, .{ .text = "&", .a = s.id, .b = s.class, .c = s.element });
+            continue;
+        }
         const text: []const u8 = switch (simple.*) {
             .Type => |t| t.tag_name,
             .Class => |c| try std.fmt.allocPrint(arena, ".{s}", .{c.class_name}),
@@ -651,6 +690,7 @@ fn treeScopeRoot(record: *SheetRecord) ?*runtime.Instance {
         while (node.parent_node) |p| node = p;
         return node.registeredInstance();
     }
+    if (r.inspector_document) |document| return document;
     return r.constructorDocument();
 }
 
@@ -726,17 +766,27 @@ fn mediaObject(session: *PageSession, list: *const css.media_queries.MediaQueryL
     list.serialize(&text.writer) catch return error.OutOfMemory;
     const document = if (record) |r| documentOfRecord(session, r) else dom_domain.topDocument(session);
     const values = if (document) |d| dom.style.hooks.mediaValues(d) else null;
+    // Only the queries with a numeric feature value are listed, and the
+    // list only when one is (BuildMediaObject).
     var queries: std.ArrayList(C.MediaQuery) = .empty;
     for (list.queries) |*query| {
         var expressions: std.ArrayList(C.MediaQueryExpression) = .empty;
         if (query.condition) |*condition| try collectExpressions(arena, condition, &expressions);
+        if (expressions.items.len == 0) continue;
         try queries.append(arena, .{ .expressions = expressions.items, .active = if (values) |*v| query.matches(v) else false });
     }
     var source_url: []const u8 = if (record) |r| (r.location orelse "") else "";
     if (source_url.len == 0) if (document) |d| {
         source_url = try documentUrl(arena, d);
     };
-    return .{ .text = text.written(), .source = source, .sourceURL = source_url, .range = range, .styleSheetId = sheet_id, .mediaList = queries.items };
+    return .{
+        .text = text.written(),
+        .source = source,
+        .sourceURL = if (source_url.len != 0) source_url else null,
+        .range = range,
+        .styleSheetId = if (source == .linkedSheet) null else sheet_id,
+        .mediaList = if (queries.items.len != 0) queries.items else null,
+    };
 }
 
 fn collectExpressions(arena: Allocator, condition: *const css.media_queries.Condition, out: *std.ArrayList(C.MediaQueryExpression)) !void {
@@ -885,8 +935,10 @@ fn inlineStyle(session: *PageSession, element: *runtime.Instance) !C.CSSStyle {
 fn attributesStyle(arena: Allocator, hints: []const *const DeclarationBlock) !?C.CSSStyle {
     if (hints.len == 0) return null;
     var properties: std.ArrayList(C.CSSProperty) = .empty;
-    var buf: std.ArrayList(u8) = .empty;
     for (hints) |block| {
+        // getPropertyValue grows the buffer with the block's allocator.
+        var buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(block.allocator);
         var i: usize = 0;
         while (block.item(i)) |name| : (i += 1) {
             buf.clearRetainingCapacity();
@@ -963,16 +1015,35 @@ pub fn getMatchedStylesForNode(session: *PageSession, params: C.getMatchedStyles
     result.inheritedPseudoElements = inherited_pseudo.items;
 
     result.cssKeyframesRules = try keyframesRules(session, &contexts, insp.keyframes_rules);
-    result.cssPropertyRules = try propertyRules(session, &contexts, insp.property_rules);
+    // CustomPropertiesForNode: for each custom property the element's
+    // style has a value for, the @property rule that registers it, else its
+    // CSS.registerProperty registration.
+    var property_rules: std.ArrayList(C.CSSPropertyRule) = .empty;
     var registrations: std.ArrayList(C.CSSPropertyRegistration) = .empty;
-    for (insp.registered_properties) |reg| {
-        try registrations.append(arena, .{
-            .propertyName = try arena.dupe(u8, reg.name),
-            .initialValue = if (reg.initial_value) |iv| .{ .text = try arena.dupe(u8, iv) } else null,
-            .inherits = reg.inherits,
-            .syntax = try arena.dupe(u8, reg.syntax),
-        });
+    if (dom.style.engine.computedStyle(element, null) catch null) |held| {
+        defer held.release();
+        for (try held.style.customNames(arena)) |name| {
+            const by_rule = for (insp.property_rules) |pr| {
+                if (std.mem.eql(u8, pr.rule.data.property.name, name)) break pr;
+            } else null;
+            if (by_rule) |pr| {
+                const record = pr.sheet orelse continue;
+                const c = (try contexts.of(session, record)) orelse continue;
+                try property_rules.append(arena, try propertyRuleObject(arena, c, pr.rule));
+                continue;
+            }
+            for (insp.registered_properties) |reg| if (std.mem.eql(u8, reg.name, name)) {
+                try registrations.append(arena, .{
+                    .propertyName = try arena.dupe(u8, reg.name),
+                    .initialValue = if (reg.initial_value) |iv| .{ .text = try arena.dupe(u8, iv) } else null,
+                    .inherits = reg.inherits,
+                    .syntax = try arena.dupe(u8, reg.syntax),
+                });
+                break;
+            };
+        }
     }
+    result.cssPropertyRules = property_rules.items;
     result.cssPropertyRegistrations = registrations.items;
 
     result.inlineStyle = try inlineStyle(session, element);
@@ -1025,18 +1096,6 @@ fn keyframeObject(arena: Allocator, c: *SheetContext, keyframe: *Rule) !C.CSSKey
     };
 }
 
-/// CustomPropertiesForNode: the @property rules in force.
-fn propertyRules(session: *PageSession, contexts: *Contexts, entries: []const dom.style.inspect.PropertyRuleEntry) ![]const C.CSSPropertyRule {
-    const arena = session.arena.?;
-    var out: std.ArrayList(C.CSSPropertyRule) = .empty;
-    for (entries) |pr| {
-        const record = pr.sheet orelse continue;
-        const c = (try contexts.of(session, record)) orelse continue;
-        try out.append(arena, try propertyRuleObject(arena, c, pr.rule));
-    }
-    return out.items;
-}
-
 /// BuildObjectForPropertyRule.
 fn propertyRuleObject(arena: Allocator, c: *SheetContext, rule: *Rule) !C.CSSPropertyRule {
     const data = c.mapping.sourceFor(rule);
@@ -1044,8 +1103,19 @@ fn propertyRuleObject(arena: Allocator, c: *SheetContext, rule: *Rule) !C.CSSPro
         .styleSheetId = c.sheet.id,
         .origin = c.sheet.origin,
         .propertyName = .{ .text = rule.data.property.name, .range = if (data) |d| sourceRangeOf(c, d.header) else null },
-        .style = try buildStyle(arena, .{ .block = null, .data = data, .text = c.sheet.text, .lines = &c.lines, .sheet_id = c.sheet.id }),
+        .style = try buildStyle(arena, .{ .block = null, .data = data, .text = c.sheet.text, .lines = &c.lines, .sheet_id = c.sheet.id, .descriptors = try propertyDescriptors(arena, rule.data.property) }),
     };
+}
+
+/// CSSPropertyRule::Style: the rule's descriptors, as CSSOM serializes them.
+fn propertyDescriptors(arena: Allocator, registration: anytype) ![]const C.CSSProperty {
+    var out: std.ArrayList(C.CSSProperty) = .empty;
+    var syntax: std.ArrayList(u8) = .empty;
+    try css.style_values.appendString(registration.syntax_text, &syntax, arena);
+    try out.append(arena, .{ .name = "syntax", .value = syntax.items });
+    try out.append(arena, .{ .name = "inherits", .value = if (registration.inherits) "true" else "false" });
+    if (registration.initial_text) |initial| try out.append(arena, .{ .name = "initial-value", .value = try arena.dupe(u8, initial) });
+    return out.items;
 }
 
 // ============================================================================
@@ -1169,6 +1239,8 @@ fn textEdited(sheet: *Sheet, text: []const u8) !void {
 }
 
 pub fn setStyleSheetText(session: *PageSession, params: C.setStyleSheetText.Params) !C.setStyleSheetText.Result {
+    session.states.CSS.frontend_operation = true;
+    defer session.states.CSS.frontend_operation = false;
     if (inlineElementNamed(session, params.styleSheetId)) |element| {
         try setInlineStyleText(session, element, params.text);
         return .{};
@@ -1194,6 +1266,8 @@ fn setInlineStyleText(session: *PageSession, element: *runtime.Instance, text: [
 }
 
 pub fn setStyleTexts(session: *PageSession, params: C.setStyleTexts.Params) !C.setStyleTexts.Result {
+    session.states.CSS.frontend_operation = true;
+    defer session.states.CSS.frontend_operation = false;
     const arena = session.arena.?;
     var styles: std.ArrayList(C.CSSStyle) = .empty;
     for (params.edits, 0..) |edit, i| {
@@ -1237,6 +1311,8 @@ fn setStyleText(session: *PageSession, edit: C.StyleDeclarationEdit) !C.CSSStyle
 }
 
 pub fn setRuleSelector(session: *PageSession, params: C.setRuleSelector.Params) !C.setRuleSelector.Result {
+    session.states.CSS.frontend_operation = true;
+    defer session.states.CSS.frontend_operation = false;
     const arena = session.arena.?;
     const sheet = sheetNamed(session, params.styleSheetId) orelse return session.fail("No style sheet with given id found");
     const range = try rangeIn(session, sheet.text, params.range);
@@ -1266,6 +1342,8 @@ pub fn setRuleSelector(session: *PageSession, params: C.setRuleSelector.Params) 
 }
 
 pub fn addRule(session: *PageSession, params: C.addRule.Params) !C.addRule.Result {
+    session.states.CSS.frontend_operation = true;
+    defer session.states.CSS.frontend_operation = false;
     const arena = session.arena.?;
     const sheet = sheetNamed(session, params.styleSheetId) orelse return session.fail("No style sheet with given id found");
     const location = try rangeIn(session, sheet.text, params.location);
@@ -1600,9 +1678,29 @@ pub fn takeComputedStyleUpdates(session: *PageSession, _: C.takeComputedStyleUpd
 }
 
 pub fn trackComputedStyleUpdatesForNode(session: *PageSession, params: C.trackComputedStyleUpdatesForNode.Params) !C.trackComputedStyleUpdatesForNode.Result {
-    session.states.CSS.track_node = params.nodeId;
-    session.states.CSS.track_node_version = 0;
+    const st = &session.states.CSS;
+    st.track_node = params.nodeId;
+    st.track_node_version = 0;
+    if (params.nodeId) |id| if (session.states.DOM.map) |map| if (map.nodeOf(id)) |element| {
+        st.track_node_version = (try styleHash(session.arena.?, element)) orelse 0;
+    };
     return .{};
+}
+
+/// A hash of the element's computed style, every longhand serialized.
+fn styleHash(arena: Allocator, element: *runtime.Instance) !?u64 {
+    if ((interfaces.Node.get_nodeType(element) catch 0) != 1) return null;
+    const held = (dom.style.engine.computedStyle(element, null) catch return null) orelse return null;
+    defer held.release();
+    var hasher = std.hash.Wyhash.init(0);
+    var buf: std.ArrayList(u8) = .empty;
+    for (css.properties.lexicographic) |l| {
+        buf.clearRetainingCapacity();
+        held.style.serializeResolved(l, &buf, arena) catch continue;
+        hasher.update(buf.items);
+        hasher.update(&.{0});
+    }
+    return hasher.final() | 1;
 }
 
 /// Each bound element's tracked property values, compared with the last
@@ -1754,6 +1852,233 @@ pub fn setPropertyRulePropertyName(session: *PageSession, params: C.setPropertyR
     return .{ .propertyName = .{ .text = edited.rule.data.property.name, .range = if (data) |d| sourceRangeOf(edited.context, d.header) else null } };
 }
 
+/// DidModifyDOMAttr / DidInvalidateStyleAttr: an element with an inline
+/// style sheet has it changed (InspectorStyleSheetForInlineStyle::
+/// DidModifyElementAttribute -> styleSheetChanged), but for a client's own
+/// edit (FrontendOperationScope).
+pub fn inlineStyleMayHaveChanged(session: *PageSession, element: *runtime.Instance) void {
+    const st = &session.states.CSS;
+    if (!st.enabled or st.frontend_operation) return;
+    const generation = runtime.SlabAllocator.generationOf(element);
+    for (st.inline_sheets.items) |s| if (s.element == element and s.generation == generation) {
+        session.emit(C.styleSheetChanged, .{ .styleSheetId = s.id });
+        return;
+    };
+}
+
+/// CreateShorthandValue: `shorthand: old_value` with its longhand
+/// `longhand` set to `value`, serialized as the shorthand again.
+fn shorthandWithLonghand(arena: Allocator, shorthand: []const u8, old_value: []const u8, important: bool, longhand: []const u8, value: []const u8) ![]const u8 {
+    var old = old_value;
+    if (important) {
+        if (std.mem.lastIndexOf(u8, old, "!")) |bang| old = std.mem.trimEnd(u8, old[0..bang], " \t\n\r\x0c");
+    }
+    var block = DeclarationBlock.init(arena);
+    defer block.deinit();
+    _ = try block.setProperty(.{ .allocator = arena }, shorthand, old, "");
+    _ = try block.setProperty(.{ .allocator = arena }, longhand, value, "");
+    var buf: std.ArrayList(u8) = .empty;
+    try block.getPropertyValue(shorthand, &buf);
+    return buf.items;
+}
+
+/// The first shorthand that sets `longhand` (getMatchingShorthandsForLonghand's
+/// first), or none.
+fn firstShorthandOf(longhand: css.properties.Longhand) ?[]const u8 {
+    for (std.enums.values(css.properties.Shorthand)) |s| {
+        for (s.longhands()) |l| if (l == longhand) return s.name();
+    }
+    return null;
+}
+
+/// setEffectivePropertyValueForNode: the declaration of `propertyName` that
+/// wins for the element (FindEffectiveDeclaration over the inline style,
+/// then the matched rules from the highest), its value replaced in its
+/// sheet's text - or, with none, appended to the inline style.
+pub fn setEffectivePropertyValueForNode(session: *PageSession, params: C.setEffectivePropertyValueForNode.Params) !C.setEffectivePropertyValueForNode.Result {
+    const element = try dom_domain.elementNamed(session, params.nodeId);
+    const arena = session.arena.?;
+    const property = css.properties.lookup(params.propertyName);
+    if (property == null and !std.mem.startsWith(u8, params.propertyName, "--")) return session.fail("Invalid property name");
+    // The shorthand that holds the longhand (getMatchingShorthandsForLonghand's first).
+    const shorthand: ?[]const u8 = if (property) |p| (if (p == .longhand) firstShorthandOf(p.longhand) else null) else null;
+    const block = dom.style.inline_style.blockOf(element) catch null;
+    var in_inline = false;
+    if (block) |b| {
+        var buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(b.allocator);
+        try b.getPropertyValue(params.propertyName, &buf);
+        in_inline = buf.items.len != 0;
+    }
+    var target_rule: ?*Rule = null;
+    if (!in_inline) {
+        var insp = try dom.style.engine.inspectMatchedRules(arena, element);
+        defer insp.deinit(arena);
+        var i = insp.matched_rules.len;
+        while (i > 0) {
+            i -= 1;
+            const m = insp.matched_rules[i];
+            if (m.origin == .user_agent) continue;
+            const rule_block = m.rule.block() orelse continue;
+            var buf: std.ArrayList(u8) = .empty;
+            defer buf.deinit(rule_block.allocator);
+            try rule_block.getPropertyValue(params.propertyName, &buf);
+            if (buf.items.len != 0) {
+                target_rule = m.rule;
+                break;
+            }
+        }
+    }
+    // The source of the style to edit.
+    var text: []const u8 = undefined;
+    var data: RuleData = undefined;
+    var sheet: ?*Sheet = null;
+    if (target_rule) |rule| {
+        const record = rule.sheet() orelse return session.fail("Can't find a source to edit");
+        sheet = try bind(session, record, .regular);
+        var mapping = try sheet.?.mapping(arena);
+        data = (mapping.sourceFor(rule) orelse return session.fail("Can't find a source to edit")).*;
+        text = sheet.?.text;
+    } else {
+        _ = try inlineSheetOf(session, element);
+        text = try arena.dupe(u8, styleAttribute(element));
+        data = try css_source.parseInline(arena, text);
+    }
+    var found: ?usize = null;
+    var i = data.properties.len;
+    while (i > 0) {
+        i -= 1;
+        const p = data.properties[i];
+        if (p.disabled) continue;
+        const named = std.mem.eql(u8, p.name, params.propertyName) or (shorthand != null and std.mem.eql(u8, p.name, shorthand.?));
+        if (!named) continue;
+        if (p.important or found == null) found = i;
+        if (p.important) break;
+    }
+    const body = data.body;
+    var style_text: []const u8 = text[body.start..body.end];
+    if (found) |index| {
+        const declaration = data.properties[index];
+        // The shorthand that sets the longhand: its value with the longhand
+        // changed (CreateShorthandValue).
+        const new_value = if (std.mem.eql(u8, declaration.name, params.propertyName))
+            params.value
+        else
+            try shorthandWithLonghand(arena, declaration.name, declaration.value, declaration.important, params.propertyName, params.value);
+        const new_text = try std.fmt.allocPrint(arena, "{s}: {s}{s};", .{ declaration.name, new_value, if (declaration.important) " !important" else "" });
+        style_text = try std.mem.concat(arena, u8, &.{ text[body.start..declaration.range.start], new_text, text[declaration.range.end..body.end] });
+    } else {
+        var addition = try std.fmt.allocPrint(arena, "\n{s}: {s};", .{ params.propertyName, params.value });
+        const trimmed = std.mem.trim(u8, style_text, " \t\n\r\x0c");
+        if (trimmed.len != 0 and !std.mem.endsWith(u8, trimmed, ";")) addition = try std.fmt.allocPrint(arena, ";{s}", .{addition});
+        style_text = try std.mem.concat(arena, u8, &.{ style_text, addition });
+    }
+    if (sheet) |s| {
+        const lines = try css_source.Lines.init(arena, s.text);
+        const start = lines.position(body.start);
+        const end = lines.position(body.end);
+        _ = try setStyleText(session, .{ .styleSheetId = s.id, .range = .{ .startLine = start.line, .startColumn = start.column, .endLine = end.line, .endColumn = end.column }, .text = style_text });
+    } else {
+        try setInlineStyleText(session, element, style_text);
+        // InspectorStyleSheetForInlineStyle::SetText: OnStyleSheetTextChanged.
+        inlineStyleMayHaveChanged(session, element);
+    }
+    return .{};
+}
+
+// ============================================================================
+// Rule usage (startRuleUsageTracking, takeCoverageDelta,
+// stopRuleUsageTracking)
+// ============================================================================
+
+/// SetCoverageEnabled(true) and MarkAllElementsForStyleRecalc: from now,
+/// each rule the document's styles use is reported once. Blink's
+/// StyleRuleUsageTracker records the rules each style recalc matches;
+/// Crane's styles resolve when read, so a take reads the rules each element
+/// (and its pseudo-elements) matches now.
+pub fn startRuleUsageTracking(session: *PageSession, _: C.startRuleUsageTracking.Params) !C.startRuleUsageTracking.Result {
+    const st = &session.states.CSS;
+    st.coverage = true;
+    st.coverage_reported.clearRetainingCapacity();
+    return .{};
+}
+
+pub fn takeCoverageDelta(session: *PageSession, _: C.takeCoverageDelta.Params) !C.takeCoverageDelta.Result {
+    if (!session.states.CSS.coverage) return session.fail("CSS rule usage tracking is not enabled");
+    return .{ .coverage = try coverageDelta(session), .timestamp = frames.monotonicSeconds() };
+}
+
+pub fn stopRuleUsageTracking(session: *PageSession, _: C.stopRuleUsageTracking.Params) !C.stopRuleUsageTracking.Result {
+    const st = &session.states.CSS;
+    if (!st.coverage) return session.fail("CSS rule usage tracking is not enabled");
+    const usage = try coverageDelta(session);
+    st.coverage = false;
+    st.coverage_reported.clearRetainingCapacity();
+    return .{ .ruleUsage = usage };
+}
+
+/// TakeDelta: the style rules used since the last take, each with the rules
+/// it is nested in (BuildObjectForRuleUsage: a rule's whole text, a group
+/// rule's to the end of its header).
+fn coverageDelta(session: *PageSession) ![]const C.RuleUsage {
+    const arena = session.arena.?;
+    const st = &session.states.CSS;
+    var out: std.ArrayList(C.RuleUsage) = .empty;
+    const document = dom_domain.topDocument(session) orelse return out.items;
+    try flushDocument(session, document);
+    var contexts: Contexts = .{};
+    var elements: std.ArrayList(*runtime.Instance) = .empty;
+    try collectElements(arena, document, &elements);
+    for (elements.items) |element| {
+        var insp = dom.style.engine.inspectMatchedRules(arena, element) catch continue;
+        defer insp.deinit(arena);
+        try usedRules(session, &contexts, insp.matched_rules, &out);
+        for (insp.pseudo_matches) |pm| try usedRules(session, &contexts, pm.matches, &out);
+    }
+    _ = st;
+    return out.items;
+}
+
+fn usedRules(session: *PageSession, contexts: *Contexts, matches: []const dom.style.inspect.MatchedRule, out: *std.ArrayList(C.RuleUsage)) !void {
+    const st = &session.states.CSS;
+    const arena = session.arena.?;
+    for (matches) |m| {
+        if (m.origin == .user_agent) continue;
+        const record = m.sheet orelse continue;
+        if (st.coverage_reported.contains(@intFromPtr(m.rule))) continue;
+        try st.coverage_reported.put(session.allocator, @intFromPtr(m.rule), {});
+        const c = (try contexts.of(session, record)) orelse continue;
+        var rule: ?*Rule = m.rule;
+        while (rule) |r| : (rule = r.parent_rule) {
+            const data = c.mapping.sourceFor(r) orelse continue;
+            const group = switch (r.kind()) {
+                .media, .supports, .scope, .container, .starting_style => true,
+                else => false,
+            };
+            const end = if (group) data.header.end + 1 else data.body.end + 1;
+            try out.append(arena, .{
+                .styleSheetId = c.sheet.id,
+                .startOffset = @floatFromInt(c.lines.utf16(data.header.start)),
+                .endOffset = @floatFromInt(c.lines.utf16(@min(end, @as(u32, @intCast(c.sheet.text.len))))),
+                .used = true,
+            });
+        }
+    }
+}
+
+/// The document's elements, shadow trees' included, in tree order.
+fn collectElements(arena: Allocator, root: *runtime.Instance, out: *std.ArrayList(*runtime.Instance)) !void {
+    const node = dom.instance_bridge.getNodeBase(root) orelse return;
+    var child = node.firstChild();
+    while (child) |c| : (child = c.next_sibling) {
+        if (c.node_type != dom.NodeBase.ELEMENT_NODE) continue;
+        const element = c.registeredInstance() orelse continue;
+        try out.append(arena, element);
+        try collectElements(arena, element, out);
+        if (interfaces.Element.get_shadowRoot(element) catch null) |shadow| try collectElements(arena, shadow, out);
+    }
+}
+
 // ============================================================================
 // Probe: forced pseudo-classes
 // ============================================================================
@@ -1837,13 +2162,29 @@ pub fn carryOut(session: *PageSession, carry: *Carry) void {
 }
 
 pub fn carryIn(session: *PageSession, carry: *Carry) void {
-    if (carry.enabled) _ = enable(session, .{}) catch {};
+    if (!carry.enabled) return;
+    // Outside a command: an arena of its own for the announcements.
+    var arena_state = std.heap.ArenaAllocator.init(session.allocator);
+    defer arena_state.deinit();
+    const saved = session.arena;
+    session.arena = saved orelse arena_state.allocator();
+    defer session.arena = saved;
+    _ = enable(session, .{}) catch {};
 }
 
 /// Computed-style tracking at the rendering update: the tracked nodes that
 /// changed, and a waiting take answered with them.
 fn trackComputedStyles(session: *PageSession) !void {
     const st = &session.states.CSS;
+    // trackComputedStyleUpdatesForNode: the node's style changed -
+    // computedStyleUpdated (Blink sends it from a task 50 ms after the
+    // recalc; here at the rendering update that sees it).
+    if (st.track_node) |id| if (session.states.DOM.map) |map| if (map.nodeOf(id)) |element| {
+        if (try styleHash(session.arena.?, element)) |hash| {
+            if (st.track_node_version != 0 and hash != st.track_node_version) session.emit(C.computedStyleUpdated, .{ .nodeId = id });
+            st.track_node_version = hash;
+        }
+    };
     if (st.tracked.count() != 0) {
         try snapshotTracked(session, true);
         if (st.take_reply) |reply| if (st.updated_nodes.count() != 0) {
