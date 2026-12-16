@@ -35,7 +35,9 @@
 //! Each round fails the i-th allocation made while the frame re-navigates,
 //! then navigates it again with memory to spare and requires the new
 //! document - a different Document, showing that navigation's text. The
-//! Browser's allocator is a FailingAllocator over c_allocator, which fails
+//! Browser's allocator is a FailingAllocator over c_allocator on its agent's
+//! thread (AgentThreadFailures; another thread's goes to c_allocator alone,
+//! GitHub #524), which fails
 //! every allocation from the i-th on until the round's event loop turn ends
 //! (an out-of-memory path elsewhere may leak; that is not this test's).
 
@@ -48,6 +50,7 @@ const interfaces = @import("interfaces");
 const dom = @import("dom");
 const loop_settle = @import("loop_settle.zig");
 const oom_round = @import("oom_round.zig");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 const page_html =
     \\<!doctype html>
@@ -158,8 +161,9 @@ fn navigateAndWait(browser: anytype, page: anytype, realm: runtime.Context, navi
 }
 
 fn sweep(navigation: Navigation, rounds: usize) !void {
-    var failing = std.testing.FailingAllocator.init(std.heap.c_allocator, .{});
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "" });
+    var memory: AgentThreadFailures = .init(std.heap.c_allocator, .{});
+    const failing = &memory.failing;
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "" });
     defer browser.deinit();
     // Out-of-memory rounds may leave a tree held (an OOM path elsewhere may leak, which is not this test's).
     @import("dom").refcount_teardown.allowLiveNodesAtAgentEnd(&browser.agent_host.deferred_teardown, "out-of-memory rounds may leave a tree held");
@@ -182,10 +186,10 @@ fn sweep(navigation: Navigation, rounds: usize) !void {
         const failing_script = try navigation.script(testing.allocator, "failing");
         defer testing.allocator.free(failing_script);
         try resetRateLimit(page, realm, navigation);
-        oom_round.arm(&failing, round);
+        oom_round.arm(failing, round);
         page.runScript(failing_script) catch {};
         oom_round.run(browser, &failing);
-        const induced = oom_round.disarm(&failing);
+        const induced = oom_round.disarm(failing);
         // A round that failed nothing ends the sweep only if it ran its
         // work: the navigation committed the round's document.
         if (!induced and !try frameShows(page, realm, navigation, "failing")) {

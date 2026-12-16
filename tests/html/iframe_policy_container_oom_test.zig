@@ -27,7 +27,9 @@
 //! unreachable`. Lane leaks4's javascript: sweep set src on the srcdoc
 //! frame, which changes nothing (HTML 4.8.5 processes src only for a frame
 //! with no srcdoc attribute), so it navigated nothing and passed vacuously.
-//! The Browser's allocator is a FailingAllocator over c_allocator, which
+//! The Browser's allocator is a FailingAllocator over c_allocator on its
+//! agent's thread (AgentThreadFailures, agent_thread_failures.zig: another
+//! thread's goes to c_allocator alone, GitHub #524), which
 //! fails every allocation from the i-th on until the round ends (an
 //! out-of-memory path elsewhere may leak; that is not this test's).
 //!
@@ -58,7 +60,8 @@
 //! TypeError on member reads: the engine detaches the failed context's
 //! global too, so every such failure leaves the same proxy with no global):
 //! the frame must then recover on its next navigation. And, unlike the other sweeps, this one checks memory: its
-//! FailingAllocator sits on a counting allocator over c_allocator, and once
+//! FailingAllocator (the agent's thread's) and every other thread's
+//! allocations sit on a counting allocator over c_allocator, and once
 //! the Browser is torn down it holds nothing (`sweepContentWindow` says why
 //! the check is per sweep, not per round).
 //!
@@ -83,6 +86,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 const page_html =
     \\<!doctype html>
@@ -173,10 +177,11 @@ const Navigation = enum {
 };
 
 fn sweep(navigation: Navigation, rounds: usize) !void {
-    var failing = std.testing.FailingAllocator.init(std.heap.c_allocator, .{});
+    var memory: AgentThreadFailures = .init(std.heap.c_allocator, .{});
+    const failing = &memory.failing;
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     // Out-of-memory rounds may leave a tree held (an OOM path elsewhere may leak, which is not this test's).
     @import("dom").refcount_teardown.allowLiveNodesAtAgentEnd(&browser.agent_host.deferred_teardown, "out-of-memory rounds may leave a tree held");
@@ -335,7 +340,8 @@ test "a new iframe's initial about:blank document never starts without its creat
 /// contentWindow (not proven - lane/int4 reads it with memory to spare,
 /// and rebuilds the frame).
 /// What the Browser holds of c_allocator: its live blocks and bytes. It sits
-/// under the FailingAllocator, so it counts only what was handed out; the
+/// under the FailingAllocator and the Browser's other threads' route
+/// (AgentThreadFailures), so it counts only what was handed out; the
 /// Browser may allocate from more than one thread, hence the atomics.
 ///
 /// It also records where each live block was allocated - a short stack, and
@@ -678,10 +684,11 @@ fn sweepContentWindow(rounds: usize) !void {
 }
 
 fn sweepContentWindowOn(counting: *CountingAllocator, rounds: usize) !void {
-    var failing = std.testing.FailingAllocator.init(counting.allocator(), .{});
+    var memory: AgentThreadFailures = .init(counting.allocator(), .{});
+    const failing = &memory.failing;
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     // Out-of-memory rounds may leave a tree held (an OOM path elsewhere may leak, which is not this test's).
     @import("dom").refcount_teardown.allowLiveNodesAtAgentEnd(&browser.agent_host.deferred_teardown, "out-of-memory rounds may leave a tree held");

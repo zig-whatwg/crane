@@ -6,6 +6,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const blob_bytes = @import("dom").blob_bytes;
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 const Case = enum { fresh, shared, oom, clone };
 const old_type = "text/plain;charset=gbk";
@@ -36,10 +37,11 @@ fn exercise(comptime case: Case) !void {
         try std.testing.expectEqual(serialized.bytes.items.len, reader.position);
         return;
     }
-    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var memory: AgentThreadFailures = .init(std.testing.allocator, .{});
+    const failing = &memory.failing;
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const realm = browser.getRealm() orelse return error.NoRealm;

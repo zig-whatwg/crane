@@ -7,6 +7,7 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const oom_round = @import("oom_round.zig");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 /// Run `body` on a thread of its own: each test starts its own Browser, and a
 /// test directory is one process (AGENTS.md "A test directory is one
@@ -39,16 +40,19 @@ fn expectEval(page: *browser_mod.Context, source: []const u8, expected: []const 
 /// A failure index no round here reaches: the work is all that runs.
 const never: usize = 1 << 40;
 
-/// A Browser on a FailingAllocator, showing `markup`; `body` gets both.
+/// A Browser on a FailingAllocator, showing `markup`; `body` gets both. The
+/// FailingAllocator serves the agent's thread alone (AgentThreadFailures,
+/// GitHub #524): the Browser's other threads allocate from its memory too.
 fn withPage(markup: []const u8, comptime body: fn (*std.testing.FailingAllocator, *browser_mod.Browser, *browser_mod.Context) anyerror!void) !void {
-    var failing = std.testing.FailingAllocator.init(testing.allocator, .{});
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "" });
+    var memory: AgentThreadFailures = .init(testing.allocator, .{});
+    const failing = &memory.failing;
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "" });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
     try page.loadHTML(markup, .{ .base_url = "https://example.test/page.html" });
     try @import("loop_settle.zig").settle(browser);
-    try body(&failing, browser, page);
+    try body(failing, browser, page);
 }
 
 fn laterTimer(failing: *std.testing.FailingAllocator, browser: *browser_mod.Browser, page: *browser_mod.Context) !void {

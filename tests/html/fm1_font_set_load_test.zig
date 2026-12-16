@@ -5,6 +5,7 @@ const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const engine = @import("engine");
 const dom = @import("dom");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 const a = std.testing.allocator;
 
 const Observation = struct {
@@ -300,10 +301,11 @@ test "font set load propagates face failure and discards pending reactions at te
 }
 
 fn allocationFailures() !void {
-    var failing = std.testing.FailingAllocator.init(a, .{ .resize_fail_index = 0 });
+    var memory: AgentThreadFailures = .init(a, .{ .resize_fail_index = 0 });
+    const failing = &memory.failing;
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const realm = browser.getRealm() orelse return error.NoRealm;
@@ -376,11 +378,12 @@ test "font set load success failure and discarded partial reactions survive ever
 }
 
 fn callbackAllocationFailure() !void {
-    var failing = std.testing.FailingAllocator.init(a, .{ .resize_fail_index = 0 });
+    var memory: AgentThreadFailures = .init(a, .{ .resize_fail_index = 0 });
+    const failing = &memory.failing;
     defer failing.fail_index = std.math.maxInt(usize);
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const realm = browser.getRealm() orelse return error.NoRealm;
