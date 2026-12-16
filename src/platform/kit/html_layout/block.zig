@@ -62,16 +62,81 @@ pub const Strut = struct {
 
 pub const Context = struct {
     tree: *Tree,
-    /// The Browser's general allocator: the tree's lists (box_tree.Tree)
-    /// and the pass's working lists, each freed when the formatting context
-    /// or measurement it serves is done ([ruling geo2-21] (a): in the
-    /// document's arena they stayed until the next layout).
+    /// The Browser's general allocator: what outlives one formatting
+    /// context - the tree's lists (box_tree.Tree), a block formatting
+    /// context's floats, the positioned queue.
     allocator: Allocator,
+    /// Where a formatting context's working lists go ([rulings geo2-21,
+    /// geo2-23]): an arena per nesting depth, reset when the context is done.
+    scratch: *Scratch,
     viewport: platform.Size,
     quirks: platform.QuirksMode,
     /// Absolutely positioned boxes, laid out once their containing blocks
     /// are placed.
     positioned: std.ArrayList(Positioned) = .empty,
+};
+
+/// The working memory of a layout pass's formatting contexts: one arena per
+/// nesting depth. An inline formatting context or an intrinsic measurement
+/// takes the arena of its depth (`enter`), allocates its pieces, lines and
+/// spans there by bumping, and resets it when it is done (`Level.leave`),
+/// keeping at most `retained` bytes for the next context at that depth; a
+/// context laid out inside it (an inline-block's own lines) takes the next
+/// depth, so the outer context's lists stay where they are. In the
+/// document's arena the working lists stayed until the next layout (3.8 KB
+/// per element, [ruling geo2-20]); on the general allocator each list was a
+/// malloc and a free of its own, tens of thousands a relayout ([ruling
+/// geo2-23]). Each depth's arena is an allocation of its own, so a deeper
+/// depth's arrival never moves a shallower one's.
+pub const Scratch = struct {
+    allocator: Allocator,
+    levels: std.ArrayList(*std.heap.ArenaAllocator) = .empty,
+    depth: usize = 0,
+
+    /// What an arena keeps for its depth's next context when one is done.
+    pub const retained = 64 * 1024;
+
+    pub fn init(allocator: Allocator) Scratch {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *Scratch) void {
+        for (self.levels.items) |arena| {
+            arena.deinit();
+            self.allocator.destroy(arena);
+        }
+        self.levels.deinit(self.allocator);
+        self.* = .init(self.allocator);
+    }
+
+    /// The arena of the next depth, for one formatting context or
+    /// measurement: `leave` it when that is done (LIFO, as the contexts
+    /// nest).
+    pub fn enter(self: *Scratch) Allocator.Error!Level {
+        if (self.depth == self.levels.items.len) {
+            const arena = try self.allocator.create(std.heap.ArenaAllocator);
+            errdefer self.allocator.destroy(arena);
+            arena.* = .init(self.allocator);
+            try self.levels.append(self.allocator, arena);
+        }
+        const arena = self.levels.items[self.depth];
+        self.depth += 1;
+        return .{ .scratch = self, .arena = arena };
+    }
+
+    pub const Level = struct {
+        scratch: *Scratch,
+        arena: *std.heap.ArenaAllocator,
+
+        pub fn allocator(self: Level) Allocator {
+            return self.arena.allocator();
+        }
+
+        pub fn leave(self: Level) void {
+            _ = self.arena.reset(.{ .retain_with_limit = retained });
+            self.scratch.depth -= 1;
+        }
+    };
 };
 
 /// An absolutely positioned box and its static position (CSS 2 10.3.7):

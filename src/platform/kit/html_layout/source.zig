@@ -16,17 +16,17 @@ pub const Reader = struct {
     arena: Allocator,
 
     /// The flat-tree children of `node` (pseudo-elements' boxes included),
-    /// a list the caller frees with `allocator` once it has walked them.
-    pub fn children(self: Reader, allocator: Allocator, node: LayoutNode) Allocator.Error![]LayoutNode {
+    /// in the arena (8 bytes a child, until the next layout: [ruling
+    /// geo2-23]).
+    pub fn children(self: Reader, node: LayoutNode) Allocator.Error![]const LayoutNode {
         var buffer: [64]LayoutNode = undefined;
         const count = self.source.children(self.source.context, node, &buffer, buffer.len);
-        if (count <= buffer.len) return try allocator.dupe(LayoutNode, buffer[0..count]);
-        const list = try allocator.alloc(LayoutNode, count);
+        if (count <= buffer.len) return try self.arena.dupe(LayoutNode, buffer[0..count]);
+        const list = try self.arena.alloc(LayoutNode, count);
         const again = self.source.children(self.source.context, node, list.ptr, count);
         // The tree cannot change during a 6.9 call; a source that answers a
         // different count is read as far as both agree.
-        if (again >= count) return list;
-        return allocator.realloc(list, again);
+        return list[0..@min(again, count)];
     }
 
     pub fn kind(self: Reader, node: LayoutNode) platform.LayoutNodeKind {

@@ -66,6 +66,9 @@ pub const Lines = struct {
 
 const Collector = struct {
     ctx: *block.Context,
+    /// The formatting context's scratch arena (block.Scratch): the pieces,
+    /// and a text-transformed copy while it is segmented.
+    allocator: Allocator,
     pieces: std.ArrayList(Piece) = .empty,
     /// The last piece emitted was a collapsible space (or nothing yet):
     /// the next collapsible space is removed (CSS Text 3 4.1.1 phase I).
@@ -74,11 +77,7 @@ const Collector = struct {
     container_width: f64,
 
     fn emit(self: *Collector, piece: Piece) Allocator.Error!void {
-        try self.pieces.append(self.ctx.allocator, piece);
-    }
-
-    fn deinit(self: *Collector) void {
-        self.pieces.deinit(self.ctx.allocator);
+        try self.pieces.append(self.allocator, piece);
     }
 
     fn collect(self: *Collector, parent: Index) Allocator.Error!void {
@@ -125,8 +124,7 @@ const Collector = struct {
         const keep_newlines = style.white_space_collapse != .collapse;
         const wrap = style.text_wrap_mode == .wrap;
         const break_all = style.word_break == .break_all;
-        const data = try transformed(self.ctx.allocator, box.text, style.text_transform);
-        defer if (style.text_transform != .none) self.ctx.allocator.free(data);
+        const data = try transformed(self.allocator, box.text, style.text_transform);
         var i: usize = 0;
         var word_start: ?usize = null;
         while (i < data.len) {
@@ -190,7 +188,7 @@ fn isIdeographic(cp: u21) bool {
 
 /// CSS Text 3 2.1's text-transform, for ASCII letters (APPROXIMATION: the
 /// full Unicode mappings change few widths): `data` itself for none, else a
-/// copy the caller frees.
+/// copy in `allocator`.
 fn transformed(allocator: Allocator, data: []const u8, transform: LayoutStyle.TextTransform) Allocator.Error![]const u8 {
     if (transform == .none) return data;
     const out = try allocator.dupe(u8, data);
@@ -231,24 +229,25 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
     const tree = ctx.tree;
     const container = tree.get(index);
     // The pieces, lines and spans are this formatting context's working
-    // lists: freed when it is laid out ([ruling geo2-21] (a)).
-    var collector: Collector = .{ .ctx = ctx, .available = available, .container_width = width };
-    defer collector.deinit();
+    // lists, in the arena of its depth until it is laid out ([rulings
+    // geo2-21, geo2-23]); an inline-block inside it takes the next depth.
+    const level = try ctx.scratch.enter();
+    defer level.leave();
+    const scratch = level.allocator();
+    var collector: Collector = .{ .ctx = ctx, .allocator = scratch, .available = available, .container_width = width };
     try collector.collect(index);
     const pieces = collector.pieces.items;
     if (pieces.len == 0) return .{};
 
     var lines: std.ArrayList(Line) = .empty;
-    defer lines.deinit(ctx.allocator);
     const strut_height = style_mod.lineHeight(container.style, Font.of(container.style));
-    var breaker: Breaker = .{ .ctx = ctx, .available = available, .width = width, .line_estimate = strut_height };
+    var breaker: Breaker = .{ .ctx = ctx, .allocator = scratch, .available = available, .width = width, .line_estimate = strut_height };
     try breaker.breakLines(pieces, &lines, style_mod.resolveOr(container.style.text_indent, width, 0));
 
     // Vertical metrics per line, then positions.
     const strut_font = Font.of(container.style);
     const strut = metricsOf(container.style, strut_font);
     var open: std.ArrayList(Index) = .empty;
-    defer open.deinit(ctx.allocator);
     var y: f64 = 0;
     var result: Lines = .{};
     for (lines.items, 0..) |*line, line_index| {
@@ -304,10 +303,10 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
             if (result.first_baseline == null) result.first_baseline = line.top + line.baseline;
         }
         _ = line_index;
-        try place(ctx, index, pieces, line, &open);
+        try place(ctx, scratch, index, pieces, line, &open);
     }
     result.height = y;
-    try collectFragments(ctx, index, pieces, lines.items);
+    try collectFragments(ctx, scratch, index, pieces, lines.items);
     return result;
 }
 
@@ -400,6 +399,8 @@ fn atomicBaseline(a: *const Box) f64 {
 /// it is met on (CSS 2 9.5.1 rule 8), the lines after it shortened.
 const Breaker = struct {
     ctx: *block.Context,
+    /// The formatting context's scratch arena: the lines.
+    allocator: Allocator,
     available: block.Available,
     width: f64,
     line_estimate: f64,
@@ -503,7 +504,7 @@ const Breaker = struct {
                 p.x = w;
                 if (!p.skipped and p.kind != .forced_break) w += p.width;
             }
-            try lines.append(self.ctx.allocator, .{ .start = start, .end = end, .width = w, .left = band_left, .room = band_right - band_left });
+            try lines.append(self.allocator, .{ .start = start, .end = end, .width = w, .left = band_left, .room = band_right - band_left });
             start = end;
             first = false;
             y += self.line_estimate;
@@ -513,7 +514,7 @@ const Breaker = struct {
 
 /// Positions on `line`: x by text-align, each piece's line, atomic boxes'
 /// positions; `open` tracks the inline boxes open across lines.
-fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, open: *std.ArrayList(Index)) Allocator.Error!void {
+fn place(ctx: *block.Context, scratch: Allocator, index: Index, pieces: []Piece, line: *const Line, open: *std.ArrayList(Index)) Allocator.Error!void {
     const tree = ctx.tree;
     const container = tree.get(index);
     const slack = line.room - (line.width - line.left);
@@ -527,7 +528,7 @@ fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, 
     for (pieces[line.start..line.end]) |*p| {
         p.x += @max(0, shift);
         switch (p.kind) {
-            .open => try open.append(ctx.allocator, p.box),
+            .open => try open.append(scratch, p.box),
             .close => {
                 if (std.mem.lastIndexOfScalar(Index, open.items, p.box)) |at| _ = open.orderedRemove(at);
             },
@@ -555,35 +556,31 @@ fn place(ctx: *block.Context, index: Index, pieces: []Piece, line: *const Line, 
 /// The fragments of each inline box and text box in the context: one rect
 /// per line it is on (CSS 2 9.4.2, CSSOM View 6's getClientRects: the
 /// border box of each fragment).
-fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, lines: []const Line) Allocator.Error!void {
+fn collectFragments(ctx: *block.Context, scratch: Allocator, index: Index, pieces: []const Piece, lines: []const Line) Allocator.Error!void {
     const tree = ctx.tree;
     // Per line, a span per box: [first x, last x] - and which boxes were
     // open at its start.
     var line_of_start = std.AutoHashMapUnmanaged(usize, usize).empty;
-    defer line_of_start.deinit(ctx.allocator);
-    for (lines, 0..) |line, i| try line_of_start.put(ctx.allocator, line.start, i);
+    for (lines, 0..) |line, i| try line_of_start.put(scratch, line.start, i);
     const Span = struct { box: Index, line: usize, x0: f64, x1: f64, starts: bool, ends: bool };
     var spans: std.ArrayList(Span) = .empty;
-    defer spans.deinit(ctx.allocator);
     var open: std.ArrayList(usize) = .empty; // indexes into spans, per box currently open
-    defer open.deinit(ctx.allocator);
     var open_boxes: std.ArrayList(Index) = .empty;
-    defer open_boxes.deinit(ctx.allocator);
     for (lines, 0..) |line, li| {
         // Boxes open from before continue on this line.
         open.clearRetainingCapacity();
         for (open_boxes.items) |b| {
-            try spans.append(ctx.allocator, .{ .box = b, .line = li, .x0 = std.math.inf(f64), .x1 = -std.math.inf(f64), .starts = false, .ends = false });
-            try open.append(ctx.allocator, spans.items.len - 1);
+            try spans.append(scratch, .{ .box = b, .line = li, .x0 = std.math.inf(f64), .x1 = -std.math.inf(f64), .starts = false, .ends = false });
+            try open.append(scratch, spans.items.len - 1);
         }
         var text_span: ?usize = null;
         for (pieces[line.start..line.end]) |p| {
             switch (p.kind) {
                 .open => {
                     const b = tree.get(p.box);
-                    try spans.append(ctx.allocator, .{ .box = p.box, .line = li, .x0 = p.x + b.margin[left], .x1 = p.x + p.width, .starts = true, .ends = false });
-                    try open.append(ctx.allocator, spans.items.len - 1);
-                    try open_boxes.append(ctx.allocator, p.box);
+                    try spans.append(scratch, .{ .box = p.box, .line = li, .x0 = p.x + b.margin[left], .x1 = p.x + p.width, .starts = true, .ends = false });
+                    try open.append(scratch, spans.items.len - 1);
+                    try open_boxes.append(scratch, p.box);
                     text_span = null;
                 },
                 .close => {
@@ -617,14 +614,14 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
                         // line's end (BRFrame.cpp), WebKit as a
                         // RenderLineBreak (RenderLineBreak.cpp); each
                         // reports that box from getClientRects.
-                        try spans.append(ctx.allocator, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = p.x, .starts = true, .ends = true });
+                        try spans.append(scratch, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = p.x, .starts = true, .ends = true });
                         text_span = null;
                     } else if (p.kind == .word or p.kind == .space) {
                         if (text_span) |ts| if (spans.items[ts].box == p.box) {
                             spans.items[ts].x1 = @max(spans.items[ts].x1, x1);
                             continue;
                         };
-                        try spans.append(ctx.allocator, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = x1, .starts = true, .ends = true });
+                        try spans.append(scratch, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = x1, .starts = true, .ends = true });
                         text_span = spans.items.len - 1;
                     } else {
                         text_span = null;
@@ -636,14 +633,10 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
     }
     // Fragments in box order: each box's spans become its rects.
     var by_box = std.AutoArrayHashMapUnmanaged(Index, std.ArrayList(Span)).empty;
-    defer {
-        for (by_box.values()) |*list| list.deinit(ctx.allocator);
-        by_box.deinit(ctx.allocator);
-    }
     for (spans.items) |s| {
-        const entry = try by_box.getOrPut(ctx.allocator, s.box);
+        const entry = try by_box.getOrPut(scratch, s.box);
         if (!entry.found_existing) entry.value_ptr.* = .empty;
-        try entry.value_ptr.append(ctx.allocator, s);
+        try entry.value_ptr.append(scratch, s);
     }
     var it = by_box.iterator();
     while (it.next()) |entry| {
@@ -699,9 +692,12 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
 pub fn intrinsic(ctx: *block.Context, index: Index) Allocator.Error!block.Intrinsic {
     const tree = ctx.tree;
     var out: block.Intrinsic = .{};
+    // The pieces are the measurement's working list, in the arena of its
+    // depth (block.Scratch).
+    const level = try ctx.scratch.enter();
+    defer level.leave();
     var flat: std.ArrayList(Piece) = .empty;
-    defer flat.deinit(ctx.allocator);
-    try flatten(ctx, index, &flat);
+    try flatten(ctx, level.allocator(), index, &flat);
     var line: f64 = 0;
     var run: f64 = 0;
     var at_line_start = true;
@@ -754,9 +750,8 @@ pub fn intrinsic(ctx: *block.Context, index: Index) Allocator.Error!block.Intrin
 
 /// The pieces of `index`'s inline content, for intrinsic sizes: atomic
 /// inlines by their max-content contribution.
-fn flatten(ctx: *block.Context, index: Index, out: *std.ArrayList(Piece)) Allocator.Error!void {
-    var collector: Collector = .{ .ctx = ctx, .available = .{ .width = 0, .height = null }, .container_width = 0 };
-    errdefer collector.deinit();
+fn flatten(ctx: *block.Context, scratch: Allocator, index: Index, out: *std.ArrayList(Piece)) Allocator.Error!void {
+    var collector: Collector = .{ .ctx = ctx, .allocator = scratch, .available = .{ .width = 0, .height = null }, .container_width = 0 };
     try flattenInto(&collector, index);
     out.* = collector.pieces;
 }

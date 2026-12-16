@@ -998,3 +998,42 @@ test "a laid-out document holds under 1 KB per element (style-recalc.html's 3,00
         return error.TestUnexpectedResult;
     }
 }
+
+test "each nesting depth has a scratch arena of its own: a hundred deeper ones arriving never move a shallower one's lists" {
+    var scratch: root.block.Scratch = .init(testing.allocator);
+    defer scratch.deinit();
+    const outer = try scratch.enter();
+    var kept: std.ArrayList(u32) = .empty;
+    for (0..1000) |i| try kept.append(outer.allocator(), @intCast(i));
+    var levels: [100]root.block.Scratch.Level = undefined;
+    for (&levels) |*level| {
+        level.* = try scratch.enter();
+        _ = try level.allocator().alloc(u8, 4096);
+    }
+    var at = levels.len;
+    while (at > 0) {
+        at -= 1;
+        levels[at].leave();
+    }
+    try testing.expectEqual(@as(usize, 1), scratch.depth);
+    for (kept.items, 0..) |value, i| try testing.expectEqual(@as(u32, @intCast(i)), value);
+    outer.leave();
+    try testing.expectEqual(@as(usize, 0), scratch.depth);
+}
+
+test "an inline formatting context forty inline-blocks deep lays out, each depth's lines in its own arena" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var parent = body;
+    var outermost: u64 = 0;
+    for (0..40) |i| {
+        parent = try f.tree.element(parent, "span", test_tree.inlineBlock());
+        if (i == 0) outermost = parent;
+    }
+    _ = try f.tree.text(parent, "AB");
+    f.start();
+    // Ahem at 10px: "AB" is 20px wide, and every inline-block shrinks to it.
+    try testing.expectEqual(@as(f64, 20), (try f.rect(parent)).width);
+    try testing.expectEqual(@as(f64, 20), (try f.rect(outermost)).width);
+}

@@ -258,9 +258,7 @@ pub const Builder = struct {
     }
 
     pub fn build(self: *Builder, document: LayoutNode) Allocator.Error!void {
-        const children = try self.reader.children(self.allocator, document);
-        defer self.allocator.free(children);
-        for (children) |child| {
+        for (try self.reader.children(document)) |child| {
             if (self.reader.kind(child) != .element) continue;
             const computed = (try self.styleOf(child)) orelse continue;
             if (computed.display.box == .none) continue;
@@ -380,9 +378,7 @@ pub const Builder = struct {
     fn selectChildren(self: *Builder, parent: Index, node: LayoutNode, style: *const LayoutStyle) Allocator.Error!void {
         var kept_button = false;
         var picker: Index = none;
-        const children = try self.reader.children(self.allocator, node);
-        defer self.allocator.free(children);
-        for (children) |child| {
+        for (try self.reader.children(node)) |child| {
             const kind = self.reader.kind(child);
             if (!kept_button and kind == .element) {
                 const named = self.reader.name(child);
@@ -405,9 +401,7 @@ pub const Builder = struct {
 
     /// The boxes of `node`'s flat-tree children, under `parent`.
     fn childrenOf(self: *Builder, parent: Index, node: LayoutNode, parent_style: *const LayoutStyle) Allocator.Error!void {
-        const children = try self.reader.children(self.allocator, node);
-        defer self.allocator.free(children);
-        for (children) |child| try self.childOf(parent, child, parent_style);
+        for (try self.reader.children(node)) |child| try self.childOf(parent, child, parent_style);
     }
 
     /// The boxes of flat-tree child `child`, under `parent`.
