@@ -85,3 +85,18 @@ test "the source's reads of an id answer nothing once its node is gone" {
     var out: [4]layout_source.LayoutNode = undefined;
     try testing.expectEqual(@as(u32, 0), reads.children(reads.context, id, &out, out.len));
 }
+
+test "a source made before its Browser has a heap resolves the ids of the nodes made after (the platform state is made first)" {
+    var nodes: real_nodes.Nodes = undefined;
+    try nodes.open(testing.allocator);
+    defer nodes.close();
+    // html.platform_state makes the source as the Browser starts, before
+    // its heap is reserved: the window an id names is read when an id is.
+    var source = layout_source.Source.init(testing.allocator, &nodes.scope);
+    defer source.deinit();
+    const doc = try nodes.document();
+    const div = try nodes.element(doc, "div");
+    const reads = source.layoutSource();
+    try testing.expectEqual(layout_source.LayoutNodeKind.element, reads.kind(reads.context, layout_source.idOf(div, .none)));
+    try testing.expectEqual(layout_source.LayoutNodeKind.document, reads.kind(reads.context, layout_source.nodeId(doc)));
+}
