@@ -17369,6 +17369,10 @@ int v8_Value_ObjectKind(Global<Value>* value) {
     HandleScope handle_scope(isolate);
     Local<Value> val = value->Get(isolate);
     if (!val->IsObject()) return 0;
+    // One of Crane's own proxies (a legacy platform object's: an
+    // HTMLCollection, a NamedNodeMap, a DOMStringMap ...) is the platform
+    // object's representation, not a Proxy exotic object: no slot here.
+    if (val->IsProxy() && isCraneProxyHandler(val.As<Proxy>()->GetHandler())) return 0;
     // IsArray (ECMAScript 7.2.2): 3. a Proxy answers IsArray of its target;
     // 3.a a revoked one throws - here it stays a proxy (w3c/webdriver-bidi#1238).
     // V8's Value::IsArray is the Array exotic object alone.

@@ -3193,8 +3193,10 @@ pub inline fn isArrayExoticObject(realm: Context, value: JSValue) bool {
 /// - `date`: [[DateValue]], `map`: [[MapData]], `set`: [[SetData]],
 ///   `weak_map`: [[WeakMapData]], `weak_set`: [[WeakSetData]],
 /// - `generator`: [[GeneratorState]] or [[AsyncGeneratorState]],
-/// - `error`: [[ErrorData]],
-/// - `proxy`: [[ProxyHandler]] and [[ProxyTarget]],
+/// - `error`: [[ErrorData]], a DOMException's too (whatwg/webidl#1421),
+/// - `proxy`: [[ProxyHandler]] and [[ProxyTarget]] - a Proxy script made;
+///   an engine's own representation of a platform object (V8's legacy
+///   platform object proxies) is a platform object, `other`,
 /// - `promise`: IsPromise ([[PromiseState]]),
 /// - `typed_array`: [[TypedArrayName]],
 /// - `array_buffer`: [[ArrayBufferData]], a SharedArrayBuffer's too.

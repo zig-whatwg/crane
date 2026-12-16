@@ -169,7 +169,7 @@ const Serializer = struct {
             to += 1;
         }
         @memcpy(result[to..][0 .. written.len - from], written[from..]);
-        invariant.check(to + written.len - from == result.len, @src());
+        invariant.assert(to + written.len - from == result.len, @src());
         return result;
     }
 
@@ -502,7 +502,7 @@ const Serializer = struct {
             // 5.8: its children, to maxDomDepth, a shadow root's only as
             // includeShadowTree says.
             const is_shadow_root = instance.implements(interfaces.ShadowRoot.State);
-            const closed = is_shadow_root and (try interfaces.ShadowRoot.get_mode(instance)) == .closed;
+            const closed = is_shadow_root and (try interfaces.ShadowRoot.get_mode(instance)) == ._closed_;
             const no_children = depths.dom == 0 or
                 (is_shadow_root and depths.shadow == .none) or
                 (depths.shadow == .open and closed);

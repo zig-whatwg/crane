@@ -80,6 +80,8 @@ test "a promise is script.PromiseRemoteValue and an error script.ErrorRemoteValu
     try expectRemote(browser, tab, "Promise.resolve(7)", .{}, "{\"type\":\"promise\"}");
     try expectRemote(browser, tab, "new Error('e')", .{}, "{\"type\":\"error\"}");
     try expectRemote(browser, tab, "new TypeError('e')", .{}, "{\"type\":\"error\"}");
+    // WebIDL: a DOMException has [[ErrorData]] (whatwg/webidl#1421).
+    try expectRemote(browser, tab, "new DOMException('m', 'AbortError')", .{}, "{\"type\":\"error\"}");
     // An Error nested in an object is one too.
     try expectRemote(browser, tab, "({ e: new RangeError('r') })", .{}, "{\"type\":\"object\",\"value\":[[\"e\",{\"type\":\"error\"}]]}");
 
@@ -180,6 +182,9 @@ test "a node carries its properties, attributes, shadow root and, to maxDomDepth
     // A node list and an HTML collection are array-likes of nodes.
     try expectRemote(browser, tab, "document.querySelectorAll('p')", .{}, "{\"type\":\"nodelist\",\"value\":[{\"type\":\"node\",\"value\":{\"nodeType\":1,\"localName\":\"p\",\"namespaceURI\":\"http://www.w3.org/1999/xhtml\",\"childNodeCount\":1,\"attributes\":{\"id\":\"x\",\"class\":\"a b\"},\"shadowRoot\":null}}]}");
     try expectRemote(browser, tab, "document.getElementsByTagName('p')", .{ .max_depth = 0 }, "{\"type\":\"htmlcollection\"}");
+    // A legacy platform object (V8 represents it behind a Proxy of Crane's
+    // own) is never a script's proxy.
+    try expectRemote(browser, tab, "document.getElementById('x').attributes", .{}, "{\"type\":\"object\"}");
     // Any other platform object: an object, with no value.
     try expectRemote(browser, tab, "document.getElementById('x').classList", .{}, "{\"type\":\"object\"}");
 }

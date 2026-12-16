@@ -14,6 +14,7 @@ const engine = @import("engine");
 
 const ffi = @import("ffi.zig");
 const support = @import("protocol_support.zig");
+const conversions = @import("conversions.zig");
 const realm_entry = @import("realm_entry.zig");
 const value_operations = @import("value_operations.zig");
 const protocol_agents = @import("protocol_agents.zig");
@@ -329,8 +330,14 @@ pub fn objectKind(realm: Context, value: JSValue) engine.ObjectKind {
     const handle = support.handleOf(value) orelse return .other;
     const entered = support.enter(realm) catch return .other;
     defer entered.leave();
-    const code = ffi.v8_Value_ObjectKind(handle);
-    return std.enums.fromInt(engine.ObjectKind, code) orelse .other;
+    const kind = std.enums.fromInt(engine.ObjectKind, ffi.v8_Value_ObjectKind(handle)) orelse .other;
+    if (kind != .other) return kind;
+    // WebIDL (whatwg/webidl#1421): a DOMException has an [[ErrorData]]
+    // internal slot - the predicate Error.isError reads for an API wrapper.
+    if (conversions.platformObjectOf(handle)) |instance| {
+        if (conversions.isDOMExceptionInstance(instance)) return .@"error";
+    }
+    return .other;
 }
 
 /// A Map's entries or a Set's values as a new Array: V8's Map::AsArray /
