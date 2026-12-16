@@ -150,6 +150,27 @@ A nightly is the same program under the name `crane-nightly`. On start it prints
 
 A release and a nightly listen on the same default ports, so to run both at once give one of them others: `--remote-debugging-port=0 --mcp-port=0` takes any free ports and prints them.
 
+### Dumping a page: HTML or Markdown
+
+```bash
+crane --dump-dom https://example.com                      # the HTML, as Chrome's headless --dump-dom
+crane --html-dump=markdown https://example.com            # the page as Markdown
+crane --html-dump=markdown --html-markdown-mode=fit URL   # the main content only
+```
+
+With `--html-dump=<formats>` (`html` and/or `markdown`, comma-separated; `--dump-dom` is `--html-dump=html`) Crane opens no listener: it loads the page, waits for its load event, prints the document in each format, in the order given, and exits. With two formats each starts with a line `<!-- crane html-dump: <format> -->`. The browser console takes the same switches.
+
+The Markdown is built directly from the live DOM after the page's scripts have run - no HTML is serialized and converted. It walks the flat tree (shadow roots, open and closed, with their slotted content), skips what computed style hides (`display: none`, `visibility: hidden`, `content-visibility: hidden`) and the `hidden`, `inert` and `aria-hidden="true"` elements, keeps or collapses white space as computed `white-space` says, and leaves out scripts, styles, form controls and embeds. Links and images are absolute URLs with tracking parameters (`utm_*`, `fbclid`, `gclid`, ...) removed. Headings, lists (task lists from checkbox state), block quotes, fenced code (its language read from the markup: `data-lang`, `language-x`/`lang-x`/`highlight-source-x`/`brush: x` classes, a language caption), GFM tables (layout tables unwrapped), emphasis, strikethrough and MathML's TeX come out as CommonMark with GitHub's extensions.
+
+| Switch | |
+|---|---|
+| `--html-dump-selector=<css>` | only the first element the selector matches (an error when none does) |
+| `--html-dump-max-bytes=<n>` | cut each dump at about `n` bytes, at a line end, and add a `[truncated]` line |
+| `--html-markdown-mode=raw\|fit` | `raw` (default): everything a reader sees; `fit`: also drops page chrome - `nav`, `footer`, `aside`, a `header` outside `article`/`main`, small search and login forms, dialogs, chrome landmark roles - keeping the page's first `h1` (or its title); if that would drop most of the text, the page is printed raw and stderr says so |
+| `--html-markdown-links=inline\|references\|none` | `[text](url)`, numbered references listed at the end, or the text alone |
+| `--html-markdown-images=keep\|alt\|none` | `![alt](src)`, the alt text, or nothing |
+| `--html-markdown-front-matter` | a YAML header: `title`, `url`, `canonical`, `lang`, `description` |
+
 ### MCP for AI agents
 
 Crane's MCP server matches `chrome-devtools-mcp`'s tools, in the browser's own process - no Node.js and no separate Chrome.
@@ -235,6 +256,10 @@ claude mcp add --transport http crane http://127.0.0.1:9223/mcp \
 url = "http://127.0.0.1:9223/mcp"
 bearer_token_env_var = "CRANE_MCP_TOKEN"
 ```
+
+#### Page content as Markdown
+
+`get_page_markdown` is a Crane addition (chrome-devtools-mcp has no tool that returns a page's content): the selected page, or `pageId`'s, as Markdown, read from the live DOM at the moment of the call - the same Markdown `--html-dump=markdown` prints for the page and mode. `mode` is `content` (default: the main content, as `--html-markdown-mode=fit`) or `full` (everything a reader sees, as `raw`); `uid` (from `take_snapshot`) or `selector` scope it to one element; `maxBytes` (default 100000) cuts it with a `[truncated]` line. Its result carries `structuredContent` with `url`, `title`, `bytes`, `truncated` and `mode`. It is in Crane's own `content` category, on by default; `--no-category-content` turns it off.
 
 #### Element input
 
