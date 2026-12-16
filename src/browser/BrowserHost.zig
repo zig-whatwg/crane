@@ -154,6 +154,47 @@ pub const BrowserHost = struct {
         self.allocator.destroy(self);
     }
 
+    /// End the Browser's pages for good, as a browser terminates its
+    /// renderer processes at shutdown: Chrome's browser process never waits
+    /// for a page's script then - headless Chrome's SIGINT handler destroys
+    /// its browser contexts on the UI thread (headless/lib/browser/
+    /// headless_browser_main_parts_posix.cc BrowserShutdownHandler ->
+    /// HeadlessBrowserImpl::Shutdown), and each renderer process is
+    /// terminated, its script with it (content/browser/
+    /// child_process_launcher.cc ~ChildProcessLauncher ->
+    /// ForceNormalProcessTerminationSync: process.Terminate(
+    /// RESULT_CODE_NORMAL_EXIT), never counted a crash; chromium
+    /// 354778f756b8). The Browser's agent is killed (engine.killAgent): the
+    /// script running now ends - a microtask checkpoint with it - and no
+    /// task, timer, microtask or engine task of the pages runs again; a
+    /// dialog or debugger pause ends unanswered. The Browser's thread then
+    /// leaves its loop at once and ends the Browser, as after a crash (GH
+    /// #418) but announcing none: every command still queued, or posted
+    /// later, is dropped (error.BrowserGone), so the stop commands of a
+    /// shutdown - a DevTools session's uninstall, a listener's removal,
+    /// `stop` - return at once, however busy the page was (GH #161: the
+    /// daemon took 16-42 s to exit on SIGINT under a page that saturated
+    /// its thread). `stop` still follows, to join the thread and free the
+    /// host. Any thread; returns at once; a no-op once the Browser has
+    /// ended. On an engine without agent_kill, the running script is
+    /// aborted and the loop stops at its next task boundary.
+    pub fn endPages(self: *BrowserHost) void {
+        invariant.assert(!self.isBrowserThread(), @src());
+        if (!self.script_abort.kill()) return;
+        // A pause the Browser's thread waits in - a dialog, the debugger, a
+        // CPU throttle's debt - ends now: it reads the agent killed.
+        {
+            self.lockEnd();
+            defer self.unlockEnd();
+            if (self.pause) |p| {
+                p.interruptThrottle();
+                p.notify();
+            }
+        }
+        // And a loop that sleeps wakes to see it.
+        if (self.sink) |sink| sink.notify();
+    }
+
     /// Wait until the Browser has ended on its thread - a Browser that
     /// crashed ends there by itself (GH #418) - and with it everything it
     /// held: its tabs, its sessions, its profile directory's lock. For a
@@ -821,8 +862,12 @@ pub const BrowserHost = struct {
         // This thread's goal (`goalMet`: readiness waits, the stop command)
         // moves only with the loop's tasks and posts: an idle turn sleeps to
         // the loop's next wake-up, as every loop's does (GH #138, #201).
-        // Aborts may reach the agent from now on, until it is retired below.
-        if (b.agent) |agent| self.script_abort.publish(agent, loop.browser_clock);
+        // Aborts may reach the agent from now on, until it is retired below,
+        // and so may the host's kill (`endPages`).
+        if (b.agent) |agent| {
+            self.script_abort.publish(agent, loop.browser_clock);
+            self.script_abort.publishKill(&b.agent_host.killed);
+        }
         self.scope = b.scope;
         self.pause = b.scope.of(runtime.BrowserPause) catch null;
         // A dialog that opens ends the waits of its tab's callers (WebDriver:
@@ -848,6 +893,9 @@ pub const BrowserHost = struct {
         // Target.targetCrashed); then the Browser ends below, as at a stop:
         // no script of it runs, everything it held is freed, and the
         // commands still queued or posted later are dropped (BrowserGone).
+        // The host's kill (`endPages`: a shutdown, GH #161) ends it the same
+        // way and announces nothing: a renderer terminated at shutdown is
+        // no crash (Chrome's RESULT_CODE_NORMAL_EXIT).
         if (b.crashed()) |reason| {
             self.crash.store(@as(u8, @backingInt(reason)) + 1, .release);
             _ = b.announceCrash();
@@ -1134,6 +1182,11 @@ pub const ScriptAbort = struct {
     /// Under `lock`.
     since: [max_requests]i64 = undefined,
     count: usize = 0,
+    /// The agent's host's killed flag (AgentHost.killed), which `kill` sets
+    /// before it asks the engine's kill: the Browser's loop reads it at
+    /// every task boundary. Published with the agent by a host that may kill
+    /// it (BrowserHost); retired with it. Under `lock`.
+    killed: ?*std.atomic.Value(bool) = null,
 
     /// Whichever tab's script runs.
     pub const any_tab: u64 = 0;
@@ -1175,14 +1228,44 @@ pub const ScriptAbort = struct {
         self.clock = clock;
     }
 
+    /// The Browser's thread, after `publish`: the agent's host's killed
+    /// flag, for `kill`.
+    pub fn publishKill(self: *ScriptAbort, killed: *std.atomic.Value(bool)) void {
+        self.acquire();
+        defer self.release();
+        self.killed = killed;
+    }
+
     /// The Browser's thread, before its agent goes: no request reaches it
     /// once this returns, and none still pending is honoured.
     pub fn retire(self: *ScriptAbort) void {
         self.acquire();
         defer self.release();
         self.agent = null;
+        self.killed = null;
         self.clock = .real;
         self.count = 0;
+    }
+
+    /// Any thread: end the agent for good (BrowserHost.endPages) - its
+    /// host's killed flag first, which the agent's loop and pauses read,
+    /// then the engine's kill (engine.killAgent), which ends the script
+    /// running now and every later one. On an engine without agent_kill,
+    /// the running script is aborted (abortRunningScript) and the loop stops
+    /// at its next task boundary. False when there is no agent (not yet, or
+    /// no more): nothing was done.
+    pub fn kill(self: *ScriptAbort) bool {
+        self.acquire();
+        defer self.release();
+        const agent = self.agent orelse return false;
+        if (self.killed) |flag| flag.store(true, .release);
+        self.count = 0;
+        if (comptime engine.capabilities.agent_kill != .unsupported) {
+            engine.killAgent(agent);
+        } else if (comptime engine.capabilities.script_abort != .unsupported) {
+            engine.abortRunningScript(agent);
+        }
+        return true;
     }
 
     /// Any thread: ask for `tab` and interrupt the agent's running script

@@ -665,11 +665,11 @@ pub const Browser = struct {
         // tasks, and its fetches, which the loop pumps.
         event_loop.deferred_teardown = &agent_host.deferred_teardown;
         event_loop.fetches = &agent_host.fetches;
-        // The agent killed at its memory limit: the loop runs and waits for
-        // nothing more, nor does a pause that runs session messages (GH
-        // #418; `crashed`).
-        event_loop.memory_limit_exceeded = &agent_host.memory_limit_exceeded;
-        if (scope.of(runtime.BrowserPause)) |pause| pause.agent_killed = &agent_host.memory_limit_exceeded else |_| {}
+        // The agent killed - at its memory limit (GH #418; `crashed`), or by
+        // its host at shutdown (BrowserHost.endPages, GH #161): the loop runs
+        // and waits for nothing more, nor does a pause.
+        event_loop.agent_killed = &agent_host.killed;
+        if (scope.of(runtime.BrowserPause)) |pause| pause.agent_killed = &agent_host.killed else |_| {}
         // The Browser's heap: its quarantine runs while the loop runs a
         // task, and its empty spans go back when the loop is idle
         // (allocator-hardening batch A).

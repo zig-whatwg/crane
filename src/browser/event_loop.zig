@@ -176,16 +176,19 @@ pub const EventLoop = struct {
     fetches: ?*AgentFetches = null,
     /// The fetches whose network wakes this loop's sink (`wireFetches`).
     wired_fetches: ?*AgentFetches = null,
-    /// HTML 8.1.4.5: the agent's script reached its memory limit and the
-    /// engine killed it (the host's AgentHost.memory_limit_exceeded, set by
-    /// HostHooks.scriptExceededMemoryLimit; GH #418). Once it is set the
-    /// loop runs nothing more - no task, timer, engine task or rendering
-    /// step - and waits for nothing: read after every task and checkpoint
-    /// and before every wait (`agentKilled`), so a killed script that unwinds
-    /// into a turn ends the turn at once and the host's spin sees the crash
-    /// (Browser.crashed). What is still queued goes with the loop's end,
-    /// dropped. Null for a loop whose host keeps no such flag.
-    memory_limit_exceeded: ?*const std.atomic.Value(bool) = null,
+    /// The agent is killed for good (the host's AgentHost.killed): HTML
+    /// 8.1.4.5, its script reached its memory limit and the engine killed it
+    /// (HostHooks.scriptExceededMemoryLimit; GH #418) - or its host ended it
+    /// at shutdown (engine.killAgent, BrowserHost.endPages; GH #161), as a
+    /// browser terminates a renderer. Once it is set the loop runs nothing
+    /// more - no task, timer, engine task or rendering step - and waits for
+    /// nothing: read after every task and checkpoint and before every wait
+    /// (`agentKilled`), so a killed script that unwinds into a turn ends the
+    /// turn at once and the host's spin sees it (error.RendererCrashed; only
+    /// the memory limit is a crash, Browser.crashed). What is still queued
+    /// goes with the loop's end, dropped. Null for a loop whose host keeps
+    /// no such flag.
+    agent_killed: ?*const std.atomic.Value(bool) = null,
     /// A timer callback's script killed the agent, as `afterTimerTask`'s
     /// check found: the timer poll running now stops (`killedAfterTimer`
     /// reads it, so a callback costs one load of the flag; GH #418).
@@ -1392,9 +1395,10 @@ pub const EventLoop = struct {
     }
 
     /// Whether the loop's agent is killed - its script reached its memory
-    /// limit (`memory_limit_exceeded`): one load, at every task boundary.
+    /// limit, or its host ended it (`agent_killed`): one load, at every task
+    /// boundary.
     pub inline fn agentKilled(self: *const Self) bool {
-        const flag = self.memory_limit_exceeded orelse return false;
+        const flag = self.agent_killed orelse return false;
         return flag.load(.acquire);
     }
 
@@ -3090,7 +3094,7 @@ test "a posted batch drops its rest once a task in it kills the agent: none of i
     var loop = try testLoop();
     defer loop.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
-    loop.memory_limit_exceeded = &killed;
+    loop.agent_killed = &killed;
     var log: std.ArrayListUnmanaged(u8) = .empty;
     defer log.deinit(testing.allocator);
     var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
@@ -3111,7 +3115,7 @@ test "the steps between tasks stop once one of them kills the agent: the urgent 
     var loop = try testLoop();
     defer loop.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
-    loop.memory_limit_exceeded = &killed;
+    loop.agent_killed = &killed;
     var log: std.ArrayListUnmanaged(u8) = .empty;
     defer log.deinit(testing.allocator);
     var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
@@ -3131,7 +3135,7 @@ test "a timer callback that kills the agent ends the poll: no urgent post runs a
     var loop = try testLoop();
     defer loop.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
-    loop.memory_limit_exceeded = &killed;
+    loop.agent_killed = &killed;
     const timers = try TimerManager.init(testing.allocator);
     defer timers.deinit();
     var log: std.ArrayListUnmanaged(u8) = .empty;
