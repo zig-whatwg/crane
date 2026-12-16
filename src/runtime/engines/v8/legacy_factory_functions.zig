@@ -33,6 +33,7 @@ const std = @import("std");
 const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const v8 = @import("ffi.zig");
 const conv = @import("conversions.zig");
 const interface = @import("interface.zig");
@@ -309,14 +310,12 @@ fn construct(comptime kind: Kind, isolate: *v8.Isolate, context: *v8.Context, in
             // "selected" and the empty string.
             if (default_selected) try interfaces.Element.call_setAttribute(option, runtime.DOMString.initInterned("selected"), .{ .domstring = runtime.DOMString.initEmpty() });
             // Step 6: set selectedness to `selected` - "even if defaultSelected
-            // is true". A clean option's selectedness follows the `selected`
-            // attribute, which step 5 has just made equal to defaultSelected,
-            // so it is already right when the two agree. When they differ the
-            // `selected` setter records it. Deviation: that setter also sets
-            // the option's dirtiness, which step 6 does not, and no interface
-            // sets one without the other - the difference shows only if the
-            // `selected` content attribute changes afterwards.
-            if (selected != default_selected) try interfaces.HTMLOptionElement.set_selected(option, selected);
+            // is true" - and nothing else: the option stays clean, so a later
+            // change of its `selected` content attribute still reaches its
+            // selectedness (the `selected` IDL setter would make it dirty).
+            // No IDL member does this alone: the hook HTMLOptionElement
+            // installs in dom.form_controls.
+            try dom.form_controls.setOptionSelectedness(option, selected);
             return option;
         },
     };
