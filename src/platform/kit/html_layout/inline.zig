@@ -545,7 +545,17 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
                         s.x0 = @min(s.x0, p.x);
                         s.x1 = @max(s.x1, x1);
                     }
-                    if (p.kind == .word or p.kind == .space) {
+                    if (p.kind == .forced_break and tree.get(p.box).kind == .line_break) {
+                        // A <br>'s own fragment: zero wide where the line's
+                        // content ends, its font's content area tall - Blink
+                        // lays a <br> out as a LayoutBR, a text of one
+                        // newline (layout_br.cc), Gecko as a BRFrame at the
+                        // line's end (BRFrame.cpp), WebKit as a
+                        // RenderLineBreak (RenderLineBreak.cpp); each
+                        // reports that box from getClientRects.
+                        try spans.append(ctx.arena, .{ .box = p.box, .line = li, .x0 = p.x, .x1 = p.x, .starts = true, .ends = true });
+                        text_span = null;
+                    } else if (p.kind == .word or p.kind == .space) {
                         if (text_span) |ts| if (spans.items[ts].box == p.box) {
                             spans.items[ts].x1 = @max(spans.items[ts].x1, x1);
                             continue;
