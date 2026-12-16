@@ -97,6 +97,10 @@ pub const NavigateRequest = struct {
     /// transitionType; joint_history.NavigationEntryRecord, user agent data
     /// never read by HTML). Null: typed.
     page_transition: ?@import("../navigation/joint_history.zig").NavigationEntryRecord.Transition = null,
+    /// A "browser UI" navigation's own request headers, the embedder's
+    /// (dom.top_level_traversables.NavigateOptions.request_headers): on this
+    /// navigation's request and its redirects only. BORROWED for the call.
+    request_headers: []const @import("fetch").algorithms.http_fetch.ExtraHeader = &.{},
 };
 
 /// An engine context this integration made for a content navigable it no

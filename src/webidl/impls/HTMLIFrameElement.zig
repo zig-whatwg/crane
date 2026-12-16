@@ -993,7 +993,46 @@ pub const NavigateOptions = struct {
     /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
     /// Null: typed for a "browser UI" navigation, as the address bar's.
     page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
+    /// A host's own navigation (user involvement "browser UI") may add
+    /// headers to its request alone (dom.top_level_traversables
+    /// .NavigateOptions.request_headers; GitHub #465). BORROWED for the call:
+    /// the record keeps its own copy.
+    request_headers: []const RequestHeader = &.{},
 };
+
+/// One header a host adds to its navigation's request: fetch's name/value
+/// pair.
+const RequestHeader = fetch_mod.algorithms.http_fetch.ExtraHeader;
+
+/// `headers`, names and values copied: OWNED by `allocator`
+/// (`freeRequestHeaders`).
+fn copyRequestHeaders(allocator: std.mem.Allocator, headers: []const RequestHeader) std.mem.Allocator.Error![]RequestHeader {
+    const copy = try allocator.alloc(RequestHeader, headers.len);
+    var made: usize = 0;
+    errdefer {
+        freeRequestHeaderStrings(allocator, copy[0..made]);
+        allocator.free(copy);
+    }
+    for (headers, copy) |header, *to| {
+        const name = try allocator.dupe(u8, header.name);
+        errdefer allocator.free(name);
+        to.* = .{ .name = name, .value = try allocator.dupe(u8, header.value) };
+        made += 1;
+    }
+    return copy;
+}
+
+fn freeRequestHeaderStrings(allocator: std.mem.Allocator, headers: []const RequestHeader) void {
+    for (headers) |header| {
+        allocator.free(header.name);
+        allocator.free(header.value);
+    }
+}
+
+fn freeRequestHeaders(allocator: std.mem.Allocator, headers: []RequestHeader) void {
+    freeRequestHeaderStrings(allocator, headers);
+    allocator.free(headers);
+}
 
 /// Where a traversal's population reports its end: the traversable's
 /// Browser's list (it outlives every browsing context on it, and so every
@@ -1102,6 +1141,11 @@ const Navigation = struct {
     /// referrer" for the source document): its URL, or null for no
     /// referrer. Owned.
     referrer: ?[]u8 = null,
+    /// A host's own request headers for this navigation alone
+    /// (NavigateOptions.request_headers): set on its request and kept
+    /// through its redirects. Owned (`copyRequestHeaders`), freed with the
+    /// record on every way the navigation ends.
+    request_headers: ?[]RequestHeader = null,
     /// The user navigated from the browser's UI (userInvolvement "browser
     /// UI"), which no self-referential URL bound applies to.
     browser_initiated: bool = false,
@@ -1290,6 +1334,7 @@ const Navigation = struct {
         if (self.initiator_origin) |record| record.release();
         if (self.request_origin) |o| self.allocator.free(o);
         if (self.referrer) |r| self.allocator.free(r);
+        if (self.request_headers) |headers| freeRequestHeaders(self.allocator, headers);
         if (self.initiator_policy_container) |*container| container.deinit();
         if (self.javascript_policy_container) |*container| container.deinit();
         if (self.traversal_policy_container) |*container| container.deinit();
@@ -2241,6 +2286,11 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     if (source == null and options.referrer_document == null) if (options.referrer_url) |referrer| {
         record.referrer = allocator.dupe(u8, referrer) catch null;
     };
+    // A host's own request headers, for this navigation's request alone
+    // ([rulings md1-9 G5, md1-12]): the record's copy, freed with it.
+    if (options.user_involvement == .browser_ui and options.request_headers.len > 0) {
+        record.request_headers = copyRequestHeaders(allocator, options.request_headers) catch null;
+    }
     // Step 2's source snapshot params, as the record keeps them: its source
     // policy container a clone of sourceDocument's policy container.
     if (source) |snapshot| {
@@ -8097,6 +8147,7 @@ fn navigateFromIntegration(integration: *IFrameIntegration, url: []const u8, req
         .referrer_url = request.referrer_url,
         .started_navigation_id = request.started_navigation_id,
         .page_transition = request.page_transition,
+        .request_headers = request.request_headers,
     });
 }
 
@@ -10426,6 +10477,7 @@ fn navigateHostTraversable(record: *anyopaque, url: []const u8, options: dom_mod
         .referrer_policy = options.referrer_policy,
         .started_navigation_id = options.started_navigation_id,
         .page_transition = options.transition,
+        .request_headers = options.request_headers,
     });
 }
 

@@ -81,7 +81,18 @@ pub const NavigateOptions = struct {
     /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
     /// Null: typed, the address bar's.
     transition: ?PageTransition = null,
+    /// Headers the embedder adds to this navigation's request alone - not to
+    /// its document's later requests - each replacing a same-name header
+    /// before main fetch adds its defaults, and kept through its redirects:
+    /// Chrome's LoadURLParams.extra_headers, Gecko's LoadURIOptions.headers,
+    /// WebKit's loadRequest with its NSURLRequest's headers (GitHub #465:
+    /// the CLI's --html-markdown-negotiate asks for Markdown with an Accept
+    /// header; [rulings md1-9 G5, md1-12]). BORROWED for the call.
+    request_headers: []const RequestHeader = &.{},
 };
+
+/// One header of `NavigateOptions.request_headers`: fetch's name/value pair.
+pub const RequestHeader = @import("fetch").algorithms.http_fetch.ExtraHeader;
 
 /// What HTMLIFrameElement supplies.
 pub const Implementation = struct {
