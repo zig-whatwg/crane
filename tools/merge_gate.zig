@@ -2859,13 +2859,6 @@ pub const FloorRetired = struct {
     }
 };
 
-/// STUB (red commit).
-pub fn suiteDir(arena: Allocator, suite: []const u8) ?struct { prefix: []const u8, only_test_files: bool } {
-    _ = arena;
-    _ = suite;
-    return null;
-}
-
 /// The top-level test blocks of a Zig file: lines that start (at column 0)
 /// with `test "`. A count, not a parse (lane mgfix2): an indented `test "`
 /// (inside a struct), a comment or a `test name {` is not one.
