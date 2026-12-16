@@ -362,6 +362,12 @@ pub export fn crane_process_shutdown() callconv(.c) void {}
 pub export fn crane_browser_create(options: ?*const BrowserOptions, out: ?*?*CBrowser) callconv(.c) Status {
     const result = out orelse return .invalid_argument;
     result.* = null;
+    // crane_process_init comes first (crane.h): the C API never starts the
+    // process itself, as Browser.init does for a Zig host - that start would
+    // skip what crane_process_init does before the embedder's first thread
+    // (engine.initializeBeforeThreadCreation). Until GitHub #539 it did, and
+    // CRANE_ERR_PROCESS_NOT_STARTED was never returned.
+    if (@import("dom").process_start.get().phase != .running) return .process_not_started;
     // Only the fields the caller's struct_size covers: an older embedder's
     // struct is shorter, and what it lacks keeps its default.
     var o: BrowserOptions = .{ .struct_size = @sizeOf(BrowserOptions) };
