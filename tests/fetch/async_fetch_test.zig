@@ -187,29 +187,36 @@ fn refusedConnectionEndsWithNetworkError(port: u16) !void {
     try testing.expect(recorder.network_error);
 }
 
-/// A port nothing answers on, and nothing else can take while the test
-/// holds it (GH #509): a socket bound to 127.0.0.1 on a port the kernel
-/// picks, never listening - a connection to it is refused (a reset), and no
-/// other socket can bind the port before `close`. A fixed port is not one:
-/// 59999 lies in the ephemeral range on Linux and macOS, where any parallel
-/// process's listener or client may hold it.
+/// A loopback port nothing listens on when the request is made (GH #509):
+/// the first one from 20000 up that this test can bind - so no socket was
+/// bound to it a moment before - closed again before the request. It lies
+/// below every ephemeral range (Linux hands out 32768-60999, macOS
+/// 49152-65535), so no other process's port-0 listener and no connection's
+/// own source port can land on it; the fixed 59999 the test used lies inside
+/// both, where any parallel process's listener or client may hold it. Not
+/// held while the request is made: on macOS a SYN to a port whose socket is
+/// bound but not listening is dropped, not refused. tests/fetch/
+/// network_integration_test.zig refusingPort, and its lesson,
+/// testing-a-refused-port-is-one-you-just-closed-below-the-ephemeral-range.md.
 const RefusedPort = struct {
-    fd: std.c.fd_t,
     port: u16,
 
     fn open() !RefusedPort {
-        const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
-        if (fd < 0) return error.SocketFailed;
-        errdefer _ = std.c.close(fd);
-        var address: std.c.sockaddr.in = .{ .port = 0, .addr = std.mem.nativeToBig(u32, 0x7f000001) };
-        if (std.c.bind(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) != 0) return error.BindFailed;
-        var length: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
-        if (std.c.getsockname(fd, @ptrCast(&address), &length) != 0) return error.GetsocknameFailed;
-        return .{ .fd = fd, .port = std.mem.bigToNative(u16, address.port) };
+        var port: u16 = 20000;
+        while (port < 30000) : (port += 1) {
+            const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(port) };
+            const socket = address.bind(testing.io, .{ .mode = .stream, .protocol = .tcp }) catch |err| switch (err) {
+                error.AddressInUse => continue,
+                else => return err,
+            };
+            socket.close(testing.io);
+            return .{ .port = port };
+        }
+        return error.NoFreeLoopbackPort;
     }
 
     fn close(self: *RefusedPort) void {
-        _ = std.c.close(self.fd);
+        _ = self;
     }
 };
 
