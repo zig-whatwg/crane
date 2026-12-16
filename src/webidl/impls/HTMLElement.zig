@@ -27,9 +27,6 @@ const dom = @import("dom");
 // which Element installs); written through dom.element_attributes.
 const element_data = dom.element_data;
 
-// Platform layout backend for CSSOM View metrics
-const layout_backend = @import("platform").layout_backend;
-
 pub const State = HTMLElement.State;
 
 pub const ImplError = error{
@@ -378,47 +375,65 @@ pub fn get_scrollParent(instance: *runtime.Instance) anyerror!?*runtime.Instance
 // Spec: https://drafts.csswg.org/cssom-view/#extensions-to-the-htmlelement-interface
 // =============================================================================
 
-/// Getter for offsetParent
+/// Getter for offsetParent (CSSOM View 7): the renderer's answer
+/// (layoutBox's offset_parent, docs/platform-protocol.md 6.9) - null with no
+/// box, for the root, the body and a fixed box, and always with no
+/// renderer. Steps 1-2's closed-shadow-hidden test is the DOM's: an ancestor
+/// in a shadow tree the element cannot see is not its offsetParent
+/// (dom.retarget, as Blink's HTMLElement::unclosedOffsetParent).
 /// Spec: https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent
 pub fn get_offsetParent(instance: *runtime.Instance) anyerror!?*runtime.Instance {
-    // Would need layout backend to determine this properly
-    // The offsetParent is the nearest positioned ancestor
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return null;
+    const box = @import("html").layout_reads.layoutBox(instance) orelse return null;
+    const parent = dom.layout_source.nodeOf(instance, box.offset_parent) orelse return null;
+    return dom.retarget.retargetAgainst(parent, instance);
 }
 
-/// Getter for offsetTop
+/// Getter for offsetTop (CSSOM View 7): the border edge's y relative to the
+/// offsetParent's padding edge (or the initial containing block), the
+/// renderer's; 0 for the body and with no box.
 /// Spec: https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsettop
 pub fn get_offsetTop(instance: *runtime.Instance) anyerror!i32 {
-    // Requires layout computation
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = @import("html").layout_reads.layoutBox(instance) orelse return 0;
+    return rounded(box.offset.y);
 }
 
-/// Getter for offsetLeft
+/// Getter for offsetLeft (CSSOM View 7): as offsetTop, for the left edge.
 /// Spec: https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetleft
 pub fn get_offsetLeft(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = @import("html").layout_reads.layoutBox(instance) orelse return 0;
+    return rounded(box.offset.x);
 }
 
-/// Getter for offsetWidth
+/// Getter for offsetWidth (CSSOM View 7): the border boxes' bounding box.
 /// Spec: https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetwidth
 pub fn get_offsetWidth(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = @import("html").layout_reads.layoutBox(instance) orelse return 0;
+    return rounded(box.offset.width);
 }
 
-/// Getter for offsetHeight
+/// Getter for offsetHeight (CSSOM View 7): as offsetWidth.
 /// Spec: https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetheight
 pub fn get_offsetHeight(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = @import("html").layout_reads.layoutBox(instance) orelse return 0;
+    return rounded(box.offset.height);
+}
+
+/// A CSS px value as a long: rounded to the nearest, as Blink's
+/// HTMLElement::offset* round their LayoutUnit (Element::OffsetLeft and
+/// siblings call AdjustForAbsoluteZoom::AdjustLayoutUnit then Round).
+fn rounded(value: f64) i32 {
+    if (!std.math.isFinite(value)) return 0;
+    return @intFromFloat(std.math.clamp(@round(value), @as(f64, std.math.minInt(i32)), @as(f64, std.math.maxInt(i32))));
 }
 
 // =============================================================================

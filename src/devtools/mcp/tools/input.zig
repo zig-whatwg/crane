@@ -184,11 +184,49 @@ test "the locator's timeout: DEFAULT_TIMEOUT times the CPU throttling rate, plus
     try std.testing.expectEqual(@as(usize, 2), jsLength("\u{1F600}"));
 }
 
-/// `click_at` (`--experimentalVision`): coordinate-based clicks require a
-/// renderer/layout engine to hit-test screen coordinates (design §4 & §6).
+/// `click_at` (`--experimentalVision`): chrome-devtools-mcp's clickAt -
+/// Puppeteer's `page.mouse.click(x, y, {clickCount})` inside
+/// waitForEventsAfterAction: Input.dispatchMouseEvent's mouseMoved to the
+/// point, then a press and a release per click, the n-th with clickCount n
+/// (puppeteer-core CdpMouse.click). The point is hit-tested by the
+/// platform's renderer (CDP Input's hitAt; the D7 reversal, GitHub #511):
+/// with the HTML headless renderer's approximate layout, the estimated
+/// boxes; with no renderer at all, nothing is at any point.
 fn clickAt(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
-    _ = .{ args, page, response };
-    return ctx.fail("click_at is not supported by Crane's MCP server: Crane is headless and has no renderer or layout to hit-test screen coordinates.", .{});
+    const target = page.?;
+    const x = registry.numberArg(args, "x") orelse 0;
+    const y = registry.numberArg(args, "y") orelse 0;
+    const dbl_click = registry.boolArg(args, "dblClick") orelse false;
+    const include_snapshot = registry.boolArg(args, "includeSnapshot") orelse false;
+
+    const ClickAt = struct {
+        page: *Page,
+        x: f64,
+        y: f64,
+        count: u32,
+
+        pub fn run(self: @This(), c: *Context) !void {
+            sendInterruptible(c, self.page, "Input.dispatchMouseEvent", try std.fmt.allocPrint(c.arena, "{{\"type\":\"mouseMoved\",\"x\":{d},\"y\":{d},\"button\":\"none\"}}", .{ self.x, self.y })) catch |err| switch (err) {
+                error.DialogAborted => return,
+                else => return err,
+            };
+            var n: u32 = 1;
+            while (n <= self.count) : (n += 1) {
+                for ([_][]const u8{ "mousePressed", "mouseReleased" }) |kind| {
+                    const params = try std.fmt.allocPrint(c.arena, "{{\"type\":\"{s}\",\"x\":{d},\"y\":{d},\"button\":\"left\",\"clickCount\":{d}}}", .{ kind, self.x, self.y, n });
+                    sendInterruptible(c, self.page, "Input.dispatchMouseEvent", params) catch |err| switch (err) {
+                        error.DialogAborted => return,
+                        else => return err,
+                    };
+                }
+            }
+        }
+    };
+
+    const result = try wait.afterAction(ctx, target, .{}, ClickAt{ .page = target, .x = x, .y = y, .count = if (dbl_click) 2 else 1 });
+    try response.line(if (dbl_click) "Successfully double clicked at the coordinates" else "Successfully clicked at the coordinates", .{});
+    response.wait_result = result.forResponse();
+    if (include_snapshot and target.dialog == null) response.snapshot = try snapshot_tools.capture(ctx, target, false);
 }
 
 // ============================================================================

@@ -621,7 +621,7 @@ pub fn get_y(instance: *runtime.Instance) anyerror!i32 {
 /// Blink's HTMLImageElement::x reads its layout object's
 /// LocalToAbsolutePoint(kIgnoreTransforms) (chromium/chromium 1509ea574,
 /// third_party/blink/renderer/core/html/html_image_element.cc). With no
-/// `layout` capability - every platform Crane builds - the img has no box.
+/// `layout` capability (`-Dplatform-without=layout`) the img has no box.
 ///
 /// With a renderer: the first client rect's origin - the first fragment's
 /// border box in viewport coordinates, which is the initial containing
@@ -1275,6 +1275,21 @@ fn makeImageRequest(instance: *runtime.Instance, internal: *InternalState, url: 
     }
 }
 
+/// The img's natural size moved - its current request became completely
+/// available (or broken) - which no layout input revision sees: the
+/// renderer lays the document out again on its next read (protocol 6.9
+/// invalidateLayout, as Blink's LayoutImage::ImageChanged sets
+/// NeedsLayout; GitHub #511).
+fn naturalSizeChanged(instance: *runtime.Instance) void {
+    if (platform.capabilities.layout == .unsupported) {
+        return;
+    } else {
+        const browser = @import("html").platform_state.of(instance.ctx) orelse return;
+        const document = (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
+        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(instance), .attribute);
+    }
+}
+
 /// The task's first half, for update `generation`: apply `outcome` to the
 /// requests (step 27's tasks; steps 11 and 13's). Returns whether the
 /// event fires.
@@ -1295,6 +1310,7 @@ fn applyOutcome(instance: *runtime.Instance, internal: *InternalState, generatio
             internal.current.forgetImage(internal.allocator);
             internal.current.image = image;
             internal.current.state = .completely_available;
+            naturalSizeChanged(instance);
             // Step 27's final task, before load: add the image under the
             // request's snapshotted key, with ignore-higher-layer-caching.
             if (internal.current.cors == .none or internal.current.origin != null) {
@@ -1325,6 +1341,7 @@ fn applyOutcome(instance: *runtime.Instance, internal: *InternalState, generatio
             internal.abortPending();
             internal.current.forgetImage(internal.allocator);
             internal.current.state = .broken;
+            naturalSizeChanged(instance);
             settleDecodes(instance, internal, .reject_all);
             return true;
         },

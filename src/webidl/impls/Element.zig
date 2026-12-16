@@ -883,40 +883,41 @@ pub fn get_scrollLeft(instance: *runtime.Instance) anyerror!f64 {
     return interfaces.Window.get_scrollX(window);
 }
 
-/// Getter for scrollWidth
-/// CSSOM View §3.1 - Returns scroll width of element
-/// Returns 0 for non-rendered elements (no layout engine)
+/// Getter for scrollWidth (CSSOM View 6): the width of the element's
+/// scrolling area - the renderer's (layoutBox's scroll_width: the padding
+/// box and the scrollable overflow; the viewport's scrolling area for the
+/// root) - 0 with no box.
 pub fn get_scrollWidth(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = clientBox(instance) orelse return 0;
+    return roundedLength(box.scroll_width);
 }
 
-/// Getter for scrollHeight
-/// CSSOM View §3.1 - Returns scroll height of element
-/// Returns 0 for non-rendered elements (no layout engine)
+/// Getter for scrollHeight (CSSOM View 6): as scrollWidth, for the height.
 pub fn get_scrollHeight(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = clientBox(instance) orelse return 0;
+    return roundedLength(box.scroll_height);
 }
 
-/// Getter for clientTop
-/// CSSOM View §3.1 - Returns top border width
-/// Returns 0 for non-rendered elements (no layout engine)
+/// Getter for clientTop (CSSOM View 6): the top border's width (and a
+/// scroll bar's above the padding edge, which none is rendered here) - the
+/// renderer's client.y; 0 with no box or an inline box.
 pub fn get_clientTop(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = clientBox(instance) orelse return 0;
+    return roundedLength(box.client.y);
 }
 
-/// Getter for clientLeft
-/// CSSOM View §3.1 - Returns left border width
-/// Returns 0 for non-rendered elements (no layout engine)
+/// Getter for clientLeft (CSSOM View 6): as clientTop, for the left border.
 pub fn get_clientLeft(instance: *runtime.Instance) anyerror!i32 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0;
+    const box = clientBox(instance) orelse return 0;
+    return roundedLength(box.client.x);
 }
 
 /// Getter for clientWidth
@@ -2972,23 +2973,51 @@ pub fn call_insertAdjacentHTML(instance: *runtime.Instance, position: runtime.DO
     }
 }
 
-/// Operation: checkVisibility
-/// CSSOM View §3.1 - Checks if the element would be visible
+/// Operation: checkVisibility (CSSOM View 6): step 1 asks the renderer
+/// whether the element has a box (GitHub #511); steps 2-5 read computed
+/// style of it and its flat-tree ancestors.
 /// Spec: https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility
-///
-/// Returns true if the element is potentially visible (connected, rendered, not hidden).
-/// Without a layout engine, we assume elements are visible if they exist.
 pub fn call_checkVisibility(instance: *runtime.Instance, options: webidl.Opt(dictionaries.CheckVisibilityOptions)) anyerror!bool {
-    _ = instance;
-    _ = options; // Layout-related options can't be checked without a layout engine
-
-    // Without a layout engine, we assume all elements are visible
-    // A proper implementation would check:
-    // - computed display != none
-    // - computed visibility != hidden (if checkVisibilityCSS)
-    // - opacity > 0 (if checkOpacity)
-    // - not a content-visibility: hidden element (if contentVisibilityAuto)
+    const opts: dictionaries.CheckVisibilityOptions = if (options.wasPassed()) options.getValue() else .{};
+    dom.style.engine.updateStyleForRead(instance);
+    // Step 1: "If this does not have an associated box, return false" - the
+    // renderer's box (layoutBox); with none compiled in, HTML's being
+    // rendered stands in for having one.
+    const has_box = if (@import("platform").capabilities.layout == .unsupported)
+        dom.style.engine.isBeingRendered(instance) catch false
+    else
+        clientBox(instance) != null;
+    if (!has_box) return false;
+    const check_opacity = (opts.opacityProperty orelse false) or (opts.checkOpacity orelse false);
+    const check_visibility = (opts.visibilityProperty orelse false) or (opts.checkVisibilityCSS orelse false);
+    // Steps 3-4 on this: opacity 0, and "invisible" (visibility not visible).
+    {
+        const held = (try dom.style.engine.computedStyle(instance, null)) orelse return false;
+        defer held.release();
+        const visibility = held.style.keyword(.visibility);
+        if (check_visibility and (visibility == .hidden or visibility == .collapse)) return false;
+        if (check_opacity and opacityOf(held.style) == 0) return false;
+    }
+    // Steps 2, 3 and 5 on its flat-tree ancestors: content-visibility:
+    // hidden; opacity 0. Step 5's "skips its contents due to
+    // content-visibility: auto" depends on relevance to the user, which
+    // needs the viewport's intersection (phase 4): no ancestor is taken to
+    // skip (APPROXIMATION).
+    var at = dom.style.engine.flatTreeParentElement(instance);
+    while (at) |ancestor| : (at = dom.style.engine.flatTreeParentElement(ancestor)) {
+        const held = (try dom.style.engine.computedStyle(ancestor, null)) orelse break;
+        defer held.release();
+        if (held.style.keyword(.content_visibility) == .hidden) return false;
+        if (check_opacity and opacityOf(held.style) == 0) return false;
+    }
+    // Step 6.
     return true;
+}
+
+/// A computed style's `opacity` (1 when it holds no number).
+fn opacityOf(style: *const dom.style.css.computed_style.ComputedStyle) f64 {
+    const value = style.get(.opacity);
+    return if (value == .number) value.number else 1;
 }
 
 /// Operation: getAttributeNames

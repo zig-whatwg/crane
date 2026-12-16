@@ -2665,15 +2665,24 @@ pub fn call_exitPictureInPicture(instance: *runtime.Instance) anyerror!runtime.J
     return error.NotImplemented;
 }
 
-/// Operation: elementFromPoint
-/// Returns the element at the specified coordinates, or null.
-/// Without a layout engine, this always returns null.
+/// Operation: elementFromPoint (CSSOM View 5): "1. If either argument is
+/// negative, x is greater than the viewport width ..., or y is greater than
+/// the viewport height ..., or there is no viewport associated with the
+/// document, return null. 2. If there is a box in the viewport that would be
+/// a target for hit testing at coordinates x,y ..., return the associated
+/// element. 3. If the document has a root element, return the root element.
+/// 4. Return null." Steps 1-3 are the renderer's hit test (html.layout_reads
+/// .hitTest: its answers end with the root element), retargeted against
+/// this document, as Blink's TreeScope::HitTestPoint retargets: a hit in a
+/// shadow tree answers its host. With no renderer there is no viewport to
+/// hit test in, and every point answers null.
+/// Spec: https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint
 pub fn call_elementFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!?*runtime.Instance {
-    _ = instance;
-    _ = x;
-    _ = y;
-    // Without a layout engine, we cannot determine element positions
-    return null;
+    const allocator = instance.ctx.allocator;
+    const hits = try @import("html").layout_reads.hitTest(instance, x, y, allocator);
+    defer allocator.free(hits);
+    if (hits.len == 0) return null;
+    return @import("dom").retarget.retargetAgainst(hits[0], instance);
 }
 
 /// Operation: createElement
@@ -3415,16 +3424,32 @@ pub fn call_getElementsByTagNameNS(instance: *runtime.Instance, namespace: ?runt
     return live_collections.collectionFor(instance, .{ .namespace_local_name = .{ .namespace = if (namespace) |ns| ns.asSlice() else null, .local_name = localName.asSlice() } });
 }
 
-/// Operation: elementsFromPoint
-/// Returns a sequence of elements at the specified coordinates.
-/// Without a layout engine, returns an empty sequence.
+/// Operation: elementsFromPoint (CSSOM View 5): "1. Let sequence be a new
+/// empty sequence. 2. If either argument is negative, ... or there is no
+/// viewport associated with the document, return sequence. 3. For each box
+/// in the viewport, in paint order, starting with the topmost box, that
+/// would be a target for hit testing at coordinates x,y even if nothing
+/// would be overlapping it, when applying the transforms ..., append the
+/// associated element to sequence. 4. If the document has a root element,
+/// and the last item in sequence is not the root element, append the root
+/// element to sequence. 5. Return sequence." Steps 2-4 are the renderer's
+/// (html.layout_reads.hitTest), each element retargeted against this
+/// document and kept once. Empty with no renderer.
+/// Spec: https://drafts.csswg.org/cssom-view/#dom-document-elementsfrompoint
 pub fn call_elementsFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
-    _ = instance;
-    _ = x;
-    _ = y;
-    // Without a layout engine, we cannot determine element positions
-    // Return undefined for empty array
-    return runtime.JSValue.jsUndefined;
+    const allocator = instance.ctx.allocator;
+    const hits = try @import("html").layout_reads.hitTest(instance, x, y, allocator);
+    defer allocator.free(hits);
+    var count: usize = 0;
+    for (hits) |hit| {
+        const element = @import("dom").retarget.retargetAgainst(hit, instance) orelse continue;
+        if (std.mem.indexOfScalar(*runtime.Instance, hits[0..count], element) != null) continue;
+        hits[count] = element;
+        count += 1;
+    }
+    // OWNED, handed to the binding.
+    const sequence = try engine.createSequenceOfPlatformObjects(engine.currentRealm() orelse instance.ctx, hits[0..count]);
+    return sequence.take();
 }
 
 /// Operation: createProcessingInstruction
