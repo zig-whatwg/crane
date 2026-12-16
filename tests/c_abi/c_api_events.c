@@ -349,6 +349,25 @@ CRANE_C_CASE(events_aborted_superseded_by_the_embedder) {
     return 0;
 }
 
+CRANE_C_CASE(events_aborted_superseded_by_a_traversal) {
+    /* history.back() while /a's next navigation waits: the traversal to
+     * /page replaces it (HTML "apply the history step" step 8.3.4 sets the
+     * navigable's ongoing navigation to "traversal"). */
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    char url[128];
+    CHECK_OK(crane_tab_navigate(b, tab, crane_c_server_url(server, "/a", url, sizeof url), CRANE_READY_COMPLETE, NULL));
+    size_t from = 0;
+    if (start_hanging(t, server, events, b, tab, &from)) return 1;
+    char json[256];
+    CHECK_OK(crane_c_eval(b, tab, "history.back(); 1", 0, json, sizeof json));
+    WAIT_DETAIL_ANY(events, CRANE_EVENT_NAVIGATION_ABORTED, tab, CRANE_ABORT_SUPERSEDED, from);
+    return 0;
+}
+
 CRANE_C_CASE(events_aborted_stopped) {
     crane_c_server *server = NULL;
     crane_c_events *events = NULL;

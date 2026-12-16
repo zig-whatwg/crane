@@ -15,6 +15,7 @@ extern fn crane_c_case_events_same_document_intercept(why: [*]u8, len: usize) c_
 extern fn crane_c_case_events_ready_outcomes(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_superseded_by_the_page(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_superseded_by_the_embedder(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_events_aborted_superseded_by_a_traversal(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_stopped(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_navigable_gone(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_aborted_canceled_by_beforeunload(why: [*]u8, len: usize) c_int;
@@ -62,17 +63,18 @@ test "NAVIGATION_READY's outcomes: no document for a 204, a download, a network 
 }
 
 test "NAVIGATION_ABORTED superseded: the page navigates again while a navigation waits for its response" {
-    // Waits for GitHub #531: a replaced navigation is reported stopped.
-    // When it is fixed: try run(&crane_c_case_events_aborted_superseded_by_the_page);
-    _ = &crane_c_case_events_aborted_superseded_by_the_page;
-    return error.SkipZigTest;
+    // GitHub #531: a replaced navigation was reported stopped.
+    try run(&crane_c_case_events_aborted_superseded_by_the_page);
 }
 
 test "NAVIGATION_ABORTED superseded: the embedder navigates again while a navigation waits for its response" {
-    // Waits for GitHub #531: a replaced navigation is reported stopped.
-    // When it is fixed: try run(&crane_c_case_events_aborted_superseded_by_the_embedder);
-    _ = &crane_c_case_events_aborted_superseded_by_the_embedder;
-    return error.SkipZigTest;
+    // GitHub #531: a replaced navigation was reported stopped.
+    try run(&crane_c_case_events_aborted_superseded_by_the_embedder);
+}
+
+test "NAVIGATION_ABORTED superseded: the page traverses its history while a navigation waits for its response" {
+    // GitHub #531: a navigation a traversal replaced was reported stopped.
+    try run(&crane_c_case_events_aborted_superseded_by_a_traversal);
 }
 
 test "NAVIGATION_ABORTED stopped: window.stop() while a navigation waits for its response" {
@@ -80,10 +82,8 @@ test "NAVIGATION_ABORTED stopped: window.stop() while a navigation waits for its
 }
 
 test "NAVIGATION_ABORTED navigable gone: the tab closed while a navigation waits for its response" {
-    // Waits for GitHub #531: a navigation whose tab closes is reported stopped.
-    // When it is fixed: try run(&crane_c_case_events_aborted_navigable_gone);
-    _ = &crane_c_case_events_aborted_navigable_gone;
-    return error.SkipZigTest;
+    // GitHub #531: a navigation whose tab closed was reported stopped.
+    try run(&crane_c_case_events_aborted_navigable_gone);
 }
 
 test "NAVIGATION_ABORTED canceled by beforeunload: the embedder answers the page's prompt with stay" {
