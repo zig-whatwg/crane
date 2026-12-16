@@ -91,14 +91,6 @@ const platform = try Platform.init(.{
 - **Safari compatibility testing** - Same engine as Safari browser
 - **Apple ecosystem integration** - Best integration with Apple frameworks
 
-```swift
-let platform = CranePlatform()
-platform.engine = .javaScriptCore
-
-// JSC is automatically available on Apple platforms
-let context = try platform.createContext()
-```
-
 ### Use QuickJS When:
 
 - **Binary size is critical** - QuickJS adds only ~500 KB
@@ -139,19 +131,6 @@ const v8_config = V8Config{
 };
 ```
 
-### JavaScriptCore Configuration
-
-```swift
-let jscConfig = JSCConfiguration()
-jscConfig.maxHeapSize = 256 * 1024 * 1024 // 256 MB
-jscConfig.enableJIT = true
-jscConfig.enableGCLogging = false
-
-// iOS-specific
-jscConfig.backgroundExecution = true
-jscConfig.jitCodeCache = .shared
-```
-
 ### QuickJS Configuration
 
 ```zig
@@ -184,45 +163,6 @@ pub fn createPlatform(engine: Engine) !*Platform {
         .jsc => try Platform.initWithJSC(.{}),
         .quickjs => try Platform.initWithQuickJS(.{}),
     };
-}
-```
-
-### Swift
-
-```swift
-enum JSEngine {
-    case v8
-    case javaScriptCore
-    case quickJS
-}
-
-let platform = CranePlatform()
-
-switch selectedEngine {
-case .v8:
-    platform.engine = .v8
-case .javaScriptCore:
-    platform.engine = .javaScriptCore
-case .quickJS:
-    platform.engine = .quickJS
-}
-```
-
-### Kotlin
-
-```kotlin
-enum class JSEngine {
-    V8,
-    JAVASCRIPT_CORE,
-    QUICKJS
-}
-
-val platform = CranePlatform().apply {
-    engine = when (selectedEngine) {
-        JSEngine.V8 -> JSEngine.V8
-        JSEngine.JAVASCRIPT_CORE -> JSEngine.JAVASCRIPT_CORE
-        JSEngine.QUICKJS -> JSEngine.QUICKJS
-    }
 }
 ```
 
@@ -351,7 +291,5 @@ Typical benchmark results (operations per second):
 
 ## See Also
 
-- [Swift Integration Guide](swift-integration.md)
-- [Kotlin Integration Guide](kotlin-integration.md)
 - [Capability Implementation Guide](capability-implementation.md)
 - [EngineBinding API Reference](api/engine-binding.md)

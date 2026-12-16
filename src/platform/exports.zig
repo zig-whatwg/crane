@@ -1,7 +1,7 @@
 //! C ABI Exports for PlatformBackend
 //!
 //! This module provides C-compatible functions for initializing and managing
-//! Crane's platform backend from foreign languages (Swift, Kotlin, C#, etc.):
+//! Crane's platform backend from foreign languages (C, C#, etc.):
 //! the root of libcrane_platform, declared by include/crane_platform.h (until
 //! GitHub #519 libwhatwg and include/whatwg.h, every crane_ name a whatwg_
 //! one).
@@ -25,36 +25,13 @@
 //! - Individual capability VTables may have their own thread safety requirements
 //! - Check capability-specific documentation
 //!
-//! ## Swift Usage
+//! ## C Usage
 //!
-//! ```swift
-//! // Create platform
-//! guard let platform = crane_platform_create() else { fatalError("Failed to create platform") }
-//! defer { crane_platform_destroy(platform) }
-//!
-//! // Check version
-//! let version = crane_platform_get_version(platform)
-//!
-//! // Set capabilities
-//! crane_platform_set_clipboard(platform, &clipboardVTable)
-//! crane_platform_set_network(platform, &networkVTable)
-//!
-//! // Check capabilities
-//! if crane_platform_has_capability(platform, CRANE_CAP_CLIPBOARD) {
-//!     // Clipboard is available
-//! }
-//! ```
-//!
-//! ## Kotlin Usage (JNI)
-//!
-//! ```kotlin
-//! val platform = crane_platform_create()
-//! try {
-//!     crane_platform_set_network(platform, networkVTable)
-//!     // ...
-//! } finally {
-//!     crane_platform_destroy(platform)
-//! }
+//! ```c
+//! crane_platform_t *platform = crane_platform_create();
+//! crane_platform_set_network(platform, &network_vtable);
+//! // ...
+//! crane_platform_destroy(platform);
 //! ```
 
 const std = @import("std");
@@ -65,7 +42,7 @@ const PlatformBackend = platform_backend.PlatformBackend;
 const Capability = platform_backend.Capability;
 
 // =============================================================================
-// Capability Constants (for C/Swift/Kotlin)
+// Capability Constants (for C)
 // =============================================================================
 
 /// Capability constants for use in C code

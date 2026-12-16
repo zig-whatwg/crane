@@ -1,8 +1,7 @@
 //! Unified Platform Backend
 //!
 //! This is the single entry point for all platform capabilities. Embedders
-//! (iOS/Swift, Android/Kotlin, Windows/C#) provide implementations through
-//! this unified interface.
+//! (C, C#, ...) provide implementations through this unified interface.
 //!
 //! ## Design Principles
 //!
@@ -10,18 +9,6 @@
 //! 2. **Optional Capabilities**: Null VTable = capability returns undefined to JS
 //! 3. **C ABI Compatible**: All structs are extern for FFI
 //! 4. **Engine Agnostic**: Works with V8, JavaScriptCore, QuickJS
-//!
-//! ## Usage (Swift)
-//!
-//! ```swift
-//! let platform = CranePlatform(
-//!     clipboard: IOSClipboard(),  // nil = undefined in JS
-//!     network: IOSNetwork(),
-//!     storage: IOSStorage(),
-//!     // ... other capabilities
-//! )
-//! let browser = try CraneBrowser(platform: platform)
-//! ```
 //!
 //! ## Usage (Zig)
 //!

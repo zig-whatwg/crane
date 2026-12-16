@@ -2,8 +2,8 @@
  * @file crane_platform.h
  * @brief Crane's platform backend C API (libcrane_platform)
  * 
- * The platform backend: a set of capability VTables an embedder (iOS/Swift,
- * Android/Kotlin, ...) fills in, from libcrane_platform. Crane's host API -
+ * The platform backend: a set of capability VTables an embedder fills in,
+ * from libcrane_platform. Crane's host API -
  * Browsers, their tabs, script evaluation - is include/crane.h, from
  * libcrane; the two headers can be included together. Until GitHub #519
  * this header was include/whatwg.h, every crane_ name here a whatwg_ one.

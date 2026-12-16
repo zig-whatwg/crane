@@ -4708,7 +4708,7 @@ pub fn build(b: *std.Build) void {
     }) |exe| check_storage_tests.dependOn(&exe.step);
 
     // ========================================================================
-    // THE PLATFORM BACKEND'S C LIBRARY (libcrane_platform, for Swift/Kotlin/C)
+    // THE PLATFORM BACKEND'S C LIBRARY (libcrane_platform)
     // ========================================================================
 
     // include/crane_platform.h's library: the platform backend's capability
@@ -7305,8 +7305,8 @@ pub fn build(b: *std.Build) void {
     // LINT: Crane's public names say crane, never whatwg (GitHub #519)
     // ========================================================================
     // The project's first name stayed on its public surface after it became
-    // Crane - headers, libraries, exported symbols, the Swift and Kotlin
-    // bindings, a build module - until GitHub #519 renamed or retired each.
+    // Crane - headers, libraries, exported symbols, the bindings, a build
+    // module - until GitHub #519 renamed or retired each.
     // tools/lint_product_names.zig fails on any such name coming back: a path
     // under include/, bindings/, examples/ or tests/c_abi/, a name in code
     // there, an exported Zig symbol, a build product or module name. The

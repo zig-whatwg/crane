@@ -1,4 +1,0 @@
-module CCrane {
-    header "crane_platform.h"
-    export *
-}

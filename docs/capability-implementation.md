@@ -18,7 +18,7 @@ Crane uses a **VTable-based capability system** that allows embedders to provide
 ├─────────────────────────────────────────────────────────────┤
 │                  C ABI (extern struct)                       │
 ├─────────────────────────────────────────────────────────────┤
-│  Swift Protocol  │  Kotlin Interface  │  C/C++ Functions    │
+│                     C/C++ Functions                         │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -101,212 +101,6 @@ typedef struct crane_clipboard_vtable_t {
 } crane_clipboard_vtable_t;
 ```
 
-## Implementing in Swift
-
-### Protocol Definition
-
-```swift
-// bindings/swift/Sources/Crane/Providers/ClipboardProvider.swift
-public protocol ClipboardProvider {
-    func readText() async throws -> String?
-    func writeText(_ text: String) async throws
-    func readHTML() async throws -> String?
-    func writeHTML(_ html: String) async throws
-}
-```
-
-### iOS Implementation
-
-```swift
-// bindings/swift/Sources/Crane/iOS/iOSClipboardProvider.swift
-import UIKit
-
-public final class iOSClipboardProvider: ClipboardProvider {
-    public init() {}
-    
-    public func readText() async throws -> String? {
-        return await MainActor.run {
-            UIPasteboard.general.string
-        }
-    }
-    
-    public func writeText(_ text: String) async throws {
-        await MainActor.run {
-            UIPasteboard.general.string = text
-        }
-    }
-    
-    public func readHTML() async throws -> String? {
-        return await MainActor.run {
-            if let data = UIPasteboard.general.data(forPasteboardType: "public.html"),
-               let html = String(data: data, encoding: .utf8) {
-                return html
-            }
-            return nil
-        }
-    }
-    
-    public func writeHTML(_ html: String) async throws {
-        await MainActor.run {
-            if let data = html.data(using: .utf8) {
-                UIPasteboard.general.setData(data, forPasteboardType: "public.html")
-            }
-        }
-    }
-}
-```
-
-### VTable Bridge
-
-```swift
-// bindings/swift/Sources/Crane/Internal/ClipboardBridge.swift
-import Foundation
-
-internal final class ClipboardBridge {
-    private let provider: ClipboardProvider
-    
-    init(provider: ClipboardProvider) {
-        self.provider = provider
-    }
-    
-    func createVTable() -> crane_clipboard_vtable_t {
-        var vtable = crane_clipboard_vtable_t()
-        vtable.context = Unmanaged.passRetained(self).toOpaque()
-        vtable.read_text = { context, callback, userData in
-            guard let bridge = Unmanaged<ClipboardBridge>
-                .fromOpaque(context!)
-                .takeUnretainedValue() as ClipboardBridge? else { return }
-            
-            Task {
-                let text = try? await bridge.provider.readText()
-                callback?(text?.withCString { $0 }, userData)
-            }
-        }
-        vtable.write_text = { context, text, callback, userData in
-            guard let bridge = Unmanaged<ClipboardBridge>
-                .fromOpaque(context!)
-                .takeUnretainedValue() as ClipboardBridge? else { return }
-            
-            Task {
-                do {
-                    try await bridge.provider.writeText(String(cString: text!))
-                    callback?(true, userData)
-                } catch {
-                    callback?(false, userData)
-                }
-            }
-        }
-        // ... similar for read_html and write_html
-        return vtable
-    }
-}
-```
-
-## Implementing in Kotlin
-
-### Interface Definition
-
-```kotlin
-// bindings/kotlin/crane/src/main/kotlin/com/crane/providers/ClipboardProvider.kt
-interface ClipboardProvider {
-    suspend fun readText(): String?
-    suspend fun writeText(text: String)
-    suspend fun readHTML(): String?
-    suspend fun writeHTML(html: String)
-}
-```
-
-### Android Implementation
-
-```kotlin
-// bindings/kotlin/crane/src/main/kotlin/com/crane/android/AndroidClipboardProvider.kt
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-class AndroidClipboardProvider(
-    private val context: Context
-) : ClipboardProvider {
-    
-    private val clipboardManager: ClipboardManager by lazy {
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    }
-    
-    override suspend fun readText(): String? = withContext(Dispatchers.Main) {
-        clipboardManager.primaryClip
-            ?.getItemAt(0)
-            ?.text
-            ?.toString()
-    }
-    
-    override suspend fun writeText(text: String) = withContext(Dispatchers.Main) {
-        val clip = ClipData.newPlainText("text", text)
-        clipboardManager.setPrimaryClip(clip)
-    }
-    
-    override suspend fun readHTML(): String? = withContext(Dispatchers.Main) {
-        clipboardManager.primaryClip
-            ?.getItemAt(0)
-            ?.htmlText
-    }
-    
-    override suspend fun writeHTML(html: String) = withContext(Dispatchers.Main) {
-        val clip = ClipData.newHtmlText("html", html, html)
-        clipboardManager.setPrimaryClip(clip)
-    }
-}
-```
-
-### JNI Bridge
-
-```cpp
-// bindings/kotlin/crane/src/main/cpp/clipboard_bridge.cpp
-#include <jni.h>
-#include "crane_platform_backend.h"
-
-static JavaVM* g_jvm = nullptr;
-static jclass g_providerClass = nullptr;
-static jmethodID g_readTextMethod = nullptr;
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_crane_internal_JNIBridge_nativeSetClipboardProvider(
-    JNIEnv* env,
-    jclass clazz,
-    jlong platformHandle,
-    jobject provider
-) {
-    env->GetJavaVM(&g_jvm);
-    g_providerClass = (jclass)env->NewGlobalRef(env->GetObjectClass(provider));
-    g_readTextMethod = env->GetMethodID(g_providerClass, "readText", "()Ljava/lang/String;");
-    
-    auto* platform = reinterpret_cast<CranePlatformBackend*>(platformHandle);
-    
-    static crane_clipboard_vtable_t vtable = {
-        .context = env->NewGlobalRef(provider),
-        .read_text = [](void* context, auto callback, void* userData) {
-            JNIEnv* env;
-            g_jvm->AttachCurrentThread(&env, nullptr);
-            
-            auto provider = static_cast<jobject>(context);
-            auto result = (jstring)env->CallObjectMethod(provider, g_readTextMethod);
-            
-            if (result) {
-                const char* text = env->GetStringUTFChars(result, nullptr);
-                callback(text, userData);
-                env->ReleaseStringUTFChars(result, text);
-            } else {
-                callback(nullptr, userData);
-            }
-        },
-        // ... other methods
-    };
-    
-    platform->clipboard = &vtable;
-}
-```
-
 ## Implementing in C/C++
 
 ### Direct Implementation
@@ -383,32 +177,6 @@ crane_clipboard_vtable_t* create_my_clipboard() {
 
 **Critical**: All VTable callbacks are invoked from the engine's event loop thread. Your implementation must handle thread synchronization:
 
-### Swift
-```swift
-// Use @MainActor for UI operations
-@MainActor
-func readText() async throws -> String? {
-    return UIPasteboard.general.string
-}
-
-// Or dispatch explicitly
-func readText() async throws -> String? {
-    return await withCheckedContinuation { continuation in
-        DispatchQueue.main.async {
-            continuation.resume(returning: UIPasteboard.general.string)
-        }
-    }
-}
-```
-
-### Kotlin
-```kotlin
-// Use Dispatchers.Main for UI operations
-override suspend fun readText(): String? = withContext(Dispatchers.Main) {
-    clipboardManager.primaryClip?.getItemAt(0)?.text?.toString()
-}
-```
-
 ### C/C++
 ```c
 // Use platform-specific synchronization
@@ -425,27 +193,9 @@ static void my_read_text(void* context, ...) {
 
 ## Error Handling
 
-Errors should be communicated through callback parameters or by returning null/empty values:
-
-```swift
-// Swift - use async throws
-func readText() async throws -> String? {
-    guard hasPermission else {
-        throw ClipboardError.permissionDenied
-    }
-    return UIPasteboard.general.string
-}
-```
-
-```kotlin
-// Kotlin - use suspending functions with exceptions
-override suspend fun readText(): String? {
-    if (!hasPermission) {
-        throw SecurityException("Clipboard access denied")
-    }
-    return clipboardManager.primaryClip?.getItemAt(0)?.text?.toString()
-}
-```
+Errors should be communicated through callback parameters or by returning null/empty values: a
+VTable function returns its result code (`CRANE_CLIPBOARD_PERMISSION_DENIED`,
+`CRANE_STORAGE_QUOTA_EXCEEDED`, ...) from include/crane_platform_types.h.
 
 ## Testing
 
@@ -481,31 +231,6 @@ pub const ClipboardStub = struct {
 };
 ```
 
-### Unit Testing
-
-```swift
-// Swift test
-class MockClipboardProvider: ClipboardProvider {
-    var storedText: String?
-    
-    func readText() async throws -> String? {
-        return storedText
-    }
-    
-    func writeText(_ text: String) async throws {
-        storedText = text
-    }
-    // ...
-}
-
-func testClipboardRoundtrip() async throws {
-    let provider = MockClipboardProvider()
-    try await provider.writeText("Hello")
-    let text = try await provider.readText()
-    XCTAssertEqual(text, "Hello")
-}
-```
-
 ## Best Practices
 
 1. **Keep VTable callbacks lightweight** - Offload heavy work to background threads
@@ -518,7 +243,5 @@ func testClipboardRoundtrip() async throws {
 
 ## See Also
 
-- [Swift Integration Guide](swift-integration.md)
-- [Kotlin Integration Guide](kotlin-integration.md)
 - [Engine Selection Guide](engine-selection.md)
 - [VTable Reference](api/vtables.md)

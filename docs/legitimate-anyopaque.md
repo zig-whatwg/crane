@@ -70,7 +70,7 @@ pub fn fromAnyopaque(ptr: ?*const anyopaque) JSValue
 ### Platform Capabilities (C ABI Exports)
 
 #### `src/platform/exports.zig`
-C-compatible exports for Swift, Kotlin, and other language bindings.
+C-compatible exports for C and other language bindings.
 
 ```zig
 // Line 125: User context for platform backend

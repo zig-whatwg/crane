@@ -5,8 +5,9 @@
 //! C headers include/whatwg*.h, the libraries libwhatwg and libwhatwg_full,
 //! 48 exported whatwg_* functions, the Swift (WhatWG) and Kotlin (com.whatwg)
 //! bindings and the build's `whatwg` module. GitHub #519 renamed them to
-//! crane / Crane / com.crane, or retired them where include/crane.h already
-//! covers them; this lint keeps a new one from coming back.
+//! crane / Crane, or retired them where include/crane.h already covers them
+//! (and removed both bindings); this lint keeps a new one from coming back,
+//! in a binding to come as anywhere else.
 //!
 //! What is flagged, by where a product name lives:
 //! - `path`: a file or directory under include/, bindings/, examples/ or
@@ -357,9 +358,9 @@ const Report = struct {
     fn site(r: *Report, path: []const u8, s: Site) !void {
         r.count += 1;
         if (s.kind == .path) {
-            try r.out.print("{s}: error: {s} - Crane's names are crane / Crane / com.crane (GitHub #519)\n", .{ path, s.kind.describe() });
+            try r.out.print("{s}: error: {s} - Crane's names are crane / Crane (GitHub #519)\n", .{ path, s.kind.describe() });
         } else {
-            try r.out.print("{s}:{d}:{d}: error: {s} holds \"whatwg\": {s} - Crane's names are crane / Crane / com.crane (GitHub #519; whatwg stays only in whatwg.org addresses and the zig-whatwg organization)\n", .{ path, s.line, s.column, s.kind.describe(), s.text });
+            try r.out.print("{s}:{d}:{d}: error: {s} holds \"whatwg\": {s} - Crane's names are crane / Crane (GitHub #519; whatwg stays only in whatwg.org addresses and the zig-whatwg organization)\n", .{ path, s.line, s.column, s.kind.describe(), s.text });
         }
     }
 };
@@ -477,7 +478,7 @@ pub fn main(init: std.process.Init) !void {
     }
     const count = try check(io, init.gpa, std.Io.Dir.cwd(), out);
     if (count > 0 and !list) {
-        try out.print("\nlint-product-names: {d} public name(s) say whatwg (tools/lint_product_names.zig): rename each to crane / Crane / com.crane, or retire it.\n", .{count});
+        try out.print("\nlint-product-names: {d} public name(s) say whatwg (tools/lint_product_names.zig): rename each to crane / Crane, or retire it.\n", .{count});
         try out.flush();
         std.process.exit(1);
     }

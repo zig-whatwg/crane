@@ -22,18 +22,13 @@ A release's version is build.zig.zon's `.version`, the one place it is written
   `crane_platform_backend.h` and `crane_platform_types.h`, and every
   `whatwg_` / `WHATWG_` name in them is `crane_` / `CRANE_`
   (`whatwg_platform_t` is `crane_platform_t`, `whatwg_*_vtable_t`
-  `crane_*_vtable_t`, `WHATWG_CAP_*` `CRANE_CAP_*`); `include/module.modulemap`'s
-  module `CWhatWG` is `CCrane`. The headers can be included together with
-  `crane.h`.
+  `crane_*_vtable_t`, `WHATWG_CAP_*` `CRANE_CAP_*`). The headers can be
+  included together with `crane.h`.
 - libwhatwg (static and shared, the `lib` build step) is libcrane_platform:
   its 41 exported `whatwg_platform_*` functions are `crane_platform_*`, and
   its 31 exported `WHATWG_CAP_*` constants `CRANE_CAP_*` (#519).
 - The build's public Zig module `whatwg` (`src/root.zig`, every module) is
   `crane-specs` (#519).
-- The Swift binding's package and module `WhatWG` are `Crane`,
-  `CWhatWG.xcframework` is `CCrane.xcframework` and its `WhatWG*` types are
-  `Crane*`; the Kotlin binding is `bindings/kotlin/crane`, package
-  `com.crane`, with `Crane*` types and the JNI library `crane-jni` (#519).
 
 ### Removed
 
@@ -50,8 +45,11 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 - `include/whatwg.h`'s `whatwg_context_create`, `_destroy`, `_evaluate`,
   `_run_event_loop` and `_step_event_loop` and `whatwg_free`, which no
   library ever exported: `crane.h`'s Browsers and tabs do that work, each
-  Browser running its own event loop on a thread of its own - with the Swift
-  and Kotlin bindings' `runEventLoop()` and `stepEventLoop()` (#519).
+  Browser running its own event loop on a thread of its own (#519).
+- The Swift and Kotlin bindings (`bindings/swift`: the `WhatWG` package and
+  `CWhatWG.xcframework`, with `include/module.modulemap`; `bindings/kotlin`:
+  the `com.whatwg` library and its JNI bridge), their workflows and their
+  integration guides: SwiftUI apps use the separate SwiftUI engine (#519).
 - libwhatwg_full and the `lib-full` build step (the same library as
   libcrane, the `crane-lib` step), and the stub `whatwg` executable with the
   `run` step (#519).

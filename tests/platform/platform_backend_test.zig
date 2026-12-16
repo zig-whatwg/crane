@@ -8,7 +8,7 @@
 //! - Memory safety and error handling
 //!
 //! These tests verify the platform abstraction layer works correctly for
-//! embedders using Swift, Kotlin, or other FFI-compatible languages.
+//! embedders using C or other FFI-compatible languages.
 
 const std = @import("std");
 const testing = std.testing;
