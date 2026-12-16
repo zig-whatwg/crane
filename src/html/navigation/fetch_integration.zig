@@ -672,6 +672,10 @@ pub fn navigationRequest(
         tab_override.extra_headers,
         tab_override.network_rules,
     ) catch return NavigationFetchError.OutOfMemory;
+    // Its client hints with it: Chrome's NavigationRequest applies DevTools'
+    // user agent metadata to the navigation's Sec-CH-UA headers
+    // (client_hints.cc UpdateNavigationRequestClientUaHeadersImpl).
+    internal_request.setOverrideSnapshotUserAgentMetadata(tab_override.user_agent_metadata) catch return NavigationFetchError.OutOfMemory;
     return internal_request;
 }
 
