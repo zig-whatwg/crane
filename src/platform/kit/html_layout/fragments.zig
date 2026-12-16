@@ -62,9 +62,14 @@ pub fn metrics(tree: *const Tree, frame: Frame, index: Index) platform.BoxMetric
         // offsetTop and offsetLeft step 1: zero for the body.
     } else if (parent) |p| {
         const pb = tree.get(p);
-        // Blink's LayoutBoxModelObject::AdjustedPositionRelativeTo (read for
-        // the rule): a static body offsetParent measures from the root's
-        // origin, any other from its padding edge.
+        // DEPARTURE from CSSOM View 7 offsetTop/offsetLeft step 3, which
+        // subtracts the offsetParent's padding edge ([ruling geo2-6];
+        // docs/deviations.md): a static body offsetParent measures from the
+        // root's origin, as Chrome (Blink's LayoutBoxModelObject::
+        // AdjustedPositionRelativeTo adds a non-positioned body's location
+        // back), Firefox and Safari all do - pages have relied on
+        // document-relative offsetTop under a static body for decades. Any
+        // other offsetParent: from its padding edge.
         if (pb.html_role == .body and pb.style.position == .static) {
             offset.x = box.x;
             offset.y = box.y;
