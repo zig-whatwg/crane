@@ -4468,7 +4468,7 @@ pub const ClipboardFormat = clipboard_backend.ClipboardFormat;
 pub const ClipboardItem = clipboard_backend.ClipboardItem;
 pub const ClipboardResult = clipboard_backend.ClipboardResult;
 
-/// Recipes step 15 (the C API replaces the old C ABI and libwhatwg).
+/// Recipes step 15 (the C API replaces the old C ABI and libcrane_platform).
 pub const platform_backend = @import("platform_backend.zig");
 pub const PlatformBackend = platform_backend.PlatformBackend;
 pub const vtables = @import("vtables.zig");

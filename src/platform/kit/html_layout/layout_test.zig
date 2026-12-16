@@ -336,9 +336,13 @@ test "a read lays out again only when the source's revision moved; discardLayout
     try testing.expectEqual(@as(f64, 10), (try f.rect(div)).height);
     f.tree.touch();
     try testing.expectEqual(@as(f64, 20), (try f.rect(div)).height);
+    // A change no revision sees, reported: laid out again.
+    f.tree.at(div).style.height = LayoutLength.fixed(30);
+    f.layout.invalidate(TestTree.document);
+    try testing.expectEqual(@as(f64, 30), (try f.rect(div)).height);
     f.layout.discard(TestTree.document);
     try testing.expectEqual(@as(u32, 0), f.layout.documents.count());
-    try testing.expectEqual(@as(f64, 20), (try f.rect(div)).height);
+    try testing.expectEqual(@as(f64, 30), (try f.rect(div)).height);
     // No source: no layout at all.
     var bare: root.Layout = .init(testing.allocator);
     defer bare.deinit();

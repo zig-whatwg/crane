@@ -83,6 +83,13 @@ pub const Layout = struct {
         self.source = layout_source;
     }
 
+    /// Crane reported a change no revision sees (an image's natural size,
+    /// a dynamic state): the next read lays the document out again.
+    pub fn invalidate(self: *Layout, document: LayoutNode) void {
+        const doc = self.documents.get(document.id) orelse return;
+        doc.revision = null;
+    }
+
     pub fn discard(self: *Layout, document: LayoutNode) void {
         const entry = self.documents.fetchSwapRemove(document.id) orelse return;
         entry.value.deinit();
@@ -200,7 +207,8 @@ pub fn Operations(comptime layoutOf: fn (*BrowserPlatform) *Layout) type {
         /// Whole-document relayout on the next read (phase 6 makes it
         /// incremental, if the cost rows ask).
         pub fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason) void {
-            _ = .{ browser, document, node, reason };
+            _ = .{ node, reason };
+            layoutOf(browser).invalidate(document);
         }
 
         pub fn forceLayout(browser: *BrowserPlatform, document: LayoutNode) void {
