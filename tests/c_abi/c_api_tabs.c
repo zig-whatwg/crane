@@ -216,7 +216,9 @@ CRANE_C_CASE(tabs_evaluate_timeout) {
     CHECK_OK(crane_c_browser(t, &options, &b));
     crane_tab_id tab = 0;
     CHECK_OK(crane_c_open(b, NULL, &tab));
-    /* A promise that never settles, awaited: the call's own limit ends it. */
+    /* A promise that never settles, awaited: the call's own limit ends it -
+     * 30 s, fixed in the library, which this case waits out (GitHub #545: a
+     * caller-set limit, after which this case waits a small one). */
     crane_evaluate_result_t result = {0};
     const char *never = "new Promise(() => {})";
     CHECK_STATUS(crane_tab_evaluate(b, tab, never, strlen(never), CRANE_EVAL_AWAIT_PROMISE, &result), CRANE_ERR_TIMEOUT);
