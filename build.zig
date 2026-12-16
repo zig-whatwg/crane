@@ -399,6 +399,9 @@ const suite_configs = [_]struct { name: []const u8, config: SuiteConfig }{
     // Browser and spawns crash-handler subprocesses.
     .{ .name = "tests-cli", .config = .{ .batch = 1 } },
     .{ .name = "lib-exports", .config = .{ .batch = 1 } },
+    // libcrane's C API from C (tests/c_abi, GitHub #521): every test starts
+    // Browsers through the library.
+    .{ .name = "tests-c_abi", .config = .{ .batch = 1 } },
     .{ .name = "tests-codegen", .config = .{ .slow = &codegen_slow } },
 };
 
@@ -1186,6 +1189,19 @@ fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: 
         }
     }
     return .{ .archive = archive, .link_line = link_line, .libs = libs.items, .frameworks = frameworks.items };
+}
+
+/// `module` linked against a bundled libcrane (`libraryBundle`) as an
+/// embedder links the release's: the archive, the system libraries and
+/// frameworks its crane-link.txt names, libc, and crane.h on the include
+/// path (GitHub #521).
+fn linkLikeAnEmbedder(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, bundle: anytype) void {
+    module.link_libc = true;
+    if (platform_build.prepareC(target)) |prepare| prepare.module(module);
+    module.addIncludePath(b.path("include"));
+    module.addObjectFile(bundle.archive);
+    for (bundle.libs) |name| module.linkSystemLibrary(name, .{});
+    for (bundle.frameworks) |name| module.linkFramework(name, .{});
 }
 
 fn checkCrossLinks(b: *std.Build, check: *std.Build.Step, roots: []const []const u8) void {
@@ -5105,6 +5121,56 @@ pub fn build(b: *std.Build) void {
     const c_abi_view_tests_run = addSuiteRun(b, launch, b.addTest(.{ .root_module = c_abi_view_test_mod }), "tools-c_abi_view", null);
     test_step.dependOn(&c_abi_view_tests_run.step);
     b.step("test-c-abi-view", "Run tools/c_abi_view.zig's own tests: include/crane.h against the Zig declarations").dependOn(&c_abi_view_tests_run.step);
+
+    // tests/c_abi/: C programs that use crane.h as an embedder does, linked
+    // as an embedder links: the Debug libcrane bundled into one archive by
+    // the release's own tool (libraryBundle), and the system libraries and
+    // frameworks its crane-link.txt names. The executable imports no Crane
+    // module - the library is its only Crane - so the Crane test runner has
+    // no process state of Crane's to check; the launcher batches and seeds
+    // its tests like any suite's. In test-browser, with the C ABI's other
+    // tests (lib-exports).
+    const crane_lib_bundle = libraryBundle(b, crane_lib);
+    // The suite's C files (its *_test.zig files each declare the cases of
+    // one, so a file left out here fails the link). tests/c_abi/
+    // crane_version.c is lib-exports'.
+    const c_api_test_sources = [_][]const u8{
+        "c_api_support.c",
+        "c_api_browser.c",
+        "c_api_tabs.c",
+        "c_api_events.c",
+        "c_api_dialogs.c",
+        "c_api_mcp.c",
+        "c_api_errors.c",
+    };
+    // An embedder program that asks for a Browser before it started the
+    // process (tests/c_abi/c_api_unstarted.c): the suite's own process is
+    // always started by then, so errors_test.zig runs this one.
+    const c_api_unstarted = b.addExecutable(.{ .name = "c_api_unstarted", .root_module = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    linkLikeAnEmbedder(b, c_api_unstarted.root_module, target, crane_lib_bundle);
+    c_api_unstarted.root_module.addCSourceFile(.{ .file = b.path("tests/c_abi/c_api_unstarted.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers" } });
+    const c_api_programs = b.addOptions();
+    c_api_programs.addOptionPath("unstarted", c_api_unstarted.getEmittedBin());
+    const c_api_test_imports = [_]std.Build.Module.Import{
+        // crane_version()'s answer is build.zig.zon's version.
+        .{ .name = "build_options", .module = build_options_module },
+        .{ .name = "c_api_programs", .module = c_api_programs.createModule() },
+    };
+    const test_c_abi_step = b.step("test-c-abi", "Run libcrane's C API tests from C (tests/c_abi/), linked against the bundled archive");
+    test_browser_step.dependOn(test_c_abi_step);
+    if (addTestFilesFromDirCompile(b, test_c_abi_step, "tests/c_abi", target, &c_api_test_imports, false, test_selection) catch |err| blk: {
+        std.debug.print("Warning: Failed to add the C API tests: {}\n", .{err});
+        break :blk null;
+    }) |c_abi_tests| {
+        const m = c_abi_tests.root_module;
+        linkLikeAnEmbedder(b, m, target, crane_lib_bundle);
+        // Plain C11; c_api.h asks the C library for POSIX beside it.
+        m.addCSourceFiles(.{ .root = b.path("tests/c_abi"), .files = &c_api_test_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers" } });
+    }
 
     // ---- Crane WebDriver Executable (crane-webdriver) ----
     // WebDriver browser for wptrunner integration
