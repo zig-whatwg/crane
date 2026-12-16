@@ -190,6 +190,98 @@ pub const IndexCache = struct {
     }
 };
 
+/// An `IndexCache` that also keeps the items its count walked, so an indexed
+/// read after a count costs one load in whatever order script reads: Blink's
+/// CollectionItemsCache (core/html/collection_items_cache.h: NodeCount fills
+/// `cached_list_`, NodeAt reads it while `list_valid_`), WebKit's
+/// CollectionIndexCache (Source/WebCore/dom/CollectionIndexCache.h:
+/// computeNodeCountUpdatingListCache fills `m_cachedList`), Gecko's
+/// nsContentList (`mElements`, filled by PopulateSelf). A cursor alone walks
+/// again from the first item whenever the index goes down: `l[i % 20]` of
+/// getElementsByName walked a fifth of the document per read (GitHub #552).
+///
+/// The list is the index cache's: it is dropped whenever that cache begins
+/// again (a moved tree version, an adopted root) or is reset, so it is never
+/// read across a change - the same validity `fresh` gives the cursor. Its
+/// entries are links (a teardown check, not a hold), as the cursor is. The
+/// collection that owns it frees it (`deinit`); the buffer is kept across
+/// drops, so a list counted after every change reuses it.
+pub const ItemsCache = struct {
+    index: IndexCache = .{},
+    items: @import("std").ArrayList(Link) = .empty,
+    /// `items` holds every item in tree order: `count` walked them all since
+    /// the index cache last began.
+    complete: bool = false,
+
+    /// `IndexCache.fresh`.
+    pub fn fresh(self: *const ItemsCache, root_base: *const NodeBase) bool {
+        return self.index.fresh(root_base);
+    }
+
+    /// `IndexCache.begin`; a cache that begins again drops its list.
+    pub fn begin(self: *ItemsCache, root: Link, document: ?*runtime.Instance, version: ?u64) bool {
+        if (self.index.begin(root, document, version)) return true;
+        self.drop();
+        return false;
+    }
+
+    /// `IndexCache.keyDocument`.
+    pub fn keyDocument(self: *ItemsCache, root_base: *const NodeBase) void {
+        self.index.keyDocument(root_base);
+    }
+
+    /// Forget everything: the cursor, the length and the list.
+    pub fn reset(self: *ItemsCache) void {
+        self.index = .{};
+        self.drop();
+    }
+
+    fn drop(self: *ItemsCache) void {
+        self.items.clearRetainingCapacity();
+        self.complete = false;
+    }
+
+    /// The number of items, keeping each one walked. Out of memory, the
+    /// count is the index cache's alone, as before.
+    pub fn count(self: *ItemsCache, allocator: @import("std").mem.Allocator, walk: anytype) u32 {
+        if (self.complete) return @intCast(self.items.items.len);
+        // A list kept for a cache with no document version to check it
+        // against would be read across changes: none is kept.
+        if (self.index.version == null) return self.index.count(walk);
+        self.items.clearRetainingCapacity();
+        var node = walk.first();
+        while (node) |current| : (node = walk.next(current)) {
+            self.items.append(allocator, Link.to(current)) catch {
+                self.items.clearRetainingCapacity();
+                return self.index.count(walk);
+            };
+        }
+        const length: u32 = @intCast(self.items.items.len);
+        // The cursor agrees with the list: its length, and its last item.
+        self.index.length = length;
+        if (length > 0) self.index.remember(length - 1, self.items.items[length - 1].instance);
+        self.complete = true;
+        return length;
+    }
+
+    /// The item at `index`, from the list when it is complete, else the
+    /// index cache's walk.
+    pub fn item(self: *ItemsCache, walk: anytype, index: u32) ?*runtime.Instance {
+        if (self.complete) {
+            if (index >= self.items.items.len) return null;
+            if (self.items.items[index].get()) |node| return node;
+            // A kept item gone under an unmoved version is a bug: walk.
+            self.reset();
+        }
+        return self.index.item(walk, index);
+    }
+
+    pub fn deinit(self: *ItemsCache, allocator: @import("std").mem.Allocator) void {
+        self.items.deinit(allocator);
+        self.* = .{};
+    }
+};
+
 /// HTML document collections, restricted to HTML-namespace descendants.
 pub const DocumentFilter = enum { images, embeds, links, forms, scripts, anchors };
 

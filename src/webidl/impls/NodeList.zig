@@ -39,8 +39,9 @@ const infra = @import("infra");
 const InternalStateAccessor = @import("webidl").utils.InternalStateAccessor;
 const engine = @import("engine");
 const NodeList = interfaces.NodeList;
-const node_holds = @import("dom").node_holds;
-const live_collections = @import("dom").live_collections;
+const dom = @import("dom");
+const node_holds = dom.node_holds;
+const live_collections = dom.live_collections;
 
 pub const State = NodeList.State;
 
@@ -95,7 +96,10 @@ pub const InternalState = struct {
     /// (`live_collections.root_slot`). A RadioNodeList's root is a
     /// collection, kept but not counted.
     root_hold: node_holds.MemberHold = .{},
-    cache: live_collections.IndexCache = .{},
+    /// A live list's cursor and length, and - for a list a count walked -
+    /// its items (live_collections.ItemsCache; GitHub #552). Valid while the
+    /// root's document's tree version stands (`prepareCache`).
+    cache: live_collections.ItemsCache = .{},
     control_name: ?[]const u8 = null,
 
     /// Type of live collection (determines what nodes match)
@@ -130,6 +134,7 @@ pub const InternalState = struct {
     pub fn deinit(self: *InternalState, list: *runtime.Instance) void {
         self.held.release();
         self.root_hold.release(list, live_collections.root_slot);
+        self.cache.deinit(self.allocator);
         if (self.control_name) |name| self.allocator.free(name);
         // Note: filter_name and filter_namespace are slices into
         // other owned memory, don't free them here
@@ -356,10 +361,8 @@ fn getLiveLength(internal: *InternalState) u32 {
     switch (internal.live_type) {
         .elements_by_name => {
             if (!prepareCache(internal)) return 0;
-            var walk = NameWalk{ .root = root, .name = internal.control_name orelse return 0 };
-            const length = internal.cache.count(&walk);
-            if (walk.failed) internal.cache = .{};
-            return length;
+            var walk = NameWalk.init(root, internal.control_name orelse return 0) orelse return 0;
+            return internal.cache.count(internal.allocator, &walk);
         },
         .named_controls => {
             // Form-owner association needs invalidation beyond tree versions.
@@ -381,9 +384,11 @@ fn getLiveLength(internal: *InternalState) u32 {
         },
         .children => {
             if (!prepareCache(internal)) return 0;
-            if (internal.cache.version != null) {
+            // A child list keeps its cursor only: script reads childNodes in
+            // order, and a list of every child would cost memory per list read.
+            if (internal.cache.index.version != null) {
                 var walk = ChildrenWalk{ .root = root };
-                return internal.cache.count(&walk);
+                return internal.cache.index.count(&walk);
             }
             // Keep the existing null-version traversal until the counter is wired:
             // count the root's direct children along the tree's links.
@@ -417,10 +422,8 @@ fn getLiveItem(internal: *InternalState, index: u32) ?*runtime.Instance {
     switch (internal.live_type) {
         .elements_by_name => {
             if (!prepareCache(internal)) return null;
-            var walk = NameWalk{ .root = root, .name = internal.control_name orelse return null };
-            const node = internal.cache.item(&walk, index);
-            if (walk.failed) internal.cache = .{};
-            return node;
+            var walk = NameWalk.init(root, internal.control_name orelse return null) orelse return null;
+            return internal.cache.item(&walk, index);
         },
         .named_controls => {
             // Form-owner association needs invalidation beyond tree versions.
@@ -440,9 +443,9 @@ fn getLiveItem(internal: *InternalState, index: u32) ?*runtime.Instance {
         },
         .children => {
             if (!prepareCache(internal)) return null;
-            if (internal.cache.version != null) {
+            if (internal.cache.index.version != null) {
                 var walk = ChildrenWalk{ .root = root };
-                return internal.cache.item(&walk, index);
+                return internal.cache.index.item(&walk, index);
             }
             // Keep the existing null-version traversal until the counter is wired.
             // Walk children to find the nth one
@@ -470,7 +473,7 @@ fn prepareCache(internal: *InternalState) bool {
     if (root_base) |base| if (internal.cache.fresh(base)) return true;
     const link = live_collections.Link{ .instance = root, .generation = internal.root_generation };
     if (link.get() == null) {
-        internal.cache = .{};
+        internal.cache.reset();
         return false;
     }
     const document = live_collections.nodeDocument(root);
@@ -491,46 +494,60 @@ const ChildrenWalk = struct {
     }
 };
 
-/// HTML getElementsByName steps: all HTML descendants whose null-namespace
-/// name attribute is identical to the query, in tree order. Empty matches a
-/// present name="", never a missing name. Blink NameNodeList uses this filter.
+/// HTML 3.1.3 getElementsByName: "all the HTML elements in that document
+/// that have a name attribute whose value is identical to the elementName
+/// argument, in tree order" - a present name="" matches "", a missing name
+/// never does (Blink NameNodeList::ElementMatches, name_node_list.cc; WebKit
+/// NameNodeList::elementMatches; Gecko Document::MatchNameAttribute).
+///
+/// The walk follows the document's own tree links (NodeBase: light tree
+/// only, so no shadow tree and no template contents) and reads each
+/// element's namespace and name attribute in place (dom.element_data), in
+/// its Browser's tables found once: no allocation, no generated-layer call
+/// per node. It read each node through get_firstChild, get_nextSibling,
+/// get_namespaceURI and call_getAttributeNS, two DOMStrings allocated per
+/// element - 44% of getElementsByName's reads in getAttributeNS alone
+/// (GitHub #552's profile).
 const NameWalk = struct {
-    root: *runtime.Instance,
+    root: *dom.NodeBase,
     name: []const u8,
-    failed: bool = false,
+    scope: *runtime.BrowserScope,
+
+    fn init(root: *runtime.Instance, name: []const u8) ?NameWalk {
+        const base = dom.instance_bridge.getNodeBase(@ptrCast(root)) orelse return null;
+        return .{ .root = base, .name = name, .scope = runtime.BrowserScope.ofInstance(root) };
+    }
 
     pub fn first(self: *@This()) ?*runtime.Instance {
-        return self.seek(interfaces.Node.get_firstChild(self.root) catch null);
+        return self.seek(self.root.firstChild());
     }
     pub fn next(self: *@This(), node: *runtime.Instance) ?*runtime.Instance {
-        return self.seek(self.nextInTree(node));
+        const base = dom.instance_bridge.getNodeBase(@ptrCast(node)) orelse return null;
+        return self.seek(self.following(base));
     }
-    fn seek(self: *@This(), start: ?*runtime.Instance) ?*runtime.Instance {
+    fn seek(self: *@This(), start: ?*dom.NodeBase) ?*runtime.Instance {
         var current = start;
-        while (current) |node| : (current = self.nextInTree(node)) {
-            if (self.matches(node) catch {
-                self.failed = true;
-                return null;
-            }) return node;
+        while (current) |node| : (current = self.following(node)) {
+            if (self.matches(node)) |element| return element;
         }
         return null;
     }
-    fn nextInTree(self: *@This(), node: *runtime.Instance) ?*runtime.Instance {
-        if (interfaces.Node.get_firstChild(node) catch null) |child| return child;
+    /// The node after `node` in tree order among the root's descendants.
+    fn following(self: *@This(), node: *dom.NodeBase) ?*dom.NodeBase {
+        if (node.firstChild()) |child| return child;
         var current = node;
         while (current != self.root) {
-            if (interfaces.Node.get_nextSibling(current) catch null) |sibling| return sibling;
-            current = (interfaces.Node.get_parentNode(current) catch null) orelse return null;
+            if (current.next_sibling) |sibling| return sibling;
+            current = current.parent_node orelse return null;
         }
         return null;
     }
-    fn matches(self: *@This(), node: *runtime.Instance) !bool {
-        if ((try interfaces.Node.get_nodeType(node)) != interfaces.Node.get_ELEMENT_NODE()) return false;
-        var namespace = (try interfaces.Element.get_namespaceURI(node)) orelse return false;
-        defer namespace.deinit(node.ctx.allocator);
-        if (!std.mem.eql(u8, namespace.asSlice(), "http://www.w3.org/1999/xhtml")) return false;
-        var value = (try interfaces.Element.call_getAttributeNS(node, null, runtime.DOMString.initInterned("name"))) orelse return false;
-        defer value.deinit(node.ctx.allocator);
-        return std.mem.eql(u8, value.asSlice(), self.name);
+    fn matches(self: *@This(), node: *dom.NodeBase) ?*runtime.Instance {
+        if (node.node_type != dom.NodeBase.ELEMENT_NODE) return null;
+        const element = node.registeredInstance() orelse return null;
+        const data = dom.element_data.ofIn(element, self.scope) orelse return null;
+        if (!data.name.isHtml()) return null;
+        const value = data.findValue(null, "name") orelse return null;
+        return if (std.mem.eql(u8, value, self.name)) element else null;
     }
 };
