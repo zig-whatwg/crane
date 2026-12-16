@@ -362,18 +362,26 @@ const Armed = struct {
     handle: ?*ffi.Object = null,
 };
 
+/// The first pass: it records the order. With the probe closed - a failing
+/// test's defers close it before the agent ends (GitHub #520) - there is
+/// nothing to record.
 fn queueUnlink(data: ?*anyopaque, _: usize) callconv(.c) void {
     const armed: *Armed = @ptrCast(@alignCast(data.?));
-    const probe = &queue_probe.?;
+    const probe: *QueueProbe = if (queue_probe) |*open| open else return;
     probe.unlink_order[probe.unlinks] = armed.index;
     probe.unlinks += 1;
 }
 
 /// The finalizer: engine work - a NEW property on a live JS object, which
-/// changes its map - then its handle goes.
+/// changes its map - then its handle goes. With the probe closed (GitHub
+/// #520) only the handle goes, as its owner's would.
 fn queueFinalize(data: ?*anyopaque, _: usize) callconv(.c) void {
     const armed: *Armed = @ptrCast(@alignCast(data.?));
-    const probe = &queue_probe.?;
+    const probe: *QueueProbe = if (queue_probe) |*open| open else {
+        if (armed.handle) |handle| ffi.v8_Object_Dispose(handle);
+        armed.handle = null;
+        return;
+    };
     probe.finalize_order[probe.finalizes] = armed.index;
     probe.finalizes += 1;
     if (probe.writes) {
@@ -539,6 +547,48 @@ test "an agent that ends with finalizers queued runs each once while it is alive
     try testing.expectEqual(baseline, ffi.v8_Debug_LiveWeakCallbackData());
     testing.allocator.free(armed);
     freed = true;
+}
+
+// A test that fails returns through its defers, which close the probe
+// (`defer closeQueueProbe()`, declared after `defer test_agent.close()`, runs
+// first) and then end the agent, whose last forced collections unlink what
+// is still armed and run what is still queued. Those callbacks are the
+// probe's: with the probe closed they only let their handle go, as its
+// owner would, so the test reports its own failure. Before, each one read
+// `queue_probe.?`, and the failing assertion surfaced as a panic inside
+// engine teardown: destroyAgent -> endAgent -> queueFinalize (GitHub #520;
+// lesson testing-a-tests-error-path-must-end-what-its-hooks-report-into.md).
+// The probe cannot close after the agent ends instead: its target is a
+// handle of the agent's isolate.
+test "a probe's callbacks that run after the probe closed only let their handle go, as a failing test's defers make them" {
+    defer test_agent.close();
+    const e = try env();
+    const baseline = ffi.v8_Debug_LiveWeakCallbackData();
+    try openQueueProbe(e, true);
+    var closed = false;
+    defer if (!closed) closeQueueProbe();
+
+    var armed: [2]Armed = .{ .{ .index = 0 }, .{ .index = 1 } };
+    // One found dead and queued: its finalizer waits.
+    try armForQueue(e, &armed[0]);
+    ffi.v8_Debug_CollectHoldingFinalizers(e.isolate);
+    try testing.expectEqual(@as(usize, 1), queue_probe.?.unlinks);
+    try testing.expectEqual(@as(usize, 1), ffi.v8_Debug_QueuedFinalizers(e.isolate));
+    // One armed and not found dead yet.
+    try armForQueue(e, &armed[1]);
+
+    // What a failing test's defers do first.
+    closeQueueProbe();
+    closed = true;
+
+    // The agent's safe points come all the same: a forced collection finds
+    // the second dead (its first pass) and runs both finalizers before it
+    // returns, as the agent's end does.
+    ffi.v8_Isolate_RequestGarbageCollection(e.isolate);
+    while (ffi.v8_Platform_PumpMessageLoop(e.isolate)) {}
+    for (armed) |a| try testing.expect(a.handle == null);
+    try testing.expectEqual(@as(usize, 0), ffi.v8_Debug_QueuedFinalizers(e.isolate));
+    try testing.expectEqual(baseline, ffi.v8_Debug_LiveWeakCallbackData());
 }
 
 // A collection the adapter did not force. V8 collects by itself, in the middle
