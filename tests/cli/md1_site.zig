@@ -14,6 +14,9 @@ pub const Route = struct {
     body: []const u8 = "",
     /// Extra response headers, each `.{ name, value }`, in order.
     headers: []const [2][]const u8 = &.{},
+    /// Content negotiation: a request whose Accept header names
+    /// text/markdown is answered with this body as text/markdown instead.
+    markdown_body: ?[]const u8 = null,
     /// The response never comes: the connection is held open, unanswered,
     /// until the site stops - a subresource that delays its document's load
     /// event for as long as a test runs.
@@ -127,7 +130,11 @@ pub const Site = struct {
             self.accepts[index] = if (headerValue(head, "accept")) |value| try self.allocator.dupe(u8, value) else null;
         }
         _ = self.counts[index].fetchAdd(1, .acq_rel);
-        const route = self.routes[index];
+        var route = self.routes[index];
+        if (route.markdown_body) |markdown| if (headerValue(head, "accept")) |accept| if (std.mem.indexOf(u8, accept, "text/markdown") != null) {
+            route.content_type = "text/markdown; charset=utf-8";
+            route.body = markdown;
+        };
         if (route.hang) {
             while (!self.listener.isStopping()) std.Io.sleep(std.testing.io, .fromMilliseconds(20), .awake) catch {};
             return;

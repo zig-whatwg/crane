@@ -82,7 +82,7 @@ const page_a =
 const page_b =
     \\<!doctype html><html lang="en"><head><title>Page B</title></head>
     \\<body><main><h1>Page B</h1><p id="name"></p></main>
-    \\<script>document.getElementById('name').textContent = 'name: [' + window.name + ']';</script></body></html>
+    \\<script>document.getElementById('name').textContent = 'name: ' + (window.name || 'none');</script></body></html>
 ;
 const page_gone =
     \\<!doctype html><title>Gone</title><h1>Not here</h1>
@@ -186,7 +186,7 @@ test "runDump --json: several URLs, each in its own tab, one object per URL in o
 
     // Its own tab: page A's window.name is not page B's.
     try testing.expectEqualStrings(b, field(lines[1].value, "url").string);
-    try testing.expectEqualStrings("# Page B\n\nname: []\n", field(lines[1].value, "markdown").string);
+    try testing.expectEqualStrings("# Page B\n\nname: none\n", field(lines[1].value, "markdown").string);
 
     // An HTTP error is a page, not a failure.
     try testing.expectEqual(@as(i64, 404), field(lines[2].value, "status").integer);
