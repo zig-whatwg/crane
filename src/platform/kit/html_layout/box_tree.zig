@@ -422,9 +422,11 @@ pub const Builder = struct {
         var kids: std.ArrayList(Index) = .empty;
         var it = tree.children(index);
         while (it.next()) |child| try kids.append(self.arena, child);
-        const parent = tree.get(index);
-        parent.first_child = none;
-        parent.last_child = none;
+        // No *Box is held across append: a new wrapper may move the boxes.
+        const parent_style = tree.get(index).style;
+        const parent_element = tree.get(index).element;
+        tree.get(index).first_child = none;
+        tree.get(index).last_child = none;
         var i: usize = 0;
         while (i < kids.items.len) {
             const child = kids.items[i];
@@ -448,8 +450,8 @@ pub const Builder = struct {
                 continue;
             }
             const style = try self.arena.create(LayoutStyle);
-            style.* = anonymousStyle(parent.style);
-            const wrapper = try self.append(index, .{ .node = .none, .element = parent.element, .node_kind = .none, .kind = .anonymous_block, .style = style });
+            style.* = anonymousStyle(parent_style);
+            const wrapper = try self.append(index, .{ .node = .none, .element = parent_element, .node_kind = .none, .kind = .anonymous_block, .style = style });
             for (kids.items[i..end]) |c| self.link(wrapper, c);
             i = end;
         }
