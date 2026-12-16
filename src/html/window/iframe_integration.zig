@@ -544,6 +544,13 @@ pub const IFrameIntegration = struct {
     /// a meta refresh. Set just before the commit and cleared after. Owned.
     next_refresh: ?[]u8 = null,
 
+    /// The `X-Robots-Tag` header of the response the next document this
+    /// navigable makes is created from, isomorphic decoded: the document
+    /// keeps it for its host (dom.document_rare_data.robots_tag; GitHub
+    /// #465's crawl signals). Set just before the commit and cleared after,
+    /// as `next_refresh`. Owned.
+    next_robots_tag: ?[]u8 = null,
+
     /// HTML lastModified: the source timestamp passed to the next document
     /// as a construction fact. A value, cleared after the commit.
     next_last_modified: ?@import("platform").WallTime = null,
@@ -757,6 +764,14 @@ pub const IFrameIntegration = struct {
         const copy: ?[]u8 = if (header_value) |v| infra.bytes.isomorphicDecodeToUtf8(self.allocator, v) catch null else null;
         if (self.next_refresh) |old| self.allocator.free(old);
         self.next_refresh = copy;
+    }
+
+    /// The isomorphic decoding of the next document's response's
+    /// `X-Robots-Tag` header value (a copy made here), or null for none.
+    pub fn setNextRobotsTag(self: *IFrameIntegration, header_value: ?[]const u8) void {
+        const copy: ?[]u8 = if (header_value) |v| infra.bytes.isomorphicDecodeToUtf8(self.allocator, v) catch null else null;
+        if (self.next_robots_tag) |old| self.allocator.free(old);
+        self.next_robots_tag = copy;
     }
 
     /// The policy container for the next document this navigable makes,

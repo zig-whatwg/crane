@@ -698,6 +698,7 @@ fn createNavigationDocument(
     // Step 17, once the document is its window's - its URL, which the
     // header's URL is parsed against, is the navigation's from then on.
     giveRefresh(document_instance, browsing_ctx_ptr);
+    giveRobotsTag(document_instance, browsing_ctx_ptr);
     // The navigable already owns this document.
     wrapInOwnRealm(document_instance);
     return document_instance;
@@ -4416,6 +4417,10 @@ fn reportReadyToCommit(record: *const Navigation, response: *const navigation_fe
                     .download => "net::ERR_ABORTED",
                     else => "",
                 },
+                // The external software's hand-off: a download's whole body
+                // (committed whole, so arrived), for a host that is that
+                // software ([ruling md1-11]).
+                .body = if (outcome == .download) response.body orelse "" else "",
             },
         },
     });
@@ -4710,6 +4715,9 @@ fn commitAfterFinalize(integration: *IFrameIntegration, record: *Navigation, wai
     // Step 17: the response's Refresh header.
     integration.setNextRefresh(if (response.headers) |h| h.get("refresh") else null);
     defer integration.setNextRefresh(null);
+    // And its X-Robots-Tag, a crawl signal the document keeps (#465).
+    integration.setNextRobotsTag(if (response.headers) |h| h.get("x-robots-tag") else null);
+    defer integration.setNextRobotsTag(null);
     integration.next_last_modified = response.last_modified;
     defer integration.next_last_modified = null;
     commitNavigation(integration, record, response);
@@ -5789,6 +5797,16 @@ fn giveRefresh(document: *runtime.Instance, browsing_context: *html_core.Browsin
     const integration = integrationOfBrowsingContext(browsing_context) orelse return;
     const value = integration.next_refresh orelse return;
     document_lifecycle.declarativeRefresh(document, value, null);
+}
+
+/// The response's `X-Robots-Tag`, which the document keeps for its host
+/// (dom.document_rare_data.robots_tag): not the HTML standard's, a crawl
+/// signal of GitHub #465's page record, taken where step 17 takes the
+/// Refresh header.
+fn giveRobotsTag(document: *runtime.Instance, browsing_context: *html_core.BrowsingContext) void {
+    const integration = integrationOfBrowsingContext(browsing_context) orelse return;
+    const value = integration.next_robots_tag orelse return;
+    dom_module.document_rare_data.setRobotsTag(document, value) catch {};
 }
 
 /// `document`'s document base URL, serialized, owned by `allocator`; null
