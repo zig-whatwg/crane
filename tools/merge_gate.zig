@@ -1964,6 +1964,10 @@ pub fn parseCompare(arena: Allocator, text: []const u8, first_line: usize) !Comp
             c.declared_subs = numberAfter(l, "tests and subtests that differ: ");
             continue;
         }
+        // The headline (tests/wpt_runner/ab.zig writeSides): upstream WPT and
+        // Crane's own tests apart since lane mgfix2; the first two are the
+        // headline of an A/B from before that.
+        if (mem.startsWith(u8, l, "  upstream WPT: ") or mem.startsWith(u8, l, "  Crane's own tests (crane/): ")) continue;
         if (mem.startsWith(u8, l, "  files: ") or mem.startsWith(u8, l, "  passed subtests: ")) continue;
         if (mem.startsWith(u8, l, "    ")) {
             const s = l[4..];

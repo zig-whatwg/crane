@@ -437,33 +437,50 @@ pub const Findings = struct {
     }
 };
 
-/// STUB (red commit).
+/// One side's figures, upstream WPT and Crane's own tests apart (the user,
+/// 2026-12-15 5:03 AM ET: "only ever count the actual WPT tests when you are
+/// citing the numbers"; lane mgfix2). The upstream figures hold no file of
+/// tests/wpt/crane/.
 pub const Sides = struct { upstream: Side = .{}, crane: Side = .{} };
 
-/// STUB (red commit).
+/// A listed path of Crane's own tests (tests/wpt/crane/, listed as crane/...).
 pub fn isCraneTest(path: []const u8) bool {
-    _ = path;
-    return false;
+    return std.mem.startsWith(u8, path, "crane/");
 }
 
-/// STUB (red commit).
+/// `records` over the listed files, split into upstream WPT and Crane's own
+/// tests. Records of unlisted files are passed over (as `countSide` with
+/// only_listed): the record count is `countSide`'s and is checked on the
+/// whole list.
 pub fn splitSide(arena: Allocator, records: []const journal.Record, list: []const []const u8) !Sides {
-    _ = arena;
-    _ = records;
-    _ = list;
-    return .{};
+    var upstream: std.ArrayList([]const u8) = .empty;
+    var crane: std.ArrayList([]const u8) = .empty;
+    for (list) |p| try (if (isCraneTest(p)) &crane else &upstream).append(arena, p);
+    return .{
+        .upstream = (try countSide(arena, records, upstream.items, true)).side,
+        .crane = (try countSide(arena, records, crane.items, true)).side,
+    };
 }
 
-/// The A/B's summary lines: each side's figures and the deltas.
+/// The A/B's summary lines: each side's figures and the deltas, the upstream
+/// WPT lines first and Crane's own tests (tests/wpt/crane/) on a line of their
+/// own. tools/merge_gate.zig parseCompare skips these lines by their prefixes.
 pub fn writeSides(w: *Io.Writer, base_sides: Sides, tip_sides: Sides) !void {
     const base = base_sides.upstream;
     const tip = tip_sides.upstream;
-    try w.print("  files: base {d} tip {d}; OK {d} -> {d}; ERROR {d} -> {d}; TIMEOUT {d} -> {d}; CRASH {d} -> {d}\n", .{ base.files, tip.files, base.ok, tip.ok, base.@"error", tip.@"error", base.timeout, tip.timeout, base.crash, tip.crash });
+    try w.print("  upstream WPT: files base {d} tip {d}; OK {d} -> {d}; ERROR {d} -> {d}; TIMEOUT {d} -> {d}; CRASH {d} -> {d}\n", .{ base.files, tip.files, base.ok, tip.ok, base.@"error", tip.@"error", base.timeout, tip.timeout, base.crash, tip.crash });
     const bp: i64 = @intCast(base.passed);
     const tp: i64 = @intCast(tip.passed);
     const bb: i64 = base.blocking;
     const tb: i64 = tip.blocking;
-    try w.print("  passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ base.passed, tip.passed, sign(tp - bp), tp - bp, base.blocking, tip.blocking, sign(tb - bb), tb - bb });
+    try w.print("  upstream WPT: passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ base.passed, tip.passed, sign(tp - bp), tp - bp, base.blocking, tip.blocking, sign(tb - bb), tb - bb });
+    const cb = base_sides.crane;
+    const ct = tip_sides.crane;
+    const cbp: i64 = @intCast(cb.passed);
+    const ctp: i64 = @intCast(ct.passed);
+    const cbb: i64 = cb.blocking;
+    const ctb: i64 = ct.blocking;
+    try w.print("  Crane's own tests (crane/): files base {d} tip {d}; passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ cb.files, ct.files, cb.passed, ct.passed, sign(ctp - cbp), ctp - cbp, cb.blocking, ct.blocking, sign(ctb - cbb), ctb - cbb });
 }
 
 /// The A/B's list against the two worklists - the base's (a frozen dir's or
@@ -1102,7 +1119,8 @@ fn sharedBase(w: *Window, sh: *SharedBase, b: Frozen, compared: []const []const 
     const counted = try countSide(arena, records.items, compared, false);
     var line: Io.Writer.Allocating = .init(arena);
     try counted.count.write(&line.writer);
-    w.say("-- ab-base (the store: {d} files read, {d} run now): {s}; OK {d}, CRASH {d}, blocking {d}, passed subtests {d}", .{ sh.coverage.covered.len, sh.coverage.lacking.len, line.written(), counted.side.ok, counted.side.crash, counted.side.blocking, counted.side.passed });
+    const split = try splitSide(arena, records.items, compared);
+    w.say("-- ab-base (the store: {d} files read, {d} run now): {s}; upstream WPT: OK {d}, CRASH {d}, blocking {d}, passed subtests {d}; Crane's own tests: passed subtests {d}", .{ sh.coverage.covered.len, sh.coverage.lacking.len, line.written(), split.upstream.ok, split.upstream.crash, split.upstream.blocking, split.upstream.passed, split.crane.passed });
     return .{ .complete = counted.count.complete(), .records = records.items, .run = combined };
 }
 
@@ -1210,7 +1228,8 @@ const Window = struct {
         const counted = try countSide(w.arena, records, list, false);
         var line: Io.Writer.Allocating = .init(w.arena);
         try counted.count.write(&line.writer);
-        w.say("-- {s} END {s} rc={d}: {s}; OK {d}, CRASH {d}, blocking {d}, passed subtests {d}", .{ name, w.when(false), rc, line.written(), counted.side.ok, counted.side.crash, counted.side.blocking, counted.side.passed });
+        const split = try splitSide(w.arena, records, list);
+        w.say("-- {s} END {s} rc={d}: {s}; upstream WPT: OK {d}, CRASH {d}, blocking {d}, passed subtests {d}; Crane's own tests: passed subtests {d}", .{ name, w.when(false), rc, line.written(), split.upstream.ok, split.upstream.crash, split.upstream.blocking, split.upstream.passed, split.crane.passed });
         return .{ .complete = counted.count.complete(), .side = counted.side };
     }
 };
