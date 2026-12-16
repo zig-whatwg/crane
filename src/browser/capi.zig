@@ -306,6 +306,9 @@ fn statusOf(err: anyerror) Status {
         // A second live Browser on a profile directory (Browser.init's
         // profile lock).
         error.ProfileInUse => .profile_in_use,
+        // crane_tab_close: the page's beforeunload prompt was answered
+        // "stay" (Browser.closeTab). Until GitHub #538 it fell to internal.
+        error.CloseCanceled => .close_canceled,
         else => .internal,
     };
 }
@@ -566,7 +569,8 @@ pub export fn crane_evaluate_result_free(result: ?*EvaluateResult) callconv(.c) 
 }
 
 /// HTML "close a top-level traversable" (BiDi browsingContext.close):
-/// beforeunload only with `prompt_unload`.
+/// beforeunload only with `prompt_unload`; its prompt answered "stay" keeps
+/// the tab open (CRANE_ERR_CLOSE_CANCELED).
 pub export fn crane_tab_close(browser: ?*CBrowser, tab: u64, prompt_unload: bool) callconv(.c) Status {
     const self = browser orelse return .invalid_argument;
     self.host.closeTab(tab, .{ .prompt_unload = prompt_unload }) catch |err| return statusOf(err);
