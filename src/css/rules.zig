@@ -172,17 +172,21 @@ fn isGroupRule(name: []const u8) bool {
     return false;
 }
 
-/// CSS Syntax "parse a list of declarations" (a style attribute's value,
-/// CSSOM's cssText): "consume a block's contents" of `text`, the
-/// declarations only. Owned: `freeDeclarationList`.
+/// CSS Syntax 3 section 5.4.5 "parse a list of declarations" of `text`: a
+/// style attribute's value, CSSOM's cssText - "parse a CSS declaration
+/// block" is this algorithm again since w3c/csswg-drafts 5823c7a7c3
+/// (2026-10-13), not "parse a block's contents": nested rules are no part of
+/// it, so a rule, or a stray `}`, is the remnants of a bad declaration up to
+/// the next `;` (css/cssom/style-set-cssText.html; Chrome, Firefox and Safari
+/// 3/3). Owned: `freeDeclarationList`.
 pub fn parseDeclarationList(allocator: Allocator, text: []const u8) Allocator.Error![]Declaration {
     // A pending value cut off by the end of a declaration list keeps its
     // authored text, unclosed (integrator probe 1026b: Chrome and Safari
     // read style.cssText = 'color: var(--x' back as "var(--x"; Firefox
     // closes it - golden rule 2, the majority). A style sheet's text still
     // closes it (declarationFrom).
-    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false };
-    return parser.consumeDeclarationList();
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .top_level_declarations = true };
+    return parser.consumeListOfDeclarations();
 }
 
 pub fn freeDeclarationList(allocator: Allocator, declarations: []Declaration) void {
@@ -305,8 +309,8 @@ pub const DeclarationListSource = struct {
 pub fn parseDeclarationListSource(allocator: Allocator, text: []const u8) Allocator.Error!DeclarationListSource {
     var log: CommentLog = .{ .allocator = allocator };
     defer log.deinit();
-    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .observe = true, .comments = &log };
-    const declarations = try parser.consumeDeclarationList();
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .top_level_declarations = true, .observe = true, .comments = &log };
+    const declarations = try parser.consumeListOfDeclarations();
     errdefer freeDeclarations(allocator, declarations);
     if (log.failed) return error.OutOfMemory;
     return .{ .allocator = allocator, .declarations = declarations, .comments = try commentRanges(allocator, log.ranges.items) };
@@ -460,6 +464,10 @@ const Parser = struct {
     /// tokens there (substitution.closeAtEof): a style sheet's, not a
     /// declaration list's (parseDeclarationList). Other values always do.
     close_at_eof: bool = true,
+    /// Whether declarations are consumed with Syntax 5.5.6's `nested` false:
+    /// a declaration list's top level (parseDeclarationList), where a `}`
+    /// ends nothing and a bad declaration consumes its remnants itself.
+    top_level_declarations: bool = false,
     /// The rule blocks open where the parse is (`max_nested_blocks`).
     depth: usize = 0,
     /// The most blocks one component value consumed since `consumeQualified`
@@ -894,7 +902,7 @@ const Parser = struct {
                 .left_brace => {
                     if (try customPropertyPrelude(self.allocator, prelude.out.items)) {
                         if (nested) {
-                            try self.consumeBadDeclaration();
+                            try self.consumeBadDeclaration(true);
                         } else {
                             _ = self.next();
                             try self.skipBlock(.right_brace);
@@ -953,12 +961,16 @@ const Parser = struct {
         }
     }
 
-    /// Syntax 5.5.6's remnants, nested=true. A bad custom declaration
-    /// consumes its entire value; a brace in it cannot reveal a new rule.
-    fn consumeBadDeclaration(self: *Parser) Allocator.Error!void {
+    /// Syntax 5.5.6's "consume the remnants of a bad declaration", given
+    /// `nested`. A bad custom declaration consumes its entire value; a brace
+    /// in it cannot reveal a new rule. Not nested, a `}` is discarded.
+    fn consumeBadDeclaration(self: *Parser, nested: bool) Allocator.Error!void {
         var sink = Serializer{ .allocator = self.allocator, .discard = true };
         while (true) switch (self.peek().token_type) {
-            .eof, .right_brace => return,
+            .eof => return,
+            .right_brace => if (nested) return else {
+                _ = self.next();
+            },
             .semicolon => {
                 _ = self.next();
                 return;
@@ -1018,6 +1030,62 @@ const Parser = struct {
         return declarations.toOwnedSlice(self.allocator);
     }
 
+    /// Syntax 5.4.5 step 3, "parse a list of declarations": at the top level,
+    /// whitespace and `;` discarded, an at-rule consumed and discarded, and
+    /// anything else "consume a declaration" with `nested` false - so what is
+    /// not one (a rule, a stray `}`) is consumed as the remnants of a bad
+    /// declaration, to the next `;`.
+    fn consumeListOfDeclarations(self: *Parser) Allocator.Error![]Declaration {
+        var declarations: std.ArrayList(Declaration) = .empty;
+        errdefer {
+            for (declarations.items) |d| {
+                self.allocator.free(d.name);
+                self.allocator.free(d.value);
+            }
+            declarations.deinit(self.allocator);
+        }
+        while (true) {
+            switch (self.peek().token_type) {
+                .eof => break,
+                .whitespace, .semicolon => _ = self.next(),
+                .at_keyword => try self.skipAtRule(),
+                // 5.5.6 step 1: not an <ident-token>, the remnants.
+                .ident => {
+                    const start = if (self.observe) self.offsetOf(self.peek()) else 0;
+                    if (try self.consumeDeclaration()) |parsed| {
+                        var declaration = parsed;
+                        errdefer self.allocator.free(declaration.name);
+                        errdefer self.allocator.free(declaration.value);
+                        if (self.observe) declaration.source = self.declarationSource(start);
+                        try declarations.append(self.allocator, declaration);
+                    }
+                },
+                else => try self.consumeBadDeclaration(false),
+            }
+        }
+        return declarations.toOwnedSlice(self.allocator);
+    }
+
+    /// Syntax 5.5.2 "consume an at-rule" with `nested` false, its result
+    /// discarded (5.4.5): it ends after a `;`, at EOF, or after its {}-block;
+    /// a `}` is one more token of its prelude.
+    fn skipAtRule(self: *Parser) Allocator.Error!void {
+        _ = self.next();
+        var sink: Serializer = .{ .allocator = self.allocator, .discard = true };
+        while (true) switch (self.peek().token_type) {
+            .eof => return,
+            .semicolon => {
+                _ = self.next();
+                return;
+            },
+            .left_brace => {
+                _ = self.next();
+                return self.skipBlock(.right_brace);
+            },
+            else => try self.consumeComponentValue(&sink),
+        };
+    }
+
     const Mark = struct { tokens: Tokenizer, peeked: ?Token };
 
     fn markStream(self: *const Parser) Mark {
@@ -1033,11 +1101,12 @@ const Parser = struct {
     /// (consumed), the block's `}` or EOF (left). Null - nothing - when they
     /// are no declaration.
     fn consumeDeclaration(self: *Parser) Allocator.Error!?Declaration {
-        // Syntax 3 §5.5.6 steps 1–3. Both callers restore their mark on
-        // failure, so a missing colon needs no scan of the remaining block.
+        // Syntax 3 §5.5.6 steps 1–3. A nested caller restores its mark on
+        // failure, so a missing colon needs no scan of the remaining block;
+        // a declaration list's top level consumes the remnants (badDeclaration).
         const name_token = self.next();
         while (self.peek().token_type == .whitespace) _ = self.next();
-        if (self.peek().token_type != .colon) return null;
+        if (self.peek().token_type != .colon) return self.badDeclaration();
         var list: std.ArrayList(Token) = .empty;
         defer list.deinit(self.allocator);
         try list.appendSlice(self.allocator, &.{ name_token, self.next() });
@@ -1055,9 +1124,11 @@ const Parser = struct {
         var suffix: enum { none, bang, important } = .none;
         const source_end = while (true) {
             const t = self.peek();
+            // §5.5.7: nested, a `}` ends the value; at a declaration list's
+            // top level it is one more token of it.
+            if (t.token_type == .right_brace and !self.top_level_declarations) break self.tokens.pos - t.value.len;
             switch (t.token_type) {
                 .eof => break self.tokens.input.len,
-                .right_brace => break self.tokens.pos - t.value.len,
                 .semicolon => {
                     _ = self.next();
                     break self.tokens.pos - t.value.len;
@@ -1070,26 +1141,26 @@ const Parser = struct {
                     if (!unrestricted) switch (t.token_type) {
                         .whitespace => {},
                         .left_brace => {
-                            if (other or suffix != .none) return null;
+                            if (other or suffix != .none) return self.badDeclaration();
                             block = true;
                         },
                         .right_bracket, .right_paren => {
                             // Preserve declarationFrom's treatment of
                             // unmatched closers; they do end !important.
-                            if (suffix != .none) return null;
+                            if (suffix != .none) return self.badDeclaration();
                         },
                         else => if (!block) {
                             other = true;
                         } else switch (suffix) {
                             .none => {
-                                if (t.token_type != .delim or !std.mem.eql(u8, t.value, "!")) return null;
+                                if (t.token_type != .delim or !std.mem.eql(u8, t.value, "!")) return self.badDeclaration();
                                 suffix = .bang;
                             },
                             .bang => {
-                                if (t.token_type != .ident or !tokenizer.nameEql(t.value, "important")) return null;
+                                if (t.token_type != .ident or !tokenizer.nameEql(t.value, "important")) return self.badDeclaration();
                                 suffix = .important;
                             },
-                            .important => return null,
+                            .important => return self.badDeclaration(),
                         },
                     };
                     try self.collectComponentValue(&list);
@@ -1097,6 +1168,14 @@ const Parser = struct {
             }
         };
         return self.declarationFrom(list.items, source_end);
+    }
+
+    /// §5.5.6's "consume the remnants of a bad declaration ... and return
+    /// nothing": a nested caller restores its mark instead, so only a
+    /// declaration list's top level consumes them.
+    fn badDeclaration(self: *Parser) Allocator.Error!?Declaration {
+        if (self.top_level_declarations) try self.consumeBadDeclaration(false);
+        return null;
     }
 
     /// A nested "consume a qualified rule" with `;` as its stop token,
@@ -1831,4 +1910,17 @@ test "parseDeclarationList: a style attribute's declarations" {
     try std.testing.expectEqualStrings("2px", declarations[1].value);
     try std.testing.expect(declarations[1].important);
     try std.testing.expectEqualStrings("width", declarations[2].name);
+}
+
+test "parseDeclarationList: Syntax 5.4.5 - a rule or a stray } is the remnants of a bad declaration, to the next ;" {
+    // CSSOM "parse a CSS declaration block" is "parse a list of declarations"
+    // again (w3c/csswg-drafts 5823c7a7c3); css/cssom/style-set-cssText.html.
+    const declarations = try parseDeclarationList(std.testing.allocator, "color: olivedrab; &.d { color: peru; } color: green; background: red; @media screen { color: red; } width: 1px; } height: 2px; margin: 1px } padding: 2px; top: 3px");
+    defer freeDeclarationList(std.testing.allocator, declarations);
+    try std.testing.expectEqual(@as(usize, 5), declarations.len);
+    const names = [_][]const u8{ "color", "background", "width", "margin", "top" };
+    for (names, declarations) |name, declaration| try std.testing.expectEqualStrings(name, declaration.name);
+    try std.testing.expectEqualStrings("olivedrab", declarations[0].value);
+    // At the top level a } is one more token of the value (5.5.7, nested false).
+    try std.testing.expectEqualStrings("1px } padding: 2px", declarations[3].value);
 }
