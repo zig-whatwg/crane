@@ -344,6 +344,13 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     var content_height: f64 = 0;
     const top_separated = bfc or box.border[top] > 0 or box.padding[top] > 0 or box.replaced != .no;
     const bottom_separated = bfc or box.border[bottom] > 0 or box.padding[bottom] > 0 or specified_height != null or box.replaced != .no or style_mod.resolveOr(style.min_height, available.height, 0) > 0;
+    // CSS 2 8.3.1: a box collapses through - its own top and bottom margins
+    // adjoin - when it establishes no formatting context, has zero
+    // min-height, a zero or auto height, no border or padding and no in-flow
+    // content. A zero height does not stop it, though any height stops the
+    // last child's bottom margin adjoining the box's (bottom_separated).
+    const zero_height = (specified_height orelse 0) == 0 and style_mod.resolveOr(style.min_height, available.height, 0) <= 0;
+    const may_collapse_through = !top_separated and zero_height and frame_v == 0;
     box.baseline = null;
 
     if (box.replaced != .no) {
@@ -355,19 +362,20 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
         // Line boxes separate the top margin from the bottom one; with
         // none (or only zero-height ones: CSS 2 9.4.2) the box may collapse
         // through.
-        if (lines.height <= 0 and !lines.has_lines and !top_separated and !bottom_separated and frame_v == 0) {
+        if (lines.height <= 0 and !lines.has_lines and may_collapse_through) {
             result.collapses_through = true;
         }
     } else {
         const flow = try layoutBlockChildren(ctx, index, child_available, top_separated, &result.top);
         content_height = flow.end;
-        if (!bottom_separated) {
+        const through = flow.collapses_through and may_collapse_through;
+        if (!bottom_separated or through) {
             result.bottom = result.bottom.join(flow.trailing);
         } else {
             content_height += flow.trailing.sum();
         }
         content_height = @max(0, content_height);
-        if (flow.collapses_through and !top_separated and !bottom_separated and frame_v == 0) {
+        if (through) {
             result.collapses_through = true;
             result.bottom = result.bottom.join(result.top);
         }
@@ -486,7 +494,10 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
     var at_top = !top_separated;
     var collapses_through = true;
     var first_baseline: ?f64 = null;
-    var first_child = true;
+    var trimming_start = trim.margin_trim_block_start;
+    // The self-collapsing children after the last child with content: where
+    // margin-trim block-end puts them when it discards their margins.
+    var trailing_through: std.ArrayList(Index) = .empty;
     var it = tree.children(index);
     while (it.next()) |child| {
         const c = tree.get(child);
@@ -511,13 +522,14 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
         var r = try layoutBlockLevel(ctx, child, child_available, .normal);
         // CSS Box 4 3.3.1 margin-trim: block-start discards the first
         // block-level child's block-start margin and every margin collapsed
-        // with it - its strut (a self-collapsing child's bottom collapses
-        // with its top, so that goes too).
-        if (first_child and trim.margin_trim_block_start) {
+        // with it - its strut; a self-collapsing child's bottom collapses
+        // with its top, and the next child's top with both, so the trim goes
+        // on through a run of self-collapsing children to the first child
+        // with content.
+        if (trimming_start) {
             r.top = .{};
-            if (r.collapses_through) r.bottom = .{};
+            if (r.collapses_through) r.bottom = .{} else trimming_start = false;
         }
-        first_child = false;
         const cb = tree.get(child);
         cb.x = cb.margin[left] + shift;
         // CSS 2 9.5.2: clearance puts the border box below the floats it
@@ -530,6 +542,7 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
                 collapses_through = false;
                 cursor = cb.y + cb.height;
                 pending = r.bottom;
+                trailing_through.clearRetainingCapacity();
                 continue;
             }
         };
@@ -543,8 +556,10 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
                 cb.y = cursor + pending.join(r.top).sum();
                 pending = pending.join(through);
             }
+            if (trim.margin_trim_block_end) try trailing_through.append(ctx.arena, child);
             continue;
         }
+        trailing_through.clearRetainingCapacity();
         if (at_top) {
             parent_top.* = parent_top.join(r.top);
             cb.y = 0;
@@ -563,8 +578,15 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
     // top: nothing trails.
     if (at_top) pending = .{};
     // margin-trim block-end: the last block-level child's block-end margin
-    // and those collapsed with it - what trails - are discarded (3.3.1).
-    if (trim.margin_trim_block_end) pending = .{};
+    // and those collapsed with it - what trails, the self-collapsing
+    // children's margins too - are discarded (3.3.1): those children sit at
+    // the last content edge.
+    if (trim.margin_trim_block_end) {
+        pending = .{};
+        if (!at_top) for (trailing_through.items) |t| {
+            tree.get(t).y = cursor;
+        };
+    }
     return .{ .end = cursor, .trailing = pending, .collapses_through = collapses_through, .first_baseline = first_baseline };
 }
 
