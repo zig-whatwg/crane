@@ -112,6 +112,25 @@ Fetch.disable stay on the page session.
   CSS parser asked for source ranges (css.rules.parseStyleSheetSource, the rule model's SourceSink:
   Blink's CSSParserObserver) - never a second parser. A page rule finds its source data by Blink's
   mapping: both rule trees flattened in CSSOM order and matched by serialization (LCS).
+- How the three engines' inspectors get source ranges, and why Crane does it Blink's and WebKit's way:
+  - Blink (inspector_css_parser_observer.cc; InspectorStyleSheet::ParseText, Chrome 157.0.8103.78) and
+    WebKit (Source/WebCore/inspector/InspectorStyleSheet.cpp, `StyleSheetHandler : CSSParserObserver`,
+    CSSParser::parseStyleSheetForInspector and parseDeclarationListForInspector; WebKit main
+    3da0d77f2e06) parse the text again with the engine's own parser and an observer on the PARSER
+    (CSSParserImpl's `observer_`) that hears each rule header, selector, body, property and comment as
+    offsets.
+  - Gecko (mozilla-firefox/firefox main 4be2d223d1d8) keeps only each rule's line and column, set when
+    Stylo parses it (layout/inspector/InspectorUtils.cpp GetRuleLine / GetRuleColumn). Its DevTools
+    server finds the rest by lexing the text again in JavaScript: style-rule.js getRuleText for a rule's
+    body, devtools/shared/css/parsing-utils.js parseDeclarations over InspectorCSSParser tokens for
+    declaration and comment offsets (commented-out declarations included), and
+    InspectorUtils.replaceBlockRuleBodyTextInStylesheet for an edit.
+  - Crane: the observer, because the CSS domain answers with Chrome's ranges for headers, selectors,
+    declarations and disabled declarations, and ranges taken from the parser that built the rules cannot
+    disagree with what it accepted. Gecko's second lexer and declaration splitter is a second parser kept
+    in step with the first; a declaration Stylo drops still gets offsets there. The log sits on the
+    rules Parser, never the Tokenizer that every value parse shares
+    (docs/lessons/architecture-an-observer-a-single-parse-asks-for-lives-in-that-parser-not-the-shared-tokenizer.md).
 - Which sheets a document has is read from the style engine at the document's rendering update and
   before a command reads them (styleSheetAdded / Removed; CSSOM edits by contents version:
   styleSheetChanged). Style sheet ids are kept on the sheet (SheetRecord.inspector_id), so DOM's
