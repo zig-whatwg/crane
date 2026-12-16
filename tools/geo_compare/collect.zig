@@ -179,6 +179,8 @@ const Browser = struct {
     session: cdp_ws.Session,
     profile: []const u8,
     product: []const u8,
+    /// The CDP method last sent: a case that fails names it.
+    last_method: []const u8 = "",
 
     fn stop(self: *Browser, gpa: Allocator, io: Io) void {
         self.ws.close();
@@ -241,6 +243,7 @@ fn startBrowser(gpa: Allocator, arena: Allocator, io: Io, options: Options, view
 }
 
 fn call(arena: Allocator, b: *Browser, method: []const u8, params: []const u8, session_id: ?[]const u8) ![]const u8 {
+    b.last_method = method;
     const text = try b.session.call(method, params, session_id);
     defer b.session.gpa.free(text);
     return arena.dupe(u8, text);
@@ -266,12 +269,15 @@ fn runCase(arena: Allocator, io: Io, b: *Browser, url: []const u8, case: corpus_
         "{\"url\":\"about:blank\"}";
     const target_id = try cdp_ws.resultString(arena, try call(arena, b, "Target.createTarget", target_params, null), "targetId");
     defer {
+        // The case's own failing method stays the one reported.
+        const failed_method = b.last_method;
         const close_params = std.fmt.allocPrint(arena, "{{\"targetId\":{f}}}", .{std.json.fmt(target_id, .{})}) catch "";
         if (call(arena, b, "Target.closeTarget", close_params, null)) |_| {} else |_| {}
         if (context_id) |c| {
             const dispose = std.fmt.allocPrint(arena, "{{\"browserContextId\":{f}}}", .{std.json.fmt(c, .{})}) catch "";
             if (call(arena, b, "Target.disposeBrowserContext", dispose, null)) |_| {} else |_| {}
         }
+        b.last_method = failed_method;
     }
     const attach_params = try std.fmt.allocPrint(arena, "{{\"targetId\":{f},\"flatten\":true}}", .{std.json.fmt(target_id, .{})});
     const session_id = try cdp_ws.resultString(arena, try call(arena, b, "Target.attachToTarget", attach_params, null), "sessionId");
@@ -294,9 +300,21 @@ fn runCase(arena: Allocator, io: Io, b: *Browser, url: []const u8, case: corpus_
     }
     if (case.state.steps.len != 0) {
         for (case.state.steps) |step| switch (step) {
-            .focus => |selector| switch (try evaluate(arena, b, session_id, try page_script.focusExpression(arena, selector))) {
-                .value => |v| if (!std.mem.eql(u8, v, "focused")) return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, v }) },
-                .failed => |why| return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, why }) },
+            // An app that renders after its load event (Ember, cujo) gets
+            // up to 10 s to put its input in the page.
+            .focus => |selector| {
+                const expression = try page_script.focusExpression(arena, selector);
+                var tried: u32 = 0;
+                while (true) : (tried += 100) {
+                    switch (try evaluate(arena, b, session_id, expression)) {
+                        .value => |v| {
+                            if (std.mem.eql(u8, v, "focused")) break;
+                            if (!std.mem.eql(u8, v, "not-found") or tried >= 10_000) return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, v }) };
+                        },
+                        .failed => |why| return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, why }) },
+                    }
+                    try Io.sleep(io, .fromMilliseconds(100), .awake);
+                }
             },
             .text => |text| _ = try call(arena, b, "Input.insertText", try std.fmt.allocPrint(arena, "{{\"text\":{f}}}", .{std.json.fmt(text, .{})}), session_id),
             .key => |key| {
@@ -435,14 +453,19 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, options: Options) !void {
                 .page => |text| page = text,
                 .failed => |why| status = why,
             } else |err| {
-                status = if (watchdog.fired.load(.acquire))
+                const fired = watchdog.fired.load(.acquire);
+                status = if (fired)
                     try std.fmt.allocPrint(case_arena, "timeout after {d} s", .{options.case_timeout_s})
                 else
-                    try std.fmt.allocPrint(case_arena, "cdp: {t}", .{err});
-                // The browser is gone or out of step: a fresh one for the next case.
-                watchdog.pid.store(0, .release);
-                browser.?.stop(gpa, io);
-                browser = null;
+                    try std.fmt.allocPrint(case_arena, "cdp {s}: {t}", .{ browser.?.last_method, err });
+                // A command the browser refused leaves it running; anything
+                // else (a timeout, a closed connection) leaves it gone or out
+                // of step: a fresh one for the next case.
+                if (fired or err != error.CdpCommandFailed) {
+                    watchdog.pid.store(0, .release);
+                    browser.?.stop(gpa, io);
+                    browser = null;
+                }
             }
         } else status = "no root given for this case (--wpt-root / --fw-dir)";
         if (page != null) ok += 1;
