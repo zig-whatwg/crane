@@ -1746,7 +1746,12 @@ pub const BoxFlags = packed struct(u32) {
     fixed_position: bool = false,
     /// A transform applies (CSS Transforms 1 section 3).
     transformed: bool = false,
-    _: u29 = 0,
+    /// A non-replaced inline box (CSS 2 9.2.2: an inline box, not an atomic
+    /// inline): CSSOM View's client* read zero for it, and Resize Observer
+    /// gives it an empty content rect and no observations (Resize Observer
+    /// 1 section 3.1).
+    inline_box: bool = false,
+    _: u28 = 0,
 };
 
 /// What a LayoutNode names (LayoutSource.kind): a node of the flat tree, or

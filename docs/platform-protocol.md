@@ -623,7 +623,7 @@ answers. Decision 19b's stopgap, which sized an img's box from facts Crane hande
 
 | Operation | Signature | Thread | Notes |
 |---|---|---|---|
-| `layoutBox` | `(browser, document: LayoutNode, node: LayoutNode) ?BoxMetrics` | agent, sync | offset{Top,Left,Width,Height}, offsetParent, client{Top,Left,Width,Height}, scroll{Width,Height}, flags (scroll container, fixed, transformed) and the scroll range; null: no layout box (CSSOM View: offsetWidth 0, offsetParent null, ...). |
+| `layoutBox` | `(browser, document: LayoutNode, node: LayoutNode) ?BoxMetrics` | agent, sync | offset{Top,Left,Width,Height}, offsetParent, client{Top,Left,Width,Height}, scroll{Width,Height}, flags (scroll container, fixed, transformed, non-replaced inline box) and the scroll range; null: no layout box (CSSOM View: offsetWidth 0, offsetParent null, ...). |
 | `clientRects` | `(browser, document, node, allocator) Error![]Rect` | agent | getClientRects / getBoundingClientRect (union); empty with no box. |
 | `scrollPosition`, `setScrollPosition` | `(browser, document, node) Point`, `(browser, document, node, point, behavior) void` | agent | scrollTop/Left, scrollTo; the viewport when node is the document. |
 | `hitTest` | `(browser, document, point, allocator) Error![]LayoutNode` | agent | elementFromPoint / elementsFromPoint (CSSOM View); empty with no layout. |

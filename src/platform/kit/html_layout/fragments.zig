@@ -105,6 +105,7 @@ pub fn metrics(tree: *const Tree, frame: Frame, index: Index) platform.BoxMetric
         .flags = .{
             .scroll_container = style_mod.isScrollContainer(box.style),
             .fixed_position = box.style.position == .fixed,
+            .inline_box = box.kind == .inline_box or box.kind == .text,
         },
         .scroll_left_max = if (style_mod.isScrollContainer(box.style)) @max(0, scroll_width - client.width) else 0,
         .scroll_top_max = if (style_mod.isScrollContainer(box.style)) @max(0, scroll_height - client.height) else 0,
