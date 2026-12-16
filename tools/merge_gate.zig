@@ -9315,11 +9315,11 @@ test "the per-suite floor: tests of a file main deleted lower the reference with
         for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
         try testing.expectEqual(@as(u32, 0), r.problems);
         try testing.expect(reportHas(&r, "OK   per-suite floor", "tests-platform lost 32 test blocks of 1 files main deleted (" ++ gone_file));
-        // The usual slack still applies to what is left: 295 - 3 passes, 291 does not.
-        const r2 = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("292"), ""), held_text, policy);
+        // The usual slack still applies to what is left: 295 holds 5% (14) slack, so 281 passes and 280 does not.
+        const r2 = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("281"), ""), held_text, policy);
         try testing.expectEqual(@as(u32, 0), r2.problems);
-        const r3 = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("291"), ""), held_text, policy);
-        try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-platform ran 291 tests, the reference 327"));
+        const r3 = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("280"), ""), held_text, policy);
+        try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-platform ran 280 tests, the reference 327"));
         try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "295 after main's deletion of 32 test blocks"));
     }
     // The branch deleted it: the file exists at the merge base, so it is not
