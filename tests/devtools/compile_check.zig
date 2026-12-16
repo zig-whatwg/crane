@@ -39,6 +39,7 @@ test {
     _ = @import("mcp1_history_tool_test.zig");
     _ = @import("mcp1_resize_test.zig");
     _ = @import("mcp1_extra_headers_test.zig");
+    _ = @import("conf2_ua_metadata_test.zig");
     _ = @import("mcp1_emulate_test.zig");
     _ = @import("mcp1_network_conditions_test.zig");
     _ = @import("mcp1_logpoints_test.zig");
