@@ -177,7 +177,7 @@ test "an evaluation the console stops waiting for ends at its deadline, with not
     try give_up_post.start(give_up.floor_ms);
     defer give_up_post.stop();
     const before = f.turns();
-    const printed = try f.run("new Promise(() => {})");
+    const printed = try f.run("await new Promise(() => {})");
     const turns = f.turns() - before;
     give_up_post.stop();
     if (std.mem.indexOf(u8, printed, "still pending after 300 ms") == null) std.debug.print("printed: {s}\n", .{printed});
