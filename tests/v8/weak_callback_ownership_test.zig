@@ -39,6 +39,16 @@ const testing = std.testing;
 const v8 = @import("v8");
 const ffi = v8.ffi;
 
+/// A slice's time budget no host's scheduler can spend, for a test whose
+/// claim is which finalizers MAY run at a safe point and in what order, not
+/// how many fit in a slice (finpile1_cleared_finalizers_test.zig's, GitHub
+/// #102). Once the bound has run a record an earlier collection queued, a
+/// slice reads the clock before the newest collection's FIRST record
+/// (v8_wrapper.cpp `drainFinalizers`): a thread the host descheduled there
+/// for the slice's budget leaves the newest records waiting (GitHub #510).
+const unbounded_ns: i64 = 3600 * std.time.ns_per_s;
+const unbounded: ffi.FinalizerSlicing = .{ .in_script_ns = unbounded_ns, .task_ns = unbounded_ns, .gap_ns = 0, .skip_exits = 0 };
+
 /// A finalizer that does nothing. These tests never let a GC reach the objects
 /// they arm, so it is only here to make the arm well-formed - `v8_Global_SetWeak`
 /// ignores a null callback.
@@ -569,7 +579,10 @@ test "finalizers of a collection the adapter did not force wait for the agent's 
 
     // The next safe point - the pump after the task that was running - runs
     // each once, in the order the two collections' first passes found them
-    // dead.
+    // dead. Its slice has no time budget (`unbounded`): the bound runs the
+    // first collection's three, and a default 5 ms slice would then read the
+    // clock before the second's one.
+    ffi.v8_test_SetFinalizerSlicing(e.isolate, &unbounded);
     try testing.expect(ffi.v8_Platform_PumpMessageLoop(e.isolate));
     try testing.expectEqual(@as(usize, 4), queue_probe.?.finalizes);
     try testing.expectEqualSlices(u8, queue_probe.?.unlink_order[0..4], queue_probe.?.finalize_order[0..4]);
