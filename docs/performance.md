@@ -354,6 +354,17 @@ blob URL made and revoked (partition1-storage-blob-cost): its launches read 15.0
 launch's samples within 2%, and three base-vs-base pairs of one console read 1.008, 0.954 and 1.024,
 no level a 3% bar can judge.
 
+### The query rows
+
+`query.*` (lane qbench1, GitHub #548, [ruling qbench1-1]; 88 rows on six pages, `workloads/query-<lookups|kinds|mixes>-<small|large>.html`) time what pages, frameworks and agents ask a document: lookups, the selector kinds through `querySelector`, `querySelectorAll` and `matches`, mixes of selectors, and testing-library-style role, text, label and test-id queries and an ARIA scan. The older `dom.query-selector`, `dom.query-selector-all`, `dom.matches` and `dom.get-elements-by-class` stay as they were.
+
+- **One document, two sizes.** `workloads/query-doc.js` builds the same page in every engine from the card's index alone (no random numbers): sections of cards in columns and rows, each card an article with a header, a body 1 to 8 wrapper divs deep (a list of four items with a leaf and a button each, a form with a label and an input) and a footer; about 60 classes, `data-` and ARIA attributes, ids, names and tab stops. `small` is 100 cards (about 3,100 elements), `large` 1,700 cards (about 53,000 elements). A row's name ends with its size, so the report shows how a kind's cost scales, and the row map (`tools/merge_gate_cost_rows.txt`) can send a `src/dom/**` change only the small rows.
+- **Each page declares its rows in its own text** (`perf.add("query.<name>-<size>", queryDoc.row("<name>"))`), because `perf_bench check-suite` reads a page's source for its workload names and does not follow a script it loads.
+- **The kinds**: 16 selectors, each one `querySelectorAll` row (`[data-x]`, `[data-x="y"]`, `^=`, `*=`, the `i` flag, `:nth-child(2n+1 of .hot)`, `:nth-of-type`, `:first-child`, `:only-child`, `:is()`, `:where()`, `:not()` with a list, `:has()`, `~`, `+` and a long compound), and five families of them (attribute, structural, logical, relational, compound), each a `querySelector` row (two selectors that match and two that do not: a miss scans the document) and a `matches` row (256 elements spread over the document against the family's four selectors).
+- **The mixes** (`qsa-mix`, `qs-mix`, `matches-mix`: 32 different selectors in turn; `qsa-generated`: a selector made per operation, parsed afresh each time) keep a cache of the last selector, or of a few, from carrying a row.
+- **Operations per row** are fixed in `query-doc.js`'s `OPS` table, chosen from a first run in Crane and Chrome (2026-12-16, Linux) so that a sample takes Crane about 40 ms (100 at most) and Chrome as long as that allows.
+- **The operations are the same in every engine, and so are the results**: a copy of the pages whose rows posted their sums read the same 88 sums in Crane, Chrome, Firefox, Lightpanda and Ladybird. A selector an engine has not shipped is probed in the row's setup and the row is reported unsupported there.
+
 ### One timed row per page where rows steer one another
 
 **What changed.** The four `observers.*` rows were one page until lane gatefix2 (queue 75, [ruling gatefix2-5], 2026-11-30). Now each has a page of its own, `workloads/observers-<row>.html`, with the workload's code byte for byte. Each row therefore runs in a fresh process, the rule the retained pages already follow ("Memory per element"). The single `page.observers` row became four `page.observers-<row>` rows.
