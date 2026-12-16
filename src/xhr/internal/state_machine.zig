@@ -274,19 +274,14 @@ pub const XMLHttpRequestState = struct {
     comptime {
         // A string RequestClient gains is lent for the call: setClient must
         // copy it, or the whole-client copy would keep a borrowed slice.
-        for (std.meta.fields(fetch.internal.RequestClient)) |field| {
-            const T = switch (@typeInfo(field.type)) {
-                .optional => |o| o.child,
-                else => field.type,
-            };
-            const is_slice = switch (@typeInfo(T)) {
-                .pointer => |p| p.size == .slice,
-                else => false,
-            };
+        const info = @typeInfo(fetch.internal.RequestClient).@"struct";
+        for (info.field_names, info.field_types) |field_name, field_type| {
+            const T = if (@typeInfo(field_type) == .optional) @typeInfo(field_type).optional.child else field_type;
+            const is_slice = @typeInfo(T) == .pointer and @typeInfo(T).pointer.size == .slice;
             if (!is_slice) continue;
             for (owned_client_fields) |name| {
-                if (std.mem.eql(u8, name, field.name)) break;
-            } else @compileError("XMLHttpRequestState.setClient: RequestClient." ++ field.name ++ " is a slice the client lends only for the call: copy it in setClient and free it in freeClient");
+                if (std.mem.eql(u8, name, field_name)) break;
+            } else @compileError("XMLHttpRequestState.setClient: RequestClient." ++ field_name ++ " is a slice the client lends only for the call: copy it in setClient and free it in freeClient");
         }
     }
 
