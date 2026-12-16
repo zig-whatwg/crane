@@ -640,8 +640,13 @@ pub const BrowserHost = struct {
     /// Browser.evaluateInTab on the Browser's thread, waiting for its answer
     /// - with `await_promise`, until its promise settles (as long as
     /// `timeout_ms`: error.Timeout; the evaluation's answer, when it comes,
-    /// is then dropped).
+    /// is then dropped). error.WrongThread on the Browser's own thread (a
+    /// listener), as `call`: it would wait for itself.
     pub fn evaluate(self: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId, source: []const u8, options: Browser.EvaluateOptions, timeout_ms: u64) !EvaluateResult {
+        // Posted to the thread that would wait for it, the evaluation never
+        // ran before `timeout_ms` passed - 30 s of the Browser's thread
+        // blocked in an event callback, then error.Timeout (GitHub #540).
+        if (self.isBrowserThread()) return error.WrongThread;
         const waiter = try self.allocator.create(EvaluationWaiter);
         const copy = self.allocator.dupe(u8, source) catch |err| {
             self.allocator.destroy(waiter);
