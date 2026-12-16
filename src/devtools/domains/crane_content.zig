@@ -11,12 +11,14 @@
 //! tmp/plans/mcp1-design.md 2.1), and Chrome has no method that returns a
 //! page as Markdown - chrome-devtools-mcp has no such tool either.
 //!
-//! Params: `format` ("markdown" | "html", default markdown), `mode` ("raw" |
+//! Params: `format` ("markdown" | "html" | "links", default markdown), `mode` ("raw" |
 //! "fit"), `links` ("inline" | "references" | "none"), `images` ("keep" |
 //! "alt" | "none"), `backendNodeId` (dump that node's subtree), `selector`
 //! (the first element it matches, within the node or the document),
-//! `maxBytes` (a soft cap). Result: `{text, truncated, fellBackToRaw, url,
-//! title}` - the URL and title of the document the dumped node is in.
+//! `maxBytes` (a soft cap), `withFrames` (frames' documents too). Result:
+//! `{text, truncated, fellBackToRaw, url, title}` - the URL and title of the
+//! document the dumped node is in. Answers MCP get_page_markdown (markdown)
+//! and list_page_links (links, [ruling md1-6]).
 
 const std = @import("std");
 const html = @import("html");
@@ -71,6 +73,12 @@ fn stringParam(params: std.json.Value, key: []const u8) ?[]const u8 {
     return if (v == .string) v.string else null;
 }
 
+fn boolParam(params: std.json.Value, key: []const u8) bool {
+    if (params != .object) return false;
+    const v = params.object.get(key) orelse return false;
+    return v == .bool and v.bool;
+}
+
 fn intParam(params: std.json.Value, key: []const u8) ?i64 {
     if (params != .object) return null;
     const v = params.object.get(key) orelse return null;
@@ -94,6 +102,7 @@ fn dumpDocument(session: *PageSession, arena: std.mem.Allocator, params: std.jso
     var request: document_dump.Request = .{
         .format = try enumParam(session, document_dump.Format, params, "format", .markdown),
         .selector = stringParam(params, "selector"),
+        .with_frames = boolParam(params, "withFrames"),
         .markdown = .{
             .mode = try enumParam(session, document_dump.markdown.Mode, params, "mode", .raw),
             .links = try enumParam(session, document_dump.markdown.Links, params, "links", .@"inline"),
