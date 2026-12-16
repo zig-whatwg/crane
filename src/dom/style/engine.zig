@@ -419,6 +419,11 @@ pub const StyleEngine = struct {
         /// update: the next one walks the marked paths
         /// (`recalculateStyles`).
         pending: bool = false,
+        /// How many dynamic state changes (`stateChangeHandled`) the
+        /// invalidation handled: they move no tree version and no
+        /// generation, so the layout input revision reads this count
+        /// (`dynamicStateChanges`; dom.layout_source).
+        state_changes: u64 = 0,
         /// The names the active sheets' selectors reach other elements
         /// through; built when first asked, dropped with the active sheets.
         features: ?*invalidation.Features = null,
@@ -557,6 +562,15 @@ pub const StyleEngine = struct {
     }
 
     /// The slot version every cached style's key carries.
+    /// The dynamic state changes the invalidation handled so far (a
+    /// :hover, :focus or :checked change that moved no other input): what
+    /// a layout's input revision reads beside the tree version and the
+    /// generation (dom.layout_source; GitHub #511).
+    pub fn dynamicStateChanges(self: *const StyleEngine) u64 {
+        const rare = self.rare orelse return 0;
+        return rare.invalidation.state_changes;
+    }
+
     pub fn slotVersion(self: *const StyleEngine) u64 {
         const rare = self.rare orelse return 1;
         return rare.slot_version;
@@ -1054,6 +1068,7 @@ pub const StyleEngine = struct {
         if (self.active == null) return;
         const rare = self.ensureRare() catch return self.notifyDynamicStateChanged(document);
         rare.invalidation.pending = true;
+        rare.invalidation.state_changes +%= 1;
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
