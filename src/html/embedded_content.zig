@@ -551,6 +551,19 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
         .body = response.head,
     }) catch null;
     defer if (resource_type) |t| content.allocator.free(t);
+    // DEPARTURE from the object element's steps as HTML has them now (GH
+    // #541; docs/deviations.md): a PDF fetched for an object whose node
+    // document is sandboxed shows the fallback content instead of being
+    // displayed inline. The steps no longer say so - the "sandboxed plugins
+    // browsing context flag" that sent a sandboxed object to its fallback
+    // (whatwg/html#6946, 2021: "sandboxed iframes are just never allowed to
+    // display plugins", which means PDFs) left the spec with plugins - but
+    // Chrome (its PDF viewer is a plugin, blocked under any sandbox), Firefox
+    // and Safari all still fall back: html/semantics/embedded-content/
+    // the-iframe-element/sandbox_004.htm passes 1/1 in each (wpt.fyi stable
+    // runs 6217594651279360, 4837850072481792, 6230136828198912). A sandbox
+    // that may not run plugins should not run the PDF viewer either.
+    if (resource_type) |t| if (isPdf(t) and inSandbox(element)) return fallback(content);
     // Step 9: the handler.
     switch (object_resource_type.handlerFor(resource_type)) {
         .navigable => showNavigable(content, response.url, true),
@@ -568,6 +581,19 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
         },
         .fallback => fallback(content),
     }
+}
+
+/// The PDF viewer's types (HTML's "PDF viewer mime type objects":
+/// application/pdf, text/pdf).
+fn isPdf(resource_type: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(resource_type, "application/pdf") or std.ascii.eqlIgnoreCase(resource_type, "text/pdf");
+}
+
+/// Whether `element`'s node document is sandboxed: its active sandboxing
+/// flag set is not empty.
+fn inSandbox(element: *runtime.Instance) bool {
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
+    return !dom.document_scripts.activeSandboxingFlags(document).isEmpty();
 }
 
 /// A failed load (steps 3.3, 3.5 and 7): "fire an event named error at the
