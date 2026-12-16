@@ -376,3 +376,37 @@ test "::before and ::after generate boxes of their content's text" {
     f.start();
     try expectRect(.{ .x = 20, .y = 0, .width = 10, .height = 10 }, try f.rect(span));
 }
+
+test "over-constrained margins give way by the containing block's direction, not the box's own (CSS 2 10.3.3)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var rtl_box = sized(test_tree.block(), 100, 10);
+    rtl_box.direction = .rtl;
+    const own_rtl = try f.tree.element(body, "div", rtl_box);
+    var rtl_parent = test_tree.block();
+    rtl_parent.direction = .rtl;
+    const parent = try f.tree.element(body, "div", rtl_parent);
+    const in_rtl = try f.tree.element(parent, "div", sized(test_tree.block(), 100, 10));
+    f.start();
+    // Its own rtl moves nothing: the body is ltr, so margin-right gives.
+    try testing.expectEqual(@as(f64, 0), (try f.rect(own_rtl)).x);
+    try testing.expectEqual(@as(f64, 700), (try f.rect(in_rtl)).x);
+}
+
+test "aspect-ratio gives an auto width from a definite height, and an auto height from the width (CSS Sizing 4)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var from_height = sized(test_tree.block(), null, 50);
+    from_height.aspect_ratio = 2;
+    from_height.aspect_ratio_auto = false;
+    const a = try f.tree.element(body, "div", from_height);
+    var from_width = sized(test_tree.block(), 120, null);
+    from_width.aspect_ratio = 3;
+    from_width.aspect_ratio_auto = false;
+    const b = try f.tree.element(body, "div", from_width);
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 100, .height = 50 }, try f.rect(a));
+    try expectRect(.{ .x = 0, .y = 50, .width = 120, .height = 40 }, try f.rect(b));
+}

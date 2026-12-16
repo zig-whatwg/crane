@@ -95,6 +95,31 @@ pub const Result = struct {
     collapses_through: bool = false,
 };
 
+/// The direction of `box`'s containing block (its parent box's; the root's
+/// is ltr).
+fn containerDirection(tree: *const Tree, box: *const Box) LayoutStyle.Direction {
+    if (box.parent == box_tree.none) return .ltr;
+    return tree.get(box.parent).style.direction;
+}
+
+/// CSS Sizing 4 aspect-ratio for a non-replaced box: the content width an
+/// auto width takes from a definite height through the ratio, which
+/// relates the box-sizing box's sides.
+fn ratioWidth(style: *const LayoutStyle, cb_height: ?f64, extra_h: f64) ?f64 {
+    if (style.aspect_ratio <= 0) return null;
+    // `height` is the box-sizing box's height; so is the width the ratio
+    // gives, less its frame (extra_h, 0 for content-box).
+    const height = style_mod.resolve(style.height, cb_height) orelse return null;
+    return @max(0, height * style.aspect_ratio - extra_h);
+}
+
+/// The content height an auto height takes from the content width through
+/// the preferred aspect ratio.
+fn ratioHeight(style: *const LayoutStyle, content_width: f64, extra_h: f64, extra_v: f64) ?f64 {
+    if (style.aspect_ratio <= 0) return null;
+    return @max(0, (content_width + extra_h) / style.aspect_ratio - extra_v);
+}
+
 /// Whether `box` establishes a new block formatting context (CSS 2 9.4.1;
 /// CSS Display 4 2.3): its children's margins never collapse with its own.
 pub fn establishesBfc(tree: *const Tree, box: *const Box) bool {
@@ -159,6 +184,10 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
         replaced_height = size[1];
     } else if (style_mod.contentSize(style, style.width, cb_width, extra_h)) |w| {
         content_width = style_mod.clamp(w, style.min_width, style.max_width, cb_width, extra_h);
+    } else if (ratioWidth(style, available.height, extra_h)) |w| {
+        // CSS Sizing 4 aspect-ratio: an auto width from a definite height
+        // through the preferred aspect ratio (the box-sizing box's).
+        content_width = style_mod.clamp(w, style.min_width, style.max_width, cb_width, extra_h);
     } else {
         const margin_sum = (margins[left] orelse 0) + (margins[right] orelse 0);
         const fill = @max(0, cb_width - margin_sum - frame_h);
@@ -187,7 +216,9 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
             box.margin[left] = rest - box.margin[right];
         } else if (margins[right] == null) {
             box.margin[right] = rest - box.margin[left];
-        } else if (style.direction == .rtl) {
+        } else if (containerDirection(tree, box) == .rtl) {
+            // Over-constrained: the containing block's direction says which
+            // margin gives (CSS 2 10.3.3) - not the box's own.
             box.margin[left] = rest - box.margin[right];
         } else {
             box.margin[right] = rest - box.margin[left];
@@ -195,11 +226,14 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     }
     box.width = content_width + frame_h;
 
-    // The height a percentage of the children resolves against.
+    // The height a percentage of the children resolves against; an auto
+    // height with a preferred aspect ratio is the width's through it (CSS
+    // Sizing 4), as a minimum the content may exceed (its automatic minimum).
+    const ratio_height = if (replaced_height == null and style_mod.isAuto(style.height, available.height)) ratioHeight(style, content_width, extra_h, extra_v) else null;
     const specified_height = if (replaced_height) |h| h else style_mod.contentSize(style, style.height, available.height, extra_v);
     const child_available: Available = .{
         .width = content_width,
-        .height = if (specified_height) |h| style_mod.clamp(h, style.min_height, style.max_height, available.height, extra_v) else null,
+        .height = if (specified_height orelse ratio_height) |h| style_mod.clamp(h, style.min_height, style.max_height, available.height, extra_v) else null,
     };
 
     var result: Result = .{ .top = Strut.of(box.margin[top]), .bottom = Strut.of(box.margin[bottom]) };
@@ -238,6 +272,7 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
         if (box.baseline) |b| box.baseline = b + box.border[top] + box.padding[top];
     }
     if (specified_height) |h| content_height = h;
+    if (ratio_height) |h| content_height = @max(content_height, h);
     content_height = style_mod.clamp(content_height, style.min_height, style.max_height, available.height, extra_v);
     // The root fills the viewport's height only when its height says so;
     // the body in quirks mode fills the root (the body-height quirk, HTML
