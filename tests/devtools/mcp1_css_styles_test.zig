@@ -174,7 +174,12 @@ test "CDP CSS domain: enable, styleSheetAdded, getStyleSheetText, getComputedSty
     var saw_inline_color = false;
     for (inline_props) |p| {
         if (std.mem.eql(u8, p.object.get("name").?.string, "color")) {
-            try testing.expectEqualStrings("red", p.object.get("value").?.string);
+            // Blink's CSSProperty value keeps its `!important` (the source
+            // property's text after the colon; a longhand's value plus
+            // " !important": InspectorStyle::StyleWithProperties), as Chrome
+            // 157 answers (tests/devtools/fixtures/cdp2a-css-chrome157-trace.txt:
+            // "margin: 1px 2px !important" -> value "1px 2px !important").
+            try testing.expectEqualStrings("red !important", p.object.get("value").?.string);
             try testing.expectEqual(true, p.object.get("important").?.bool);
             saw_inline_color = true;
         }

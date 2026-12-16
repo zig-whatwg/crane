@@ -35,6 +35,16 @@ const interfaces = @import("interfaces");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 
+/// A slice's time budget no host's scheduler can spend, for a test whose
+/// claim is which records MAY run at a safe point, not how many fit in a
+/// slice (finpile1_cleared_finalizers_test.zig's, GitHub #102). Once the
+/// bound has run a record an earlier collection queued, the slice reads the
+/// clock before the newest collection's FIRST record (v8_wrapper.cpp
+/// `drainFinalizers`), so a thread the host descheduled for 500 us inside
+/// that step leaves the newest records waiting (GitHub #510).
+const unbounded_ns: i64 = 3600 * std.time.ns_per_s;
+const unbounded: ffi.FinalizerSlicing = .{ .in_script_ns = unbounded_ns, .task_ns = unbounded_ns, .gap_ns = 0, .skip_exits = 0 };
+
 /// The test's own agent, ended with the test (test_process.TestAgent).
 var test_agent: test_process.TestAgent = .{};
 
@@ -111,6 +121,11 @@ const Page = struct {
         var out: ffi.FinalizerSliceStats = undefined;
         ffi.v8_Debug_FinalizerSlices(self.isolate, &out);
         return out;
+    }
+
+    /// What the agent's slices may take from here on.
+    fn slicing(self: Page, s: ffi.FinalizerSlicing) void {
+        ffi.v8_test_SetFinalizerSlicing(self.isolate, &s);
     }
 };
 
@@ -839,11 +854,20 @@ test "at a callback's exits too: a throwing binding keeps its exception, and not
 // object did before - never the other way round. (A stamp is the clock's
 // value and the clock's last value stamps nothing, so a stamp can never
 // equal the tick every later callback shares.)
+//
+// The claim is which objects MAY be finalized where, so the slices have no
+// time budget (`unbounded`). The depth-zero exit at the end finds the second
+// callback's object queued by an earlier collection than the third's: the
+// bound runs it, and a default slice then reads the clock before the third's
+// record. A host that took 500 us from the thread there left the third
+// callback's object alive (GitHub #510: once, in a full tests-v8 run on
+// Linux; a slice with no time fails so every run).
 test "a saturated callback clock makes nothing fresh" {
     if (!@hasField(DeferredTeardown, "callback")) return error.SkipZigTest;
     defer watch = null;
     defer test_agent.close();
     const page = try openWatched();
+    page.slicing(unbounded);
     try page.run("globalThis.late = function () { make(0); collect(); exit(); mark(0); };");
     const last = std.math.maxInt(u32);
     page.queue.callback.serial = last - 2;

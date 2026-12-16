@@ -19,6 +19,8 @@ const BrowserSide = @import("browser_side.zig").BrowserSide;
 const PageSession = @import("page_session.zig").PageSession;
 const dom_domain = @import("domains/dom.zig");
 const accessibility_domain = @import("domains/accessibility.zig");
+const css_domain = @import("domains/css.zig");
+const dom_snapshot_domain = @import("domains/dom_snapshot.zig");
 
 /// How many DOM agents are enabled in the process (the probes' gate).
 pub fn enabledAgentCount() u32 {
@@ -71,6 +73,25 @@ pub fn unregisterAccessibility(side: *BrowserSide, session: *PageSession) void {
     };
 }
 
+/// `session`'s DOMSnapshot agent was enabled: it hears the insertion and
+/// character data probes (Blink: InspectorDOMSnapshotAgent::EnableAndReset
+/// -> AddInspectorDOMSnapshotAgent), behind the same gate (lane cdp2a,
+/// GitHub #503).
+pub fn registerSnapshot(side: *BrowserSide, session: *PageSession) std.mem.Allocator.Error!void {
+    try side.snapshot_agents.sessions.append(side.allocator, session);
+    inspector_probes.agentEnabled();
+}
+
+/// `session`'s DOMSnapshot agent was disabled, or its session is ending
+/// (RemoveInspectorDOMSnapshotAgent).
+pub fn unregisterSnapshot(side: *BrowserSide, session: *PageSession) void {
+    for (side.snapshot_agents.sessions.items, 0..) |s, i| if (s == session) {
+        _ = side.snapshot_agents.sessions.orderedRemove(i);
+        inspector_probes.agentDisabled();
+        return;
+    };
+}
+
 /// Install the Browser's sink (BrowserSide.install).
 pub fn install(side: *BrowserSide, scope: *runtime.BrowserScope) std.mem.Allocator.Error!void {
     const sink = try scope.table(.inspector_probes, inspector_probes.Sink);
@@ -105,7 +126,15 @@ const vtable: inspector_probes.VTable = .{
     .focused_area_changed = focusedAreaChanged,
     .control_value_changed = controlValueChanged,
     .style_element_created = styleElementCreated,
+    .force_pseudo_state = forcePseudoState,
 };
+
+/// Whether a CSS agent of the Browser forces `which` on `element`.
+fn forcePseudoState(context: *anyopaque, element: *runtime.Instance, which: inspector_probes.ForcedPseudo) bool {
+    var buffer: [max_agents]*PageSession = undefined;
+    for (agentsOf(context, &buffer)) |session| if (css_domain.forcesPseudoState(session, element, which)) return true;
+    return false;
+}
 
 fn styleElementCreated(context: *anyopaque, element: *runtime.Instance, start_line: u32, start_col: u32) void {
     const side: *BrowserSide = @ptrCast(@alignCast(context));
@@ -138,12 +167,22 @@ fn axAgentsOf(context: *anyopaque, buffer: []*PageSession) []*PageSession {
     return buffer[0..n];
 }
 
+/// The DOMSnapshot agents a probe goes to, a copy as `agentsOf`'s.
+fn snapshotAgentsOf(context: *anyopaque, buffer: []*PageSession) []*PageSession {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    const sessions = side.snapshot_agents.sessions.items;
+    const n = @min(sessions.len, buffer.len);
+    @memcpy(buffer[0..n], sessions[0..n]);
+    return buffer[0..n];
+}
+
 const max_agents = 64;
 
 fn didInsertDOMNode(context: *anyopaque, node: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
     for (agentsOf(context, &buffer)) |session| dom_domain.didInsertDOMNode(session, node);
     for (axAgentsOf(context, &buffer)) |session| accessibility_domain.didInsertDOMNode(session, node);
+    for (snapshotAgentsOf(context, &buffer)) |session| dom_snapshot_domain.didInsertDOMNode(session, node);
 }
 
 fn willRemoveDOMNode(context: *anyopaque, node: *runtime.Instance) void {
@@ -162,12 +201,14 @@ fn characterDataModified(context: *anyopaque, node: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
     for (agentsOf(context, &buffer)) |session| dom_domain.characterDataModified(session, node);
     for (axAgentsOf(context, &buffer)) |session| accessibility_domain.characterDataModified(session, node);
+    for (snapshotAgentsOf(context, &buffer)) |session| dom_snapshot_domain.characterDataModified(session, node);
 }
 
 fn didInvalidateStyleAttr(context: *anyopaque, element: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
     for (agentsOf(context, &buffer)) |session| dom_domain.didInvalidateStyleAttr(session, element);
     for (axAgentsOf(context, &buffer)) |session| accessibility_domain.didInvalidateStyleAttr(session, element);
+    for (agentsOf(context, &buffer)) |session| css_domain.inlineStyleMayHaveChanged(session, element);
 }
 
 fn didPushShadowRoot(context: *anyopaque, host: *runtime.Instance, root: *runtime.Instance) void {
@@ -205,7 +246,11 @@ fn flushSlotDistribution(context: *anyopaque, node: *runtime.Instance, flatten: 
 
 fn renderingUpdated(context: *anyopaque, document: *runtime.Instance) void {
     var buffer: [max_agents]*PageSession = undefined;
-    for (agentsOf(context, &buffer)) |session| dom_domain.renderingUpdated(session, document);
+    for (agentsOf(context, &buffer)) |session| {
+        dom_domain.renderingUpdated(session, document);
+        // The CSS agent's pending notifications (it needs the DOM agent).
+        css_domain.renderingUpdated(session, document);
+    }
 }
 
 /// A focused area or a control's value changed: the Accessibility agents'

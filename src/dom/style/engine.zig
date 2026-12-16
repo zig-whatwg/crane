@@ -354,6 +354,11 @@ pub const StyleEngine = struct {
         view_transition_sheet: ?*Contents = null,
         /// The style invalidation's state (invalidation.zig).
         invalidation: InvalidationState = .{},
+        /// The document's inspector style sheet (Blink's StyleEngine::
+        /// CreateInspectorStyleSheet, inspector_style_sheet_): an author
+        /// sheet DevTools' CSS.createStyleSheet made, after every other
+        /// sheet of the document. Held; null until DevTools makes one.
+        inspector_sheet: ?*SheetRecord = null,
         /// Debug builds (GitHub #119, [ruling load119-12]): the steps the
         /// sheet owners' tree-order bookkeeping took - each comparison and
         /// each sibling link it walked - while this Rare exists. A test
@@ -405,6 +410,7 @@ pub const StyleEngine = struct {
             clearFaceCounts(&self.face_counts, allocator);
             self.face_counts.deinit(allocator);
             if (self.preferred_set_name) |name| allocator.free(name);
+            if (self.inspector_sheet) |record| record.unref();
         }
     };
 
@@ -1015,6 +1021,28 @@ pub const StyleEngine = struct {
         rare.fullscreen_rules = state.fullscreenElement() != null;
     }
 
+    /// The document's inspector style sheet (Blink's StyleEngine::
+    /// CreateInspectorStyleSheet): made now - empty, owned by the document -
+    /// if it has none, and returned borrowed. DevTools' CSS.createStyleSheet.
+    /// `force` makes a new one in its place, as Blink's does every time it
+    /// is called (the old one leaves the active sheets).
+    pub fn inspectorSheet(self: *StyleEngine, document: *runtime.Instance, force: bool) Error!*SheetRecord {
+        const rare = try self.ensureRare();
+        if (!force) if (rare.inspector_sheet) |record| return record;
+        const record = try SheetRecord.create(self.allocator, "", .{ .owner_node = null });
+        record.inspector_document = document;
+        if (rare.inspector_sheet) |old| old.unref();
+        rare.inspector_sheet = record;
+        self.sheetsChanged();
+        return record;
+    }
+
+    /// The document's inspector style sheet, if DevTools made one.
+    pub fn existingInspectorSheet(self: *const StyleEngine) ?*SheetRecord {
+        const rare = self.rare orelse return null;
+        return rare.inspector_sheet;
+    }
+
     /// A sheet of this document was made, removed or changed one of its
     /// flags: the active sheets are rebuilt when style is next read.
     pub fn sheetsChanged(self: *StyleEngine) void {
@@ -1376,6 +1404,13 @@ pub const StyleEngine = struct {
         if (hooks.adoptedSheetsOf(document)) |adopted| for (adopted.records.items) |record| {
             try active.watch(self.allocator, record);
             if (record.disabled or !record.mediaMatches(&active.media)) continue;
+            try self.addSheet(document, record, null, &active.media, &layers, &pending, 0);
+        };
+        // Blink's StyleEngine::CollectUserStyleSheets ... then the inspector
+        // style sheet, an author sheet after the document's own
+        // (StyleEngine::UpdateActiveStyleSheetsInImport's inspector sheet).
+        if (self.rare) |rare| if (rare.inspector_sheet) |record| {
+            try active.watch(self.allocator, record);
             try self.addSheet(document, record, null, &active.media, &layers, &pending, 0);
         };
         try self.finishSheets(&layers, &pending, &active.sheets);
