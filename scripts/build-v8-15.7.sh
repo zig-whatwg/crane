@@ -954,11 +954,13 @@ license_roots() { echo //:v8_monolith //:v8_libbase //:v8_libplatform //buildtoo
 # One "<component> <how>" line per component GN's graph in out dir $1 puts in the archives' targets, Rust aside
 # (Rust comes from the link: license_linked): "gn-dep" for the directory of a label they depend on (header-only
 # ones included: FP16, fast_float, Dragonbox, LLVM libc's math), "gn-source" for the directory of a third_party/
-# file a target lists among its sources or inputs (rapidhash, SipHash, the UTF-8 decoder, Valgrind's header on
-# x64, V8's own third_party/v8). GN evaluates every condition for the build's arguments, and V8's CI holds each
+# file a target lists among its sources (rapidhash, SipHash, the UTF-8 decoder, Valgrind's header on x64, V8's
+# own third_party/v8, the Torque of Array.prototype.sort among it; never an action's inputs, which are the
+# build's tools: clang, rustc, libclang). The Rust standard library's sources are the toolchain's, and the link
+# says which of its crates ship. GN evaluates every condition for the build's arguments, and V8's CI holds each
 # include to a dep (`gn check`), so no source needs reading.
 license_graph() {
-  local out="$1" gn="$V8/buildtools/$GN_DIR/gn" labels root what
+  local out="$1" gn="$V8/buildtools/$GN_DIR/gn" labels root
   labels=$(for root in $(license_roots); do echo "$root"; "$gn" desc "$out" "$root" deps --all; done | sed 's/(.*//' | sort -u)
   printf '%s\n' "$labels" | awk -F/ '
     $3 == "third_party" && $4 == "rust" { next }
@@ -966,16 +968,14 @@ license_graph() {
     $3 == "third_party" { d = $4; sub(/:.*/, "", d); print "third_party/" d " gn-dep"; next }
     $3 == "buildtools" && $4 == "third_party" { d = $5; sub(/:.*/, "", d); print "third_party/" d " gn-dep"; next }
   '
-  for what in sources inputs; do
-    "$gn" desc "$out" "//*" "$what" --format=json | awk -v what="\"$what\": [" -v want="$(printf '%s\n' "$labels" | tr '\n' ' ')" '
-      BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) keep[w[i]] = 1 }
-      /^   "\/\/[^"]*": \{/ { match($0, /"[^"]*"/); label = substr($0, RSTART + 1, RLENGTH - 2); sub(/\(.*/, "", label); next }
-      index($0, what) && (label in keep) {
-        line = substr($0, index($0, what) + length(what))
-        while (match(line, /"\/\/third_party\/[^"]*"/)) { print substr(line, RSTART + 3, RLENGTH - 4); line = substr(line, RSTART + RLENGTH) }
-      }'
-  done | awk -F/ '
-    $2 == "rust" { next }
+  "$gn" desc "$out" "//*" sources --format=json | awk -v want="$(printf '%s\n' "$labels" | tr '\n' ' ')" '
+    BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) keep[w[i]] = 1 }
+    /^   "\/\/[^"]*": \{/ { match($0, /"[^"]*"/); label = substr($0, RSTART + 1, RLENGTH - 2); sub(/\(.*/, "", label); next }
+    /"sources": \[/ && (label in keep) {
+      line = substr($0, index($0, "\"sources\": [") + 12)
+      while (match(line, /"\/\/third_party\/[^"]*"/)) { print substr(line, RSTART + 3, RLENGTH - 4); line = substr(line, RSTART + RLENGTH) }
+    }' | awk -F/ '
+    $2 == "rust" || $2 == "rust-toolchain" { next }
     $2 == "v8" && NF >= 4 { print "third_party/v8/" $3 " gn-source"; next }
     NF >= 3 { print "third_party/" $2 " gn-source" }'
 }
