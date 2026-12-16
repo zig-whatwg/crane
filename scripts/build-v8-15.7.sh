@@ -1070,7 +1070,9 @@ step_licenses() {
   for a in ${args[@]+"${args[@]}"}; do
     [ -s "$a" ] || die "licenses: no arguments file $a"
     n=$((n + 1)); d="out/licenses-$n"; rm -rf "$d"; mkdir -p "$d"; made+=("$d")
-    grep -v '^#' "$a" > "$d/args.gn"
+    # The sysroot picks the headers a compile reads, not a target's deps, and a host describing another
+    # CPU's graph may not hold that CPU's sysroot (GN asserts it exists): none for the description.
+    { grep -v -e '^#' -e '^use_sysroot' "$a"; [ "$HOST_OS" != linux ] || echo "use_sysroot = false"; } > "$d/args.gn"
     "buildtools/$GN_DIR/gn" gen "$d" > "$work/gn-gen-$n.txt" 2>&1 || { cat "$work/gn-gen-$n.txt"; die "licenses: gn gen $d (from $a) failed"; }
     graphs="$graphs $d"
     printf 'graph %s %s\n' "$($SHA256 "$a" | cut -c1-12)" "$(grep -E '^(target_os|target_cpu) ' "$a" | tr '\n' ' ' | sed 's/ *$//')" >> "$work/graphs"
