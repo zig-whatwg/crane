@@ -1,5 +1,7 @@
 # Workflow: A Markdown file under src/ is a lane file to merge_gate, not docs
 
+**Status** (2026-12-16, lane mgfix2): superseded. merge_gate counts Markdown under src/ as docs unless a build step reads it (workflow-markdown-under-src-is-docs-to-merge-gate-unless-a-build-step-reads-it.md).
+
 **Date**: 2026-12-16
 **Lesson**: merge_gate's DOCS class is `docs/**`, `.claude/rules/**` and any `*.md` OUTSIDE `specs/`, `src/` and `tests/wpt*` (tools/merge_gate.zig, "When evidence at tree E counts for tip T"). A README under `src/` (src/devtools/README.md, src/AGENTS.md) is a lane file: a commit that touches it after the gates voids every piece of evidence taken before it, exactly as a code change would.
 
