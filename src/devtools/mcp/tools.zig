@@ -58,6 +58,10 @@ pub const Tool = struct {
     /// `--javascriptEvaluation` is on (its default): evaluate_script,
     /// set_logpoints, slim evaluate.
     javascript_evaluation: bool = false,
+    /// A Crane addition, not a chrome-devtools-mcp tool: its definition is
+    /// Crane's own (schemas/crane.json), listed after the copied ones
+    /// (GitHub #465: get_page_markdown).
+    crane: bool = false,
     run: Run,
 };
 
@@ -101,6 +105,10 @@ pub const Categories = struct {
     network: bool = true,
     debugging: bool = true,
     memory: bool = true,
+    /// Crane's own category (GitHub #465, [ruling md1-1] Q2): the page's
+    /// content as Markdown. On by default, as the categories above;
+    /// `--no-category-content` turns it off.
+    content: bool = true,
 
     /// Whether the tools of `category` (an `annotations.category` value)
     /// are on: a category this set does not name is decided elsewhere.
@@ -123,7 +131,7 @@ pub const Categories = struct {
 /// lists (schemas/tools.json, or slim.json for a slim tool): the
 /// definition is the one place it is written. Null when it has none.
 pub fn categoryOf(tool: Tool) ?[]const u8 {
-    const source = if (tool.slim) @embedFile("schemas/slim.json") else @embedFile("schemas/tools.json");
+    const source = if (tool.crane) @embedFile("schemas/crane.json") else if (tool.slim) @embedFile("schemas/slim.json") else @embedFile("schemas/tools.json");
     var buffer: [128]u8 = undefined;
     const needle = std.fmt.bufPrint(&buffer, "\"name\": \"{s}\"", .{tool.name}) catch return null;
     const at = std.mem.indexOf(u8, source, needle) orelse return null;
@@ -265,11 +273,12 @@ const renderer_tools = @import("tools/renderer.zig");
 const third_party_tools = @import("tools/third_party.zig");
 const webauthn_tools = @import("tools/webauthn.zig");
 const slim_tools = @import("tools/slim.zig");
+const content_tools = @import("tools/content.zig");
 const logpoints = @import("logpoints.zig");
 
 /// Every tool Crane offers (tools/list orders them as the copied
 /// definitions do).
-pub const all: []const Tool = &(pages.list ++ console_tools.list ++ script.list ++ network_tools.list ++ input_tools.list ++ snapshot_tools.list ++ emulation_tools.list ++ logpoint_tools.list ++ memory_tools.list ++ css_tools.list ++ renderer_tools.list ++ third_party_tools.list ++ webauthn_tools.list ++ slim_tools.list);
+pub const all: []const Tool = &(pages.list ++ console_tools.list ++ script.list ++ network_tools.list ++ input_tools.list ++ snapshot_tools.list ++ emulation_tools.list ++ logpoint_tools.list ++ memory_tools.list ++ css_tools.list ++ renderer_tools.list ++ third_party_tools.list ++ webauthn_tools.list ++ slim_tools.list ++ content_tools.list);
 
 /// The tools/list JSON array for `all` with default flags (memoryDebugging off).
 pub fn listJson(allocator: Allocator) ![]u8 {
@@ -323,6 +332,18 @@ pub fn listJsonWithOptions(allocator: Allocator, options: ListOptions) ![]u8 {
     try w.writeAll("[");
     var first = true;
     for (parsed.value.object.get("tools").?.array.items) |*definition| {
+        const name = definition.object.get("name").?.string;
+        const tool = find(name) orelse continue;
+        if (!offered(tool, options)) continue;
+        try adjustDefinition(adjust_arena.allocator(), definition, tool, options);
+        if (!first) try w.writeAll(",");
+        first = false;
+        try std.json.Stringify.value(definition.*, .{}, w);
+    }
+    // Crane's own tools, after chrome-devtools-mcp's (GitHub #465).
+    const crane_parsed = try std.json.parseFromSlice(std.json.Value, allocator, @embedFile("schemas/crane.json"), .{});
+    defer crane_parsed.deinit();
+    for (crane_parsed.value.object.get("tools").?.array.items) |*definition| {
         const name = definition.object.get("name").?.string;
         const tool = find(name) orelse continue;
         if (!offered(tool, options)) continue;
@@ -404,6 +425,7 @@ test {
     _ = third_party_tools;
     _ = webauthn_tools;
     _ = slim_tools;
+    _ = content_tools;
     _ = input_tools;
     _ = @import("heap_snapshot.zig");
     _ = @import("heap_formatter.zig");
@@ -411,7 +433,7 @@ test {
 }
 
 test "categoryOf: every tool's category is its copied definition's annotations.category" {
-    for ([_][]const u8{ @embedFile("schemas/tools.json"), @embedFile("schemas/slim.json") }) |source| {
+    for ([_][]const u8{ @embedFile("schemas/tools.json"), @embedFile("schemas/slim.json"), @embedFile("schemas/crane.json") }) |source| {
         const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, source, .{});
         defer parsed.deinit();
         for (parsed.value.object.get("tools").?.array.items) |definition| {
