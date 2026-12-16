@@ -26,6 +26,8 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 
 ## Versions
 
+**Semantic versioning is for now only** (the user, 2026-12-16 10:12 AM ET: "when we get closer to 1.0 or for 1.0 we're going to abandon the semantic versioning of Crane. Being a browser that should remain backwards compatible 'forever' means that we cannot really follow semver. For now semver is fine"). A browser keeps old pages working indefinitely, so a "breaking change" major version does not fit it. The scheme that replaces semver is decided near or at 1.0; until then, versions stay `X.Y.Z`.
+
 `build.zig.zon`'s `.version` is Crane's version, written nowhere else (the user, 2026-12-15 3:37 AM ET: "there should be one version string in build.zig.zon and it should be used everywhere that needs a version number"). build.zig reads it (`package_version`) and hands it on; `zig build lint-version-literals` (part of `zig build test`; [`tools/lint_version_literals.zig`](../tools/lint_version_literals.zig)) fails when the version - `X.Y.Z`, or the user agent's `Crane/X.Y` - is written as a literal anywhere in build.zig, the installer, `src/`, `tools/`, `tests/` or `include/`, except a line [`tools/version_literals_allowlist.txt`](../tools/version_literals_allowlist.txt) lists as another program's version. **A version bump is one edit, to build.zig.zon; the lint proves nothing else needs changing.**
 
 | What states it | Where | A release reads | A nightly reads |
@@ -224,6 +226,8 @@ gh api -X PUT "$R/private-vulnerability-reporting"
 The protection asks for no approving review (`required_approving_review_count: 0`, as main applied to `0.1` on 2026-12-15): with one maintainer, `enforce_admins` plus one required approval would block every patch release, since GitHub never lets an author approve their own pull request.
 
 ## Patch releases
+
+**There are no patch releases for now** (the user, 2026-12-16 10:10 AM ET: "until I say differently I don't want us to do patch releases of versions ... we're going to focus on the next version for bug fixes rather than intermediate patch releases"). A bug found in a released version, crashes included, is fixed on main and ships in the next minor version; its issue goes in that version's milestone, never an `X.Y.N` one. The steps below stay for when patch releases resume.
 
 1. Cherry-pick each fix from main onto `X.Y` (`git cherry-pick -x <commit>`), as a pull request into the protected branch; nothing new, nothing that changes a dependency pin unless that is the fix.
 2. In the same branch, bump build.zig.zon to `X.Y.N` - the one edit.
