@@ -488,3 +488,8 @@ du -sh /tmp/* 2>/dev/null | sort -h | tail -5
 7. **Look at existing tests** for patterns in similar subsystems.
 8. **Inventing a mechanism?** Check how V8, WebKit, Blink or Gecko do it
    first - see "Stuck on HOW" above. If they have a name for it, use theirs.
+
+
+## Golden rule 2 before 2026-12-16 (history)
+
+Until 2026-12-16 golden rule 2 read "Browsers decide - unless they are only behind the spec": where the spec text and the browsers disagreed, a newer spec shipped by any one browser (or lagging with implementer support) was implemented; otherwise the browsers' behaviour won, with the majority of Chrome, Firefox and Safari breaking a split, mechanism by mechanism when all three differed; and Crane kept spec behaviour the browsers merely had not caught up with (the user, 2026-10-08, refined 2026-10-17 and 2026-12-02). On 2026-12-16 the user replaced it: "stop following the browser majority. I want you to select the best solution", including against the spec ("B"). Rulings made under the old rule stand until someone revisits them; a lesson or comment that cites "golden rule 2" before that date means the old rule.
