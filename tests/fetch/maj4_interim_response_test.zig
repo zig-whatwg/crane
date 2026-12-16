@@ -90,11 +90,8 @@ test "a 100 and a 103 before the final response: the first interim and the final
     };
     var response = try send(&server);
     defer response.deinit();
-    try testing.expectEqual(@as(u16, 200), response.status);
-    if (response.first_interim_response_us == 0) return error.NoInterimTime;
-    const interim = @as(f64, @floatFromInt(response.first_interim_response_us)) / std.time.us_per_ms;
     // The final status line came two pauses (120 ms) after the 100's.
-    try testing.expect(response.time_to_first_byte_ms - interim >= 100);
+    try expectTimed(&response, 100);
 }
 
 test "a 103 alone is the first interim response" {
@@ -107,9 +104,28 @@ test "a 103 alone is the first interim response" {
     };
     var response = try send(&server);
     defer response.deinit();
+    try expectTimed(&response, 50);
+}
+
+test "a 103 the client reads together with the final response is still the first interim response (GH #508)" {
+    // What a client starved for longer than the server's pause reads: the
+    // 103 and the final response at once.
+    var server: Paced = .{
+        .parts = &.{"HTTP/1.1 103 Early Hints\r\nLink: </empty.js>; rel=preload; as=script\r\n\r\n" ++ final_response},
+        .pause_ms = 60,
+    };
+    var response = try send(&server);
+    defer response.deinit();
+    try expectTimed(&response, 50);
+}
+
+/// The response is the final one, its first interim start was timed, and
+/// the final start came at least `gap_ms` after it.
+fn expectTimed(response: *const network.NetworkResponse, gap_ms: f64) !void {
+    try testing.expectEqual(@as(u16, 200), response.status);
     if (response.first_interim_response_us == 0) return error.NoInterimTime;
     const interim = @as(f64, @floatFromInt(response.first_interim_response_us)) / std.time.us_per_ms;
-    try testing.expect(response.time_to_first_byte_ms - interim >= 50);
+    try testing.expect(response.time_to_first_byte_ms - interim >= gap_ms);
 }
 
 test "no interim response: no first interim time" {
