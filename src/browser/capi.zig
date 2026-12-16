@@ -23,232 +23,40 @@ const Process = @import("process.zig").Process;
 // direct-allocator: C ABI host allocator for external embedder handles and strings returned across include/crane.h
 const allocator = std.heap.c_allocator;
 
-pub const Status = enum(c_int) {
-    ok = 0,
-    invalid_argument = 1,
-    no_such_tab = 2,
-    unsupported = 3,
-    profile_in_use = 4,
-    out_of_memory = 5,
-    navigation_failed = 6,
-    wrong_thread = 7,
-    process_not_started = 8,
-    timeout = 9,
-    internal = 10,
-    /// crane_tab_answer_dialog: no dialog is open in the tab, or it was
-    /// answered already (WebDriver's "no such alert").
-    no_such_dialog = 11,
-    /// A dialog opened in the tab while the call waited for it (WebDriver's
-    /// "unexpected alert open"): answer it, then call again.
-    user_prompt_open = 12,
-};
-
-pub const Readiness = enum(c_int) { none = 0, interactive = 1, complete = 2 };
-
-pub const ProcessOptions = extern struct {
-    struct_size: u32,
-    /// The engine's startup snapshot, an optional override (process.zig
-    /// Options.snapshot_path): null is the one built into the library
-    /// (GitHub #211); a path is that file, which wins - refused by the
-    /// engine, the built-in one takes its place, with a warning; "" none.
-    /// Never searched for.
-    snapshot_path: ?[*:0]const u8 = null,
-};
-
-pub const ProxyKind = enum(u32) { system = 0, direct = 1, manual = 2, pac = 3, autodetect = 4 };
-
-pub const Proxy = extern struct {
-    kind: u32,
-    http: ?[*:0]const u8 = null,
-    ssl: ?[*:0]const u8 = null,
-    /// Comma-separated hosts that bypass the proxy.
-    no_proxy: ?[*:0]const u8 = null,
-    pac_url: ?[*:0]const u8 = null,
-};
-
-/// What a Zig host hears (host_events.Event), for a C host: the tab and
-/// frame events, each navigation milestone (html.navigation.observer), a new
-/// document's start, the simple dialogs and a page's request for a window.
-pub const EventKind = enum(u32) {
-    tab_created = 1,
-    tab_destroyed = 2,
-    frame_created = 3,
-    frame_destroyed = 4,
-    /// A cross-document navigation started loading: `url`; `detail` a
-    /// NavigationInitiator.
-    navigation_started = 5,
-    /// Its response is in and decided, before anything unloads (CDP
-    /// Page.navigate's answer): `url`, `detail` a ReadyOutcome, `http_status`,
-    /// `extra` the MIME type, `message` the error text of a network error.
-    navigation_ready = 6,
-    /// The new document is the navigable's active document: `url`, `extra`
-    /// its MIME type, `detail` CommittedFlags.
-    navigation_committed = 7,
-    /// A same-document navigation: `url`, `detail` a SameDocumentKind.
-    navigation_same_document = 8,
-    /// A started navigation ended without committing: `detail` an
-    /// AbortReason.
-    navigation_aborted = 9,
-    /// The document's DOMContentLoaded fired.
-    dom_content_loaded = 10,
-    /// The document's load fired.
-    load = 11,
-    /// The navigable is done loading.
-    stopped_loading = 12,
-    /// A new document's realm is set up, before any of its own scripts.
-    document_start = 13,
-    /// A simple dialog opens in `related` (the tab: `tab`): `detail` a
-    /// DialogKind, `message`, `extra` prompt()'s default, `url` the
-    /// document's. With BrowserOptions.answers_dialogs the embedder answers
-    /// it (crane_tab_answer_dialog, from any thread - the callback included);
-    /// else the platform's dialog does.
-    dialog_opening = 14,
-    /// The dialog closed: `flag` accepted, `message` what a prompt was
-    /// answered with.
-    dialog_closed = 15,
-    /// A page asks for a new window, before it is made (CDP
-    /// Page.windowOpen): `related` the navigable asking, `url`, `message`
-    /// the window name, `extra` the features, comma-separated, `flag` a user
-    /// gesture. tab_created follows when the window is made.
-    window_open = 16,
-    /// document.open() ran on the navigable's document: `url` its URL now.
-    document_opened = 17,
-    /// The Browser crashed (host_events `crashed`; GH #418): every tab of it
-    /// is gone - no tab_destroyed is promised for them - and every later
-    /// call on it fails. `detail` a CrashReason.
-    crashed = 18,
-};
-
-/// Why a Browser crashed (`EventKind.crashed`'s `detail`).
-pub const CrashReason = enum(u32) {
-    /// A page's script reached its memory limit (HTML 8.1.4.5).
-    out_of_memory = 0,
-};
-
-pub const NavigationInitiator = enum(u32) { browser_ui = 0, document = 1 };
-pub const ReadyOutcome = enum(u32) { document = 0, network_error = 1, no_document = 2, download = 3 };
-pub const SameDocumentKind = enum(u32) { fragment = 0, push = 1, replace = 2, traverse = 3, intercept = 4 };
-pub const AbortReason = enum(u32) { superseded = 0, stopped = 1, canceled_by_beforeunload = 2, navigable_gone = 3, blocked = 4 };
-pub const DialogKind = enum(u32) { alert = 0, confirm = 1, prompt = 2, beforeunload = 3 };
-/// navigation_committed's `detail` bits.
-pub const committed_error_page: u32 = 1;
-pub const committed_restored: u32 = 2;
-
-pub const Event = extern struct {
-    struct_size: u32,
-    kind: u32,
-    /// The tab, or the navigable the event is about (a frame's, a
-    /// navigation's, a new document's).
-    tab: u64,
-    /// tab_created: the traversable whose page opened it, 0 for none;
-    /// frame_created: the parent navigable; dialog_* and window_open: the
-    /// navigable it happens in.
-    related: u64,
-    /// tab_created: made by a page's script (a popup).
-    created_by_web_content: bool,
-    /// tab_created: where its first navigation goes; the URL of a
-    /// navigation, a dialog's document, a window asked for. BORROWED for the
-    /// call.
-    url: ?[*:0]const u8,
-    // Since the navigation events: a C host reads them when struct_size
-    // covers them.
-    /// The navigation's id (CDP's loaderId; navigate step 7), 0 for none.
-    navigation_id: u64 = 0,
-    /// The kind's detail (see EventKind).
-    detail: u32 = 0,
-    /// navigation_ready: the response's status.
-    http_status: u32 = 0,
-    /// See EventKind. BORROWED for the call.
-    message: ?[*:0]const u8 = null,
-    /// See EventKind. BORROWED for the call.
-    extra: ?[*:0]const u8 = null,
-    /// dialog_closed: accepted; window_open: a user gesture.
-    flag: bool = false,
-};
-
-pub const EventFn = *const fn (context: ?*anyopaque, event: *const Event) callconv(.c) void;
-
-pub const BrowserOptions = extern struct {
-    struct_size: u32,
-    /// The Browser's profile directory (BrowserConfig.profile_dir): its
-    /// stores persist there, and the Browser holds it for its life - a
-    /// second live Browser on it is CRANE_ERR_PROFILE_IN_USE. NULL: in
-    /// memory, nothing written to disk.
-    profile_dir: ?[*:0]const u8 = null,
-    user_agent: ?[*:0]const u8 = null,
-    proxy: ?*const Proxy = null,
-    accept_insecure_certs: bool = false,
-    on_event: ?EventFn = null,
-    event_context: ?*anyopaque = null,
-    /// The embedder answers every simple dialog itself
-    /// (crane_tab_answer_dialog after CRANE_EVENT_DIALOG_OPENING); false:
-    /// the platform's dialog answers. Read when struct_size covers it.
-    answers_dialogs: bool = false,
-    /// A FocusMode: every tab has system focus (the default, as headless
-    /// Chrome), or only the tab crane_tab_activate names - an embedder that
-    /// shows one tab at a time narrows focus to it (BrowserConfig.focus).
-    /// Read when struct_size covers it.
-    focus_mode: u32 = 0,
-    /// A ColorScheme: the user's preferred color scheme, which
-    /// prefers-color-scheme answers (BrowserConfig.preferences) - light by
-    /// default on every OS, never the OS appearance. Read when struct_size
-    /// covers it.
-    color_scheme: u32 = 0,
-    /// The memory limit of each of the Browser's agents' script, in bytes
-    /// (BrowserConfig.js_memory_limit): script that reaches it crashes the
-    /// Browser (CRANE_EVENT_CRASHED) or kills its worker, never the
-    /// process. 0: the engine's own ceiling. Read when struct_size covers it.
-    js_memory_limit: u64 = 0,
-};
-
-pub const FocusMode = enum(u32) { every_tab = 0, active_tab = 1 };
-
-pub const ColorScheme = enum(u32) { light = 0, dark = 1 };
-
-pub const TabInfo = extern struct {
-    id: u64,
-    /// 0: none.
-    opener: u64,
-    created_by_web_content: bool,
-    url: [*:0]u8,
-    title: [*:0]u8,
-};
-
-pub const NavigateResult = extern struct {
-    url: ?[*:0]u8 = null,
-};
-
-pub const EvaluateResult = extern struct {
-    /// The script threw (or its awaited promise rejected): `json` is the
-    /// exception's details; else a BiDi script.RemoteValue.
-    exception: bool = false,
-    json: ?[*:0]u8 = null,
-};
-
-pub const eval_await_promise: u32 = 1;
-pub const eval_user_activation: u32 = 2;
-
-pub const McpOptions = extern struct {
-    struct_size: u32,
-    host: ?[*:0]const u8 = null,
-    port: u16 = 0,
-    tls: bool = false,
-    cert_pem: ?[*:0]const u8 = null,
-    key_pem: ?[*:0]const u8 = null,
-    memory_debugging: bool = false,
-    filesystem_roots: ?[*]const [*:0]const u8 = null,
-    filesystem_root_count: usize = 0,
-    allow_unrestricted_paths: bool = false,
-    allowed_origins: ?[*]const [*:0]const u8 = null,
-    allowed_origin_count: usize = 0,
-};
-
-pub const McpInfo = extern struct {
-    port: u16 = 0,
-    tls: bool = false,
-    bearer_token: ?[*:0]u8 = null,
-    cert_fingerprint: ?[*:0]u8 = null,
-};
+// The ABI's declarations - every status, enum, constant and struct
+// include/crane.h names - live in capi_types.zig, which imports nothing, so
+// tools/c_abi_view.zig's test checks them against the C compiler's view of
+// the header without compiling Crane (GitHub #521). Re-exported here under
+// the same names; the test at the end of this file fails on an extern type
+// or ABI enum declared here instead.
+const types = @import("capi_types.zig");
+pub const TabId = types.TabId;
+pub const Status = types.Status;
+pub const Readiness = types.Readiness;
+pub const ProcessOptions = types.ProcessOptions;
+pub const ProxyKind = types.ProxyKind;
+pub const Proxy = types.Proxy;
+pub const EventKind = types.EventKind;
+pub const CrashReason = types.CrashReason;
+pub const NavigationInitiator = types.NavigationInitiator;
+pub const ReadyOutcome = types.ReadyOutcome;
+pub const SameDocumentKind = types.SameDocumentKind;
+pub const AbortReason = types.AbortReason;
+pub const DialogKind = types.DialogKind;
+pub const committed_error_page = types.committed_error_page;
+pub const committed_restored = types.committed_restored;
+pub const Event = types.Event;
+pub const EventFn = types.EventFn;
+pub const BrowserOptions = types.BrowserOptions;
+pub const FocusMode = types.FocusMode;
+pub const ColorScheme = types.ColorScheme;
+pub const TabInfo = types.TabInfo;
+pub const NavigateResult = types.NavigateResult;
+pub const EvaluateResult = types.EvaluateResult;
+pub const eval_await_promise = types.eval_await_promise;
+pub const eval_user_activation = types.eval_user_activation;
+pub const McpOptions = types.McpOptions;
+pub const McpInfo = types.McpInfo;
 
 /// The ABI's `crane_browser_t`.
 pub const Handle = CBrowser;
@@ -756,4 +564,46 @@ pub export fn crane_tab_answer_dialog(browser: ?*CBrowser, tab: u64, accept: boo
     const self = browser orelse return .invalid_argument;
     const prompt_text: []const u8 = if (text) |t| std.mem.span(t) else "";
     return if (self.host.answerUserPrompt(tab, accept, prompt_text)) .ok else .no_such_dialog;
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+// GitHub #521: crane.h's declarations are checked against capi_types.zig
+// (tools/c_abi_view.zig's test), so an ABI type declared here instead would
+// escape that check, and one capi_types.zig declares but this file does not
+// re-export would be a name the exports cannot use.
+test "the C ABI's extern types, enums and constants are capi_types.zig's, each re-exported here under its own name" {
+    const here = @This();
+    inline for (@typeInfo(here).@"struct".decl_names) |decl_name| {
+        const value = @field(here, decl_name);
+        if (@TypeOf(value) != type) continue;
+        switch (@typeInfo(value)) {
+            .@"struct" => |s| if (s.layout == .@"extern") {
+                if (!@hasDecl(types, decl_name) or @field(types, decl_name) != value) {
+                    std.debug.print("capi.zig declares the extern struct {s} itself: move it to capi_types.zig\n", .{decl_name});
+                    return error.AbiTypeOutsideCapiTypes;
+                }
+            },
+            .@"enum" => if (!@hasDecl(types, decl_name) or @field(types, decl_name) != value) {
+                std.debug.print("capi.zig declares the enum {s} itself: move it to capi_types.zig\n", .{decl_name});
+                return error.AbiTypeOutsideCapiTypes;
+            },
+            else => {},
+        }
+    }
+    inline for (@typeInfo(types).@"struct".decl_names) |decl_name| {
+        if (!@hasDecl(here, decl_name)) {
+            std.debug.print("capi_types.zig declares {s}, which capi.zig does not re-export\n", .{decl_name});
+            return error.AbiTypeNotReExported;
+        }
+        const theirs = @field(types, decl_name);
+        const ours = @field(here, decl_name);
+        if (@TypeOf(theirs) == type) {
+            try std.testing.expect(@TypeOf(ours) == type and ours == theirs);
+        } else {
+            try std.testing.expectEqual(theirs, ours);
+        }
+    }
 }

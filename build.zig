@@ -1121,8 +1121,11 @@ fn checkStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs:
 /// own archive, then every static library artifact and archive file its
 /// module graph links (each artifact's own graph too), and the system
 /// libraries and frameworks the graphs name. Answers the merged archive and
-/// the link line file.
-fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: std.Build.LazyPath, link_line: std.Build.LazyPath } {
+/// the link line file, and the system libraries and frameworks the line
+/// names, known here: a program the build links against the archive (the C
+/// API's own tests, tests/c_abi, GitHub #521) links what an embedder's
+/// `$(cat crane-link.txt)` does.
+fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: std.Build.LazyPath, link_line: std.Build.LazyPath, libs: []const []const u8, frameworks: []const []const u8 } {
     const tool = b.addExecutable(.{
         .name = "bundle_archive",
         .root_module = b.createModule(.{
@@ -1145,6 +1148,8 @@ fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: 
     var seen_compiles: std.AutoHashMapUnmanaged(*std.Build.Step.Compile, void) = .empty;
     var seen_modules: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
     var seen_names: std.StringHashMapUnmanaged(void) = .empty;
+    var libs: std.ArrayList([]const u8) = .empty;
+    var frameworks: std.ArrayList([]const u8) = .empty;
     compiles.append(b.allocator, lib) catch @panic("OOM");
     seen_compiles.put(b.allocator, lib, {}) catch @panic("OOM");
     var next_compile: usize = 0;
@@ -1168,6 +1173,7 @@ fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: 
                     const key = b.fmt("l:{s}", .{system.name});
                     if ((seen_names.getOrPut(b.allocator, key) catch @panic("OOM")).found_existing) continue;
                     run.addArg(b.fmt("--lib={s}", .{system.name}));
+                    libs.append(b.allocator, system.name) catch @panic("OOM");
                 },
                 else => {},
             };
@@ -1175,10 +1181,11 @@ fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: 
                 const key = b.fmt("f:{s}", .{framework});
                 if ((seen_names.getOrPut(b.allocator, key) catch @panic("OOM")).found_existing) continue;
                 run.addArg(b.fmt("--framework={s}", .{framework}));
+                frameworks.append(b.allocator, framework) catch @panic("OOM");
             }
         }
     }
-    return .{ .archive = archive, .link_line = link_line };
+    return .{ .archive = archive, .link_line = link_line, .libs = libs.items, .frameworks = frameworks.items };
 }
 
 fn checkCrossLinks(b: *std.Build, check: *std.Build.Step, roots: []const []const u8) void {
@@ -5041,6 +5048,63 @@ pub fn build(b: *std.Build) void {
     const run_crane_api_test = addSuiteRun(b, launch, crane_api_test, "crane-api", "lib-exports");
     test_browser_step.dependOn(&run_crane_api_test.step);
     b.step("test-crane-api", "Run src/crane.zig public Zig API unit tests").dependOn(&run_crane_api_test.step);
+
+    // ---- libcrane's C API, tested from C (GitHub #521) ----
+    // include/crane.h as the C front end reads it (translate-c, for this
+    // machine): what the header declares, by name, for the ABI view.
+    const crane_h_host = b.addTranslateC(.{
+        .root_source_file = b.path("include/crane.h"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+    });
+    if (platform_build.prepareC(b.graph.host)) |prepare| prepare.translate(crane_h_host);
+    const crane_h_host_mod = b.createModule(.{
+        .root_source_file = crane_h_host.getOutput(),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+    });
+    // tools/c_abi_view.zig writes the C compiler's view of the header - every
+    // struct's size, alignment and field offsets and sizes, every type's size,
+    // every constant's value - as a C file generated from those names.
+    // Built without debug information: classifying the header's names
+    // names its functions at compile time, which a debug build records -
+    // and then links against - though nothing calls them.
+    const c_abi_view_tool = b.addExecutable(.{ .name = "c_abi_view", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/c_abi_view.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .strip = true,
+        .imports = &.{.{ .name = "crane_h", .module = crane_h_host_mod }},
+    }) });
+    const c_abi_view_run = b.addRunArtifact(c_abi_view_tool);
+    const c_abi_view = c_abi_view_run.addOutputFileArg("crane_abi_view.c");
+    const c_abi_view_names = c_abi_view_run.addOutputFileArg("crane_abi_names.zig");
+    // Its test compiles that file with the C compiler, against crane.h, and
+    // compares each number with src/browser/capi_types.zig, the Zig side's
+    // declarations - which import nothing, so no engine is compiled for it.
+    const c_abi_view_test_mod = b.createModule(.{
+        .root_source_file = b.path("tools/c_abi_view.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "crane_h", .module = crane_h_host_mod },
+            .{ .name = "crane_abi_names", .module = b.createModule(.{ .root_source_file = c_abi_view_names, .target = b.graph.host, .optimize = .Debug }) },
+            .{ .name = "capi_types", .module = b.createModule(.{
+                .root_source_file = b.path("src/browser/capi_types.zig"),
+                .target = b.graph.host,
+                .optimize = .Debug,
+            }) },
+        },
+    });
+    if (platform_build.prepareC(b.graph.host)) |prepare| prepare.module(c_abi_view_test_mod);
+    c_abi_view_test_mod.addIncludePath(b.path("include"));
+    c_abi_view_test_mod.addCSourceFile(.{ .file = c_abi_view, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers" } });
+    const c_abi_view_tests_run = addSuiteRun(b, launch, b.addTest(.{ .root_module = c_abi_view_test_mod }), "tools-c_abi_view", null);
+    test_step.dependOn(&c_abi_view_tests_run.step);
+    b.step("test-c-abi-view", "Run tools/c_abi_view.zig's own tests: include/crane.h against the Zig declarations").dependOn(&c_abi_view_tests_run.step);
 
     // ---- Crane WebDriver Executable (crane-webdriver) ----
     // WebDriver browser for wptrunner integration
