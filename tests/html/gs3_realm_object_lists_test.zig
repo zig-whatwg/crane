@@ -9,8 +9,15 @@
 //! A pin: the walks filtered by realm, so the old lists answered right; the
 //! test shows each object on its own realm's list and on no other's - a page
 //! and its frame, and another Browser's page on the same thread - and a frame's
-//! end leaves the page's alone. (Nothing listens on 127.0.0.1:59999: what is
-//! fetched there fails, after the checks have read the lists.)
+//! end leaves the page's alone.
+//!
+//! The page's socket, fetch, XHR, script and style sheet go to
+//! 127.0.0.1:59999, and what answers there cannot change the checks: each
+//! object is on its realm's list once the script that made it returns, and
+//! the lists are read synchronously after `evaluateScript`, which never runs
+//! the event loop that would deliver an answer - a refusal or, if another
+//! process's server holds that ephemeral port, a response (GH #518: with a
+//! server answering 200 on 59999 the checks pass unchanged).
 const std = @import("std");
 const testing = std.testing;
 const runtime = @import("runtime");

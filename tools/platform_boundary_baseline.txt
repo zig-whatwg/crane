@@ -374,8 +374,6 @@ src/intl/cldr/loader.zig host.cwd 1
 src/intl/cldr/loader.zig host.io 1
 src/intl/cldr/loader.zig std.Io 1
 src/intl/cldr/loader.zig std.Io.File 1
-src/lib_exports.zig platform.PlatformBackend 1
-src/lib_exports.zig platform.exports 8
 src/runtime/engines/v8/context_manager.zig host.@import 1
 src/runtime/engines/v8/shadow_realm.zig clock.@import 1
 src/runtime/engines/v8/shadow_realm.zig clock.wallSeconds 1
@@ -552,7 +550,3 @@ src/xhr/algorithms/timeout.zig clock.@import 1
 src/xhr/algorithms/timeout.zig clock.monotonicMillis 4
 src/xhr/internal/progress_tracker.zig clock.@import 1
 src/xhr/internal/progress_tracker.zig clock.monotonicMillis 2
-tests/platform/platform_backend_test.zig platform.exports 1
-tests/platform/platform_backend_test.zig platform.platform_backend 4
-tests/platform/platform_backend_test.zig platform.stub_platform_backend 2
-tests/platform/platform_backend_test.zig platform.vtables 3

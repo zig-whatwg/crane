@@ -156,9 +156,10 @@ A release and a nightly listen on the same default ports, so to run both at once
 crane --dump-dom https://example.com                      # the HTML, as Chrome's headless --dump-dom
 crane --html-dump=markdown https://example.com            # the page as Markdown
 crane --html-dump=markdown --html-markdown-mode=fit URL   # the main content only
+crane --html-dump=markdown,links --html-markdown-mode=fit URL   # content and every link, one load
 ```
 
-With `--html-dump=<formats>` (`html` and/or `markdown`, comma-separated; `--dump-dom` is `--html-dump=html`) Crane opens no listener: it loads the page, waits for its load event, prints the document in each format, in the order given, and exits. With two formats each starts with a line `<!-- crane html-dump: <format> -->`. The browser console takes the same switches.
+With `--html-dump=<formats>` (`html`, `markdown` and/or `links`, comma-separated; `--dump-dom` is `--html-dump=html`) Crane opens no listener: it loads the page, waits for its load event, prints the document in each format, in the order given, and exits. With two formats each starts with a line `<!-- crane html-dump: <format> -->`. The browser console takes the same switches.
 
 The Markdown is built directly from the live DOM after the page's scripts have run - no HTML is serialized and converted. It walks the flat tree (shadow roots, open and closed, with their slotted content), skips what computed style hides (`display: none`, `visibility: hidden`, `content-visibility: hidden`) and the `hidden`, `inert` and `aria-hidden="true"` elements, keeps or collapses white space as computed `white-space` says, and leaves out scripts, styles, form controls and embeds. Links and images are absolute URLs with tracking parameters (`utm_*`, `fbclid`, `gclid`, ...) removed. Headings, lists (task lists from checkbox state), block quotes, fenced code (its language read from the markup: `data-lang`, `language-x`/`lang-x`/`highlight-source-x`/`brush: x` classes, a language caption), GFM tables (layout tables unwrapped), emphasis, strikethrough and MathML's TeX come out as CommonMark with GitHub's extensions.
 
@@ -170,6 +171,11 @@ The Markdown is built directly from the live DOM after the page's scripts have r
 | `--html-markdown-links=inline\|references\|none` | `[text](url)`, numbered references listed at the end, or the text alone |
 | `--html-markdown-images=keep\|alt\|none` | `![alt](src)`, the alt text, or nothing |
 | `--html-markdown-front-matter` | a YAML header: `title`, `url`, `canonical`, `lang`, `description` |
+| `--html-with-frames` | frames' documents too: inline in the Markdown under a heading naming their URL, and their links |
+
+`fit` mode also scores the blocks the landmarks did not name - link density, tag weight (`article` and `p` up, `div` and `span` down) and class or id words (nav, menu, sidebar, ads, cookie banners, newsletter, share bars, related lists, breadcrumbs, popups, Wikipedia's edit-section links and navboxes) - and drops the low ones, never the block that holds most of the page's text.
+
+`links` prints JSON lines for crawlers, taken from the whole page whatever `fit` drops: first the page's crawl signals (`{"kind":"page","url","status","canonical","robots","lang"}` - robots from meta tags; the `X-Robots-Tag` header is not read yet), then one line per link (`a`, `area`, `link` rel next/prev/canonical/alternate/sitemap, `iframe`/`frame`): its absolute `url`, its accessible name as `text`, `tag`, `rel`, `hreflang`, `type`, its `region` (the nearest `nav`, `header`, `footer`, `aside` or `main` landmark, else `other`), `same_origin`, `same_site`, and `hidden` - a link in a collapsed menu is reported, marked hidden.
 
 ### MCP for AI agents
 
@@ -259,7 +265,7 @@ bearer_token_env_var = "CRANE_MCP_TOKEN"
 
 #### Page content as Markdown
 
-`get_page_markdown` is a Crane addition (chrome-devtools-mcp has no tool that returns a page's content): the selected page, or `pageId`'s, as Markdown, read from the live DOM at the moment of the call - the same Markdown `--html-dump=markdown` prints for the page and mode. `mode` is `content` (default: the main content, as `--html-markdown-mode=fit`) or `full` (everything a reader sees, as `raw`); `uid` (from `take_snapshot`) or `selector` scope it to one element; `maxBytes` (default 100000) cuts it with a `[truncated]` line. Its result carries `structuredContent` with `url`, `title`, `bytes`, `truncated` and `mode`. It is in Crane's own `content` category, on by default; `--no-category-content` turns it off.
+`get_page_markdown` and `list_page_links` are Crane additions (chrome-devtools-mcp has no tool that returns a page's content or its links). `get_page_markdown`: the selected page, or `pageId`'s, as Markdown, read from the live DOM at the moment of the call - the same Markdown `--html-dump=markdown` prints for the page and mode. `mode` is `content` (default: the main content, as `--html-markdown-mode=fit`) or `full` (everything a reader sees, as `raw`); `uid` (from `take_snapshot`) or `selector` scope it to one element; `maxBytes` (default 100000) cuts it with a `[truncated]` line. Its result carries `structuredContent` with `url`, `title`, `bytes`, `truncated` and `mode`. `includeFrames` adds the page's iframes' documents. `list_page_links` returns every link of the page, navigation and footers included, as the same JSON lines `--html-dump=links` prints, with the page's signals and the links as `structuredContent`; it takes `includeFrames` and `maxBytes` too. Both are in Crane's own `content` category, on by default; `--no-category-content` turns them off.
 
 #### Element input
 

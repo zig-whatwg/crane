@@ -77,8 +77,8 @@ test "get_page_markdown is listed after chrome-devtools-mcp's tools, in Crane's 
     defer h.stop();
     const listed = try h.listed();
     // Chrome's 32 default tools, then Crane's content tools.
-    try testing.expectEqual(@as(usize, 33), listed.len);
-    try testing.expectEqualStrings("get_page_markdown", listed[listed.len - 1].object.get("name").?.string);
+    try testing.expectEqual(@as(usize, 34), listed.len);
+    try testing.expectEqualStrings("get_page_markdown", listed[32].object.get("name").?.string);
     const definition = (try h.definition("get_page_markdown")).?.object;
     const annotations = definition.get("annotations").?.object;
     try testing.expectEqualStrings("content", annotations.get("category").?.string);

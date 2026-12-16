@@ -1,5 +1,5 @@
 {
-  "_source": "Crane's own MCP tools (GitHub #465): additions to chrome-devtools-mcp's set, which has no tool that returns a page's content as Markdown. Category 'content', on by default (--no-category-content turns it off). Crane's own text, MIT, as the rest of Crane.",
+  "_source": "Crane's own MCP tools (GitHub #465): additions to chrome-devtools-mcp's set, which has no tool that returns a page's content as Markdown or lists its links. Category 'content', on by default (--no-category-content turns it off). Crane's own text, MIT, as the rest of Crane.",
   "tools": [
     {
       "name": "get_page_markdown",
@@ -35,6 +35,11 @@
             "maximum": 9007199254740991,
             "default": 100000,
             "description": "The most bytes of Markdown to return (default 100000); longer output is cut at a line end and ends with a [truncated] line."
+          },
+          "includeFrames": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also the documents of the page's iframes, each under a heading naming its URL. Default false."
           }
         },
         "required": [
@@ -71,6 +76,79 @@
           "bytes",
           "truncated",
           "mode"
+        ]
+      },
+      "annotations": {
+        "category": "content",
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "list_page_links",
+      "description": "List every link on the page, navigation, headers, footers and hidden menus included (get_page_markdown's content mode leaves those out): a[href], area[href], link elements for next, prev, canonical, alternate and sitemap, and iframe/frame sources. One JSON object per line: first the page's crawl signals ({\"kind\":\"page\",\"url\",\"status\",\"canonical\",\"robots\",\"lang\"}), then each link ({\"kind\":\"link\",\"url\",\"text\",\"tag\",\"rel\",\"hreflang\",\"type\",\"region\",\"same_origin\",\"same_site\",\"hidden\"}), its URL absolute, its text the accessible name, its region the nearest landmark (nav, header, footer, aside, main or other). Robots directives come from meta tags only. The same lines as Crane's --html-dump=links.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "pageId": {
+            "type": "number",
+            "description": "Targets a specific page by ID."
+          },
+          "includeFrames": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also the links of the page's iframes' documents, each naming its frame. Default false."
+          },
+          "maxBytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "default": 100000,
+            "description": "The most bytes of output to return (default 100000); longer output is cut at the end of a line and ends with a [truncated] line."
+          }
+        },
+        "required": [
+          "pageId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "canonical": {
+            "type": "string"
+          },
+          "robots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lang": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "url",
+          "status",
+          "robots",
+          "links",
+          "truncated"
         ]
       },
       "annotations": {

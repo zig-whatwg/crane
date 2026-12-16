@@ -198,7 +198,7 @@ pub const Options = struct {
 
     // The HTML engine's dumps (GitHub #465): both front ends load the URL,
     // print the document in each format asked for and exit (`runDump`).
-    /// `--html-dump=<format>[,<format>]` (html, markdown) and Chrome's
+    /// `--html-dump=<format>[,<format>]` (html, markdown, links) and Chrome's
     /// headless `--dump-dom` (html), in the order given.
     html_dump: [max_dump_formats]DumpFormat = undefined,
     html_dump_count: usize = 0,
@@ -209,6 +209,9 @@ pub const Options = struct {
     /// `--html-markdown-mode`, `--html-markdown-links`,
     /// `--html-markdown-images`, `--html-markdown-front-matter`.
     html_markdown: MarkdownOptions = .{},
+    /// `--html-with-frames`: each frame's document in the dump (its content
+    /// inline in the Markdown, its links in the links).
+    html_with_frames: bool = false,
 
     pub const Viewport = struct { width: i32, height: i32 };
 
@@ -437,7 +440,7 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
             error.InvalidViewport => "expected <width>x<height> with positive integers",
             error.InvalidRendererLimit => "not a number of renderers (expected a whole number from 1)",
             error.InvalidTimeout => "not a number of milliseconds",
-            error.InvalidHtmlDump => "not a dump format (expected html or markdown, comma-separated)",
+            error.InvalidHtmlDump => "not a dump format (expected html, markdown or links, comma-separated)",
             error.InvalidMaxBytes => "not a number of bytes (expected a whole number from 1)",
             error.InvalidMarkdownMode => "expected raw or fit",
             error.InvalidMarkdownLinks => "expected inline, references or none",
@@ -992,6 +995,10 @@ fn takeDumpFlag(args: []const []const u8, index: *usize, options: *Options, bad:
     }
     if (std.mem.eql(u8, arg, "--html-markdown-front-matter")) {
         options.html_markdown.front_matter = true;
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--html-with-frames")) {
+        options.html_with_frames = true;
         return true;
     }
     if (try takeFlagValue(args, index, "--html-dump")) |value| {
@@ -1626,6 +1633,7 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
             .selector = options.html_dump_selector,
             .max_bytes = options.html_dump_max_bytes,
             .markdown = options.html_markdown,
+            .with_frames = options.html_with_frames,
         }) catch |err| {
             switch (err) {
                 error.NoMatch => try err_out.print("{s}: --html-dump-selector={s}: no element matches\n", .{ program, options.html_dump_selector orelse "" }),

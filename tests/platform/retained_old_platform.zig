@@ -3,7 +3,7 @@
 //! user changed it, 2026-10-09; docs/platform-protocol-recipes.md, each step's
 //! "Retires"). Nothing else compiles these files any more: src/platform/root.zig
 //! is no module's root since `platform` became the protocol's facade, and the
-//! adapters and backends below are listed only by it. Each Retires step deletes
+//! backends below are listed only by it. Each Retires step deletes
 //! its lines here along with its files; when the last goes, so does this file.
 //!
 //! Its own executable, not part of tests/platform's directory executable, and
@@ -12,29 +12,17 @@
 //! to two modules in one compile
 //! (docs/lessons/architecture-a-module-bound-twice-cannot-share-a-compile.md).
 //!
-//! Not covered: layout_backend.zig and layout_adapter.zig (retired by step 12).
-//! They import `runtime` (and layout_backend `impls`), and every module graph
-//! that has those also has the facade, so they cannot compile beside the old
-//! root.
+//! Not covered: layout_backend.zig (retired by step 12). It imports `runtime`
+//! and `impls`, and every module graph that has those also has the facade, so
+//! it cannot compile beside the old root.
 
 const std = @import("std");
 const old = @import("platform_legacy");
 
 test "the old platform root and the code only it lists still compile" {
     std.testing.refAllDecls(old);
-    // Step 2a.
-    std.testing.refAllDecls(old.network_adapter);
-    // Step 2c.
-    std.testing.refAllDecls(old.timer_adapter);
-    // Step 3.
-    std.testing.refAllDecls(old.filesystem_adapter);
-    // Step 9.
-    std.testing.refAllDecls(old.ui_adapter);
-    // Step 11.
-    std.testing.refAllDecls(old.clipboard_adapter);
-    // Step 13.
-    std.testing.refAllDecls(old.notification_adapter);
+    // Step 13. (The network, timer, file system, UI, clipboard, notification
+    // and push VTable adapters went with step 15's VTables, GitHub #519.)
     std.testing.refAllDecls(old.notification_backend);
-    std.testing.refAllDecls(old.push_adapter);
     std.testing.refAllDecls(old.push_backend);
 }
