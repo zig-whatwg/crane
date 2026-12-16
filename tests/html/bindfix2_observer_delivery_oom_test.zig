@@ -28,6 +28,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const Browser = @import("browser").Browser;
 const loop_settle = @import("loop_settle.zig");
+const give_up = @import("give_up");
 const oom_round = @import("oom_round.zig");
 
 const page_url = "https://bindfix2.test/page.html";
@@ -80,6 +81,18 @@ fn sweep(kind: Kind, rounds: usize) !void {
         const context = browser.current_context orelse return error.NoPage;
         try context.loadHTML(comptime page(), .{ .base_url = page_url });
         try loop_settle.settle(browser);
+        // The realm of the initial about:blank document the load replaced
+        // ends only once the collector takes it (the engine's detached
+        // realms: protocol_realms realmCollected queues its end as a task),
+        // and its end releases that document. A sweep that starts before
+        // then has one of its rounds refuse that document's teardown push -
+        // the round fails every allocation - which leaves it to the final
+        // sweep, by design (refcount_teardown.settle), and the agent's end
+        // reports it alive: not this test's subject. So the page settles
+        // first: collected, and the realm's end run (GH #201: since every
+        // loop sleeps, that collection came later, inside a round 8 times in
+        // 50 under CPU starvation).
+        try settleDetachedRealms(browser);
         const realm = browser.getRealm() orelse return error.NoRealm;
         const allocator = std.heap.c_allocator;
 
@@ -138,6 +151,19 @@ fn sweep(kind: Kind, rounds: usize) !void {
     }
     leaked = debug.deinit() == .leak;
     if (leaked) return error.Leaked;
+}
+
+/// Until the agent holds no detached realm: each collected by a full
+/// collection and its end - a task of the loop - run. The give-up turns one
+/// that never goes into a failure.
+fn settleDetachedRealms(browser: *Browser) !void {
+    const agent = browser.getAgent() orelse return error.NoAgent;
+    const deadline: give_up.Deadline = .default();
+    while (engine.heapStatistics(agent).detached_realm_count != 0) {
+        if (deadline.expired()) return error.DetachedRealmNeverCollected;
+        engine.requestGarbageCollection(agent);
+        try loop_settle.settle(browser);
+    }
 }
 
 fn onThread(kind: Kind) !void {
