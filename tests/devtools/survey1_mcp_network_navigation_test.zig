@@ -17,10 +17,18 @@ const Harness = @import("mcp1_harness.zig").Harness;
 const nav_site = @import("survey1_nav_site.zig");
 
 test "after a navigation, list_network_requests lists the new document's requests, not those the old document started while the navigation waited" {
+    try listsTheNewDocumentsRequests(.{});
+}
+
+test "the old document's requests are kept apart even when the navigation's request reaches the site after another of them (GH #507)" {
+    try listsTheNewDocumentsRequests(.{ .late_navigation = true });
+}
+
+fn listsTheNewDocumentsRequests(options: nav_site.Options) !void {
     var h: Harness = .{};
     try h.start();
     defer h.stop();
-    const site = try nav_site.Site.start(h.gpa.allocator());
+    const site = try nav_site.Site.start(h.gpa.allocator(), options);
     defer site.stop();
     const a = h.arena.allocator();
     const a_url = try site.url(a, "/a.html");

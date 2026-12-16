@@ -24,8 +24,17 @@ pub const b_html = "<!doctype html><title>b</title><p>b";
 /// navigation waits.
 pub const b_after_hangs = 5;
 
+pub const Options = struct {
+    /// The navigation's request reaches the site only after one more of
+    /// `/a.html`'s images has: what a loaded host does when the old
+    /// document's timer runs before the navigation's request is sent (GH
+    /// #507). `/b.html`'s answer then waits as it always does.
+    late_navigation: bool = false,
+};
+
 pub const Site = struct {
     allocator: Allocator,
+    options: Options = .{},
     listener: LoopbackListener,
     thread: ?std.Thread = null,
     active: std.atomic.Value(u32) = .init(0),
@@ -34,10 +43,10 @@ pub const Site = struct {
     /// The `/hang` requests that came so far.
     hangs: std.atomic.Value(u32) = .init(0),
 
-    pub fn start(allocator: Allocator) !*Site {
+    pub fn start(allocator: Allocator, options: Options) !*Site {
         const self = try allocator.create(Site);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .listener = try LoopbackListener.open(.{}) };
+        self.* = .{ .allocator = allocator, .options = options, .listener = try LoopbackListener.open(.{}) };
         errdefer self.listener.close();
         self.thread = try std.Thread.spawn(.{}, serve, .{self});
         return self;
@@ -110,6 +119,7 @@ pub const Site = struct {
         const body: ?[]const u8 = if (std.mem.eql(u8, path, "/a.html"))
             a_html
         else if (std.mem.eql(u8, path, "/b.html")) blk: {
+            if (self.options.late_navigation) self.holdUntilHangs(self.hangs.load(.acquire) + 1);
             self.holdUntilHangs(self.hangs.load(.acquire) + b_after_hangs);
             break :blk b_html;
         } else null;
