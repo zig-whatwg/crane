@@ -72,7 +72,6 @@ src/hr_time/**	*	every timestamp and timer
 src/webdriver/**	*	test_driver's commands move here (lane wptcfg batch 2)
 src/crane.zig	*	the library root
 src/root.zig	*	the module root
-src/main.zig	*	the entry point
 src/lib_exports.zig	*	the C API's exports
 src/debug.zig	*	unknown reach
 src/browser/back_forward_cache.zig	html/browsers,navigation-api,page-visibility	bfcache
