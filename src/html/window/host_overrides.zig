@@ -19,6 +19,10 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const platform_mod = @import("platform");
+const user_agent_mod = @import("fetch").internal.user_agent;
+
+/// The client hints a user agent override reports (fetch.internal.user_agent).
+pub const UserAgentMetadata = user_agent_mod.Metadata;
 
 pub const MediaType = enum { screen, print };
 pub const ColorScheme = enum { light, dark };
@@ -110,6 +114,15 @@ pub const HostOverrides = struct {
     user_agent: ?[]u8 = null,
     platform: ?[]u8 = null,
     accept_language: ?[]u8 = null,
+    /// The user agent override's client hints (CDP's userAgentMetadata):
+    /// what navigator.userAgentData and the Sec-CH-UA headers report while
+    /// `user_agent` is set. None with a user agent override: the tab reports
+    /// empty values and sends no UA client hint, as Chrome does
+    /// (EmulationHandler::ApplyUserAgentMetadataOverrides and
+    /// InspectorEmulationAgent::ApplyUserAgentMetadataOverride apply the
+    /// override's metadata, none included, whenever the user agent is
+    /// overridden). OWNED; part of the user agent group.
+    user_agent_metadata: ?*UserAgentMetadata = null,
     user_agent_owner: Owner = 0,
     /// CDP Network.setExtraHTTPHeaders: headers every request of the tab's
     /// documents carries (Chrome's NetworkHandler and Blink's
@@ -226,6 +239,26 @@ pub const HostOverrides = struct {
         self.user_agent_owner = owner;
     }
 
+    /// Give the user agent override `metadata` (OWNED by `allocator`, taken
+    /// here; null: none). Chrome's EmulationHandler::SetUserAgentOverride
+    /// clears it on every call and sets it only with a user agent, so it is
+    /// set after `setUserAgent`, and freed when there is no user agent
+    /// override to carry it.
+    pub fn adoptUserAgentMetadata(self: *HostOverrides, allocator: Allocator, metadata: ?*UserAgentMetadata) void {
+        if (self.user_agent_metadata) |old| old.destroy(allocator);
+        self.user_agent_metadata = null;
+        const given = metadata orelse return;
+        if (self.user_agent == null) return given.destroy(allocator);
+        self.user_agent_metadata = given;
+    }
+
+    /// The client hints this tab's documents report (navigator.userAgentData,
+    /// Sec-CH-UA): Crane's own, the override's, or the empty metadata of an
+    /// override that carries none. BORROWED until the override next changes.
+    pub fn reportedUserAgentMetadata(self: *const HostOverrides) *const UserAgentMetadata {
+        return user_agent_mod.reported(self.user_agent != null, self.user_agent_metadata);
+    }
+
     /// Set the navigator online/offline state override. Returns whether the
     /// effective offline state changed (so the caller fires `offline`/`online`).
     pub fn setNetworkStateOffline(self: *HostOverrides, owner: Owner, offline: bool) bool {
@@ -317,6 +350,8 @@ pub const HostOverrides = struct {
     }
 
     fn freeUserAgent(self: *HostOverrides, allocator: Allocator) void {
+        if (self.user_agent_metadata) |m| m.destroy(allocator);
+        self.user_agent_metadata = null;
         if (self.user_agent) |s| allocator.free(s);
         if (self.platform) |s| allocator.free(s);
         if (self.accept_language) |s| allocator.free(s);
@@ -447,29 +482,41 @@ pub fn platformLanguages(allocator: Allocator) Allocator.Error!Languages {
 pub const UserAgentSnapshot = struct {
     user_agent: ?[]u8 = null,
     platform: ?[]u8 = null,
+    /// The override's client hints: Blink copies the owner's
+    /// GetUserAgentMetadata() into the worker's creation params too
+    /// (DedicatedWorker::CreateGlobalScopeCreationParams), which its
+    /// navigator.userAgentData reports.
+    user_agent_metadata: ?*UserAgentMetadata = null,
 
     /// The override as `overrides` holds it now.
     pub fn of(allocator: Allocator, overrides: *const HostOverrides) Allocator.Error!UserAgentSnapshot {
-        return copyOf(allocator, overrides.user_agent, overrides.platform);
+        return copyOf(allocator, overrides.user_agent, overrides.platform, overrides.user_agent_metadata);
     }
 
     /// Another snapshot's copy (a nested dedicated worker takes its owner
     /// worker's).
     pub fn clone(self: *const UserAgentSnapshot, allocator: Allocator) Allocator.Error!UserAgentSnapshot {
-        return copyOf(allocator, self.user_agent, self.platform);
+        return copyOf(allocator, self.user_agent, self.platform, self.user_agent_metadata);
     }
 
-    fn copyOf(allocator: Allocator, user_agent: ?[]const u8, platform: ?[]const u8) Allocator.Error!UserAgentSnapshot {
+    fn copyOf(allocator: Allocator, user_agent: ?[]const u8, platform: ?[]const u8, metadata: ?*const UserAgentMetadata) Allocator.Error!UserAgentSnapshot {
         var copy: UserAgentSnapshot = .{};
         errdefer copy.deinit(allocator);
         if (user_agent) |text| copy.user_agent = try allocator.dupe(u8, text);
         if (platform) |text| copy.platform = try allocator.dupe(u8, text);
+        if (metadata) |given| copy.user_agent_metadata = try given.clone(allocator);
         return copy;
+    }
+
+    /// The client hints the worker reports (`HostOverrides.reportedUserAgentMetadata`).
+    pub fn reportedUserAgentMetadata(self: *const UserAgentSnapshot) *const UserAgentMetadata {
+        return user_agent_mod.reported(self.user_agent != null, self.user_agent_metadata);
     }
 
     pub fn deinit(self: *UserAgentSnapshot, allocator: Allocator) void {
         if (self.user_agent) |text| allocator.free(text);
         if (self.platform) |text| allocator.free(text);
+        if (self.user_agent_metadata) |given| given.destroy(allocator);
         self.* = .{};
     }
 };
@@ -559,4 +606,33 @@ test "CSS Color Adjustment 1 section 5.1: the emulated forced colors theme data 
     try std.testing.expectEqual(ForcedColorsModeAutomationTheme.light, overrides.emulatedForcedColorsTheme());
     overrides.clearOwnedBy(allocator, 2);
     try std.testing.expectEqual(ForcedColorsModeAutomationTheme.none, overrides.emulatedForcedColorsTheme());
+}
+
+test "a user agent override's metadata goes with the override, is reported only while it is set, and is copied into a worker's snapshot" {
+    const allocator = std.testing.allocator;
+    var overrides: HostOverrides = .{};
+    defer overrides.deinit(allocator);
+    const given: UserAgentMetadata = .{ .brands = &.{.{ .brand = "Emu", .version = "1" }}, .platform = "EmuOS", .mobile = true };
+    // No user agent override: Crane's own; metadata with none is dropped.
+    try std.testing.expectEqual(&user_agent_mod.own_metadata, overrides.reportedUserAgentMetadata());
+    overrides.adoptUserAgentMetadata(allocator, try given.clone(allocator));
+    try std.testing.expect(overrides.user_agent_metadata == null);
+    // A user agent override with none: the empty metadata.
+    try overrides.setUserAgent(allocator, 1, "Emu/1", null, null);
+    try std.testing.expectEqual(&user_agent_mod.empty_metadata, overrides.reportedUserAgentMetadata());
+    overrides.adoptUserAgentMetadata(allocator, try given.clone(allocator));
+    try std.testing.expectEqualStrings("EmuOS", overrides.reportedUserAgentMetadata().platform);
+    var snapshot = try UserAgentSnapshot.of(allocator, &overrides);
+    defer snapshot.deinit(allocator);
+    try std.testing.expect(snapshot.reportedUserAgentMetadata().mobile);
+    // The override set again clears its metadata (Chrome's every call).
+    try overrides.setUserAgent(allocator, 1, "Emu/2", null, null);
+    try std.testing.expectEqual(&user_agent_mod.empty_metadata, overrides.reportedUserAgentMetadata());
+    overrides.adoptUserAgentMetadata(allocator, try given.clone(allocator));
+    // Its setter going clears it with the user agent.
+    overrides.clearOwnedBy(allocator, 1);
+    try std.testing.expect(overrides.user_agent_metadata == null);
+    try std.testing.expectEqual(&user_agent_mod.own_metadata, overrides.reportedUserAgentMetadata());
+    // The snapshot keeps its own copy.
+    try std.testing.expectEqualStrings("Emu", snapshot.reportedUserAgentMetadata().brands[0].brand);
 }
