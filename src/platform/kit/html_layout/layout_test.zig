@@ -696,3 +696,29 @@ test "margin-trim with self-collapsing children: a self-collapsing first child's
     try testing.expectEqual(@as(f64, 60 + 3 + 94), (try f.rect(trailing_a)).y);
     try testing.expectEqual(@as(f64, 60 + 3 + 94), (try f.rect(trailing_b)).y);
 }
+
+test "vertical-align on atomic inlines: middle centres on the parent's x-height, top and bottom meet the line box's edges and grow it (CSS 2 10.8.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", test_tree.block());
+    _ = try f.tree.text(p, "X");
+    var middle = sized(test_tree.inlineBlock(), 10, 20);
+    middle.vertical_align = .{ .kind = .middle };
+    const centred = try f.tree.element(p, "span", middle);
+    var top_style = sized(test_tree.inlineBlock(), 10, 40);
+    top_style.vertical_align = .{ .kind = .top };
+    const raised = try f.tree.element(p, "span", top_style);
+    var bottom_style = sized(test_tree.inlineBlock(), 10, 5);
+    bottom_style.vertical_align = .{ .kind = .bottom };
+    const lowered = try f.tree.element(p, "span", bottom_style);
+    f.start();
+    // Ahem 10px: the strut is 8 above and 2 below the baseline; x-height 8.
+    // middle: its midpoint 4 above the baseline - 14 above, 6 below. So
+    // without top/bottom the line is 14 + 6 = 20; the 40px top-aligned box
+    // grows it to 40 below its top: baseline at 14.
+    try testing.expectEqual(@as(f64, 40), (try f.rect(p)).height);
+    try testing.expectEqual(@as(f64, 0), (try f.rect(centred)).y);
+    try testing.expectEqual(@as(f64, 0), (try f.rect(raised)).y);
+    try testing.expectEqual(@as(f64, 35), (try f.rect(lowered)).y);
+}
