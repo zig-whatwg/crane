@@ -656,9 +656,10 @@ pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: 
     // A Window realm whose Document is not fully active runs nothing:
     // nothing is called, thrown or reported (`CallbackRealm.runnable`).
     if (!callback_realm.runnable()) return error.OperationFailed;
-    // LoAF 4.1: record timing info for user callback given F and relevant
-    // settings.
-    callback_realm.recordUserCallback(entered.isolate, identifier, function);
+    // LoAF 4.1, record timing info for user callback: just before the call
+    // (`body.run`), once everything that can fail before it has succeeded -
+    // only the call's clean-up (callRaw's checkpoint) finishes the script
+    // entry point it opens ([ruling geo2-24]).
 
     // The callback this value, from where it was read.
     const receiver = try Receiver.of(entered, this_arg);
@@ -673,6 +674,8 @@ pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: 
         receiver: ?*ffi.Value,
         args: []const JSValue,
         js_args: *Arguments,
+        callback_realm: *const CallbackRealm,
+        identifier: []const u8,
         result: Error!Raw = error.OperationFailed,
         pub fn run(self: *@This()) void {
             // 10. Let jsArgs be the result of converting args to a JavaScript
@@ -681,12 +684,15 @@ pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: 
                 self.result = err;
                 return;
             };
+            // LoAF 4.1: the arguments are converted, and nothing fails between
+            // here and the call, whose clean-up finishes what this opens.
+            self.callback_realm.recordUserCallback(self.isolate, self.identifier, self.function);
             // 11. Let callResult be Completion(Call(F, thisArg, jsArgs)).
             // 12. If callResult is an abrupt completion, set completion to
             //     callResult.
             self.result = callRaw(self.isolate, self.context, self.function, self.receiver, self.js_args.slice());
         }
-    } = .{ .isolate = entered.isolate, .context = callback_realm.context, .function = function, .receiver = receiver.value, .args = args, .js_args = &js_args };
+    } = .{ .isolate = entered.isolate, .context = callback_realm.context, .function = function, .receiver = receiver.value, .args = args, .js_args = &js_args, .callback_realm = &callback_realm, .identifier = identifier };
     // 9. Prepare to run a callback with stored settings; 14.1. clean up after
     //    running a callback with stored settings.
     withCallbackContext(entered.isolate, callback.context, &body);
@@ -722,8 +728,10 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
     defer if (in_callback_realm) callback_realm.leave();
     // As for invokeCallbackFunction (`CallbackRealm.runnable`).
     if (!callback_realm.runnable()) return error.OperationFailed;
-    // LoAF 4.1, as for invokeCallbackFunction.
-    callback_realm.recordUserCallback(entered.isolate, identifier, function);
+    // LoAF 4.1, record timing info for user callback: just before the call
+    // (`body.run`), once everything that can fail before it has succeeded -
+    // only the call's clean-up (callRaw's checkpoint) finishes the script
+    // entry point it opens ([ruling geo2-24]).
 
     var js_args: Arguments = .{ .across_worlds = callback_realm.acrossWorlds() };
     defer js_args.release();
@@ -734,6 +742,8 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
         function: *ffi.Value,
         args: []const JSValue,
         js_args: *Arguments,
+        callback_realm: *const CallbackRealm,
+        identifier: []const u8,
         result: Error!Raw = error.OperationFailed,
         pub fn run(self: *@This()) void {
             // 9. Let jsArgs be the result of converting args to a JavaScript
@@ -742,6 +752,9 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
                 self.result = err;
                 return;
             };
+            // LoAF 4.1: the arguments are converted, and nothing fails between
+            // here and the call, whose clean-up finishes what this opens.
+            self.callback_realm.recordUserCallback(self.isolate, self.identifier, self.function);
             // 10. Let callResult be Completion(Construct(F, jsArgs)).
             // 11. If callResult is an abrupt completion, set completion to
             //     callResult.
@@ -749,7 +762,7 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
             //     the return type is the caller's).
             self.result = constructRaw(self.isolate, self.context, self.function, self.js_args.slice());
         }
-    } = .{ .isolate = entered.isolate, .context = callback_realm.context, .function = function, .args = args, .js_args = &js_args };
+    } = .{ .isolate = entered.isolate, .context = callback_realm.context, .function = function, .args = args, .js_args = &js_args, .callback_realm = &callback_realm, .identifier = identifier };
     // 8. Prepare to run a callback with stored settings; 13.1. clean up after
     //    running a callback with stored settings.
     withCallbackContext(entered.isolate, callback.context, &body);
@@ -861,12 +874,14 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
                 // 5. Set thisArg to O (overriding the provided value).
                 this_value = self.object;
             }
-            // LoAF 4.1 for a callback interface (the integrator's ruling R2:
-            // Blink's CallbackInvokeHelper times X, once resolved).
-            self.callback_realm.recordUserCallback(self.isolate, self.identifier, function);
             // 11. Let jsArgs be the result of converting args to a JavaScript
             //     arguments list.
             try self.js_args.convert(self.isolate, self.context, self.args);
+            // LoAF 4.1 for a callback interface (the integrator's ruling R2:
+            // Blink's CallbackInvokeHelper times X, once resolved), after the
+            // arguments: nothing fails between here and the call, whose
+            // clean-up finishes what this opens ([ruling geo2-24]).
+            self.callback_realm.recordUserCallback(self.isolate, self.identifier, function);
             // 12. Let callResult be Completion(Call(X, thisArg, jsArgs)).
             // 13. If callResult is an abrupt completion, set completion to
             //     callResult.
@@ -1115,9 +1130,10 @@ pub fn invokeCallbackFunctionAs(
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
     if (!callback_realm.runnable()) return error.OperationFailed;
-    // LoAF 4.1: record timing info for user callback given F and relevant
-    // settings.
-    callback_realm.recordUserCallback(entered.isolate, return_options.identifier, function.?);
+    // LoAF 4.1, record timing info for user callback: just before the call
+    // (`body.run`), once everything that can fail before it has succeeded -
+    // only the call's clean-up (callRaw's checkpoint) finishes the script
+    // entry point it opens ([ruling geo2-24]).
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();
@@ -1132,6 +1148,7 @@ pub fn invokeCallbackFunctionAs(
         receiver: ?*ffi.Value,
         args: Args,
         js_args: *Arguments,
+        callback_realm: *const CallbackRealm,
         allocator: std.mem.Allocator,
         result: Error!Converted(R) = error.OperationFailed,
 
@@ -1141,6 +1158,9 @@ pub fn invokeCallbackFunctionAs(
                 self.result = err;
                 return;
             };
+            // LoAF 4.1: the arguments are converted, and nothing fails between
+            // here and the call, whose clean-up finishes what this opens.
+            self.callback_realm.recordUserCallback(self.isolate, return_options.identifier, self.function);
             // 11-12. Call(F, thisArg, jsArgs).
             const raw = callRaw(self.isolate, self.context, self.function, self.receiver, self.js_args.slice()) catch |err| {
                 self.result = err;
@@ -1159,6 +1179,7 @@ pub fn invokeCallbackFunctionAs(
         .receiver = receiver.value,
         .args = args,
         .js_args = &js_args,
+        .callback_realm = &callback_realm,
         .allocator = allocator,
     };
 
@@ -1202,9 +1223,10 @@ pub fn invokeCallbackFunctionToPromise(
     defer if (scope_active) callback_realm.scope.deinit();
     defer ffi.v8_Context_Dispose(callback_realm.context);
     if (!callback_realm.runnable()) return error.OperationFailed;
-    // LoAF 4.1: record timing info for user callback given F and relevant
-    // settings, with the callback type's identifier.
-    callback_realm.recordUserCallback(entered.isolate, identifier, function.?);
+    // LoAF 4.1, record timing info for user callback: just before the call
+    // (`body.run`), once everything that can fail before it has succeeded -
+    // only the call's clean-up (callRaw's checkpoint) finishes the script
+    // entry point it opens ([ruling geo2-24]).
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();
@@ -1224,6 +1246,8 @@ pub fn invokeCallbackFunctionToPromise(
         receiver: ?*ffi.Value,
         args: Args,
         js_args: *Arguments,
+        callback_realm: *const CallbackRealm,
+        identifier: []const u8,
         result: Error!PromiseOutcome = error.OperationFailed,
 
         pub fn run(self: *@This()) void {
@@ -1232,6 +1256,9 @@ pub fn invokeCallbackFunctionToPromise(
                 self.result = err;
                 return;
             };
+            // LoAF 4.1: the arguments are converted, and nothing fails between
+            // here and the call, whose clean-up finishes what this opens.
+            self.callback_realm.recordUserCallback(self.isolate, self.identifier, self.function);
             // 11-12. Call(F, thisArg, jsArgs).
             const raw = callRaw(self.isolate, self.context, self.function, self.receiver, self.js_args.slice()) catch |err| {
                 self.result = err;
@@ -1281,6 +1308,8 @@ pub fn invokeCallbackFunctionToPromise(
         .receiver = receiver.value,
         .args = args,
         .js_args = &js_args,
+        .callback_realm = &callback_realm,
+        .identifier = identifier,
     };
 
     // 9 & 14.1. Prepare to run a callback / clean up after running a callback.
@@ -1333,8 +1362,10 @@ pub fn constructCallbackFunctionAs(
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
     if (!callback_realm.runnable()) return error.OperationFailed;
-    // LoAF 4.1, as for invokeCallbackFunctionAs.
-    callback_realm.recordUserCallback(entered.isolate, return_options.identifier, function);
+    // LoAF 4.1, record timing info for user callback: just before the call
+    // (`body.run`), once everything that can fail before it has succeeded -
+    // only the call's clean-up (callRaw's checkpoint) finishes the script
+    // entry point it opens ([ruling geo2-24]).
 
     var js_args: Arguments = .{ .across_worlds = callback_realm.acrossWorlds() };
     defer js_args.release();
@@ -1346,6 +1377,7 @@ pub fn constructCallbackFunctionAs(
         function: *ffi.Value,
         args: Args,
         js_args: *Arguments,
+        callback_realm: *const CallbackRealm,
         allocator: std.mem.Allocator,
         result: Error!Converted(R) = error.OperationFailed,
 
@@ -1355,6 +1387,9 @@ pub fn constructCallbackFunctionAs(
                 self.result = err;
                 return;
             };
+            // LoAF 4.1: the arguments are converted, and nothing fails between
+            // here and the call, whose clean-up finishes what this opens.
+            self.callback_realm.recordUserCallback(self.isolate, return_options.identifier, self.function);
             // 10-11. Construct(F, jsArgs).
             const raw = constructRaw(self.isolate, self.context, self.function, self.js_args.slice()) catch |err| {
                 self.result = err;
@@ -1372,6 +1407,7 @@ pub fn constructCallbackFunctionAs(
         .function = function,
         .args = args,
         .js_args = &js_args,
+        .callback_realm = &callback_realm,
         .allocator = allocator,
     };
 
@@ -1462,10 +1498,11 @@ pub fn callUserObjectOperationAs(
                 }
                 this_value = self.object;
             }
-            // LoAF 4.1 for a callback interface (ruling R2), once X is known.
-            self.callback_realm.recordUserCallback(self.isolate, return_options.identifier, function);
             // 11. Convert args to a JavaScript arguments list.
             try self.js_args.convertTuple(self.isolate, self.context, self.args);
+            // LoAF 4.1 for a callback interface (ruling R2), once X is known
+            // and the arguments are converted ([ruling geo2-24]).
+            self.callback_realm.recordUserCallback(self.isolate, return_options.identifier, function);
             // 12-13. Call(X, thisArg, jsArgs).
             const raw = try callRaw(self.isolate, self.context, function, this_value, self.js_args.slice());
             // 14. Convert normal return to R inside prepared scopes.
