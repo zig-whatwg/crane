@@ -14,14 +14,45 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 - **`crane_version()`** in `include/crane.h`: libcrane's version,
   build.zig.zon's `.version`, as a static string (#492).
 
+### Changed
+
+- The build's public Zig module `whatwg` (`src/root.zig`, every module) is
+  `crane-specs`: no public name says the project's old name, whatwg, any
+  more (#519).
+
 ### Removed
 
+- From libcrane (`libcrane.a`, shipped by 0.1.0, whose header `crane.h`
+  declared none of them; #519): `whatwg_runtime_init` and
+  `whatwg_runtime_shutdown` (use `crane_process_init` and
+  `crane_process_shutdown`), `whatwg_browser_create`, `_destroy`,
+  `_navigate` and `_evaluate` (use `crane_browser_create`,
+  `crane_browser_destroy`, `crane_tab_create`, `crane_tab_navigate` and
+  `crane_tab_evaluate`), `whatwg_interface_count` (it returned a fixed 800),
+  and its copies of the platform backend's 41 `whatwg_platform_*` functions
+  and 31 `WHATWG_CAP_*` constants (below).
+- The platform backend's C API: libwhatwg (static and shared, the `lib`
+  build step) and `include/whatwg.h`, `whatwg_backend.h` and
+  `whatwg_types.h` - its 41 `whatwg_platform_*` functions, 31
+  `WHATWG_CAP_*` constants and the capability VTables they took, and the
+  header's `whatwg_context_*` calls and `whatwg_free`, which no library ever
+  exported. Nothing read a platform backend: `crane.h` is Crane's C API, its
+  Browsers and tabs do what the context calls promised, and each Browser
+  runs its own event loop on a thread of its own (#519).
+- The Swift and Kotlin bindings (`bindings/swift`: the `WhatWG` package and
+  `CWhatWG.xcframework`, with `include/module.modulemap`; `bindings/kotlin`:
+  the `com.whatwg` library and its JNI bridge), their workflows and their
+  integration guides, with the capability implementation guide: SwiftUI
+  apps use the separate SwiftUI engine (#519).
+- libwhatwg_full and the `lib-full` build step (the same library as
+  libcrane, the `crane-lib` step), and the stub `whatwg` executable with the
+  `run` step (#519).
 - libcrane's `whatwg_version()` export, which no header declared: it is
   `crane_version()` now (#492).
 - `whatwg_version_string()` from `include/whatwg.h`, which no library ever
   exported, with the Swift binding's `WhatWGPlatform.version` (it returned a
   fixed "0.1.0-dev") and the Kotlin binding's `WhatWGPlatform.version`, which
-  called it; their ABI version (`abiVersion`) stays (#492).
+  called it (#492); the bindings themselves went with #519, above.
 
 ### Fixed
 

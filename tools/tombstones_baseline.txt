@@ -22,9 +22,6 @@ src/html/navigation/joint_history.zig JointHistory.update_only 1
 src/html/parser/tokens.zig TagToken.attribute_names 1
 src/html/worklet_host.zig GlobalScope.module_map 1
 src/permissions/storage.zig PermissionStorage.cache 1
-src/platform/filesystem_adapter.zig InMemoryFileSystem.directories 1
-src/platform/filesystem_adapter.zig InMemoryFileSystem.files 1
-src/platform/stub_platform_backend.zig StubContext.storage 1
 src/runtime/engines/v8/observable_array.zig Registry.states 1
 src/runtime/engines/v8/protocol_agents.zig agents 1
 src/runtime/engines/v8/shadow_realm.zig ShadowRealmCallbackData.tracked_realms 1

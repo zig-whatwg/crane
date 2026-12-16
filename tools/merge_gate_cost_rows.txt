@@ -126,7 +126,6 @@ src/infra/**	*	strings, lists and maps every module builds with
 src/hr_time/**	*	performance.now(): every timed sample
 src/crane.zig	*	the library root
 src/root.zig	*	the module root
-src/main.zig	*	the entry point
 src/lib_exports.zig	*	the C API's exports
 src/platform/kit/posix/**	*	threads, clocks and the allocator's arenas (M_ARENA_MAX)
 src/platform/**/alloc*	*	the platform's allocators
