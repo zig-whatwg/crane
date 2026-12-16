@@ -3566,8 +3566,9 @@ pub fn build(b: *std.Build) void {
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
             // a change to the script re-runs the tests. And the notices every
-            // release asset ships, held to build.zig.zon's packages by
-            // tests/release/notices_test.zig.
+            // release asset ships, held to build.zig.zon's packages and to
+            // V8's license manifest (scripts/build-v8-15.7.sh licenses;
+            // GitHub #493) by tests/release/notices_test.zig.
             .{ .name = "release_fixtures", .module = release_fixtures: {
                 const options = b.addOptions();
                 options.addOptionPath("install_script", b.path("install"));
@@ -3575,6 +3576,7 @@ pub fn build(b: *std.Build) void {
                 options.addOptionPath("zon", b.path("build.zig.zon"));
                 options.addOptionPath("nightly_unit", b.path("tools/release/systemd/crane-nightly.service"));
                 options.addOptionPath("entitlements", b.path("tools/release/crane.entitlements"));
+                options.addOptionPath("v8_licenses", b.path("tools/release/v8_licenses.txt"));
                 break :release_fixtures options.createModule();
             } },
         };

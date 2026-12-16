@@ -39,6 +39,9 @@ pub const Dependency = struct {
     /// Its name in build.zig.zon's `.dependencies`, when it comes from there.
     zon: ?[]const u8 = null,
     licenses: []const License,
+    /// The components of V8's license manifest (tools/release/v8_licenses.txt)
+    /// this entry covers, by their `component` directory.
+    v8: []const []const u8 = &.{},
 };
 
 /// A build.zig.zon package no release compiles in, and why.
@@ -285,4 +288,53 @@ pub fn checkWith(gpa: Allocator, zon: []const u8, notices: []const u8, deps: []c
 /// `checkWith` over `linked` and `not_linked`.
 pub fn check(gpa: Allocator, zon: []const u8, notices: []const u8, out: *std.Io.Writer) !usize {
     return checkWith(gpa, zon, notices, &linked, &not_linked, out);
+}
+
+// ---- V8's license manifest (GitHub #493) ----
+
+pub const V8Component = struct {
+    dir: []const u8,
+    name: []const u8 = "",
+    version: []const u8 = "-",
+    license: []const u8 = "-",
+    how: []const u8 = "",
+    texts: []const []const u8 = &.{},
+};
+
+pub const V8Text = struct {
+    sha256: []const u8,
+    path: []const u8,
+    body: []const u8,
+};
+
+pub const V8Manifest = struct {
+    version: []const u8 = "",
+    commit: []const u8 = "",
+    components: []const V8Component = &.{},
+    texts: []const V8Text = &.{},
+
+    pub fn text(m: V8Manifest, sha256: []const u8) ?[]const u8 {
+        _ = m;
+        _ = sha256;
+        return null;
+    }
+};
+
+pub fn parseV8Manifest(a: Allocator, text: []const u8) error{ V8Manifest, OutOfMemory }!V8Manifest {
+    _ = a;
+    _ = text;
+    return .{};
+}
+
+pub fn checkV8With(gpa: Allocator, notices: []const u8, manifest: []const u8, deps: []const Dependency, out: *std.Io.Writer) !usize {
+    _ = gpa;
+    _ = notices;
+    _ = manifest;
+    _ = deps;
+    try out.print("checkV8With: not implemented\n", .{});
+    return 1;
+}
+
+pub fn checkV8(gpa: Allocator, notices: []const u8, manifest: []const u8, out: *std.Io.Writer) !usize {
+    return checkV8With(gpa, notices, manifest, &linked, out);
 }
