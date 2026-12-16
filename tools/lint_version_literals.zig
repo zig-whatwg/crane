@@ -8,7 +8,7 @@
 //! crane_options.package_version), and what Crane states to pages and
 //! clients (build_options.crane_version: the user agent's product token and
 //! client hints, CDP's Browser.getVersion, the MCP server's serverInfo,
-//! WebDriver's browserVersion, libcrane's whatwg_version(), the WPT runner's
+//! WebDriver's browserVersion, libcrane's crane_version(), the WPT runner's
 //! browser_version). A release bumps that one line (docs/releasing.md,
 //! "Versions"), and this lint is what proves nothing else needed changing.
 //!

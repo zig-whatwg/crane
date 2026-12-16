@@ -182,6 +182,16 @@ pub const usage =
     \\  --smoke-crash            crash on purpose: the crash banner, and an entry in the
     \\                           crash log (README "Crash reports")
     \\
+    \\Dump the page and exit (the HTML engine's dumps; waits for load, at most --timeout):
+    \\  --html-dump=<formats>         html and/or markdown, comma-separated, in that order
+    \\  --dump-dom                    Chrome's spelling of --html-dump=html
+    \\  --html-dump-selector=<css>    only the first element the selector matches
+    \\  --html-dump-max-bytes=<n>     cut each dump at about n bytes, then a [truncated] line
+    \\  --html-markdown-mode=raw|fit  fit also drops page chrome (nav, footers, sidebars)
+    \\  --html-markdown-links=inline|references|none
+    \\  --html-markdown-images=keep|alt|none
+    \\  --html-markdown-front-matter  a YAML header: title, url, canonical, lang, description
+    \\
     \\Remote debugging (Chrome's switches; the console then reads no input and runs
     \\until Browser.close, the pipe's end, or a signal):
     \\  --remote-debugging-port=<n>   serve the Chrome DevTools Protocol on 127.0.0.1:<n>
@@ -206,7 +216,8 @@ pub const usage =
     \\  --slim                        with --mcp/--mcp-port: expose only the slim tool set
     \\  --no-category-<name>          with --mcp/--mcp-port: disable a tool category (input,
     \\                                navigation, emulation, performance, network, debugging,
-    \\                                memory); and chrome-devtools-mcp's other server flags
+    \\                                memory, and Crane's content); and chrome-devtools-mcp's
+    \\                                other server flags
     \\                                (--categoryExperimentalThirdParty, --experimentalVision,
     \\                                --memoryDebugging, --no-javascript-evaluation,
     \\                                --no-file-navigations, --no-page-id-routing,
@@ -2385,6 +2396,15 @@ pub fn main(init: std.process.Init) !u8 {
     // every hook. A build that carries none says why when it starts.
     var process = try browser_mod.Process.init(.{});
     defer process.deinit();
+
+    // --html-dump / --dump-dom (GitHub #465): load, print, exit - the CLI's
+    // run, from the one command line (browser_cli.runDump).
+    if (options.dumping()) {
+        crash_handler.setEntry(.repl);
+        var dump_buffer: [4096]u8 = undefined;
+        var dump_out = std.Io.File.stdout().writerStreaming(io, &dump_buffer);
+        return browser_cli.runDump(allocator, "repl", options, &dump_out.interface, err_out);
+    }
 
     // --mcp-port's bearer token: CRANE_MCP_TOKEN, --mcp-token-file, or a
     // fresh one per start (GitHub #110), as the CLI resolves it.
