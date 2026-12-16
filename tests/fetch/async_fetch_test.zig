@@ -150,6 +150,24 @@ test "a fetch that needs no network is still delivered by the network step, not 
 }
 
 test "a refused connection ends the fetch with a network error" {
+    var refused = try RefusedPort.open();
+    defer refused.close();
+    try refusedConnectionEndsWithNetworkError(refused.port);
+}
+
+test "a refused connection is refused even when another server listens on the port the test once fixed (GH #509)" {
+    // Another process's server on 59999: inside the ephemeral range on both
+    // OSes (Linux 32768-60999, macOS 49152-65535), so any test's listener
+    // or client of a parallel process may hold it.
+    var squatter: Squatter = undefined;
+    squatter.start(59999) catch return error.SkipZigTest;
+    defer squatter.stop();
+    var refused = try RefusedPort.open();
+    defer refused.close();
+    try refusedConnectionEndsWithNetworkError(refused.port);
+}
+
+fn refusedConnectionEndsWithNetworkError(port: u16) !void {
     try network.globalInit();
     defer network.globalCleanup();
     var fetches = AgentFetches.init(testing.allocator);
@@ -158,7 +176,9 @@ test "a refused connection ends the fetch with a network error" {
     // Nothing listens there, and it is not one of Fetch's bad ports, so the
     // request does reach the network.
     var recorder: Recorder = .{};
-    const request = try InternalRequest.init(testing.allocator, "http://127.0.0.1:59999/refused");
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/refused", .{port});
+    const request = try InternalRequest.init(testing.allocator, url);
     _ = try AsyncFetch.start(testing.allocator, request, .{}, &fetches, recorder.client());
     _ = turnUntilDone(&fetches, &recorder, 5_000);
 
@@ -166,6 +186,75 @@ test "a refused connection ends the fetch with a network error" {
     try testing.expect(!recorder.failed);
     try testing.expect(recorder.network_error);
 }
+
+/// A port nothing answers on (red stage, GH #509: the fixed 59999).
+const RefusedPort = struct {
+    port: u16 = 59999,
+
+    fn open() !RefusedPort {
+        return .{};
+    }
+
+    fn close(self: *RefusedPort) void {
+        _ = self;
+    }
+};
+
+/// A server of another process's on a fixed port, answering every request
+/// 200 "ok".
+const Squatter = struct {
+    server: std.Io.net.Server,
+    port: u16,
+    thread: std.Thread,
+    stopping: std.atomic.Value(bool) = .init(false),
+
+    fn start(self: *Squatter, port: u16) !void {
+        const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(port) };
+        self.* = .{ .server = try address.listen(std.testing.io, .{ .reuse_address = false }), .port = port, .thread = undefined };
+        errdefer self.server.deinit(std.testing.io);
+        self.thread = try std.Thread.spawn(.{}, serve, .{self});
+    }
+
+    fn serve(self: *Squatter) void {
+        const io = std.testing.io;
+        while (true) {
+            const stream = self.server.accept(io) catch return;
+            defer stream.close(io);
+            if (self.stopping.load(.acquire)) return;
+            var in_buf: [4096]u8 = undefined;
+            var reader = stream.reader(io, &in_buf);
+            while (std.mem.indexOf(u8, reader.interface.buffered(), "\r\n\r\n") == null) reader.interface.fillMore() catch break;
+            var out_buf: [0]u8 = .{};
+            var writer = stream.writer(io, &out_buf);
+            writer.interface.writeAll("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok") catch {};
+            writer.interface.flush() catch {};
+        }
+    }
+
+    /// Wake the accept with a connection of its own, join, close.
+    fn stop(self: *Squatter) void {
+        const io = std.testing.io;
+        self.stopping.store(true, .release);
+        const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(self.port) };
+        // As LoopbackListener.stop: a host short of ephemeral ports frees
+        // them as their TIME_WAITs end, so that is retried; the thread in
+        // accept() must be woken before the join.
+        var attempt: u32 = 0;
+        const wake = while (true) : (attempt += 1) {
+            break address.connect(io, .{ .mode = .stream }) catch |err| switch (err) {
+                error.ConnectionResetByPeer => null,
+                else => {
+                    if (attempt >= 6000) std.debug.panic("Squatter.stop: cannot wake the accept thread: {t}", .{err});
+                    std.Io.sleep(io, .fromMilliseconds(10), .awake) catch {};
+                    continue;
+                },
+            };
+        };
+        self.thread.join();
+        if (wake) |w| w.close(io);
+        self.server.deinit(io);
+    }
+};
 
 test "a fetch whose client is gone is ended, its transfer with it, and the client told" {
     try network.globalInit();
