@@ -1511,6 +1511,19 @@ fn endNavigation(list: ?*Navigables, id: u64) void {
     record.destroy();
 }
 
+/// End navigation `id` for `reason`, which its observer hears if it ends
+/// uncommitted - unless a step before named one (a canceled beforeunload).
+/// The step that replaces a navigation knows why; the record's end can no
+/// longer tell (GitHub #531: "set the ongoing navigation" ends the replaced
+/// record before its step 3 sets the new value, so a record ending there
+/// found itself still ongoing and was reported stopped, superseded or not).
+fn endNavigationFor(list: ?*Navigables, id: u64, reason: observer.AbortReason) void {
+    const navigations = list orelse return;
+    const record: *Navigation = @ptrCast(@alignCast(navigations.takeNavigation(id) orelse return));
+    if (record.abort_reason == null) record.abort_reason = reason;
+    record.destroy();
+}
+
 /// A navigation's handle for a holder that keeps only its ID - an event-loop
 /// task, the navigation fetch's client, a streamed body's holder: the
 /// Browser's navigations and the ID, looked up there each time, so a
@@ -1605,6 +1618,16 @@ fn clientTicketOf(f: *const fetch_mod.algorithms.AsyncFetch) ?*Ticket {
 /// ends here - the spec lets it notice at its next step; ending it now also
 /// cancels its fetch.
 fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.OngoingNavigation) void {
+    // The navigation in flight ends because `value` replaces it: a
+    // navigation or a traversal supersedes it, null stops it ("stop
+    // loading"; a canceled beforeunload names its own reason first).
+    replaceOngoingNavigation(integration, value, if (value == .none) .stopped else .superseded);
+}
+
+/// HTML "set the ongoing navigation" for `navigable` to `value`, the
+/// navigation in flight ending for `reason` (html_core.navigation.observer's
+/// AbortReason: why the replacing step runs).
+fn replaceOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.OngoingNavigation, reason: observer.AbortReason) void {
     // Step 1: "If navigable's ongoing navigation is equal to newValue, then return."
     if (integration.ongoing_navigation.eql(value)) return;
     // Step 2: "Inform the navigation API about aborting navigation given
@@ -1634,11 +1657,11 @@ fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.O
             // (The kept javascript: URL ends with its task - run, or dropped
             // unrun (Ticket.dropJavascriptTask) - or with its navigable
             // (endNavigationsOf).)
-            if (!queued_javascript and !committing) endNavigation(integration.navigables, old);
+            if (!queued_javascript and !committing) endNavigationFor(integration.navigables, old, reason);
         },
         // A traversal's population (its navigable going, or "stop" - which
         // only a navigation ID's reaches).
-        .traversal => if (integration.traversal_navigation != 0) endNavigation(integration.navigables, integration.traversal_navigation),
+        .traversal => if (integration.traversal_navigation != 0) endNavigationFor(integration.navigables, integration.traversal_navigation, reason),
         .none => {},
     }
     integration.traversal_navigation = 0;
@@ -1646,12 +1669,21 @@ fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.O
     integration.ongoing_navigation = value;
 }
 
-/// IFrameIntegration's abandon hook: the navigable is going (or, for a
-/// traversal restored from the back/forward cache, its active document is),
-/// and so is every navigation of it (`endNavigationsOf`).
+/// IFrameIntegration's abandon hook: the navigable is going, and so is
+/// every navigation of it (`endNavigationsOf`) - each one its observer
+/// hears of ends navigable_gone.
 fn abandonNavigationsOf(integration: *IFrameIntegration) void {
-    setOngoingNavigation(integration, .none);
-    endNavigationsOf(integration);
+    endAllNavigationsOf(integration, .navigable_gone);
+}
+
+/// Every navigation of `integration` ends for `reason`: the one in flight,
+/// through "set the ongoing navigation" to null, then the kinds recorded
+/// past it (`endNavigationsOf`). Its navigable going (`abandonNavigationsOf`),
+/// or its active document, for a traversal restored from the back/forward
+/// cache, which supersedes them (`restoreFromBfcache`).
+fn endAllNavigationsOf(integration: *IFrameIntegration, reason: observer.AbortReason) void {
+    replaceOngoingNavigation(integration, .none, reason);
+    endNavigationsOf(integration, reason);
 }
 
 /// Every navigation of `integration` still recorded ends with its navigable:
@@ -1682,7 +1714,7 @@ fn abandonNavigationsOf(integration: *IFrameIntegration) void {
 /// (nsJSChannel::AsyncOpen -> loadGroup->AddRequest,
 /// dom/jsurl/nsJSProtocolHandler.cpp), cancelled with the docshell's loads.
 /// (Read, not copied: LGPL and MPL.)
-fn endNavigationsOf(integration: *IFrameIntegration) void {
+fn endNavigationsOf(integration: *IFrameIntegration, reason: observer.AbortReason) void {
     const list = integration.navigables orelse return;
     var ids: [8]u64 = undefined;
     while (true) {
@@ -1696,7 +1728,7 @@ fn endNavigationsOf(integration: *IFrameIntegration) void {
             if (count == ids.len) break;
         }
         if (count == 0) return;
-        for (ids[0..count]) |id| endNavigation(list, id);
+        for (ids[0..count]) |id| endNavigationFor(list, id, reason);
     }
 }
 
@@ -1704,11 +1736,13 @@ fn endNavigationsOf(integration: *IFrameIntegration) void {
 /// flight - an ID's, or a traversal's population - ends, and the navigation
 /// API is not informed ("apply the history step" 8.3 replaces it directly;
 /// a traversal's population replacing another's, as a coalesced delta
-/// traversal does, the same).
+/// traversal does, the same). A navigation ID's is superseded: a traversal
+/// replaces it (step 8.3.4), or a traversal's or reload's population
+/// (navigate step 19).
 fn endOngoingNavigationOf(integration: *IFrameIntegration) void {
     switch (integration.ongoing_navigation) {
         // A queued commit is mature (see setOngoingNavigation).
-        .id => |old| if (if (navigationById(integration.navigables, old)) |record| !record.committing else true) endNavigation(integration.navigables, old),
+        .id => |old| if (if (navigationById(integration.navigables, old)) |record| !record.committing else true) endNavigationFor(integration.navigables, old, .superseded),
         .traversal => if (integration.traversal_navigation != 0) endNavigation(integration.navigables, integration.traversal_navigation),
         .none => {},
     }
@@ -9895,8 +9929,8 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
     // Script runs below (pageswap, pagehide): the integration stays.
     integration.busy += 1;
     defer finishBusy(integration);
-    // The traversal replaces any navigation in flight.
-    abandonNavigationsOf(integration);
+    // The traversal replaces any navigation in flight: superseded.
+    endAllNavigationsOf(integration, .superseded);
     integration.ongoing_navigation = .none;
 
     // "Deactivate a document for a cross-document navigation": pageswap,
