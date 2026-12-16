@@ -26,8 +26,8 @@
 //! - getSnapshot's flat list becomes the tree its indexes describe (children,
 //!   pseudo-elements, a frame owner's content document), with the nodes of
 //!   user-agent shadow trees set apart - Chrome's form controls' insides,
-//!   which Crane does not have (main, 12:25 AM ET 2026-11-24, the a11y1 trace
-//!   test's ruling: a later devtools-fidelity item) - each such node's
+//!   which Crane does not have ([ruling cdp2a-3], #54: revisited with
+//!   user-agent shadow trees) - each such node's
 //!   page-DOM descendants given to its nearest page ancestor;
 //! - backendNodeIds, frame ids and script ids are renamed by first
 //!   appearance (the browsers' own numbers and tokens).
@@ -266,8 +266,8 @@ const deviations = [_]trace.Deviation{
     // by the canonical form), and the textarea's own text child is no part
     // of it (FlatTreeTraversal: a host's light children are only where a
     // slot takes them, and the inner editor has none). Crane's form controls
-    // have no user-agent shadow trees (main, 12:25 AM ET 2026-11-24, the
-    // a11y1 trace test's ruling: a later devtools-fidelity item), so its
+    // have no user-agent shadow trees ([ruling cdp2a-3], #54: revisited
+    // with user-agent shadow trees), so its
     // textarea's flat-tree child is its text, as Chrome's is without
     // includeUserAgentShadowTree (getSnapshot-enabled).
     .{
