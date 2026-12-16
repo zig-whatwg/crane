@@ -1,5 +1,5 @@
 //! The observers' out-of-memory delivery sweep (bindfix2_observer_delivery_
-//! oom_test.zig, whose rounds this repeats) with every frame of the sweep 60 ms
+//! oom_test.zig, whose rounds this repeats) with every frame of the sweep 75 ms
 //! or longer: a requestAnimationFrame callback spins, so each rendering update is a
 //! long animation frame and "queue a long animation frame entry" checks the
 //! frame's style and layout stack (Long Animation Frames, step 1's assertion;
