@@ -30,6 +30,10 @@ const test_process = @import("test_process.zig");
 const agents = v8.protocol_agents;
 const no_hooks: engine.HostHooks = .{};
 
+/// The process's cage budget, granted now (cage_budget.zig's test-build
+/// export, as tests/v8/oom422_cage_budget_test.zig reads it).
+extern fn crane_test_cage_budget_granted() usize;
+
 /// A stand-in for html's AgentHost: what the agent's host state points at
 /// (aligned past anything AgentHost needs, for dom.agent_hosts' cast).
 const Marker = struct { word: u64 align(64) = 0x7e57 };
@@ -152,11 +156,16 @@ test "an agent's end clears its fast record: from then on neither path finds it"
             // not entered for life, is the one forgotten early.
             const first = try newAgent(false, null);
             defer engine.destroyAgent(first);
+            // What the process's cage budget had granted before the second
+            // agent took its start: the agent's end gives it all back.
+            const granted_before = crane_test_cage_budget_granted();
             const agent = try newAgent(false, null);
-            defer engine.destroyAgent(agent);
+            var ended = false;
+            defer if (!ended) engine.destroyAgent(agent);
             const isolate = isolateOf(agent);
             v8.ffi.v8_Isolate_Enter(isolate);
-            defer v8.ffi.v8_Isolate_Exit(isolate);
+            var entered = true;
+            defer if (entered) v8.ffi.v8_Isolate_Exit(isolate);
             try testing.expect(agents.fastRecordOf(isolate) != null);
             // The agent's end begins (forgetAgent; destroyAgent repeats it
             // as a no-op): entered, its fast record is gone too.
@@ -164,6 +173,17 @@ test "an agent's end clears its fast record: from then on neither path finds it"
             try testing.expectEqual(@as(?*agents.AgentRecord, null), agents.fastRecordOf(isolate));
             try testing.expectEqual(@as(?*agents.AgentRecord, null), agents.callbackRecordOf(isolate));
             try testing.expectEqual(@as(?*agents.AgentRecord, null), agents.recordOf(isolate));
+
+            // The rest of its end, which still ends everything the record
+            // holds (GH #526): its grant comes back to the cage budget, and
+            // its near-heap-limit callback and collection epilogue - whose
+            // data is the record - are off the isolate before the record is
+            // freed and the end's last collections run.
+            v8.ffi.v8_Isolate_Exit(isolate);
+            entered = false;
+            engine.destroyAgent(agent);
+            ended = true;
+            try testing.expectEqual(granted_before, crane_test_cage_budget_granted());
         }
         fn main(out: *?anyerror) void {
             body() catch |err| {
