@@ -209,6 +209,26 @@ test "text wraps at spaces into line boxes of the font's height; an inline box h
     try expectRect(.{ .x = 0, .y = 20, .width = 60, .height = 10 }, rects[1]);
 }
 
+test "a <br> has a zero-width fragment where its line's content ends, as tall as its font's content area (CSS 2 10.8; Blink's LayoutBR)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", sized(test_tree.block(), 100, null));
+    _ = try f.tree.text(p, "XXX ");
+    const br = try f.tree.element(p, "br", test_tree.inlineBox());
+    _ = try f.tree.text(p, "X");
+    const empty_br = try f.tree.element(p, "br", test_tree.inlineBox());
+    const last_br = try f.tree.element(p, "br", test_tree.inlineBox());
+    f.start();
+    // "XXX" then the break: the trailing space hangs, so the <br> sits at
+    // 30; the second line's <br> after "X" at 10; the third line holds
+    // only a <br>, at its start.
+    try expectRect(.{ .x = 30, .y = 0, .width = 0, .height = 10 }, try f.rect(br));
+    try expectRect(.{ .x = 10, .y = 10, .width = 0, .height = 10 }, try f.rect(empty_br));
+    try expectRect(.{ .x = 0, .y = 20, .width = 0, .height = 10 }, try f.rect(last_br));
+    try testing.expectEqual(@as(f64, 30), (try f.rect(p)).height);
+}
+
 test "a block container with block and inline children wraps the inline runs in anonymous blocks (CSS 2 9.2.1.1)" {
     var f = try Fixture.init();
     defer f.deinit();
