@@ -1039,6 +1039,8 @@ license_record() {
       if [ "${cargo##* }" = registry ]; then
         src="third_party/rust-toolchain/lib/rustlib/src/rust/library/vendor/$name-$version"
       else
+        # In the toolchain's own library: its version is the toolchain's commit (its Cargo.toml says 0.0.0).
+        version=$(awk '{ print $3; exit }' third_party/rust-toolchain/VERSION)
         src=""
         for f in $(find third_party/rust-toolchain/lib/rustlib/src/rust/library -name Cargo.toml -not -path '*/vendor/*' | sort); do
           if [ "$(cargo_toml_field "$f" package name)" = "$name" ]; then src="${f%/Cargo.toml}"; break; fi
@@ -1134,7 +1136,9 @@ step_licenses() {
     while read -r d how; do license_record "$d" "$how" "$work/files"; done < "$work/components"
     sort -u "$work/files" | while read -r f; do printf '%s %s\n' "$($SHA256 "$f" | cut -c1-64)" "$f"; done | sort -k1,1 -u | while read -r sum f; do
       printf 'text %s %s\n' "$sum" "$f"
-      sed 's/^/| /; s/[[:space:]]*$//' "$f"
+      # Each line "| <line>" ("|" for an empty one), trailing white space off; a file whose last line has no
+      # newline still ends its own line.
+      awk '{ sub(/[[:space:]]+$/, ""); print ($0 == "" ? "|" : "| " $0) }' "$f"
       printf 'end\n\n'
     done
   } > "$work/LICENSES.txt"
