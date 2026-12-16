@@ -310,6 +310,11 @@ pub const Browser = struct {
     /// The open tabs the host has been told of (`tab_created`), so that
     /// each is told gone (`tab_destroyed`) exactly once.
     known_tabs: std.ArrayListUnmanaged(TabId) = .empty,
+    /// The URL `createTab` is about to navigate the tab it is making to,
+    /// for the call that makes it: the host hears its `tab_created` as the
+    /// traversable is made, at about:blank, before that navigation starts
+    /// (GitHub #535). BORROWED from `createTab`; null outside it.
+    creating_tab_url: ?[]const u8 = null,
     /// Every tab a page opens from now on starts paused
     /// (`holdTabsOpenedByPages`; CDP Target.setAutoAttach
     /// {waitForDebuggerOnStart}).
@@ -1810,6 +1815,12 @@ pub const Browser = struct {
         // background starts without it.
         const foreground = !options.background or self.active_tab == null;
         self.newTabsFocused(foreground);
+        // Its tab_created names where its first navigation goes: the URL
+        // navigated to below, or about:blank for a tab that stays on its
+        // initial document - a restored one waits on the host's own
+        // reload, navigation or traversal.
+        self.creating_tab_url = if (options.restore != null) "about:blank" else serialized;
+        defer self.creating_tab_url = null;
         // A reserved id goes to the first browsing context made here: the
         // tab's top-level one, which its first Window makes.
         const navigables = if (options.reserved_id != null) try self.scope.table(.navigables, html_mod.Navigables) else null;
@@ -2411,6 +2422,13 @@ pub const Browser = struct {
                 if (created.created_by == .page and self.hold_page_tabs and self.pausedIndex(id) == null) {
                     self.paused_tabs.append(self.allocator, id) catch {};
                 }
+                // Where its first navigation goes: a page's popup's is the
+                // milestone's (the open steps know it), the host's own tab's
+                // createTab's.
+                const first_url = switch (created.created_by) {
+                    .host => self.creating_tab_url orelse created.url,
+                    .page => created.url,
+                };
                 self.listeners.emit(.{ .tab_created = .{
                     .tab = id,
                     .opener = created.opener_id,
@@ -2418,6 +2436,7 @@ pub const Browser = struct {
                         .host => .host,
                         .page => .page,
                     },
+                    .url = first_url,
                 } });
             },
             .navigable_destroyed => if (self.forgetKnownTab(id)) {

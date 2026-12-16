@@ -159,8 +159,13 @@ pub const Event = union(enum) {
     stopped_loading,
     /// A navigable was made: a child navigable (parent_id set), or a
     /// top-level traversable (opener_id: its opener's id, null for noopener
-    /// or a host-made one; created_by).
-    navigable_created: struct { parent_id: ?u64 = null, opener_id: ?u64 = null, created_by: CreatedBy = .page },
+    /// or a host-made one; created_by). A page-made traversable's `url` is
+    /// where its first navigation goes - the window open steps' urlRecord, a
+    /// hyperlink's or form's URL - known where "the rules for choosing a
+    /// navigable" make it; "about:blank" when it stays on its initial
+    /// document, and for a host-made one, whose host knows its own (GitHub
+    /// #535). BORROWED for the call.
+    navigable_created: struct { parent_id: ?u64 = null, opener_id: ?u64 = null, created_by: CreatedBy = .page, url: []const u8 = "about:blank" },
     /// A navigable is gone - after its close steps: its documents unloaded
     /// and destroyed. Never sent while the navigable still runs.
     navigable_destroyed,

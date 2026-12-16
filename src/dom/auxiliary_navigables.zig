@@ -40,7 +40,7 @@ pub const Created = struct {
 
 /// What HTMLIFrameElement supplies.
 pub const Implementation = struct {
-    create: *const fn (allocator: std.mem.Allocator, opener_browsing_context: *anyopaque, is_popup: bool, popup_sandboxing_flags: SandboxingFlagSet, noopener: bool) ?Created,
+    create: *const fn (allocator: std.mem.Allocator, opener_browsing_context: *anyopaque, is_popup: bool, popup_sandboxing_flags: SandboxingFlagSet, noopener: bool, first_url: []const u8) ?Created,
     /// HTML "definitely close" the top-level traversable whose active window
     /// is `window` (`definitelyClose`).
     definitely_close: *const fn (window: *runtime.Instance, prompt: Prompt) CloseOutcome,
@@ -129,10 +129,13 @@ pub fn chooseTopLevel(current_window: *runtime.Instance, target: []const u8, noo
 /// null" opener) the initial about:blank document has no creator: a new
 /// policy container ("create a new browsing context and document" given a
 /// null creator), though it keeps the opener's origin, as the browsers do
-/// (HTMLIFrameElement.createAuxiliaryNavigable). Null when none can be made.
-pub fn create(allocator: std.mem.Allocator, opener_browsing_context: *anyopaque, is_popup: bool, popup_sandboxing_flags: SandboxingFlagSet, noopener: bool) ?Created {
+/// (HTMLIFrameElement.createAuxiliaryNavigable). `first_url` is where its
+/// first navigation goes ("about:blank" when it stays on its initial
+/// document), which the navigation observer hears with the navigable made
+/// (GitHub #535). Null when none can be made.
+pub fn create(allocator: std.mem.Allocator, opener_browsing_context: *anyopaque, is_popup: bool, popup_sandboxing_flags: SandboxingFlagSet, noopener: bool, first_url: []const u8) ?Created {
     const impl = implementation.get() orelse return null;
-    return impl.create(allocator, opener_browsing_context, is_popup, popup_sandboxing_flags, noopener);
+    return impl.create(allocator, opener_browsing_context, is_popup, popup_sandboxing_flags, noopener, first_url);
 }
 
 /// Whether closing a top-level traversable prompts to unload: HTML

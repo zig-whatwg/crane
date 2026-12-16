@@ -10222,6 +10222,7 @@ fn createAuxiliaryNavigable(
     is_popup: bool,
     popup_sandboxing_flags: SandboxingFlagSet,
     noopener: bool,
+    first_url: []const u8,
 ) ?dom_module.auxiliary_navigables.Created {
     const opener_bc: *html_core.BrowsingContext = @ptrCast(@alignCast(opener_bc_ptr));
     // The entry global's realm, whose script called open(), is the new
@@ -10285,10 +10286,12 @@ fn createAuxiliaryNavigable(
     // for its tab (HTML 6.2).
     initialSystemVisibility(opener_realm, browsing_context);
     // The Browser's navigation observer: a top-level traversable the page
-    // made, with its opener unless noopener.
+    // made, with its opener unless noopener, and where its first navigation
+    // goes.
     observer.notify(browsing_context.navigables, .{ .navigable_id = browsing_context.id, .event = .{ .navigable_created = .{
         .opener_id = if (noopener) null else opener_bc.id,
         .created_by = .page,
+        .url = first_url,
     } } });
     // A noopener popup is "created given null" opener: "create a new
     // top-level browsing context and document" step 1 makes it in a new
