@@ -94,6 +94,12 @@ pub const Available = struct {
     /// (estimated before its margins collapse); given to a box's contents:
     /// its content box's top - in the float context's coordinates.
     bfc_y: f64 = 0,
+    /// Quirks Mode 3.5's containing block height for a percentage height:
+    /// the content height of the nearest ancestor block container whose
+    /// height is not auto, or the initial containing block's; null where
+    /// the walk stops at an auto height (an absolutely positioned box, a box
+    /// that is not a block container, a table cell's UA-defined value).
+    quirk_height: ?f64 = null,
 };
 
 /// A block formatting context's floats (CSS 2 9.5): their margin boxes, in
@@ -226,7 +232,7 @@ pub fn layoutDocument(ctx: *Context) Allocator.Error!void {
     const tree = ctx.tree;
     const root = tree.root;
     if (root == box_tree.none) return;
-    const available: Available = .{ .width = ctx.viewport.width, .height = ctx.viewport.height };
+    const available: Available = .{ .width = ctx.viewport.width, .height = ctx.viewport.height, .quirk_height = ctx.viewport.height };
     _ = try layoutBlockLevel(ctx, root, available, .normal);
     const box = tree.get(root);
     // The root's margins do not collapse (8.3.1).
@@ -312,19 +318,26 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     // The height a percentage of the children resolves against; an auto
     // height with a preferred aspect ratio is the width's through it (CSS
     // Sizing 4), as a minimum the content may exceed (its automatic minimum).
-    const ratio_height = if (replaced_height == null and style_mod.isAuto(style.height, available.height)) ratioHeight(style, content_width, extra_h, extra_v) else null;
-    const specified_height = if (replaced_height) |h| h else style_mod.contentSize(style, style.height, available.height, extra_v);
+    const height_basis = percentHeightBasis(ctx, box, available);
+    const ratio_height = if (replaced_height == null and style_mod.isAuto(style.height, height_basis)) ratioHeight(style, content_width, extra_h, extra_v) else null;
+    const specified_height = if (replaced_height) |h| h else style_mod.contentSize(style, style.height, height_basis, extra_v);
     const bfc = establishesBfc(tree, box);
     // A box that establishes a formatting context keeps its own floats
     // (CSS 2 9.4.1), the rest share their context's.
     var own_floats: FloatContext = .{};
     const shares = !bfc and available.floats != null;
+    const definite_height = if (specified_height orelse ratio_height) |h| style_mod.clamp(h, style.min_height, style.max_height, height_basis, extra_v) else null;
     const child_available: Available = .{
         .width = content_width,
-        .height = if (specified_height orelse ratio_height) |h| style_mod.clamp(h, style.min_height, style.max_height, available.height, extra_v) else null,
+        .height = definite_height,
         .floats = if (shares) available.floats else &own_floats,
         .bfc_x = if (shares) available.bfc_x + box.margin[left] + box.border[left] + box.padding[left] else 0,
         .bfc_y = if (shares) available.bfc_y + box.border[top] + box.padding[top] else 0,
+        // Quirks Mode 3.5 steps 3-5: a height that is not auto ends the
+        // walk here; an auto-height block container passes its own
+        // ancestor's on; anything else (absolutely positioned, not a block
+        // container, a table cell) stops it at auto.
+        .quirk_height = definite_height orelse if (passesQuirkHeight(box)) available.quirk_height else null,
     };
 
     var result: Result = .{ .top = Strut.of(box.margin[top]), .bottom = Strut.of(box.margin[bottom]) };
@@ -376,6 +389,28 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     if (box.height > 0 or frame_v > 0) result.collapses_through = false;
     box.laid_out = true;
     return result;
+}
+
+/// The basis a percentage `height` of `box` resolves against: its
+/// containing block's definite height, or in quirks mode, for a box that is
+/// not absolutely positioned or table-internal, Quirks Mode 3.5's walk to
+/// the nearest ancestor whose height is not auto (Available.quirk_height).
+fn percentHeightBasis(ctx: *const Context, box: *const Box, available: Available) ?f64 {
+    if (available.height) |h| return h;
+    if (ctx.quirks != .quirks or !box.style.height.has_percent) return null;
+    if (box.out_of_flow == .absolute or box.out_of_flow == .fixed) return null;
+    if (box.style.display.box == .internal) return null;
+    return available.quirk_height;
+}
+
+/// Whether Quirks Mode 3.5's walk goes on past auto-height `box`: a block
+/// container (not replaced, flow or flow-root inside) that is not
+/// absolutely positioned and not a table cell.
+fn passesQuirkHeight(box: *const Box) bool {
+    if (box.replaced != .no) return false;
+    if (box.out_of_flow == .absolute or box.out_of_flow == .fixed) return false;
+    if (box.style.display.box == .internal) return false;
+    return box.style.display.inner == .flow or box.style.display.inner == .flow_root;
 }
 
 /// The border-box height Quirks Mode 3.6 or 3.7 gives box `index` (its
@@ -438,11 +473,13 @@ const FlowResult = struct {
 /// top.
 fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_separated: bool, parent_top: *Strut) Allocator.Error!FlowResult {
     const tree = ctx.tree;
+    const trim = tree.get(index).style;
     var cursor: f64 = 0;
     var pending: Strut = .{};
     var at_top = !top_separated;
     var collapses_through = true;
     var first_baseline: ?f64 = null;
+    var first_child = true;
     var it = tree.children(index);
     while (it.next()) |child| {
         const c = tree.get(child);
@@ -464,7 +501,16 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
             child_available.width = @max(0, r - l);
             child_available.bfc_x = l;
         };
-        const r = try layoutBlockLevel(ctx, child, child_available, .normal);
+        var r = try layoutBlockLevel(ctx, child, child_available, .normal);
+        // CSS Box 4 3.3.1 margin-trim: block-start discards the first
+        // block-level child's block-start margin and every margin collapsed
+        // with it - its strut (a self-collapsing child's bottom collapses
+        // with its top, so that goes too).
+        if (first_child and trim.margin_trim_block_start) {
+            r.top = .{};
+            if (r.collapses_through) r.bottom = .{};
+        }
+        first_child = false;
         const cb = tree.get(child);
         cb.x = cb.margin[left] + shift;
         // CSS 2 9.5.2: clearance puts the border box below the floats it
@@ -509,6 +555,9 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
     // A box collapsed through at the top keeps its strut with the parent's
     // top: nothing trails.
     if (at_top) pending = .{};
+    // margin-trim block-end: the last block-level child's block-end margin
+    // and those collapsed with it - what trails - are discarded (3.3.1).
+    if (trim.margin_trim_block_end) pending = .{};
     return .{ .end = cursor, .trailing = pending, .collapses_through = collapses_through, .first_baseline = first_baseline };
 }
 
