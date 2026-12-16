@@ -27,11 +27,6 @@ final class PlatformTests: XCTestCase {
     
     // MARK: - Version Info
     
-    func testVersionString() {
-        let version = WhatWGPlatform.version
-        XCTAssertFalse(version.isEmpty, "Version string should not be empty")
-    }
-    
     func testABIVersion() {
         let version = WhatWGPlatform.abiVersion
         XCTAssertGreaterThan(version, 0, "ABI version should be positive")

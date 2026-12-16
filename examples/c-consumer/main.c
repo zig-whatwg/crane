@@ -6,9 +6,10 @@
  *
  *   cc main.c -I<release>/include <release>/lib/libcrane.a $(cat <release>/lib/crane-link.txt) -o consumer
  *
- * It loads a page, evaluates "ran " + 6*7 there and prints the answer:
- * "ran 42". The nightly builds and runs it against every libcrane asset
- * before it publishes one (tools/release/main.zig, build-target).
+ * It states libcrane's version (crane_version(), on stderr), loads a page,
+ * evaluates "ran " + 6*7 there and prints the answer: "ran 42". The nightly
+ * builds and runs it against every libcrane asset before it publishes one
+ * (tools/release/main.zig, build-target).
  */
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,15 @@
 #include "crane.h"
 
 int main(void) {
+    /* The library's version, build.zig.zon's: the shipped header's version
+     * call links and answers (GitHub #492). To stderr: stdout is the answer. */
+    const char *version = crane_version();
+    if (version == NULL || version[0] == '\0') {
+        fprintf(stderr, "crane_version() gave no version\n");
+        return 1;
+    }
+    fprintf(stderr, "libcrane %s\n", version);
+
     crane_process_options_t proc_opts;
     memset(&proc_opts, 0, sizeof proc_opts);
     proc_opts.struct_size = sizeof proc_opts;
