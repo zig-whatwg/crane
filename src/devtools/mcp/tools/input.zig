@@ -224,7 +224,11 @@ fn clickAt(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Res
     };
 
     const result = try wait.afterAction(ctx, target, .{}, ClickAt{ .page = target, .x = x, .y = y, .count = if (dbl_click) 2 else 1 });
-    try response.line(if (dbl_click) "Successfully double clicked at the coordinates" else "Successfully clicked at the coordinates", .{});
+    if (dbl_click) {
+        try response.line("Successfully double clicked at the coordinates", .{});
+    } else {
+        try response.line("Successfully clicked at the coordinates", .{});
+    }
     response.wait_result = result.forResponse();
     if (include_snapshot and target.dialog == null) response.snapshot = try snapshot_tools.capture(ctx, target, false);
 }
