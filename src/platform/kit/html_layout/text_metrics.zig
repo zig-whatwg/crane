@@ -68,6 +68,14 @@ pub const Font = struct {
         return @round(@as(f64, @floatFromInt(self.face.descent)) * self.size / units_per_em);
     }
 
+    /// The x-height (CSS Values 4's ex): Ahem's is 0.8 em; the tables
+    /// carry no OS/2 sxHeight, so any other face's is taken as 0.5 em, the
+    /// figure CSS Values 4 allows where it cannot be read
+    /// (APPROXIMATION).
+    pub fn xHeight(self: Font) f64 {
+        return self.size * (if (self.face.square) @as(f64, 0.8) else 0.5);
+    }
+
     /// `line-height: normal` (Blink's LineSpacing: each part rounded).
     pub fn normalLineHeight(self: Font) f64 {
         const gap = @round(@as(f64, @floatFromInt(self.face.line_gap)) * self.size / units_per_em);

@@ -247,8 +247,8 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
         // Inline boxes still open from earlier lines are on this one too.
         for (open.items) |b| {
             const m = metricsOf(tree.get(b).style, Font.of(tree.get(b).style));
-            above = @max(above, m.above - shiftOf(tree.get(b).style));
-            below = @max(below, m.below + shiftOf(tree.get(b).style));
+            above = @max(above, m.above - shiftOf(tree, b));
+            below = @max(below, m.below + shiftOf(tree, b));
         }
         for (pieces[line.start..line.end]) |*p| {
             if (p.skipped) continue;
@@ -261,8 +261,8 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
                 .open => {
                     const b = tree.get(p.box);
                     const m = metricsOf(b.style, Font.of(b.style));
-                    above = @max(above, m.above - shiftOf(b.style));
-                    below = @max(below, m.below + shiftOf(b.style));
+                    above = @max(above, m.above - shiftOf(tree, p.box));
+                    below = @max(below, m.below + shiftOf(tree, p.box));
                     if (p.width > 0 or b.border[top] + b.border[bottom] + b.padding[top] + b.padding[bottom] > 0) visible = true;
                 },
                 .close => if (p.width > 0) {
@@ -313,13 +313,31 @@ fn metricsOf(style: *const LayoutStyle, font: Font) Metrics {
     return .{ .above = ascent + half_leading, .below = descent + half_leading, .ascent = ascent, .descent = descent };
 }
 
-/// vertical-align's shift of a box's baseline below its parent's (CSS 2
-/// 10.8.1): sub lowers, super raises, a length or percentage raises.
-fn shiftOf(style: *const LayoutStyle) f64 {
+/// vertical-align's shift of inline box `index`'s baseline below its
+/// parent's (CSS 2 10.8.1): sub lowers, super raises, a length or
+/// percentage raises; text-top puts the top of its line-height box at the
+/// top of the parent's content area (the parent's ascent above its
+/// baseline), text-bottom its bottom at the parent's descent; middle its
+/// midpoint half the parent's x-height above the parent's baseline. top and
+/// bottom align with the line box, not the parent: no shift here
+/// (APPROXIMATION: their subtrees count toward the line's height like the
+/// rest).
+fn shiftOf(tree: *const box_tree.Tree, index: Index) f64 {
+    const b = tree.get(index);
+    const style = b.style;
     return switch (style.vertical_align.kind) {
         .sub => style.font_size / 5,
         .super => -style.font_size / 3,
         .length => -style_mod.resolveOr(style.vertical_align.length, style_mod.lineHeight(style, Font.of(style)), 0),
+        .text_top, .text_bottom, .middle => {
+            const m = metricsOf(style, Font.of(style));
+            const parent_font = if (b.parent != box_tree.none) Font.of(tree.get(b.parent).style) else Font.of(style);
+            return switch (style.vertical_align.kind) {
+                .text_top => m.above - parent_font.ascent(),
+                .text_bottom => parent_font.descent() - m.below,
+                else => (m.above - m.below - parent_font.xHeight()) / 2,
+            };
+        },
         else => 0,
     };
 }
@@ -588,7 +606,7 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
             const font = Font.of(b.style);
             const ascent = font.ascent();
             const descent = font.descent();
-            const baseline = line.top + line.baseline + (if (b.kind == .inline_box) shiftOf(b.style) else 0);
+            const baseline = line.top + line.baseline + (if (b.kind == .inline_box) shiftOf(tree, entry.key_ptr.*) else 0);
             const x0 = if (std.math.isInf(s.x0)) 0 else s.x0;
             const x1 = if (std.math.isInf(s.x1)) x0 else s.x1;
             var rect: platform.Rect = .{ .x = x0, .y = baseline - ascent, .width = @max(0, x1 - x0), .height = ascent + descent };
