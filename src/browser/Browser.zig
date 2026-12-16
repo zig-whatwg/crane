@@ -2056,6 +2056,25 @@ pub const Browser = struct {
         return true;
     }
 
+    /// Whether the Browser's agent was killed by its host - its pages ended
+    /// for good at a shutdown (BrowserHost.endPages, engine.killAgent; GH
+    /// #161) - rather than at its memory limit (`crashed`). Any thread.
+    pub fn endedByHost(self: *const Browser) bool {
+        return self.crashed() == null and self.agent_host.killed.load(.acquire);
+    }
+
+    /// Tell the host's listeners, once, that the Browser ends because its
+    /// host ended its pages (host_events `ended_by_host`), on its thread,
+    /// while its tabs are still listed: each lets go of what it keeps on
+    /// this thread, whose posted commands are dropped from now on. Never a
+    /// crash. False when it was not ended by its host, or was told already.
+    pub fn announceEndedByHost(self: *Browser) bool {
+        if (!self.endedByHost() or self.crash_announced) return false;
+        self.crash_announced = true;
+        self.listeners.emit(.ended_by_host);
+        return true;
+    }
+
     /// One navigable and its descendants, as `navigableTree` gives them
     /// (WebDriver BiDi browsingContext.Info).
     pub const NavigableInfo = struct {

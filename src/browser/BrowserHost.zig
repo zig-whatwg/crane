@@ -921,7 +921,7 @@ pub const BrowserHost = struct {
         if (b.crashed()) |reason| {
             self.crash.store(@as(u8, @backingInt(reason)) + 1, .release);
             _ = b.announceCrash();
-        }
+        } else _ = b.announceEndedByHost();
         // The Browser's end: the readiness waits told, every tab closed, its
         // loop's inbox closed - commands still queued dropped (their callers
         // told) - on this thread.
