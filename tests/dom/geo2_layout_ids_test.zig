@@ -100,3 +100,13 @@ test "a source made before its Browser has a heap resolves the ids of the nodes 
     try testing.expectEqual(layout_source.LayoutNodeKind.element, reads.kind(reads.context, layout_source.idOf(div, .none)));
     try testing.expectEqual(layout_source.LayoutNodeKind.document, reads.kind(reads.context, layout_source.nodeId(doc)));
 }
+
+test "an id that names no slot of the heap's objects range - an Instance's address, the old scheme - resolves to nothing, without reading it" {
+    var nodes: real_nodes.Nodes = undefined;
+    try nodes.open(testing.allocator);
+    defer nodes.close();
+    const doc = try nodes.document();
+    const div = try nodes.element(doc, "div");
+    try testing.expect(layout_source.resolve(doc, .{ .id = @intFromPtr(div) }) == null);
+    try testing.expect(layout_source.resolve(doc, .{ .id = 0xffff_ffff_ffff_ffff }) == null);
+}
