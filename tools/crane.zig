@@ -650,22 +650,48 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browse
         logger.emit("Browser closed, shutting down...\n");
     }
 
+    var servers: Servers = if (comptime devtools.enabled) .{
+        .mcp = http_srv_opt,
+        .devtools = dt_server_opt,
+        .announce_cdp = options.remote_debugging_port != null or options.remote_debugging_pipe,
+    } else .{};
     if (comptime devtools.enabled) {
-        if (http_srv_opt) |h| {
+        http_srv_opt = null;
+        dt_server_opt = null;
+    }
+    stopServing(&logger, host, &servers);
+    // The rest of the end is the defers': the logger lets go of the
+    // Browser, then the Browser stops.
+    return 0;
+}
+
+/// The servers a daemon runs beside its Browser; null, one not running.
+pub const Servers = if (devtools.enabled) struct {
+    mcp: ?*devtools.mcp.http.HttpServer = null,
+    devtools: ?*devtools.Server = null,
+    /// Its stop is announced: the DevTools server serves CDP (a port or the
+    /// pipe), not only MCP's link.
+    announce_cdp: bool = false,
+} else struct {};
+
+/// The daemon's end, once SIGINT, SIGTERM or Browser.close woke it, up to
+/// its Browser's: the MCP server stops, then the DevTools server - each
+/// taken out of `servers`. Then its caller lets the logger go of the
+/// Browser (Logger.detach) and stops the Browser (BrowserHost.stop).
+pub fn stopServing(logger: *Logger, host: *BrowserHost, servers: *Servers) void {
+    _ = host;
+    if (comptime devtools.enabled) {
+        if (servers.mcp) |h| {
             h.stop();
-            http_srv_opt = null;
+            servers.mcp = null;
             logger.emit("MCP server stopped\n");
         }
-        if (dt_server_opt) |s| {
+        if (servers.devtools) |s| {
             s.stop();
-            dt_server_opt = null;
-            if (options.remote_debugging_port != null or options.remote_debugging_pipe) {
-                logger.emit("CDP server stopped\n");
-            }
+            servers.devtools = null;
+            if (servers.announce_cdp) logger.emit("CDP server stopped\n");
         }
     }
-
-    return 0;
 }
 
 // ============================================================================
