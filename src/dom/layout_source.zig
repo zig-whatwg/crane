@@ -89,7 +89,15 @@ pub fn resolve(anchor: *const Instance, id: LayoutNode) ?Resolved {
 
 fn resolveIn(base: u64, id: LayoutNode) ?Resolved {
     if (id.id == 0) return null;
-    const address = base + ((id.id >> 32) << slot_shift);
+    const offset = (id.id >> 32) << slot_shift;
+    // Only a slot of the heap's objects range is read: an id that is no
+    // node's (an address handed in by mistake) names nothing.
+    if (Heap.profile == .full) {
+        if (offset < Heap.layout.objects.offset or offset >= Heap.layout.objects.end()) return null;
+    } else if (Heap.profile == .small) {
+        if (offset >= Heap.layout.window_bytes) return null;
+    }
+    const address = base + offset;
     if (address == 0) return null;
     const node: *Instance = @ptrFromInt(@as(usize, @intCast(address)));
     const generation = runtime.SlabAllocator.generationOf(node);
