@@ -4494,6 +4494,30 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = testing_graph.host }), "src-host", null).step);
         test_step.dependOn(&run_platform_tests.step);
 
+        // GitHub #519: the platform backend's C API from C - tests/c_abi/
+        // crane_platform.c, compiled against include/crane_platform.h beside
+        // include/crane.h, linked against the library's own root
+        // (src/platform/exports.zig, its exports), as the lib-exports suite holds
+        // crane.h to libcrane's.
+        const platform_c_abi_test = b.addTest(.{
+            .name = "platform_c_abi",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tests/c_abi/crane_platform_abi.zig"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .imports = &.{.{ .name = "crane_platform", .module = b.createModule(.{
+                    .root_source_file = b.path("src/platform/exports.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                    .link_libc = true,
+                }) }},
+            }),
+        });
+        platform_c_abi_test.root_module.addCSourceFile(.{ .file = b.path("tests/c_abi/crane_platform.c") });
+        platform_c_abi_test.root_module.addIncludePath(b.path("include"));
+        test_step.dependOn(&addSuiteRun(b, launch, platform_c_abi_test, "platform-c-abi", null).step);
+
         const platform_imports = [_]std.Build.Module.Import{
             .{ .name = "host", .module = testing_graph.host },
             .{ .name = "clock", .module = testing_graph.clock },
@@ -7315,6 +7339,43 @@ pub fn build(b: *std.Build) void {
     lint_page_allocator_step.dependOn(&lint_page_allocator.step);
     test_step.dependOn(&lint_page_allocator.step);
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_page_allocator_module }), "tools-lint_page_allocator", null).step);
+
+    // ========================================================================
+    // LINT: Crane's public names say crane, never whatwg (GitHub #519)
+    // ========================================================================
+    // The project's first name stayed on its public surface after it became
+    // Crane - headers, libraries, exported symbols, the Swift and Kotlin
+    // bindings, a build module - until GitHub #519 renamed or retired each.
+    // tools/lint_product_names.zig fails on any such name coming back: a path
+    // under include/, bindings/, examples/ or tests/c_abi/, a name in code
+    // there, an exported Zig symbol, a build product or module name. The
+    // standards body's addresses (whatwg.org) and the zig-whatwg organization
+    // are not product names. Not a ratchet: any name fails.
+    const lint_product_names_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_product_names.zig"),
+        // Build-time tool: runs on the host, as codegen does. Optimized with
+        // its safety checks: it reads every file of src/ in every
+        // `zig build test` (only a file that holds the name is tokenized).
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const lint_product_names_exe = b.addExecutable(.{
+        .name = "lint_product_names",
+        .root_module = lint_product_names_module,
+    });
+    const lint_product_names_step = b.step("lint-product-names", "Fail on a public name that says whatwg - a header, library, exported symbol, binding module or package, build module (-- --list prints every site)");
+    const lint_product_names = b.addRunArtifact(lint_product_names_exe);
+    // It reads include/, bindings/, examples/, tests/c_abi/, src/ and
+    // build.zig, which the build graph does not track.
+    lint_product_names.has_side_effects = true;
+    lint_product_names.setCwd(b.path("."));
+    lint_product_names.addPassthruArgs();
+    lint_product_names_step.dependOn(&lint_product_names.step);
+    const lint_product_names_check = b.addRunArtifact(lint_product_names_exe);
+    lint_product_names_check.has_side_effects = true;
+    lint_product_names_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_product_names_check.step);
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_product_names_module }), "tools-lint_product_names", null).step);
 
     // ========================================================================
     // LINT: a callback is invoked through its generated invoker
