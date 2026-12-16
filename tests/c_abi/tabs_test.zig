@@ -36,11 +36,5 @@ test "an awaited promise that never settles is CRANE_ERR_TIMEOUT, and the tab an
 }
 
 test "a promise is a BiDi promise RemoteValue, and a rejection's Error an error RemoteValue" {
-    // Crane serializes a promise, and an Error, as {"type":"object","value":[]};
-    // WebDriver BiDi's "serialize as a remote value" makes them
-    // script.PromiseRemoteValue {"type":"promise"} and
-    // script.ErrorRemoteValue {"type":"error"}. Waits for GitHub #536.
-    // When it is fixed: try run(&crane_c_case_tabs_evaluate_unawaited_promise);
-    _ = &crane_c_case_tabs_evaluate_unawaited_promise;
-    return error.SkipZigTest;
+    try run(&crane_c_case_tabs_evaluate_unawaited_promise);
 }
