@@ -34,14 +34,17 @@ fn configureOptions(h: *Harness, opts: mcp.tools.ListOptions, roots: ?[]const []
     if (roots) |r| h.mcp_server.session.paths.configured = r;
 }
 
-test "default tools/list returns all 32 tools (33 minus Chrome-only lighthouse_audit) and lighthouse_audit is disabled" {
+test "default tools/list returns all 32 tools (33 minus Chrome-only lighthouse_audit), then Crane's content tools, and lighthouse_audit is disabled" {
     var h: Harness = .{};
     try h.start();
     defer h.stop();
 
     const list_resp = try h.send("tools/list", "{}");
     const tools_arr = list_resp.object.get("result").?.object.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 32), tools_arr.len);
+    // chrome-devtools-mcp's 32, then Crane's own content category (GitHub
+    // #465, [ruling md1-1] Q2: get_page_markdown).
+    try testing.expectEqual(@as(usize, 32 + 1), tools_arr.len);
+    try testing.expectEqualStrings("get_page_markdown", tools_arr[32].object.get("name").?.string);
 
     const required_renderer = [_][]const u8{
         "take_screenshot",
@@ -96,10 +99,11 @@ test "needs-renderer tools and click_at return a clear missing-renderer MCP tool
         try testing.expect(std.mem.indexOf(u8, r.text, c.name) != null);
     }
 
-    // Enable --experimentalVision: click_at appears in tools/list (33 tools) and returns missing-renderer error.
+    // Enable --experimentalVision: click_at appears in tools/list (Chrome's 33 tools, then Crane's
+    // get_page_markdown) and returns missing-renderer error.
     try configureOptions(&h, .{ .experimental_vision = true }, null);
     const list_resp = try h.send("tools/list", "{}");
-    try testing.expectEqual(@as(usize, 33), list_resp.object.get("result").?.object.get("tools").?.array.items.len);
+    try testing.expectEqual(@as(usize, 33 + 1), list_resp.object.get("result").?.object.get("tools").?.array.items.len);
     const click_at = try h.tool("click_at", "{\"pageId\":1,\"x\":10,\"y\":20}");
     try testing.expect(click_at.is_error);
     try testing.expect(std.mem.indexOf(u8, click_at.text, "renderer") != null);
@@ -158,10 +162,11 @@ test "mock_network and remove_network_mock: file body, upstream URL, diagnostics
     const roots = [_][]const u8{work_dir};
     try configureOptions(&h, .{ .category_network_mocks = true }, &roots);
 
-    // tools/list includes mock_network and remove_network_mock.
+    // tools/list includes mock_network and remove_network_mock (Chrome's 34, then Crane's
+    // get_page_markdown).
     const list_resp = try h.send("tools/list", "{}");
     const tools_arr = list_resp.object.get("result").?.object.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 34), tools_arr.len);
+    try testing.expectEqual(@as(usize, 34 + 1), tools_arr.len);
 
     // Inspect when none configured.
     const empty = try h.tool("mock_network", "{\"pageId\":1}");

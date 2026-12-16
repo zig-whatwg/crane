@@ -117,7 +117,7 @@ pub const usage =
     \\  --experimentalVision             Enable coordinate tools (click_at)
     \\  --no-category-<name>             Disable a tool category: input, navigation,
     \\                                   emulation, performance, network, debugging,
-    \\                                   memory
+    \\                                   memory, content (Crane's get_page_markdown)
     \\  --no-javascript-evaluation       Disable evaluate_script, set_logpoints,
     \\                                   initScript and javascript:/data: navigations
     \\  --no-file-navigations            Refuse file: URL navigations
@@ -132,6 +132,17 @@ pub const usage =
     \\                                   pages' and their workers' requests alike
     \\  (chrome-devtools-mcp's names, camelCase or kebab-case; a boolean also as
     \\  --<name>=true|false and --no-<name>)
+    \\
+    \\Dump the page and exit (the HTML engine's dumps; no listeners, waits for load):
+    \\  --html-dump=<formats>            html and/or markdown, comma-separated, in order
+    \\  --dump-dom                       Chrome's spelling of --html-dump=html
+    \\  --html-dump-selector=<css>       Only the first element the selector matches
+    \\  --html-dump-max-bytes=<n>        Cut each dump at about n bytes, then [truncated]
+    \\  --html-markdown-mode=raw|fit     fit also drops page chrome (nav, footers, asides)
+    \\  --html-markdown-links=inline|references|none
+    \\  --html-markdown-images=keep|alt|none
+    \\  --html-markdown-front-matter     A YAML header: title, url, canonical, lang,
+    \\                                   description
     \\
     \\Browser & network options:
     \\  --user-data-dir=<dir>            Profile directory (also --userDataDir)
@@ -827,6 +838,13 @@ pub fn main(init: std.process.Init) !u8 {
     // why when the process starts.
     var process = try browser_mod.Process.init(.{});
     defer process.deinit();
+
+    // --html-dump / --dump-dom (GitHub #465): load the URL, print the
+    // document in each format, exit - as Chrome's headless --dump-dom does.
+    if (options.dumping()) {
+        crash_handler.setEntry(.cli);
+        return browser_cli.runDump(allocator, "crane", options, std_out, err_out);
+    }
 
     // The HTTP MCP server's token: CRANE_MCP_TOKEN, --mcp-token-file, or a
     // fresh one per start (GitHub #110). Stdio MCP (--mcp) has no HTTP
