@@ -5130,7 +5130,20 @@ pub fn build(b: *std.Build) void {
     // no process state of Crane's to check; the launcher batches and seeds
     // its tests like any suite's. In test-browser, with the C ABI's other
     // tests (lib-exports).
-    const crane_lib_bundle = libraryBundle(b, crane_lib);
+    // The library: the build's own libcrane (crane-lib), bundled. Under
+    // -Dsanitize-thread a product's engine link cannot compile - its C++
+    // would compile inside the instrumented compilation, the lib-exports
+    // suite's note above - so the suite links libcrane made from the same
+    // root and modules with the tests' engine link, which compiles it apart.
+    const c_api_lib = if (!sanitize_thread_option) crane_lib else sanitized: {
+        const mod = b.createModule(.{ .root_source_file = b.path("src/lib_exports.zig"), .target = target, .optimize = optimize });
+        for (crane_mod.import_table.keys(), crane_mod.import_table.values()) |name, dep| mod.addImport(name, dep);
+        if (platform_build.prepareC(target)) |prepare| prepare.module(mod);
+        tests_engine_link.into(b, mod);
+        platform_build.linkArtifact(mod, target);
+        break :sanitized b.addLibrary(.{ .linkage = .static, .name = "crane", .root_module = mod });
+    };
+    const crane_lib_bundle = libraryBundle(b, c_api_lib);
     // The suite's C files (its *_test.zig files each declare the cases of
     // one, so a file left out here fails the link). tests/c_abi/
     // crane_version.c is lib-exports'.
