@@ -274,10 +274,9 @@ pub fn parseStyleSheetContents(allocator: Allocator, text: []const u8) Allocator
 /// parses a sheet's text again with a CSSParserObserver for it
 /// (InspectorStyleSheet::ParseText, Chrome 157.0.8103.78). Owned: `deinit`.
 pub fn parseStyleSheetSource(allocator: Allocator, text: []const u8) Allocator.Error!Rules {
-    var log: tokenizer.CommentLog = .{ .allocator = allocator };
+    var log: CommentLog = .{ .allocator = allocator };
     defer log.deinit();
-    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .observe = true };
-    parser.tokens.comments = &log;
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .observe = true, .comments = &log };
     var rules = try consumeStyleSheetContents(&parser);
     errdefer rules.deinit();
     if (log.failed) return error.OutOfMemory;
@@ -304,15 +303,52 @@ pub const DeclarationListSource = struct {
 /// `parseDeclarationList` does, each declaration's source range and every
 /// comment recorded (Blink: CSSParser::ParseDeclarationListForInspector).
 pub fn parseDeclarationListSource(allocator: Allocator, text: []const u8) Allocator.Error!DeclarationListSource {
-    var log: tokenizer.CommentLog = .{ .allocator = allocator };
+    var log: CommentLog = .{ .allocator = allocator };
     defer log.deinit();
-    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .observe = true };
-    parser.tokens.comments = &log;
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .observe = true, .comments = &log };
     const declarations = try parser.consumeDeclarationList();
     errdefer freeDeclarations(allocator, declarations);
     if (log.failed) return error.OutOfMemory;
     return .{ .allocator = allocator, .declarations = declarations, .comments = try commentRanges(allocator, log.ranges.items) };
 }
+
+/// The comments a source parse met, as byte ranges of its input, in order
+/// (Blink's CSSParserObserver::ObserveComment). The parser records them, not
+/// the tokenizer: the tokenizer is every value parse's (properties.Stream
+/// holds one), and only this parse asks. A parser that rewinds its tokens (a
+/// declaration that turned out to be a rule) meets some twice; each is kept
+/// once.
+const CommentLog = struct {
+    allocator: Allocator,
+    ranges: std.ArrayList([2]u32) = .empty,
+    /// An append failed: the parse that owns the log reports OutOfMemory.
+    failed: bool = false,
+
+    fn deinit(self: *CommentLog) void {
+        self.ranges.deinit(self.allocator);
+    }
+
+    /// The comments in `input[from..to]`, where the tokenizer stood at
+    /// `from` before it consumed a token and at `to` after: "consume a
+    /// token" first consumes comments - each `/*` through the next `*/`, or
+    /// to the end of the input (CSS Syntax 3 section 4.3.2) - so the comments
+    /// it skipped are the ones that start at `from`, back to back.
+    fn recordBefore(self: *CommentLog, input: []const u8, from: usize, to: usize) void {
+        var at = from;
+        while (at < to and at + 1 < input.len and input[at] == '/' and input[at + 1] == '*') {
+            const end = if (std.mem.indexOfPos(u8, input, at + 2, "*/")) |close| close + 2 else input.len;
+            self.record(at, end);
+            at = end;
+        }
+    }
+
+    fn record(self: *CommentLog, start: usize, end: usize) void {
+        if (self.ranges.items.len != 0 and self.ranges.items[self.ranges.items.len - 1][0] >= start) return;
+        self.ranges.append(self.allocator, .{ @intCast(start), @intCast(end) }) catch {
+            self.failed = true;
+        };
+    }
+};
 
 fn commentRanges(allocator: Allocator, ranges: []const [2]u32) Allocator.Error![]SourceRange {
     const out = try allocator.alloc(SourceRange, ranges.len);
@@ -432,6 +468,8 @@ const Parser = struct {
     /// Record each rule's and declaration's source range
     /// (`parseStyleSheetSource`, `parseDeclarationListSource`).
     observe: bool = false,
+    /// Where those parses record the comments the tokenizer skips.
+    comments: ?*CommentLog = null,
 
     /// `token`'s offset in the input (the end of the input for EOF). A
     /// token's value is a slice of the input, after the "@" of an
@@ -486,13 +524,22 @@ const Parser = struct {
             self.peeked = null;
             return token;
         }
-        return self.tokens.next();
+        return self.consumeToken();
     }
 
     fn peek(self: *Parser) Token {
         if (self.peeked) |token| return token;
-        const token = self.tokens.next();
+        const token = self.consumeToken();
         self.peeked = token;
+        return token;
+    }
+
+    /// The tokenizer's next token, the comments before it recorded when the
+    /// parse asks for them.
+    fn consumeToken(self: *Parser) Token {
+        const from = self.tokens.pos;
+        const token = self.tokens.next();
+        if (self.comments) |log| log.recordBefore(self.tokens.input, from, self.tokens.pos);
         return token;
     }
 

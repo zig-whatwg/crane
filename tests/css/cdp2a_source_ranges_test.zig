@@ -87,3 +87,16 @@ test "a style attribute's declarations and comments (parseDeclarationListSource)
     try testing.expectEqual(@as(usize, 1), list.comments.len);
     try expectRange(.{ .start = 15, .end = 28 }, list.comments[0]);
 }
+
+test "comments back to back, and one the end of the input cuts off, are each recorded" {
+    // CSS Syntax 3 section 4.3.2 "consume comments": each `/*` through the
+    // next `*/`, or to the end of the input.
+    const text = "a{/*x*//*y*/color:red}/* open";
+    var rules = try css.rules.parseStyleSheetSource(testing.allocator, text);
+    defer rules.deinit();
+    try testing.expectEqual(@as(usize, 3), rules.comments.len);
+    try expectRange(.{ .start = 2, .end = 7 }, rules.comments[0]);
+    try expectRange(.{ .start = 7, .end = 12 }, rules.comments[1]);
+    try expectRange(.{ .start = 22, .end = text.len }, rules.comments[2]);
+    try testing.expectEqual(@as(usize, 1), rules.items[0].declarations.len);
+}
