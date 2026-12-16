@@ -624,3 +624,33 @@ test "quirks mode: a percentage height resolves against the nearest ancestor who
         try testing.expectEqual(@as(f64, if (mode == .quirks) 300 else 0), (try f.rect(top_level)).height);
     }
 }
+
+test "size containment sizes a box as if empty, then by contain-intrinsic-size (CSS Contain 2 3.2; CSS Sizing 4 5.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var contained = test_tree.block();
+    contained.size_containment = .size;
+    contained.contain_intrinsic_width = 70;
+    contained.contain_intrinsic_height = 80;
+    contained.width = .{ .kind = .max_content };
+    contained.border = .{ 3, 3, 3, 3 };
+    const grid = try f.tree.element(body, "div", contained);
+    _ = try f.tree.element(grid, "div", sized(test_tree.block(), 500, 500));
+    var empty = test_tree.block();
+    empty.size_containment = .size;
+    const bare = try f.tree.element(body, "div", empty);
+    _ = try f.tree.element(bare, "div", sized(test_tree.block(), null, 40));
+    var inline_only = test_tree.inlineBlock();
+    inline_only.size_containment = .inline_size;
+    const narrow = try f.tree.element(body, "div", inline_only);
+    _ = try f.tree.element(narrow, "div", sized(test_tree.block(), 200, 30));
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 76, .height = 86 }, try f.rect(grid));
+    // No intrinsic size: an auto height of 0, whatever the contents.
+    try expectRect(.{ .x = 0, .y = 86, .width = 800, .height = 0 }, try f.rect(bare));
+    // inline-size: the width as if empty (0), the height from the contents.
+    const r = try f.rect(narrow);
+    try testing.expectEqual(@as(f64, 0), r.width);
+    try testing.expectEqual(@as(f64, 30), r.height);
+}

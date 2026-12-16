@@ -540,6 +540,17 @@ pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
     out.list_style_position = if (computed.keyword(.list_style_position) == .inside) .inside else .outside;
     aspectRatio(computed.get(.aspect_ratio), out);
     out.content_visibility_hidden = computed.keyword(.content_visibility) == .hidden;
+    // Size containment: contain's size or inline-size, and
+    // content-visibility: hidden, which turns size containment on (CSS
+    // Contain 2 3.2, 3.3, 4).
+    out.size_containment = switch (computed.get(.contain).containment.size) {
+        .size => .size,
+        .inline_size => .inline_size,
+        .none => .none,
+    };
+    if (out.content_visibility_hidden) out.size_containment = .size;
+    out.contain_intrinsic_width = containIntrinsic(computed.get(.contain_intrinsic_width));
+    out.contain_intrinsic_height = containIntrinsic(computed.get(.contain_intrinsic_height));
     // margin-trim computes to none, block (both sides), block-start or
     // block-end (CSS Box 4 3.3).
     switch (computed.keyword(.margin_trim)) {
@@ -577,6 +588,21 @@ fn px(value: Value) f64 {
 /// percentage, which LayoutLength carries; one that is not - min(), max()
 /// and clamp() of a percentage - is taken as its first argument's
 /// (APPROXIMATION)).
+/// A computed `contain-intrinsic-width` or `-height` (CSS Sizing 4 5.1):
+/// none, a length, or `auto` and a length (or none): the length in px, -1
+/// for none.
+fn containIntrinsic(value: Value) f64 {
+    const length = switch (value) {
+        .text_values => |list| if (list.items.len == 2) list.items[1] else return -1,
+        else => value,
+    };
+    return switch (length) {
+        .length => |l| if (l.unit == .px) l.value else -1,
+        .number => |n| n,
+        else => -1,
+    };
+}
+
 fn size(value: Value) LayoutLength {
     return switch (value) {
         .length => |l| switch (l.unit) {

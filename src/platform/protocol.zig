@@ -1904,8 +1904,19 @@ pub const LayoutStyle = extern struct {
     /// margin, and the margins collapsed with them.
     margin_trim_block_start: bool = false,
     margin_trim_block_end: bool = false,
+    /// Size containment (CSS Contain 2 3.2, 3.3: `contain: size` or
+    /// `strict`, `inline-size`, or `content-visibility: hidden`): the box is
+    /// sized as if it had no contents, then by `contain-intrinsic-size`.
+    size_containment: SizeContainment = .none,
+    /// `contain-intrinsic-width` and `-height` (CSS Sizing 4 5.1) in px; a
+    /// negative value is `none`. `auto <length>` gives its length (no
+    /// last-remembered size is kept here).
+    contain_intrinsic_width: f64 = -1,
+    contain_intrinsic_height: f64 = -1,
 
     pub const current_version: u32 = 1;
+
+    pub const SizeContainment = enum(u8) { none = 0, inline_size = 1, size = 2 };
 
     pub const Position = enum(u8) { static = 0, relative = 1, absolute = 2, fixed = 3, sticky = 4 };
     pub const Float = enum(u8) { none = 0, left = 1, right = 2 };
