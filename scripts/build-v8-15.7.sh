@@ -981,13 +981,16 @@ license_graph() {
 # A README.chromium / README.v8 field of $1 ("" when absent).
 license_field() { [ -n "$1" ] && awk -v k="$2" 'index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$1" || true; }
 
-# The commit of $1 when it is a checkout of its own (its src/ or itself), else "".
+# The commit of the checkout $1 (its src/ first) is in when that is not V8's own (a DEPS checkout:
+# third_party/libc++/src, build/), else "".
 license_checkout_commit() {
-  local d
+  local d top
   for d in "$1/src" "$1"; do
     [ -d "$d" ] || continue
-    [ "$(git -C "$d" rev-parse --show-toplevel 2> /dev/null)" = "$V8/$d" ] && { git -C "$d" rev-parse HEAD; return; }
+    top=$(git -C "$d" rev-parse --show-toplevel 2> /dev/null || true)
+    if [ -n "$top" ] && [ "$top" != "$V8" ]; then git -C "$d" rev-parse HEAD; return 0; fi
   done
+  return 0
 }
 
 # The license expression's SPDX ids, one per line.
