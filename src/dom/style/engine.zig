@@ -3631,8 +3631,14 @@ pub fn generatedPseudos(element: *runtime.Instance) GeneratedPseudos {
     const display = style.display();
     if (display.box == .none) return .{};
     var out: GeneratedPseudos = .{};
-    out.before = pseudoGenerates(element, "before", true);
-    out.after = pseudoGenerates(element, "after", true);
+    // ::before and ::after only where a rule with content can match the
+    // element (Cached.generated, a superset): elsewhere neither has a box,
+    // and resolving their styles to find that out costs two resolutions per
+    // element on every full read (Blink's Element::CanGeneratePseudoElement
+    // asks the same bits first). A list item's ::marker always may: the
+    // user agent's list-style makes it.
+    if (cached.generated.before) out.before = pseudoGenerates(element, "before", true);
+    if (cached.generated.after) out.after = pseudoGenerates(element, "after", true);
     if (display.list_item) out.marker = pseudoGenerates(element, "marker", false);
     if (inTopLayerOf(element) and style.keyword(.overlay) == .auto) out.backdrop = pseudoGenerates(element, "backdrop", false);
     return out;
