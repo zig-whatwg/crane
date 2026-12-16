@@ -150,6 +150,24 @@ test "a fetch that needs no network is still delivered by the network step, not 
 }
 
 test "a refused connection ends the fetch with a network error" {
+    var refused = try RefusedPort.open();
+    defer refused.close();
+    try refusedConnectionEndsWithNetworkError(refused.port);
+}
+
+test "a refused connection is refused even when another server listens on the port the test once fixed (GH #509)" {
+    // Another process's server on 59999: inside the ephemeral range on both
+    // OSes (Linux 32768-60999, macOS 49152-65535), so any test's listener
+    // or client of a parallel process may hold it.
+    var squatter: Squatter = undefined;
+    squatter.start(59999) catch return error.SkipZigTest;
+    defer squatter.stop();
+    var refused = try RefusedPort.open();
+    defer refused.close();
+    try refusedConnectionEndsWithNetworkError(refused.port);
+}
+
+fn refusedConnectionEndsWithNetworkError(port: u16) !void {
     try network.globalInit();
     defer network.globalCleanup();
     var fetches = AgentFetches.init(testing.allocator);
@@ -158,7 +176,9 @@ test "a refused connection ends the fetch with a network error" {
     // Nothing listens there, and it is not one of Fetch's bad ports, so the
     // request does reach the network.
     var recorder: Recorder = .{};
-    const request = try InternalRequest.init(testing.allocator, "http://127.0.0.1:59999/refused");
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/refused", .{port});
+    const request = try InternalRequest.init(testing.allocator, url);
     _ = try AsyncFetch.start(testing.allocator, request, .{}, &fetches, recorder.client());
     _ = turnUntilDone(&fetches, &recorder, 5_000);
 
@@ -166,6 +186,111 @@ test "a refused connection ends the fetch with a network error" {
     try testing.expect(!recorder.failed);
     try testing.expect(recorder.network_error);
 }
+
+/// A loopback port nothing listens on when the request is made (GH #509):
+/// the first one from 20000 up that this test can bind - so no socket was
+/// bound to it a moment before - closed again before the request. It lies
+/// below every ephemeral range (Linux hands out 32768-60999, macOS
+/// 49152-65535), so no other process's port-0 listener and no connection's
+/// own source port can land on it; the fixed 59999 the test used lies inside
+/// both, where any parallel process's listener or client may hold it. Not
+/// held while the request is made: on macOS a SYN to a port whose socket is
+/// bound but not listening is dropped, not refused. tests/fetch/
+/// network_integration_test.zig refusingPort, and its lesson,
+/// testing-a-refused-port-is-one-you-just-closed-below-the-ephemeral-range.md.
+const RefusedPort = struct {
+    port: u16,
+
+    fn open() !RefusedPort {
+        var port: u16 = 20000;
+        while (port < 30000) : (port += 1) {
+            const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(port) };
+            const socket = address.bind(testing.io, .{ .mode = .stream, .protocol = .tcp }) catch |err| switch (err) {
+                error.AddressInUse => continue,
+                else => return err,
+            };
+            socket.close(testing.io);
+            return .{ .port = port };
+        }
+        return error.NoFreeLoopbackPort;
+    }
+
+    fn close(self: *RefusedPort) void {
+        _ = self;
+    }
+};
+
+/// A server of another process's on a fixed port, answering every request
+/// 200 "ok". Bound with SO_REUSEADDR alone, so a re-run binds the port
+/// through the last run's TIME_WAITs; never SO_REUSEPORT (what
+/// std.Io.net's `reuse_address` also sets): with it a parallel process's
+/// squatter shares the port, and the kernel may hand this one's wake-up
+/// connection to the other's accept - its stop then waits forever (a stress
+/// of six launchers at once timed out 5 runs in 600 on Linux, 37 on macOS).
+const Squatter = struct {
+    fd: std.c.fd_t,
+    port: u16,
+    thread: std.Thread,
+    stopping: std.atomic.Value(bool) = .init(false),
+
+    fn start(self: *Squatter, port: u16) !void {
+        const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+        if (fd < 0) return error.SocketFailed;
+        errdefer _ = std.c.close(fd);
+        const one: c_int = 1;
+        if (std.c.setsockopt(fd, std.c.SOL.SOCKET, std.c.SO.REUSEADDR, &one, @sizeOf(c_int)) != 0) return error.SetsockoptFailed;
+        var address = loopback(port);
+        if (std.c.bind(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) != 0) return error.AddressInUse;
+        if (std.c.listen(fd, 16) != 0) return error.ListenFailed;
+        self.* = .{ .fd = fd, .port = port, .thread = undefined };
+        self.thread = try std.Thread.spawn(.{}, serve, .{self});
+    }
+
+    fn loopback(port: u16) std.c.sockaddr.in {
+        return .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7f000001) };
+    }
+
+    fn serve(self: *Squatter) void {
+        while (true) {
+            const connection = std.c.accept(self.fd, null, null);
+            if (connection < 0) {
+                if (self.stopping.load(.acquire)) return;
+                continue;
+            }
+            defer _ = std.c.close(connection);
+            if (self.stopping.load(.acquire)) return;
+            var buf: [4096]u8 = undefined;
+            var len: usize = 0;
+            while (len < buf.len and std.mem.indexOf(u8, buf[0..len], "\r\n\r\n") == null) {
+                const n = std.c.read(connection, buf[len..].ptr, buf.len - len);
+                if (n <= 0) break;
+                len += @intCast(n);
+            }
+            const answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+            _ = std.c.write(connection, answer.ptr, answer.len);
+        }
+    }
+
+    /// Wake the accept with a connection of its own - the port is this
+    /// squatter's alone, so it lands there - join, close.
+    fn stop(self: *Squatter) void {
+        self.stopping.store(true, .release);
+        // As LoopbackListener.stop: a host short of ephemeral ports frees
+        // them as their TIME_WAITs end, so that is retried.
+        var address = loopback(self.port);
+        var attempt: u32 = 0;
+        const wake: std.c.fd_t = while (true) : (attempt += 1) {
+            const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+            if (fd >= 0 and std.c.connect(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) == 0) break fd;
+            if (fd >= 0) _ = std.c.close(fd);
+            if (attempt >= 6000) std.debug.panic("Squatter.stop: cannot wake the accept thread", .{});
+            std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
+        };
+        self.thread.join();
+        _ = std.c.close(wake);
+        _ = std.c.close(self.fd);
+    }
+};
 
 test "a fetch whose client is gone is ended, its transfer with it, and the client told" {
     try network.globalInit();
