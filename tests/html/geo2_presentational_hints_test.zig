@@ -108,8 +108,8 @@ test "tables: cellpadding pads the table's cells, cellspacing is border-spacing,
 test "two elements with the same background hint and different dimension hints keep their own styles (the matched-properties cache keys every hint)" {
     const page = try Page.open(
         \\<!doctype html><body>
-        \\<table id=a background="bg.png" cellspacing=2><tr><td>x</td></tr></table>
-        \\<table id=b background="bg.png" cellspacing=5><tr><td>x</td></tr></table>
+        \\<table id=a background="https://example.test/bg.png" cellspacing=2><tr><td>x</td></tr></table>
+        \\<table id=b background="https://example.test/bg.png" cellspacing=5><tr><td>x</td></tr></table>
         \\<div id=r2 style="border-spacing: 2px"></div><div id=r5 style="border-spacing: 5px"></div>
     );
     defer page.close();
