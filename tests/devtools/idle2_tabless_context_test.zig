@@ -18,7 +18,6 @@
 //! back, with a give-up limit, never a time.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const testing = std.testing;
 const browser = @import("browser");
 const devtools = @import("devtools");
@@ -49,9 +48,9 @@ fn liveAgents() !i64 {
     return error.CounterMissing;
 }
 
-/// The process's threads (Linux); null elsewhere.
+/// The process's threads, from /proc/self/task; null where the system has
+/// no such listing (macOS).
 fn threadCount() ?usize {
-    if (builtin.os.tag != .linux) return null;
     var tasks = std.Io.Dir.cwd().openDir(testing.io, "/proc/self/task", .{ .iterate = true }) catch return null;
     defer tasks.close(testing.io);
     var count: usize = 0;
