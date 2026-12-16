@@ -322,6 +322,33 @@ pub fn isArrayExoticObject(realm: Context, value: JSValue) bool {
     return ffi.v8_Value_IsArray(handle);
 }
 
+/// The object's kind by its internal slots, in WebDriver BiDi's condition
+/// order: one crossing (v8_Value_ObjectKind), V8's Value::Is* predicates. A
+/// platform object not yet wrapped (`.instance`) has none of the slots.
+pub fn objectKind(realm: Context, value: JSValue) engine.ObjectKind {
+    const handle = support.handleOf(value) orelse return .other;
+    const entered = support.enter(realm) catch return .other;
+    defer entered.leave();
+    const code = ffi.v8_Value_ObjectKind(handle);
+    return std.enums.fromInt(engine.ObjectKind, code) orelse .other;
+}
+
+/// A Map's entries or a Set's values as a new Array: V8's Map::AsArray /
+/// Set::AsArray, which read the backing table without running script.
+/// OWNED.
+pub fn collectionEntries(realm: Context, value: JSValue) Error!Owned {
+    const handle = support.handleOf(value) orelse return error.TypeError;
+    const entered = try support.enter(realm);
+    defer entered.leave();
+    const array = if (ffi.v8_Value_IsMap(handle))
+        ffi.v8_Map_AsArray(handle)
+    else if (ffi.v8_Value_IsSet(handle))
+        ffi.v8_Set_AsArray(handle)
+    else
+        return error.TypeError;
+    return support.owned(@ptrCast(array orelse return error.OperationFailed));
+}
+
 /// A new Date of `realm`: Date::New applies TimeClip. OWNED.
 pub fn createDate(realm: Context, time_value: f64) Error!Owned {
     const entered = try support.enter(realm);

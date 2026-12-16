@@ -17359,6 +17359,42 @@ bool v8_Proxy_IsRevoked(Global<Object>* proxy) {
     return proxy_obj->IsRevoked();
 }
 
+/// The object's kind by its internal slots, as engine.ObjectKind numbers it
+/// (src/runtime/engine_protocol.zig): WebDriver BiDi "serialize as a remote
+/// value" step 6's conditions, in their order. 0 for none of them, or for a
+/// value that is no object. Runs no script.
+int v8_Value_ObjectKind(Global<Value>* value) {
+    if (!value || value->IsEmpty()) return 0;
+    Isolate* isolate = Isolate::GetCurrent();
+    HandleScope handle_scope(isolate);
+    Local<Value> val = value->Get(isolate);
+    if (!val->IsObject()) return 0;
+    // IsArray (ECMAScript 7.2.2): 3. a Proxy answers IsArray of its target;
+    // 3.a a revoked one throws - here it stays a proxy (w3c/webdriver-bidi#1238).
+    // V8's Value::IsArray is the Array exotic object alone.
+    Local<Value> probe = val;
+    while (probe->IsProxy()) {
+        Local<Proxy> proxy = probe.As<Proxy>();
+        if (proxy->IsRevoked()) break;
+        probe = proxy->GetTarget();
+    }
+    if (probe->IsArray()) return 1;
+    if (val->IsRegExp()) return 2;
+    if (val->IsDate()) return 3;
+    if (val->IsMap()) return 4;
+    if (val->IsSet()) return 5;
+    if (val->IsWeakMap()) return 6;
+    if (val->IsWeakSet()) return 7;
+    // A JSAsyncGeneratorObject is a JSGeneratorObject: both answer here.
+    if (val->IsGeneratorObject()) return 8;
+    if (val->IsNativeError()) return 9;
+    if (val->IsProxy()) return 10;
+    if (val->IsPromise()) return 11;
+    if (val->IsTypedArray()) return 12;
+    if (val->IsArrayBuffer() || val->IsSharedArrayBuffer()) return 13;
+    return 0;
+}
+
 } // extern "C" - temporarily close for C++ helper functions
 
 // ============================================================================

@@ -522,6 +522,13 @@ pub fn thisTimeValue(_: Context, _: JSValue) ?f64 {
 pub fn isArrayExoticObject(_: Context, _: JSValue) bool {
     return false;
 }
+/// No engine values: no object has any of the internal slots.
+pub fn objectKind(_: Context, _: JSValue) engine.ObjectKind {
+    return .other;
+}
+pub fn collectionEntries(_: Context, _: JSValue) Error!Owned {
+    return error.NotSupported;
+}
 pub fn createDate(_: Context, _: f64) Error!Owned {
     return error.NotSupported;
 }
