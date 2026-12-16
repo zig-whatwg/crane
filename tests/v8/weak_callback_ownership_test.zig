@@ -362,18 +362,26 @@ const Armed = struct {
     handle: ?*ffi.Object = null,
 };
 
+/// The first pass: it records the order. With the probe closed - a failing
+/// test's defers close it before the agent ends (GitHub #520) - there is
+/// nothing to record.
 fn queueUnlink(data: ?*anyopaque, _: usize) callconv(.c) void {
     const armed: *Armed = @ptrCast(@alignCast(data.?));
-    const probe = &queue_probe.?;
+    const probe: *QueueProbe = if (queue_probe) |*open| open else return;
     probe.unlink_order[probe.unlinks] = armed.index;
     probe.unlinks += 1;
 }
 
 /// The finalizer: engine work - a NEW property on a live JS object, which
-/// changes its map - then its handle goes.
+/// changes its map - then its handle goes. With the probe closed (GitHub
+/// #520) only the handle goes, as its owner's would.
 fn queueFinalize(data: ?*anyopaque, _: usize) callconv(.c) void {
     const armed: *Armed = @ptrCast(@alignCast(data.?));
-    const probe = &queue_probe.?;
+    const probe: *QueueProbe = if (queue_probe) |*open| open else {
+        if (armed.handle) |handle| ffi.v8_Object_Dispose(handle);
+        armed.handle = null;
+        return;
+    };
     probe.finalize_order[probe.finalizes] = armed.index;
     probe.finalizes += 1;
     if (probe.writes) {
