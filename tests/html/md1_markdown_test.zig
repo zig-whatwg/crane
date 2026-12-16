@@ -172,17 +172,17 @@ test "markdown: data tables become GFM tables; layout tables are unwrapped" {
     var page = try Page.init();
     defer page.deinit();
     try page.expectMarkdown(
-        \\<!doctype html><body><table><caption>Prices</caption><thead><tr><th>Item</th><th align="right">Cost</th></tr></thead>
-        \\<tbody><tr><td>Tea | hot</td><td>$2</td></tr><tr><td colspan="2">Free refills</td></tr></tbody></table>
+        \\<!doctype html><body><table><caption>Prices</caption><thead><tr><th>Item</th><th align="right">Cost</th><th style="text-align: left">Note</th></tr></thead>
+        \\<tbody><tr><td>Tea | hot</td><td>$2</td><td>warm</td></tr><tr><td colspan="2">Free refills</td></tr></tbody></table>
         \\<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>
         \\<table role="presentation"><tr><td>Left <b>side</b></td><td>Right side</td></tr></table></body>
     , .{},
         \\Prices
         \\
-        \\| Item | Cost |
-        \\| --- | ---: |
-        \\| Tea \| hot | $2 |
-        \\| Free refills |  |
+        \\| Item | Cost | Note |
+        \\| --- | ---: | :--- |
+        \\| Tea \| hot | $2 | warm |
+        \\| Free refills |  |  |
         \\
         \\|  |  |
         \\| --- | --- |
