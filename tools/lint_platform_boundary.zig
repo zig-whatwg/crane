@@ -67,11 +67,8 @@ pub const transitional_names = [_][]const u8{
     "ClipboardItem",
     "StubClipboardBackend",
     "DeniedClipboardBackend",
-    "PlatformBackend",
-    "platform_backend",
-    "stub_platform_backend",
-    "vtables",
-    "exports",
+    // Recipes step 15's old C ABI (PlatformBackend, platform_backend,
+    // stub_platform_backend, vtables, exports) left the facade: GitHub #519.
 };
 
 /// How a file is held to the boundary.

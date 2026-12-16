@@ -291,5 +291,4 @@ Typical benchmark results (operations per second):
 
 ## See Also
 
-- [Capability Implementation Guide](capability-implementation.md)
 - [EngineBinding API Reference](api/engine-binding.md)

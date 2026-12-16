@@ -16,19 +16,9 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 
 ### Changed
 
-- **The project's old name is gone from Crane's public names** (#519).
-  `include/whatwg.h`, `whatwg_backend.h` and `whatwg_types.h` (the platform
-  backend's C API) are `include/crane_platform.h`,
-  `crane_platform_backend.h` and `crane_platform_types.h`, and every
-  `whatwg_` / `WHATWG_` name in them is `crane_` / `CRANE_`
-  (`whatwg_platform_t` is `crane_platform_t`, `whatwg_*_vtable_t`
-  `crane_*_vtable_t`, `WHATWG_CAP_*` `CRANE_CAP_*`). The headers can be
-  included together with `crane.h`.
-- libwhatwg (static and shared, the `lib` build step) is libcrane_platform:
-  its 41 exported `whatwg_platform_*` functions are `crane_platform_*`, and
-  its 31 exported `WHATWG_CAP_*` constants `CRANE_CAP_*` (#519).
 - The build's public Zig module `whatwg` (`src/root.zig`, every module) is
-  `crane-specs` (#519).
+  `crane-specs`: no public name says the project's old name, whatwg, any
+  more (#519).
 
 ### Removed
 
@@ -40,16 +30,20 @@ A release's version is build.zig.zon's `.version`, the one place it is written
   `crane_browser_destroy`, `crane_tab_create`, `crane_tab_navigate` and
   `crane_tab_evaluate`), `whatwg_interface_count` (it returned a fixed 800),
   and its copies of the platform backend's 41 `whatwg_platform_*` functions
-  and 31 `WHATWG_CAP_*` constants, which are libcrane_platform's
-  (`crane_platform_*`, `CRANE_CAP_*`).
-- `include/whatwg.h`'s `whatwg_context_create`, `_destroy`, `_evaluate`,
-  `_run_event_loop` and `_step_event_loop` and `whatwg_free`, which no
-  library ever exported: `crane.h`'s Browsers and tabs do that work, each
-  Browser running its own event loop on a thread of its own (#519).
+  and 31 `WHATWG_CAP_*` constants (below).
+- The platform backend's C API: libwhatwg (static and shared, the `lib`
+  build step) and `include/whatwg.h`, `whatwg_backend.h` and
+  `whatwg_types.h` - its 41 `whatwg_platform_*` functions, 31
+  `WHATWG_CAP_*` constants and the capability VTables they took, and the
+  header's `whatwg_context_*` calls and `whatwg_free`, which no library ever
+  exported. Nothing read a platform backend: `crane.h` is Crane's C API, its
+  Browsers and tabs do what the context calls promised, and each Browser
+  runs its own event loop on a thread of its own (#519).
 - The Swift and Kotlin bindings (`bindings/swift`: the `WhatWG` package and
   `CWhatWG.xcframework`, with `include/module.modulemap`; `bindings/kotlin`:
   the `com.whatwg` library and its JNI bridge), their workflows and their
-  integration guides: SwiftUI apps use the separate SwiftUI engine (#519).
+  integration guides, with the capability implementation guide: SwiftUI
+  apps use the separate SwiftUI engine (#519).
 - libwhatwg_full and the `lib-full` build step (the same library as
   libcrane, the `crane-lib` step), and the stub `whatwg` executable with the
   `run` step (#519).
@@ -58,7 +52,7 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 - `whatwg_version_string()` from `include/whatwg.h`, which no library ever
   exported, with the Swift binding's `WhatWGPlatform.version` (it returned a
   fixed "0.1.0-dev") and the Kotlin binding's `WhatWGPlatform.version`, which
-  called it; their ABI version (`abiVersion`) stays (#492).
+  called it (#492); the bindings themselves went with #519, above.
 
 ### Fixed
 

@@ -3468,14 +3468,14 @@ pub fn build(b: *std.Build) void {
     }
 
     // What -Dtarget can build without running anything there: the artifacts
-    // that link no engine are built (libcrane_platform, the image codecs, the platform
+    // that link no engine are built (the image codecs, the platform
     // conformance tests); those that link the engine (crane, wpt_runner) are
     // compiled without a binary, which analyses all their Zig and compiles
     // the engine adapter's C++, and never links - the engine's prebuilt
     // archives exist for the build machine's target only. A platform
     // adapter's cross-target check runs it for its targets
     // (platform_build.cross_checks); `crane-check` is the host's crane compile.
-    const check_target_step = b.step("check-target", "Build what -Dtarget can build (libcrane_platform, codecs, platform tests); compile crane and wpt_runner without linking");
+    const check_target_step = b.step("check-target", "Build what -Dtarget can build (codecs, platform tests); compile crane and wpt_runner without linking");
     // The platform tests check-target compiles without linking, for a target
     // with no sysroot here (targetCheckOf).
     var target_compile_only: std.ArrayList(*std.Build.Step.Compile) = .empty;
@@ -4494,30 +4494,6 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = testing_graph.host }), "src-host", null).step);
         test_step.dependOn(&run_platform_tests.step);
 
-        // GitHub #519: the platform backend's C API from C - tests/c_abi/
-        // crane_platform.c, compiled against include/crane_platform.h beside
-        // include/crane.h, linked against the library's own root
-        // (src/platform/exports.zig, its exports), as the lib-exports suite holds
-        // crane.h to libcrane's.
-        const platform_c_abi_test = b.addTest(.{
-            .name = "platform_c_abi",
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("tests/c_abi/crane_platform_abi.zig"),
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-                .imports = &.{.{ .name = "crane_platform", .module = b.createModule(.{
-                    .root_source_file = b.path("src/platform/exports.zig"),
-                    .target = target,
-                    .optimize = optimize,
-                    .link_libc = true,
-                }) }},
-            }),
-        });
-        platform_c_abi_test.root_module.addCSourceFile(.{ .file = b.path("tests/c_abi/crane_platform.c") });
-        platform_c_abi_test.root_module.addIncludePath(b.path("include"));
-        test_step.dependOn(&addSuiteRun(b, launch, platform_c_abi_test, "platform-c-abi", null).step);
-
         const platform_imports = [_]std.Build.Module.Import{
             .{ .name = "host", .module = testing_graph.host },
             .{ .name = "clock", .module = testing_graph.clock },
@@ -4565,20 +4541,14 @@ pub fn build(b: *std.Build) void {
         // recipes step that replaces it retires it (tests/platform/
         // retained_old_platform.zig). Its own executable: the old root shares
         // files with the facade, so it cannot join a compile that has `platform`.
-        // Fetch now reaches that facade for SRI. The retained adapter uses
-        // only network.backend, so keep its real code in a narrow test graph.
-        const retained_fetch = b.createModule(.{
-            .root_source_file = b.path("src/fetch/retained_network_root.zig"),
-            .target = target,
-            .imports = &.{.{ .name = kit_build.network_share_import, .module = testing_graph.fetch.import_table.get(kit_build.network_share_import).? }},
-        });
+        // (Its network adapter and the narrow fetch graph it needed went with
+        // recipes step 15's VTables, GitHub #519.)
         const old_platform = b.createModule(.{
             .root_source_file = b.path("src/platform/root.zig"),
             .target = target,
             .imports = &.{
                 .{ .name = "clock", .module = testing_graph.clock },
                 .{ .name = "host", .module = testing_graph.host },
-                .{ .name = "fetch", .module = retained_fetch },
             },
         });
         // Its files import `invariant` as the graph's do (#180): the testing
@@ -4706,54 +4676,6 @@ pub fn build(b: *std.Build) void {
         std.debug.print("Warning: Failed to add browser test files: {}\n", .{err});
         break :blk null;
     }) |exe| check_storage_tests.dependOn(&exe.step);
-
-    // ========================================================================
-    // THE PLATFORM BACKEND'S C LIBRARY (libcrane_platform)
-    // ========================================================================
-
-    // include/crane_platform.h's library: the platform backend's capability
-    // VTables (src/platform/exports.zig). Named libwhatwg until GitHub #519.
-    // Static library (libcrane_platform.a). exports.zig allocates with
-    // std.heap.c_allocator, so it links libc: some systems link their libc
-    // whatever the module says, others only when asked, and without it
-    // c_allocator is a compile error there.
-    const static_lib = b.addLibrary(.{
-        .linkage = .static,
-        .name = "crane_platform",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/exports.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    b.installArtifact(static_lib);
-
-    // Shared library (libcrane_platform.so / libcrane_platform.dylib), libc
-    // as above.
-    const shared_lib = b.addLibrary(.{
-        .linkage = .dynamic,
-        .name = "crane_platform",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/exports.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    b.installArtifact(shared_lib);
-
-    // Built into the cache, not installed: a cross check must not replace the
-    // host's zig-out/lib/libcrane_platform.a.
-    check_target_step.dependOn(&static_lib.step);
-    check_target_step.dependOn(&shared_lib.step);
-
-    // Build step for just the C library
-    const lib_step = b.step("lib", "Build the platform backend's C libraries (libcrane_platform, static and shared; include/crane_platform.h)");
-    const install_static = b.addInstallArtifact(static_lib, .{});
-    const install_shared = b.addInstallArtifact(shared_lib, .{});
-    lib_step.dependOn(&install_static.step);
-    lib_step.dependOn(&install_shared.step);
 
     // ========================================================================
     // THE C LIBRARY'S ROOT, src/lib_exports.zig, for its own tests

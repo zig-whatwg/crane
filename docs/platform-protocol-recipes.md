@@ -780,14 +780,16 @@ chosen and each link-plan row records its minimum OS version.
 
 ## Step 15. The C API (decision 4)
 
-**Status** (GitHub #519, 2026-12-15): done in part. include/crane.h is the C API; the header-less
-`whatwg_browser_*` and `whatwg_runtime_*` functions, `whatwg_interface_count`, include/whatwg.h's
-never-exported context calls and lib_exports.zig's platform re-exports are gone, with libwhatwg_full
-(`lib-full`; libcrane is the same root), and so are the Swift and Kotlin bindings, their workflows and
-guides (the user, 2026-12-15: SwiftUI apps use the separate SwiftUI engine). The platform backend's old
-C ABI below was RENAMED, not retired: libwhatwg is libcrane_platform, include/whatwg*.h are
-include/crane_platform*.h, `whatwg_platform_*` are `crane_platform_*`. With the bindings gone nothing
-consumes it but its own tests; its retirement remains.
+**Status** (GitHub #519, 2026-12-16): DONE. include/crane.h is the C API (libcrane). Gone: the
+header-less `whatwg_browser_*` and `whatwg_runtime_*` functions and `whatwg_interface_count`;
+include/whatwg.h, whatwg_backend.h and whatwg_types.h with their never-exported context calls; the old C
+ABI - src/platform/exports.zig, platform_backend.zig, vtables.zig, stub_platform_backend.zig, every
+`*_adapter.zig` that bridged a backend to a VTable, the `lib` step (libwhatwg), lib_exports.zig's
+re-exports and PlatformBackend reference, tests/platform/platform_backend_test.zig; libwhatwg_full
+(`lib-full`: libcrane is the same root); and the Swift and Kotlin bindings with their workflows and
+guides (the user, 2026-12-15: SwiftUI apps use the separate SwiftUI engine), so docs/capability-
+implementation.md went too rather than being rewritten. src/platform/root.zig stays while it lists
+backends other steps retire (timer, layout, clipboard, notification, push).
 
 **Retires**: the old C ABI - src/platform/exports.zig, platform_backend.zig, vtables.zig and stub_platform_backend.zig, build.zig's `lib` step (libwhatwg) with its packaging in .github/workflows/{swift,kotlin,release}.yml, src/lib_exports.zig's whatwg_platform_* re-exports and PlatformBackend reference, tests/platform/platform_backend_test.zig, include/whatwg_backend.h and docs/swift-integration.md's section - and the old src/platform/root.zig, once nothing it lists remains.
 

@@ -22,8 +22,8 @@
 //! Until GitHub #519 it also exported a header-less whatwg_* API -
 //! whatwg_runtime_init/shutdown, whatwg_browser_create/destroy/navigate/
 //! evaluate, whatwg_interface_count - which crane.h's calls replace, and
-//! re-exported the platform backend's whatwg_platform_* calls, which are
-//! libcrane_platform's own (crane_platform_*, include/crane_platform.h).
+//! re-exported the platform backend's whatwg_platform_* calls, its old C ABI,
+//! which was retired with them.
 //! examples/c-consumer/main.c is the C program the nightly links against it.
 
 const std = @import("std");
