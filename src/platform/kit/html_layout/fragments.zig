@@ -68,8 +68,9 @@ pub fn metrics(tree: *const Tree, frame: Frame, index: Index) platform.BoxMetric
         // root's origin, as Chrome (Blink's LayoutBoxModelObject::
         // AdjustedPositionRelativeTo adds a non-positioned body's location
         // back), Firefox and Safari all do - pages have relied on
-        // document-relative offsetTop under a static body for decades. Any
-        // other offsetParent: from its padding edge.
+        // document-relative offsetTop under a static body for decades
+        // (w3c/csswg-drafts#10549, open). Any other offsetParent: from its
+        // padding edge.
         if (pb.html_role == .body and pb.style.position == .static) {
             offset.x = box.x;
             offset.y = box.y;
