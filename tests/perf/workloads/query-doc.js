@@ -132,11 +132,67 @@
     return current;
   }
 
+  // Each row's operations [small document, large document], fixed. Chosen from a first run of
+  // the rows in Crane and Chrome (Linux, 2026-12-16) so that a sample takes Crane about 40 ms (at
+  // most 100) and Chrome as long as that allows, as the older rows' samples do; a sample that
+  // reads 100 times the timer's resolution or more is a sample of the work, not the clock.
+  const OPS = {
+    'get-element-by-id-hit': [100000, 100000],
+    'get-element-by-id-miss': [100000, 100000],
+    'get-element-by-id-renamed': [15000, 15000],
+    'get-elements-by-tag-live': [1500, 100],
+    'get-elements-by-name': [6000, 6000],
+    'get-elements-by-name-mutated': [500, 30],
+    'closest-hit': [200000, 150000],
+    'closest-miss': [100000, 100000],
+    'qsa-attr-presence': [1000, 60],
+    'qsa-attr-equals': [1000, 60],
+    'qsa-attr-prefix': [1500, 90],
+    'qsa-attr-substring': [1500, 90],
+    'qsa-attr-case-insensitive': [1000, 60],
+    'qsa-nth-child-of': [1500, 70],
+    'qsa-nth-of-type': [1500, 80],
+    'qsa-first-child': [1500, 90],
+    'qsa-only-child': [1000, 100],
+    'qsa-is': [400, 20],
+    'qsa-where': [1500, 80],
+    'qsa-not-list': [1000, 60],
+    'qsa-has': [800, 50],
+    'qsa-sibling-general': [1000, 60],
+    'qsa-sibling-adjacent': [1000, 70],
+    'qsa-long-compound': [2000, 100],
+    'qs-attr': [2500, 150],
+    'qs-structural': [3000, 200],
+    'qs-logical': [2000, 100],
+    'qs-relational': [2000, 100],
+    'qs-compound': [2500, 150],
+    'matches-attr': [250000, 250000],
+    'matches-structural': [250000, 250000],
+    'matches-logical': [250000, 250000],
+    'matches-relational': [250000, 250000],
+    'matches-compound': [250000, 250000],
+    'qsa-mix': [960, 64],
+    'qs-mix': [32000, 32000],
+    'matches-mix': [250000, 250000],
+    'qsa-generated': [1500, 90],
+    'agent-by-role': [150, 10],
+    'agent-by-text': [18, 1],
+    'agent-by-label': [1000, 60],
+    'agent-by-test-id': [2500, 6000],
+    'agent-aria-scan': [80, 4],
+    'agent-interactive': [50, 2],
+  };
+
   // The rows by name, without the 'query.' prefix and the size: a page registers each one in its
   // own source, `perf.add('query.<name>-<size>', queryDoc.row('<name>'))`, because the suite check
   // (perf_bench check-suite) reads a page's own text for its workload names.
   const rows = {};
-  function add(base, spec) { rows[base] = spec; }
+  function add(base, spec) {
+    const ops = OPS[base];
+    if (!ops) throw new Error('no ops for query row ' + base);
+    spec.ops = ops[current.size === 'small' ? 0 : 1];
+    rows[base] = spec;
+  }
 
   // `count` elements spread evenly over the document's elements of a kind (a selector).
   function spread(selector, count) {
@@ -146,22 +202,16 @@
     return out;
   }
 
-  // ops per row: a document of 53,000 elements costs 17 times a document of 3,000.
-  function scaled(small, large) { return current.size === 'small' ? small : large; }
-
   function lookups() {
     const n = current.cards;
     add('get-element-by-id-hit', {
-      ops: 50000,
       run(c) { let k = 0; for (let i = 0; i < c; i++) { const e = document.getElementById('c-' + (i % n)); if (e) k++; } this.sink = k; },
     });
     add('get-element-by-id-miss', {
-      ops: 50000,
       run(c) { let k = 0; for (let i = 0; i < c; i++) { const e = document.getElementById('x-' + (i % n)); if (e) k++; } this.sink = k; },
     });
     // The id changed and looked up under the new and the old: the lookup table's update.
     add('get-element-by-id-renamed', {
-      ops: 20000,
       run(c) {
         let k = 0;
         for (let i = 0; i < c; i++) {
@@ -178,7 +228,6 @@
     // A live collection, read after a mutation of the tree it covers: each op appends a list
     // item or removes it, then reads the collection's length and an item.
     add('get-elements-by-tag-live', {
-      ops: scaled(2000, 100),
       setup() { this.items = document.getElementsByTagName('li'); this.list = document.querySelector('ul.items'); this.extra = null; },
       run(c) {
         let k = 0;
@@ -192,12 +241,10 @@
       },
     });
     add('get-elements-by-name', {
-      ops: scaled(5000, 500),
       run(c) { let k = 0; for (let i = 0; i < c; i++) { const l = document.getElementsByName('f' + (i % 5)); k += l.length + l[i % 20].id.length; } this.sink = k; },
     });
     // The name changed on one input, then looked up under its new name.
     add('get-elements-by-name-mutated', {
-      ops: scaled(2000, 200),
       setup() { this.inputs = spread('input', 20); },
       run(c) {
         let k = 0;
@@ -213,23 +260,19 @@
     // closest() from the deepest nodes: 256 leaves, the nearest article (a hit 8 to 15 steps up)
     // and a class nothing has (the walk to the root).
     add('closest-hit', {
-      ops: 50000,
       setup() { this.leaves = spread('.w7 .leaf, .w6 .leaf, .w5 .leaf', 256); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (this.leaves[i % 256].closest('article.card')) k++; this.sink = k; },
     });
     add('closest-miss', {
-      ops: 20000,
       setup() { this.leaves = spread('.w7 .leaf, .w6 .leaf, .w5 .leaf', 256); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (this.leaves[i % 256].closest('.nothing-has-this')) k++; this.sink = k; },
     });
   }
 
   function selectorKinds() {
-    const qsaOps = { small: 400, large: 20 };
     for (const kind of KINDS) {
       const sel = kind[2];
       add('qsa-' + kind[0], {
-        ops: kind[0] === 'has' || kind[0] === 'nth-child-of' ? Math.floor(qsaOps[current.size] / 4) : qsaOps[current.size],
         setup() { probe(sel); },
         run(c) { let k = 0; for (let i = 0; i < c; i++) k += document.querySelectorAll(sel).length; this.sink = k; },
       });
@@ -238,14 +281,12 @@
       const sels = FAMILIES[fam];
       // querySelector: two hits and two misses; the misses scan the whole document.
       add('qs-' + fam, {
-        ops: scaled(1000, 50),
         setup() { for (const s of sels) probe(s); },
         run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector(sels[i % 4])) k++; this.sink = k; },
       });
       // matches: 256 elements spread over the document (articles, titles, tags, links, items,
       // leaves, ems and buttons) against the family's four selectors.
       add('matches-' + fam, {
-        ops: 50000,
         setup() {
           for (const s of sels) probe(s);
           this.els = [];
@@ -259,17 +300,14 @@
 
   function mixes() {
     add('qsa-mix', {
-      ops: scaled(640, 32),
       setup() { for (const s of MIX) probe(s); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) k += document.querySelectorAll(MIX[i % 32]).length; this.sink = k; },
     });
     add('qs-mix', {
-      ops: scaled(3200, 320),
       setup() { for (const s of MIX) probe(s); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector(MIX[i % 32])) k++; this.sink = k; },
     });
     add('matches-mix', {
-      ops: 50000,
       setup() {
         for (const s of MIX) probe(s);
         this.els = [];
@@ -281,7 +319,6 @@
     // Selectors made per operation: none is parsed twice in a row, so a cache of the last
     // selector, or of a few, carries nothing.
     add('qsa-generated', {
-      ops: scaled(600, 30),
       run(c) {
         const n = current.cards;
         let k = 0;
@@ -307,7 +344,6 @@
   function agent() {
     const n = current.cards;
     add('agent-by-role', {
-      ops: scaled(200, 12),
       run(c) {
         let k = 0;
         for (let i = 0; i < c; i++) {
@@ -324,7 +360,6 @@
     });
     // getByText: every element whose own text nodes read the wanted text.
     add('agent-by-text', {
-      ops: scaled(40, 3),
       run(c) {
         let k = 0;
         for (let i = 0; i < c; i++) {
@@ -342,7 +377,6 @@
     });
     // getByLabelText: the label with the wanted text, then the control it names.
     add('agent-by-label', {
-      ops: scaled(200, 12),
       run(c) {
         let k = 0;
         for (let i = 0; i < c; i++) {
@@ -356,13 +390,11 @@
       },
     });
     add('agent-by-test-id', {
-      ops: scaled(1000, 50),
-      run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector('[data-testid="card-' + (i % n) + '"]')) k++; this.sink = k; },
+      run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector('[data-testid="card-' + ((i * 37) % n) + '"]')) k++; this.sink = k; },
     });
     // An ARIA attribute scan: every element that has an accessibility attribute, its role and
     // label read.
     add('agent-aria-scan', {
-      ops: scaled(100, 6),
       run(c) {
         let k = 0;
         for (let i = 0; i < c; i++) {
@@ -377,7 +409,6 @@
     });
     // The elements an agent can act on, minus those hidden by an ancestor.
     add('agent-interactive', {
-      ops: scaled(60, 4),
       run(c) {
         let k = 0;
         for (let i = 0; i < c; i++) {
