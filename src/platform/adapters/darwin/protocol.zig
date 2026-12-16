@@ -30,6 +30,11 @@ const platform = @import("platform");
 const platform_options = @import("platform_options");
 const posix = @import("kit_posix");
 const headless = @import("kit_headless");
+/// The HTML headless renderer's layout (kit/html_layout, protocol 6.9), on
+/// with -Dhtml-layout (GitHub #511 batch 1: off by default until batch 2
+/// switches its consumers on).
+const html_layout = @import("kit_html_layout");
+const html_layout_on = platform_options.html_layout;
 /// The remote debugging transport (protocol 6.12) over kit/posix's
 /// sockets - macOS only: iOS has no remote debugging (kit/headless answers
 /// it) - unless devtools_transport is compiled out (`-Dcdp=false`).
@@ -109,10 +114,12 @@ const Extra = struct {
     /// The files a host named by path, by token (kit/posix/user_files).
     user_files: posix.user_files.Table,
     memory_pressure: memory_pressure.Observer = .{},
+    /// The Browser's layout: a box tree per document (kit/html_layout).
+    layout: html_layout.Layout,
 
     pub fn init(allocator: std.mem.Allocator, options: *const platform.BrowserOptions) error{OutOfMemory}!Extra {
         _ = options;
-        return .{ .clipboard = .init(allocator), .user_files = .init(allocator) };
+        return .{ .clipboard = .init(allocator), .user_files = .init(allocator), .layout = .init(allocator) };
     }
 
     /// kit/browser_state calls this once the state is at its final address.
@@ -125,10 +132,17 @@ const Extra = struct {
         self.memory_pressure.stop();
         self.clipboard.deinit();
         self.user_files.deinit();
+        self.layout.deinit();
     }
 };
 
 const State = browser_state.BrowserState(Extra);
+
+fn layoutOf(browser: *platform.BrowserPlatform) *html_layout.Layout {
+    return &State.of(browser).extra.layout;
+}
+
+const layout_ops = html_layout.Operations(layoutOf);
 
 /// 6.10.3 for files a host names by path: the Browser's kit/posix token
 /// table (user_files.zig). A picker's tokens would share it; there is none.
@@ -228,6 +242,9 @@ pub const protocol = struct {
         // is the renderer's (6.9), and an embedder without one builds with
         // -Dplatform-without=pdf_viewer.
         c.pdf_viewer = .native;
+        // The HTML headless renderer's approximate layout (kit/html_layout,
+        // GitHub #511), behind -Dhtml-layout until its consumers are on.
+        if (html_layout_on) c.layout = .emulated;
         break :blk c;
     };
 
@@ -344,18 +361,20 @@ pub const protocol = struct {
     pub const rsaVerify = crypto.rsaVerify;
     pub const rsaEncrypt = crypto.rsaEncrypt;
     pub const rsaDecrypt = crypto.rsaDecrypt;
-    pub const layoutBox = headless.layoutBox;
-    pub const clientRects = headless.clientRects;
+    pub const layoutBox = if (html_layout_on) layout_ops.layoutBox else headless.layoutBox;
+    pub const clientRects = if (html_layout_on) layout_ops.clientRects else headless.clientRects;
     pub const scrollPosition = headless.scrollPosition;
     pub const setScrollPosition = headless.setScrollPosition;
-    pub const hitTest = headless.hitTest;
-    pub const isRendered = headless.isRendered;
-    pub const renderedText = headless.renderedText;
+    pub const hitTest = if (html_layout_on) layout_ops.hitTest else headless.hitTest;
+    pub const isRendered = if (html_layout_on) layout_ops.isRendered else headless.isRendered;
+    pub const renderedText = if (html_layout_on) layout_ops.renderedText else headless.renderedText;
     pub const viewport = headless.viewport;
     pub const cssEnvironmentVariable = headless.cssEnvironmentVariable;
     pub const cssEnvironmentRevision = headless.cssEnvironmentRevision;
-    pub const invalidateLayout = headless.invalidateLayout;
-    pub const forceLayout = headless.forceLayout;
+    pub const invalidateLayout = if (html_layout_on) layout_ops.invalidateLayout else headless.invalidateLayout;
+    pub const forceLayout = if (html_layout_on) layout_ops.forceLayout else headless.forceLayout;
+    pub const setLayoutSource = if (html_layout_on) layout_ops.setLayoutSource else headless.setLayoutSource;
+    pub const discardLayout = if (html_layout_on) layout_ops.discardLayout else headless.discardLayout;
     pub const platformPermissionState = headless.platformPermissionState;
     pub const requestPermission = headless.requestPermission;
     pub const cancelRequest = headless.cancelRequest;

@@ -1689,13 +1689,24 @@ pub inline fn rsaDecrypt(allocator: std.mem.Allocator, hash: HashAlgorithm, labe
 // 6.9 Layout (decision 14) [layout]
 // ============================================================================
 //
-// Crane does not lay out. A rendering host plugs in here; the headless answer
-// is today's: no layout box anywhere. How a layout implementation reads the
-// DOM and computed style is designed with the first rendering host.
+// Crane does not lay out (D3): a rendering host plugs in here, and every box a
+// geometry member reports is a READ on it. With no `layout` capability the
+// answer is no layout box anywhere. A layout implementation reads Crane's tree
+// and computed values through the `LayoutSource` Crane hands it once per
+// Browser (`setLayoutSource`, below): a pull interface, read during the 6.9
+// call that needs it, so a missed notification cannot leave a stale layout
+// (tmp/plans/geo-design.md section 2.1; GitHub #511).
 
-/// A stable per-Browser node id Crane assigns; no Instance pointer crosses.
+/// A per-Browser node id Crane assigns; no Instance pointer crosses. It names
+/// one node for that node's life only: Crane packs the node's slot and its
+/// slab generation, so an id kept past its node's end resolves to nothing,
+/// never to a node a reissued slot holds (geo-design 2.2). 0 is none. A
+/// pseudo-element's box (::before, ::after, ::marker) has an id of its own,
+/// derived from its originating element's.
 pub const LayoutNode = extern struct {
     id: u64,
+
+    pub const none: LayoutNode = .{ .id = 0 };
 };
 
 pub const Point = extern struct {
@@ -1718,6 +1729,257 @@ pub const BoxMetrics = extern struct {
     client: Rect,
     scroll_width: f64,
     scroll_height: f64,
+    /// What CSSOM View's scrolling-box and offsetParent steps ask of the box
+    /// (geo-design 2.4).
+    flags: BoxFlags = .{},
+    /// The scroll range of a scroll container: scrollLeft and scrollTop are
+    /// clamped to [0, max] (CSS Overflow 3 3.1); 0 for any other box.
+    scroll_left_max: f64 = 0,
+    scroll_top_max: f64 = 0,
+};
+
+pub const BoxFlags = packed struct(u32) {
+    /// The box is a scroll container (CSS Overflow 3 3.1: overflow hidden,
+    /// scroll or auto).
+    scroll_container: bool = false,
+    /// position: fixed (CSSOM View offsetParent step 1).
+    fixed_position: bool = false,
+    /// A transform applies (CSS Transforms 1 section 3).
+    transformed: bool = false,
+    _: u29 = 0,
+};
+
+/// What a LayoutNode names (LayoutSource.kind): a node of the flat tree, or
+/// a box generated from a pseudo-element of an element (CSS Pseudo 4).
+/// `none`: a node that generates no box whatever its style (a comment, a
+/// processing instruction, a doctype), or an id that names nothing now.
+pub const LayoutNodeKind = enum(u8) { none = 0, document = 1, element = 2, text = 3, before = 4, after = 5, marker = 6 };
+
+/// An element's namespace, for HTML's rendering section (LayoutSource.name).
+pub const LayoutNamespace = enum(u8) { other = 0, html = 1, svg = 2, mathml = 3 };
+
+/// A computed size, margin, padding or inset (CSS Values 4 <length-percentage>,
+/// CSS Sizing 3's keywords): `.length` is `px + percent% of the basis` - a
+/// length has no percentage, a percentage no px, a computed calc() both, and
+/// `has_percent` says whether the value depends on its basis at all (a
+/// calc(10px + 0%) does: CSS 2 10.5 treats it as a percentage).
+pub const LayoutLength = extern struct {
+    kind: Kind = .auto,
+    has_percent: bool = false,
+    px: f64 = 0,
+    percent: f64 = 0,
+
+    pub const Kind = enum(u8) { auto = 0, none = 1, length = 2, min_content = 3, max_content = 4, fit_content = 5, stretch = 6 };
+
+    pub fn fixed(px: f64) LayoutLength {
+        return .{ .kind = .length, .px = px };
+    }
+
+    pub fn percentage(percent: f64) LayoutLength {
+        return .{ .kind = .length, .has_percent = true, .percent = percent };
+    }
+};
+
+/// The computed `display` (CSS Display 4 section 2): its box type, outer
+/// and inner display types and list-item flag, and for a layout-internal box
+/// which one.
+pub const LayoutDisplay = extern struct {
+    box: Box = .normal,
+    outer: Outer = .inline_,
+    inner: Inner = .flow,
+    list_item: bool = false,
+    internal: Internal = .table_row_group,
+
+    pub const Box = enum(u8) { normal = 0, none = 1, contents = 2, internal = 3 };
+    pub const Outer = enum(u8) { block = 0, inline_ = 1, run_in = 2 };
+    pub const Inner = enum(u8) { flow = 0, flow_root = 1, table = 2, flex = 3, grid = 4, ruby = 5, math = 6 };
+    pub const Internal = enum(u8) {
+        table_row_group = 0,
+        table_header_group = 1,
+        table_footer_group = 2,
+        table_row = 3,
+        table_cell = 4,
+        table_column_group = 5,
+        table_column = 6,
+        table_caption = 7,
+        ruby_base = 8,
+        ruby_text = 9,
+        ruby_base_container = 10,
+        ruby_text_container = 11,
+    };
+};
+
+/// The first available font's generic family, or `none` when the first
+/// family is a named one (LayoutStyle.font_family).
+pub const LayoutGenericFamily = enum(u8) { none = 0, serif = 1, sans_serif = 2, monospace = 3, cursive = 4, fantasy = 5, system_ui = 6, math = 7, emoji = 8, ui_serif = 9, ui_sans_serif = 10, ui_monospace = 11, ui_rounded = 12, fangsong = 13 };
+
+/// `line-height` computed: normal, a number (times font-size), or a length.
+pub const LayoutLineHeight = extern struct {
+    kind: Kind = .normal,
+    value: f64 = 0,
+
+    pub const Kind = enum(u8) { normal = 0, number = 1, length = 2 };
+};
+
+/// `vertical-align` computed (CSS 2 10.8.1; CSS Inline 3 4).
+pub const LayoutVerticalAlign = extern struct {
+    kind: Kind = .baseline,
+    length: LayoutLength = .{},
+
+    pub const Kind = enum(u8) { baseline = 0, sub = 1, super = 2, text_top = 3, text_bottom = 4, middle = 5, top = 6, bottom = 7, length = 8 };
+};
+
+/// CSS's computed values of one box, typed, as a layout implementation reads
+/// them (LayoutSource.style). Versioned and sized so it can grow without
+/// breaking a C caller: Crane fills the fields up to `size`, and later
+/// phases add fields at the end (flex and grid, transforms). Absolute
+/// lengths are CSS px; percentages stay percentages.
+pub const LayoutStyle = extern struct {
+    version: u32 = current_version,
+    size: u32 = @sizeOf(LayoutStyle),
+    display: LayoutDisplay = .{},
+    position: Position = .static,
+    float: Float = .none,
+    clear: Clear = .none,
+    box_sizing: BoxSizing = .content_box,
+    width: LayoutLength = .{},
+    height: LayoutLength = .{},
+    min_width: LayoutLength = .{},
+    min_height: LayoutLength = .{},
+    max_width: LayoutLength = .{ .kind = .none },
+    max_height: LayoutLength = .{ .kind = .none },
+    /// Physical sides: top, right, bottom, left.
+    margin: [4]LayoutLength = @splat(LayoutLength.fixed(0)),
+    padding: [4]LayoutLength = @splat(LayoutLength.fixed(0)),
+    inset: [4]LayoutLength = @splat(LayoutLength{}),
+    /// Used border widths: 0 where the side's style is none or hidden
+    /// (Backgrounds 3 3.3).
+    border: [4]f64 = @splat(0),
+    overflow_x: Overflow = .visible,
+    overflow_y: Overflow = .visible,
+    visibility: BoxVisibility = .visible,
+    pointer_events_none: bool = false,
+    z_index_auto: bool = true,
+    z_index: i32 = 0,
+    opacity: f32 = 1,
+    font_size: f64 = 16,
+    line_height: LayoutLineHeight = .{},
+    /// The first generic family in the `font-family` list (`none`: the list
+    /// names none - the user agent's default font then).
+    font_generic: LayoutGenericFamily = .none,
+    /// The list's named families before its first generic one, ASCII-
+    /// lowercased and comma-separated (truncated to the buffer): which of
+    /// them is available is the renderer's to decide.
+    font_family: [64]u8 = @splat(0),
+    font_family_len: u8 = 0,
+    font_italic: bool = false,
+    font_weight: f32 = 400,
+    /// Used: `normal` is 0.
+    letter_spacing: f64 = 0,
+    word_spacing: f64 = 0,
+    text_indent: LayoutLength = LayoutLength.fixed(0),
+    text_align: TextAlign = .start,
+    text_transform: TextTransform = .none,
+    white_space_collapse: WhiteSpaceCollapse = .collapse,
+    text_wrap_mode: TextWrapMode = .wrap,
+    word_break: WordBreak = .normal,
+    overflow_wrap: OverflowWrap = .normal,
+    direction: Direction = .ltr,
+    writing_mode: WritingMode = .horizontal_tb,
+    vertical_align: LayoutVerticalAlign = .{},
+    list_style_position: ListStylePosition = .outside,
+    /// `aspect-ratio`: `auto` (a replaced element's natural ratio) and/or a
+    /// ratio; 0 is none.
+    aspect_ratio_auto: bool = true,
+    aspect_ratio: f64 = 0,
+    /// `content-visibility: hidden` skips its contents (CSS Contain 2 4).
+    content_visibility_hidden: bool = false,
+
+    pub const current_version: u32 = 1;
+
+    pub const Position = enum(u8) { static = 0, relative = 1, absolute = 2, fixed = 3, sticky = 4 };
+    pub const Float = enum(u8) { none = 0, left = 1, right = 2 };
+    pub const Clear = enum(u8) { none = 0, left = 1, right = 2, both = 3 };
+    pub const BoxSizing = enum(u8) { content_box = 0, border_box = 1 };
+    pub const Overflow = enum(u8) { visible = 0, hidden = 1, clip = 2, scroll = 3, auto = 4 };
+    pub const BoxVisibility = enum(u8) { visible = 0, hidden = 1, collapse = 2 };
+    pub const TextAlign = enum(u8) { start = 0, end = 1, left = 2, right = 3, center = 4, justify = 5, match_parent = 6 };
+    pub const TextTransform = enum(u8) { none = 0, uppercase = 1, lowercase = 2, capitalize = 3 };
+    pub const WhiteSpaceCollapse = enum(u8) { collapse = 0, preserve = 1, preserve_breaks = 2, preserve_spaces = 3, break_spaces = 4, discard = 5 };
+    pub const TextWrapMode = enum(u8) { wrap = 0, nowrap = 1 };
+    pub const WordBreak = enum(u8) { normal = 0, break_all = 1, keep_all = 2, break_word = 3 };
+    pub const OverflowWrap = enum(u8) { normal = 0, break_word = 1, anywhere = 2 };
+    pub const Direction = enum(u8) { ltr = 0, rtl = 1 };
+    pub const WritingMode = enum(u8) { horizontal_tb = 0, vertical_rl = 1, vertical_lr = 2, sideways_rl = 3, sideways_lr = 4 };
+    pub const ListStylePosition = enum(u8) { outside = 0, inside = 1 };
+
+    /// The named families, comma-separated (empty when the list starts
+    /// with a generic family).
+    pub fn family(self: *const LayoutStyle) []const u8 {
+        return self.font_family[0..self.font_family_len];
+    }
+};
+
+/// A replaced element's natural dimensions (CSS Images 3 5.1): a decoded
+/// image's, a video's; each may be missing. `ratio` 0: none.
+pub const NaturalSize = extern struct {
+    has_width: bool = false,
+    has_height: bool = false,
+    width: f64 = 0,
+    height: f64 = 0,
+    ratio: f64 = 0,
+};
+
+pub const QuirksMode = enum(u8) { no_quirks = 0, quirks = 1, limited_quirks = 2 };
+
+pub const Size = extern struct {
+    width: f64 = 0,
+    height: f64 = 0,
+};
+
+/// How a layout implementation reads Crane's tree and computed values
+/// (geo-design 2.1, the platform-protocol section 13 item 5 question): a
+/// pull interface Crane gives the platform once per Browser
+/// (`setLayoutSource`), valid on the Browser's agent thread during any 6.9
+/// call. A read runs no script, mutates nothing and fires no event, so a 6.9
+/// call is re-entrancy-free. Every `Str` a read answers is BORROWED until the
+/// next read: a reader copies what it keeps. Crane answers what CSS computed,
+/// never what a renderer decides.
+pub const LayoutSource = extern struct {
+    context: ?*anyopaque = null,
+    /// The FLAT tree's children of `node` (DOM 4.2.2.3, CSS Scoping 3:
+    /// slots assigned, a host's shadow root in) in order, with the boxes an
+    /// element's pseudo-elements generate (::marker, ::before first, ::after
+    /// last): the count, of which the first `capacity` are written to `out`.
+    /// A caller whose buffer was short asks again with a larger one. The
+    /// document's children: its root element (and the nodes beside it).
+    children: *const fn (context: ?*anyopaque, node: LayoutNode, out: [*]LayoutNode, capacity: u32) callconv(.c) u32,
+    kind: *const fn (context: ?*anyopaque, node: LayoutNode) callconv(.c) LayoutNodeKind,
+    /// A Text node's data; a ::before or ::after box's generated text
+    /// (`content` strings); a ::marker's text. Empty otherwise.
+    text: *const fn (context: ?*anyopaque, node: LayoutNode) callconv(.c) Str,
+    /// An element's local name, and its namespace in `namespace`.
+    name: *const fn (context: ?*anyopaque, node: LayoutNode, namespace: *LayoutNamespace) callconv(.c) Str,
+    /// An element's attribute `name` (no namespace): its value, `present`
+    /// false when it has none.
+    attribute: *const fn (context: ?*anyopaque, node: LayoutNode, name: Str, present: *bool) callconv(.c) Str,
+    /// The computed style of an element or a pseudo-element's box into
+    /// `out` (whose `version` and `size` the caller set): false when it has
+    /// none (not connected, not in the flat tree, inside display: none).
+    style: *const fn (context: ?*anyopaque, node: LayoutNode, out: *LayoutStyle) callconv(.c) bool,
+    /// A replaced element's natural size: an image's decoded dimensions.
+    naturalSize: *const fn (context: ?*anyopaque, node: LayoutNode) callconv(.c) NaturalSize,
+    /// The document's viewport in CSS px - innerWidth and innerHeight as
+    /// Crane holds them (a host's emulation override included): the initial
+    /// containing block's size (CSS 2 10.1).
+    viewportSize: *const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) Size,
+    /// The document's mode (DOM: no-quirks, quirks, limited-quirks), which
+    /// HTML's rendering section and CSSOM View's viewport steps read.
+    quirksMode: *const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) QuirksMode,
+    /// The document's layout input revision: it moves whenever anything a
+    /// read answers may have changed - a mutation, a style change, the
+    /// viewport, a font or an image's natural size arriving (geo-design 3).
+    revision: *const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) u64,
 };
 
 pub const ScrollBehavior = enum(u8) { auto, instant, smooth };
@@ -1790,7 +2052,9 @@ pub inline fn layoutBox(browser: *BrowserPlatform, document: LayoutNode, node: L
     return impl.layoutBox(browser, document, node);
 }
 
-/// getClientRects, OWNED; empty with no box.
+/// getClientRects (CSSOM View 6): the border box of each of the node's box
+/// fragments, in content order, in viewport coordinates (CSS px), OWNED;
+/// empty with no box.
 pub inline fn clientRects(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, allocator: std.mem.Allocator) Error![]Rect {
     comptime gate(.layout, "clientRects");
     return impl.clientRects(browser, document, node, allocator);
@@ -1807,7 +2071,10 @@ pub inline fn setScrollPosition(browser: *BrowserPlatform, document: LayoutNode,
     return impl.setScrollPosition(browser, document, node, point, behavior);
 }
 
-/// elementsFromPoint, topmost first, OWNED; empty with no layout.
+/// elementsFromPoint (CSSOM View 5): the elements whose boxes are at `point`
+/// (viewport coordinates, CSS px), topmost first in painting order, OWNED; a
+/// hit on a text run or a pseudo-element's box answers its element. Empty
+/// with no layout, and for a point outside the viewport.
 pub inline fn hitTest(browser: *BrowserPlatform, document: LayoutNode, point: Point, allocator: std.mem.Allocator) Error![]LayoutNode {
     comptime gate(.layout, "hitTest");
     return impl.hitTest(browser, document, point, allocator);
@@ -1840,6 +2107,24 @@ pub inline fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, 
 pub inline fn forceLayout(browser: *BrowserPlatform, document: LayoutNode) void {
     comptime gate(.layout, "forceLayout");
     return impl.forceLayout(browser, document);
+}
+
+/// How the platform's layout reads Crane's tree and computed values, for
+/// every document of `browser`: once, as the Browser starts, before any
+/// other 6.9 call. The source's context outlives every 6.9 call of the
+/// Browser.
+pub inline fn setLayoutSource(browser: *BrowserPlatform, source: LayoutSource) void {
+    comptime gate(.layout, "setLayoutSource");
+    return impl.setLayoutSource(browser, source);
+}
+
+/// `document` is gone (its end, the point that ends its style engine): the
+/// implementation frees what it keeps for it. Its node ids name nothing
+/// after this; a later read about it answers as for a document never laid
+/// out.
+pub inline fn discardLayout(browser: *BrowserPlatform, document: LayoutNode) void {
+    comptime gate(.layout, "discardLayout");
+    return impl.discardLayout(browser, document);
 }
 
 // ============================================================================

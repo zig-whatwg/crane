@@ -1,0 +1,374 @@
+//! html_layout's algorithms pinned per case over in-memory trees
+//! (test_tree.zig): no browser, no Crane. Text is set in Ahem, which
+//! text_metrics measures exactly (every glyph 1 em; ascent 0.8 em, descent
+//! 0.2 em), so each expected number is CSS's, not a font's.
+
+const std = @import("std");
+const platform = @import("platform");
+const root = @import("root.zig");
+const test_tree = @import("test_tree.zig");
+
+const testing = std.testing;
+const TestTree = test_tree.TestTree;
+const LayoutLength = platform.LayoutLength;
+const Rect = platform.Rect;
+
+const Fixture = struct {
+    tree: TestTree,
+    layout: root.Layout,
+
+    fn init() !Fixture {
+        return .{ .tree = try TestTree.init(testing.allocator), .layout = .init(testing.allocator) };
+    }
+
+    fn deinit(self: *Fixture) void {
+        self.layout.deinit();
+        self.tree.deinit();
+    }
+
+    fn start(self: *Fixture) void {
+        self.layout.setSource(self.tree.source());
+    }
+
+    /// The node's border box (its client rects' bounding box).
+    fn rect(self: *Fixture, node: u64) !Rect {
+        const rects = try self.layout.clientRects(TestTree.document, .{ .id = node }, testing.allocator);
+        defer testing.allocator.free(rects);
+        if (rects.len == 0) return error.NoBox;
+        var x0 = rects[0].x;
+        var y0 = rects[0].y;
+        var x1 = rects[0].x + rects[0].width;
+        var y1 = rects[0].y + rects[0].height;
+        for (rects[1..]) |r| {
+            x0 = @min(x0, r.x);
+            y0 = @min(y0, r.y);
+            x1 = @max(x1, r.x + r.width);
+            y1 = @max(y1, r.y + r.height);
+        }
+        return .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
+    }
+
+    fn rectCount(self: *Fixture, node: u64) !usize {
+        const rects = try self.layout.clientRects(TestTree.document, .{ .id = node }, testing.allocator);
+        defer testing.allocator.free(rects);
+        return rects.len;
+    }
+
+    fn hit(self: *Fixture, x: f64, y: f64) !?u64 {
+        const hits = try self.layout.hitTest(TestTree.document, .{ .x = x, .y = y }, testing.allocator);
+        defer testing.allocator.free(hits);
+        if (hits.len == 0) return null;
+        return hits[0].id;
+    }
+};
+
+fn expectRect(expected: Rect, actual: Rect) !void {
+    try testing.expectApproxEqAbs(expected.x, actual.x, 0.01);
+    try testing.expectApproxEqAbs(expected.y, actual.y, 0.01);
+    try testing.expectApproxEqAbs(expected.width, actual.width, 0.01);
+    try testing.expectApproxEqAbs(expected.height, actual.height, 0.01);
+}
+
+fn withMargins(style: platform.LayoutStyle, m: [4]f64) platform.LayoutStyle {
+    var s = style;
+    for (0..4) |i| s.margin[i] = LayoutLength.fixed(m[i]);
+    return s;
+}
+
+fn sized(style: platform.LayoutStyle, width: ?f64, height: ?f64) platform.LayoutStyle {
+    var s = style;
+    if (width) |w| s.width = LayoutLength.fixed(w);
+    if (height) |h| s.height = LayoutLength.fixed(h);
+    return s;
+}
+
+test "a block's auto width fills its containing block; auto margins centre a sized one (CSS 2 10.3.3)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const html = try f.tree.element(TestTree.document.id, "html", test_tree.block());
+    const body = try f.tree.element(html, "body", withMargins(test_tree.block(), .{ 8, 8, 8, 8 }));
+    const fill = try f.tree.element(body, "div", sized(test_tree.block(), null, 10));
+    var centred_style = sized(test_tree.block(), 100, 20);
+    centred_style.margin[1] = .{};
+    centred_style.margin[3] = .{};
+    const centred = try f.tree.element(body, "div", centred_style);
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 800, .height = 46 }, try f.rect(html));
+    try expectRect(.{ .x = 8, .y = 8, .width = 784, .height = 30 }, try f.rect(body));
+    try expectRect(.{ .x = 8, .y = 8, .width = 784, .height = 10 }, try f.rect(fill));
+    try expectRect(.{ .x = 350, .y = 18, .width = 100, .height = 20 }, try f.rect(centred));
+}
+
+test "adjoining sibling margins collapse to the larger; a negative one is deducted (CSS 2 8.3.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const a = try f.tree.element(body, "div", withMargins(sized(test_tree.block(), null, 10), .{ 0, 0, 20, 0 }));
+    const b = try f.tree.element(body, "div", withMargins(sized(test_tree.block(), null, 10), .{ 30, 0, -5, 0 }));
+    const c = try f.tree.element(body, "div", withMargins(sized(test_tree.block(), null, 10), .{ 10, 0, 0, 0 }));
+    f.start();
+    try testing.expectEqual(@as(f64, 0), (try f.rect(a)).y);
+    try testing.expectEqual(@as(f64, 40), (try f.rect(b)).y);
+    try testing.expectEqual(@as(f64, 55), (try f.rect(c)).y);
+}
+
+test "a first child's top margin collapses through its parent's top; the body moves with its h1 (8.3.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const html = try f.tree.element(TestTree.document.id, "html", test_tree.block());
+    const body = try f.tree.element(html, "body", withMargins(test_tree.block(), .{ 8, 8, 8, 8 }));
+    const h1 = try f.tree.element(body, "h1", withMargins(sized(test_tree.block(), null, 37), .{ 21.44, 0, 21.44, 0 }));
+    f.start();
+    try expectRect(.{ .x = 8, .y = 21.44, .width = 784, .height = 37 }, try f.rect(body));
+    try expectRect(.{ .x = 8, .y = 21.44, .width = 784, .height = 37 }, try f.rect(h1));
+    // The root's margins do not collapse; its height takes the body's
+    // collapsed bottom margin.
+    try expectRect(.{ .x = 0, .y = 0, .width = 800, .height = 21.44 + 37 + 21.44 }, try f.rect(html));
+}
+
+test "a border or padding separates a parent's margin from its child's; an empty box collapses through" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var bordered_style = withMargins(test_tree.block(), .{ 10, 0, 0, 0 });
+    bordered_style.border = .{ 1, 0, 0, 0 };
+    const bordered = try f.tree.element(body, "div", bordered_style);
+    const inner = try f.tree.element(bordered, "div", withMargins(sized(test_tree.block(), null, 10), .{ 20, 0, 0, 0 }));
+    const empty = try f.tree.element(body, "div", withMargins(test_tree.block(), .{ 15, 0, 15, 0 }));
+    const after = try f.tree.element(body, "div", withMargins(sized(test_tree.block(), null, 10), .{ 5, 0, 0, 0 }));
+    f.start();
+    try expectRect(.{ .x = 0, .y = 10, .width = 800, .height = 31 }, try f.rect(bordered));
+    try testing.expectEqual(@as(f64, 31), (try f.rect(inner)).y);
+    // The empty box's margins and the next box's collapse into one 15.
+    try testing.expectEqual(@as(f64, 0), (try f.rect(empty)).height);
+    try testing.expectEqual(@as(f64, 41 + 15), (try f.rect(after)).y);
+}
+
+test "box-sizing, min and max width, and a percentage of a definite height (CSS 2 10.4, 10.5; Sizing 3)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var border_box = sized(test_tree.block(), 100, 50);
+    border_box.box_sizing = .border_box;
+    border_box.padding = .{ LayoutLength.fixed(5), LayoutLength.fixed(5), LayoutLength.fixed(5), LayoutLength.fixed(5) };
+    border_box.border = .{ 2, 2, 2, 2 };
+    const a = try f.tree.element(body, "div", border_box);
+    var clamped = test_tree.block();
+    clamped.max_width = LayoutLength.fixed(300);
+    clamped.min_width = LayoutLength.fixed(400);
+    const b = try f.tree.element(body, "div", clamped);
+    const holder = try f.tree.element(body, "div", sized(test_tree.block(), null, 200));
+    var half = test_tree.block();
+    half.width = LayoutLength.percentage(50);
+    half.height = LayoutLength.percentage(25);
+    const c = try f.tree.element(holder, "div", half);
+    var auto_parent_child = test_tree.block();
+    auto_parent_child.height = LayoutLength.percentage(50);
+    const d = try f.tree.element(b, "div", auto_parent_child);
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 100, .height = 50 }, try f.rect(a));
+    // Min wins over max (10.4).
+    try testing.expectEqual(@as(f64, 400), (try f.rect(b)).width);
+    try expectRect(.{ .x = 0, .y = 50, .width = 400, .height = 50 }, try f.rect(c));
+    // A percentage of an auto height is auto: no content, 0.
+    try testing.expectEqual(@as(f64, 0), (try f.rect(d)).height);
+}
+
+test "display: none generates nothing; display: contents gives its children to its parent (Display 4 2.5)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const hidden = try f.tree.element(body, "div", test_tree.none());
+    const under_hidden = try f.tree.element(hidden, "div", sized(test_tree.block(), null, 10));
+    const contents = try f.tree.element(body, "div", test_tree.contents());
+    const child = try f.tree.element(contents, "div", sized(test_tree.block(), null, 10));
+    f.start();
+    try testing.expectError(error.NoBox, f.rect(hidden));
+    try testing.expectError(error.NoBox, f.rect(under_hidden));
+    try testing.expectError(error.NoBox, f.rect(contents));
+    try expectRect(.{ .x = 0, .y = 0, .width = 800, .height = 10 }, try f.rect(child));
+    try testing.expect(!f.layout.isRendered(TestTree.document, .{ .id = hidden }));
+}
+
+test "text wraps at spaces into line boxes of the font's height; an inline box has a rect per line (CSS 2 10.8, CSS Text 3 5)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", sized(test_tree.block(), 100, null));
+    _ = try f.tree.text(p, "  XXXX  XXXX XXXX ");
+    const span = try f.tree.element(p, "span", test_tree.inlineBox());
+    _ = try f.tree.text(span, "XX XXXXXX");
+    f.start();
+    // Ahem 10px: "XXXX XXXX" is 90px wide; the next word starts a line.
+    // Lines: "XXXX XXXX" / "XXXX XX" / "XXXXXX": 3 lines of 10px.
+    try expectRect(.{ .x = 0, .y = 0, .width = 100, .height = 30 }, try f.rect(p));
+    try testing.expectEqual(@as(usize, 2), try f.rectCount(span));
+    const rects = try f.layout.clientRects(TestTree.document, .{ .id = span }, testing.allocator);
+    defer testing.allocator.free(rects);
+    try expectRect(.{ .x = 50, .y = 10, .width = 20, .height = 10 }, rects[0]);
+    try expectRect(.{ .x = 0, .y = 20, .width = 60, .height = 10 }, rects[1]);
+}
+
+test "a block container with block and inline children wraps the inline runs in anonymous blocks (CSS 2 9.2.1.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const div = try f.tree.element(body, "div", test_tree.block());
+    _ = try f.tree.text(div, "XX");
+    const inner = try f.tree.element(div, "div", sized(test_tree.block(), null, 5));
+    _ = try f.tree.text(div, "\n  ");
+    const after = try f.tree.element(div, "span", test_tree.inlineBox());
+    _ = try f.tree.text(after, "Y");
+    f.start();
+    try testing.expectEqual(@as(f64, 10), (try f.rect(inner)).y);
+    try expectRect(.{ .x = 0, .y = 15, .width = 10, .height = 10 }, try f.rect(after));
+    try testing.expectEqual(@as(f64, 25), (try f.rect(div)).height);
+}
+
+test "text-align and text-indent place a line; line-height sets its height around the baseline" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var centred = sized(test_tree.block(), 100, null);
+    centred.text_align = .center;
+    centred.line_height = .{ .kind = .length, .value = 30 };
+    const p = try f.tree.element(body, "p", centred);
+    const span = try f.tree.element(p, "span", test_tree.inlineBox());
+    _ = try f.tree.text(span, "XX");
+    var indented = sized(test_tree.block(), 100, null);
+    indented.text_indent = LayoutLength.fixed(15);
+    const q = try f.tree.element(body, "p", indented);
+    const span2 = try f.tree.element(q, "span", test_tree.inlineBox());
+    _ = try f.tree.text(span2, "X");
+    f.start();
+    try testing.expectEqual(@as(f64, 30), (try f.rect(p)).height);
+    // Half-leading 10 above the 8/2 ascent and descent.
+    try expectRect(.{ .x = 40, .y = 10, .width = 20, .height = 10 }, try f.rect(span));
+    try testing.expectEqual(@as(f64, 15), (try f.rect(span2)).x);
+}
+
+test "an inline-block shrinks to fit and sits on the baseline; an image takes its natural size (CSS 2 10.3.9, 10.8.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", test_tree.block());
+    _ = try f.tree.text(p, "X");
+    const ib = try f.tree.element(p, "span", test_tree.inlineBlock());
+    _ = try f.tree.text(ib, "XXX XX");
+    const img = try f.tree.element(p, "img", test_tree.inlineBox());
+    f.tree.setNatural(img, .{ .has_width = true, .has_height = true, .width = 40, .height = 30 });
+    f.start();
+    // The line: the image's bottom on the baseline makes 30 above it; the
+    // strut's descent 2 below.
+    try testing.expectEqual(@as(f64, 32), (try f.rect(p)).height);
+    try expectRect(.{ .x = 10, .y = 22, .width = 60, .height = 10 }, try f.rect(ib));
+    try expectRect(.{ .x = 70, .y = 0, .width = 40, .height = 30 }, try f.rect(img));
+}
+
+test "a point hits the topmost box: a child over its parent, a positioned box over the flow, the root elsewhere" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const html, const body = try test_tree.page(&f.tree);
+    const div = try f.tree.element(body, "div", sized(test_tree.block(), null, 50));
+    const child = try f.tree.element(div, "div", sized(test_tree.block(), 20, 20));
+    var over = sized(test_tree.block(), 30, 30);
+    over.position = .absolute;
+    over.inset = .{ LayoutLength.fixed(0), .{}, .{}, LayoutLength.fixed(10) };
+    const positioned = try f.tree.element(body, "div", over);
+    var hidden = sized(test_tree.block(), 10, 10);
+    hidden.visibility = .hidden;
+    const invisible = try f.tree.element(div, "div", hidden);
+    f.start();
+    try testing.expectEqual(@as(?u64, positioned), try f.hit(15, 5));
+    try testing.expectEqual(@as(?u64, child), try f.hit(5, 5));
+    try testing.expectEqual(@as(?u64, div), try f.hit(60, 40));
+    try testing.expectEqual(@as(?u64, div), try f.hit(5, 25));
+    _ = invisible;
+    try testing.expectEqual(@as(?u64, html), try f.hit(5, 300));
+    try testing.expectEqual(@as(?u64, null), try f.hit(-1, 5));
+    const all = try f.layout.hitTest(TestTree.document, .{ .x = 5, .y = 5 }, testing.allocator);
+    defer testing.allocator.free(all);
+    try testing.expectEqual(@as(usize, 4), all.len);
+    try testing.expectEqual(child, all[0].id);
+    try testing.expectEqual(div, all[1].id);
+    try testing.expectEqual(body, all[2].id);
+    try testing.expectEqual(html, all[3].id);
+}
+
+test "offset metrics are relative to the offsetParent's padding edge; a static body's from the root (CSSOM View 7)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const html = try f.tree.element(TestTree.document.id, "html", test_tree.block());
+    const body = try f.tree.element(html, "body", withMargins(test_tree.block(), .{ 8, 8, 8, 8 }));
+    var rel = withMargins(test_tree.block(), .{ 10, 0, 0, 10 });
+    rel.position = .relative;
+    rel.border = .{ 3, 3, 3, 3 };
+    const outer = try f.tree.element(body, "div", rel);
+    const inner = try f.tree.element(outer, "div", withMargins(sized(test_tree.block(), 50, 20), .{ 5, 0, 0, 5 }));
+    f.start();
+    const outer_box = f.layout.layoutBox(TestTree.document, .{ .id = outer }).?;
+    try testing.expectEqual(body, outer_box.offset_parent.id);
+    // The body's 8 and the div's 10 collapse: both at y 10.
+    try testing.expectEqual(@as(f64, 18), outer_box.offset.x);
+    try testing.expectEqual(@as(f64, 10), outer_box.offset.y);
+    const inner_box = f.layout.layoutBox(TestTree.document, .{ .id = inner }).?;
+    try testing.expectEqual(outer, inner_box.offset_parent.id);
+    try testing.expectEqual(@as(f64, 5), inner_box.offset.x);
+    try testing.expectEqual(@as(f64, 5), inner_box.offset.y);
+    try testing.expectEqual(@as(f64, 50), inner_box.client.width);
+    const body_box = f.layout.layoutBox(TestTree.document, .{ .id = body }).?;
+    try testing.expectEqual(@as(u64, 0), body_box.offset_parent.id);
+    try testing.expectEqual(@as(f64, 0), body_box.offset.y);
+    // The root's client size is the viewport's (CSSOM View 6, no quirks).
+    const html_box = f.layout.layoutBox(TestTree.document, .{ .id = html }).?;
+    try testing.expectEqual(@as(f64, 600), html_box.client.height);
+}
+
+test "a read lays out again only when the source's revision moved; discardLayout forgets the document" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const div = try f.tree.element(body, "div", sized(test_tree.block(), null, 10));
+    f.start();
+    try testing.expectEqual(@as(f64, 10), (try f.rect(div)).height);
+    f.tree.at(div).style.height = LayoutLength.fixed(20);
+    // Not touched: the old layout answers.
+    try testing.expectEqual(@as(f64, 10), (try f.rect(div)).height);
+    f.tree.touch();
+    try testing.expectEqual(@as(f64, 20), (try f.rect(div)).height);
+    f.layout.discard(TestTree.document);
+    try testing.expectEqual(@as(u32, 0), f.layout.documents.count());
+    try testing.expectEqual(@as(f64, 20), (try f.rect(div)).height);
+    // No source: no layout at all.
+    var bare: root.Layout = .init(testing.allocator);
+    defer bare.deinit();
+    try testing.expectEqual(@as(?platform.BoxMetrics, null), bare.layoutBox(TestTree.document, .{ .id = div }));
+}
+
+test "replaced elements and form controls: HTML's defaults where nothing sizes them (HTML 15.4, 15.5)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const iframe = try f.tree.element(body, "iframe", test_tree.inlineBox());
+    const canvas = try f.tree.element(body, "canvas", test_tree.inlineBox());
+    try f.tree.setAttribute(canvas, "width", "64");
+    const checkbox = try f.tree.element(body, "input", test_tree.inlineBox());
+    try f.tree.setAttribute(checkbox, "type", "checkbox");
+    f.start();
+    try expectRect(.{ .x = 0, .y = 0, .width = 300, .height = 150 }, try f.rect(iframe));
+    try testing.expectEqual(@as(f64, 64), (try f.rect(canvas)).width);
+    try testing.expectEqual(@as(f64, 150), (try f.rect(canvas)).height);
+    try testing.expectEqual(@as(f64, 13), (try f.rect(checkbox)).width);
+}
+
+test "::before and ::after generate boxes of their content's text" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", test_tree.block());
+    _ = try f.tree.pseudo(p, .before, "AB", test_tree.inlineBox());
+    const span = try f.tree.element(p, "span", test_tree.inlineBox());
+    _ = try f.tree.text(span, "C");
+    f.start();
+    try expectRect(.{ .x = 20, .y = 0, .width = 10, .height = 10 }, try f.rect(span));
+}

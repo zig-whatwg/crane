@@ -106,8 +106,10 @@ test "conformance: the bound platform matches every operation" {
     // hostRequestBlocking (6.7: the host's own requests), for the opt-in
     // crash reports (#129); 269 since lane imgdecode1 added
     // decodeImageMetadata (6.10: an image's header, without its pixels,
-    // [ruling imgdecode1-1]).
-    try testing.expectEqual(@as(usize, 269), count);
+    // [ruling imgdecode1-1]); 271 since lane geo2 added setLayoutSource and
+    // discardLayout (6.9: how a layout reads Crane's tree, and a document's
+    // end; GitHub #511).
+    try testing.expectEqual(@as(usize, 271), count);
 }
 
 test "address space (6.11): this platform reserves, commits, decommits and releases" {
@@ -732,6 +734,9 @@ test "the protocol has no replaced-element box: geometry is only read from a ren
 }
 
 test "every built-in platform answers layout as headless does: no renderer, no box" {
+    // -Dhtml-layout: the HTML headless renderer's layout answers instead
+    // (kit/html_layout; tests below).
+    if (platform_options.html_layout) return;
     try testing.expectEqual(platform.Support.unsupported, platform.capabilities.layout);
     // The adapter's own answers, which the facade's gate keeps Crane from
     // asking while the capability is unsupported (CSSOM View's no-box
@@ -743,6 +748,8 @@ test "every built-in platform answers layout as headless does: no renderer, no b
     const node: platform.LayoutNode = .{ .id = 2 };
     platform.adapter.invalidateLayout(browser, document, node, .attribute);
     platform.adapter.forceLayout(browser, document);
+    // A source handed to no renderer, and a document's end, change nothing.
+    platform.adapter.discardLayout(browser, document);
     try testing.expectEqual(@as(?platform.BoxMetrics, null), platform.adapter.layoutBox(browser, document, node));
     const rects = try platform.adapter.clientRects(browser, document, node, allocator);
     defer allocator.free(rects);

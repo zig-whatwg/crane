@@ -1,0 +1,225 @@
+//! kit/html_layout: THE HTML HEADLESS RENDERER'S LAYOUT - an approximate
+//! CSS layout behind the platform's layout protocol (docs/platform-
+//! protocol.md 6.9; tmp/plans/geo-design.md; GitHub #53, #511).
+//!
+//! The user, 2026-12-15: approximate geometry is on in every build, and it
+//! is the HTML headless renderer's, not Crane's - native UI renderers
+//! (SwiftUI, Jetpack Compose) answer the same protocol with their own
+//! geometry, and 0.4 lifts this module out as its own engine. So:
+//!
+//! - Only the platform adapters import this module (`kit_html_layout`); the
+//!   build rejects an import from anywhere else (check-impls-boundary's
+//!   html_layout cases). Crane core reaches it only through `platform`.
+//! - It imports std, `platform` (types only) and nothing of Crane: it reads
+//!   the tree and the computed values through the LayoutSource Crane gives
+//!   each Browser (source.zig) and keeps node ids, never node pointers.
+//! - HTML's rendering section (replaced elements' sizes, form controls,
+//!   <br>) is applied here (box_tree.zig, replaced.zig), never in Crane.
+//!
+//! A Browser's `Layout` keeps, per document, the box tree built from the
+//! input revision it was laid out at. Every read lays out again first when
+//! the source's revision moved (geo-design 3: whole-document relayout;
+//! incremental relayout is phase 6's, if the cost rows ask). A document's
+//! state ends with `discardLayout` or the Browser.
+//!
+//! Phase 2 (this): box generation, block and inline layout, T1 text,
+//! replaced elements and form controls, hit testing. Flex, grid,
+//! positioning, floats and tables are approximated (block.zig) until
+//! phase 3; scrolling and transforms are phase 4's.
+
+const std = @import("std");
+const platform = @import("platform");
+
+pub const box_tree = @import("box_tree.zig");
+pub const block = @import("block.zig");
+pub const inline_layout = @import("inline.zig");
+pub const text_metrics = @import("text_metrics.zig");
+pub const replaced = @import("replaced.zig");
+pub const fragments = @import("fragments.zig");
+pub const hit_test = @import("hit_test.zig");
+pub const source = @import("source.zig");
+pub const style = @import("style.zig");
+
+const LayoutNode = platform.LayoutNode;
+const BrowserPlatform = platform.BrowserPlatform;
+const Allocator = std.mem.Allocator;
+
+/// One document's layout: its box tree and what it was built from.
+pub const DocumentLayout = struct {
+    arena: std.heap.ArenaAllocator,
+    /// The source revision the tree was laid out at; null before the first.
+    revision: ?u64 = null,
+    tree: box_tree.Tree = .{},
+    frame: fragments.Frame = .{ .viewport = .{}, .quirks = .no_quirks },
+    /// Painting order, made on the first hit test after a layout.
+    paint_order: ?[]box_tree.Index = null,
+
+    fn deinit(self: *DocumentLayout) void {
+        self.arena.deinit();
+    }
+};
+
+/// A Browser's layout: what the adapter keeps in its per-Browser state.
+pub const Layout = struct {
+    allocator: Allocator,
+    source: ?platform.LayoutSource = null,
+    /// Per document id: an array map, which deletes by swapping (documents
+    /// come and go all session: a std HashMap would fill with tombstones).
+    documents: std.AutoArrayHashMapUnmanaged(u64, *DocumentLayout) = .empty,
+
+    pub fn init(allocator: Allocator) Layout {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *Layout) void {
+        for (self.documents.values()) |doc| {
+            doc.deinit();
+            self.allocator.destroy(doc);
+        }
+        self.documents.deinit(self.allocator);
+    }
+
+    pub fn setSource(self: *Layout, layout_source: platform.LayoutSource) void {
+        self.source = layout_source;
+    }
+
+    pub fn discard(self: *Layout, document: LayoutNode) void {
+        const entry = self.documents.fetchSwapRemove(document.id) orelse return;
+        entry.value.deinit();
+        self.allocator.destroy(entry.value);
+    }
+
+    /// `document`'s layout, laid out again first if its input moved; null
+    /// with no source, or when it cannot be made (out of memory: the
+    /// document then reads as having no boxes).
+    pub fn ensure(self: *Layout, document: LayoutNode) ?*DocumentLayout {
+        const src = self.source orelse return null;
+        if (document.id == 0) return null;
+        const now = source.revision(src, document);
+        const entry = self.documents.getOrPut(self.allocator, document.id) catch return null;
+        if (!entry.found_existing) {
+            const doc = self.allocator.create(DocumentLayout) catch {
+                _ = self.documents.swapRemove(document.id);
+                return null;
+            };
+            doc.* = .{ .arena = .init(self.allocator) };
+            entry.value_ptr.* = doc;
+        }
+        const doc = entry.value_ptr.*;
+        if (doc.revision != null and doc.revision.? == now) return doc;
+        layOut(doc, src, document) catch {
+            // Out of memory part way: no boxes until the next try.
+            _ = doc.arena.reset(.retain_capacity);
+            doc.tree = .{};
+            doc.revision = null;
+            return doc;
+        };
+        doc.revision = now;
+        return doc;
+    }
+
+    fn boxOf(self: *Layout, document: LayoutNode, node: LayoutNode) ?struct { *DocumentLayout, box_tree.Index } {
+        const doc = self.ensure(document) orelse return null;
+        const index = doc.tree.of(node) orelse return null;
+        return .{ doc, index };
+    }
+
+    pub fn layoutBox(self: *Layout, document: LayoutNode, node: LayoutNode) ?platform.BoxMetrics {
+        const doc, const index = self.boxOf(document, node) orelse return null;
+        return fragments.metrics(&doc.tree, doc.frame, index);
+    }
+
+    pub fn clientRects(self: *Layout, document: LayoutNode, node: LayoutNode, allocator: Allocator) platform.Error![]platform.Rect {
+        const doc, const index = self.boxOf(document, node) orelse return allocator.alloc(platform.Rect, 0);
+        return fragments.clientRects(&doc.tree, doc.frame, index, allocator) catch error.OutOfMemory;
+    }
+
+    pub fn hitTest(self: *Layout, document: LayoutNode, point: platform.Point, allocator: Allocator) platform.Error![]LayoutNode {
+        const doc = self.ensure(document) orelse return allocator.alloc(LayoutNode, 0);
+        // CSSOM View 5 step 1: a point outside the viewport hits nothing.
+        if (point.x < 0 or point.y < 0 or point.x >= doc.frame.viewport.width or point.y >= doc.frame.viewport.height or doc.tree.root == box_tree.none)
+            return allocator.alloc(LayoutNode, 0);
+        const arena = doc.arena.allocator();
+        if (doc.paint_order == null) doc.paint_order = hit_test.paintOrder(&doc.tree, arena) catch return error.OutOfMemory;
+        var hits: std.ArrayList(LayoutNode) = .empty;
+        defer hits.deinit(allocator);
+        const page: platform.Point = .{ .x = point.x + doc.frame.scroll.x, .y = point.y + doc.frame.scroll.y };
+        hit_test.hit(&doc.tree, doc.paint_order.?, page, allocator, &hits) catch return error.OutOfMemory;
+        return hits.toOwnedSlice(allocator) catch error.OutOfMemory;
+    }
+
+    pub fn isRendered(self: *Layout, document: LayoutNode, node: LayoutNode) bool {
+        return self.boxOf(document, node) != null;
+    }
+};
+
+/// Build `doc`'s box tree from the source and lay it out.
+fn layOut(doc: *DocumentLayout, src: platform.LayoutSource, document: LayoutNode) Allocator.Error!void {
+    _ = doc.arena.reset(.retain_capacity);
+    doc.tree = .{};
+    doc.paint_order = null;
+    const arena = doc.arena.allocator();
+    const reader: source.Reader = .{ .source = src, .arena = arena };
+    const viewport = reader.viewportSize(document);
+    const quirks = reader.quirksMode(document);
+    doc.frame = .{ .viewport = viewport, .quirks = quirks };
+    var builder: box_tree.Builder = .{ .arena = arena, .reader = reader, .tree = &doc.tree, .quirks = quirks };
+    try builder.build(document);
+    var ctx: block.Context = .{ .tree = &doc.tree, .arena = arena, .viewport = viewport, .quirks = quirks };
+    try block.layoutDocument(&ctx);
+    if (doc.tree.root != box_tree.none) _ = fragments.computeOverflow(&doc.tree, doc.tree.root);
+}
+
+/// The 6.9 operations over a Browser's `Layout`, for an adapter to alias:
+/// `layoutOf` finds the Browser's Layout in its per-Browser state.
+pub fn Operations(comptime layoutOf: fn (*BrowserPlatform) *Layout) type {
+    return struct {
+        pub fn layoutBox(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode) ?platform.BoxMetrics {
+            return layoutOf(browser).layoutBox(document, node);
+        }
+
+        pub fn clientRects(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, allocator: Allocator) platform.Error![]platform.Rect {
+            return layoutOf(browser).clientRects(document, node, allocator);
+        }
+
+        pub fn hitTest(browser: *BrowserPlatform, document: LayoutNode, point: platform.Point, allocator: Allocator) platform.Error![]LayoutNode {
+            return layoutOf(browser).hitTest(document, point, allocator);
+        }
+
+        pub fn isRendered(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode) bool {
+            return layoutOf(browser).isRendered(document, node);
+        }
+
+        /// innerText needs no line geometry (geo-design 2.7): Crane's own
+        /// rendered-text steps run on computed style.
+        pub fn renderedText(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, allocator: Allocator) platform.Error!?[]u8 {
+            _ = .{ browser, document, node, allocator };
+            return null;
+        }
+
+        /// Whole-document relayout on the next read (phase 6 makes it
+        /// incremental, if the cost rows ask).
+        pub fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason) void {
+            _ = .{ browser, document, node, reason };
+        }
+
+        pub fn forceLayout(browser: *BrowserPlatform, document: LayoutNode) void {
+            _ = layoutOf(browser).ensure(document);
+        }
+
+        pub fn setLayoutSource(browser: *BrowserPlatform, layout_source: platform.LayoutSource) void {
+            layoutOf(browser).setSource(layout_source);
+        }
+
+        pub fn discardLayout(browser: *BrowserPlatform, document: LayoutNode) void {
+            layoutOf(browser).discard(document);
+        }
+    };
+}
+
+test {
+    _ = text_metrics;
+    _ = style;
+    _ = replaced;
+    _ = @import("layout_test.zig");
+}
