@@ -35,13 +35,17 @@ body { font: 14px sans-serif; margin: 8px; }
   function thrash(rows, ops) {
     return {
       ops,
-      setup() { this.rows = build(rows); this.rows[0].offsetWidth; },
+      setup() { this.rows = build(rows); this.rows[0].offsetWidth; this.writes = 0; },
       run(n) {
         const list = this.rows;
         let k = 0;
         for (let i = 0; i < n; i++) {
           const row = list[(i * 13) % list.length];
-          row.style.width = (200 + (i % 50)) + 'px';
+          // Every write changes the row's width, in every run: the count goes on across the
+          // harness's runs, and a row comes round again 100 or 50 writes later, which 97 does
+          // not divide. A width written again unchanged changes no declaration, so nothing
+          // would be laid out (a run after the first measured only the reads until 2026-12-16).
+          row.style.width = (200 + (this.writes++ % 97)) + 'px';
           k += row.offsetWidth;
         }
         this.sink = k;
