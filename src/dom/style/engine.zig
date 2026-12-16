@@ -81,6 +81,7 @@ const animations = struct {
 const environment_variables = @import("environment_variables.zig");
 pub const resource_loading = @import("resource_loading.zig");
 const font_hints = @import("font_hints.zig");
+const dimension_hints = @import("dimension_hints.zig");
 const svg_hints = @import("svg_hints.zig");
 const smil_animations = @import("../smil/document_animations.zig");
 pub const available_images = @import("available_images.zig");
@@ -4000,6 +4001,29 @@ fn focusedNow(mark: StyleMark, element: *runtime.Instance, node: *const NodeBase
     return @import("../focus_matching.zig").matchesFocus(element);
 }
 
+/// The cellpadding attribute of the HTML table cell `cell`'s table: its
+/// row's parent when that is a table, else the row group's parent (HTML
+/// 4.9's table model: a cell's row is a tr child of the table or of a
+/// thead, tbody or tfoot child of it).
+fn tableCellpadding(cell: *NodeBase) ?[]const u8 {
+    const row = cell.parent_node orelse return null;
+    if (!isHtmlNamed(row, "tr")) return null;
+    var table = row.parent_node orelse return null;
+    if (isHtmlNamed(table, "thead") or isHtmlNamed(table, "tbody") or isHtmlNamed(table, "tfoot")) table = table.parent_node orelse return null;
+    if (!isHtmlNamed(table, "table")) return null;
+    const instance = table.registeredInstance() orelse return null;
+    const data = element_data.of(instance) orelse return null;
+    return data.findValue(null, "cellpadding");
+}
+
+fn isHtmlNamed(node: *NodeBase, local: []const u8) bool {
+    if (node.node_type != NodeBase.ELEMENT_NODE) return false;
+    const instance = node.registeredInstance() orelse return false;
+    const data = element_data.of(instance) orelse return false;
+    const ns = data.namespaceSlice() orelse return false;
+    return std.mem.eql(u8, ns, html_namespace) and std.mem.eql(u8, data.localName(), local);
+}
+
 /// The root of `element`'s tree (a document or a shadow root).
 fn rootOf(element: *runtime.Instance) ?*NodeBase {
     var root = instance_bridge.getNodeBase(element) orelse return null;
@@ -4040,11 +4064,16 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     // pays only the `is_html` test here.
     const svg_eligible = pseudo == null and !is_html and if (ns) |n| std.mem.eql(u8, n, svg_namespace) else false;
     var font_attributes: font_hints.Attributes = .{};
+    // HTML 15's dimension, pixel length and aspect-ratio hints
+    // (dimension_hints.zig; GitHub #522).
+    const dimension_eligible = pseudo == null and is_html and dimension_hints.eligible(local);
+    var dimension_attributes: dimension_hints.Attributes = .{};
     var has_href = false;
     var it = data.attributeIterator();
     while (it.next()) |entry| {
         if (entry.namespace_uri == null) {
             if (font_eligible) font_attributes.take(entry.local_name, entry.value);
+            if (dimension_eligible) dimension_attributes.take(entry.local_name, entry.value);
             if (background_eligible and std.mem.eql(u8, entry.local_name, "background")) background = entry.value;
             if (std.mem.eql(u8, entry.local_name, "href")) has_href = true;
         }
@@ -4131,6 +4160,16 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         res.own_blocks = true;
         if (res.inspect_collector) |ic| try ic.recordHint(hint);
     };
+    if (dimension_eligible) {
+        // 15.3.8: a td's or th's table's cellpadding (the table the cell's
+        // row is in: tr, then a row group or the table itself).
+        if (std.mem.eql(u8, local, "td") or std.mem.eql(u8, local, "th")) dimension_attributes.set(.table_cellpadding, tableCellpadding(node));
+        if (try dimension_hints.dimensionHint(state, local, dimension_attributes)) |hint| {
+            try res.matched.append(res.allocator, .{ .block = hint, .source = .{ .origin = .presentational_hint, .per_element = true, .tree_scope = .{ .serial = own_scope } } });
+            res.own_blocks = true;
+            if (res.inspect_collector) |ic| try ic.recordHint(hint);
+        }
+    }
     // At the author presentational hint origin, specificity 0, before every
     // author rule (SVG 2 §6.6; CSS Cascade 5 §6.2), as HTML's hints.
     if (svg_eligible) if (try svg_hints.svgHint(element, state, data, local, res.engine.svgHintCache(), res.document)) |hint| {
