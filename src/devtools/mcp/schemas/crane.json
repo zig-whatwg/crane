@@ -1,0 +1,82 @@
+{
+  "_source": "Crane's own MCP tools (GitHub #465): additions to chrome-devtools-mcp's set, which has no tool that returns a page's content as Markdown. Category 'content', on by default (--no-category-content turns it off). Crane's own text, MIT, as the rest of Crane.",
+  "tools": [
+    {
+      "name": "get_page_markdown",
+      "description": "Get the page's content as Markdown, built from the live DOM at the moment of the call, after the page's scripts have run. Mode \"content\" (the default) keeps the main content and drops page chrome: navigation, site headers and footers, sidebars, search and login forms, dialogs. Mode \"full\" keeps everything a reader sees. Scripts, styles, hidden elements and form controls are always left out; links and images are absolute URLs. Scope it to one element with a uid from take_snapshot or a CSS selector. Output longer than maxBytes is cut and ends with a [truncated] line. Prefer this over take_snapshot to read a page's text.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "pageId": {
+            "type": "number",
+            "description": "Targets a specific page by ID."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "content",
+              "full"
+            ],
+            "default": "content",
+            "description": "\"content\" (default): the main content, without navigation, headers, footers, sidebars and dialogs. \"full\": the whole page."
+          },
+          "uid": {
+            "type": "string",
+            "description": "The uid of an element from the latest page snapshot (take_snapshot): only that element's content."
+          },
+          "selector": {
+            "type": "string",
+            "description": "A CSS selector: only the content of the first element it matches."
+          },
+          "maxBytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "default": 100000,
+            "description": "The most bytes of Markdown to return (default 100000); longer output is cut at a line end and ends with a [truncated] line."
+          }
+        },
+        "required": [
+          "pageId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "content",
+              "full"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "title",
+          "bytes",
+          "truncated",
+          "mode"
+        ]
+      },
+      "annotations": {
+        "category": "content",
+        "readOnlyHint": true
+      }
+    }
+  ]
+}
