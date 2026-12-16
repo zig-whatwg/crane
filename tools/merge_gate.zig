@@ -236,6 +236,19 @@
 //! the reference did not run or the run did not. The OK line names the ruling,
 //! the files and the count (`Context.retiredBlocks`).
 //!
+//! Tests main deleted with their files ([ruling mgfix2-1]; rename3 deleted
+//! tests/platform/platform_backend_test.zig, and every lane gating before a
+//! post-rename3 reference ran tests-platform 295 against 327): when a suite ran
+//! fewer tests than the reference, the top-level test blocks of each file of
+//! that suite that exists at the REFERENCE's tree and at none of the run's
+//! merge base, the run's tree or the tip - main deleted it, the three-tree
+//! test `suiteRemoval` uses - lower the suite's reference before `floorAllows`,
+//! with no ruling. A file the branch deleted exists at the merge base and is
+//! never counted (it needs `floor-retired`). A suite's files come from its name
+//! (`suiteDir`): `tests-<dir>` is tests/<dir>/'s `*_test.zig` files, `src-<x>`
+//! the `.zig` files under src/<x>/; any other name has none derivable, the floor
+//! holds, and the refusal says so. The OK line names the files and the count.
+//!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY or ORDER-DEPENDENT verdicts
 //! (`flakyVerdicts`; ORDER-DEPENDENT since lane build443, GitHub #446:
@@ -2859,6 +2872,26 @@ pub const FloorRetired = struct {
     }
 };
 
+/// Where a suite's tests come from, by its name (mgfix2-1): `tests-<dir>` is
+/// built from tests/<dir>/'s `*_test.zig` files, `src-<x>` from the `.zig`
+/// files under src/<x>/ (its tests are inline). A suite the build groups
+/// with others may hold more files than its own directory: counting only
+/// that directory lowers the reference less, never more. Any other name
+/// (wpt_runner-<stem>, tools-<x>, a joined suite) has no derivable files.
+pub fn suiteDir(arena: Allocator, suite: []const u8) ?struct { prefix: []const u8, only_test_files: bool } {
+    const kinds = [_]struct { name: []const u8, root: []const u8, only_test_files: bool }{
+        .{ .name = "tests-", .root = "tests/", .only_test_files = true },
+        .{ .name = "src-", .root = "src/", .only_test_files = false },
+    };
+    for (kinds) |k| {
+        if (!mem.startsWith(u8, suite, k.name)) continue;
+        const dir = suite[k.name.len..];
+        if (dir.len == 0 or mem.indexOfAny(u8, dir, "/-. ") != null) return null;
+        return .{ .prefix = std.fmt.allocPrint(arena, "{s}{s}/", .{ k.root, dir }) catch return null, .only_test_files = k.only_test_files };
+    }
+    return null;
+}
+
 /// The top-level test blocks of a Zig file: lines that start (at column 0)
 /// with `test "`. A count, not a parse (lane mgfix2): an indented `test "`
 /// (inside a struct), a comment or a `test name {` is not one.
@@ -3655,6 +3688,42 @@ pub const Context = struct {
         };
     }
 
+    /// Tests main deleted with their files ([ruling mgfix2-1], lane mgfix2;
+    /// rename3 deleted tests/platform/platform_backend_test.zig and every lane
+    /// after it ran tests-platform 295 against a reference of 327): the
+    /// top-level test blocks (`countTestBlocks`) of each file of `suite` that
+    /// exists at the reference's tree and at none of the run's merge base, the
+    /// run's tree or the tip - main removed it, as `suiteRemoval` reads a
+    /// suite main removed. A file the branch deleted exists at the merge base
+    /// and is never counted: it needs `floor-retired`. The suite's files come
+    /// from its name (`suiteDir`); `derived` is false when they cannot.
+    fn mainRetired(c: *Context, suite: []const u8, ref_tree: []const u8, run_base: []const u8, run_tree: []const u8) !struct { derived: bool, blocks: u64 = 0, files: []const []const u8 = &.{} } {
+        const a = c.arena;
+        const dir = suiteDir(a, suite) orelse return .{ .derived = false };
+        const listing = (try c.git.run(a, &.{ "ls-tree", "-r", "--name-only", "-z", ref_tree, "--", dir.prefix })) orelse return .{ .derived = false };
+        var files: std.ArrayList([]const u8) = .empty;
+        var blocks: u64 = 0;
+        var it = mem.tokenizeScalar(u8, listing, 0);
+        while (it.next()) |raw| {
+            const f = mem.trim(u8, raw, "\n");
+            if (!mem.endsWith(u8, f, ".zig") or !mem.startsWith(u8, f, dir.prefix)) continue;
+            if (dir.only_test_files and !mem.endsWith(u8, f, "_test.zig")) continue;
+            var elsewhere = false;
+            for ([_][]const u8{ run_base, run_tree, c.tip }) |t| {
+                if ((try c.git.show(a, t, f)) != null) {
+                    elsewhere = true;
+                    break;
+                }
+            }
+            if (elsewhere) continue;
+            const n = countTestBlocks((try c.git.show(a, ref_tree, f)) orelse continue);
+            if (n == 0) continue;
+            blocks += n;
+            try files.append(a, f);
+        }
+        return .{ .derived = true, .blocks = blocks, .files = files.items };
+    }
+
     /// What a `floor-retired` ruling takes off the reference (lane mgfix2):
     /// the top-level test blocks (`countTestBlocks`) its files had at the
     /// run's merge base, `count`, when every file exists there with at least
@@ -3839,6 +3908,9 @@ fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !Floor
         }
         // Tests that left with files the branch deleted (lane mgfix2): the
         // reference drops those files' test blocks, then the usual slack.
+        const gone = if (got != null) try ctx.mainRetired(rs.name, ref.tree, run_base, it.tree) else null;
+        const main_blocks: u64 = if (gone) |g| g.blocks else 0;
+        const main_files: []const u8 = if (gone) |g| try mem.join(arena, ", ", g.files) else "";
         if (got != null) if (try floorRetiredRuling(arena, rulings, held, rs.name)) |fr| {
             fr.ruling.used = true;
             const ran = got.?;
@@ -3847,14 +3919,26 @@ fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !Floor
                 .count => |blocks| {
                     if (blocks > rs.tests)
                         return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s}); [ruling {s}] (floor-retired) names files with more test blocks ({d}) than the reference ran ({d})", .{ rs.name, ran, rs.tests, ref.file, at, fr.ruling.id, blocks, rs.tests }) };
-                    const lowered = rs.tests - blocks;
+                    if (blocks + main_blocks > rs.tests)
+                        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s}); the test blocks of the files deleted ({d} named by [ruling {s}] and {d} deleted by main) exceed what the reference ran", .{ rs.name, ran, rs.tests, ref.file, at, blocks, fr.ruling.id, main_blocks }) };
+                    const lowered = rs.tests - blocks - main_blocks;
                     if (!floorAllows(lowered, ran))
-                        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, {d} after [ruling {s}] retired {d} of the reference's {d} ({s} at {s})", .{ rs.name, ran, lowered, fr.ruling.id, blocks, rs.tests, ref.file, at }) };
+                        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, {d} after [ruling {s}] retired {d} of the reference's {d}{s} ({s} at {s})", .{ rs.name, ran, lowered, fr.ruling.id, blocks, rs.tests, if (main_blocks > 0) try std.fmt.allocPrint(arena, " and main's deletion of {d} test blocks", .{main_blocks}) else "", ref.file, at }) };
                     const files = try mem.join(arena, ", ", fr.key.files);
-                    try moved.print(arena, "; {s} retired {d} test blocks of {d} files by [ruling {s}] ({s}): the reference ran {d} tests, {d} after, this run {d}", .{ rs.name, blocks, fr.key.files.len, fr.ruling.id, files, rs.tests, lowered, ran });
+                    try moved.print(arena, "; {s} retired {d} test blocks of {d} files by [ruling {s}] ({s}){s}: the reference ran {d} tests, {d} after, this run {d}", .{ rs.name, blocks, fr.key.files.len, fr.ruling.id, files, if (main_blocks > 0) try std.fmt.allocPrint(arena, ", and main deleted {d} test blocks of {s}", .{ main_blocks, main_files }) else "", rs.tests, lowered, ran });
                     continue;
                 },
             }
+        };
+        // Tests that left with files main deleted ([ruling mgfix2-1]): no
+        // ruling is needed, and the reference drops those files' test blocks.
+        if (gone) |g| if (g.blocks > 0) {
+            const ran = got.?;
+            const lowered = rs.tests -| g.blocks;
+            if (!floorAllows(lowered, ran))
+                return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s}); {d} after main's deletion of {d} test blocks ({s})", .{ rs.name, ran, rs.tests, ref.file, at, lowered, g.blocks, main_files }) };
+            try moved.print(arena, "; {s} lost {d} test blocks of {d} files main deleted ({s}; each exists at the reference's tree {s} and at none of the run's merge base, the run's tree or the tip): the reference ran {d} tests, {d} after, this run {d}", .{ rs.name, g.blocks, g.files.len, main_files, at, rs.tests, lowered, ran });
+            continue;
         };
         if (got == null) {
             const did_not_run = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
@@ -3883,7 +3967,8 @@ fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !Floor
             }
             return .{ .problem = did_not_run };
         }
-        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at }) };
+        const why = if (gone) |g| (if (g.derived) "" else "; the files of this suite cannot be derived from its name, so no deletion of main's lowers its reference") else "";
+        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s}){s}", .{ rs.name, got.?, rs.tests, ref.file, at, why }) };
     }
     return .{ .moved = moved.items };
 }
