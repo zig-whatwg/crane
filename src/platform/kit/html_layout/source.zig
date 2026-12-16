@@ -53,13 +53,12 @@ pub const Reader = struct {
         return try self.arena.dupe(u8, value.slice());
     }
 
-    /// The computed style of an element or pseudo-element box, in the
-    /// arena; null when it has none.
-    pub fn style(self: Reader, node: LayoutNode) Allocator.Error!?*platform.LayoutStyle {
-        const out = try self.arena.create(platform.LayoutStyle);
+    /// The computed style of an element or pseudo-element box, into `out`;
+    /// false when it has none. box_tree keeps one copy per distinct value
+    /// (Builder.styleOf).
+    pub fn style(self: Reader, node: LayoutNode, out: *platform.LayoutStyle) bool {
         out.* = .{};
-        if (!self.source.style(self.source.context, node, out)) return null;
-        return out;
+        return self.source.style(self.source.context, node, out);
     }
 
     pub fn naturalSize(self: Reader, node: LayoutNode) platform.NaturalSize {

@@ -32,6 +32,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const source_mod = @import("source.zig");
+const style_mod = @import("style.zig");
 
 const LayoutNode = platform.LayoutNode;
 const LayoutStyle = platform.LayoutStyle;
@@ -189,18 +190,61 @@ pub const ChildIterator = struct {
 /// Builds `tree` for `document` from `reader`.
 pub const Builder = struct {
     arena: Allocator,
+    /// The Browser's general allocator: the table of shared styles, freed
+    /// by `deinit` once the tree is built.
+    allocator: Allocator,
     reader: source_mod.Reader,
     tree: *Tree,
     quirks: platform.QuirksMode = .no_quirks,
+    /// One LayoutStyle in the arena per distinct computed value: the
+    /// elements that compute the same values share it, so a box's style is
+    /// read-only ([ruling geo2-21]; a 3,000-element page held one 600-byte
+    /// copy per element).
+    styles: StyleSet = .empty,
+
+    const StyleSet = std.HashMapUnmanaged(*const LayoutStyle, void, StyleContext, std.hash_map.default_max_load_percentage);
+
+    const StyleContext = struct {
+        pub fn hash(_: StyleContext, style: *const LayoutStyle) u64 {
+            return style_mod.hashStyle(style);
+        }
+        pub fn eql(_: StyleContext, a: *const LayoutStyle, b: *const LayoutStyle) bool {
+            return style_mod.sameStyle(a, b);
+        }
+    };
+
+    pub fn deinit(self: *Builder) void {
+        self.styles.deinit(self.allocator);
+    }
+
+    /// `node`'s computed style, shared with every box whose values are the
+    /// same; null when it has none.
+    fn styleOf(self: *Builder, node: LayoutNode) Allocator.Error!?*const LayoutStyle {
+        var computed: LayoutStyle = undefined;
+        if (!self.reader.style(node, &computed)) return null;
+        const entry = try self.styles.getOrPut(self.allocator, &computed);
+        if (entry.found_existing) return entry.key_ptr.*;
+        const kept = self.arena.create(LayoutStyle) catch |err| {
+            self.styles.removeByPtr(entry.key_ptr);
+            return err;
+        };
+        kept.* = computed;
+        entry.key_ptr.* = kept;
+        return kept;
+    }
 
     pub fn build(self: *Builder, document: LayoutNode) Allocator.Error!void {
-        for (try self.reader.children(document)) |child| {
+        const children = try self.reader.children(document);
+        for (children) |child| {
             if (self.reader.kind(child) != .element) continue;
-            const style = (try self.reader.style(child)) orelse continue;
-            if (style.display.box == .none) continue;
+            const computed = (try self.styleOf(child)) orelse continue;
+            if (computed.display.box == .none) continue;
             // The root element's display is blockified (Display 4 2.7), and
-            // `contents` on it computes to block.
-            style.display = .{ .outer = .block, .inner = if (style.display.box == .normal and style.display.inner != .flow) style.display.inner else .flow_root, .list_item = style.display.list_item };
+            // `contents` on it computes to block - on a copy of its own: the
+            // computed style may be another element's too.
+            const style = try self.arena.create(LayoutStyle);
+            style.* = computed.*;
+            style.display = .{ .outer = .block, .inner = if (computed.display.box == .normal and computed.display.inner != .flow) computed.display.inner else .flow_root, .list_item = computed.display.list_item };
             self.tree.root = try self.element(none, child, .element, style, .none);
             break;
         }
@@ -229,7 +273,7 @@ pub const Builder = struct {
 
     /// The box of element (or pseudo-element box) `node` with `style`
     /// under `parent`, and its children's.
-    fn element(self: *Builder, parent: Index, node: LayoutNode, node_kind: platform.LayoutNodeKind, style: *LayoutStyle, originating: LayoutNode) Allocator.Error!Index {
+    fn element(self: *Builder, parent: Index, node: LayoutNode, node_kind: platform.LayoutNodeKind, style: *const LayoutStyle, originating: LayoutNode) Allocator.Error!Index {
         var local: []const u8 = "";
         var html = false;
         if (node_kind == .element) {
@@ -345,7 +389,7 @@ pub const Builder = struct {
                 if (!self.tree.by_node.contains(child.id)) try self.tree.by_node.put(self.arena, child.id, index);
             },
             .element, .before, .after, .marker => |kind| {
-                const style = (try self.reader.style(child)) orelse return;
+                const style = (try self.styleOf(child)) orelse return;
                 switch (style.display.box) {
                     .none => return,
                     .contents => {

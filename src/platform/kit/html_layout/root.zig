@@ -114,7 +114,7 @@ pub const Layout = struct {
         }
         const doc = entry.value_ptr.*;
         if (doc.revision != null and doc.revision.? == now) return doc;
-        layOut(doc, src, document) catch {
+        layOut(doc, self.allocator, src, document) catch {
             // Out of memory part way: no boxes until the next try.
             _ = doc.arena.reset(.retain_capacity);
             doc.tree = .{};
@@ -160,8 +160,9 @@ pub const Layout = struct {
     }
 };
 
-/// Build `doc`'s box tree from the source and lay it out.
-fn layOut(doc: *DocumentLayout, src: platform.LayoutSource, document: LayoutNode) Allocator.Error!void {
+/// Build `doc`'s box tree from the source and lay it out. `allocator` is
+/// the Browser's general allocator: what the pass needs only while it runs.
+fn layOut(doc: *DocumentLayout, allocator: Allocator, src: platform.LayoutSource, document: LayoutNode) Allocator.Error!void {
     _ = doc.arena.reset(.retain_capacity);
     doc.tree = .{};
     doc.paint_order = null;
@@ -170,7 +171,8 @@ fn layOut(doc: *DocumentLayout, src: platform.LayoutSource, document: LayoutNode
     const viewport = reader.viewportSize(document);
     const quirks = reader.quirksMode(document);
     doc.frame = .{ .viewport = viewport, .quirks = quirks };
-    var builder: box_tree.Builder = .{ .arena = arena, .reader = reader, .tree = &doc.tree, .quirks = quirks };
+    var builder: box_tree.Builder = .{ .arena = arena, .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = quirks };
+    defer builder.deinit();
     try builder.build(document);
     var ctx: block.Context = .{ .tree = &doc.tree, .arena = arena, .viewport = viewport, .quirks = quirks };
     try block.layoutDocument(&ctx);
