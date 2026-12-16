@@ -1,8 +1,8 @@
 // The query workloads' shared document and rows (GitHub #548; docs/performance.md, "What each
 // workload measures"). Loaded by workloads/query-*.html after ../harness.js, in every engine: it
 // uses only what the harness uses and what every browser has (the DOM, querySelector,
-// innerHTML), and no Crane-only API. A page names its size ('small': about 3,000 elements,
-// 'large': about 53,000) and one set of rows; the rows' names end with the size, so a report
+// innerHTML), and no Crane-only API. A page mounts its size ('small': about 3,000 elements,
+// 'large': about 53,000) and registers its rows; the rows' names end with the size, so a report
 // shows how each kind's cost scales.
 //
 // The document is made by string concatenation from the card's index alone (no random numbers),
@@ -125,10 +125,18 @@
     root.innerHTML = documentHtml(size);
     const elements = document.getElementsByTagName('*').length;
     current = { size, cards: SIZES[size].cards, elements, root };
+    lookups();
+    selectorKinds();
+    mixes();
+    agent();
     return current;
   }
 
-  function name(base) { return 'query.' + base + '-' + current.size; }
+  // The rows by name, without the 'query.' prefix and the size: a page registers each one in its
+  // own source, `perf.add('query.<name>-<size>', queryDoc.row('<name>'))`, because the suite check
+  // (perf_bench check-suite) reads a page's own text for its workload names.
+  const rows = {};
+  function add(base, spec) { rows[base] = spec; }
 
   // `count` elements spread evenly over the document's elements of a kind (a selector).
   function spread(selector, count) {
@@ -143,16 +151,16 @@
 
   function lookups() {
     const n = current.cards;
-    perf.add(name('get-element-by-id-hit'), {
+    add('get-element-by-id-hit', {
       ops: 50000,
       run(c) { let k = 0; for (let i = 0; i < c; i++) { const e = document.getElementById('c-' + (i % n)); if (e) k++; } this.sink = k; },
     });
-    perf.add(name('get-element-by-id-miss'), {
+    add('get-element-by-id-miss', {
       ops: 50000,
       run(c) { let k = 0; for (let i = 0; i < c; i++) { const e = document.getElementById('x-' + (i % n)); if (e) k++; } this.sink = k; },
     });
     // The id changed and looked up under the new and the old: the lookup table's update.
-    perf.add(name('get-element-by-id-renamed'), {
+    add('get-element-by-id-renamed', {
       ops: 20000,
       run(c) {
         let k = 0;
@@ -169,7 +177,7 @@
     });
     // A live collection, read after a mutation of the tree it covers: each op appends a list
     // item or removes it, then reads the collection's length and an item.
-    perf.add(name('get-elements-by-tag-live'), {
+    add('get-elements-by-tag-live', {
       ops: scaled(2000, 100),
       setup() { this.items = document.getElementsByTagName('li'); this.list = document.querySelector('ul.items'); this.extra = null; },
       run(c) {
@@ -183,12 +191,12 @@
         this.sink = k;
       },
     });
-    perf.add(name('get-elements-by-name'), {
+    add('get-elements-by-name', {
       ops: scaled(5000, 500),
       run(c) { let k = 0; for (let i = 0; i < c; i++) { const l = document.getElementsByName('f' + (i % 5)); k += l.length + l[i % 20].id.length; } this.sink = k; },
     });
     // The name changed on one input, then looked up under its new name.
-    perf.add(name('get-elements-by-name-mutated'), {
+    add('get-elements-by-name-mutated', {
       ops: scaled(2000, 200),
       setup() { this.inputs = spread('input', 20); },
       run(c) {
@@ -204,12 +212,12 @@
     });
     // closest() from the deepest nodes: 256 leaves, the nearest article (a hit 8 to 15 steps up)
     // and a class nothing has (the walk to the root).
-    perf.add(name('closest-hit'), {
+    add('closest-hit', {
       ops: 50000,
       setup() { this.leaves = spread('.w7 .leaf, .w6 .leaf, .w5 .leaf', 256); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (this.leaves[i % 256].closest('article.card')) k++; this.sink = k; },
     });
-    perf.add(name('closest-miss'), {
+    add('closest-miss', {
       ops: 20000,
       setup() { this.leaves = spread('.w7 .leaf, .w6 .leaf, .w5 .leaf', 256); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (this.leaves[i % 256].closest('.nothing-has-this')) k++; this.sink = k; },
@@ -220,7 +228,7 @@
     const qsaOps = { small: 400, large: 20 };
     for (const kind of KINDS) {
       const sel = kind[2];
-      perf.add(name('qsa-' + kind[0]), {
+      add('qsa-' + kind[0], {
         ops: kind[0] === 'has' || kind[0] === 'nth-child-of' ? Math.floor(qsaOps[current.size] / 4) : qsaOps[current.size],
         setup() { probe(sel); },
         run(c) { let k = 0; for (let i = 0; i < c; i++) k += document.querySelectorAll(sel).length; this.sink = k; },
@@ -229,14 +237,14 @@
     for (const fam of Object.keys(FAMILIES)) {
       const sels = FAMILIES[fam];
       // querySelector: two hits and two misses; the misses scan the whole document.
-      perf.add(name('qs-' + fam), {
+      add('qs-' + fam, {
         ops: scaled(1000, 50),
         setup() { for (const s of sels) probe(s); },
         run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector(sels[i % 4])) k++; this.sink = k; },
       });
       // matches: 256 elements spread over the document (articles, titles, tags, links, items,
       // leaves, ems and buttons) against the family's four selectors.
-      perf.add(name('matches-' + fam), {
+      add('matches-' + fam, {
         ops: 50000,
         setup() {
           for (const s of sels) probe(s);
@@ -250,17 +258,17 @@
   }
 
   function mixes() {
-    perf.add(name('qsa-mix'), {
+    add('qsa-mix', {
       ops: scaled(640, 32),
       setup() { for (const s of MIX) probe(s); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) k += document.querySelectorAll(MIX[i % 32]).length; this.sink = k; },
     });
-    perf.add(name('qs-mix'), {
+    add('qs-mix', {
       ops: scaled(3200, 320),
       setup() { for (const s of MIX) probe(s); },
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector(MIX[i % 32])) k++; this.sink = k; },
     });
-    perf.add(name('matches-mix'), {
+    add('matches-mix', {
       ops: 50000,
       setup() {
         for (const s of MIX) probe(s);
@@ -272,7 +280,7 @@
     });
     // Selectors made per operation: none is parsed twice in a row, so a cache of the last
     // selector, or of a few, carries nothing.
-    perf.add(name('qsa-generated'), {
+    add('qsa-generated', {
       ops: scaled(600, 30),
       run(c) {
         const n = current.cards;
@@ -298,7 +306,7 @@
   // (a candidate selector, then a filter in script).
   function agent() {
     const n = current.cards;
-    perf.add(name('agent-by-role'), {
+    add('agent-by-role', {
       ops: scaled(200, 12),
       run(c) {
         let k = 0;
@@ -315,7 +323,7 @@
       },
     });
     // getByText: every element whose own text nodes read the wanted text.
-    perf.add(name('agent-by-text'), {
+    add('agent-by-text', {
       ops: scaled(40, 3),
       run(c) {
         let k = 0;
@@ -333,7 +341,7 @@
       },
     });
     // getByLabelText: the label with the wanted text, then the control it names.
-    perf.add(name('agent-by-label'), {
+    add('agent-by-label', {
       ops: scaled(200, 12),
       run(c) {
         let k = 0;
@@ -347,13 +355,13 @@
         this.sink = k;
       },
     });
-    perf.add(name('agent-by-test-id'), {
+    add('agent-by-test-id', {
       ops: scaled(1000, 50),
       run(c) { let k = 0; for (let i = 0; i < c; i++) if (document.querySelector('[data-testid="card-' + (i % n) + '"]')) k++; this.sink = k; },
     });
     // An ARIA attribute scan: every element that has an accessibility attribute, its role and
     // label read.
-    perf.add(name('agent-aria-scan'), {
+    add('agent-aria-scan', {
       ops: scaled(100, 6),
       run(c) {
         let k = 0;
@@ -368,7 +376,7 @@
       },
     });
     // The elements an agent can act on, minus those hidden by an ancestor.
-    perf.add(name('agent-interactive'), {
+    add('agent-interactive', {
       ops: scaled(60, 4),
       run(c) {
         let k = 0;
@@ -381,5 +389,10 @@
     });
   }
 
-  globalThis.queryDoc = { mount, lookups, selectorKinds, mixes, agent, documentHtml };
+  function row(base) {
+    if (!rows[base]) throw new Error('no query row ' + base);
+    return rows[base];
+  }
+
+  globalThis.queryDoc = { mount, row, documentHtml };
 })();
