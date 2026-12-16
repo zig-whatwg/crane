@@ -52,6 +52,7 @@ const Bindings = @import("../dom_node_map.zig").Bindings;
 const dom_events = @import("../dom_events.zig");
 const dom_search = @import("../dom_search.zig");
 const dom_editor = @import("../dom_editor.zig");
+const css_domain = @import("css.zig");
 const dom_patch = @import("../dom_patch.zig");
 const dom = @import("dom");
 const infra = @import("infra");
@@ -303,7 +304,7 @@ pub fn topDocument(session: *PageSession) ?*runtime.Instance {
 }
 
 /// The Browser's node ids.
-fn nodeIds(session: *PageSession) ?*NodeIds {
+pub fn nodeIds(session: *PageSession) ?*NodeIds {
     const browser = session.browser orelse return null;
     return browser.scope.of(NodeIds) catch null;
 }
@@ -891,7 +892,7 @@ fn sweepCreationStacks(session: *PageSession) void {
 
 /// The agent's editor over its history (made with the agent; an agent not
 /// enabled has no bound nodes to edit).
-fn editorOf(session: *PageSession) !dom_editor.Editor {
+pub fn editorOf(session: *PageSession) !dom_editor.Editor {
     const history = session.states.DOM.history orelse return session.fail("DOM agent hasn't been enabled");
     return .{ .allocator = session.allocator, .history = history };
 }
@@ -1218,6 +1219,8 @@ pub fn didModifyDOMAttr(session: *PageSession, element: *runtime.Instance, name:
     var arena_state = std.heap.ArenaAllocator.init(session.allocator);
     defer arena_state.deinit();
     const qualified = qualifiedName(arena_state.allocator(), name.prefix, name.local_name) catch return;
+    // NotifyDidModifyDOMAttr: the session's CSS agent hears it first.
+    css_domain.inlineStyleMayHaveChanged(session, element);
     if (value) |v| {
         session.emit(D.attributeModified, .{ .nodeId = id, .name = qualified, .value = v });
     } else {
@@ -1368,6 +1371,8 @@ fn styleAttributeInvalidated(session: *PageSession) void {
         const element = pending.get() orelse continue;
         const id = map.boundId(element);
         if (id == 0) continue;
+        // NotifyDidModifyDOMAttr, for the session's CSS agent.
+        css_domain.inlineStyleMayHaveChanged(session, element);
         ids[n] = id;
         n += 1;
     }
@@ -1915,12 +1920,12 @@ const Build = struct {
 /// The pseudo-elements CDP's DOM.Node lists, in ForEachSupportedPseudo's
 /// order (inspector_dom_agent.cc): each with its key kind (NodeIds.
 /// pseudoKey), its node name (PseudoElementTagName: "::before") and type.
-const PseudoKind = struct {
+pub const PseudoKind = struct {
     kind: u3,
     name: []const u8,
     pseudo_type: D.PseudoType,
 };
-const pseudo_kinds = [_]PseudoKind{
+pub const pseudo_kinds = [_]PseudoKind{
     .{ .kind = 1, .name = "::before", .pseudo_type = .before },
     .{ .kind = 2, .name = "::after", .pseudo_type = .after },
     .{ .kind = 3, .name = "::marker", .pseudo_type = .marker },
@@ -2230,7 +2235,7 @@ fn isHtmlElementNamed(element: *runtime.Instance, comptime name: []const u8) boo
 /// BuildArrayForElementAttributes: QualifiedName::ToString and the value),
 /// read from the attribute list itself - not through Element.attributes,
 /// whose NamedNodeMap would make an Attr node for each.
-fn attributesOf(arena: Allocator, element: *runtime.Instance) Allocator.Error!?[]const []const u8 {
+pub fn attributesOf(arena: Allocator, element: *runtime.Instance) Allocator.Error!?[]const []const u8 {
     const count = dom.element_attributes.count(element);
     if (count == 0) return &.{};
     const out = try arena.alloc([]const u8, count * 2);
@@ -2253,7 +2258,7 @@ fn qualifiedName(arena: Allocator, prefix: ?[]const u8, local_name: []const u8) 
 
 /// The content navigable of a frame owner element (an iframe's), in the
 /// session's tab.
-fn contentNavigableOf(session: *PageSession, element: *runtime.Instance) ?*frames.BrowsingContext {
+pub fn contentNavigableOf(session: *PageSession, element: *runtime.Instance) ?*frames.BrowsingContext {
     const top = frames.navigable(session, session.tab) orelse return null;
     return findByContainer(top, element);
 }
@@ -2268,7 +2273,7 @@ fn findByContainer(bc: *frames.BrowsingContext, element: *runtime.Instance) ?*fr
 }
 
 /// The navigable whose active document `document` is, in the session's tab.
-fn frameOfDocument(session: *PageSession, document: *runtime.Instance) ?*frames.BrowsingContext {
+pub fn frameOfDocument(session: *PageSession, document: *runtime.Instance) ?*frames.BrowsingContext {
     const top = frames.navigable(session, session.tab) orelse return null;
     return findByDocument(top, document);
 }

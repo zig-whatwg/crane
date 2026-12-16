@@ -33,6 +33,13 @@ const attribute_values = @import("attribute_values.zig");
 const ElementData = element_data.View;
 const AttributeEntry = element_data.AttributeEntry;
 const html_pseudo_classes = @import("html_pseudo_classes.zig");
+const inspector_probes = @import("inspector_probes.zig");
+
+/// Whether DevTools forces `which` on `element` (CSS.forcePseudoState):
+/// one load and a branch while no DOM agent is enabled anywhere.
+inline fn forced(element: *runtime.Instance, which: inspector_probes.ForcedPseudo) bool {
+    return inspector_probes.active() and inspector_probes.forcePseudoState(element, which);
+}
 const focus_matching = @import("focus_matching.zig");
 const custom_elements = @import("custom_elements.zig");
 const target_element = @import("target_element.zig");
@@ -1583,38 +1590,38 @@ const Matcher = struct {
             },
             // HTML 4.16.3, through the states the Document keeps
             // (dom.pointer_states): only selectors using them pay for them.
-            .Hover => html_pseudo_classes.matches(element, .hover),
-            .Active => html_pseudo_classes.matches(element, .active),
+            .Hover => forced(element, .hover) or html_pseudo_classes.matches(element, .hover),
+            .Active => forced(element, .active) or html_pseudo_classes.matches(element, .active),
             // The focus state of the element's top-level traversable
             // (html.focus), through the hook Document installs.
-            .Focus => focus_matching.matchesFocus(element),
-            .FocusWithin => focus_matching.matchesFocusWithin(element),
-            .FocusVisible => focus_matching.matchesFocusVisible(element),
+            .Focus => forced(element, .focus) or focus_matching.matchesFocus(element),
+            .FocusWithin => forced(element, .focus_within) or focus_matching.matchesFocusWithin(element),
+            .FocusVisible => forced(element, .focus_visible) or focus_matching.matchesFocusVisible(element),
             // HTML 4.13.7.5: the identifier is in the element's states set.
             .State => |name| custom_elements.matchesState(element, name),
             .Defined => custom_elements.isDefined(element),
             // Selectors 4 8.2 / HTML: the document's target element.
-            .Target => if (self.document) |document| target_element.get(document) == element else false,
+            .Target => forced(element, .target) or if (self.document) |document| target_element.get(document) == element else false,
             .AnyLink, .Link => html_pseudo_classes.matches(element, .any_link),
-            .Visited => html_pseudo_classes.matches(element, .visited),
-            .Enabled => html_pseudo_classes.matches(element, .enabled),
-            .Disabled => html_pseudo_classes.matches(element, .disabled),
-            .ReadOnly => html_pseudo_classes.matches(element, .read_only),
-            .ReadWrite => html_pseudo_classes.matches(element, .read_write),
-            .Checked => html_pseudo_classes.matches(element, .checked),
-            .Valid => html_pseudo_classes.matches(element, .valid),
-            .Invalid => html_pseudo_classes.matches(element, .invalid),
+            .Visited => forced(element, .visited) or html_pseudo_classes.matches(element, .visited),
+            .Enabled => forced(element, .enabled) or html_pseudo_classes.matches(element, .enabled),
+            .Disabled => forced(element, .disabled) or html_pseudo_classes.matches(element, .disabled),
+            .ReadOnly => forced(element, .read_only) or html_pseudo_classes.matches(element, .read_only),
+            .ReadWrite => forced(element, .read_write) or html_pseudo_classes.matches(element, .read_write),
+            .Checked => forced(element, .checked) or html_pseudo_classes.matches(element, .checked),
+            .Valid => forced(element, .valid) or html_pseudo_classes.matches(element, .valid),
+            .Invalid => forced(element, .invalid) or html_pseudo_classes.matches(element, .invalid),
             .Default => html_pseudo_classes.matches(element, .default),
-            .Indeterminate => html_pseudo_classes.matches(element, .indeterminate),
-            .Required => html_pseudo_classes.matches(element, .required),
-            .Optional => html_pseudo_classes.matches(element, .optional),
-            .InRange => html_pseudo_classes.matches(element, .in_range),
-            .OutOfRange => html_pseudo_classes.matches(element, .out_of_range),
-            .PlaceholderShown => html_pseudo_classes.matches(element, .placeholder_shown),
-            .Autofill => html_pseudo_classes.matches(element, .autofill),
-            .UserValid => html_pseudo_classes.matches(element, .user_valid),
-            .UserInvalid => html_pseudo_classes.matches(element, .user_invalid),
-            .Open => html_pseudo_classes.matches(element, .open),
+            .Indeterminate => forced(element, .indeterminate) or html_pseudo_classes.matches(element, .indeterminate),
+            .Required => forced(element, .required) or html_pseudo_classes.matches(element, .required),
+            .Optional => forced(element, .optional) or html_pseudo_classes.matches(element, .optional),
+            .InRange => forced(element, .in_range) or html_pseudo_classes.matches(element, .in_range),
+            .OutOfRange => forced(element, .out_of_range) or html_pseudo_classes.matches(element, .out_of_range),
+            .PlaceholderShown => forced(element, .placeholder_shown) or html_pseudo_classes.matches(element, .placeholder_shown),
+            .Autofill => forced(element, .autofill) or html_pseudo_classes.matches(element, .autofill),
+            .UserValid => forced(element, .user_valid) or html_pseudo_classes.matches(element, .user_valid),
+            .UserInvalid => forced(element, .user_invalid) or html_pseudo_classes.matches(element, .user_invalid),
+            .Open => forced(element, .open) or html_pseudo_classes.matches(element, .open),
             .PopoverOpen => html_pseudo_classes.matches(element, .popover_open),
             .Modal => html_pseudo_classes.matches(element, .modal),
             .Fullscreen => html_pseudo_classes.matches(element, .fullscreen),

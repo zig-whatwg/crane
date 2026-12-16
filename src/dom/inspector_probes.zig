@@ -144,6 +144,40 @@ pub const VTable = struct {
     /// A parser-created `<style>` element's 0-based start line and column in
     /// the HTML source (behind `titlesObserved`, for CDP `CSS.styleSheetAdded`).
     style_element_created: *const fn (context: *anyopaque, element: *runtime.Instance, start_line: u32, start_col: u32) void,
+    /// Whether a CSS agent forces pseudo-class `which` on `element`
+    /// (CSS.forcePseudoState; lane cdp2a).
+    force_pseudo_state: *const fn (context: *anyopaque, element: *runtime.Instance, which: ForcedPseudo) bool,
+};
+
+/// The pseudo-classes CSS.forcePseudoState can force (Blink's
+/// InspectorCSSAgent::ForcePseudoState switch).
+pub const ForcedPseudo = enum {
+    active,
+    focus,
+    focus_within,
+    focus_visible,
+    hover,
+    target,
+    target_current,
+    enabled,
+    disabled,
+    valid,
+    invalid,
+    user_valid,
+    user_invalid,
+    required,
+    optional,
+    read_only,
+    read_write,
+    in_range,
+    out_of_range,
+    visited,
+    link,
+    checked,
+    indeterminate,
+    placeholder_shown,
+    autofill,
+    open,
 };
 
 /// A Browser's probe sink: its scope's `.inspector_probes` table.
@@ -332,6 +366,15 @@ pub noinline fn focusedAreaChanged(document: *runtime.Instance) void {
 pub noinline fn controlValueChanged(element: *runtime.Instance) void {
     const sink = sinkOf(element) orelse return;
     sink.vtable.control_value_changed(sink.context, element);
+}
+
+/// Selector matching asks whether DevTools forces pseudo-class `which` on
+/// `element` (Blink's probe::ForcePseudoState in SelectorChecker::
+/// CheckPseudoClass): a forced pseudo-class matches; one not forced is
+/// decided as usual. Behind `active()`: a CSS agent needs a DOM agent.
+pub noinline fn forcePseudoState(element: *runtime.Instance, which: ForcedPseudo) bool {
+    const sink = sinkOf(element) orelse return false;
+    return sink.vtable.force_pseudo_state(sink.context, element, which);
 }
 
 /// A parser-created `<style>` element's 0-based start line and column in the
