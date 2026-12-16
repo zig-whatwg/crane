@@ -3338,6 +3338,7 @@ fn startFetch(record: *Navigation) void {
             .user_activation = record.has_transient_activation,
             // The tab's user agent override, which the request copies.
             .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+            .request_headers = record.request_headers orelse &.{},
             // Step 3: redirect mode "manual" - the navigation follows each
             // redirect itself (step 21, `followManualRedirect`), so every
             // hop's request goes through main fetch and Handle Fetch.
@@ -3502,6 +3503,7 @@ fn startFetch(record: *Navigation) void {
             .blob_url_store = blobURLStoreOf(record.integration),
             .blob_storage_key = blob_storage_key,
             .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+            .request_headers = record.request_headers orelse &.{},
             .referrer = record.referrer,
             .referrer_policy = record.referrer_policy,
             .policy_container = if (record.initiator_policy_container) |*container| container else null,
@@ -3580,6 +3582,7 @@ fn fetchResourceWithoutNetwork(record: *Navigation) void {
         .redirect = .follow,
         .network = if (observed) networkOf(record.integration) else null,
         .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+        .request_headers = record.request_headers orelse &.{},
         .referrer = record.referrer,
         .referrer_policy = record.referrer_policy,
         .policy_container = if (record.initiator_policy_container) |*container| container else null,
