@@ -309,8 +309,8 @@ pub const DeclarationListSource = struct {
 pub fn parseDeclarationListSource(allocator: Allocator, text: []const u8) Allocator.Error!DeclarationListSource {
     var log: CommentLog = .{ .allocator = allocator };
     defer log.deinit();
-    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .observe = true, .comments = &log };
-    const declarations = try parser.consumeDeclarationList();
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .top_level_declarations = true, .observe = true, .comments = &log };
+    const declarations = try parser.consumeListOfDeclarations();
     errdefer freeDeclarations(allocator, declarations);
     if (log.failed) return error.OutOfMemory;
     return .{ .allocator = allocator, .declarations = declarations, .comments = try commentRanges(allocator, log.ranges.items) };
@@ -1050,10 +1050,15 @@ const Parser = struct {
                 .whitespace, .semicolon => _ = self.next(),
                 .at_keyword => try self.skipAtRule(),
                 // 5.5.6 step 1: not an <ident-token>, the remnants.
-                .ident => if (try self.consumeDeclaration()) |declaration| {
-                    errdefer self.allocator.free(declaration.name);
-                    errdefer self.allocator.free(declaration.value);
-                    try declarations.append(self.allocator, declaration);
+                .ident => {
+                    const start = if (self.observe) self.offsetOf(self.peek()) else 0;
+                    if (try self.consumeDeclaration()) |parsed| {
+                        var declaration = parsed;
+                        errdefer self.allocator.free(declaration.name);
+                        errdefer self.allocator.free(declaration.value);
+                        if (self.observe) declaration.source = self.declarationSource(start);
+                        try declarations.append(self.allocator, declaration);
+                    }
                 },
                 else => try self.consumeBadDeclaration(false),
             }
