@@ -648,7 +648,7 @@ fn collectFragments(ctx: *block.Context, index: Index, pieces: []const Piece, li
                 rect.y -= b.padding[top] + b.border[top];
                 rect.height += b.padding[top] + b.padding[bottom] + b.border[top] + b.border[bottom];
             }
-            try tree.fragments.append(ctx.arena, rect);
+            try tree.fragments.append(ctx.allocator, rect);
             b.fragment_count += 1;
         }
         // The inline box's own rectangle (for offset* and hit testing): the

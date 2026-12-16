@@ -150,6 +150,10 @@ pub const Box = struct {
 
 pub const HtmlRole = enum(u8) { other, root, body, table, cell };
 
+/// A document's boxes. Its lists are the Browser's general allocator's, not
+/// the document's arena: an arena keeps every buffer a growing list
+/// outgrows, and a relayout reuses the lists' memory (`clear`) ([ruling
+/// geo2-21] (b)).
 pub const Tree = struct {
     boxes: std.ArrayList(Box) = .empty,
     fragments: std.ArrayList(platform.Rect) = .empty,
@@ -157,6 +161,22 @@ pub const Tree = struct {
     root: Index = none,
     /// Each node's box (its first, for a node the tree splits).
     by_node: std.AutoHashMapUnmanaged(u64, Index) = .empty,
+
+    /// Frees the lists (`allocator` made them).
+    pub fn deinit(self: *Tree, allocator: Allocator) void {
+        self.boxes.deinit(allocator);
+        self.fragments.deinit(allocator);
+        self.by_node.deinit(allocator);
+        self.* = .{};
+    }
+
+    /// Empties the tree for the next layout, keeping the lists' memory.
+    pub fn clear(self: *Tree) void {
+        self.boxes.clearRetainingCapacity();
+        self.fragments.clearRetainingCapacity();
+        self.by_node.clearRetainingCapacity();
+        self.root = none;
+    }
 
     pub fn get(self: *const Tree, index: Index) *Box {
         return &self.boxes.items[index];
@@ -190,8 +210,8 @@ pub const ChildIterator = struct {
 /// Builds `tree` for `document` from `reader`.
 pub const Builder = struct {
     arena: Allocator,
-    /// The Browser's general allocator: the table of shared styles, freed
-    /// by `deinit` once the tree is built.
+    /// The Browser's general allocator: the tree's lists, and the table of
+    /// shared styles, freed by `deinit` once the tree is built.
     allocator: Allocator,
     reader: source_mod.Reader,
     tree: *Tree,
@@ -253,7 +273,7 @@ pub const Builder = struct {
 
     fn append(self: *Builder, parent: Index, box: Box) Allocator.Error!Index {
         const index: Index = @intCast(self.tree.boxes.items.len);
-        try self.tree.boxes.append(self.arena, box);
+        try self.tree.boxes.append(self.allocator, box);
         if (parent != none) self.link(parent, index);
         return index;
     }
@@ -323,7 +343,7 @@ pub const Builder = struct {
             .html_role = role,
             .out_of_flow = out_of_flow,
         });
-        if (!self.tree.by_node.contains(node.id)) try self.tree.by_node.put(self.arena, node.id, index);
+        if (!self.tree.by_node.contains(node.id)) try self.tree.by_node.put(self.allocator, node.id, index);
         if (replaced != .no) {
             self.tree.get(index).natural = try self.naturalOf(node, replaced);
             return index;
@@ -386,7 +406,7 @@ pub const Builder = struct {
                 const data = try self.reader.text(child);
                 if (data.len == 0) return;
                 const index = try self.append(parent, .{ .node = child, .element = self.tree.get(parent).element, .node_kind = .text, .kind = .text, .style = parent_style, .text = data });
-                if (!self.tree.by_node.contains(child.id)) try self.tree.by_node.put(self.arena, child.id, index);
+                if (!self.tree.by_node.contains(child.id)) try self.tree.by_node.put(self.allocator, child.id, index);
             },
             .element, .before, .after, .marker => |kind| {
                 const style = (try self.styleOf(child)) orelse return;

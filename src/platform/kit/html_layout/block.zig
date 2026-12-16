@@ -63,6 +63,8 @@ pub const Strut = struct {
 pub const Context = struct {
     tree: *Tree,
     arena: Allocator,
+    /// The Browser's general allocator: the tree's lists (box_tree.Tree).
+    allocator: Allocator,
     viewport: platform.Size,
     quirks: platform.QuirksMode,
     /// Absolutely positioned boxes, laid out once their containing blocks

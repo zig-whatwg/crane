@@ -54,7 +54,8 @@ pub const DocumentLayout = struct {
     /// Painting order, made on the first hit test after a layout.
     paint_order: ?[]box_tree.Index = null,
 
-    fn deinit(self: *DocumentLayout) void {
+    fn deinit(self: *DocumentLayout, allocator: Allocator) void {
+        self.tree.deinit(allocator);
         self.arena.deinit();
     }
 };
@@ -73,7 +74,7 @@ pub const Layout = struct {
 
     pub fn deinit(self: *Layout) void {
         for (self.documents.values()) |doc| {
-            doc.deinit();
+            doc.deinit(self.allocator);
             self.allocator.destroy(doc);
         }
         self.documents.deinit(self.allocator);
@@ -92,7 +93,7 @@ pub const Layout = struct {
 
     pub fn discard(self: *Layout, document: LayoutNode) void {
         const entry = self.documents.fetchSwapRemove(document.id) orelse return;
-        entry.value.deinit();
+        entry.value.deinit(self.allocator);
         self.allocator.destroy(entry.value);
     }
 
@@ -117,7 +118,7 @@ pub const Layout = struct {
         layOut(doc, self.allocator, src, document) catch {
             // Out of memory part way: no boxes until the next try.
             _ = doc.arena.reset(.retain_capacity);
-            doc.tree = .{};
+            doc.tree.clear();
             doc.revision = null;
             return doc;
         };
@@ -164,7 +165,7 @@ pub const Layout = struct {
 /// the Browser's general allocator: what the pass needs only while it runs.
 fn layOut(doc: *DocumentLayout, allocator: Allocator, src: platform.LayoutSource, document: LayoutNode) Allocator.Error!void {
     _ = doc.arena.reset(.retain_capacity);
-    doc.tree = .{};
+    doc.tree.clear();
     doc.paint_order = null;
     const arena = doc.arena.allocator();
     const reader: source.Reader = .{ .source = src, .arena = arena };
@@ -174,7 +175,7 @@ fn layOut(doc: *DocumentLayout, allocator: Allocator, src: platform.LayoutSource
     var builder: box_tree.Builder = .{ .arena = arena, .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = quirks };
     defer builder.deinit();
     try builder.build(document);
-    var ctx: block.Context = .{ .tree = &doc.tree, .arena = arena, .viewport = viewport, .quirks = quirks };
+    var ctx: block.Context = .{ .tree = &doc.tree, .arena = arena, .allocator = allocator, .viewport = viewport, .quirks = quirks };
     try block.layoutDocument(&ctx);
     if (doc.tree.root != box_tree.none) _ = fragments.computeOverflow(&doc.tree, doc.tree.root);
 }
