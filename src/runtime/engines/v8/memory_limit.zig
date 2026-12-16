@@ -90,10 +90,12 @@ pub const max_raises: u8 = 4;
 
 /// An agent's memory-limit state, a field of its record.
 pub const State = struct {
-    /// The agent's script reached its limit: it is killed for good. Written
-    /// by the callback on the agent's thread; read on the agent's thread at
-    /// every script entry (an atomic for the reads a host might make from
-    /// elsewhere later; monotonic is enough on one thread).
+    /// The agent is killed for good: its script reached its limit, or its
+    /// host ended it (engine.killAgent, `markKilled`: a shutdown, as a
+    /// browser terminates a renderer). Written by the callback on the
+    /// agent's thread, or by the host's kill from any thread before it asks
+    /// the termination; read on the agent's thread at every script entry
+    /// and before every withdrawal of a termination.
     exceeded: std.atomic.Value(bool) = .init(false),
     /// How many times the callback raised the limit (`max_raises`).
     raises: u8 = 0,
@@ -119,6 +121,18 @@ pub const State = struct {
         return self.exceeded.load(.monotonic);
     }
 };
+
+/// engine.killAgent's half of the state (protocol_agents.killAgent): the
+/// agent is killed for good, as at its limit, but the host is not told - it
+/// asked. Any thread, before the termination is asked, so that whatever
+/// would withdraw that termination on the agent's thread already reads the
+/// agent as killed: the agent's thread takes the termination under V8's
+/// ExecutionAccess lock, which the asking thread took after this store, so
+/// the monotonic reads after it see the store. A later limit finds it
+/// killed and tells no one.
+pub fn markKilled(state: *State) void {
+    state.exceeded.store(true, .release);
+}
 
 /// What the callback needs of the agent, found from its data: the record's
 /// isolate, its hook and host, and this state. Passed by the record so this

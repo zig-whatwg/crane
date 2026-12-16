@@ -680,22 +680,68 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browse
         logger.emit("Browser closed, shutting down...\n");
     }
 
+    var servers: Servers = if (comptime devtools.enabled) .{
+        .mcp = http_srv_opt,
+        .devtools = dt_server_opt,
+        .announce_cdp = options.remote_debugging_port != null or options.remote_debugging_pipe,
+    } else .{};
     if (comptime devtools.enabled) {
-        if (http_srv_opt) |h| {
+        http_srv_opt = null;
+        dt_server_opt = null;
+    }
+    stopServing(&logger, host, &servers);
+    // The rest of the end is the defers': the logger lets go of the
+    // Browser, then the Browser stops.
+    return 0;
+}
+
+/// The servers a daemon runs beside its Browser; null, one not running.
+pub const Servers = if (devtools.enabled) struct {
+    mcp: ?*devtools.mcp.http.HttpServer = null,
+    devtools: ?*devtools.Server = null,
+    /// Its stop is announced: the DevTools server serves CDP (a port or the
+    /// pipe), not only MCP's link.
+    announce_cdp: bool = false,
+} else struct {};
+
+/// The daemon's end, once SIGINT, SIGTERM or Browser.close woke it, up to
+/// its Browser's. First every page ends - its Browser's and every Browser
+/// the DevTools server made (BrowserHost.endPages, Server.endPages: each
+/// agent killed, each Browser ended without a word) - as a browser ends its
+/// content processes at shutdown and never waits for their script:
+/// headless Chrome's SIGINT handler destroys its browser contexts
+/// (headless_browser_main_parts_posix.cc BrowserShutdownHandler ->
+/// HeadlessBrowserImpl::Shutdown) and each renderer process is terminated
+/// (child_process_launcher.cc ~ChildProcessLauncher ->
+/// ForceNormalProcessTerminationSync; chromium 354778f756b8); Gecko cancels
+/// content script first (ContentParent::SignalImpendingShutdownToContentJS)
+/// and kills a child only after 20 s; WebKit's WebContent process exits
+/// from its connection's queue when the UI process goes (WebProcess.cpp
+/// callExit). BrowserHost.endPages says why Crane, a thread per Browser,
+/// takes Gecko's way. Then the MCP
+/// server stops, then the DevTools server - each taken out of `servers` -
+/// none of them waiting on a page any more. Then its caller lets the logger
+/// go of the Browser (Logger.detach) and stops the Browser
+/// (BrowserHost.stop), which return at once too. Under a page that
+/// saturated its Browser's thread this took 16-42 s, each stop command
+/// queued behind the page's tasks (GH #161).
+pub fn stopServing(logger: *Logger, host: *BrowserHost, servers: *Servers) void {
+    host.endPages();
+    if (comptime devtools.enabled) {
+        if (servers.devtools) |s| s.endPages();
+    }
+    if (comptime devtools.enabled) {
+        if (servers.mcp) |h| {
             h.stop();
-            http_srv_opt = null;
+            servers.mcp = null;
             logger.emit("MCP server stopped\n");
         }
-        if (dt_server_opt) |s| {
+        if (servers.devtools) |s| {
             s.stop();
-            dt_server_opt = null;
-            if (options.remote_debugging_port != null or options.remote_debugging_pipe) {
-                logger.emit("CDP server stopped\n");
-            }
+            servers.devtools = null;
+            if (servers.announce_cdp) logger.emit("CDP server stopped\n");
         }
     }
-
-    return 0;
 }
 
 // ============================================================================

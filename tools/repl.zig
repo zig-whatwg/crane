@@ -549,6 +549,10 @@ pub const Console = struct {
     abort_requested: bool = false,
     /// The console is the Browser's developer console (`attach`).
     attached: bool = false,
+    /// The looks the console has queued behind an input's tasks, and how
+    /// many of them have run (`queueLook`, `lookRan`).
+    looks_queued: u64 = 0,
+    looks_run: u64 = 0,
 
     pub const default_deadline_ms: u64 = 30_000;
 
@@ -598,11 +602,13 @@ pub const Console = struct {
         deadline_ns: u64,
         /// The wait follows an input that may have started a navigation -
         /// or queued one: a form's submission "plans to navigate" in a task
-        /// - rather than a command that did: with nothing under way after a
-        /// turn of the loop, there is nothing to wait for.
+        /// - rather than a command that did: with nothing under way once the
+        /// tasks the input queued have run, there is nothing to wait for.
         after_input: bool = false,
-        /// Turns of the loop seen since the wait began.
-        polls: u32 = 0,
+        /// An input's wait: the number of the console's look queued behind
+        /// the tasks the input queued (`queueLook`). The tasks queued before
+        /// it have run once it has (`looks_run`).
+        look: u64 = 0,
     };
 
     /// A document a traversable showed: an identity, compared, never read.
@@ -761,7 +767,7 @@ pub const Console = struct {
     /// line (or wants to exit) - what `feedLine` and the start-up load wait
     /// for. Not from inside a turn of the loop.
     pub fn runUntilReady(self: *Console) !void {
-        _ = try self.browser.spinEventLoopUntil(.{ .context = self, .met = readyGoal }, std.math.maxInt(u64));
+        _ = try self.browser.spinEventLoopUntil(.{ .context = self, .met = readyGoal, .next_look = nextLook }, std.math.maxInt(u64));
     }
 
     /// The goal of `runUntilReady`, asked between turns: the console looks at
@@ -772,11 +778,49 @@ pub const Console = struct {
         return self.isReady() or self.exit_requested;
     }
 
-    /// The goal of the console's whole life (`main`): it exits.
+    /// The goal of the console's whole life (`main`): it exits. Spun with
+    /// `nextLook`.
     pub fn exitGoal(context: *anyopaque) bool {
         const self: *Console = @ptrCast(@alignCast(context));
         self.poll();
         return self.exit_requested and self.isReady();
+    }
+
+    /// The time the console must look at what it waits for again, with no
+    /// task to say so: the deadline of the evaluation or the load it waits
+    /// for (Browser.SpinGoal.next_look; platform monotonic ns). Everything
+    /// else it waits for comes as a task of the loop - an evaluation
+    /// settling, a navigation's steps, the look behind an input's tasks
+    /// (`queueLook`) - or a post from the terminal's thread, so an idle
+    /// console's loop sleeps until one of those (GH #201: it turned every
+    /// millisecond to read them, about 2.5% of a core at its prompt).
+    pub fn nextLook(context: *anyopaque) ?u64 {
+        const self: *Console = @ptrCast(@alignCast(context));
+        return switch (self.waiting) {
+            .none => null,
+            .evaluation => |wait| wait.deadline_ns,
+            .navigation => |wait| wait.deadline_ns,
+        };
+    }
+
+    /// Queue the console's look behind the tasks the input queued: a task of
+    /// the loop's, which runs after every task queued before it (the loop
+    /// runs its tasks in the order they were queued: EventLoop.drainTasks).
+    /// Its number, which `looks_run` reaches once it has run. With no loop
+    /// to queue on, there is no task to wait for: a number already reached.
+    fn queueLook(self: *Console) u64 {
+        const loop = self.browser.event_loop orelse return self.looks_run;
+        self.looks_queued += 1;
+        loop.eventLoop().queueTask(.{ .callback = lookRan, .context = self, .source = .internal });
+        return self.looks_queued;
+    }
+
+    /// The look's task: the tasks queued before it have run. The console
+    /// outlives every turn of its Browser's loop; a look still queued when
+    /// the Browser ends is dropped, never run (it carries nothing to free).
+    fn lookRan(context: ?*anyopaque) void {
+        const self: *Console = @ptrCast(@alignCast(context.?));
+        self.looks_run += 1;
     }
 
     /// One line of input: a command (`.open`, `.tabs`, ...) or JavaScript.
@@ -892,16 +936,16 @@ pub const Console = struct {
             return self.becomeReady(.ready);
         };
         if (state.navigating) wait.saw_navigating = true;
-        wait.polls += 1;
         const now_seen: Seen = .{ .tab = wait.tab, .document = state.document, .generation = state.document_generation };
         const changed = !now_seen.sameDocument(wait.from);
         const settled = settled: {
             if (state.navigating) break :settled false;
             // A new document, or a navigation seen: once it has loaded.
             if (changed or wait.saw_navigating) break :settled state.loaded;
-            // Two looks: the input's own task may end a turn, and what it
-            // queued runs in the next.
-            if (wait.after_input) break :settled wait.polls >= 2;
+            // The input's own task may end a turn, and what it queued runs
+            // after it: once the console's look queued behind those has run
+            // (`queueLook`), nothing they started is under way.
+            if (wait.after_input) break :settled self.looks_run >= wait.look;
             // A command's navigation to a fragment: the URL alone changed.
             const before = wait.from_url orelse break :settled false;
             const url = self.browser.traversableUrl(self.allocator, wait.tab) catch break :settled false;
@@ -1298,6 +1342,7 @@ pub const Console = struct {
                 var wait = self.navigationWait(tab);
                 wait.saw_navigating = state.navigating;
                 wait.after_input = true;
+                wait.look = self.queueLook();
                 self.waiting = .{ .navigation = wait };
                 return;
             }
@@ -2458,7 +2503,7 @@ pub fn main(init: std.process.Init) !u8 {
     console.begin();
     // The page is live for the console's whole life: the loop runs until the
     // console exits.
-    _ = browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal }, std.math.maxInt(u64)) catch {};
+    _ = browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal, .next_look = Console.nextLook }, std.math.maxInt(u64)) catch {};
     if (browser.crashed() != null) {
         terminal.stop();
         return pageCrashed(browser, err_out);

@@ -127,6 +127,20 @@ const Pool = struct {
         return self.profile.?.refs.load(.acquire) - 1;
     }
 
+    /// Until `n` renderers hold the default context's Profile: a renderer
+    /// with no tab left ends on its own thread after its last tab's target
+    /// went (GH #196). The give-up turns one that never ends into a failure.
+    fn waitRenderers(self: *const Pool, n: u32) !void {
+        const deadline: give_up.Deadline = .default();
+        while (self.renderers() != n) {
+            if (deadline.expired()) {
+                std.debug.print("{d} renderers, want {d}\n", .{ self.renderers(), n });
+                return error.RendererCount;
+            }
+            try testing.io.sleep(.fromMilliseconds(10), .awake);
+        }
+    }
+
     fn tabOf(self: *Pool, target: []const u8) !Tab {
         const owned_target = try self.allocator.dupe(u8, target);
         errdefer self.allocator.free(owned_target);
@@ -325,7 +339,10 @@ test "placement with a limit of 2: a new renderer under the cap, then the one wi
     try pool.expectTogether(&a, &d, "ad");
 }
 
-test "placement: an idle renderer of the context takes a new tab before a new renderer starts" {
+test "placement: a renderer of the context that ended with its last tab starts again for its next tab, before any new one" {
+    // GH #196: a renderer with no tab ends (Chrome's RenderProcessHostImpl::
+    // Cleanup), its record kept; the context's next tab starts it again
+    // rather than a third renderer.
     var gpa: replay.LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
@@ -336,7 +353,7 @@ test "placement: an idle renderer of the context takes a new tab before a new re
     var b = try pool.newTab(null, "/frame.html");
     try pool.closeTab(&b);
     b.deinit(allocator);
-    try testing.expectEqual(@as(u32, 2), pool.renderers());
+    try pool.waitRenderers(1);
 
     var c = try pool.newTab(null, "/frame.html");
     defer c.deinit(allocator);

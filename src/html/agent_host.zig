@@ -108,6 +108,15 @@ pub const AgentHost = struct {
     /// after each task and checkpoint and before every wait. An atomic, so
     /// the Browser's host may read it from its own thread.
     memory_limit_exceeded: std.atomic.Value(bool) = .init(false),
+    /// The agent is killed for good, whoever killed it: its script reached
+    /// its memory limit (`memory_limit_exceeded`, set with it), or its host
+    /// ended it (engine.killAgent, a Browser's host at shutdown, as a browser
+    /// terminates a renderer - BrowserHost.endPages; GH #161). What the
+    /// agent's loop and pauses read to run and wait for nothing more; only
+    /// the memory limit is a crash (Browser.crashed). Set on the agent's
+    /// thread by the memory hook, or by the host on any thread before it
+    /// asks the engine's kill.
+    killed: std.atomic.Value(bool) = .init(false),
     allocator: std.mem.Allocator,
 
     /// What engine.HostHooks.scriptExceededMemoryLimit records for every
@@ -119,6 +128,7 @@ pub const AgentHost = struct {
     /// this same thread.
     pub fn noteMemoryLimitExceeded(self: *AgentHost) void {
         self.memory_limit_exceeded.store(true, .release);
+        self.killed.store(true, .release);
     }
 
     /// Whether the agent's script reached its memory limit and the agent is

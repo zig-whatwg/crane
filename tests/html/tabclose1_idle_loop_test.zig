@@ -285,9 +285,8 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     // blocked - the OS futex's part, not this code's.
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
+    // Every loop's idle turn sleeps, whoever drives it (GH #201).
     const loop = browser.event_loop orelse return error.NoEventLoop;
-    // Driven as BrowserHost drives its loop: an idle turn sleeps.
-    loop.sleeps_when_idle = true;
 
     const Land = struct {
         loop: @TypeOf(loop),
@@ -319,48 +318,4 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     const stale = loop.sink.probe.stale_waits - land.stale_before;
     if (stale != 1) std.debug.print("a notify before a {d} ms wait: {d} waits found the word moved (want 1)\n", .{ wait_ns / std.time.ns_per_ms, stale });
     try testing.expectEqual(@as(u64, 1), stale);
-}
-
-test "a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks" {
-    // The console (tools/repl.zig) turns its own Browser's loop with
-    // spinEventLoopUntil, and its goal changes between turns with no task to
-    // say so: after an input it ran itself it waits for two looks, and its
-    // deadlines are read there. Only a host's loop, whose goal moves with its
-    // tasks and posts (BrowserHost: readiness waits, the stop command),
-    // sleeps to its next wake-up; this one turns as it always did, at most a
-    // millisecond a turn (GH #138: tests-repl live_page_test's .newtab test
-    // waited out its 20 s load deadline once every loop slept).
-    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
-    defer browser.deinit();
-    const loop = browser.event_loop orelse return error.NoEventLoop;
-    // The idle stretch's release and decommit behind it: nothing of its own
-    // is left to wake the loop (fifteen turns of up to 100 ms, counted).
-    for (0..15) |_| _ = loop.runOnceBlocking(100);
-
-    // Every wait the spin's turns make is a millisecond at most: the loop
-    // turns, it never sleeps to a wake-up (EventLoop.before_wait).
-    const Waits = struct {
-        longest_ns: u64 = 0,
-        fn run(context: *anyopaque, wait_ns: u64) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.longest_ns = @max(self.longest_ns, wait_ns);
-        }
-    };
-    var waits: Waits = .{};
-    loop.before_wait = .{ .context = &waits, .run = Waits.run };
-    defer loop.before_wait = null;
-
-    const Looks = struct {
-        polls: u32 = 0,
-        fn met(context: *anyopaque) bool {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.polls += 1;
-            return self.polls >= 3;
-        }
-    };
-    var looks: Looks = .{};
-    _ = try browser.spinEventLoopUntil(.{ .context = &looks, .met = Looks.met }, 60_000);
-    try testing.expect(looks.polls >= 3);
-    if (waits.longest_ns > std.time.ns_per_ms) std.debug.print("a turn of the spin waited {d} us\n", .{waits.longest_ns / std.time.ns_per_us});
-    try testing.expect(waits.longest_ns <= std.time.ns_per_ms);
 }

@@ -2929,8 +2929,12 @@ fn runBeforeUnload(list: *Navigables, id: u64) void {
         const again = navigationById(list, id) orelse return;
         if (canceled) {
             again.abort_reason = .canceled_by_beforeunload;
-            setOngoingNavigation(again.integration, .none);
-            endLoadDelay(again.integration);
+            // Setting the ongoing navigation to none ends this navigation's
+            // record - `again` is freed - so its navigable is read first
+            // (GitHub #530: the read after the free aborted the process).
+            const navigable = again.integration;
+            setOngoingNavigation(navigable, .none);
+            endLoadDelay(navigable);
             return;
         }
         if (handlers_ran) again.navigation_start = fetch_mod.algorithms.http_fetch.getCurrentTimeMs();

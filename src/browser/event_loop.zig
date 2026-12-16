@@ -27,8 +27,9 @@
 //! posted to the loop's TaskSink. Each turn takes what was posted into the
 //! task queue (step 2), where it runs as any other task, followed by a
 //! checkpoint. A loop that owns a running worker is not idle: the worker
-//! may post at any time (`hasPendingWork`). The wait is sliced at 1 ms
-//! (native_timer.zig), so a post is seen within a slice.
+//! may post at any time (`hasPendingWork`). A post ends the turn's wait at
+//! once (TaskSink.waitForWorkSince), so an idle loop sleeps until its next
+//! timer, idle period, engine task or post, whoever drives it (step 4).
 //!
 //! ## Bfcache support
 //!
@@ -175,16 +176,19 @@ pub const EventLoop = struct {
     fetches: ?*AgentFetches = null,
     /// The fetches whose network wakes this loop's sink (`wireFetches`).
     wired_fetches: ?*AgentFetches = null,
-    /// HTML 8.1.4.5: the agent's script reached its memory limit and the
-    /// engine killed it (the host's AgentHost.memory_limit_exceeded, set by
-    /// HostHooks.scriptExceededMemoryLimit; GH #418). Once it is set the
-    /// loop runs nothing more - no task, timer, engine task or rendering
-    /// step - and waits for nothing: read after every task and checkpoint
-    /// and before every wait (`agentKilled`), so a killed script that unwinds
-    /// into a turn ends the turn at once and the host's spin sees the crash
-    /// (Browser.crashed). What is still queued goes with the loop's end,
-    /// dropped. Null for a loop whose host keeps no such flag.
-    memory_limit_exceeded: ?*const std.atomic.Value(bool) = null,
+    /// The agent is killed for good (the host's AgentHost.killed): HTML
+    /// 8.1.4.5, its script reached its memory limit and the engine killed it
+    /// (HostHooks.scriptExceededMemoryLimit; GH #418) - or its host ended it
+    /// at shutdown (engine.killAgent, BrowserHost.endPages; GH #161), as a
+    /// browser terminates a renderer. Once it is set the loop runs nothing
+    /// more - no task, timer, engine task or rendering step - and waits for
+    /// nothing: read after every task and checkpoint and before every wait
+    /// (`agentKilled`), so a killed script that unwinds into a turn ends the
+    /// turn at once and the host's spin sees it (error.RendererCrashed; only
+    /// the memory limit is a crash, Browser.crashed). What is still queued
+    /// goes with the loop's end, dropped. Null for a loop whose host keeps
+    /// no such flag.
+    agent_killed: ?*const std.atomic.Value(bool) = null,
     /// A timer callback's script killed the agent, as `afterTimerTask`'s
     /// check found: the timer poll running now stops (`killedAfterTimer`
     /// reads it, so a callback costs one load of the flag; GH #418).
@@ -324,20 +328,6 @@ pub const EventLoop = struct {
     /// turn). Its own record, read by tests: an idle loop's count says
     /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
     turns: u64 = 0,
-
-    /// Whether a turn that finds nothing to do sleeps until the loop's next
-    /// wake-up (step 4, `waitCapMs`) instead of at most a millisecond. Set
-    /// by a driver whose goal moves only with the loop's tasks and posts:
-    /// BrowserHost's thread (readiness waits, the stop command) - every
-    /// Browser of a CDP or MCP browser context, a WebDriver session, an
-    /// embedder (GH #138: an idle one turned a thousand times a second).
-    /// TEMPORARY: the console (tools/repl.zig) turns its loop for a goal it
-    /// polls between turns - two looks after an input it ran itself, its
-    /// deadlines - which no task moves, so its loop, the WPT runner's and
-    /// the tests' bounded polls keep the millisecond turn until those goals
-    /// are tasks, posts or deadlines and every loop sleeps (queue 300, GH
-    /// #201).
-    sleeps_when_idle: bool = false,
 
     /// A test's seam between the turn's look and step 4's wait: called with
     /// the wait the turn is about to make, on the loop's thread, where a
@@ -1003,18 +993,23 @@ pub const EventLoop = struct {
         // caller, which may be waiting for what that work did, hears of it
         // within the millisecond it always did - and while something the
         // turn moves may be ready without a word to the sink (`waitCapMs`:
-        // the fetches in flight, the engine's background work). A turn of a
-        // loop that sleeps when idle (`sleeps_when_idle`: BrowserHost's) that
+        // the fetches in flight, the engine's background work). A turn that
         // found nothing to do otherwise sleeps until its next wake-up, as
-        // Chromium's pump sleeps with
-        // no delayed work (MessagePumpDefault::Run: event_.Wait()) and as
-        // this Browser's workers' loops sleep (html/worker_event_loop.zig
-        // `waitBound`). Capped always, an idle Browser - one whose tabs
-        // were all closed, or whose only tab is an idle about:blank - turned
-        // a thousand times a second for as long as it lived, each turn
-        // running the heap's decommit pass: about 2.5% of a core per
-        // Browser, and an MCP session's eight contexts used 9.6% of the CPU
-        // doing nothing (GH #138).
+        // Chromium's pump sleeps with no delayed work
+        // (MessagePumpDefault::Run: event_.Wait()) and as this Browser's
+        // workers' loops sleep (html/worker_event_loop.zig `waitBound`).
+        // Capped always, an idle Browser - one whose tabs were all closed,
+        // or whose only tab is an idle about:blank - turned a thousand times
+        // a second for as long as it lived, each turn running the heap's
+        // decommit pass: about 2.5% of a core per Browser, and an MCP
+        // session's eight contexts used 9.6% of the CPU doing nothing (GH
+        // #138). Every loop sleeps, whoever drives it (GH #201): a driver
+        // whose goal changes with no task - the console's look after an
+        // input, its deadlines - makes that change a task, a post or a
+        // deadline of its own (Context.SpinGoal.next_look), which bounds
+        // the wait; it never turns the loop to find out. The console kept
+        // the millisecond turn until then: about 2.5% of a core at its
+        // prompt.
         //
         // A timer due in under a millisecond is waited for too, to the
         // nanosecond (`untilNextTimerNs`), as every browser's loop waits for
@@ -1030,7 +1025,7 @@ pub const EventLoop = struct {
         // just burned a millisecond, so a task posted to this loop right
         // after one of its timers waited for it while the poster's thread
         // ran at once (tests/html/rep2_window_wake_test.zig).
-        const wait_cap_ms = if (did_work or !self.sleeps_when_idle) TimerManager.max_block_ms else self.waitCapMs();
+        const wait_cap_ms = if (did_work) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
             // After each timer's task, its end and its task boundary
             // (`afterTimerTask`), then whether its script killed the agent:
@@ -1400,9 +1395,10 @@ pub const EventLoop = struct {
     }
 
     /// Whether the loop's agent is killed - its script reached its memory
-    /// limit (`memory_limit_exceeded`): one load, at every task boundary.
+    /// limit, or its host ended it (`agent_killed`): one load, at every task
+    /// boundary.
     pub inline fn agentKilled(self: *const Self) bool {
-        const flag = self.memory_limit_exceeded orelse return false;
+        const flag = self.agent_killed orelse return false;
         return flag.load(.acquire);
     }
 
@@ -3098,7 +3094,7 @@ test "a posted batch drops its rest once a task in it kills the agent: none of i
     var loop = try testLoop();
     defer loop.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
-    loop.memory_limit_exceeded = &killed;
+    loop.agent_killed = &killed;
     var log: std.ArrayListUnmanaged(u8) = .empty;
     defer log.deinit(testing.allocator);
     var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
@@ -3119,7 +3115,7 @@ test "the steps between tasks stop once one of them kills the agent: the urgent 
     var loop = try testLoop();
     defer loop.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
-    loop.memory_limit_exceeded = &killed;
+    loop.agent_killed = &killed;
     var log: std.ArrayListUnmanaged(u8) = .empty;
     defer log.deinit(testing.allocator);
     var a: Killer = .{ .ordered = .{ .log = &log, .name = 'a' }, .killed = &killed };
@@ -3139,7 +3135,7 @@ test "a timer callback that kills the agent ends the poll: no urgent post runs a
     var loop = try testLoop();
     defer loop.deinit();
     var killed: std.atomic.Value(bool) = .init(false);
-    loop.memory_limit_exceeded = &killed;
+    loop.agent_killed = &killed;
     const timers = try TimerManager.init(testing.allocator);
     defer timers.deinit();
     var log: std.ArrayListUnmanaged(u8) = .empty;

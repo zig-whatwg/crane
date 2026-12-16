@@ -1780,12 +1780,22 @@ fn clearTimer(realm: runtime.Context, id: i32) void {
     unregisterTimerContext(realm, @intCast(id));
 }
 
-/// Context type for determining which globals to register
 /// The condition `spinEventLoopUntil` waits for: `met(context)` is asked
 /// between turns of the event loop. It must not run script.
+///
+/// An idle loop sleeps until its next timer, idle period, engine task or
+/// post (EventLoop.runOnceBlocking step 4; GH #138, #201), so what changes
+/// the goal must be one of those - a task, a post from another thread, a
+/// deadline - or the spin is not woken to see it. A goal that changes at a
+/// time of its own, with no task to say so - the console's deadline for an
+/// evaluation, for a page's load - names that time: `next_look(context)`,
+/// the platform monotonic time (ns) by which the goal must be asked again,
+/// or null for none. Each turn waits no longer than it; a time already
+/// passed makes the next turn a non-blocking one.
 pub const SpinGoal = struct {
     context: *anyopaque,
     met: *const fn (context: *anyopaque) bool,
+    next_look: ?*const fn (context: *anyopaque) ?u64 = null,
 };
 
 /// How `spinEventLoopUntil` ended.
@@ -1815,7 +1825,15 @@ pub fn spinEventLoopUntil(event_loop: *EventLoop, goal: SpinGoal, timeout_ms: u6
         if (event_loop.agentKilled()) return error.RendererCrashed;
         const now_ns = platform.monotonicNow().ns;
         if (now_ns >= deadline_ns) return .timed_out;
-        _ = event_loop.runOnceBlocking(std.math.divCeil(u64, deadline_ns - now_ns, std.time.ns_per_ms) catch 1);
+        // The turn waits until the spin's deadline or the goal's own next
+        // look, whichever is first (`SpinGoal.next_look`): an idle loop
+        // sleeps until then, unless a task, a post or a timer comes first.
+        var until_ns = deadline_ns;
+        if (goal.next_look) |next_look| if (next_look(goal.context)) |at| {
+            until_ns = @min(until_ns, at);
+        };
+        const wait_ms: u64 = if (until_ns <= now_ns) 0 else std.math.divCeil(u64, until_ns - now_ns, std.time.ns_per_ms) catch 1;
+        _ = event_loop.runOnceBlocking(wait_ms);
     }
 }
 
