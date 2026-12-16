@@ -638,6 +638,9 @@ fn testReport(_: *anyopaque, _: *const fetch.internal.CspViolation) void {}
 fn testRoute(_: *anyopaque, _: *const fetch.internal.InternalRequest) ?*fetch.internal.document_resources.Entry {
     return null;
 }
+fn testConsume(_: *anyopaque, _: *const fetch.internal.InternalRequest, _: bool) ?*fetch.internal.document_resources.Entry {
+    return null;
+}
 fn testIntegrityReport(_: *anyopaque, _: *const fetch.internal.request.IntegrityViolation) void {}
 fn testCoepReport(_: *anyopaque, _: *const fetch.internal.request.CoepViolation) void {}
 
@@ -649,7 +652,7 @@ test "State - setClient keeps every field of the client it does not copy: the do
     var global: u8 = 0;
     try state.setClient(.{
         .has_cross_site_ancestor = true,
-        .document_resources = .{ .context = &document, .consume = &testRoute, .register = &testRoute },
+        .document_resources = .{ .context = &document, .consume = &testConsume, .register = &testRoute },
         .integrity_violation_reporter = .{ .context = &global, .report = &testIntegrityReport },
         .coep_violation_reporter = .{ .context = &global, .report = &testCoepReport },
     });

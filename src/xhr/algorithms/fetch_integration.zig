@@ -324,6 +324,9 @@ test "createRequest - same-origin credentials by default, and no body arm for an
 fn testRoute(_: *anyopaque, _: *const InternalRequest) ?*fetch_mod.internal.document_resources.Entry {
     return null;
 }
+fn testConsume(_: *anyopaque, _: *const InternalRequest, _: bool) ?*fetch_mod.internal.document_resources.Entry {
+    return null;
+}
 
 test "createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395)" {
     const allocator = std.testing.allocator;
@@ -334,7 +337,7 @@ test "createRequest - the request reaches its Window client's document's preload
     state.request_method = try allocator.dupe(u8, "GET");
     state.request_url = try allocator.dupe(u8, "http://example.com/preload/resources/dummy.xml");
     var document: u8 = 0;
-    try state.setClient(.{ .origin = "http://example.com", .document_resources = .{ .context = &document, .consume = &testRoute, .register = &testRoute } });
+    try state.setClient(.{ .origin = "http://example.com", .document_resources = .{ .context = &document, .consume = &testConsume, .register = &testRoute } });
 
     const request = try createRequest(allocator, &state, null);
     defer request.deinit();

@@ -217,6 +217,14 @@ pub const FetchJob = struct {
     /// The client takes the response with its whole body (AsyncFetch.start):
     /// only such a response is kept for the document.
     keeps_whole_body: bool = false,
+    /// The driver can wait for a preloaded response candidate still pending
+    /// (the `.document_resource` step): AsyncFetch's can, on the event loop
+    /// that brings the candidate's response; the blocking driver (fetch.zig:
+    /// a synchronous XHR) cannot, since nothing on its thread runs until it
+    /// returns. Fetch step 11 tells the document's route (`Route.consume`).
+    /// False unless the driver says it can: a driver that cannot wait is the
+    /// answer that never hangs.
+    can_wait_for_document_resource: bool = false,
     /// The entry this fetch filled was upgraded to render-blocking before it
     /// was let go (`upgradesRenderBlocking`).
     render_blocking_upgraded: bool = false,
@@ -1025,7 +1033,7 @@ pub const FetchJob = struct {
         const route = self.request.document_resources orelse return;
         self.request.document_resources = null;
         if (!document_resources.step11Applies(self.request)) return;
-        if (route.consume(route.context, self.request)) |entry| {
+        if (route.consume(route.context, self.request, true)) |entry| {
             self.document_entry = entry;
             return;
         }
@@ -2210,14 +2218,23 @@ fn testAnswer(status: u16) NetworkResponse {
 const TestDocument = struct {
     entry: ?*document_resources.Entry = null,
     preload: bool = false,
+    /// What the last consumer said of waiting (`Route.consume`).
+    offered_can_wait: ?bool = null,
+    /// Answer a pending entry to a consumer that cannot wait, as no route of
+    /// Crane's does: the blocking driver's fallback for one that would.
+    answers_pending_anyway: bool = false,
 
     fn route(self: *TestDocument) internal_request.DocumentResourcesRoute {
         return .{ .context = self, .consume = consume, .register = register };
     }
 
-    fn consume(context: *anyopaque, request: *const InternalRequest) ?*document_resources.Entry {
+    fn consume(context: *anyopaque, request: *const InternalRequest, can_wait: bool) ?*document_resources.Entry {
         const self: *TestDocument = @ptrCast(@alignCast(context));
+        self.offered_can_wait = can_wait;
         const entry = self.entry orelse return null;
+        // A consumer that cannot wait leaves a pending entry where it is
+        // (dom.document_resources `consume`).
+        if (!can_wait and entry.state == .pending and !self.answers_pending_anyway) return null;
         if (request.render_blocking and entry.state == .pending) entry.upgrade_render_blocking = true;
         return entry.retain();
     }
@@ -2266,6 +2283,7 @@ test "Fetch step 11: a preload's response answers a later request of its key, wi
     sheet.render_blocking = true;
     const consumer = try FetchJob.create(allocator, sheet, false, .{});
     defer consumer.destroy();
+    consumer.can_wait_for_document_resource = true;
     try std.testing.expect(try consumer.start() == .document_resource);
     try std.testing.expect(!consumer.documentResourceReady());
 
@@ -2302,6 +2320,7 @@ test "a request whose candidate's fetch went with no response fetches the resour
     defer second.deinit();
     const consumer = try FetchJob.create(allocator, second, false, .{});
     defer consumer.destroy();
+    consumer.can_wait_for_document_resource = true;
     try std.testing.expect(try consumer.start() == .document_resource);
     // The first fetch is terminated (its element removed): no response.
     producer.destroy();
@@ -2314,9 +2333,26 @@ test "a request whose candidate's fetch went with no response fetches the resour
     try std.testing.expectEqual(@as(usize, 1), reports.count);
 }
 
-test "the blocking driver does not wait for a pending candidate: it fetches" {
+test "a job that cannot wait tells Fetch step 11 so, leaves a pending candidate to its document and fetches (GH #395)" {
     const allocator = std.testing.allocator;
     var document: TestDocument = .{};
+    defer document.deinit();
+    var reports: TestTimingReports = .{};
+    document.entry = try document_resources.Entry.create(allocator, true);
+    const request = try documentRequest(&document, &reports);
+    defer request.deinit();
+    // The blocking driver's job (fetch.zig): it has not said it can wait.
+    const job = try FetchJob.create(allocator, request, false, .{});
+    defer job.destroy();
+    try std.testing.expect(try job.start() == .network);
+    try std.testing.expectEqual(@as(?bool, false), document.offered_can_wait);
+    // The candidate is still its document's, for a consumer that can wait.
+    try std.testing.expectEqual(@as(u32, 1), document.entry.?.refs);
+}
+
+test "the blocking driver does not wait for a pending candidate a route answers anyway: it fetches" {
+    const allocator = std.testing.allocator;
+    var document: TestDocument = .{ .answers_pending_anyway = true };
     defer document.deinit();
     var reports: TestTimingReports = .{};
     document.entry = try document_resources.Entry.create(allocator, false);
