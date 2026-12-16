@@ -32,7 +32,6 @@ test "crane_tab_evaluate: values, len bytes of source, a throw, an awaited promi
 }
 
 test "an awaited promise that never settles is CRANE_ERR_TIMEOUT, and the tab answers on" {
-    // 30 s: crane_tab_evaluate's limit is fixed in the library (GitHub #545).
     try run(&crane_c_case_tabs_evaluate_timeout);
 }
 
