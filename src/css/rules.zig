@@ -40,6 +40,36 @@ pub const Declaration = struct {
     /// The value's component values, serialized, without `!important`.
     value: []u8,
     important: bool,
+    /// Where it stands in the parsed text, for a parse that asks
+    /// (`parseStyleSheetSource`): from its name to the end of its value,
+    /// and the `;` after it when there is one. Empty otherwise.
+    source: SourceRange = .{},
+};
+
+/// Byte offsets into the text a parse read: `start` inclusive, `end`
+/// exclusive.
+pub const SourceRange = struct {
+    start: u32 = 0,
+    end: u32 = 0,
+};
+
+/// Where a rule stands in the text a parse read, for a parse that asks for
+/// source ranges (`parseStyleSheetSource`): Blink's CSSParserObserver
+/// (third_party/blink/renderer/core/inspector/inspector_css_parser_observer.cc
+/// at Chrome 157.0.8103.78: StartRuleHeader, EndRuleHeader, ObserveSelector,
+/// StartRuleBody, EndRuleBody), which DevTools' CSS domain reads source
+/// ranges from. Empty for every other parse.
+pub const RuleSource = struct {
+    /// From the at-keyword or the prelude's first token to the prelude's
+    /// end, the whitespace before its `{` or `;` left out.
+    header: SourceRange = .{},
+    /// A qualified rule's prelude split at its top-level commas: each
+    /// part from its first token to its last.
+    selectors: []SourceRange = &.{},
+    /// From after the `{` to the `}` (or the end of the text). A
+    /// declaration run's (`.declarations`): its first declaration's start to
+    /// its last's end.
+    body: SourceRange = .{},
 };
 
 /// A parsed rule or a declaration run within a style/group block.
@@ -58,6 +88,8 @@ pub const Rule = struct {
     /// A style rule's first declaration run lives in `declarations`; later
     /// runs are children of kind `declarations` (CSS Syntax 3 section 5.5.4).
     children: []Rule = &.{},
+    /// Where it stands in the parsed text, for a parse that asks.
+    source: RuleSource = .{},
 
     pub const Kind = enum { qualified, at_rule, declarations };
 
@@ -76,6 +108,7 @@ pub const Rule = struct {
         allocator.free(self.declarations);
         for (self.children) |*child| child.deinit(allocator);
         allocator.free(self.children);
+        allocator.free(self.source.selectors);
     }
 };
 
@@ -139,17 +172,21 @@ fn isGroupRule(name: []const u8) bool {
     return false;
 }
 
-/// CSS Syntax "parse a list of declarations" (a style attribute's value,
-/// CSSOM's cssText): "consume a block's contents" of `text`, the
-/// declarations only. Owned: `freeDeclarationList`.
+/// CSS Syntax 3 section 5.4.5 "parse a list of declarations" of `text`: a
+/// style attribute's value, CSSOM's cssText - "parse a CSS declaration
+/// block" is this algorithm again since w3c/csswg-drafts 5823c7a7c3
+/// (2026-10-13), not "parse a block's contents": nested rules are no part of
+/// it, so a rule, or a stray `}`, is the remnants of a bad declaration up to
+/// the next `;` (css/cssom/style-set-cssText.html; Chrome, Firefox and Safari
+/// 3/3). Owned: `freeDeclarationList`.
 pub fn parseDeclarationList(allocator: Allocator, text: []const u8) Allocator.Error![]Declaration {
     // A pending value cut off by the end of a declaration list keeps its
     // authored text, unclosed (integrator probe 1026b: Chrome and Safari
     // read style.cssText = 'color: var(--x' back as "var(--x"; Firefox
     // closes it - golden rule 2, the majority). A style sheet's text still
     // closes it (declarationFrom).
-    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false };
-    return parser.consumeDeclarationList();
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .top_level_declarations = true };
+    return parser.consumeListOfDeclarations();
 }
 
 pub fn freeDeclarationList(allocator: Allocator, declarations: []Declaration) void {
@@ -212,11 +249,16 @@ pub fn closerOf(opener: tokenizer.TokenType) tokenizer.TokenType {
 pub const Rules = struct {
     allocator: Allocator,
     items: []Rule,
+    /// Every comment of the text, in order, for a parse that asks for
+    /// source ranges (`parseStyleSheetSource`); empty otherwise.
+    comments: []SourceRange = &.{},
 
     pub fn deinit(self: *Rules) void {
         for (self.items) |*rule| rule.deinit(self.allocator);
         self.allocator.free(self.items);
         self.items = &.{};
+        self.allocator.free(self.comments);
+        self.comments = &.{};
     }
 };
 
@@ -227,6 +269,99 @@ pub const Rules = struct {
 /// an at-rule's grammar - which is the caller's.
 pub fn parseStyleSheetContents(allocator: Allocator, text: []const u8) Allocator.Error!Rules {
     var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text) };
+    return consumeStyleSheetContents(&parser);
+}
+
+/// "Parse a stylesheet's contents" as `parseStyleSheetContents` does, with
+/// each rule's and declaration's source range and every comment of the
+/// text recorded: the text DevTools' CSS domain shows ranges in. Blink
+/// parses a sheet's text again with a CSSParserObserver for it
+/// (InspectorStyleSheet::ParseText, Chrome 157.0.8103.78). Owned: `deinit`.
+pub fn parseStyleSheetSource(allocator: Allocator, text: []const u8) Allocator.Error!Rules {
+    var log: CommentLog = .{ .allocator = allocator };
+    defer log.deinit();
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .observe = true, .comments = &log };
+    var rules = try consumeStyleSheetContents(&parser);
+    errdefer rules.deinit();
+    if (log.failed) return error.OutOfMemory;
+    rules.comments = try commentRanges(allocator, log.ranges.items);
+    return rules;
+}
+
+/// A declaration list with source ranges (`parseDeclarationListSource`).
+/// Owned: `deinit`.
+pub const DeclarationListSource = struct {
+    allocator: Allocator,
+    declarations: []Declaration,
+    /// Every comment of the text, in order.
+    comments: []SourceRange,
+
+    pub fn deinit(self: *DeclarationListSource) void {
+        freeDeclarations(self.allocator, self.declarations);
+        self.allocator.free(self.comments);
+        self.* = undefined;
+    }
+};
+
+/// "Parse a list of declarations" (a style attribute's value) as
+/// `parseDeclarationList` does, each declaration's source range and every
+/// comment recorded (Blink: CSSParser::ParseDeclarationListForInspector).
+pub fn parseDeclarationListSource(allocator: Allocator, text: []const u8) Allocator.Error!DeclarationListSource {
+    var log: CommentLog = .{ .allocator = allocator };
+    defer log.deinit();
+    var parser: Parser = .{ .allocator = allocator, .tokens = Tokenizer.init(text), .close_at_eof = false, .top_level_declarations = true, .observe = true, .comments = &log };
+    const declarations = try parser.consumeListOfDeclarations();
+    errdefer freeDeclarations(allocator, declarations);
+    if (log.failed) return error.OutOfMemory;
+    return .{ .allocator = allocator, .declarations = declarations, .comments = try commentRanges(allocator, log.ranges.items) };
+}
+
+/// The comments a source parse met, as byte ranges of its input, in order
+/// (Blink's CSSParserObserver::ObserveComment). The parser records them, not
+/// the tokenizer: the tokenizer is every value parse's (properties.Stream
+/// holds one), and only this parse asks. A parser that rewinds its tokens (a
+/// declaration that turned out to be a rule) meets some twice; each is kept
+/// once.
+const CommentLog = struct {
+    allocator: Allocator,
+    ranges: std.ArrayList([2]u32) = .empty,
+    /// An append failed: the parse that owns the log reports OutOfMemory.
+    failed: bool = false,
+
+    fn deinit(self: *CommentLog) void {
+        self.ranges.deinit(self.allocator);
+    }
+
+    /// The comments in `input[from..to]`, where the tokenizer stood at
+    /// `from` before it consumed a token and at `to` after: "consume a
+    /// token" first consumes comments - each `/*` through the next `*/`, or
+    /// to the end of the input (CSS Syntax 3 section 4.3.2) - so the comments
+    /// it skipped are the ones that start at `from`, back to back.
+    fn recordBefore(self: *CommentLog, input: []const u8, from: usize, to: usize) void {
+        var at = from;
+        while (at < to and at + 1 < input.len and input[at] == '/' and input[at + 1] == '*') {
+            const end = if (std.mem.indexOfPos(u8, input, at + 2, "*/")) |close| close + 2 else input.len;
+            self.record(at, end);
+            at = end;
+        }
+    }
+
+    fn record(self: *CommentLog, start: usize, end: usize) void {
+        if (self.ranges.items.len != 0 and self.ranges.items[self.ranges.items.len - 1][0] >= start) return;
+        self.ranges.append(self.allocator, .{ @intCast(start), @intCast(end) }) catch {
+            self.failed = true;
+        };
+    }
+};
+
+fn commentRanges(allocator: Allocator, ranges: []const [2]u32) Allocator.Error![]SourceRange {
+    const out = try allocator.alloc(SourceRange, ranges.len);
+    for (ranges, out) |r, *o| o.* = .{ .start = r[0], .end = r[1] };
+    return out;
+}
+
+fn consumeStyleSheetContents(parser: *Parser) Allocator.Error!Rules {
+    const allocator = parser.allocator;
     var rules: std.ArrayList(Rule) = .empty;
     errdefer {
         for (rules.items) |*rule| rule.deinit(allocator);
@@ -257,6 +392,20 @@ pub fn parseStyleSheetContents(allocator: Allocator, text: []const u8) Allocator
     }
     return .{ .allocator = allocator, .items = try rules.toOwnedSlice(allocator) };
 }
+
+/// Byte offsets of the prelude's top-level selectors, as they are
+/// consumed (`Parser.observe`).
+const SelectorRanges = struct {
+    list: std.ArrayList(SourceRange) = .empty,
+    start: ?u32 = null,
+    end: u32 = 0,
+
+    fn close(self: *SelectorRanges, allocator: Allocator) Allocator.Error!void {
+        const start = self.start orelse return;
+        try self.list.append(allocator, .{ .start = start, .end = @max(start, self.end) });
+        self.start = null;
+    }
+};
 
 /// CSS Syntax "parse a rule" from `text`: exactly one rule, with only
 /// whitespace around it - null is the syntax error (nothing, or more than
@@ -315,11 +464,59 @@ const Parser = struct {
     /// tokens there (substitution.closeAtEof): a style sheet's, not a
     /// declaration list's (parseDeclarationList). Other values always do.
     close_at_eof: bool = true,
+    /// Whether declarations are consumed with Syntax 5.5.6's `nested` false:
+    /// a declaration list's top level (parseDeclarationList), where a `}`
+    /// ends nothing and a bad declaration consumes its remnants itself.
+    top_level_declarations: bool = false,
     /// The rule blocks open where the parse is (`max_nested_blocks`).
     depth: usize = 0,
     /// The most blocks one component value consumed since `consumeQualified`
     /// started its prelude opened one inside another.
     deepest: usize = 0,
+    /// Record each rule's and declaration's source range
+    /// (`parseStyleSheetSource`, `parseDeclarationListSource`).
+    observe: bool = false,
+    /// Where those parses record the comments the tokenizer skips.
+    comments: ?*CommentLog = null,
+
+    /// `token`'s offset in the input (the end of the input for EOF). A
+    /// token's value is a slice of the input, after the "@" of an
+    /// at-keyword.
+    fn offsetOf(self: *const Parser, token: Token) u32 {
+        if (token.token_type == .eof) return @intCast(self.tokens.input.len);
+        const at: u32 = @intCast(@intFromPtr(token.value.ptr) - @intFromPtr(self.tokens.input.ptr));
+        return if (token.token_type == .at_keyword) at - 1 else at;
+    }
+
+    /// `end` moved back over the whitespace before it, not past `start`
+    /// (Blink's SetRuleHeaderEnd trims HTML spaces).
+    fn trimBack(self: *const Parser, start: u32, end: u32) u32 {
+        var at = end;
+        while (at > start and std.ascii.isWhitespace(self.tokens.input[at - 1])) at -= 1;
+        return at;
+    }
+
+    /// Where the tokens consumed so far end: the peeked token's start when
+    /// one is peeked, else the tokenizer's position.
+    fn consumedEnd(self: *const Parser) u32 {
+        if (self.peeked) |token| return self.offsetOf(token);
+        return @intCast(self.tokens.pos);
+    }
+
+    /// Where the block just consumed ends: its `}` - consumed last - or the
+    /// end of the input.
+    fn blockEnd(self: *const Parser) u32 {
+        if (self.peeked) |token| return self.offsetOf(token);
+        return @intCast(self.tokens.pos -| 1);
+    }
+
+    /// A declaration that started at `start` and was just consumed: to its
+    /// `;` included when it ended at one (consumed), else to its last token
+    /// (Blink's ObserveProperty range).
+    fn declarationSource(self: *const Parser, start: u32) SourceRange {
+        if (self.peeked == null) return .{ .start = start, .end = @intCast(self.tokens.pos) };
+        return .{ .start = start, .end = self.trimBack(start, self.consumedEnd()) };
+    }
 
     /// Enter a rule or declaration block whose "{" was just consumed, or -
     /// at `max_nested_blocks` - leave it unentered (false): its contents are
@@ -335,13 +532,22 @@ const Parser = struct {
             self.peeked = null;
             return token;
         }
-        return self.tokens.next();
+        return self.consumeToken();
     }
 
     fn peek(self: *Parser) Token {
         if (self.peeked) |token| return token;
-        const token = self.tokens.next();
+        const token = self.consumeToken();
         self.peeked = token;
+        return token;
+    }
+
+    /// The tokenizer's next token, the comments before it recorded when the
+    /// parse asks for them.
+    fn consumeToken(self: *Parser) Token {
+        const from = self.tokens.pos;
+        const token = self.tokens.next();
+        if (self.comments) |log| log.recordBefore(self.tokens.input, from, self.tokens.pos);
         return token;
     }
 
@@ -351,6 +557,12 @@ const Parser = struct {
     /// dropped, and its block's contents are left for the enclosing block.
     fn consumeAtRule(self: *Parser, nested: bool) Allocator.Error!?Rule {
         const keyword = self.next();
+        // Blink's StartRuleHeader for an at-rule: its prelude's first token,
+        // the at-keyword and the whitespace after it left out.
+        const header_start = if (self.observe) header: {
+            while (self.peek().token_type == .whitespace) _ = self.next();
+            break :header self.offsetOf(self.peek());
+        } else 0;
         const name = try tokenizer.decode(self.allocator, keyword.value);
         errdefer self.allocator.free(name);
         _ = std.ascii.lowerString(name, name);
@@ -358,7 +570,8 @@ const Parser = struct {
         // style features keep authored source. Token payloads cannot
         // recover function/url starts, so bound it by stream positions.
         const authored_prelude = std.mem.eql(u8, name, "container");
-        const prelude_start = self.tokens.pos;
+        // (A parse that observes has peeked the prelude's first token.)
+        const prelude_start: usize = if (self.peeked) |t| self.offsetOf(t) else self.tokens.pos;
         var prelude_end = prelude_start;
         var prelude: Serializer = .{ .allocator = self.allocator };
         errdefer prelude.deinit();
@@ -443,6 +656,12 @@ const Parser = struct {
             prelude.deinit();
             break :blk owned;
         } else try prelude.finish();
+        var source: RuleSource = .{};
+        if (self.observe) {
+            const end: u32 = @intCast(prelude_end);
+            source.header = .{ .start = header_start, .end = self.trimBack(header_start, end) };
+            source.body = if (has_block) .{ .start = end + 1, .end = self.blockEnd() } else .{ .start = end, .end = end };
+        }
         return .{
             .kind = .at_rule,
             .name = name,
@@ -450,6 +669,7 @@ const Parser = struct {
             .declarations = declarations,
             .has_block = has_block,
             .children = children,
+            .source = source,
         };
     }
 
@@ -612,9 +832,12 @@ const Parser = struct {
                 else => {
                     const mark = self.markStream();
                     if (token.token_type == .ident) {
-                        if (try self.consumeDeclaration()) |declaration| {
+                        const start = if (self.observe) self.offsetOf(token) else 0;
+                        if (try self.consumeDeclaration()) |parsed| {
+                            var declaration = parsed;
                             errdefer self.allocator.free(declaration.name);
                             errdefer self.allocator.free(declaration.value);
+                            if (self.observe) declaration.source = self.declarationSource(start);
                             try declarations.append(self.allocator, declaration);
                             continue;
                         }
@@ -647,6 +870,13 @@ const Parser = struct {
             .prelude = &.{},
             .declarations = owned,
             .has_block = false,
+            // Blink's ObserveNestedDeclarations: the run's body is its
+            // first declaration's start to its last's end, its header
+            // empty at that start.
+            .source = if (self.observe) .{
+                .header = .{ .start = owned[0].source.start, .end = owned[0].source.start },
+                .body = .{ .start = owned[0].source.start, .end = owned[owned.len - 1].source.end },
+            } else .{},
         });
     }
 
@@ -660,6 +890,9 @@ const Parser = struct {
         var prelude: Serializer = .{ .allocator = self.allocator };
         defer prelude.deinit();
         self.deepest = 0;
+        const header_start = if (self.observe) self.offsetOf(self.peek()) else 0;
+        var selectors: SelectorRanges = .{};
+        defer selectors.list.deinit(self.allocator);
         while (true) {
             const token = self.peek();
             switch (token.token_type) {
@@ -669,7 +902,7 @@ const Parser = struct {
                 .left_brace => {
                     if (try customPropertyPrelude(self.allocator, prelude.out.items)) {
                         if (nested) {
-                            try self.consumeBadDeclaration();
+                            try self.consumeBadDeclaration(true);
                         } else {
                             _ = self.next();
                             try self.skipBlock(.right_brace);
@@ -688,9 +921,18 @@ const Parser = struct {
                     }
                     if (!self.enterBlock()) return null;
                     defer self.depth -= 1;
+                    const brace = if (self.observe) self.offsetOf(token) else 0;
                     const contents = try self.consumeBlockContents(true);
                     errdefer freeDeclarations(self.allocator, contents.declarations);
                     errdefer freeRules(self.allocator, contents.children);
+                    var source: RuleSource = .{};
+                    if (self.observe) {
+                        source.header = .{ .start = header_start, .end = self.trimBack(header_start, brace) };
+                        source.body = .{ .start = brace + 1, .end = self.blockEnd() };
+                        try selectors.close(self.allocator);
+                        source.selectors = try selectors.list.toOwnedSlice(self.allocator);
+                    }
+                    errdefer self.allocator.free(source.selectors);
                     const text = try prelude.finish();
                     return .{
                         .kind = .qualified,
@@ -699,19 +941,36 @@ const Parser = struct {
                         .declarations = contents.declarations,
                         .children = contents.children,
                         .has_block = true,
+                        .source = source,
                     };
                 },
-                else => try self.consumeComponentValue(&prelude),
+                else => {
+                    // Blink's ObserveSelector: each top-level selector of
+                    // the list, from its first token to its last.
+                    if (self.observe) switch (token.token_type) {
+                        .comma => try selectors.close(self.allocator),
+                        .whitespace => {},
+                        else => if (selectors.start == null) {
+                            selectors.start = self.offsetOf(token);
+                        },
+                    };
+                    try self.consumeComponentValue(&prelude);
+                    if (self.observe and token.token_type != .whitespace and token.token_type != .comma) selectors.end = self.consumedEnd();
+                },
             }
         }
     }
 
-    /// Syntax 5.5.6's remnants, nested=true. A bad custom declaration
-    /// consumes its entire value; a brace in it cannot reveal a new rule.
-    fn consumeBadDeclaration(self: *Parser) Allocator.Error!void {
+    /// Syntax 5.5.6's "consume the remnants of a bad declaration", given
+    /// `nested`. A bad custom declaration consumes its entire value; a brace
+    /// in it cannot reveal a new rule. Not nested, a `}` is discarded.
+    fn consumeBadDeclaration(self: *Parser, nested: bool) Allocator.Error!void {
         var sink = Serializer{ .allocator = self.allocator, .discard = true };
         while (true) switch (self.peek().token_type) {
-            .eof, .right_brace => return,
+            .eof => return,
+            .right_brace => if (nested) return else {
+                _ = self.next();
+            },
             .semicolon => {
                 _ = self.next();
                 return;
@@ -753,9 +1012,12 @@ const Parser = struct {
                     // with `;` as its stop token - dropped here.
                     if (token.token_type == .ident) {
                         const mark = self.markStream();
-                        if (try self.consumeDeclaration()) |declaration| {
+                        const start = if (self.observe) self.offsetOf(token) else 0;
+                        if (try self.consumeDeclaration()) |parsed| {
+                            var declaration = parsed;
                             errdefer self.allocator.free(declaration.name);
                             errdefer self.allocator.free(declaration.value);
+                            if (self.observe) declaration.source = self.declarationSource(start);
                             try declarations.append(self.allocator, declaration);
                             continue;
                         }
@@ -766,6 +1028,62 @@ const Parser = struct {
             }
         }
         return declarations.toOwnedSlice(self.allocator);
+    }
+
+    /// Syntax 5.4.5 step 3, "parse a list of declarations": at the top level,
+    /// whitespace and `;` discarded, an at-rule consumed and discarded, and
+    /// anything else "consume a declaration" with `nested` false - so what is
+    /// not one (a rule, a stray `}`) is consumed as the remnants of a bad
+    /// declaration, to the next `;`.
+    fn consumeListOfDeclarations(self: *Parser) Allocator.Error![]Declaration {
+        var declarations: std.ArrayList(Declaration) = .empty;
+        errdefer {
+            for (declarations.items) |d| {
+                self.allocator.free(d.name);
+                self.allocator.free(d.value);
+            }
+            declarations.deinit(self.allocator);
+        }
+        while (true) {
+            switch (self.peek().token_type) {
+                .eof => break,
+                .whitespace, .semicolon => _ = self.next(),
+                .at_keyword => try self.skipAtRule(),
+                // 5.5.6 step 1: not an <ident-token>, the remnants.
+                .ident => {
+                    const start = if (self.observe) self.offsetOf(self.peek()) else 0;
+                    if (try self.consumeDeclaration()) |parsed| {
+                        var declaration = parsed;
+                        errdefer self.allocator.free(declaration.name);
+                        errdefer self.allocator.free(declaration.value);
+                        if (self.observe) declaration.source = self.declarationSource(start);
+                        try declarations.append(self.allocator, declaration);
+                    }
+                },
+                else => try self.consumeBadDeclaration(false),
+            }
+        }
+        return declarations.toOwnedSlice(self.allocator);
+    }
+
+    /// Syntax 5.5.2 "consume an at-rule" with `nested` false, its result
+    /// discarded (5.4.5): it ends after a `;`, at EOF, or after its {}-block;
+    /// a `}` is one more token of its prelude.
+    fn skipAtRule(self: *Parser) Allocator.Error!void {
+        _ = self.next();
+        var sink: Serializer = .{ .allocator = self.allocator, .discard = true };
+        while (true) switch (self.peek().token_type) {
+            .eof => return,
+            .semicolon => {
+                _ = self.next();
+                return;
+            },
+            .left_brace => {
+                _ = self.next();
+                return self.skipBlock(.right_brace);
+            },
+            else => try self.consumeComponentValue(&sink),
+        };
     }
 
     const Mark = struct { tokens: Tokenizer, peeked: ?Token };
@@ -783,11 +1101,12 @@ const Parser = struct {
     /// (consumed), the block's `}` or EOF (left). Null - nothing - when they
     /// are no declaration.
     fn consumeDeclaration(self: *Parser) Allocator.Error!?Declaration {
-        // Syntax 3 §5.5.6 steps 1–3. Both callers restore their mark on
-        // failure, so a missing colon needs no scan of the remaining block.
+        // Syntax 3 §5.5.6 steps 1–3. A nested caller restores its mark on
+        // failure, so a missing colon needs no scan of the remaining block;
+        // a declaration list's top level consumes the remnants (badDeclaration).
         const name_token = self.next();
         while (self.peek().token_type == .whitespace) _ = self.next();
-        if (self.peek().token_type != .colon) return null;
+        if (self.peek().token_type != .colon) return self.badDeclaration();
         var list: std.ArrayList(Token) = .empty;
         defer list.deinit(self.allocator);
         try list.appendSlice(self.allocator, &.{ name_token, self.next() });
@@ -805,9 +1124,11 @@ const Parser = struct {
         var suffix: enum { none, bang, important } = .none;
         const source_end = while (true) {
             const t = self.peek();
+            // §5.5.7: nested, a `}` ends the value; at a declaration list's
+            // top level it is one more token of it.
+            if (t.token_type == .right_brace and !self.top_level_declarations) break self.tokens.pos - t.value.len;
             switch (t.token_type) {
                 .eof => break self.tokens.input.len,
-                .right_brace => break self.tokens.pos - t.value.len,
                 .semicolon => {
                     _ = self.next();
                     break self.tokens.pos - t.value.len;
@@ -820,26 +1141,26 @@ const Parser = struct {
                     if (!unrestricted) switch (t.token_type) {
                         .whitespace => {},
                         .left_brace => {
-                            if (other or suffix != .none) return null;
+                            if (other or suffix != .none) return self.badDeclaration();
                             block = true;
                         },
                         .right_bracket, .right_paren => {
                             // Preserve declarationFrom's treatment of
                             // unmatched closers; they do end !important.
-                            if (suffix != .none) return null;
+                            if (suffix != .none) return self.badDeclaration();
                         },
                         else => if (!block) {
                             other = true;
                         } else switch (suffix) {
                             .none => {
-                                if (t.token_type != .delim or !std.mem.eql(u8, t.value, "!")) return null;
+                                if (t.token_type != .delim or !std.mem.eql(u8, t.value, "!")) return self.badDeclaration();
                                 suffix = .bang;
                             },
                             .bang => {
-                                if (t.token_type != .ident or !tokenizer.nameEql(t.value, "important")) return null;
+                                if (t.token_type != .ident or !tokenizer.nameEql(t.value, "important")) return self.badDeclaration();
                                 suffix = .important;
                             },
-                            .important => return null,
+                            .important => return self.badDeclaration(),
                         },
                     };
                     try self.collectComponentValue(&list);
@@ -847,6 +1168,14 @@ const Parser = struct {
             }
         };
         return self.declarationFrom(list.items, source_end);
+    }
+
+    /// §5.5.6's "consume the remnants of a bad declaration ... and return
+    /// nothing": a nested caller restores its mark instead, so only a
+    /// declaration list's top level consumes them.
+    fn badDeclaration(self: *Parser) Allocator.Error!?Declaration {
+        if (self.top_level_declarations) try self.consumeBadDeclaration(false);
+        return null;
     }
 
     /// A nested "consume a qualified rule" with `;` as its stop token,
@@ -1581,4 +1910,17 @@ test "parseDeclarationList: a style attribute's declarations" {
     try std.testing.expectEqualStrings("2px", declarations[1].value);
     try std.testing.expect(declarations[1].important);
     try std.testing.expectEqualStrings("width", declarations[2].name);
+}
+
+test "parseDeclarationList: Syntax 5.4.5 - a rule or a stray } is the remnants of a bad declaration, to the next ;" {
+    // CSSOM "parse a CSS declaration block" is "parse a list of declarations"
+    // again (w3c/csswg-drafts 5823c7a7c3); css/cssom/style-set-cssText.html.
+    const declarations = try parseDeclarationList(std.testing.allocator, "color: olivedrab; &.d { color: peru; } color: green; background: red; @media screen { color: red; } width: 1px; } height: 2px; margin: 1px } padding: 2px; top: 3px");
+    defer freeDeclarationList(std.testing.allocator, declarations);
+    try std.testing.expectEqual(@as(usize, 5), declarations.len);
+    const names = [_][]const u8{ "color", "background", "width", "margin", "top" };
+    for (names, declarations) |name, declaration| try std.testing.expectEqualStrings(name, declaration.name);
+    try std.testing.expectEqualStrings("olivedrab", declarations[0].value);
+    // At the top level a } is one more token of the value (5.5.7, nested false).
+    try std.testing.expectEqualStrings("1px } padding: 2px", declarations[3].value);
 }

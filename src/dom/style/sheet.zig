@@ -153,6 +153,16 @@ pub const SheetRecord = struct {
     contents_version: u64 = 1,
     /// The CSSStyleSheet object made for this sheet.
     object: ObjectLink = .{},
+    /// The number DevTools names this sheet by (its CSS.StyleSheetId,
+    /// "style-sheet-<process>-<n>": src/devtools/style_sheet_ids.zig), given
+    /// the first time DevTools names it; 0 until then. Blink keeps it in a
+    /// WeakIdentifierMap over the CSSStyleSheet (IdentifiersFactory::
+    /// IdForCSSStyleSheet): one number per sheet for its life, never reused.
+    inspector_id: u64 = 0,
+    /// The document of an inspector style sheet (StyleEngine.inspectorSheet;
+    /// Blink's sheet owned by the document): a raw back link, the
+    /// document's engine holds the sheet. Null for every other sheet.
+    inspector_document: ?*runtime.Instance = null,
 
     pub const Options = struct {
         owner_node: ?*runtime.Instance = null,

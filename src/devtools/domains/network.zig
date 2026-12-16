@@ -185,12 +185,17 @@ pub fn getRequestPostData(session: *PageSession, params: N.getRequestPostData.Pa
     return .{ .postData = reported.text, .base64Encoded = reported.base64 };
 }
 
-/// Chrome's NetworkHandler::SetUserAgentOverride: the tab's user agent, as
-/// Emulation.setUserAgentOverride sets it (the same host override: Chrome
-/// applies both to the tab's requests and navigator).
+/// Network.setUserAgentOverride is Emulation.setUserAgentOverride:
+/// browser_protocol.pdl declares it `redirect Emulation`, so Chrome answers
+/// it with EmulationHandler::SetUserAgentOverride - the same checks, the
+/// same override, its userAgentMetadata included (GH #501).
 pub fn setUserAgentOverride(session: *PageSession, params: N.setUserAgentOverride.Params) !N.setUserAgentOverride.Result {
-    const bc = frames.navigable(session, session.tab) orelse return session.fail("Target is not a page");
-    try bc.host_overrides.setUserAgent(bc.allocator, @intFromPtr(session), params.userAgent, params.platform, params.acceptLanguage);
+    _ = try @import("emulation.zig").setUserAgentOverride(session, .{
+        .userAgent = params.userAgent,
+        .acceptLanguage = params.acceptLanguage,
+        .platform = params.platform,
+        .userAgentMetadata = params.userAgentMetadata,
+    });
     return .{};
 }
 

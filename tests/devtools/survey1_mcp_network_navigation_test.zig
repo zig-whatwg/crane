@@ -17,10 +17,18 @@ const Harness = @import("mcp1_harness.zig").Harness;
 const nav_site = @import("survey1_nav_site.zig");
 
 test "after a navigation, list_network_requests lists the new document's requests, not those the old document started while the navigation waited" {
+    try listsTheNewDocumentsRequests(.{});
+}
+
+test "the old document's requests are kept apart even when the navigation's request reaches the site after another of them (GH #507)" {
+    try listsTheNewDocumentsRequests(.{ .late_navigation = true });
+}
+
+fn listsTheNewDocumentsRequests(options: nav_site.Options) !void {
     var h: Harness = .{};
     try h.start();
     defer h.stop();
-    const site = try nav_site.Site.start(h.gpa.allocator());
+    const site = try nav_site.Site.start(h.gpa.allocator(), options);
     defer site.stop();
     const a = h.arena.allocator();
     const a_url = try site.url(a, "/a.html");
@@ -36,7 +44,8 @@ test "after a navigation, list_network_requests lists the new document's request
     }
 
     // B answers once A, still the active document, has started
-    // b_after_hangs more requests while the navigation waited for it.
+    // b_after_hangs requests while the navigation waited for it (the
+    // site's `w` images, started after A's beforeunload).
     r = try h.tool("navigate_page", try std.fmt.allocPrint(a, "{{\"pageId\":1,\"url\":\"{s}\"}}", .{b_url}));
     try testing.expect(!r.is_error);
 
@@ -54,7 +63,7 @@ test "after a navigation, list_network_requests lists the new document's request
     _ = lines.next().?; // "Showing 1-N of N (Page 1 of 1)."
     var saw_b = false;
     while (lines.next()) |line| {
-        if (std.mem.indexOf(u8, line, "/hang?a") != null) {
+        if (std.mem.indexOf(u8, line, "/hang?") != null) {
             std.log.err("the old document's request is listed with the new document's: {s}\n{s}", .{ line, r.text });
             return error.TestUnexpectedResult;
         }
@@ -67,6 +76,6 @@ test "after a navigation, list_network_requests lists the new document's request
     r = try h.tool("list_network_requests", "{\"pageId\":1,\"includePreservedRequests\":true}");
     const a_at = std.mem.indexOf(u8, r.text, try std.fmt.allocPrint(a, " GET {s} [200]", .{a_url})) orelse return error.TestUnexpectedResult;
     const b_at = std.mem.indexOf(u8, r.text, try std.fmt.allocPrint(a, " GET {s} [200]", .{b_url})) orelse return error.TestUnexpectedResult;
-    const last_hang = std.mem.lastIndexOf(u8, r.text, "/hang?a") orelse return error.TestUnexpectedResult;
+    const last_hang = std.mem.lastIndexOf(u8, r.text, "/hang?w") orelse return error.TestUnexpectedResult;
     try testing.expect(a_at < last_hang and last_hang < b_at);
 }

@@ -38,6 +38,8 @@ const css = dom.style.css;
 const Keyword = css.style_values.Keyword;
 const Display = css.style_values.Display;
 const writer = @import("markdown_writer.zig");
+const fit_scoring = @import("fit_scoring.zig");
+const focus = @import("../focus.zig");
 const Sink = writer.Sink;
 const WhiteSpace = writer.WhiteSpace;
 
@@ -48,7 +50,13 @@ pub const Options = struct {
     images: Images = .keep,
     /// A YAML header: title, url, canonical, lang, description.
     front_matter: bool = false,
+    /// `--html-with-frames`: each frame's document inline, under a heading
+    /// naming its URL (#465).
+    with_frames: bool = false,
 };
+
+/// Frames inside frames are written this deep.
+pub const max_frame_depth = 4;
 
 /// `raw` keeps all visible content; `fit` also removes page chrome
 /// (MCP: `full` and `content`, [ruling md1-1] Q3).
@@ -365,6 +373,8 @@ const Kind = union(enum) {
     summary,
     figure: struct { caption: std.ArrayList(u8) = .empty },
     figcaption,
+    /// A frame's document, written under a heading naming its URL.
+    frame_document: struct { url: []u8 },
 };
 
 const Children = union(enum) {
@@ -391,6 +401,8 @@ const Inherited = struct {
     figure: ?u32 = null,
     /// Sinks opened by wrapping frames above (for `max_nesting`).
     depth: u16 = 0,
+    /// Frame documents above (for `max_frame_depth`).
+    frames: u8 = 0,
 };
 
 const Frame = struct {
@@ -457,6 +469,8 @@ const Walker = struct {
     /// A language caption read beside a code block (#465 source 3), for the
     /// `pre` it stands before.
     caption_language: ?struct { pre: *NodeBase, language: []u8 } = null,
+    /// Fit mode's block scores (fit_scoring.zig).
+    scorer: ?fit_scoring.Scorer = null,
 
     fn init(allocator: Allocator, document: *runtime.Instance, options: Options) !Walker {
         const url = try ownString(allocator, document, try interfaces.Document.get_URL(document));
@@ -478,6 +492,7 @@ const Walker = struct {
         self.references.deinit(self.allocator);
         self.allocator.free(self.document_url);
         if (self.caption_language) |c| self.allocator.free(c.language);
+        if (self.scorer) |*s| s.deinit(self.allocator);
     }
 
     fn freeKind(self: *Walker, kind: *Kind) void {
@@ -492,6 +507,7 @@ const Walker = struct {
                 self.allocator.destroy(t);
             },
             .figure => |*f| f.caption.deinit(self.allocator),
+            .frame_document => |f| self.allocator.free(f.url),
             else => {},
         }
         kind.* = .transparent;
@@ -509,6 +525,7 @@ const Walker = struct {
         try self.pushSink(.block);
         const root_node = dom.instance_bridge.getNodeBase(root) orelse return;
         if (self.options.mode == .fit and is_document) self.main_heading = firstRenderedH1(root_node);
+        if (self.options.mode == .fit) self.scorer = try fit_scoring.Scorer.init(self.allocator, root_node);
         if (is_document) {
             try self.frames.append(self.allocator, .{
                 .node = root_node,
@@ -611,6 +628,15 @@ const Walker = struct {
 
         const style = (try readStyle(element)) orelse defaultStyle(tag);
         if (style.display.box == .none or !style.visible) return;
+        // Fit mode's scoring (fit_scoring.zig): chrome the landmarks did not
+        // name. Never inside code, whose text is the code's.
+        if (self.scorer) |*scorer| if (!is_root and parent_in.code == .none and names.namespace == .html) {
+            const block = isBlockLevel(style.display) or (style.display.box == .normal and style.display.inner != .flow);
+            if (scorer.drops(node, element, names.local, block)) {
+                self.removed_chars += scorer.statsOf(node).text;
+                return;
+            }
+        };
 
         switch (tag) {
             .br => return self.lineBreak(parent_in),
@@ -620,7 +646,7 @@ const Walker = struct {
             },
             .img => return self.image(element, parent_index),
             .input => return self.input(element, parent_in),
-            .iframe, .frame => return self.iframe(element),
+            .iframe, .frame => return self.iframe(element, tag, parent_in),
             else => {},
         }
 
@@ -797,6 +823,7 @@ const Walker = struct {
             },
             .cell => try self.openSink(frame, .cell),
             .figure => self.sink().boundary(2),
+            .frame_document => try self.openSink(frame, .block),
         }
     }
 
@@ -863,6 +890,16 @@ const Walker = struct {
                     if (table.caption.items.len > 0 and content.len > 0) try table.caption.append(a, ' ');
                     try table.caption.appendSlice(a, content);
                 }
+            },
+            .frame_document => |f| {
+                const content = own.?.bytes.items;
+                if (std.mem.trim(u8, content, " \n").len == 0) return;
+                var heading: std.ArrayList(u8) = .empty;
+                defer heading.deinit(a);
+                try heading.appendSlice(a, "## Frame: ");
+                try writer.appendEscaped(a, &heading, f.url, .{});
+                try self.sink().block(a, heading.items, 2);
+                try self.sink().block(a, content, 2);
             },
             .figcaption => {
                 const content = std.mem.trim(u8, own.?.bytes.items, " ");
@@ -1210,12 +1247,30 @@ const Walker = struct {
         }
     }
 
-    /// An iframe is left out, or with links it is a link to its source
-    /// (#465; its content inline is --html-with-frames, batch 2).
-    fn iframe(self: *Walker, element: *runtime.Instance) !void {
+    /// An iframe (or frame): with --html-with-frames its document inline,
+    /// under a heading naming its URL; else left out, or with links a link
+    /// to its source (#465).
+    fn iframe(self: *Walker, element: *runtime.Instance, tag: Tag, in: Inherited) !void {
+        if (self.options.with_frames and in.frames < max_frame_depth and in.code == .none) {
+            if (focus.contentDocumentOf(element)) |child| {
+                const child_node = dom.instance_bridge.getNodeBase(child) orelse return;
+                const url = try ownString(self.allocator, child, try interfaces.Document.get_URL(child));
+                var frame: Frame = .{
+                    .node = child_node,
+                    .kind = .{ .frame_document = .{ .url = url } },
+                    .children = .{ .siblings = child_node.firstChild() },
+                    .white_space = .collapse,
+                    .in = .{ .depth = in.depth, .frames = in.frames + 1, .link = in.link },
+                };
+                errdefer self.freeKind(&frame.kind);
+                try self.open(&frame);
+                try self.frames.append(self.allocator, frame);
+                return;
+            }
+        }
         if (self.options.links == .none) return;
         const a = self.allocator;
-        const src = try ownString(a, element, try interfaces.HTMLIFrameElement.get_src(element));
+        const src = try ownString(a, element, if (tag == .frame) try interfaces.HTMLFrameElement.get_src(element) else try interfaces.HTMLIFrameElement.get_src(element));
         defer a.free(src);
         if (!std.ascii.startsWithIgnoreCase(src, "http:") and !std.ascii.startsWithIgnoreCase(src, "https:")) return;
         const url = try writer.stripTracking(a, src);

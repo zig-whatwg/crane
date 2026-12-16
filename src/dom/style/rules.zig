@@ -1018,6 +1018,23 @@ pub const BuildOptions = struct {
     /// Nesting 1 section 3.3: global rules are invalid under ANY style
     /// ancestor, including through @scope (Chrome/Firefox, probe Q36).
     in_style: bool = false,
+    /// Hears each rule the sheet keeps with the syntax rule it was built
+    /// from (`parseSheetSource`), for DevTools' source ranges; null for
+    /// every other build.
+    source_sink: ?*const SourceSink = null,
+};
+
+/// What a build reports to DevTools' CSS domain: Blink's CSSParserObserver
+/// hears only the rules its parser keeps, in order
+/// (inspector_css_parser_observer.cc at Chrome 157.0.8103.78), and so does
+/// this - each kept rule, and each declaration run joined to a rule kept
+/// before it.
+pub const SourceSink = struct {
+    context: *anyopaque,
+    /// `rule` was built from `parsed` and kept (its parent set).
+    kept: *const fn (context: *anyopaque, rule: *Rule, parsed: *const css.rules.Rule) Allocator.Error!void,
+    /// `parsed`, a declaration run, was joined to `rule`'s block.
+    joined: *const fn (context: *anyopaque, rule: *Rule, parsed: *const css.rules.Rule) Allocator.Error!void,
 };
 
 /// The rule `parsed` (css.rules) as a `Rule`, or null when CSS drops it
@@ -1164,6 +1181,7 @@ pub fn build(options: BuildOptions, parsed: *const css.rules.Rule, position: Pos
                 return err;
             };
             keyframe.parent_rule = parent;
+            if (options.source_sink) |sink| try sink.kept(sink.context, keyframe, child);
         }
         return parent;
     }
@@ -1331,6 +1349,7 @@ fn buildChildren(options: BuildOptions, parent: *Rule, items: []const css.rules.
                 (list.items.len == 0 and parent.kind() == .style))
             {
                 try previous.block().?.appendDeclarations(child_options.parse, item.declarations);
+                if (options.source_sink) |sink| try sink.joined(sink.context, previous, item);
                 continue;
             }
         }
@@ -1344,6 +1363,7 @@ fn buildChildren(options: BuildOptions, parent: *Rule, items: []const css.rules.
             child.unref();
             return err;
         };
+        if (options.source_sink) |sink| try sink.kept(sink.context, child, item);
     }
 }
 
@@ -1588,9 +1608,27 @@ pub fn selectorSupported(allocator: Allocator, text: []const u8, map: ?*const cs
 /// delivers by, the @import rule there (a hold of its own), or null where
 /// CSS dropped the rule the loader still fetches.
 pub fn parseSheet(options: BuildOptions, text: []const u8, out: *std.ArrayList(*Rule), imports: ?*std.ArrayList(?*Rule)) Allocator.Error!void {
-    const a = options.parse.allocator;
-    var parsed = try css.rules.parseStyleSheetContents(a, text);
+    var parsed = try css.rules.parseStyleSheetContents(options.parse.allocator, text);
     defer parsed.deinit();
+    try buildSheet(options, &parsed, out, imports);
+}
+
+/// `parseSheet` with source ranges: the syntax rules each kept rule was
+/// built from, and their source, go to `options.source_sink` as the rules
+/// are built; the text's comments are returned (owned by the caller). What
+/// DevTools' CSS domain parses a sheet's text with (Blink:
+/// InspectorStyleSheet::ParseText, a parse of its own with an observer).
+pub fn parseSheetSource(options: BuildOptions, text: []const u8, out: *std.ArrayList(*Rule)) Allocator.Error![]css.rules.SourceRange {
+    var parsed = try css.rules.parseStyleSheetSource(options.parse.allocator, text);
+    defer parsed.deinit();
+    try buildSheet(options, &parsed, out, null);
+    const comments = parsed.comments;
+    parsed.comments = &.{};
+    return comments;
+}
+
+fn buildSheet(options: BuildOptions, parsed: *const css.rules.Rules, out: *std.ArrayList(*Rule), imports: ?*std.ArrayList(?*Rule)) Allocator.Error!void {
+    const a = options.parse.allocator;
     var position: Position = .imports_allowed;
     // A complete sheet supplies its OWN bindings, including on replaceSync.
     // A single-rule CSSOM edit instead receives the current map in build().
@@ -1630,6 +1668,7 @@ pub fn parseSheet(options: BuildOptions, text: []const u8, out: *std.ArrayList(*
             rule.unref();
             return err;
         };
+        if (options.source_sink) |sink| try sink.kept(sink.context, rule, item);
     }
 }
 

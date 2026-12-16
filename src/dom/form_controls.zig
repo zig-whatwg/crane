@@ -52,6 +52,9 @@ pub const Control = struct {
     selection_invariant: ?*const fn (select: *runtime.Instance) bool = null,
     select_typeahead: ?*const fn (select: *runtime.Instance, text: []const u8) anyerror![]const u8 = null,
     pick_option: ?*const fn (select: *runtime.Instance, option: *runtime.Instance, toggle: bool) anyerror!void = null,
+    /// For an option: set its selectedness alone, its dirtiness left as it
+    /// is (HTML 4.10.10, the Option() legacy factory function's step 6).
+    set_option_selectedness: ?*const fn (option: *runtime.Instance, selected: bool) anyerror!void = null,
     picker_open: ?*const fn (select: *runtime.Instance) bool = null,
     set_picker_open: ?*const fn (select: *runtime.Instance, open: bool) anyerror!void = null,
     selectedcontent_interest: ?*const fn (select: *runtime.Instance) bool = null,
@@ -377,6 +380,16 @@ pub fn selectionInvariant(select: *runtime.Instance) bool {
 pub fn selectTypeahead(select: *runtime.Instance, text: []const u8) ![]const u8 {
     for (controls.read().slice()) |control| {
         if (control.select_typeahead) |run| if (control.is(select)) return run(select, text);
+    }
+    return error.NotSupported;
+}
+
+/// Set `option`'s selectedness to `selected` and nothing else: HTML 4.10.10,
+/// the Option() legacy factory function's step 6 - which sets no dirtiness,
+/// as the `selected` IDL setter does.
+pub fn setOptionSelectedness(option: *runtime.Instance, selected: bool) !void {
+    for (controls.read().slice()) |control| {
+        if (control.set_option_selectedness) |run| if (control.is(option)) return run(option, selected);
     }
     return error.NotSupported;
 }

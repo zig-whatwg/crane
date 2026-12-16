@@ -187,25 +187,8 @@ fn deinitImpl(ptr: *anyopaque) void {
 }
 ```
 
-### Pattern in src/platform/vtables.zig
-
-```zig
-// src/platform/vtables.zig
-
-/// All VTable function pointers use user_context: OpaquePtr as first parameter
-/// This enables different backend implementations to store their own state
-pub const OpaquePtr = ?*anyopaque;
-
-// KEEP: All VTable callback signatures use OpaquePtr for impl-specific state
-pub const ClipboardVTable = extern struct {
-    call_readText: *const fn (
-        user_context: OpaquePtr,  // KEEP: Backend-specific context
-        buffer: ?[*]u8,
-        buffer_size: usize,
-    ) callconv(.c) i32,
-    // ...
-};
-```
+(src/platform/vtables.zig, the platform backend's C VTables, was retired with the old C ABI,
+GitHub #519.)
 
 ### Count
 
@@ -235,7 +218,6 @@ getOffsetWidth: *const fn (ptr: *anyopaque, ...) f64,  // KEEP: VTable dispatch
 | `Instance.state` field | `src/runtime/instance.zig` | Runtime polymorphism |
 | `VTable.methods_ptr` field | `src/runtime/instance.zig` | Type-erased method table |
 | VTable `ptr` field | `src/platform/*_backend.zig` | Pluggable implementations |
-| VTable function parameters | `src/platform/vtables.zig` | Backend polymorphism |
 | Opaque handle types | `src/dom/handles.zig` | Breaking circular imports (see docs/patterns/opaque-handles.md) |
 
 ### REFACTOR (Convert to Typed Alternatives)

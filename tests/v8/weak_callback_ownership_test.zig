@@ -39,6 +39,16 @@ const testing = std.testing;
 const v8 = @import("v8");
 const ffi = v8.ffi;
 
+/// A slice's time budget no host's scheduler can spend, for a test whose
+/// claim is which finalizers MAY run at a safe point and in what order, not
+/// how many fit in a slice (finpile1_cleared_finalizers_test.zig's, GitHub
+/// #102). Once the bound has run a record an earlier collection queued, a
+/// slice reads the clock before the newest collection's FIRST record
+/// (v8_wrapper.cpp `drainFinalizers`): a thread the host descheduled there
+/// for the slice's budget leaves the newest records waiting (GitHub #510).
+const unbounded_ns: i64 = 3600 * std.time.ns_per_s;
+const unbounded: ffi.FinalizerSlicing = .{ .in_script_ns = unbounded_ns, .task_ns = unbounded_ns, .gap_ns = 0, .skip_exits = 0 };
+
 /// A finalizer that does nothing. These tests never let a GC reach the objects
 /// they arm, so it is only here to make the arm well-formed - `v8_Global_SetWeak`
 /// ignores a null callback.
@@ -352,18 +362,26 @@ const Armed = struct {
     handle: ?*ffi.Object = null,
 };
 
+/// The first pass: it records the order. With the probe closed - a failing
+/// test's defers close it before the agent ends (GitHub #520) - there is
+/// nothing to record.
 fn queueUnlink(data: ?*anyopaque, _: usize) callconv(.c) void {
     const armed: *Armed = @ptrCast(@alignCast(data.?));
-    const probe = &queue_probe.?;
+    const probe: *QueueProbe = if (queue_probe) |*open| open else return;
     probe.unlink_order[probe.unlinks] = armed.index;
     probe.unlinks += 1;
 }
 
 /// The finalizer: engine work - a NEW property on a live JS object, which
-/// changes its map - then its handle goes.
+/// changes its map - then its handle goes. With the probe closed (GitHub
+/// #520) only the handle goes, as its owner's would.
 fn queueFinalize(data: ?*anyopaque, _: usize) callconv(.c) void {
     const armed: *Armed = @ptrCast(@alignCast(data.?));
-    const probe = &queue_probe.?;
+    const probe: *QueueProbe = if (queue_probe) |*open| open else {
+        if (armed.handle) |handle| ffi.v8_Object_Dispose(handle);
+        armed.handle = null;
+        return;
+    };
     probe.finalize_order[probe.finalizes] = armed.index;
     probe.finalizes += 1;
     if (probe.writes) {
@@ -531,6 +549,48 @@ test "an agent that ends with finalizers queued runs each once while it is alive
     freed = true;
 }
 
+// A test that fails returns through its defers, which close the probe
+// (`defer closeQueueProbe()`, declared after `defer test_agent.close()`, runs
+// first) and then end the agent, whose last forced collections unlink what
+// is still armed and run what is still queued. Those callbacks are the
+// probe's: with the probe closed they only let their handle go, as its
+// owner would, so the test reports its own failure. Before, each one read
+// `queue_probe.?`, and the failing assertion surfaced as a panic inside
+// engine teardown: destroyAgent -> endAgent -> queueFinalize (GitHub #520;
+// lesson testing-a-tests-error-path-must-end-what-its-hooks-report-into.md).
+// The probe cannot close after the agent ends instead: its target is a
+// handle of the agent's isolate.
+test "a probe's callbacks that run after the probe closed only let their handle go, as a failing test's defers make them" {
+    defer test_agent.close();
+    const e = try env();
+    const baseline = ffi.v8_Debug_LiveWeakCallbackData();
+    try openQueueProbe(e, true);
+    var closed = false;
+    defer if (!closed) closeQueueProbe();
+
+    var armed: [2]Armed = .{ .{ .index = 0 }, .{ .index = 1 } };
+    // One found dead and queued: its finalizer waits.
+    try armForQueue(e, &armed[0]);
+    ffi.v8_Debug_CollectHoldingFinalizers(e.isolate);
+    try testing.expectEqual(@as(usize, 1), queue_probe.?.unlinks);
+    try testing.expectEqual(@as(usize, 1), ffi.v8_Debug_QueuedFinalizers(e.isolate));
+    // One armed and not found dead yet.
+    try armForQueue(e, &armed[1]);
+
+    // What a failing test's defers do first.
+    closeQueueProbe();
+    closed = true;
+
+    // The agent's safe points come all the same: a forced collection finds
+    // the second dead (its first pass) and runs both finalizers before it
+    // returns, as the agent's end does.
+    ffi.v8_Isolate_RequestGarbageCollection(e.isolate);
+    while (ffi.v8_Platform_PumpMessageLoop(e.isolate)) {}
+    for (armed) |a| try testing.expect(a.handle == null);
+    try testing.expectEqual(@as(usize, 0), ffi.v8_Debug_QueuedFinalizers(e.isolate));
+    try testing.expectEqual(baseline, ffi.v8_Debug_LiveWeakCallbackData());
+}
+
 // A collection the adapter did not force. V8 collects by itself, in the middle
 // of whatever allocated, when an allocation fails: Heap::CollectAllAvailableGarbage
 // (15.7.112.43 src/heap/heap-allocator.cc:201-218 and :528, the last resort
@@ -569,7 +629,10 @@ test "finalizers of a collection the adapter did not force wait for the agent's 
 
     // The next safe point - the pump after the task that was running - runs
     // each once, in the order the two collections' first passes found them
-    // dead.
+    // dead. Its slice has no time budget (`unbounded`): the bound runs the
+    // first collection's three, and a default 5 ms slice would then read the
+    // clock before the second's one.
+    ffi.v8_test_SetFinalizerSlicing(e.isolate, &unbounded);
     try testing.expect(ffi.v8_Platform_PumpMessageLoop(e.isolate));
     try testing.expectEqual(@as(usize, 4), queue_probe.?.finalizes);
     try testing.expectEqualSlices(u8, queue_probe.?.unlink_order[0..4], queue_probe.?.finalize_order[0..4]);

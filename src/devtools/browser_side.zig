@@ -275,6 +275,10 @@ pub const BrowserSide = struct {
     /// Browser thread only: the sessions whose Accessibility domain is
     /// enabled, which the same probes reach (dom_events.zig; lane a11y1).
     ax_agents: dom_events.Agents = .{},
+    /// Browser thread only: the sessions whose DOMSnapshot domain is
+    /// enabled, which the insertion and character data probes reach
+    /// (dom_events.zig; lane cdp2a, GitHub #503).
+    snapshot_agents: dom_events.Agents = .{},
     /// Its Browser's workers' door (worker_relay.zig), installed on the
     /// Browser's scope with this side (html.worker_inspection.Slot). A
     /// reference; the server gives it before the install (a side a test
@@ -336,6 +340,7 @@ pub const BrowserSide = struct {
         self.sessions.deinit(self.allocator);
         self.dom_agents.deinit(self.allocator);
         self.ax_agents.deinit(self.allocator);
+        self.snapshot_agents.deinit(self.allocator);
         self.style_starts.deinit(self.allocator);
         if (self.worker_door) |door| door.release();
         self.allocator.destroy(self);
