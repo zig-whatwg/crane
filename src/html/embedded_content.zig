@@ -552,17 +552,19 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
     }) catch null;
     defer if (resource_type) |t| content.allocator.free(t);
     // DEPARTURE from the object element's steps as HTML has them now (GH
-    // #541; docs/deviations.md): a PDF fetched for an object whose node
-    // document is sandboxed shows the fallback content instead of being
-    // displayed inline. The steps no longer say so - the "sandboxed plugins
-    // browsing context flag" that sent a sandboxed object to its fallback
-    // (whatwg/html#6946, 2021: "sandboxed iframes are just never allowed to
-    // display plugins", which means PDFs) left the spec with plugins - but
-    // Chrome (its PDF viewer is a plugin, blocked under any sandbox), Firefox
-    // and Safari all still fall back: html/semantics/embedded-content/
+    // #541; docs/deviations.md; [ruling geo2-16], [ruling geo2-17]): steps
+    // 8-9 would show a fetched PDF in the object's content navigable even
+    // in a sandboxed document; Crane shows the fallback content instead.
+    // Chrome (its PDF viewer is a plugin, blocked under any sandbox),
+    // Firefox and Safari all fall back: html/semantics/embedded-content/
     // the-iframe-element/sandbox_004.htm passes 1/1 in each (wpt.fyi stable
-    // runs 6217594651279360, 4837850072481792, 6230136828198912). A sandbox
-    // that may not run plugins should not run the PDF viewer either.
+    // runs 6217594651279360, 4837850072481792, 6230136828198912). Why it is
+    // better: a sandbox's purpose is to keep active content out, and a PDF
+    // viewer is active content. History: whatwg/html#6946 (2021) said so
+    // through the "sandboxed plugins browsing context flag" ("sandboxed
+    // iframes are just never allowed to display plugins", meaning PDFs); the
+    // flag left the spec along with plugins, not because the threat went
+    // away.
     if (resource_type) |t| if (isPdf(t) and inSandbox(element)) return fallback(content);
     // Step 9: the handler.
     switch (object_resource_type.handlerFor(resource_type)) {
