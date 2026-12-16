@@ -184,6 +184,10 @@ pub const Server = struct {
     acceptor: ?platform.Thread = null,
     devtools_thread: ?platform.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
+    /// The pages of every Browser the server made end before anything waits
+    /// on them (`endPages`): a shutdown. Any thread sets it; the devtools
+    /// thread reads it wherever it is about to wait on a renderer of its own.
+    ending_pages: std.atomic.Value(bool) = .init(false),
     /// How many waits for a connection the acceptor began (its test's
     /// measure: an idle server begins one).
     accept_waits: std.atomic.Value(u32) = .init(0),
@@ -354,6 +358,10 @@ pub const Server = struct {
         // is the contract, and breaking it fails here, naming the link,
         // instead of as a use-after-free later (GitHub #202).
         self.refuseStopWithOpenLink();
+        // The Browsers the server made end with it, their pages first, as
+        // Chrome's renderers are terminated with their browser contexts
+        // (`endPages`): StopTask kills each before it waits on it.
+        self.ending_pages.store(true, .release);
         self.stopThreads();
         // No worker posts to the inbox from here on - it is released next,
         // and a worker of a Browser the server does not own runs on
@@ -384,6 +392,36 @@ pub const Server = struct {
         const browser_fetch = self.browser_fetch;
         self.allocator.destroy(self);
         browser_fetch.release();
+    }
+
+    /// Any thread: end the pages of every Browser the server made - each
+    /// renderer of every context, Target.createBrowserContext's and the
+    /// pool's (BrowserHost.endPages: its agent killed, its Browser ended
+    /// without a word, every command to it dropped) - as a browser
+    /// terminates its renderers at shutdown, never waiting for a page's
+    /// script (GH #161). The embedder's own Browser (the default context's
+    /// first renderer) is the embedder's to end. Returns at once: the
+    /// devtools thread kills them (`EndPagesTask`), and from now on kills a
+    /// renderer before it waits on it - a disposal's uninstall, the stop's.
+    /// For a shutdown, before the MCP and DevTools servers stop.
+    pub fn endPages(self: *Server) void {
+        self.ending_pages.store(true, .release);
+        _ = self.postTask(EndPagesTask, .{});
+    }
+
+    /// The devtools thread: `endPages`'s kills, of every renderer the server
+    /// made that is not disposed yet.
+    fn endOwnedPages(self: *Server) void {
+        for (self.contexts.items) |c| {
+            if (c.owned and !c.disposed) c.host.endPages();
+        }
+    }
+
+    /// The devtools thread, about to wait on `context`'s Browser: during a
+    /// shutdown (`ending_pages`), a renderer the server made is killed first,
+    /// so that the wait never waits on its page.
+    fn endPagesIfEnding(self: *Server, context: *targets.Context) void {
+        if (context.owned and self.ending_pages.load(.acquire)) context.host.endPages();
     }
 
     /// `stop`'s first check: no in-process link may be open.
@@ -828,6 +866,8 @@ pub const Server = struct {
     fn disposeRenderer(self: *Server, context: *targets.Context) void {
         if (context.disposed) return;
         context.disposed = true;
+        // A shutdown's: nothing below waits on its page.
+        self.endPagesIfEnding(context);
         // Its workers post nothing more, and none is held from now on
         // (ruling cdpworker1-3); the targets below release the ones held.
         context.door.close();
@@ -858,6 +898,7 @@ pub const Server = struct {
         context.door.close();
         if (!context.disposed) {
             context.disposed = true;
+            self.endPagesIfEnding(context);
             browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
             if (context.owned) context.host.stop();
         }
@@ -2878,6 +2919,9 @@ pub fn protocolJson(allocator: Allocator) ![]u8 {
 
 const StopTask = struct {
     fn run(_: *StopTask, server: *Server) void {
+        // The pages of every Browser the server made end first (`endPages`):
+        // nothing below then waits on one of them.
+        server.endOwnedPages();
         // Every connection closes; every session detaches; every Browser the
         // server made stops; the default Browser loses its listener.
         while (server.connections.items.len > 0) {
@@ -2892,6 +2936,13 @@ const StopTask = struct {
             }
         }
         server.devtools_done.store(1, .release);
+    }
+};
+
+/// `Server.endPages` on the devtools thread.
+const EndPagesTask = struct {
+    fn run(_: *EndPagesTask, server: *Server) void {
+        server.endOwnedPages();
     }
 };
 

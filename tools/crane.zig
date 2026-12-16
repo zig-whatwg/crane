@@ -675,11 +675,26 @@ pub const Servers = if (devtools.enabled) struct {
 } else struct {};
 
 /// The daemon's end, once SIGINT, SIGTERM or Browser.close woke it, up to
-/// its Browser's: the MCP server stops, then the DevTools server - each
-/// taken out of `servers`. Then its caller lets the logger go of the
-/// Browser (Logger.detach) and stops the Browser (BrowserHost.stop).
+/// its Browser's. First every page ends - its Browser's and every Browser
+/// the DevTools server made (BrowserHost.endPages, Server.endPages: each
+/// agent killed, each Browser ended without a word) - as a browser
+/// terminates its renderers at shutdown and never waits for their script:
+/// headless Chrome's SIGINT handler destroys its browser contexts
+/// (headless_browser_main_parts_posix.cc BrowserShutdownHandler ->
+/// HeadlessBrowserImpl::Shutdown) and each renderer process is terminated
+/// (child_process_launcher.cc ~ChildProcessLauncher ->
+/// ForceNormalProcessTerminationSync; chromium 354778f756b8). Then the MCP
+/// server stops, then the DevTools server - each taken out of `servers` -
+/// none of them waiting on a page any more. Then its caller lets the logger
+/// go of the Browser (Logger.detach) and stops the Browser
+/// (BrowserHost.stop), which return at once too. Under a page that
+/// saturated its Browser's thread this took 16-42 s, each stop command
+/// queued behind the page's tasks (GH #161).
 pub fn stopServing(logger: *Logger, host: *BrowserHost, servers: *Servers) void {
-    _ = host;
+    host.endPages();
+    if (comptime devtools.enabled) {
+        if (servers.devtools) |s| s.endPages();
+    }
     if (comptime devtools.enabled) {
         if (servers.mcp) |h| {
             h.stop();
