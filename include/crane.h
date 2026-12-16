@@ -67,7 +67,7 @@ typedef enum {
 /* ---- The library ------------------------------------------------------ */
 
 /* Crane's version: build.zig.zon's .version, as every version string Crane
- * states ("0.2.0", or "0.2.0-dev" between releases). A static string, never
+ * states (X.Y.Z, or X.Y.Z-dev between releases). A static string, never
  * freed; callable before crane_process_init. */
 const char *crane_version(void);
 
