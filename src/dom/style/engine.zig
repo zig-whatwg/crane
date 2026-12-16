@@ -3624,6 +3624,19 @@ pub const GeneratedPseudos = packed struct(u4) {
 /// are resolved as getComputedStyle would. CDP's DOM agents ask (lane
 /// cdpd1).
 pub fn generatedPseudos(element: *runtime.Instance) GeneratedPseudos {
+    return generatedPseudosWith(element, true);
+}
+
+/// generatedPseudos as a layout needs them: an outside ::marker takes no
+/// space in its list item's flow (CSS Lists 3 3.1; Blink places it beside
+/// the first line, outside the content box), so only an inside marker is
+/// looked at - an outside one's style is never resolved for a geometry
+/// read (the platform layout's LayoutSource.children).
+pub fn generatedPseudosForLayout(element: *runtime.Instance) GeneratedPseudos {
+    return generatedPseudosWith(element, false);
+}
+
+fn generatedPseudosWith(element: *runtime.Instance, outside_markers: bool) GeneratedPseudos {
     const style = (resolvedStyle(element, null) catch null) orelse return .{};
     const state = element_style.existingOf(element) orelse return .{};
     const cached = state.cached orelse return .{};
@@ -3639,7 +3652,7 @@ pub fn generatedPseudos(element: *runtime.Instance) GeneratedPseudos {
     // user agent's list-style makes it.
     if (cached.generated.before) out.before = pseudoGenerates(element, "before", true);
     if (cached.generated.after) out.after = pseudoGenerates(element, "after", true);
-    if (display.list_item) out.marker = pseudoGenerates(element, "marker", false);
+    if (display.list_item and (outside_markers or style.keyword(.list_style_position) == .inside)) out.marker = pseudoGenerates(element, "marker", false);
     if (inTopLayerOf(element) and style.keyword(.overlay) == .auto) out.backdrop = pseudoGenerates(element, "backdrop", false);
     return out;
 }

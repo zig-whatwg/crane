@@ -183,7 +183,7 @@ fn children(context: ?*anyopaque, id: LayoutNode, out: [*]LayoutNode, capacity: 
     const base = bridge.getNodeBase(node) orelse return 0;
     var list: Collector = .{ .out = out, .capacity = capacity };
     if (base.node_type == NodeBase.ELEMENT_NODE) {
-        const pseudos = style_engine.generatedPseudos(node);
+        const pseudos = style_engine.generatedPseudosForLayout(node);
         if (pseudos.marker) list.add(idOf(node, .marker));
         if (pseudos.before) list.add(idOf(node, .before));
         if (shadows.rootForHost(node)) |shadow| {
