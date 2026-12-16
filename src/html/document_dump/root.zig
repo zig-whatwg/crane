@@ -107,6 +107,47 @@ pub fn dump(allocator: Allocator, document: *runtime.Instance, request: Request)
     return result;
 }
 
+/// Whether an element of `document` matches `selector` now (#465's
+/// `--wait-selector`): DOM's querySelector on the document, as the dump's
+/// own selector is found. error.InvalidSelector for one that does not
+/// parse. Runs no script.
+pub fn matches(document: *runtime.Instance, selector: []const u8) Error!bool {
+    var selectors = try runtime.DOMString.initDupe(document.ctx.allocator, selector);
+    defer selectors.deinit(document.ctx.allocator);
+    const found = interfaces.ParentNode.call_querySelector(document, selectors) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidSelector,
+    };
+    return found != null;
+}
+
+/// The page's crawl signals - the links dump's page record (links.zig), one
+/// JSON object and a newline - which a run of several pages with `--json`
+/// gives every page, whatever its formats. OWNED by `allocator`.
+pub fn pageRecord(allocator: Allocator, document: *runtime.Instance) ![]u8 {
+    return links.pageRecord(allocator, document);
+}
+
+/// The URL of the Markdown version `document` links to (links.zig
+/// markdownAlternate), or null. OWNED by `allocator`.
+pub fn markdownAlternate(allocator: Allocator, document: *runtime.Instance) !?[]u8 {
+    return links.markdownAlternate(allocator, document);
+}
+
+/// A text/plain document's text, as served (HTML "load a text document":
+/// the body's one `pre` holds it) - what `--html-markdown-alternate` prints
+/// for a Markdown alternate the server sent as text/plain. Null for a
+/// document of any other type. OWNED by `allocator`.
+pub fn plainText(allocator: Allocator, document: *runtime.Instance) !?[]u8 {
+    var content_type = try interfaces.Document.get_contentType(document);
+    defer content_type.deinit(document.ctx.allocator);
+    if (!std.ascii.eqlIgnoreCase(content_type.asSlice(), "text/plain")) return null;
+    const body = (try interfaces.Document.get_body(document)) orelse return try allocator.dupe(u8, "");
+    var text = (try interfaces.Node.get_textContent(body)) orelse return try allocator.dupe(u8, "");
+    defer text.deinit(document.ctx.allocator);
+    return try allocator.dupe(u8, text.asSlice());
+}
+
 /// `root`'s markup, the node itself included, then a newline - the
 /// document's root element for the document (Chrome's --dump-dom prints
 /// `document.documentElement.outerHTML`). OWNED.

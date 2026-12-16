@@ -169,7 +169,10 @@ test "runDump --json: several URLs, each in its own tab, one object per URL in o
     try testing.expectEqual(@as(i64, 200), field(first, "status").integer);
     try testing.expect(field(first, "error") == .null);
     try testing.expect(!field(first, "timed_out").bool);
-    try testing.expectEqualStrings("# Page A\n\nAlpha.\n", field(first, "markdown").string);
+    // Raw mode keeps the page's navigation (fit mode drops it).
+    const page_a_markdown = try std.fmt.allocPrint(testing.allocator, "[Home]({s})\n\n# Page A\n\nAlpha.\n", .{home});
+    defer testing.allocator.free(page_a_markdown);
+    try testing.expectEqualStrings(page_a_markdown, field(first, "markdown").string);
     // The page signals at the top, the links as an array of records.
     try testing.expectEqualStrings(a, field(first, "canonical").string);
     try testing.expectEqualStrings("en", field(first, "lang").string);
@@ -219,7 +222,7 @@ test "runDump: without --json each URL's dumps print under a line naming the for
         var run = try runDump(.repl, &.{ "--html-dump=markdown", a, gone });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 0), run.code);
-        const want = try std.fmt.allocPrint(testing.allocator, "<!-- crane html-dump: markdown {s} -->\n# Page A\n\nAlpha.\n<!-- crane html-dump: markdown {s} -->\n# Not here\n", .{ a, gone });
+        const want = try std.fmt.allocPrint(testing.allocator, "<!-- crane html-dump: markdown {s} -->\n[Home]({s}/home)\n\n# Page A\n\nAlpha.\n<!-- crane html-dump: markdown {s} -->\n# Not here\n", .{ a, a[0 .. a.len - "/a".len], gone });
         defer testing.allocator.free(want);
         try testing.expectEqualStrings(want, run.out.written());
         try testing.expectEqualStrings("", run.err.written());

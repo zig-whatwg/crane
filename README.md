@@ -157,9 +157,20 @@ crane --dump-dom https://example.com                      # the HTML, as Chrome'
 crane --html-dump=markdown https://example.com            # the page as Markdown
 crane --html-dump=markdown --html-markdown-mode=fit URL   # the main content only
 crane --html-dump=markdown,links --html-markdown-mode=fit URL   # content and every link, one load
+crane --html-dump=markdown --json URL1 URL2 URL3          # several pages, one JSON object each
 ```
 
-With `--html-dump=<formats>` (`html`, `markdown` and/or `links`, comma-separated; `--dump-dom` is `--html-dump=html`) Crane opens no listener: it loads the page, waits for its load event, prints the document in each format, in the order given, and exits. With two formats each starts with a line `<!-- crane html-dump: <format> -->`. The browser console takes the same switches.
+With `--html-dump=<formats>` (`html`, `markdown` and/or `links`, comma-separated; `--dump-dom` is `--html-dump=html`) Crane opens no listener: it loads the page, waits for its load event, prints the document in each format, in the order given, and exits. With two formats each starts with a line `<!-- crane html-dump: <format> -->`. Several URLs each load in a tab of their own, all at once, and print in the order given, each dump under a line `<!-- crane html-dump: <format> <url> -->`; a page that fails to load is named on stderr and the others still print. The browser console takes the same switches.
+
+| When and how | |
+|---|---|
+| `--wait-until=load\|domcontentloaded` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`) or its DOMContentLoaded. Puppeteer's `networkidle` waits for GitHub #529 |
+| `--wait-selector=<css>` | and until an element matches, for content scripts add after load |
+| `--timeout=<ms>` | give up waiting after this long (default 30000) and dump what is there; stderr names the page |
+| `--json` | one JSON object per URL, a line each: `url` (after redirects), `requested_url`, `status`, `error` (null, or a name: the network error's text such as `net::ERR_CONNECTION_REFUSED`, `net::ERR_ABORTED`, `net::ERR_INVALID_URL`), `timed_out`, the page's crawl signals (`canonical`, `robots`, `x_robots_tag`, `lang`), then `html`, `markdown` and `links` (an array of the link records) as asked, `markdown_source` (with `markdown`) and `truncated` |
+| `--fail-on-http-error` | exit 1 when any page's status is 400 or above; it is still dumped |
+
+The exit status is 1 when any page failed to load.
 
 The Markdown is built directly from the live DOM after the page's scripts have run - no HTML is serialized and converted. It walks the flat tree (shadow roots, open and closed, with their slotted content), skips what computed style hides (`display: none`, `visibility: hidden`, `content-visibility: hidden`) and the `hidden`, `inert` and `aria-hidden="true"` elements, keeps or collapses white space as computed `white-space` says, and leaves out scripts, styles, form controls and embeds. Links and images are absolute URLs with tracking parameters (`utm_*`, `fbclid`, `gclid`, ...) removed. Headings, lists (task lists from checkbox state), block quotes, fenced code (its language read from the markup: `data-lang`, `language-x`/`lang-x`/`highlight-source-x`/`brush: x` classes, a language caption), GFM tables (layout tables unwrapped), emphasis, strikethrough and MathML's TeX come out as CommonMark with GitHub's extensions.
 
@@ -172,10 +183,11 @@ The Markdown is built directly from the live DOM after the page's scripts have r
 | `--html-markdown-images=keep\|alt\|none` | `![alt](src)`, the alt text, or nothing |
 | `--html-markdown-front-matter` | a YAML header: `title`, `url`, `canonical`, `lang`, `description` |
 | `--html-with-frames` | frames' documents too: inline in the Markdown under a heading naming their URL, and their links |
+| `--html-markdown-alternate` | when the page links a Markdown version of itself (`<link rel="alternate" type="text/markdown">`), load it and print it as served instead of converting the page - if it comes back as `text/markdown` or `text/plain`; otherwise the page is converted and stderr says why. With `--json`, `markdown_source` says which (`alternate` or `converted`) |
 
 `fit` mode also scores the blocks the landmarks did not name - link density, tag weight (`article` and `p` up, `div` and `span` down) and class or id words (nav, menu, sidebar, ads, cookie banners, newsletter, share bars, related lists, breadcrumbs, popups, Wikipedia's edit-section links and navboxes) - and drops the low ones, never the block that holds most of the page's text.
 
-`links` prints JSON lines for crawlers, taken from the whole page whatever `fit` drops: first the page's crawl signals (`{"kind":"page","url","status","canonical","robots","lang"}` - robots from meta tags; the `X-Robots-Tag` header is not read yet), then one line per link (`a`, `area`, `link` rel next/prev/canonical/alternate/sitemap, `iframe`/`frame`): its absolute `url`, its accessible name as `text`, `tag`, `rel`, `hreflang`, `type`, its `region` (the nearest `nav`, `header`, `footer`, `aside` or `main` landmark, else `other`), `same_origin`, `same_site`, and `hidden` - a link in a collapsed menu is reported, marked hidden.
+`links` prints JSON lines for crawlers, taken from the whole page whatever `fit` drops: first the page's crawl signals (`{"kind":"page","url","status","canonical","robots","x_robots_tag","lang"}` - `robots` the meta robots directives, `x_robots_tag` the response's `X-Robots-Tag` header as it came, its values comma-joined: its directives may name a crawler, `googlebot: noindex`, so the crawler parses it), then one line per link (`a`, `area`, `link` rel next/prev/canonical/alternate/sitemap, `iframe`/`frame`): its absolute `url`, its accessible name as `text`, `tag`, `rel`, `hreflang`, `type`, its `region` (the nearest `nav`, `header`, `footer`, `aside` or `main` landmark, else `other`), `same_origin`, `same_site`, and `hidden` - a link in a collapsed menu is reported, marked hidden.
 
 ### MCP for AI agents
 
