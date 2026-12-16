@@ -304,7 +304,7 @@ fn openAwayFrom(from: []const u8, zeros: u32) !struct { legs: Legs, watchdog_fir
     }
     const legs = try readLegs(after_line);
     try pipe.send(".exit\n");
-    _ = try browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal }, @intCast(guard_ms));
+    _ = try browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal, .next_look = Console.nextLook }, @intCast(guard_ms));
     return .{ .legs = legs, .watchdog_fired = fired };
 }
 
