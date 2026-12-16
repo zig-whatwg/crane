@@ -63,6 +63,7 @@ const NetworkResponse = network.NetworkResponse;
 const NetworkError = network.NetworkError;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 const kit = @import("kit_curl_share");
+const log = std.log.scoped(.dns1_resolver_test);
 
 const quick_name = "quick.dns1.test";
 const held_name = "held.dns1.test";
@@ -524,12 +525,54 @@ const Identity = struct { dev: u64 = 0, ino: u64 = 0, eventfd: u64 = 0 };
 /// own are far below it); above it a number alone stands for a descriptor.
 const identity_limit = 256;
 
+/// Duplicates that hold files while the test compares their identities
+/// (red stage, GH #502: holds nothing yet).
+const Pins = struct {
+    held: FdSet = .empty,
+
+    /// Hold every descriptor of `which` as `read` found it.
+    fn hold(self: *Pins, which: FdSet, read: *const Descriptors) !void {
+        _ = self;
+        _ = which;
+        _ = read;
+    }
+
+    fn release(self: *Pins) void {
+        _ = self;
+    }
+};
+
+/// A descriptor of the kind curl makes a lookup's wakeup with
+/// (lib/socketpair.h wakeup_create): an eventfd on Linux (USE_EVENTFD), a
+/// pipe elsewhere (HAVE_PIPE).
+const Wakeup = struct {
+    fds: [2]std.c.fd_t = .{ -1, -1 },
+
+    fn open() !Wakeup {
+        var self: Wakeup = .{};
+        if (builtin.os.tag == .linux) {
+            const fd = std.c.eventfd(0, 0);
+            if (fd < 0) return error.EventfdFailed;
+            self.fds[0] = fd;
+        } else if (std.c.pipe(&self.fds) != 0) return error.PipeFailed;
+        return self;
+    }
+
+    fn close(self: *Wakeup) void {
+        for (&self.fds) |*fd| {
+            if (fd.* >= 0) _ = std.c.close(fd.*);
+            fd.* = -1;
+        }
+    }
+};
+
 /// The process's open descriptors, each with its identity.
 const Descriptors = struct {
     open: FdSet,
     ids: [identity_limit]Identity,
 
-    fn read() Descriptors {
+    fn read(pins: *const Pins) Descriptors {
+        _ = pins;
         var self: Descriptors = .{ .open = openDescriptors(), .ids = @splat(.{}) };
         for (&self.ids, 0..) |*id, fd| {
             if (self.open.isSet(fd)) id.* = identityOf(fd);
@@ -604,6 +647,55 @@ fn eventfdId(fd: usize) u64 {
     return std.fmt.parseUnsigned(u64, std.mem.trim(u8, rest, " \t"), 10) catch 0;
 }
 
+test "the abandoned-lookup check counts only what the lookup holds, however the process hands out numbers and identities" {
+    // The launcher runs a directory's tests in shared processes (tests/
+    // AGENTS.md, "A test directory is one executable"), so a thread another
+    // test left - or one of the system's - may open and close descriptors
+    // while a test reads them. This test's own thread stands in for it,
+    // around the three reads the abandoned-lookup test makes (GH #502).
+    var pins: Pins = .{};
+    defer pins.release();
+    const before = Descriptors.read(&pins);
+    try pins.hold(before.open, &before);
+    // Between the first two reads: a socket, and a file of the kind a
+    // lookup's wakeup is.
+    const socket_a = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+    if (socket_a < 0) return error.SocketFailed;
+    var socket_a_open = true;
+    defer if (socket_a_open) {
+        _ = std.c.close(socket_a);
+    };
+    var wakeup_a = try Wakeup.open();
+    defer wakeup_a.close();
+    const after = Descriptors.read(&pins);
+    const opened = after.newSince(&before);
+    try pins.hold(opened, &after);
+
+    // Both close, and the process opens new ones in their places:
+    // - another socket takes the first one's number (dup2 replaces it in one
+    //   step, so no other thread can take the number between);
+    const socket_b = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+    if (socket_b < 0) return error.SocketFailed;
+    if (std.c.dup2(socket_b, socket_a) != socket_a) return error.Dup2Failed;
+    _ = std.c.close(socket_b);
+    // - the wakeup closes before the next one is made, which takes its
+    //   number - the kernel's lowest free one - and may take what it was:
+    //   Linux hands a closed eventfd's eventfd-id to the next eventfd.
+    const wakeup_a_fd = wakeup_a.fds[0];
+    wakeup_a.close();
+    var wakeup_b = try Wakeup.open();
+    defer wakeup_b.close();
+    const now = Descriptors.read(&pins);
+    _ = std.c.close(socket_a);
+    socket_a_open = false;
+
+    // Neither new one is what was open between the first two reads.
+    if (after.anyStillOpen(opened, &now)) {
+        log.err("descriptors opened between the reads read as still open: the socket at {d}, the wakeup at {d} (its successor at {d})", .{ socket_a, wakeup_a_fd, wakeup_b.fds[0] });
+        return error.ReplacedDescriptorReadAsKept;
+    }
+}
+
 test "a Browser's network ends without waiting for a lookup in flight, and the lookup frees what it holds when it answers" {
     try network.globalInit();
     defer network.globalCleanup();
@@ -637,7 +729,10 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     _ = try scheduler.start(testing.allocator, &quick, Outcome.record, &quick_outcome);
     if (!waitForEnd(&scheduler, &quick_outcome, 10_000)) return error.QuickTransferNeverEnded;
     try testing.expect(quick_outcome.body_ok);
-    const before = Descriptors.read();
+    var pins: Pins = .{};
+    defer pins.release();
+    const before = Descriptors.read(&pins);
+    try pins.hold(before.open, &before);
     var held_buf: [96]u8 = undefined;
     const held = get(try server.url(&held_buf, held_name), &context);
     var held_outcome: Outcome = .{};
@@ -650,8 +745,9 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     // lookup; the handle's reset or next resolve, Curl_async_shutdown,
     // closes it), so it can close between the two reads on the network's
     // thread and hand its number to the held lookup's (GH #278).
-    const after = Descriptors.read();
+    const after = Descriptors.read(&pins);
     const lookup_fds = after.newSince(&before);
+    try pins.hold(lookup_fds, &after);
 
     // The agent ends, then the Browser's network - with the lookup held.
     scheduler.deinit();
@@ -669,7 +765,7 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     stub.release();
     // Its thread's end is the moment after its last unlink.
     stub.waitForLookupThreads(10_000) catch return error.AbandonedLookupNeverEnded;
-    const now = Descriptors.read();
+    const now = Descriptors.read(&pins);
     if (after.anyStillOpen(lookup_fds, &now)) return error.AbandonedLookupKeptItsDescriptors;
 }
 
