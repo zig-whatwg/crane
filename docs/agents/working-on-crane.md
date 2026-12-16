@@ -39,6 +39,9 @@ this engine meets - wrapper lifetime, handle ownership, teardown order, event
 dispatch, parser state - was met and solved there first. Read them BEFORE
 designing a mechanism, not after a theory has failed:
 
+**Compare all three, then choose for Crane** (the user, 2026-12-16 12:30 AM ET: "why not cite all of the browsers on what would be best for Crane?"). For an engine-internal design - anything a page cannot observe: threading, ownership, teardown, caching, process or renderer lifetime, data structures - read how Blink, Gecko and WebKit each solve it, compare them, and choose (or combine) what fits Crane's own architecture: one process with a thread per Browser, not a process per renderer; a reference-counted DOM; a renderer behind the platform layout protocol; Zig with an engine adapter. The commit or design note cites all three and says why the choice fits Crane. "Chrome does it this way" alone is never the reason. Web-observable behaviour is still decided by the spec and the three-browser majority (golden rule 2), and Chrome-defined surfaces (CDP, chrome-devtools-mcp parity) still follow Chrome.
+
+
 | Question | Where |
 |----------|-------|
 | V8's contract for an API (handles, weak callbacks, embedder roots, CHECKs) | `jsengines/v8/include/*.h` - V8 13.1 (the linked prebuilt), local; the doc comments ARE the contract. Source: `jsengines/v8/v8/` is a full checkout at a NEWER V8 (14.6 on 2026-10-19): read the linked version with `git -C jsengines/v8/v8 show 13.1.99:<path>` |
