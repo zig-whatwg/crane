@@ -199,6 +199,27 @@ fn endsInEscape(text: []const u8) bool {
     return n % 2 == 1;
 }
 
+/// The comments a tokenizer consumed, as byte ranges of its input, in
+/// order: a parser that rewinds its token stream (a declaration that turned
+/// out to be a rule) consumes some twice, and each is kept once.
+pub const CommentLog = struct {
+    allocator: std.mem.Allocator,
+    ranges: std.ArrayList([2]u32) = .empty,
+    /// An append failed: the parse that owns the log reports OutOfMemory.
+    failed: bool = false,
+
+    pub fn deinit(self: *CommentLog) void {
+        self.ranges.deinit(self.allocator);
+    }
+
+    fn record(self: *CommentLog, start: usize, end: usize) void {
+        if (self.ranges.items.len != 0 and self.ranges.items[self.ranges.items.len - 1][0] >= start) return;
+        self.ranges.append(self.allocator, .{ @intCast(start), @intCast(end) }) catch {
+            self.failed = true;
+        };
+    }
+};
+
 /// CSS tokenizer.
 pub const Tokenizer = struct {
     /// Input CSS text.
@@ -212,6 +233,11 @@ pub const Tokenizer = struct {
 
     /// Current column number (1-based).
     column: usize = 1,
+
+    /// Where the comments it consumes are recorded, for a parse that asks
+    /// for source ranges (rules.zig `parseStyleSheetSource`; Blink's
+    /// CSSParserObserver::ObserveComment); null for every other parse.
+    comments: ?*CommentLog = null,
 
     const Self = @This();
 
@@ -387,6 +413,7 @@ pub const Tokenizer = struct {
     /// "Consume comments": each `/*` through the next `*/`, or to EOF.
     fn consumeComments(self: *Self) void {
         while (self.peekByte(0) == '/' and self.peekByte(1) == '*' and !self.atEnd(1)) {
+            const start = self.pos;
             self.advanceBy(2);
             while (!self.atEnd(0)) {
                 if (self.input[self.pos] == '*' and self.peekByte(1) == '/' and !self.atEnd(1)) {
@@ -395,6 +422,7 @@ pub const Tokenizer = struct {
                 }
                 self.advance();
             }
+            if (self.comments) |log| log.record(start, self.pos);
         }
     }
 
