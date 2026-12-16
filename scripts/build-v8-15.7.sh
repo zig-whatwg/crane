@@ -993,6 +993,13 @@ license_checkout_commit() {
   return 0
 }
 
+# A Cargo.toml's `<key> = "<value>"` (or '<value>') in its [<section>] ($1 file, $2 section, $3 key).
+cargo_toml_field() {
+  awk -v sec="[$2]" -v key="$3" -v q="'" '
+    /^\[/ { p = ($0 == sec); next }
+    p && index($0, key " = ") == 1 { v = substr($0, length(key) + 4); gsub("^[\"" q "]|[\"" q "][[:space:]]*$", "", v); print v; exit }' "$1"
+}
+
 # The license expression's SPDX ids, one per line.
 license_ids() { printf '%s\n' "$1" | tr '()' '  ' | tr ' ' '\n' | grep -vE '^(AND|OR|WITH|)$' || true; }
 
@@ -1013,12 +1020,16 @@ license_record() {
       if [ "${cargo##* }" = registry ]; then
         src="third_party/rust-toolchain/lib/rustlib/src/rust/library/vendor/$name-$version"
       else
-        src=$(find third_party/rust-toolchain/lib/rustlib/src/rust/library -name Cargo.toml -not -path '*/vendor/*' \
-          -exec awk -v n="$name" '/^\[package\]/ { p = 1; next } /^\[/ { p = 0 } p && $0 == "name = \"" n "\"" { print FILENAME; exit }' {} \; | head -1 || true)
-        src="${src%/Cargo.toml}"
+        src=""
+        for f in $(find third_party/rust-toolchain/lib/rustlib/src/rust/library -name Cargo.toml -not -path '*/vendor/*' | sort); do
+          if [ "$(cargo_toml_field "$f" package name)" = "$name" ]; then src="${f%/Cargo.toml}"; break; fi
+        done
       fi
       [ -d "$src" ] || die "licenses: no source directory for the Rust standard library crate $name $version"
-      license=$(awk '/^\[package\]/ { p = 1; next } /^\[/ { p = 0 } p && /^license = / { sub(/^license = "/, ""); sub(/"$/, ""); print; exit }' "$src/Cargo.toml")
+      license=$(cargo_toml_field "$src/Cargo.toml" package license)
+      # `license.workspace = true`: the workspace's.
+      [ -n "$license" ] || license=$(cargo_toml_field third_party/rust-toolchain/lib/rustlib/src/rust/library/Cargo.toml workspace.package license)
+      [ -n "$license" ] || die "licenses: no license in $src/Cargo.toml"
       files=""
       for f in "$src"/LICENSE* "$src"/COPYING* "$src"/UNLICENSE* "$src"/COPYRIGHT*; do [ -f "$f" ] && files="$files $f"; done
       if [ -z "$files" ]; then
