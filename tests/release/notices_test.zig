@@ -159,13 +159,13 @@ test "the program's and the library's assets ship LICENSE and THIRD_PARTY_NOTICE
 // from the archives and the V8 tree. scripts/build-v8-15.7.sh's `licenses`
 // step now writes the list - each component, its version, its license and
 // the full text of its license files - and Crane commits it as
-// tools/release/v8_licenses.txt. These tests hold the notices to it, so a V8
+// tools/release/engine_licenses.txt. These tests hold the notices to it, so a V8
 // update that adds a component, or changes one's version or license, fails
 // here instead of shipping stale notices.
 
 test "THIRD_PARTY_NOTICES.md covers every component V8's license manifest lists, at its version, under its license" {
     const a = testing.allocator;
-    const manifest = try readRepoFile(a, fixtures.v8_licenses);
+    const manifest = try readRepoFile(a, fixtures.engine_licenses);
     defer a.free(manifest);
     const text = try readRepoFile(a, fixtures.notices);
     defer a.free(text);
@@ -217,10 +217,10 @@ test "V8's license manifest: the V8 it describes, each component with its licens
     try testing.expectError(error.V8Manifest, notices.parseV8Manifest(arena.allocator(), "v8 15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182\ntext " ++ sha_a ++ " x\n| unended\n"));
 }
 
-const v8_fixture_example = notices.License{ .title = "Example License", .marker = "Example permission text" };
-const v8_fixture_mit = notices.License{ .title = "Alpha's LICENSE", .marker = "Permission is hereby granted" };
-const v8_fixture_apache = notices.License{ .title = "Apache", .marker = "TERMS AND CONDITIONS" };
-const v8_fixture_notices =
+const manifest_example = notices.License{ .title = "Example License", .marker = "Example permission text" };
+const manifest_mit = notices.License{ .title = "Alpha's LICENSE", .marker = "Permission is hereby granted" };
+const manifest_apache = notices.License{ .title = "Apache", .marker = "TERMS AND CONDITIONS" };
+const manifest_notices =
     \\## Compiled into Crane
     \\### V8
     \\- V8 15.7.112.43, commit `307108153d1e35e6e74528ee55f97b0cd59bf182`, with beta's files.
@@ -230,44 +230,44 @@ const v8_fixture_notices =
     \\
 ;
 
-fn v8ProblemsOf(text: []const u8, deps: []const notices.Dependency, out: *std.Io.Writer.Allocating) !usize {
+fn engineProblemsOf(text: []const u8, deps: []const notices.Dependency, out: *std.Io.Writer.Allocating) !usize {
     return notices.checkV8With(testing.allocator, text, fixture_manifest, deps, &out.writer);
 }
 
 test "V8's manifest against the notices: every component claimed once, at its version, under a license its texts carry" {
     const a = testing.allocator;
-    const v8_entry = notices.Dependency{ .name = "V8", .licenses = &.{v8_fixture_example}, .v8 = &.{ ".", "third_party/beta" } };
-    const alpha_entry = notices.Dependency{ .name = "Alpha", .licenses = &.{v8_fixture_mit}, .v8 = &.{"third_party/alpha"} };
+    const engine_entry = notices.Dependency{ .name = "V8", .licenses = &.{manifest_example}, .v8 = &.{ ".", "third_party/beta" } };
+    const alpha_entry = notices.Dependency{ .name = "Alpha", .licenses = &.{manifest_mit}, .v8 = &.{"third_party/alpha"} };
     {
         var out: std.Io.Writer.Allocating = .init(a);
         defer out.deinit();
-        const n = try v8ProblemsOf(v8_fixture_notices, &.{ v8_entry, alpha_entry }, &out);
+        const n = try engineProblemsOf(manifest_notices, &.{ engine_entry, alpha_entry }, &out);
         if (n != 0) std.debug.print("{s}", .{out.written()});
         try testing.expectEqual(@as(usize, 0), n);
     }
     const Case = struct { text: []const u8, deps: []const notices.Dependency, says: []const u8 };
-    const no_version = try std.mem.replaceOwned(u8, a, v8_fixture_notices, "Alpha 1.2.3.", "Alpha 1.2.4.");
+    const no_version = try std.mem.replaceOwned(u8, a, manifest_notices, "Alpha 1.2.3.", "Alpha 1.2.4.");
     defer a.free(no_version);
-    const other_commit = try std.mem.replaceOwned(u8, a, v8_fixture_notices, "307108153d1e", "000000000000");
+    const other_commit = try std.mem.replaceOwned(u8, a, manifest_notices, "307108153d1e", "000000000000");
     defer a.free(other_commit);
     const cases = [_]Case{
         // A new component of V8's: nobody claims it.
-        .{ .text = v8_fixture_notices, .deps = &.{v8_entry}, .says = "V8 bundles third_party/alpha (Alpha 1.2.3, MIT), which no notices.linked entry claims" },
+        .{ .text = manifest_notices, .deps = &.{engine_entry}, .says = "V8 bundles third_party/alpha (Alpha 1.2.3, MIT), which no notices.linked entry claims" },
         // A component the manifest no longer lists: a stale claim.
-        .{ .text = v8_fixture_notices, .deps = &.{ v8_entry, .{ .name = "Alpha", .licenses = &.{v8_fixture_mit}, .v8 = &.{ "third_party/alpha", "third_party/gamma" } } }, .says = "Alpha claims V8 component third_party/gamma, which tools/release/v8_licenses.txt does not list" },
+        .{ .text = manifest_notices, .deps = &.{ engine_entry, .{ .name = "Alpha", .licenses = &.{manifest_mit}, .v8 = &.{ "third_party/alpha", "third_party/gamma" } } }, .says = "Alpha claims V8 component third_party/gamma, which tools/release/engine_licenses.txt does not list" },
         // Claimed twice.
-        .{ .text = v8_fixture_notices, .deps = &.{ v8_entry, alpha_entry, .{ .name = "V8", .licenses = &.{v8_fixture_mit}, .v8 = &.{"third_party/alpha"} } }, .says = "third_party/alpha is claimed by both Alpha and V8" },
+        .{ .text = manifest_notices, .deps = &.{ engine_entry, alpha_entry, .{ .name = "V8", .licenses = &.{manifest_mit}, .v8 = &.{"third_party/alpha"} } }, .says = "third_party/alpha is claimed by both Alpha and V8" },
         // A new version the entry does not state.
-        .{ .text = no_version, .deps = &.{ v8_entry, alpha_entry }, .says = "the \"### Alpha\" entry does not state third_party/alpha's version (1.2.3)" },
+        .{ .text = no_version, .deps = &.{ engine_entry, alpha_entry }, .says = "the \"### Alpha\" entry does not state third_party/alpha's version (1.2.3)" },
         // A license the entry does not name.
-        .{ .text = v8_fixture_notices, .deps = &.{ v8_entry, .{ .name = "Alpha", .licenses = &.{v8_fixture_apache}, .v8 = &.{"third_party/alpha"} } }, .says = "third_party/alpha's license files (MIT) carry the words of none of the \"### Alpha\" entry's licenses" },
+        .{ .text = manifest_notices, .deps = &.{ engine_entry, .{ .name = "Alpha", .licenses = &.{manifest_apache}, .v8 = &.{"third_party/alpha"} } }, .says = "third_party/alpha's license files (MIT) carry the words of none of the \"### Alpha\" entry's licenses" },
         // Another V8.
-        .{ .text = other_commit, .deps = &.{ v8_entry, alpha_entry }, .says = "the \"### V8\" entry does not state V8's commit 307108153d1e35e6e74528ee55f97b0cd59bf182" },
+        .{ .text = other_commit, .deps = &.{ engine_entry, alpha_entry }, .says = "the \"### V8\" entry does not state V8's commit 307108153d1e35e6e74528ee55f97b0cd59bf182" },
     };
     for (cases) |c| {
         var out: std.Io.Writer.Allocating = .init(a);
         defer out.deinit();
-        try testing.expect(try v8ProblemsOf(c.text, c.deps, &out) > 0);
+        try testing.expect(try engineProblemsOf(c.text, c.deps, &out) > 0);
         if (std.mem.indexOf(u8, out.written(), c.says) == null) std.debug.print("expected \"{s}\" in:\n{s}", .{ c.says, out.written() });
         try testing.expect(std.mem.indexOf(u8, out.written(), c.says) != null);
     }

@@ -39,7 +39,7 @@ pub const Dependency = struct {
     /// Its name in build.zig.zon's `.dependencies`, when it comes from there.
     zon: ?[]const u8 = null,
     licenses: []const License,
-    /// The components of V8's license manifest (tools/release/v8_licenses.txt)
+    /// The components of V8's license manifest (tools/release/engine_licenses.txt)
     /// this entry covers, by their `component` directory.
     v8: []const []const u8 = &.{},
 };
@@ -90,12 +90,15 @@ pub const licenses = struct {
     pub const rapidhash = License{ .title = "rapidhash's LICENSE", .marker = bsd_marker };
     pub const whatwg = License{ .title = "BSD-3-Clause and CC BY 4.0: the WHATWG standards", .marker = bsd_marker };
     pub const sqlite = License{ .title = "SQLite's blessing", .marker = "The author disclaims copyright to this source code" };
+    pub const python = License{ .title = "Python's LICENSE: the PSF License Agreement", .marker = "PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2" };
+    pub const llvm_libc_legacy = License{ .title = "LLVM libc's LICENSE.TXT: its legacy University of Illinois/NCSA part", .marker = "University of Illinois/NCSA" };
 };
 
 const l = licenses;
 
 /// Everything a 0.1 release compiles in or links, in the order of
-/// THIRD_PARTY_NOTICES.md's "## Compiled into Crane".
+/// THIRD_PARTY_NOTICES.md's "## Compiled into Crane". An entry's `.v8` names
+/// the components of the engine's license manifest it covers (`checkV8`).
 pub const linked = [_]Dependency{
     // build.zig.zon's packages, compiled from source by the kit's build files.
     .{ .name = "Brotli", .zon = "brotli", .licenses = &.{l.brotli} },
@@ -108,26 +111,47 @@ pub const linked = [_]Dependency{
     .{ .name = "BoringSSL", .zon = "boringssl", .licenses = &.{l.apache} },
     .{ .name = "SQLite", .zon = "sqlite", .licenses = &.{l.sqlite} },
     .{ .name = "zlib", .zon = "zlib", .licenses = &.{l.zlib} },
-    // V8's static archive: libv8_monolith.a and what it bundles.
-    .{ .name = "V8", .licenses = &.{ l.engine, l.engine_bsd, l.engine_strongtalk, l.engine_fdlibm, l.valgrind } },
-    .{ .name = "ICU", .licenses = &.{l.unicode} },
-    .{ .name = "Abseil", .licenses = &.{l.apache} },
-    .{ .name = "Highway", .licenses = &.{l.apache} },
-    .{ .name = "simdutf", .licenses = &.{l.simdutf} },
-    .{ .name = "Chromium's zlib", .licenses = &.{ l.zlib, l.chromium } },
-    .{ .name = "inspector_protocol", .licenses = &.{l.inspector_protocol} },
-    .{ .name = "SipHash", .licenses = &.{l.cc0} },
-    .{ .name = "FP16", .licenses = &.{l.fp16} },
-    .{ .name = "fast_float", .licenses = &.{l.fast_float} },
-    .{ .name = "Dragonbox", .licenses = &.{l.boost} },
-    .{ .name = "rapidhash", .licenses = &.{l.rapidhash} },
-    .{ .name = "The UTF-8 decoder", .licenses = &.{l.utf8_decoder} },
-    .{ .name = "libc++ and libc++abi", .licenses = &.{l.llvm} },
+    // V8's static archives and what they bundle: tools/release/engine_licenses.txt.
+    .{ .name = "V8", .licenses = &.{ l.engine, l.engine_bsd, l.engine_strongtalk, l.engine_fdlibm, l.valgrind }, .v8 = &.{ ".", "third_party/valgrind" } },
+    .{ .name = "ICU", .licenses = &.{l.unicode}, .v8 = &.{"third_party/icu"} },
+    .{ .name = "Abseil", .licenses = &.{l.apache}, .v8 = &.{"third_party/abseil-cpp"} },
+    .{ .name = "Highway", .licenses = &.{l.apache}, .v8 = &.{"third_party/highway"} },
+    .{ .name = "simdutf", .licenses = &.{l.simdutf}, .v8 = &.{"third_party/simdutf"} },
+    .{ .name = "Chromium's zlib", .licenses = &.{ l.zlib, l.chromium }, .v8 = &.{"third_party/zlib"} },
+    .{ .name = "inspector_protocol", .licenses = &.{l.inspector_protocol}, .v8 = &.{"third_party/inspector_protocol"} },
+    .{ .name = "SipHash", .licenses = &.{l.cc0}, .v8 = &.{"third_party/siphash"} },
+    .{ .name = "FP16", .licenses = &.{l.fp16}, .v8 = &.{ "third_party/fp16", "third_party/v8/codegen" } },
+    .{ .name = "fast_float", .licenses = &.{l.fast_float}, .v8 = &.{"third_party/fast_float"} },
+    .{ .name = "Dragonbox", .licenses = &.{l.boost}, .v8 = &.{"third_party/dragonbox"} },
+    .{ .name = "rapidhash", .licenses = &.{l.rapidhash}, .v8 = &.{"third_party/rapidhash-v8"} },
+    .{ .name = "The UTF-8 decoder", .licenses = &.{l.utf8_decoder}, .v8 = &.{"third_party/utf8-decoder"} },
+    .{ .name = "LLVM libc's math", .licenses = &.{ l.llvm, l.llvm_libc_legacy }, .v8 = &.{"third_party/llvm-libc"} },
+    .{ .name = "CPython's list sort", .licenses = &.{l.python}, .v8 = &.{"third_party/v8/builtins"} },
+    .{ .name = "libc++ and libc++abi", .licenses = &.{l.llvm}, .v8 = &.{ "third_party/libc++", "third_party/libc++abi" } },
     // librust_v8.a: Temporal's Rust, ICU4X and Rust's standard library.
-    .{ .name = "Temporal", .licenses = &.{l.apache} },
-    .{ .name = "ICU4X", .licenses = &.{ l.unicode, l.apache } },
-    .{ .name = "Rust crates Temporal uses", .licenses = &.{ l.apache, l.core_maths, l.libm } },
-    .{ .name = "The Rust standard library", .licenses = &.{ l.apache, l.llvm, l.unicode, l.unlicense, l.chromium } },
+    .{ .name = "Temporal", .licenses = &.{l.apache}, .v8 = &.{ "third_party/rust/temporal_rs/v0_2", "third_party/rust/temporal_capi/v0_2", "third_party/rust/timezone_provider/v0_2" } },
+    .{ .name = "ICU4X", .licenses = &.{ l.unicode, l.apache }, .v8 = &.{
+        "third_party/rust/icu_calendar/v2",               "third_party/rust/icu_calendar_data/v2", "third_party/rust/icu_collections/v2",
+        "third_party/rust/icu_locale/v2",                 "third_party/rust/icu_locale_core/v2",   "third_party/rust/icu_locale_data/v2",
+        "third_party/rust/icu_provider/v2",               "third_party/rust/ixdtf/v0_6",           "third_party/rust/litemap/v0_8",
+        "third_party/rust/potential_utf/v0_1",            "third_party/rust/resb/v0_1",            "third_party/rust/tinystr/v0_8",
+        "third_party/rust/writeable/v0_6",                "third_party/rust/yoke/v0_8",            "third_party/rust/zerofrom/v0_1",
+        "third_party/rust/zerotrie/v0_2",                 "third_party/rust/zerovec/v0_11",        "third_party/rust/zoneinfo64/v0_3",
+        "third_party/rust/calendrical_calculations/v0_2",
+    } },
+    .{ .name = "Rust crates Temporal uses", .licenses = &.{ l.apache, l.core_maths, l.libm }, .v8 = &.{
+        "third_party/rust/diplomat_runtime/v0_15", "third_party/rust/either/v1",       "third_party/rust/num_traits/v0_2",
+        "third_party/rust/serde/v1",               "third_party/rust/serde_core/v1",   "third_party/rust/stable_deref_trait/v1",
+        "third_party/rust/utf8_iter/v1",           "third_party/rust/core_maths/v0_1", "third_party/rust/libm/v0_2",
+    } },
+    .{ .name = "The Rust standard library", .licenses = &.{ l.apache, l.llvm, l.unicode, l.unlicense, l.chromium }, .v8 = &.{
+        "rust-std/std",         "rust-std/core",      "rust-std/alloc",                    "rust-std/panic_abort",
+        "rust-std/std_detect",  "rust-std/unwind",    "rust-std/profiler_builtins",        "rust-std/compiler_builtins",
+        "rust-std/cfg_if",      "rust-std/hashbrown", "rust-std/libc",                     "rust-std/rustc_demangle",
+        "rust-std/gimli",       "rust-std/addr2line", "rust-std/object",                   "rust-std/miniz_oxide",
+        "rust-std/adler2",      "rust-std/memchr",    "rust-std/rustc_std_workspace_core", "rust-std/rustc_std_workspace_alloc",
+        "build/rust/allocator",
+    } },
     // What the Zig toolchain links into every program.
     .{ .name = "The Zig runtime", .licenses = &.{ l.zig, l.musl, l.llvm, l.glibc_start } },
     // Data compiled in.
@@ -291,6 +315,24 @@ pub fn check(gpa: Allocator, zon: []const u8, notices: []const u8, out: *std.Io.
 }
 
 // ---- V8's license manifest (GitHub #493) ----
+//
+// What V8's static archives bundle was listed here by hand. The V8 build
+// script's `licenses` step (scripts/build-v8-15.7.sh, its "LICENSES" header)
+// now writes it - each component, its version, its license and the full text
+// of its license files - and Crane commits it as tools/release/engine_licenses.txt.
+// `checkV8` holds THIRD_PARTY_NOTICES.md to it: every component is claimed by
+// exactly one `linked` entry (`Dependency.v8`), whose `### <name>` section
+// states its version and names a license whose words its license files carry;
+// and no entry claims a component the manifest does not list. So a V8 update
+// that adds a component, or changes one's version or license, fails
+// tests/release/notices_test.zig until the notices say so.
+//
+// The manifest's lines: `v8 <tag> <commit>`; `graph ...` and `link ...` (what
+// it was read from); a record per component - `component <dir>` ("." is V8
+// itself), `name`, `version` ("-": V8's own tree), `license`, `how` (linked,
+// gn-source, gn-dep), `license-file <path> <sha256>` (or `-`) per license
+// file - and each distinct license text once, `text <sha256> <path>`, its
+// lines as `| <line>` (`|` alone for an empty one), then `end`.
 
 pub const V8Component = struct {
     dir: []const u8,
@@ -298,6 +340,7 @@ pub const V8Component = struct {
     version: []const u8 = "-",
     license: []const u8 = "-",
     how: []const u8 = "",
+    /// The sha256 of each of its license files' texts.
     texts: []const []const u8 = &.{},
 };
 
@@ -308,33 +351,183 @@ pub const V8Text = struct {
 };
 
 pub const V8Manifest = struct {
+    /// The V8 tag and commit it describes.
     version: []const u8 = "",
     commit: []const u8 = "",
     components: []const V8Component = &.{},
     texts: []const V8Text = &.{},
 
+    /// The license text whose sha256 is `sha256`, or null.
     pub fn text(m: V8Manifest, sha256: []const u8) ?[]const u8 {
-        _ = m;
-        _ = sha256;
+        for (m.texts) |t| if (std.mem.eql(u8, t.sha256, sha256)) return t.body;
         return null;
     }
 };
 
+fn isSha256(s: []const u8) bool {
+    if (s.len != 64) return false;
+    for (s) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
+}
+
+/// tools/release/engine_licenses.txt, read; error.V8Manifest for a file that is
+/// not one (no `v8` line, a line it does not know, a license file with no
+/// text, a text with no `end`). Everything points into `text` or `a`.
 pub fn parseV8Manifest(a: Allocator, text: []const u8) error{ V8Manifest, OutOfMemory }!V8Manifest {
-    _ = a;
-    _ = text;
-    return .{};
+    var m: V8Manifest = .{};
+    var components: std.ArrayList(V8Component) = .empty;
+    var texts: std.ArrayList(V8Text) = .empty;
+    var files: std.ArrayList([]const u8) = .empty;
+    var current: ?V8Component = null;
+    var body: std.ArrayList(u8) = .empty;
+    var open_text: ?V8Text = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (open_text) |*t| {
+            if (std.mem.eql(u8, line, "end")) {
+                t.body = try body.toOwnedSlice(a);
+                try texts.append(a, t.*);
+                open_text = null;
+            } else if (std.mem.eql(u8, line, "|")) {
+                try body.append(a, '\n');
+            } else if (std.mem.startsWith(u8, line, "| ")) {
+                try body.appendSlice(a, line[2..]);
+                try body.append(a, '\n');
+            } else return error.V8Manifest;
+            continue;
+        }
+        if (line.len == 0 or line[0] == '#') continue;
+        const space = std.mem.indexOfScalar(u8, line, ' ') orelse return error.V8Manifest;
+        const key = line[0..space];
+        const value = line[space + 1 ..];
+        if (std.mem.eql(u8, key, "v8")) {
+            const gap = std.mem.indexOfScalar(u8, value, ' ') orelse return error.V8Manifest;
+            m.version = value[0..gap];
+            m.commit = value[gap + 1 ..];
+        } else if (std.mem.eql(u8, key, "graph") or std.mem.eql(u8, key, "link")) {
+            // What the manifest was read from: for its reader.
+        } else if (std.mem.eql(u8, key, "component")) {
+            if (current) |*c| {
+                c.texts = try files.toOwnedSlice(a);
+                try components.append(a, c.*);
+            }
+            current = .{ .dir = value };
+        } else if (std.mem.eql(u8, key, "text")) {
+            const gap = std.mem.indexOfScalar(u8, value, ' ') orelse return error.V8Manifest;
+            if (!isSha256(value[0..gap])) return error.V8Manifest;
+            open_text = .{ .sha256 = value[0..gap], .path = value[gap + 1 ..], .body = "" };
+        } else {
+            const c = if (current) |*cur| cur else return error.V8Manifest;
+            if (std.mem.eql(u8, key, "name")) {
+                c.name = value;
+            } else if (std.mem.eql(u8, key, "version")) {
+                c.version = value;
+            } else if (std.mem.eql(u8, key, "license")) {
+                c.license = value;
+            } else if (std.mem.eql(u8, key, "how")) {
+                c.how = value;
+            } else if (std.mem.eql(u8, key, "license-file")) {
+                if (std.mem.eql(u8, value, "-")) continue;
+                const gap = std.mem.lastIndexOfScalar(u8, value, ' ') orelse return error.V8Manifest;
+                if (!isSha256(value[gap + 1 ..])) return error.V8Manifest;
+                try files.append(a, value[gap + 1 ..]);
+            } else return error.V8Manifest;
+        }
+    }
+    if (open_text != null) return error.V8Manifest;
+    if (current) |*c| {
+        c.texts = try files.toOwnedSlice(a);
+        try components.append(a, c.*);
+    }
+    if (m.version.len == 0 or m.commit.len == 0) return error.V8Manifest;
+    m.components = components.items;
+    m.texts = texts.items;
+    for (m.components) |c| for (c.texts) |sha| {
+        if (m.text(sha) == null) return error.V8Manifest;
+    };
+    return m;
 }
 
+/// Hold `notices` (THIRD_PARTY_NOTICES.md) to `manifest` (V8's license
+/// manifest) through `deps`' `.v8` claims; print each problem to `out`. The
+/// number of problems.
 pub fn checkV8With(gpa: Allocator, notices: []const u8, manifest: []const u8, deps: []const Dependency, out: *std.Io.Writer) !usize {
-    _ = gpa;
-    _ = notices;
-    _ = manifest;
-    _ = deps;
-    try out.print("checkV8With: not implemented\n", .{});
-    return 1;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const m = parseV8Manifest(arena.allocator(), manifest) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.V8Manifest => {
+            try out.print("tools/release/engine_licenses.txt: not a V8 license manifest (scripts/build-v8-15.7.sh licenses writes one)\n", .{});
+            return 1;
+        },
+    };
+    const compiled = section(notices, "Compiled into Crane") orelse {
+        try out.print("THIRD_PARTY_NOTICES.md: no \"## Compiled into Crane\" section\n", .{});
+        return 1;
+    };
+    var problems: usize = 0;
+    if (subsection(compiled, "V8", headingIs)) |entry| {
+        if (std.mem.indexOf(u8, entry, m.commit) == null) {
+            try out.print("THIRD_PARTY_NOTICES.md: the \"### V8\" entry does not state V8's commit {s} (tools/release/engine_licenses.txt's)\n", .{m.commit});
+            problems += 1;
+        }
+    } else {
+        try out.print("THIRD_PARTY_NOTICES.md: no \"### V8\" entry under \"## Compiled into Crane\"\n", .{});
+        problems += 1;
+    }
+    for (m.components) |c| {
+        var claimer: ?Dependency = null;
+        for (deps) |d| for (d.v8) |dir| {
+            if (!std.mem.eql(u8, dir, c.dir)) continue;
+            if (claimer) |first| {
+                try out.print("notices.linked: V8 component {s} is claimed by both {s} and {s}\n", .{ c.dir, first.name, d.name });
+                problems += 1;
+            } else claimer = d;
+        };
+        const d = claimer orelse {
+            try out.print("THIRD_PARTY_NOTICES.md: V8 bundles {s} ({s} {s}, {s}), which no notices.linked entry claims (its .v8 list in tools/release/notices.zig)\n", .{ c.dir, c.name, c.version, c.license });
+            problems += 1;
+            continue;
+        };
+        const entry = subsection(compiled, d.name, headingIs) orelse {
+            try out.print("THIRD_PARTY_NOTICES.md: no \"### {s}\" entry under \"## Compiled into Crane\" (it claims V8 component {s})\n", .{ d.name, c.dir });
+            problems += 1;
+            continue;
+        };
+        if (!std.mem.eql(u8, c.version, "-")) {
+            var words = std.mem.tokenizeScalar(u8, c.version, ' ');
+            while (words.next()) |word| if (std.mem.indexOf(u8, entry, word) == null) {
+                try out.print("THIRD_PARTY_NOTICES.md: the \"### {s}\" entry does not state {s}'s version ({s})\n", .{ d.name, c.dir, c.version });
+                problems += 1;
+                break;
+            };
+        }
+        if (c.texts.len > 0) {
+            var carried = false;
+            for (c.texts) |sha| for (d.licenses) |license| {
+                if (std.mem.indexOf(u8, m.text(sha).?, license.marker) != null) carried = true;
+            };
+            if (!carried) {
+                try out.print("THIRD_PARTY_NOTICES.md: {s}'s license files ({s}) carry the words of none of the \"### {s}\" entry's licenses\n", .{ c.dir, c.license, d.name });
+                problems += 1;
+            }
+        }
+    }
+    for (deps) |d| for (d.v8) |dir| {
+        var listed = false;
+        for (m.components) |c| {
+            if (std.mem.eql(u8, c.dir, dir)) listed = true;
+        }
+        if (!listed) {
+            try out.print("notices.linked: {s} claims V8 component {s}, which tools/release/engine_licenses.txt does not list\n", .{ d.name, dir });
+            problems += 1;
+        }
+    };
+    return problems;
 }
 
+/// `checkV8With` over `linked`.
 pub fn checkV8(gpa: Allocator, notices: []const u8, manifest: []const u8, out: *std.Io.Writer) !usize {
     return checkV8With(gpa, notices, manifest, &linked, out);
 }

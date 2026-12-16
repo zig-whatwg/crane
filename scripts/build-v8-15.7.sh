@@ -932,7 +932,7 @@ step_smoke() {
 # LICENSES (GitHub #493). Every release ships THIRD_PARTY_NOTICES.md, which must carry the notice and the
 # full license text of everything these archives bundle; a V8 update can add a component or change one's
 # version or license. Step `licenses` writes that list, LICENSES.txt (install keeps it beside the archives,
-# the tarball carries it), and Crane commits a copy as tools/release/v8_licenses.txt, which
+# the tarball carries it), and Crane commits a copy as tools/release/engine_licenses.txt, which
 # tests/release/notices_test.zig holds THIRD_PARTY_NOTICES.md to. What it lists, and how it knows:
 #  - what the link takes (license_linked): d8-link-inputs.txt, which step rust reads from d8's link (Chrome's
 #    recipe: V8's objects and Temporal's Rust with the standard library) - each obj/third_party/<dir> object,
@@ -1128,7 +1128,7 @@ step_licenses() {
     echo "# V8's license manifest: what the static archives Crane links bundle - each component, its version, its"
     echo "# license and the full text of its license files. Written by scripts/build-v8-15.7.sh licenses (GitHub #493;"
     echo "# that step's header says how it knows); tests/release/notices_test.zig holds THIRD_PARTY_NOTICES.md to it."
-    echo "# A V8 update writes it again and copies it to tools/release/v8_licenses.txt."
+    echo "# A V8 update writes it again and copies it to tools/release/engine_licenses.txt."
     echo "v8 $V8_TAG $(git rev-parse HEAD)"
     sort -u "$work/graphs"
     echo

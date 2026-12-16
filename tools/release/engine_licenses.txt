@@ -1,7 +1,7 @@
 # V8's license manifest: what the static archives Crane links bundle - each component, its version, its
 # license and the full text of its license files. Written by scripts/build-v8-15.7.sh licenses (GitHub #493;
 # that step's header says how it knows); tests/release/notices_test.zig holds THIRD_PARTY_NOTICES.md to it.
-# A V8 update writes it again and copies it to tools/release/v8_licenses.txt.
+# A V8 update writes it again and copies it to tools/release/engine_licenses.txt.
 v8 15.7.112.43 307108153d1e35e6e74528ee55f97b0cd59bf182
 graph 0237aa4f9b6e target_cpu = "x64"
 graph a68f19ff50cc target_cpu = "arm64"
