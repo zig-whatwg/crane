@@ -27,8 +27,9 @@
 //! posted to the loop's TaskSink. Each turn takes what was posted into the
 //! task queue (step 2), where it runs as any other task, followed by a
 //! checkpoint. A loop that owns a running worker is not idle: the worker
-//! may post at any time (`hasPendingWork`). The wait is sliced at 1 ms
-//! (native_timer.zig), so a post is seen within a slice.
+//! may post at any time (`hasPendingWork`). A post ends the turn's wait at
+//! once (TaskSink.waitForWorkSince), so an idle loop sleeps until its next
+//! timer, idle period, engine task or post, whoever drives it (step 4).
 //!
 //! ## Bfcache support
 //!
@@ -324,20 +325,6 @@ pub const EventLoop = struct {
     /// turn). Its own record, read by tests: an idle loop's count says
     /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
     turns: u64 = 0,
-
-    /// Whether a turn that finds nothing to do sleeps until the loop's next
-    /// wake-up (step 4, `waitCapMs`) instead of at most a millisecond. Set
-    /// by a driver whose goal moves only with the loop's tasks and posts:
-    /// BrowserHost's thread (readiness waits, the stop command) - every
-    /// Browser of a CDP or MCP browser context, a WebDriver session, an
-    /// embedder (GH #138: an idle one turned a thousand times a second).
-    /// TEMPORARY: the console (tools/repl.zig) turns its loop for a goal it
-    /// polls between turns - two looks after an input it ran itself, its
-    /// deadlines - which no task moves, so its loop, the WPT runner's and
-    /// the tests' bounded polls keep the millisecond turn until those goals
-    /// are tasks, posts or deadlines and every loop sleeps (queue 300, GH
-    /// #201).
-    sleeps_when_idle: bool = false,
 
     /// A test's seam between the turn's look and step 4's wait: called with
     /// the wait the turn is about to make, on the loop's thread, where a
@@ -1003,18 +990,23 @@ pub const EventLoop = struct {
         // caller, which may be waiting for what that work did, hears of it
         // within the millisecond it always did - and while something the
         // turn moves may be ready without a word to the sink (`waitCapMs`:
-        // the fetches in flight, the engine's background work). A turn of a
-        // loop that sleeps when idle (`sleeps_when_idle`: BrowserHost's) that
+        // the fetches in flight, the engine's background work). A turn that
         // found nothing to do otherwise sleeps until its next wake-up, as
-        // Chromium's pump sleeps with
-        // no delayed work (MessagePumpDefault::Run: event_.Wait()) and as
-        // this Browser's workers' loops sleep (html/worker_event_loop.zig
-        // `waitBound`). Capped always, an idle Browser - one whose tabs
-        // were all closed, or whose only tab is an idle about:blank - turned
-        // a thousand times a second for as long as it lived, each turn
-        // running the heap's decommit pass: about 2.5% of a core per
-        // Browser, and an MCP session's eight contexts used 9.6% of the CPU
-        // doing nothing (GH #138).
+        // Chromium's pump sleeps with no delayed work
+        // (MessagePumpDefault::Run: event_.Wait()) and as this Browser's
+        // workers' loops sleep (html/worker_event_loop.zig `waitBound`).
+        // Capped always, an idle Browser - one whose tabs were all closed,
+        // or whose only tab is an idle about:blank - turned a thousand times
+        // a second for as long as it lived, each turn running the heap's
+        // decommit pass: about 2.5% of a core per Browser, and an MCP
+        // session's eight contexts used 9.6% of the CPU doing nothing (GH
+        // #138). Every loop sleeps, whoever drives it (GH #201): a driver
+        // whose goal changes with no task - the console's look after an
+        // input, its deadlines - makes that change a task, a post or a
+        // deadline of its own (Context.SpinGoal.next_look), which bounds
+        // the wait; it never turns the loop to find out. The console kept
+        // the millisecond turn until then: about 2.5% of a core at its
+        // prompt.
         //
         // A timer due in under a millisecond is waited for too, to the
         // nanosecond (`untilNextTimerNs`), as every browser's loop waits for
@@ -1030,7 +1022,7 @@ pub const EventLoop = struct {
         // just burned a millisecond, so a task posted to this loop right
         // after one of its timers waited for it while the poster's thread
         // ran at once (tests/html/rep2_window_wake_test.zig).
-        const wait_cap_ms = if (did_work or !self.sleeps_when_idle) TimerManager.max_block_ms else self.waitCapMs();
+        const wait_cap_ms = if (did_work) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
             // After each timer's task, its end and its task boundary
             // (`afterTimerTask`), then whether its script killed the agent:
