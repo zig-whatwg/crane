@@ -154,6 +154,28 @@ pub const BrowserHost = struct {
         self.allocator.destroy(self);
     }
 
+    /// End the Browser on its thread - every tab closed, as `stop` ends it -
+    /// and wait until it has ended, keeping the host: from then on every
+    /// command is dropped (error.BrowserGone), as after a crash, until `stop`
+    /// joins the thread and frees the host. For a host whose Browser goes
+    /// before another takes its place: DevTools' renderer of a context whose
+    /// last tab closed, as Chrome ends a renderer process with its last frame
+    /// (RenderProcessHostImpl::Cleanup; GH #196). Not from the Browser's own
+    /// thread; at once when the Browser has ended already.
+    pub fn end(self: *BrowserHost) void {
+        invariant.assert(!self.isBrowserThread(), @src());
+        {
+            self.lockEnd();
+            defer self.unlockEnd();
+            if (self.pause) |p| p.interruptThrottle();
+        }
+        self.abortAnyScript();
+        if (self.sink) |sink| {
+            _ = sink.post(.{ .run = stopTask, .drop = ignoreDrop, .data = self, .source = .internal });
+        }
+        self.ended.wait();
+    }
+
     /// End the Browser's pages for good, as a browser terminates its
     /// renderer processes at shutdown: Chrome's browser process never waits
     /// for a page's script then - headless Chrome's SIGINT handler destroys

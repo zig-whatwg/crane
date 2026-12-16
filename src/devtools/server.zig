@@ -773,9 +773,10 @@ pub const Server = struct {
     pub fn placeTab(self: *Server, context: *targets.Context) !*targets.Context {
         invariant.assert(context.primary == null, @src());
         if (context.profile == null or context.limit <= 1) {
-            // Its one renderer crashed (GH #420): a new one replaces it, as
-            // Chrome starts a renderer for a new tab when none is live.
-            if (context.crashed) try self.reviveRenderer(context);
+            // Its one renderer crashed (GH #420), or ended with its last tab
+            // (GH #196): a new one replaces it, as Chrome starts a renderer
+            // for a new tab when none is live.
+            if (context.crashed or context.retired) try self.reviveRenderer(context);
             return context;
         }
         var renderers: std.ArrayList(*targets.Context) = .empty;
@@ -784,8 +785,8 @@ pub const Server = struct {
         defer tabs.deinit(self.allocator);
         for (self.contexts.items) |c| {
             // A crashed renderer takes no tab (GH #418), as Chrome places a
-            // new tab in a live process.
-            if (c.disposed or c.crashed or c.group() != context) continue;
+            // new tab in a live process; nor one that ended (GH #196).
+            if (c.disposed or c.crashed or c.retired or c.group() != context) continue;
             var count: u32 = 0;
             for (self.target_list.items) |t| {
                 if (t.context == c and t.type == .page) count += 1;
@@ -795,8 +796,43 @@ pub const Server = struct {
         }
         return switch (host_bridge.RendererPool.place(tabs.items, context.limit)) {
             .renderer => |i| renderers.items[i],
-            .new => self.startRenderer(context),
+            // A renderer of the context that ended with its last tab starts
+            // again first (its record kept): else a new one.
+            .new => for (self.contexts.items) |c| {
+                if (c.retired and !c.disposed and c.group() == context) {
+                    try self.reviveRenderer(c);
+                    break c;
+                }
+            } else self.startRenderer(context),
         };
+    }
+
+    /// Devtools thread: `context`'s renderer has no target left - no tab,
+    /// made or pending, no frame, no worker - so its Browser ends: its
+    /// thread, its engine instance, its heap. Chrome ends a renderer process
+    /// the same way once no frame, keep-alive, worker or navigation refers to
+    /// it, and keeps the browser context's state in the browser process
+    /// (content/browser/renderer_host/render_process_host_impl.cc,
+    /// RenderProcessHostImpl::Cleanup; chromium 354778f756b8). A client that
+    /// opens pages in fresh contexts and never disposes them -
+    /// chrome-devtools-mcp's isolated contexts - kept a Browser for every
+    /// context it ever used (GH #196). The record stays, `retired`; the
+    /// context's next tab starts a renderer again (`placeTab`,
+    /// `reviveRenderer`). Only a renderer the server made, of a context whose
+    /// web state is its Profile's (which outlives it): never the embedder's,
+    /// nor during a shutdown, nor while a tab whose making was cancelled is
+    /// still to be made and closed on it.
+    pub fn retireIfUnused(self: *Server, context: *targets.Context) void {
+        if (!context.owned or context.disposed or context.crashed or context.retired) return;
+        if (context.group().profile == null) return;
+        if (self.stopping.load(.acquire) or self.ending_pages.load(.acquire)) return;
+        for (self.target_list.items) |t| if (t.context == context) return;
+        for (self.cancelled_tabs.items) |c| if (c.context == context) return;
+        context.retired = true;
+        self.dropNavigateWatches(context);
+        // Its listener goes, then the Browser - with no page, at once.
+        browser_side.uninstallAndWaitAborting(context.side, 0);
+        if (comptime @hasDecl(host_bridge.BrowserHost, "end")) context.host.end();
     }
 
     /// A new renderer of `context`: a Browser on its own thread made with
@@ -1207,7 +1243,10 @@ pub const Server = struct {
         for (self.target_list.items) |t| if (t.parent_target == target) {
             t.parent_target = null;
         };
+        const context = target.context;
         self.freeTarget(target);
+        // Its renderer's last target gone: the renderer ends (GH #196).
+        self.retireIfUnused(context);
     }
 
     /// Devtools thread: `session` is a connection's own session on a target
@@ -2590,9 +2629,12 @@ pub const Server = struct {
     /// half of it, and what it held is let go (a profile directory's lock);
     /// a host the server made is stopped, and the embedder's own stays the
     /// embedder's to stop. Used by a crashed tab's reload (`reviveTab`) and
-    /// by a new tab of a context limited to one renderer (`placeTab`).
+    /// by a new tab of a context limited to one renderer (`placeTab`) - and
+    /// for a renderer that ended with its last tab (`retireIfUnused`, GH
+    /// #196), by its context's next tab (`placeTab`), the same way: its
+    /// Browser ended on its thread already, its host kept until now.
     fn reviveRenderer(self: *Server, context: *targets.Context) !void {
-        invariant.assert(context.crashed, @src());
+        invariant.assert(context.crashed or context.retired, @src());
         host_bridge.waitBrowserEnded(context.host);
         const group = context.group();
         var config = self.options.context_config;
@@ -2630,6 +2672,7 @@ pub const Server = struct {
         context.host = host;
         context.owned = true;
         context.crashed = false;
+        context.retired = false;
         if (old_owned) old_host.stop();
         old_side.release();
         browser_side.InstallTask.post(side) catch |err| log.warn("devtools: the revived Browser did not take the remote end's listener: {t}", .{err});

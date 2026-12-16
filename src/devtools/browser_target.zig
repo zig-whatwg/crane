@@ -574,11 +574,14 @@ pub const TargetDomain = struct {
             rules = try ProxyRules.parse(server.allocator, proxy, params.proxyBypassList orelse "");
             config.proxy = .{ .rules = &rules.? };
         }
-        // Its renderers share a Profile of its own when it may run more than
-        // one (lane conc1 B2): the server's reference, let go with the
-        // context.
+        // Its renderers share a Profile of its own (lane conc1 B2) - also
+        // when it may run only one: the context's web state is its
+        // Profile's, which outlives the renderer that ends with its last tab
+        // (Server.retireIfUnused, GH #196), as Chrome keeps an off-the-record
+        // context's state in its BrowserContext, never in a renderer. The
+        // server's reference, let go with the context.
         const limit = host_bridge.RendererPool.limitOf(server.options.renderer_limit);
-        const profile: ?*host_bridge.Profile = if (limit > 1) try host_bridge.Profile.create(server.allocator, .{}) else null;
+        const profile: ?*host_bridge.Profile = try host_bridge.Profile.create(server.allocator, .{});
         var profile_kept = false;
         defer if (!profile_kept) if (profile) |p| p.release();
         config.profile = profile;
@@ -819,6 +822,9 @@ const CreatedTab = struct {
             // it reserved; one made under another id (never expected) is
             // closed here.
             if (self.made) |made| if (made != self.tab) CloseTabTask.post(self.side, made);
+            // It was the renderer's last: the renderer ends (GH #196) - the
+            // close, queued on its thread before the end, runs first.
+            server.retireIfUnused(context);
             return;
         }
         if (self.made) |made| if (made == self.tab) return;
