@@ -5165,6 +5165,9 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     }) });
     linkLikeAnEmbedder(b, c_api_unstarted.root_module, target, crane_lib_bundle);
+    // A sanitized library needs the sanitizer's runtime, which Zig links
+    // into a program built with it.
+    if (sanitize_thread_option) c_api_unstarted.root_module.sanitize_thread = true;
     c_api_unstarted.root_module.addCSourceFile(.{ .file = b.path("tests/c_abi/c_api_unstarted.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers" } });
     const c_api_programs = b.addOptions();
     c_api_programs.addOptionPath("unstarted", c_api_unstarted.getEmittedBin());
