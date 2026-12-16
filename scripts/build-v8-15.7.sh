@@ -934,48 +934,66 @@ step_smoke() {
 # version or license. Step `licenses` writes that list, LICENSES.txt (install keeps it beside the archives,
 # the tarball carries it), and Crane commits a copy as tools/release/v8_licenses.txt, which
 # tests/release/notices_test.zig holds THIRD_PARTY_NOTICES.md to. What it lists, and how it knows:
-#  - what GN links into the archives' targets - v8_monolith, v8_libbase, v8_libplatform, Chromium's libc++
-#    and libc++abi: `gn desc <out> <target> deps --all`, each label's directory (third_party/<dir>,
-#    third_party/rust/<crate>/<version>, third_party/v8/<dir>, build/rust/allocator), and the Rust standard
-#    library's crates (//build/rust/std/rules:<crate>);
-#  - the header-only code those targets' own sources include from third_party/ (each `#include
-#    "third_party/<dir>/..."` in a source file GN lists for one of them);
+#  - what the link takes (license_linked): d8-link-inputs.txt, which step rust reads from d8's link (Chrome's
+#    recipe: V8's objects and Temporal's Rust with the standard library) - each obj/third_party/<dir> object,
+#    each Rust crate's rlib, the standard library's crates, Chromium's Rust allocator shim;
+#  - what GN puts in the archives' targets - v8_monolith, v8_libbase, v8_libplatform, Chromium's libc++ and
+#    libc++abi - besides (license_graph): the directory of each third_party label they depend on, header-only
+#    ones included, and of each third_party file they list among their sources or inputs;
 #  - V8 itself.
 # For each: its name, version and license from its README.chromium or README.v8 - else its LICENSE file
 # and, for a checkout of its own, its commit; a Rust standard library crate's from the toolchain's
 # library/Cargo.lock and its Cargo.toml - and the full text of each license file, kept once per distinct
 # text (by sha256). GN's graph needs the build's arguments only, never a compile: each graph is described
 # in a `gn gen` directory of its own, out/licenses-<n>, from $OUT/args.gn (or the install's) and the
-# args.gn files LICENSE_ARGS names (the published targets' archives each carry theirs), and the list is
-# their union. LICENSES_OUT names the file it writes (default $OUT/LICENSES.txt).
+# args.gn files LICENSE_ARGS names (the published targets' archives each carry theirs), with the link inputs
+# LICENSE_LINK_INPUTS names (default $OUT's or the install's d8-link-inputs.txt), and the list is their union.
+# LICENSES_OUT names the file it writes (default $OUT/LICENSES.txt).
 license_roots() { echo //:v8_monolith //:v8_libbase //:v8_libplatform //buildtools/third_party/libc++:libc++ //buildtools/third_party/libc++abi:libc++abi; }
 
-# One "<component> <how>" line per component of the graph in out dir $1 (how: linked | included).
+# One "<component> <how>" line per component GN's graph in out dir $1 puts in the archives' targets, Rust aside
+# (Rust comes from the link: license_linked): "gn-dep" for the directory of a label they depend on (header-only
+# ones included: FP16, fast_float, Dragonbox, LLVM libc's math), "gn-source" for the directory of a third_party/
+# file a target lists among its sources or inputs (rapidhash, SipHash, the UTF-8 decoder, Valgrind's header on
+# x64, V8's own third_party/v8). GN evaluates every condition for the build's arguments, and V8's CI holds each
+# include to a dep (`gn check`), so no source needs reading.
 license_graph() {
-  local out="$1" gn="$V8/buildtools/$GN_DIR/gn" labels root
+  local out="$1" gn="$V8/buildtools/$GN_DIR/gn" labels root what
   labels=$(for root in $(license_roots); do echo "$root"; "$gn" desc "$out" "$root" deps --all; done | sed 's/(.*//' | sort -u)
   printf '%s\n' "$labels" | awk -F/ '
-    $3 == "third_party" && $4 == "rust" && $5 == "chromium_crates_io" { next }
-    $3 == "third_party" && $4 == "rust" && NF >= 6 { v = $6; sub(/:.*/, "", v); print "third_party/rust/" $5 "/" v " linked"; next }
-    $3 == "third_party" && $4 == "v8" && NF >= 5 { d = $5; sub(/:.*/, "", d); print "third_party/v8/" d " linked"; next }
-    $3 == "third_party" { d = $4; sub(/:.*/, "", d); print "third_party/" d " linked"; next }
-    $3 == "buildtools" && $4 == "third_party" { d = $5; sub(/:.*/, "", d); print "third_party/" d " linked"; next }
-    $3 == "build" && $4 == "rust" && $5 ~ /^allocator/ { print "build/rust/allocator linked"; next }
-    $3 == "build" && $4 == "rust" && $5 == "std" && $6 ~ /^rules:/ { c = $6; sub(/^rules:/, "", c); if (c !~ /build_script/) print "rust-std/" c " linked"; next }
+    $3 == "third_party" && $4 == "rust" { next }
+    $3 == "third_party" && $4 == "v8" && NF >= 5 { d = $5; sub(/:.*/, "", d); print "third_party/v8/" d " gn-dep"; next }
+    $3 == "third_party" { d = $4; sub(/:.*/, "", d); print "third_party/" d " gn-dep"; next }
+    $3 == "buildtools" && $4 == "third_party" { d = $5; sub(/:.*/, "", d); print "third_party/" d " gn-dep"; next }
   '
-  # The targets' own sources, as GN lists them; each one that exists is read for its third_party includes.
-  "$gn" desc "$out" "//*" sources --format=json | awk -v want="$(printf '%s\n' "$labels" | tr '\n' ' ')" '
-    BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) keep[w[i]] = 1 }
-    /^   "\/\/[^"]*": \{/ { match($0, /"[^"]*"/); label = substr($0, RSTART + 1, RLENGTH - 2); next }
-    /"sources": \[/ && (label in keep) {
-      line = $0; sub(/^.*"sources": \[/, "", line)
-      while (match(line, /"\/\/[^"]*"/)) { print substr(line, RSTART + 3, RLENGTH - 4); line = substr(line, RSTART + RLENGTH) }
-    }' | while read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done \
-    | { xargs grep -hoE '^#[[:space:]]*include[[:space:]]+"third_party/[^"/]+(/[^"/]+)?' 2> /dev/null || true; } \
-    | sed -E 's|^#[[:space:]]*include[[:space:]]+"||' | awk -F/ '
-      $2 == "v8" && NF >= 3 { print "third_party/v8/" $3 " included"; next }
-      $2 == "rust" { next }
-      { print "third_party/" $2 " included" }'
+  for what in sources inputs; do
+    "$gn" desc "$out" "//*" "$what" --format=json | awk -v what="\"$what\": [" -v want="$(printf '%s\n' "$labels" | tr '\n' ' ')" '
+      BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) keep[w[i]] = 1 }
+      /^   "\/\/[^"]*": \{/ { match($0, /"[^"]*"/); label = substr($0, RSTART + 1, RLENGTH - 2); sub(/\(.*/, "", label); next }
+      index($0, what) && (label in keep) {
+        line = substr($0, index($0, what) + length(what))
+        while (match(line, /"\/\/third_party\/[^"]*"/)) { print substr(line, RSTART + 3, RLENGTH - 4); line = substr(line, RSTART + RLENGTH) }
+      }'
+  done | awk -F/ '
+    $2 == "rust" { next }
+    $2 == "v8" && NF >= 4 { print "third_party/v8/" $3 " gn-source"; next }
+    NF >= 3 { print "third_party/" $2 " gn-source" }'
+}
+
+# One "<component> linked" line per component the link inputs $@ name (d8-link-inputs.txt, which step rust
+# reads from d8's link, Chrome's recipe: V8's objects - the monolith's content - and Temporal's Rust with the
+# standard library, which librust_v8.a repacks): each obj/third_party/<dir> object or archive, each Rust crate's
+# rlib, the standard library's crates (lib<crate>_<crate>.rlib in the toolchain's sysroot), the allocator shim.
+license_linked() {
+  awk '
+    $1 == "other" && $2 ~ /^obj\/third_party\// { split($2, p, "/"); print (p[3] == "v8" ? "third_party/v8/" p[4] : "third_party/" p[3]) " linked"; next }
+    ($1 == "rlib" || $1 == "rustobj") && $2 ~ /\/obj\/third_party\/rust\// { s = $2; sub(/.*\/obj\/third_party\/rust\//, "", s); split(s, p, "/"); print "third_party/rust/" p[1] "/" p[2] " linked"; next }
+    ($1 == "rlib" || $1 == "rustobj") && $2 ~ /\/obj\/build\/rust\/allocator\// { print "build/rust/allocator linked"; next }
+    $1 == "rlib" && $2 ~ /\/rustlib\/[^\/]+\/lib\/lib[^\/]+\.rlib$/ {
+      f = $2; sub(/.*\/lib\/lib/, "", f); sub(/\.rlib$/, "", f)
+      n = (length(f) - 1) / 2; if (n == int(n) && substr(f, 1, n) == substr(f, n + 2)) f = substr(f, 1, n)
+      print "rust-std/" f " linked"; next
+    }' "$@"
 }
 
 # A README.chromium / README.v8 field of $1 ("" when absent).
@@ -1003,7 +1021,8 @@ cargo_toml_field() {
 # The license expression's SPDX ids, one per line.
 license_ids() { printf '%s\n' "$1" | tr '()' '  ' | tr ' ' '\n' | grep -vE '^(AND|OR|WITH|)$' || true; }
 
-# The "component" record of $1 ($2 how it is reached), on stdout, and its license files appended to $3.
+# The "component" record of $1 ($2 how it is reached: linked, gn-source, gn-dep), on stdout, and its license
+# files appended to $3.
 license_record() {
   local dir="$1" how="$2" files_list="$3" readme="" r name version revision license files f lock crate cargo src id
   case "$dir" in
@@ -1094,9 +1113,15 @@ step_licenses() {
     printf 'graph %s %s\n' "$($SHA256 "$a" | cut -c1-12)" "$(grep -E '^(target_os|target_cpu) ' "$a" | tr '\n' ' ' | sed 's/ *$//')" >> "$work/graphs"
   done
   [ -n "${graphs// /}" ] || die "licenses: no GN graph: no $OUT/build.ninja, no args.gn in $OUT or $DEST, no LICENSE_ARGS"
-  for d in $graphs; do license_graph "$d"; done | sort -u > "$work/found"
-  # A component both linked and included is linked.
-  awk '{ if (!($1 in how) || $2 == "linked") how[$1] = $2 } END { for (c in how) print c, how[c] }' "$work/found" | sort > "$work/components"
+  local links="${LICENSE_LINK_INPUTS:-}"
+  if [ -z "$links" ]; then
+    for a in "$OUT/d8-link-inputs.txt" "$DEST/d8-link-inputs.txt"; do [ -s "$a" ] && { links="$a"; break; }; done
+  fi
+  [ -n "$links" ] || die "licenses: no d8-link-inputs.txt (step rust writes it) in $OUT or $DEST, and no LICENSE_LINK_INPUTS"
+  for a in $links; do [ -s "$a" ] || die "licenses: no link inputs $a"; printf 'link %s %s\n' "$($SHA256 "$a" | cut -c1-12)" "$(grep -c '' "$a") inputs" >> "$work/graphs"; done
+  { for d in $graphs; do license_graph "$d"; done; license_linked $links; } | sort -u > "$work/found"
+  # Each component once: reached by the link first, then as a GN source, then as a GN dep.
+  awk '{ r = ($2 == "linked" ? 3 : $2 == "gn-source" ? 2 : 1); if (r > rank[$1]) { rank[$1] = r; how[$1] = $2 } } END { for (c in how) print c, how[c] }' "$work/found" | sort > "$work/components"
   {
     echo "# V8's license manifest: what the static archives Crane links bundle - each component, its version, its"
     echo "# license and the full text of its license files. Written by scripts/build-v8-15.7.sh licenses (GitHub #493;"
