@@ -1913,6 +1913,16 @@ pub const LayoutStyle = extern struct {
     /// last-remembered size is kept here).
     contain_intrinsic_width: f64 = -1,
     contain_intrinsic_height: f64 = -1,
+    /// The box keeps one line when it has no in-flow content: an editing
+    /// host (HTML's contenteditable), so a caret has a line to sit on -
+    /// Blink's LayoutBlock::HasLineIfEmpty, Gecko's and WebKit's editable
+    /// blocks alike.
+    line_if_empty: bool = false,
+    /// A select with `appearance: base-select` (HTML's customizable select):
+    /// not a replaced box but its own children's; `picker_open` while it
+    /// matches :open (its picker shows its options).
+    base_select: bool = false,
+    picker_open: bool = false,
 
     pub const current_version: u32 = 1;
 

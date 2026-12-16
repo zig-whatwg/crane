@@ -722,3 +722,52 @@ test "vertical-align on atomic inlines: middle centres on the parent's x-height,
     try testing.expectEqual(@as(f64, 0), (try f.rect(raised)).y);
     try testing.expectEqual(@as(f64, 35), (try f.rect(lowered)).y);
 }
+
+test "an empty editing host keeps one line, its out-of-flow children being no content; a host with a line is as tall (Blink LayoutBlock::HasLineIfEmpty)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var host = test_tree.block();
+    host.line_if_empty = true;
+    host.line_height = .{ .kind = .length, .value = 18 };
+    const empty = try f.tree.element(body, "div", host);
+    const with_absolute = try f.tree.element(body, "div", host);
+    var absolute = sized(test_tree.block(), 50, 50);
+    absolute.position = .absolute;
+    _ = try f.tree.element(with_absolute, "div", absolute);
+    const with_text = try f.tree.element(body, "div", host);
+    _ = try f.tree.text(with_text, "X");
+    var plain = test_tree.block();
+    plain.line_height = .{ .kind = .length, .value = 18 };
+    const not_editable = try f.tree.element(body, "div", plain);
+    f.start();
+    try testing.expectEqual(@as(f64, 18), (try f.rect(empty)).height);
+    try testing.expectEqual(@as(f64, 18), (try f.rect(with_absolute)).height);
+    try testing.expectEqual(@as(f64, 18), (try f.rect(with_text)).height);
+    try testing.expectEqual(@as(f64, 0), (try f.rect(not_editable)).height);
+}
+
+test "a customizable select lays out its button; its picker's content only while open, out of flow below it (HTML 15.5.16)" {
+    for ([_]bool{ false, true }) |open| {
+        var f = try Fixture.init();
+        defer f.deinit();
+        _, const body = try test_tree.page(&f.tree);
+        var select_style = test_tree.inlineBlock();
+        select_style.base_select = true;
+        select_style.picker_open = open;
+        const select = try f.tree.element(body, "select", select_style);
+        _ = try f.tree.element(select, "button", sized(test_tree.block(), 40, 20));
+        const first = try f.tree.element(select, "option", sized(test_tree.block(), null, 10));
+        _ = try f.tree.element(select, "option", sized(test_tree.block(), null, 10));
+        f.start();
+        // The picker never sizes the select: 40 x 20 either way.
+        const r = try f.rect(select);
+        try testing.expectEqual(@as(f64, 40), r.width);
+        try testing.expectEqual(@as(f64, 20), r.height);
+        if (open) {
+            try testing.expectEqual(@as(f64, 20), (try f.rect(first)).y);
+        } else {
+            try testing.expectError(error.NoBox, f.rect(first));
+        }
+    }
+}
