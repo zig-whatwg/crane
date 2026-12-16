@@ -22,15 +22,6 @@ extern "C" {
 // Version Functions
 // ============================================================================
 
-JNIEXPORT jstring JNICALL
-Java_com_whatwg_internal_JNIBridge_versionString(JNIEnv *env, jclass clazz) {
-    const char* version = whatwg_version_string();
-    if (version == nullptr) {
-        return env->NewStringUTF("unknown");
-    }
-    return env->NewStringUTF(version);
-}
-
 JNIEXPORT jint JNICALL
 Java_com_whatwg_internal_JNIBridge_expectedVersion(JNIEnv *env, jclass clazz) {
     return static_cast<jint>(whatwg_platform_expected_version());

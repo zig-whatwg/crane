@@ -9,6 +9,20 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 
 ## [Unreleased]
 
+### Added
+
+- **`crane_version()`** in `include/crane.h`: libcrane's version,
+  build.zig.zon's `.version`, as a static string (#492).
+
+### Removed
+
+- libcrane's `whatwg_version()` export, which no header declared: it is
+  `crane_version()` now (#492).
+- `whatwg_version_string()` from `include/whatwg.h`, which no library ever
+  exported, with the Swift binding's `WhatWGPlatform.version` (it returned a
+  fixed "0.1.0-dev") and the Kotlin binding's `WhatWGPlatform.version`, which
+  called it; their ABI version (`abiVersion`) stays (#492).
+
 ## [0.1.0] - 2026-12-15
 
 Crane's first release: a headless web platform engine in Zig - the browser,

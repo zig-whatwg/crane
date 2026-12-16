@@ -10,11 +10,6 @@ final class WhatWGTests: XCTestCase {
         XCTAssertNotNil(platform)
     }
     
-    func testVersionString() {
-        let version = WhatWGPlatform.version
-        XCTAssertFalse(version.isEmpty)
-    }
-    
     func testABIVersion() {
         let version = WhatWGPlatform.abiVersion
         XCTAssertGreaterThan(version, 0)

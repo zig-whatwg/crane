@@ -34,7 +34,7 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 | CDP `Browser.getVersion` product, `/json/version` Browser | [`src/devtools/server.zig`](../src/devtools/server.zig) | `Crane/0.1.0`, revision `@<sha>` | the same (the zon's version) |
 | The user agent's product token; UA-CH brand and full version | [`src/fetch/internal/user_agent.zig`](../src/fetch/internal/user_agent.zig) | `Crane/0.1`; `0`, `0.1.0` | the same |
 | MCP `serverInfo.version`; WebDriver `browserVersion` | `src/devtools/mcp/server.zig`, `src/webdriver/protocol.zig` | `0.1.0` | the same |
-| libcrane `whatwg_version()` | [`src/lib_exports.zig`](../src/lib_exports.zig) | `0.1.0` | the same |
+| libcrane `crane_version()` (`include/crane.h`) | [`src/lib_exports.zig`](../src/lib_exports.zig) | `0.1.0` | the same |
 | WPT reports' `browser_version` | `tests/wpt_runner/wpt_test_ids.zig` | `0.1.0+<sha9>` | (runs on main: the zon's) |
 | `crane.pc` `Version:` | the installer | `0.1.0` | `2026.12.15` |
 

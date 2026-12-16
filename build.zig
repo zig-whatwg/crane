@@ -30,7 +30,7 @@ const crane_channel = @import("tools/crane_channel.zig");
 /// derives from it - the CLI's and the console's `--version` and banner
 /// (-Dcrane-version's default), the user agent's product token and client
 /// hints, CDP's Browser.getVersion, the MCP server's serverInfo, WebDriver's
-/// browserVersion and libcrane's `whatwg_version()` (build_options
+/// browserVersion and libcrane's `crane_version()` (build_options
 /// `crane_version`) - so a release bumps one line and nothing else.
 const package_version: []const u8 = @import("build.zig.zon").version;
 
@@ -2853,7 +2853,7 @@ pub fn build(b: *std.Build) void {
     build_options.addOption(bool, "enable_test_utils", enable_test_utils);
     // Crane's version (build.zig.zon) and commit (-Dcrane-git-sha), for what
     // Crane states to pages and clients: the user agent (fetch), CDP and MCP
-    // (devtools), WebDriver's browserVersion and libcrane's whatwg_version().
+    // (devtools), WebDriver's browserVersion and libcrane's crane_version().
     build_options.addOption([]const u8, "crane_version", package_version);
     build_options.addOption([]const u8, "crane_git_sha", crane_git_sha);
     // The one module of it every importer shares (ModuleConfig
@@ -4763,7 +4763,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // Add all the imports that lib_exports.zig needs
-    // whatwg_version(): Crane's version (build_options.crane_version).
+    // crane_version(): Crane's version (build_options.crane_version).
     lib_exports_mod.addImport("build_options", build_options_module);
     lib_exports_mod.addImport("runtime", runtime_mod);
     lib_exports_mod.addImport("webidl", webidl_mod);
@@ -4854,7 +4854,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // Add all module imports
-    // whatwg_version(): Crane's version (build_options.crane_version).
+    // crane_version(): Crane's version (build_options.crane_version).
     crane_mod.addImport("build_options", build_options_module);
     crane_mod.addImport("runtime", runtime_mod);
     crane_mod.addImport("webidl", webidl_mod);
@@ -4946,7 +4946,7 @@ pub fn build(b: *std.Build) void {
         .strip = false,
     });
     if (production_build.modes.sanitize_c) |sanitizer| crane_release_mod.sanitize_c = sanitizer;
-    // whatwg_version(): Crane's version (build_options.crane_version).
+    // crane_version(): Crane's version (build_options.crane_version).
     crane_release_mod.addImport("build_options", build_options_module);
     crane_release_mod.addImport("runtime", production_graph.runtime);
     crane_release_mod.addImport("webidl", production_graph.webidl);
