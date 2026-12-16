@@ -222,6 +222,8 @@ pub const Builder = struct {
     /// elements that compute the same values share it, so a box's style is
     /// read-only ([ruling geo2-21]; a 3,000-element page held one 600-byte
     /// copy per element).
+    // tombstones: short-lived - one tree build, freed by `deinit`; its one
+    // removal undoes an insert when the arena's copy fails.
     styles: StyleSet = .empty,
 
     const StyleSet = std.HashMapUnmanaged(*const LayoutStyle, void, StyleContext, std.hash_map.default_max_load_percentage);
