@@ -46,7 +46,8 @@
 //!   evidence's tree>\t<why>`: below), flaky (GitHub #210: below),
 //!   ab-base and cost-base (`<tip>\t<base>\t<why>`: below), floor-moved
 //!   (`<suite>\t<to suite>[,<to suite>...]`: below) and floor-removed
-//!   (`<suite>`: below). An id
+//!   (`<suite>`: below) and floor-retired (`<suite>\t<file>[,<file>...]`:
+//!   below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]` - the newest such line,
 //!   since two lanes that reuse a name reuse its ids: a lane cannot rule on
@@ -64,7 +65,15 @@
 //!
 //! When evidence at tree E counts for tip T: every path that differs between
 //! them is one of
-//!   DOCS      docs/**, .claude/rules/**, any *.md outside specs/, src/, tests/wpt*;
+//!   DOCS      docs/**, .claude/rules/**, any *.md outside specs/, src/, tests/wpt*,
+//!             and a *.md under src/ that no build step reads (lane mgfix2,
+//!             after cdp2a added prose to src/devtools/README.md following its
+//!             gates): one a .zig file at the evidence's tree or at the tip
+//!             names in an `@embedFile("...")` (resolved against that file's
+//!             directory), or build.zig (or a file it imports by path) names by
+//!             its path, stays a lane file (`MdReads`, `Context.isDocs`). The
+//!             A/B and cost bases (`docsOnlyBetween`) and a train's disjointness
+//!             keep the path-only rule, which counts every src/ file as code;
 //!   TESTFILE  tests/**/*_test.zig (not under tests/wpt/) the lane changed;
 //!   MAIN-ONLY a path no lane commit changed at either end (its blob at E is
 //!             the one at merge-base(E, main), and at T the one at
@@ -212,6 +221,21 @@
 //! floor holds for it and a `floor-removed` ruling is refused; post-audit 408
 //! is the build's own record of the suites it registered.
 //!
+//! Tests that left with deleted files (lane mgfix2; rename3, #519, deleted four
+//! src/platform files with 26 test blocks, so src-platform ran 13 tests against
+//! a reference of 39, and main merged it by hand under [ruling rename3-8]): a
+//! suite whose run is short because the branch deleted the source files that
+//! held its tests stands by main's `floor-retired` ruling - `<suite>\t<file>
+//! [,<file>...]`, each file repo-relative. merge_gate checks that each file
+//! exists at the run's merge base and is absent at the tip, counts its
+//! top-level `test "` blocks at the merge base (lines that start with
+//! `test "`: a count, not a parse of Zig), lowers the suite's reference count
+//! by the total, and applies the usual slack (`floorAllows`) to what is left.
+//! It refuses a file still present at the tip, a file with no test block, a
+//! file the merge base lacks, more blocks than the reference ran, and a suite
+//! the reference did not run or the run did not. The OK line names the ruling,
+//! the files and the count (`Context.retiredBlocks`).
+//!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY or ORDER-DEPENDENT verdicts
 //! (`flakyVerdicts`; ORDER-DEPENDENT since lane build443, GitHub #446:
@@ -282,16 +306,63 @@ pub fn hasTestBlock(text: []const u8) bool {
     return false;
 }
 
-/// A path no build, test or gate reads: documentation.
+/// A path no build, test or gate reads: documentation. By the path alone:
+/// Markdown under src/ is docs only when no build step reads it, which takes
+/// the tree (`isSrcMarkdown`, `isDocsAt`), so here it is not.
 pub fn isDocsPath(p: []const u8) bool {
     if (mem.startsWith(u8, p, "docs/")) return true;
     if (mem.startsWith(u8, p, ".claude/rules/")) return true;
     if (mem.endsWith(u8, p, ".md")) {
-        // specs/ feeds codegen; src/ may embed a file; tests/wpt* are test inputs.
+        // specs/ feeds codegen; src/ may embed a file (`isSrcMarkdown`); tests/wpt* are test inputs.
         for ([_][]const u8{ "specs/", "src/", "tests/wpt" }) |x| if (mem.startsWith(u8, p, x)) return false;
         return true;
     }
     return false;
+}
+
+/// Markdown under src/: docs (lane mgfix2) unless a build step reads it - a
+/// `.zig` file's `@embedFile` or a build file's path (`MdReads`). cdp2a
+/// (2026-12-16) added prose to src/devtools/README.md after its gates, and
+/// merge_gate counted the file as a lane file and voided the evidence.
+pub fn isSrcMarkdown(p: []const u8) bool {
+    return mem.startsWith(u8, p, "src/") and mem.endsWith(u8, p, ".md");
+}
+
+/// What a tree's build reads of its Markdown (lane mgfix2): the targets of
+/// every `@embedFile("...")` in its .zig files (`embedFileTargets`), and the
+/// text of build.zig and the files it imports by path, where a Markdown file
+/// is read when its repo-relative path appears.
+pub const MdReads = struct {
+    embedded: PathSet = .empty,
+    build_texts: []const []const u8 = &.{},
+
+    pub fn reads(r: MdReads, p: []const u8) bool {
+        if (r.embedded.contains(p)) return true;
+        for (r.build_texts) |t| if (mem.indexOf(u8, t, p) != null) return true;
+        return false;
+    }
+};
+
+/// `tree`'s `MdReads`: `git grep -l @embedFile` over its .zig files (no
+/// match is git's exit 1, read as none), each file's targets, and the build
+/// files' text.
+pub fn mdReadsAt(arena: Allocator, git: Git, tree: []const u8) !MdReads {
+    var r: MdReads = .{};
+    const out = (try git.run(arena, &.{ "grep", "-l", "--no-color", "-F", "-e", "@embedFile", tree, "--", "*.zig" })) orelse "";
+    const prefix = try std.fmt.allocPrint(arena, "{s}:", .{tree});
+    var lines = mem.tokenizeAny(u8, out, "\r\n");
+    while (lines.next()) |l| {
+        const file = if (mem.startsWith(u8, l, prefix)) l[prefix.len..] else l;
+        const text = (try git.show(arena, tree, file)) orelse continue;
+        for (try embedFileTargets(arena, file, text)) |t| try r.embedded.put(arena, t, {});
+    }
+    var texts: std.ArrayList([]const u8) = .empty;
+    if (try git.show(arena, tree, "build.zig")) |build| {
+        try texts.append(arena, build);
+        for (try buildImports(arena, build)) |imp| if (try git.show(arena, tree, imp)) |t| try texts.append(arena, t);
+    }
+    r.build_texts = texts.items;
+    return r;
 }
 
 /// A native test file: compiled into a test executable only, never into
@@ -352,7 +423,13 @@ pub const gate_data_files = [_]GateData{
 pub const PathClass = enum { docs, testfile, main_only, gate_data, lane };
 
 pub fn classifyPath(path: []const u8, lane_at_evidence: *const PathSet, lane_at_tip: *const PathSet) PathClass {
-    if (isDocsPath(path)) return .docs;
+    return classifyPathAs(path, isDocsPath(path), lane_at_evidence, lane_at_tip);
+}
+
+/// `classifyPath` with the docs question answered by the caller, who may
+/// need a tree to answer it (`Context.isDocs`: Markdown under src/).
+pub fn classifyPathAs(path: []const u8, is_docs: bool, lane_at_evidence: *const PathSet, lane_at_tip: *const PathSet) PathClass {
+    if (is_docs) return .docs;
     // Main's own change first: a test file (or gate data file) only main
     // changed is main's, gated by main's merge (the integrator handoff's
     // rule 8), as any other file of main's the lane does not touch.
@@ -2533,6 +2610,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-removed wants <id>\\tfloor-removed\\t<suite> (the suite's name as the launcher prints it)", .{n}));
             continue;
         }
+        if (kind == .@"floor-retired" and (try FloorRetired.parse(arena, key)) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: floor-retired wants <id>\\tfloor-retired\\t<suite>\\t<file>[,<file>...] (the suite's name as the launcher prints it; each file repo-relative, named once)", .{n}));
+            continue;
+        }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
             continue;
@@ -2738,23 +2819,105 @@ fn floorMovedRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite
     return null;
 }
 
-/// STUB (red commit): see the implementation commit.
+/// A `floor-retired` ruling's key (lane mgfix2, after rename3, 2026-12-16): a
+/// suite that lost tests because the branch deleted source files that held
+/// them - `<suite>\t<file>[,<file>...]`, each file repo-relative.
+/// `floor-moved` needs a suite the tests moved to, and `floor-removed` refuses
+/// a suite the build still names; rename3 deleted four src/platform files
+/// with 26 test blocks, the src-platform suite ran 13 tests against a
+/// reference of 39, and main merged it by hand ([ruling rename3-8]). The
+/// per-suite floor (`floorProblem`) lowers the reference by the test blocks
+/// those files had at the run's merge base (`Context.retiredBlocks`).
 pub const FloorRetired = struct {
     suite: []const u8,
     files: []const []const u8,
+
     pub fn parse(arena: Allocator, key: []const u8) Allocator.Error!?FloorRetired {
-        _ = arena;
-        _ = key;
-        return null;
+        var it = mem.splitScalar(u8, key, '\t');
+        const suite = mem.trim(u8, it.next() orelse return null, " ");
+        const list = mem.trim(u8, it.next() orelse return null, " ");
+        if (it.next() != null or !FloorMoved.suiteName(suite) or list.len == 0) return null;
+        var files: std.ArrayList([]const u8) = .empty;
+        var names = mem.splitScalar(u8, list, ',');
+        while (names.next()) |raw| {
+            const f = mem.trim(u8, raw, " ");
+            if (!repoRelative(f)) return null;
+            // A file named twice would count its test blocks twice.
+            for (files.items) |seen| if (mem.eql(u8, seen, f)) return null;
+            try files.append(arena, f);
+        }
+        return .{ .suite = suite, .files = files.items };
+    }
+
+    /// A path git can name in a tree: no leading `/`, no empty, `.` or `..`
+    /// component, no whitespace.
+    fn repoRelative(p: []const u8) bool {
+        if (p.len == 0 or mem.indexOfAny(u8, p, " \t\r\n\\") != null) return false;
+        var parts = mem.splitScalar(u8, p, '/');
+        while (parts.next()) |c| if (c.len == 0 or mem.eql(u8, c, ".") or mem.eql(u8, c, "..")) return false;
+        return true;
     }
 };
 
-/// STUB (red commit).
+/// The top-level test blocks of a Zig file: lines that start (at column 0)
+/// with `test "`. A count, not a parse (lane mgfix2): an indented `test "`
+/// (inside a struct), a comment or a `test name {` is not one.
+pub fn countTestBlocks(text: []const u8) u64 {
+    var n: u64 = 0;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        if (mem.startsWith(u8, l, "test \"")) n += 1;
+    }
+    return n;
+}
+
+/// Main's `floor-retired` ruling for `suite`, with its held-files line, or null.
+fn floorRetiredRuling(arena: Allocator, rulings: []Ruling, held: []const u8, suite: []const u8) !?struct { ruling: *Ruling, key: FloorRetired } {
+    for (rulings) |*r| {
+        if (r.kind != .@"floor-retired") continue;
+        const k = (try FloorRetired.parse(arena, r.key)) orelse continue;
+        if (!mem.eql(u8, k.suite, suite)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return .{ .ruling = r, .key = k };
+    }
+    return null;
+}
+
+/// The files a Markdown path under src/ could be read from (lane mgfix2):
+/// every `@embedFile("<path>")` of `text` - the text of `file`, a repo-relative
+/// path - resolved against `file`'s directory, as repo-relative paths. A path
+/// that climbs out of the repository is dropped, and so is a line comment.
 pub fn embedFileTargets(arena: Allocator, file: []const u8, text: []const u8) ![]const []const u8 {
-    _ = arena;
-    _ = file;
-    _ = text;
-    return &.{};
+    const dir = if (mem.lastIndexOfScalar(u8, file, '/')) |i| file[0..i] else "";
+    const marker = "@embedFile(\"";
+    var out: std.ArrayList([]const u8) = .empty;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = mem.trim(u8, raw, " \t\r");
+        if (mem.startsWith(u8, line, "//")) continue;
+        var rest = line;
+        while (mem.indexOf(u8, rest, marker)) |at| {
+            const after = rest[at + marker.len ..];
+            const end = mem.indexOfScalar(u8, after, '"') orelse break;
+            rest = after[end + 1 ..];
+            var parts: std.ArrayList([]const u8) = .empty;
+            var ok = true;
+            for ([_][]const u8{ dir, after[0..end] }) |piece| {
+                var segs = mem.splitScalar(u8, piece, '/');
+                while (segs.next()) |seg| {
+                    if (seg.len == 0 or mem.eql(u8, seg, ".")) continue;
+                    if (mem.eql(u8, seg, "..")) {
+                        if (parts.items.len == 0) ok = false else _ = parts.pop();
+                        continue;
+                    }
+                    try parts.append(arena, seg);
+                }
+            }
+            if (ok and parts.items.len > 0) try out.append(arena, try mem.join(arena, "/", parts.items));
+        }
+    }
+    return out.items;
 }
 
 /// Main's `floor-removed` ruling for `suite` (lane mgfix1, post-audit 407),
@@ -3264,6 +3427,8 @@ pub const Context = struct {
     /// The merge trains in the evidence, as each stands for this lane
     /// (`checkTrain`, lane gate2).
     trains: []const TrainStanding = &.{},
+    /// tree -> what its build reads of Markdown (cached; `mdReadsAt`).
+    md_reads: std.StringHashMapUnmanaged(MdReads) = .empty,
 
     /// The train whose tree is `tree` - one that stands, if any does - or
     /// null. The tip itself is never a train's tree: evidence there is the
@@ -3371,6 +3536,21 @@ pub const Context = struct {
         return .{ .lines = lines.items };
     }
 
+    /// Whether `path`, which differs between `tree` and the tip, is docs: by
+    /// its path (`isDocsPath`), or Markdown under src/ that no build step
+    /// reads at `tree` or at the tip (lane mgfix2). Read at either end counts
+    /// as read: a file one of them embeds is code to the evidence it feeds.
+    fn isDocs(c: *Context, path: []const u8, tree: []const u8) !bool {
+        if (isDocsPath(path)) return true;
+        if (!isSrcMarkdown(path)) return false;
+        for ([_][]const u8{ tree, c.tip }) |t| {
+            const gop = try c.md_reads.getOrPut(c.arena, t);
+            if (!gop.found_existing) gop.value_ptr.* = try mdReadsAt(c.arena, c.git, t);
+            if (gop.value_ptr.reads(path)) return false;
+        }
+        return true;
+    }
+
     fn laneSet(c: *Context, tree: []const u8) !PathSet {
         if (c.lane_sets.get(tree)) |s| return s;
         var set: PathSet = .empty;
@@ -3394,7 +3574,7 @@ pub const Context = struct {
         var main_only: u32 = 0;
         var stood: std.ArrayList(u8) = .empty;
         for (diff) |p| {
-            const class = classifyPath(p, &lane_e, &c.lane_at_tip);
+            const class = classifyPathAs(p, try c.isDocs(p, tree), &lane_e, &c.lane_at_tip);
             if (class == .lane) {
                 // A file the lane changes, changed again after the evidence:
                 // it stands only by main's `evidence-stands` ruling for this
@@ -3473,6 +3653,27 @@ pub const Context = struct {
             .absent => .{ .main = try std.fmt.allocPrint(a, "{s} named it at the reference's tree {s}, and none at the run's merge base {s}; {s}", .{ ref_path, ref_tree[0..@min(10, ref_tree.len)], run_base[0..@min(10, run_base.len)], where }) },
             .unreadable => .{ .unknown = try std.fmt.allocPrint(a, "the build files at the run's merge base {s} cannot be read", .{run_base[0..@min(10, run_base.len)]}) },
         };
+    }
+
+    /// What a `floor-retired` ruling takes off the reference (lane mgfix2):
+    /// the top-level test blocks (`countTestBlocks`) its files had at the
+    /// run's merge base, `count`, when every file exists there with at least
+    /// one and is absent at the tip; else `problem`, naming the first file
+    /// that is not a retired file.
+    fn retiredBlocks(c: *Context, run_base: []const u8, key: FloorRetired) !union(enum) { count: u64, problem: []const u8 } {
+        const a = c.arena;
+        var total: u64 = 0;
+        for (key.files) |f| {
+            if ((try c.git.show(a, c.tip, f)) != null)
+                return .{ .problem = try std.fmt.allocPrint(a, "{s} is still present at the tip {s}: a file the branch keeps retires no tests", .{ f, c.tip[0..@min(10, c.tip.len)] }) };
+            const text = (try c.git.show(a, run_base, f)) orelse
+                return .{ .problem = try std.fmt.allocPrint(a, "{s} does not exist at the merge base {s} the run's reference is taken at", .{ f, run_base[0..@min(10, run_base.len)] }) };
+            const n = countTestBlocks(text);
+            if (n == 0)
+                return .{ .problem = try std.fmt.allocPrint(a, "{s} has no test block at the merge base {s}: it retires no tests", .{ f, run_base[0..@min(10, run_base.len)] }) };
+            total += n;
+        }
+        return .{ .count = total };
     }
 
     /// The commits main's (or the user's) held-files lines for ruling `id`
@@ -3609,6 +3810,16 @@ fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !Floor
     const held = ctx.held;
     const at = ref.tree[0..@min(10, ref.tree.len)];
     var moved: std.ArrayList(u8) = .empty;
+    // A `floor-retired` ruling names a suite the reference ran (lane mgfix2).
+    for (rulings) |*r| {
+        if (r.kind != .@"floor-retired") continue;
+        const k = (try FloorRetired.parse(arena, r.key)) orelse continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        if (suiteTests(ref.suites, k.suite) != null) continue;
+        r.used = true;
+        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: [ruling {s}] (floor-retired) names {s}, which the reference ({s} at {s}) did not run", .{ r.id, k.suite, ref.file, at }) };
+    }
     for (ref.suites) |rs| {
         const got = suiteTests(it.suites, rs.name);
         if (got != null and floorAllows(rs.tests, got.?)) continue;
@@ -3626,6 +3837,25 @@ fn floorProblem(ctx: *Context, it: Item, ref: Item, run_base: []const u8) !Floor
             try moved.print(arena, "; {s} moved to {s} by [ruling {s}]: the reference ran {d} tests across them, this run {d}", .{ rs.name, names, fm.ruling.id, ref_total, run_total });
             continue;
         }
+        // Tests that left with files the branch deleted (lane mgfix2): the
+        // reference drops those files' test blocks, then the usual slack.
+        if (got != null) if (try floorRetiredRuling(arena, rulings, held, rs.name)) |fr| {
+            fr.ruling.used = true;
+            const ran = got.?;
+            switch (try ctx.retiredBlocks(run_base, fr.key)) {
+                .problem => |why| return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s}); [ruling {s}] (floor-retired) cannot lower the reference: {s}", .{ rs.name, ran, rs.tests, ref.file, at, fr.ruling.id, why }) },
+                .count => |blocks| {
+                    if (blocks > rs.tests)
+                        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s}); [ruling {s}] (floor-retired) names files with more test blocks ({d}) than the reference ran ({d})", .{ rs.name, ran, rs.tests, ref.file, at, fr.ruling.id, blocks, rs.tests }) };
+                    const lowered = rs.tests - blocks;
+                    if (!floorAllows(lowered, ran))
+                        return .{ .problem = try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, {d} after [ruling {s}] retired {d} of the reference's {d} ({s} at {s})", .{ rs.name, ran, lowered, fr.ruling.id, blocks, rs.tests, ref.file, at }) };
+                    const files = try mem.join(arena, ", ", fr.key.files);
+                    try moved.print(arena, "; {s} retired {d} test blocks of {d} files by [ruling {s}] ({s}): the reference ran {d} tests, {d} after, this run {d}", .{ rs.name, blocks, fr.key.files.len, fr.ruling.id, files, rs.tests, lowered, ran });
+                    continue;
+                },
+            }
+        };
         if (got == null) {
             const did_not_run = try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
             const removed_by = floorRemovedRuling(rulings, held, rs.name);
@@ -4584,7 +4814,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 floor_line = if (fc.moved.len == 0)
                     try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] })
                 else
-                    try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved or left the build{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
+                    try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}): each ran here within max(3, 5%) of its count, or moved, left the build or retired tests{s}", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)], fc.moved });
             } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
         };
         try report.ok("{s} on {s}: {s}, {s}{s}", .{ kind_text, os_text, it.file, gate_how, decides });
