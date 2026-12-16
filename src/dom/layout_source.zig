@@ -540,6 +540,17 @@ pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
     out.list_style_position = if (computed.keyword(.list_style_position) == .inside) .inside else .outside;
     aspectRatio(computed.get(.aspect_ratio), out);
     out.content_visibility_hidden = computed.keyword(.content_visibility) == .hidden;
+    // margin-trim computes to none, block (both sides), block-start or
+    // block-end (CSS Box 4 3.3).
+    switch (computed.keyword(.margin_trim)) {
+        .block => {
+            out.margin_trim_block_start = true;
+            out.margin_trim_block_end = true;
+        },
+        .block_start => out.margin_trim_block_start = true,
+        .block_end => out.margin_trim_block_end = true,
+        else => {},
+    }
 }
 
 fn overflow(keyword: css.style_values.Keyword) LayoutStyle.Overflow {

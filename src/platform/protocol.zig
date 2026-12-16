@@ -1899,6 +1899,11 @@ pub const LayoutStyle = extern struct {
     aspect_ratio: f64 = 0,
     /// `content-visibility: hidden` skips its contents (CSS Contain 2 4).
     content_visibility_hidden: bool = false,
+    /// `margin-trim` (CSS Box 4 3.3): a block container truncates its first
+    /// block-level child's block-start margin, its last one's block-end
+    /// margin, and the margins collapsed with them.
+    margin_trim_block_start: bool = false,
+    margin_trim_block_end: bool = false,
 
     pub const current_version: u32 = 1;
 

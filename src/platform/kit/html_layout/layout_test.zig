@@ -523,3 +523,50 @@ test "no-quirks mode: the root and the body are as tall as their content" {
     try testing.expectEqual(@as(f64, 30), (try f.rect(html)).height);
     try testing.expectEqual(@as(f64, 30), (try f.rect(body)).height);
 }
+
+test "margin-trim: block truncates the first child's block-start and the last child's block-end margins, with the margins collapsed into them, not the container's own (CSS Box 4 3.3.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var trimming = withMargins(test_tree.block(), .{ 7, 0, 7, 0 });
+    trimming.margin_trim_block_start = true;
+    trimming.margin_trim_block_end = true;
+    const container = try f.tree.element(body, "div", trimming);
+    const first = try f.tree.element(container, "div", withMargins(test_tree.block(), .{ 50, 0, 10, 0 }));
+    // A grandchild's top margin collapses into the first child's: trimmed too.
+    _ = try f.tree.element(first, "div", sized(withMargins(test_tree.block(), .{ 30, 0, 0, 0 }), null, 20));
+    const last = try f.tree.element(container, "div", sized(withMargins(test_tree.block(), .{ 5, 0, 40, 0 }), null, 20));
+    const after = try f.tree.element(body, "div", sized(test_tree.block(), null, 10));
+    f.start();
+    // The container's own 7px top margin stays (it collapses through the
+    // body's top to the root's content edge).
+    try testing.expectEqual(@as(f64, 7), (try f.rect(container)).y);
+    try testing.expectEqual(@as(f64, 7), (try f.rect(first)).y);
+    // first: 20 tall; its 10px bottom collapses with last's 5px top.
+    try testing.expectEqual(@as(f64, 37), (try f.rect(last)).y);
+    // The container ends at last's bottom (57): its 40px margin is gone.
+    try testing.expectEqual(@as(f64, 50), (try f.rect(container)).height);
+    // after: below the container's own 7px bottom margin.
+    try testing.expectEqual(@as(f64, 64), (try f.rect(after)).y);
+}
+
+test "margin-trim: block-start alone leaves the last child's block-end margin; none trims nothing" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var trimming = test_tree.block();
+    trimming.border = .{ 1, 0, 1, 0 };
+    trimming.margin_trim_block_start = true;
+    const container = try f.tree.element(body, "div", trimming);
+    const only = try f.tree.element(container, "div", sized(withMargins(test_tree.block(), .{ 30, 0, 30, 0 }), null, 10));
+    var untrimmed = trimming;
+    untrimmed.margin_trim_block_start = false;
+    const plain = try f.tree.element(body, "div", untrimmed);
+    const plain_child = try f.tree.element(plain, "div", sized(withMargins(test_tree.block(), .{ 30, 0, 30, 0 }), null, 10));
+    f.start();
+    // Inside the 1px top border, no 30px top margin.
+    try testing.expectEqual(@as(f64, 1), (try f.rect(only)).y);
+    // 1 + 10 + 30 kept + 1.
+    try testing.expectEqual(@as(f64, 42), (try f.rect(container)).height);
+    try testing.expectEqual(@as(f64, 42 + 1 + 30), (try f.rect(plain_child)).y);
+}
