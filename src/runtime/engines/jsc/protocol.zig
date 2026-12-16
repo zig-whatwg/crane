@@ -59,6 +59,7 @@ pub const capabilities: engine.Capabilities = .{
     // (JSContextGroupSetExecutionTimeLimit is SPI).
     .script_abort = .unsupported,
     .script_interrupt = .unsupported,
+    .agent_kill = .unsupported,
     .window_agent_microtask_queues = .unsupported,
     // The public C API has no hook before eval, the Function constructor or
     // WebAssembly compilation compiles: CSP's 'unsafe-eval' and
@@ -948,6 +949,8 @@ pub fn interruptedInMicrotask(_: *Agent) bool {
     return false;
 }
 pub fn abortInterruptedScript(_: *Agent) void {}
+/// [agent_kill] is unsupported: never reached (the protocol gates it).
+pub fn killAgent(_: *Agent) void {}
 pub fn diagnosticCounters(_: Allocator) Error![]engine.Counter {
     return error.NotSupported;
 }

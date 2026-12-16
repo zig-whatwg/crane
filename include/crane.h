@@ -53,8 +53,11 @@ typedef enum {
     CRANE_ERR_TIMEOUT = 9,
     CRANE_ERR_INTERNAL = 10,
     CRANE_ERR_NO_SUCH_DIALOG = 11,  /* no dialog open in the tab */
-    CRANE_ERR_USER_PROMPT_OPEN = 12 /* a dialog opened while the call
-                                       waited: answer it, call again */
+    CRANE_ERR_USER_PROMPT_OPEN = 12, /* a dialog opened while the call
+                                        waited: answer it, call again */
+    CRANE_ERR_CLOSE_CANCELED = 13   /* crane_tab_close: the page's
+                                       beforeunload prompt was answered
+                                       "stay"; the tab stays open */
 } crane_status;
 
 /* When a navigation call returns (BiDi browsingContext.ReadinessState). */
@@ -283,6 +286,9 @@ crane_status crane_tab_traverse_history(crane_browser_t *browser, crane_tab_id t
 crane_status crane_tab_evaluate(crane_browser_t *browser, crane_tab_id tab, const char *source, size_t len,
                                 uint32_t flags, crane_evaluate_result_t *out);
 void         crane_evaluate_result_free(crane_evaluate_result_t *result);
+/* prompt_unload: the page's beforeunload runs, and a prompt it asks for is
+ * answered (answers_dialogs: by the embedder) before the call returns;
+ * answered "stay", the tab stays open: CRANE_ERR_CLOSE_CANCELED. */
 crane_status crane_tab_close(crane_browser_t *browser, crane_tab_id tab, bool prompt_unload);
 /* Answer the dialog open in a tab: any thread, the event callback included.
  * text (NULL: none) is what an accepted prompt() returns. */
