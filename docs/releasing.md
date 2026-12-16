@@ -117,12 +117,12 @@ git tag -a vX.Y.Z -m "Crane X.Y.Z" $SHA && git push origin vX.Y.Z
 
 ## Building and publishing
 
-The release runs on the Linux release host (server1), building the Linux targets there and the macOS targets on **the macOS signing host, chat3** (its release keychain signs them: [Signing](#signing)). It holds both hosts' window queues as the nightly does, so run it outside the daily Linux round (server1, 4:00 to about 7:00 AM) and the 2:30 AM build.
+The release runs on the Linux release host (linux-1), building the Linux targets there and the macOS targets on **the macOS signing host, macos-2** (its release keychain signs them: [Signing](#signing)). It holds both hosts' window queues as the nightly does, so run it outside the daily Linux round (linux-1, 4:00 to about 7:00 AM) and the 2:30 AM build.
 
 ```bash
-# On server1. The tool, built from the release commit into its own prefix (never the nightly's):
+# On linux-1. The tool, built from the release commit into its own prefix (never the nightly's):
 export TZ=America/New_York PATH="$HOME/crane-bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
-export CRANE_RELEASE_ZIG="$HOME/crane-bin/zig" CRANE_RELEASE_ROOT=/opt/crane CRANE_MAC_HOST=chat3.local
+export CRANE_RELEASE_ZIG="$HOME/crane-bin/zig" CRANE_RELEASE_ROOT=/opt/crane CRANE_MAC_HOST=macos-2.local
 git -C /opt/crane/src fetch --depth 1 origin $SHA && git -C /opt/crane/src reset --hard FETCH_HEAD
 (cd /opt/crane/src && zig build release-tool -j2 --cache-dir "$HOME/crane-release-assets/caches/release-tool" --prefix "$HOME/crane-release-assets/tool-release" --summary line)
 T="$HOME/crane-release-assets/tool-release/bin/crane_release"
@@ -149,7 +149,7 @@ A release's macOS program is signed with the Developer ID and notarized ([ruling
 3. **Notarize**: `ditto -c -k --keepParent bin/crane <zip>`, then `xcrun notarytool submit <zip> --keychain-profile crane-notary --keychain <keychain> --wait --output-format json`. Anything but `Accepted` fails the target; `notarytool log` writes Apple's log, published as `crane-vX.Y.Z-<target>.notary.json`. A program outside an app bundle cannot carry a stapled ticket (stapling works on apps, disk images and installer packages), so Gatekeeper checks it online the first time it runs.
 4. **Check** it as a user's Mac will: `codesign --verify --strict`, `codesign -dvv` showing a Developer ID Application authority, the runtime flag and a timestamp, and `spctl -a -vv -t open --context context:primary-signature` answering `accepted` with `source=Notarized Developer ID`. The smoke then runs again, on the signed program. A release refuses a macOS program that is not signed and notarized (`signing.gate`).
 
-**The signing host (chat3) holds**, set up once by the account holder with `tmp/remote/macos-signing-setup.sh`, nothing of it in this repository, a log or a message:
+**The signing host (macos-2) holds**, set up once by the account holder with `tmp/remote/macos-signing-setup.sh`, nothing of it in this repository, a log or a message:
 
 - the keychain above, holding the **Developer ID Application** certificate and its private key, and Apple's **Developer ID G2 intermediate** and **DeveloperIDCA** certificates - without the intermediates the identity is invalid there (`security find-identity -v -p codesigning <keychain>` lists it as valid only with them);
 - the notarytool credentials `crane-notary` in that keychain, an App Store Connect API key (`xcrun notarytool store-credentials crane-notary --key <AuthKey_ID.p8> --key-id <id> --issuer <issuer> --keychain <keychain>`);
@@ -258,7 +258,7 @@ A change to these asset names or layouts is a change to the installer too. On a 
 
 ### Release host prerequisites
 
-- **Linux (the nightly's host, server1, and any Linux host that takes it over):** `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
+- **Linux (the nightly's host, linux-1, and any Linux host that takes it over):** `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
 - **Network:** a cold build fetches its packages from GitHub only. BoringSSL's source, which boringssl.googlesource.com makes on demand (a 503 there failed a cold build on 2026-12-07), comes from a byte-for-byte mirror, the release asset https://github.com/zig-whatwg/boringssl/releases/tag/source-5b83e5d1abf0, with the same content hash (GitHub #209). A new BoringSSL pin gets its own mirrored asset the same way: download googlesource's `+archive/<commit>.tar.gz` into an empty directory, upload it unchanged to a `source-<short commit>` release of that fork, and check that `zig fetch <asset URL>` into an empty global cache prints the hash `zig fetch` gives for googlesource's URL before build.zig.zon names it.
 - **Both release hosts:** `~/crane-release-assets/sentry-dsn` (the DSN built into the binary); on the Linux host also `sentry-auth-token` (an organization token, owner-only) and `sentry-project` (`<org>/<project>`), which the nightly's debug-file upload reads before it publishes anything.
 
@@ -268,7 +268,7 @@ A change to these asset names or layouts is a change to the installer too. On a 
 
 ### Dry runs take whichever hosts are free
 
-The user decided this on 2026-12-09 ("go 1+2"; lane drain1). Before, a dry run held server1 and chat.local. On 12-09, snap1's dry run waited about 5 hours behind the nightly and other windows.
+The user decided this on 2026-12-09 ("go 1+2"; lane drain1). Before, a dry run held linux-1 and macos-1.local. On 12-09, snap1's dry run waited about 5 hours behind the nightly and other windows.
 
 - **The Linux host.** `crane-pool.sh dryrun <mirror> --commit <full sha>` queues the dry run as a short window on the Linux pool host where a window queued now starts first, by its keeper's `crane-wq.sh waits`.
   - Only a host that can build the release counts: the release root, the three Sentry files and sentry-cli, the Linux V8 archives, llvm-objcopy 21 and the arm64 emulator. When none can, the command refuses and says what each host lacks.
@@ -278,11 +278,11 @@ The user decided this on 2026-12-09 ("go 1+2"; lane drain1). Before, a dry run h
   - Queued windows do not count: the dry run's hold stops any drain there, so its builds wait only for the running window.
   - When no Mac can take it, the dry run stops at once and names each Mac's reason (`tools/release/nightly_hold.zig` `chooseMac`).
   - It holds only those two hosts, under `nightly-dryrun`.
-- **The nightly is unchanged.** It keeps server1, chat.local (`CRANE_MAC_HOST`), its timer and the CI runner, and it ignores `CRANE_MAC_HOSTS`.
+- **The nightly is unchanged.** It keeps linux-1, macos-1.local (`CRANE_MAC_HOST`), its timer and the CI runner, and it ignores `CRANE_MAC_HOSTS`.
 - **A dry run prepares the release root as the nightly does.** It makes the `zig-lib` and `v8` links and the caches (`tools/release/targets.zig` `prepareRoot`). Until 2026-12-09 a dry run only named them, so the first dry run on a fresh root would have found neither.
 - **The hosts that can take one**, set up on 2026-12-09:
-  - Linux: server1, and server2 (root made `/opt/crane`; its Sentry files and sentry-cli were copied from server1, host to host, mode 0600).
-  - macOS: chat.local, and chat3 (root made `/opt/crane`; its V8 archives and `sentry-dsn` were copied from chat.local).
+  - Linux: linux-1, and linux-2 (root made `/opt/crane`; its Sentry files and sentry-cli were copied from linux-1, host to host, mode 0600).
+  - macOS: macos-1.local, and macos-2 (root made `/opt/crane`; its V8 archives and `sentry-dsn` were copied from macos-1.local).
   - A new host needs the same: the release root `sudo install -d -o $USER /opt/crane`, then the files above.
 
 ### No build machine's path in a published file

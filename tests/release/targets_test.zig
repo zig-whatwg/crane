@@ -277,3 +277,7 @@ test "a release build is told the full commit, which CDP's Browser.getVersion re
     }
     try testing.expect(found);
 }
+
+test "the macOS builder's default host is macos-1.local, chat.local before the pool's host rename (the user, 2026-12-15)" {
+    try testing.expectEqualStrings("macos-1.local", targets.default_mac_host);
+}

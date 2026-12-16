@@ -1,7 +1,7 @@
 name: Test Suite
 
 # Runs on Crane's self-hosted runner (labels self-hosted, Linux,
-# X64, crane-server1), which polls GitHub from inside the home network - the
+# X64, crane-linux-2), which polls GitHub from inside the home network - the
 # user's CI decision, 2026-11-27: builds and tests run on the self-hosted runner, not on
 # GitHub-hosted runners. The repository is public, so a job here starts ONLY
 # from a push to main or by hand: never from pull_request or
@@ -26,7 +26,7 @@ concurrency:
 jobs:
   test:
     name: Test (self-hosted Linux x86_64)
-    runs-on: [self-hosted, Linux, X64, crane-server1]
+    runs-on: [self-hosted, Linux, X64, crane-linux-2]
     # The build itself takes about an hour cold. The rest is the wait for a
     # pool build slot while a timed window holds the runner host.
     timeout-minutes: 720

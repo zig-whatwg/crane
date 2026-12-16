@@ -375,7 +375,7 @@ pub fn leaks(text: []const u8) bool {
         var lower_buffer: [64]u8 = undefined;
         if (word.len > lower_buffer.len) continue;
         const lower = std.ascii.lowerString(&lower_buffer, word);
-        const names = [_][]const u8{ "lane", "lanes", "ruling", "rulings", "integrator", "chat", "chat2", "chat3", "server1", "server2", "server3", "wq", "pool-lane", "ruled" };
+        const names = [_][]const u8{ "lane", "lanes", "ruling", "rulings", "integrator", "chat", "chat2", "chat3", "server1", "server2", "server3", "linux-1", "linux-2", "macos-1", "macos-3", "macos-2", "wq", "pool-lane", "ruled" };
         for (names) |n| if (std.mem.eql(u8, lower, n)) return true;
         if (isWarmSlot(lower)) return true;
         if (std.mem.eql(u8, lower, "user") or std.mem.eql(u8, lower, "users")) {

@@ -1,5 +1,5 @@
 //! A pool build slot on this host, for the release tool's builds (the
-//! nightly's targets and package check, on server1 and on the macOS host).
+//! nightly's targets and package check, on linux-1 and on the macOS host).
 //! A build on a pool host shares it with the pool's other builds and with
 //! its timed windows (WPT A/Bs, cost pairs), so it holds a slot the way a
 //! crane-remote.sh job does (main's ruling, 2026-11-28: "2:00 AM ET builds
@@ -357,7 +357,7 @@ fn attemptCi(arena: Allocator, io: Io, host: Host, name: []const u8, pid: i64, n
 /// (~/crane-pool-closed), the waiter holds NO ticket: the keeper's drain
 /// counts every live ticket in ~/crane-slotq as a build about to run and
 /// waits for it, while the ticket's waiter waits for the window, so a
-/// waiter that kept its ticket through a drain deadlocked server1 for 1 h
+/// waiter that kept its ticket through a drain deadlocked linux-1 for 1 h
 /// 53 min (the CI job hook of run 46191589666, 4:18-6:11 PM ET
 /// 2026-11-28). A crane-remote job waits the same way, off the host, until
 /// it is placed. When the host opens, the waiter takes the SAME ticket

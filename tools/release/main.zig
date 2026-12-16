@@ -1,9 +1,9 @@
 //! `crane_release`: Crane's nightly - and, when the user tags one, release -
-//! builds, from server1 (the user, 2026-11-27: "after these 8 are built we
+//! builds, from linux-1 (the user, 2026-11-27: "after these 8 are built we
 //! should change this to use server1 to build. I also want to have a
 //! nightly task to build `main` on github and release a nightly tarball").
 //! It replaces the host-only crane-release.sh (bash and inline Python) that
-//! lived in ~/crane-release-assets/bin on server1 (tools/AGENTS.md, "Tools
+//! lived in ~/crane-release-assets/bin on linux-1 (tools/AGENTS.md, "Tools
 //! are Zig").
 //!
 //!     crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<t>,...]
@@ -33,7 +33,7 @@
 //! a slot, whatever its workflow defines (a re-run of an old definition
 //! included).
 //!
-//! `nightly` (server1, from the systemd timer in tools/release/systemd/):
+//! `nightly` (linux-1, from the systemd timer in tools/release/systemd/):
 //! fetches main into the release root's checkout (/opt/crane/src:
 //! targets.Root - a root that names no machine, so the binaries' debug
 //! information does not either), builds each target where it is
@@ -58,7 +58,7 @@
 //! that host ends, and on every return. A slot wait past an hour raises an ALERT on its host's
 //! window queue, naming why it waits. The unit's ExecStopPost,
 //! `nightly-end`, runs after every end systemd sees: it releases the holds
-//! and writes one line to server1's window-queue events, which the relay
+//! and writes one line to linux-1's window-queue events, which the relay
 //! copies into held-files.md - a note when the nightly published, an ALERT
 //! for every other end (12-05's timeout was silent).
 //!
@@ -88,11 +88,11 @@
 //! example in the tree names crane by `.path = "../.."`, which sees the
 //! whole checkout, so it never showed what a fetched package lacks.
 //!
-//! `install-runner` (server1, once): the self-hosted GitHub Actions runner
+//! `install-runner` (linux-1, once): the self-hosted GitHub Actions runner
 //! CI runs on (.github/workflows/test.yml; the user's CI decision,
 //! 2026-11-27): GitHub's runner release for linux-x64, its SHA-256 checked
 //! against the one its release notes publish, registered for this
-//! repository with the labels `self-hosted, Linux, X64, crane-server1` (a
+//! repository with the labels `self-hosted, Linux, X64, crane-linux-2` (a
 //! registration token from the gh authenticated here), and run by the user
 //! unit tools/release/systemd/crane-ci-runner.service.
 //!
@@ -351,7 +351,7 @@ pub fn main(init: std.process.Init) !u8 {
         .log = &log,
         .zig = init.environ_map.get("CRANE_RELEASE_ZIG") orelse "zig",
         .gh = init.environ_map.get("CRANE_RELEASE_GH") orelse try std.fs.path.join(arena, &.{ home, ".local", "bin", "gh" }),
-        .mac_host = init.environ_map.get("CRANE_MAC_HOST") orelse "chat.local",
+        .mac_host = init.environ_map.get("CRANE_MAC_HOST") orelse targets.default_mac_host,
     };
     const command = args[1];
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
@@ -703,7 +703,7 @@ fn publishRun(c: *Context, what: Run, target_list: ?[]const u8, ref: []const u8)
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "NOTES.md" }), .data = try notes_text.libraryNotesWith(c.arena, lib_tag, short_sha, full_sha, lib_entries.items, built_at, if (since) |s| s.pointer else null) });
 
     // The debug information goes to Sentry (a dry run uploads too: debug
-    // files are keyed by their IDs) and to server1's 90-day archive before
+    // files are keyed by their IDs) and to linux-1's 90-day archive before
     // anything is published; a failed upload publishes nothing (queue 268a).
     // A dry run's assets never replace a nightly's (package.localDirs).
     const dirs = try package.localDirs(c.arena, c.paths.assets, tag, lib_tag, c.dry_run);
@@ -827,7 +827,7 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
     c.log.line("symbols: {d} debug files on Sentry ({s}/{s})", .{ files.items.len, project.org, project.project });
 }
 
-/// The symbols assets to server1's archive, ~/crane-release-assets/symbols/
+/// The symbols assets to linux-1's archive, ~/crane-release-assets/symbols/
 /// <tag>/, kept 90 days (`retention.symbols_keep_days`) - for a crash report
 /// Sentry can no longer symbolize: `crane_release symbols-upload <tag>`.
 fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target, into: []const u8) !void {
@@ -1181,7 +1181,7 @@ fn changesCommand(c: *Context, args: []const []const u8) !u8 {
     return 0;
 }
 
-/// Which window queues this run holds: this host's (server1, the Linux
+/// Which window queues this run holds: this host's (linux-1, the Linux
 /// targets and the package check) and the macOS host's.
 const Holds = struct { here: bool = false, mac: bool = false };
 
@@ -1338,7 +1338,7 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
         const name = try notaryLogName(c.arena, tag, t.name);
         try c.exec(null, &.{ "scp", "-q", "-o", "BatchMode=yes", try std.fmt.allocPrint(c.arena, "{s}:crane-release-assets/dist/{s}", .{ c.mac_host, name }), try std.fs.path.join(c.arena, &.{ staging, name }) });
     }
-    // The macOS host keeps no assets: they live on server1 (and GitHub).
+    // The macOS host keeps no assets: they live on linux-1 (and GitHub).
     try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, try remote_shell.bashCommand(c.arena, "rm -f \"$HOME/crane-release-assets/dist/\"crane-* \"$HOME/crane-release-assets/dist/\"libcrane-*") });
 }
 
@@ -1547,7 +1547,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
         // with qemu registered in binfmt_misc the kernel starts a foreign
         // program itself, and the build runner's own `qemu -L` (-fqemu
         // --libc-runtimes) is never used ("qemu-aarch64: Could not open
-        // '/lib/ld-linux-aarch64.so.1'", server1 2026-11-27).
+        // '/lib/ld-linux-aarch64.so.1'", linux-1 2026-11-27).
         // Every zig it runs uses the root's lib directory and global cache
         // (targets.Root), through the pool's zig shim (-j budget, QoS).
         try argv.appendSlice(a, try c.paths.root.zigEnv(a));
@@ -2056,9 +2056,10 @@ fn packageCheck(c: *Context, repo: []const u8, source: []const u8, engine_dir: [
     Io.Dir.cwd().deleteTree(io, work) catch {};
 }
 
-/// The runner's label, the one tools/release/workflows.zig holds the
-/// workflows to.
-const runner_label = "crane-server1";
+/// The runner's label and name, the ones tools/release/workflows.zig holds
+/// the workflows to.
+const runner_label = workflows.runner_label;
+const runner_name = workflows.runner_name;
 
 /// The self-hosted runner: see the file's comment.
 fn installRunner(c: *Context, repo: []const u8) !void {
@@ -2121,7 +2122,7 @@ fn downloadAndConfigure(c: *Context, dir: []const u8, tarball: []const u8, url: 
     try c.exec(dir, &.{ "tar", "-xzf", tarball });
     try Io.Dir.cwd().deleteFile(io, path);
     const token = try c.capture(null, &.{ c.gh, "api", "-X", "POST", "repos/" ++ repo_slug ++ "/actions/runners/registration-token", "--jq", ".token" });
-    try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", "server1", "--labels", runner_label, "--work", "_work", "--replace" });
+    try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", runner_name, "--labels", runner_label, "--work", "_work", "--replace" });
 }
 
 /// Cancel each queued run whose workflow, as its own commit defines it,

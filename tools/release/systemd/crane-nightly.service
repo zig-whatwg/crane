@@ -1,5 +1,5 @@
 # Crane's nightly (tools/release/main.zig, `crane_release nightly`), on the
-# Linux release host (server1), as a user unit: the timer beside this file
+# Linux release host (linux-1), as a user unit: the timer beside this file
 # starts it. Installed by `crane_release install-units` into
 # ~/.config/systemd/user/ (the user's linger keeps it running with no
 # session: `loginctl show-user $USER -p Linger` says yes).
@@ -13,14 +13,14 @@
 # 2026-12-05 its build slots waited 3.8 h behind lane windows, because a slot
 # waiter holds no place in a host's window queue. This unit's timeout then
 # killed it with nothing published, and nobody was told. So:
-# - the FIRST step holds server1's window queue (`crane_release
+# - the FIRST step holds linux-1's window queue (`crane_release
 #   nightly-hold`: no new lane window drains or starts there; builds run as
 #   usual), before anything here can wait for a slot;
 # - `nightly` builds the macOS targets beside the Linux ones and holds the
 #   macOS host's queue from that phase's start (queue 261), and gives each
 #   queue back after its last build on that host;
 # - ExecStopPost runs after every end (success, a failed step, the timeout,
-#   a signal): it releases the holds and writes one line to server1's
+#   a signal): it releases the holds and writes one line to linux-1's
 #   window-queue events, which the relay copies into held-files.md - a note
 #   when it published, an ALERT otherwise.
 # Both run the tool installed by the last nightly (or install-units), with

@@ -770,7 +770,8 @@ pub fn coverage(arena: Allocator, m: Manifest, list: []const []const u8, class: 
 /// Why a store may not stand for this window's base, or null: its runs are
 /// of another host, or of another runner than its frozen one.
 pub fn storeProblem(arena: Allocator, m: Manifest, this_host: []const u8, frozen_runner: []const u8) !?[]const u8 {
-    if (m.host.len > 0 and !std.mem.eql(u8, m.host, this_host))
+    // `common.sameHost`: a store run before the pool's 2026-12-15 host rename names the old name.
+    if (m.host.len > 0 and !common.sameHost(m.host, this_host))
         return try std.fmt.allocPrint(arena, "the store's runs are {s}'s and this window runs on {s}: a base is compared only on the host that ran it", .{ m.host, this_host });
     if (m.runner.len > 0 and !std.mem.eql(u8, m.runner, frozen_runner))
         return try std.fmt.allocPrint(arena, "the store's MANIFEST names runner {s}, and its frozen/ holds runner {s}: its runs are not of this runner", .{ m.runner, frozen_runner });
@@ -2155,6 +2156,10 @@ test "a store stands for this host's runs on its own frozen runner only" {
     try testing.expect(std.mem.indexOf(u8, (try storeProblem(a, m, "server1", "0000000000000000000000000000000000000000000000000000000000000000")).?, "runner") != null);
     // A new store (no runs yet) stands for any host.
     try testing.expectEqual(@as(?[]const u8, null), try storeProblem(a, .{}, "server2", m.runner));
+    // The pool's host rename (the user, 2026-12-15): a store run on server1 before it is the renamed
+    // linux-1's own; linux-2 (server2) is still another host.
+    try testing.expectEqual(@as(?[]const u8, null), try storeProblem(a, m, "linux-1", m.runner));
+    try testing.expect(std.mem.indexOf(u8, (try storeProblem(a, m, "linux-2", m.runner)).?, "server1") != null);
 }
 
 test "the drift guard: a stored record every in-window base rerun contradicts is STALE, and the first rerun stands in; one agreeing rerun keeps it" {

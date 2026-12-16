@@ -600,13 +600,13 @@ fn capture(arena: Allocator, io: Io, argv: []const []const u8) []const u8 {
 /// The measuring host, as every row records it.
 pub fn hostInfo(arena: Allocator, io: Io) !journal.Host {
     // The Mac's LocalHostName where it has one, the name a window checks and
-    // BUILD_INFO records (window.zig `hostName`; chat3's `hostname -s` read
+    // BUILD_INFO records (window.zig `hostName`; macos-2's `hostname -s` read
     // "Mac", lane chat3cal1); Linux's `hostname -s`.
     const name = window.hostName(arena, io) catch capture(arena, io, &.{ "hostname", "-s" });
     if (builtin.os.tag == .linux) {
         const release = capture(arena, io, &.{ "uname", "-r" });
         // /proc files are read to their end (their size reads 0, so a read
-        // sized by the file's length gets nothing: server1's first rows said
+        // sized by the file's length gets nothing: linux-1's first rows said
         // "unknown", 0 cores, 0 bytes).
         const cpuinfo = proc.linux.readFile("/proc/cpuinfo", try arena.alloc(u8, 1 << 20)) orelse "";
         const meminfo = proc.linux.readFile("/proc/meminfo", try arena.alloc(u8, 64 << 10)) orelse "";

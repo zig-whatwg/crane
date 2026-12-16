@@ -73,27 +73,27 @@ Each step reports its check. A failed check runs that step's undo and stops the 
 |---|-----|------|-------|------|
 | 0 | integrator | Close all hosts. Check that no job runs and that no slot holder or queued job is named `main` (`crane-pool.sh status`). Commit the merged lanes' Crane tests to the fork; the main checkout's other uncommitted Crane tests must survive step 5. Then re-make the sync commit on the final fork main. | crane/ in the sync commit == crane/ at fork main | - |
 | 1 | lane | Install the new `crane-exclusive.sh` (temp file + mv, keep `.bak`). Serve the old copy (`restart-serve ~/crane-wpt/<old>`) to prove a copy serves and reuses its `_venv3`. Go back to the live tree. | the report alias is served, https answers 200, `/.crane-upstream-revision` | mv `.bak` back, then restart-serve |
-| 2 | lane | Install the scripts with `.bak` copies: `~/crane-wpt-tree.sh` and `~/crane-exclusive.sh` on the hosts; `.integ/freeze-gen.sh` and `gen-sweep.sh` in the integrate worktree AND in server1's `~/crane-work/integrate-l/.integ/`; the repo-side copies in `tmp/remote/` | sha256 equals the reviewed copy | mv each `.bak` back |
+| 2 | lane | Install the scripts with `.bak` copies: `~/crane-wpt-tree.sh` and `~/crane-exclusive.sh` on the hosts; `.integ/freeze-gen.sh` and `gen-sweep.sh` in the integrate worktree AND in linux-1's `~/crane-work/integrate-l/.integ/`; the repo-side copies in `tmp/remote/` | sha256 equals the reviewed copy | mv each `.bak` back |
 | 3 | lane | Link every `~/crane-frozen/*/tests/wpt` that points at the live tree to `~/crane-wpt/<old>`, and write `wpt-revision` | `ls -l` of each link; `crane-wpt-tree.sh check` | `ln -sfn ~/crane-work/main/tests/wpt` |
 | 4 | lane | Push ONLY the sync branch to the fork | `git ls-remote`: the fork's `main` is unchanged | delete the remote branch |
 | 5 | integrator | Main checkout: `git -C tests/wpt fetch` the branch, then `merge --ff-only <sync>`, with a `git status --short` before and after (they must be identical); regenerate MANIFEST.json (keep the old one in `tmp/`) | the revision file; the status diff is empty | `reset --keep <old>`, restore the manifest |
 | 6 | integrator | Merge the lane; `python3 tools/wpt_subset.py`; commit the gitlink and the worklist (do not push) | the source/URL counts | revert the commit |
-| 7 | lane | `crane-pool.sh sync-wpt` (server1, chat2); for chat.local the same rsync line by hand (sync-wpt skips it). Write the host in a shell variable as `${h}:path`, never `$h:path` (zsh colon modifiers) | `rsync -an --itemize-changes` lists 0 entries (server1 also lists symlink permission bits); `.crane-upstream-revision` on each host | rsync `~/crane-wpt/<old>/` back (chat2 has no copy: re-sync it from the Mac) |
+| 7 | lane | `crane-pool.sh sync-wpt` (linux-1, macos-3); for macos-1.local the same rsync line by hand (sync-wpt skips it). Write the host in a shell variable as `${h}:path`, never `$h:path` (zsh colon modifiers) | `rsync -an --itemize-changes` lists 0 entries (linux-1 also lists symlink permission bits); `.crane-upstream-revision` on each host | rsync `~/crane-wpt/<old>/` back (macos-3 has no copy: re-sync it from the Mac) |
 | 8 | lane | `restart-serve` on each host | "(WPT <new>)", the alias, https 200 | step 7's undo, then restart |
-| 9 | lane | `~/crane-wpt-tree.sh snapshot` (server1, chat.local) | revision and file count | - |
+| 9 | lane | `~/crane-wpt-tree.sh snapshot` (linux-1, macos-1.local) | revision and file count | - |
 | 10 | integrator | The gate, plus `freeze-gen.sh` with PREV = the last generation on the old tree | its line ends `wpt=<new> (...)`; SHA256SUMS lists 5 binaries | - |
 | 10b | lane | The gate answers from the cache when the sources equal the last tree's, so tests that open `tests/wpt` files at run time did not run. Re-run them uncached: `zig build test -Dspec=<platform\|mimesniff\|html\|v8\|wpt_runner> -Dtest-binaries=engine -Dlaunch-seed=random -j2` | 0 failures | - |
 | 11 | lane | Runner compatibility: the frozen production runner over the 1-in-4 sample, twice, then compare the two runs and the previous generation per file, where the file and its loads are byte-identical | 0 crashes, the two runs identical, 0 byte-identical files that differ | - |
 | 12 | integrator, then lane | The WPT-UPDATE generation sweep (production + bug-finding). The lane builds the generation in a SCRATCH copy (never the main checkout's history), runs `--upstream-test-changes`, reviews every loss, and writes the entries and queue items | "0 unexplained subtest losses" | - |
 | 13 | integrator | Fast-forward the fork's main to the sync commit; push main and gh-pages; reopen the hosts; the resume-brief line for lanes | - | - |
 
-After the window, re-run the Chrome reference in a chat.local timed window. It takes about 60
+After the window, re-run the Chrome reference in a macos-1.local timed window. It takes about 60
 minutes and uses Chrome for Testing at the aligned run's version. The scripts are in `tmp/remote/`:
 `chrome-ref.sh` is lane chromeref1's script with lane wptup1's fixes (it reads V8 from
 `jsengines/v8/<version>/include`, states its verify skip, and takes `REF_MIRROR=<mirror>`), and
 `chrome-ref-freeze.sh` freezes the production runner.
 
-The run, in your chat.local mirror:
+The run, in your macos-1.local mirror:
 1. `zig build wpt-runner snapshot` through `crane-remote.sh`.
 2. `SHA=<main sha10> REF_MIRROR=<mirror> bash chrome-ref-freeze.sh`.
 3. `REF_MIRROR=<mirror> bash chrome-ref.sh setup`.

@@ -69,7 +69,7 @@ counters. Guessing at ownership here has shipped use-after-frees twice.
 
 **A change's cost is a pair, read by one command** (docs/performance.md, "A lane's
 cost pair"): the tip against its base, both consoles built in the lane's own
-mirror, in a timed window on chat.local - a default pass for time and
+mirror, in a timed window on macos-1.local - a default pass for time and
 instructions, and a memory-only pass with `MallocLargeCache=0 MallocMaxMagazines=1` on both sides and
 ALWAYS `--collected` (so that a memory row over the bar can be cleared by its
 collected figure as well as by its levels), then `perf_bench cost --default=<D>
@@ -200,6 +200,29 @@ into `TypeError: t.getBoundingClientRect is not a function` on every load, and e
   implemented. A site that serves a challenge page (Reddit's reCAPTCHA) is reported as what it served;
   never try to get past it.
 
+## Pool host names (renamed 2026-12-15)
+
+The pool's machines were renamed on 2026-12-15 (the user, 2:39 PM ET: "I want to rename the server1 and
+server2 to linux-1 and linux-2 and chat, chat2, chat3 to macos-1, macos-2, macos-3", then at 2:55 PM ET:
+"chat2 is now macos-3 and chat3 is now macos-2" - the Mac minis take the lower numbers). Scripts, tools,
+docs and rules use the new names; what was written before keeps the old ones - lessons, handoffs,
+held-files.md, wpt-results/, logs, evidence, commit messages, and the rows already in
+tools/wpt_generation_hosts.txt. They are the same machines:
+
+| Before 2026-12-15 | Since | Machine |
+|---|---|---|
+| `server1` | `linux-1` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
+| `server2` | `linux-2` | Linux, x86-64 (Ryzen AI Max+ 395, 32 threads) |
+| `chat.local` (`chat`) | `macos-1.local` (`macos-1`) | Mac, M4 Pro, 14 cores, 64 GB |
+| `chat3.local` (`chat3`) | `macos-2.local` (`macos-2`) | Mac mini, M5 Pro, 18 cores, 64 GB; the release signing Mac |
+| `chat2.local` (`chat2`) | `macos-3.local` (`macos-3`) | MacBook Air, M2, 8 cores, 24 GB |
+
+A console or base store frozen before the rename records the old name (BUILD_INFO `host=`, `copied_to=`,
+an A/B store's MANIFEST): `perf_bench window` and `wpt_ab` read an old name as its machine's
+(`tools/window_common.zig`, `canonicalHost`). The GitHub self-hosted runner runs on linux-2 with the label
+`crane-linux-2` (`crane-server1` before; [ruling rename1-1]); it keeps its registered name `server1` until it
+registers again (`crane_release install-runner` names it `linux-2`): GitHub has no call that renames a runner.
+
 ## Timed windows: the window queue (2026-11-20)
 
 A timed window needs a quiet host, with no build and no other window running beside it. Timed windows are a
@@ -208,15 +231,15 @@ integrator for a window any more: **send READY = enqueue your window**, then wai
 command.
 
 ```bash
-tmp/remote/crane-pool.sh queue server1 maj1-l ab --est 90 \
+tmp/remote/crane-pool.sh queue linux-1 maj1-l ab --est 90 \
   --note 'FULL A/B tip-b738e997e62 vs gen 233 + bug + rerun + verify' \
   'TIP=$HOME/crane-work/maj1-l-bins/tip-b738e997e62 G=$HOME/crane-frozen/main-ace97d9c1e bash .maj1/window.sh'
-tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits with the window's rc
+tmp/remote/crane-pool.sh queue-wait linux-1 maj1-l   # follows the log; exits with the window's rc
 ```
 
 - **The keeper runs your window when its turn comes.** Each host runs a keeper (`~/crane-wq.sh`). It closes
   the host to new jobs and waits until the running builds and WPT runs have ended and the 1-minute load is
-  under the host's gate (server1 6, chat.local 3). Then it closes the host for your mirror and runs your
+  under the host's gate (linux-1 6, macos-1.local 3). Then it closes the host for your mirror and runs your
   command in `~/crane-work/<mirror>` exactly as `crane-pool.sh wpt` does:
   - the command runs detached;
   - its log is `~/crane-work/<mirror>/tmp/crane-pool-run-<id>.log`, with the exit status in `<log>.rc`;
@@ -224,8 +247,8 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
   - an `ab` or `sweep` window starts on a fresh wpt serve.
 
   When the window ends, the host opens, or the next window takes it.
-- **Kinds:** `ab` is a FULL A/B and its steps (server1). `sweep` is a generation sweep. `cost` is a perf_bench
-  pair and runs on macOS only (chat.local). `short` is anything else that needs a quiet host. Give `--est` in
+- **Kinds:** `ab` is a FULL A/B and its steps (linux-1). `sweep` is a generation sweep. `cost` is a perf_bench
+  pair and runs on macOS only (macos-1.local). `short` is anything else that needs a quiet host. Give `--est` in
   minutes. Give a `--note`: held-files.md shows it in place of the command.
 - **Work that needs no quiet is a `job`, not a window** (lane drain2, [ruling drain2-2], 2026-12-10): a deletion,
   a release dry run, a load-stress run that makes its own load. `crane-pool.sh queue <host> <mirror> job ...`
@@ -235,14 +258,14 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
   - the job runs beside the builds;
   - a window's drain waits for a running job as it does for a build.
 
-  So a job never runs inside someone's window, and windows that follow each other cannot starve it. On server1 in
+  So a job never runs inside someone's window, and windows that follow each other cannot starve it. On linux-1 in
   12-03..09, 33 short windows drew 16.4 h of drain, most of them work that timed nothing.
 - **The Linux hosts have roles** (lane drain2, [ruling drain2-2], 2026-12-10):
-  - server1 is the **window host**: generation sweeps, A/Bs and the frozen and A/B base stores. It takes no lane
-    builds (`tmp/remote/pool/nobuild/server1`), except for a mirror pinned there.
-  - server2 is the **build host**: lane Linux builds and targeted tests. It takes no windows
-    (`pool/nowindow/server2`), so it never drains, and `queue` refuses a window there.
-  - A mirror built on server2 follows its window to server1: `queue server1 <mirror> ...` copies the mirror's
+  - linux-1 is the **window host**: generation sweeps, A/Bs and the frozen and A/B base stores. It takes no lane
+    builds (`tmp/remote/pool/nobuild/linux-1`), except for a mirror pinned there.
+  - linux-2 is the **build host**: lane Linux builds and targeted tests. It takes no windows
+    (`pool/nowindow/linux-2`), so it never drains, and `queue` refuses a window there.
+  - A mirror built on linux-2 follows its window to linux-1: `queue linux-1 <mirror> ...` copies the mirror's
     zig-out, tmp/ and `<mirror>-bins` from its home first, as a build that lands on another host brings them. It
     refuses while a job of that mirror still runs on its home.
 - **A job with no `--os` goes to its mirror's OS, and a new mirror to Linux** (same ruling; lane compute1's rank 1:
@@ -266,7 +289,7 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
     It holds only those two hosts.
   - The default script, `tmp/remote/release-dryrun.sh`, fetches the commit, builds the tool from it and runs
     `crane_release nightly --dry-run --commit=<sha>`. A lane's own `--script` gets the sha as `$1`.
-  - The nightly keeps its hosts (server1, chat.local), its timer and the CI runner.
+  - The nightly keeps its hosts (linux-1, macos-1.local), its timer and the CI runner.
 - **A build and a CI job never run beside a window.** Every window's drain waits for them. A CI job beside a window
   at CPUWeight=idle (#13) was reverted on 2026-12-09 (lane drain1, [ruling drain1-9]). The idle weight was not honoured
   against windows, and even placed as siblings, idle builds that went wide slowed a full WPT run's files 1.5x at p95
@@ -355,12 +378,12 @@ The scripts are in tmp/remote, and each has a dry self-test.
 - **A capped scope still swaps the shared disk.** The ledger sizes what a build may hold in the host's memory. A
   memory-pressure test in a scope with `memory.high` (systemd-run --user --scope) reclaims its own pages into swap,
   however much the host has free. On 12-14 from 2:30 AM ET, lane oom422's capped scopes (12 GB peaks, 1.6-6.8 GB of
-  swap each, two or three at once) filled server2's 8 GB swap file with 55-95 GB still available, and put that I/O
+  swap each, two or three at once) filled linux-2's 8 GB swap file with 55-95 GB still available, and put that I/O
   on the disk every lane waits on (#445). The rule ([ruling pool440-6], and af-common's census rule): one capped scope
   per host, with `MemorySwapMax=0` (`~/crane-census.sh --mem-high` sets it). The keeper raises an ALERT for a capped
   scope that holds over 256 MB of swap. A later step could charge a capped scope's swap allowance in the ledger, or
   refuse swap to every lane scope by default.
-- **The proof** that the ledger holds is a full gate round on server2 at the admitted maximum:
+- **The proof** that the ledger holds is a full gate round on linux-2 at the admitted maximum:
   - no swap-out;
   - no major-fault spike;
   - no direct reclaim in the gate jobs' own cgroups.
@@ -376,7 +399,7 @@ The scripts are in tmp/remote, and each has a dry self-test.
 - **Its rules:**
   1. A cache not built on this host for 3 days goes.
   2. Over the host's budget, the least recently used cache goes first. A cache used in the last 6 h is spared,
-     unless free disk is under 15%. Budgets: server1 150 GB, server2 800, chat3 350, chat.local 200, chat2 150.
+     unless free disk is under 15%. Budgets: linux-1 150 GB, linux-2 800, macos-2 350, macos-1.local 200, macos-3 150.
   3. A warm slot's cache over the mirror cap (200 GB Linux, 150 macOS) is reset between lanes, at `warm-slot.sh
      release`. At a job's start the reset is only a backstop: crane-remote's helper resets a mirror's cache past 1.5x
      the cap ([ruling pool440-5]), so an active lane just over the line is not sent cold mid-gate.

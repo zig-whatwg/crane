@@ -25,7 +25,7 @@ test "a self-hosted workflow on push to main and by hand passes" {
         \\  contents: read
         \\jobs:
         \\  test:
-        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    runs-on: [self-hosted, Linux, X64, crane-linux-2]
         \\    steps:
         \\      - run: zig version
     ));
@@ -36,7 +36,7 @@ test "a self-hosted workflow on push to main and by hand passes" {
         \\      - main
         \\jobs:
         \\  t:
-        \\    runs-on: crane-server1
+        \\    runs-on: crane-linux-2
     ));
 }
 
@@ -48,7 +48,7 @@ test "pull_request and pull_request_target on a self-hosted workflow fail, in ev
         \\  pull_request:
         \\jobs:
         \\  t:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
     ));
     try testing.expectEqual(@as(usize, 1), try problemsOf(
         \\"on": [workflow_dispatch, pull_request_target]
@@ -60,7 +60,7 @@ test "pull_request and pull_request_target on a self-hosted workflow fail, in ev
         \\on: pull_request
         \\jobs:
         \\  t:
-        \\    runs-on: crane-server1
+        \\    runs-on: crane-linux-2
     ));
     try testing.expectEqual(@as(usize, 1), try problemsOf(
         \\on:
@@ -78,7 +78,7 @@ test "a self-hosted workflow on push to any branch fails; a hosted one is not th
         \\  push:
         \\jobs:
         \\  t:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
     ));
     try testing.expectEqual(@as(usize, 1), try problemsOf(
         \\on:
@@ -104,7 +104,7 @@ test "comments do not count: a commented-out trigger or label is not one" {
         \\  # pull_request: never on the self-hosted runner
         \\jobs:
         \\  t:
-        \\    runs-on: [self-hosted, crane-server1] # server1
+        \\    runs-on: [self-hosted, crane-linux-2] # linux-2
     ));
 }
 
@@ -131,9 +131,9 @@ test "a self-hosted job takes a pool build slot first and gives it back in an al
         \\  workflow_dispatch:
         \\jobs:
         \\  test:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
         \\    steps:
-        \\      - name: Take a server1 build slot
+        \\      - name: Take a linux-2 build slot
         \\        id: pool-slot
         \\        run: |
         \\          "$HOME/actions-runner/hooks/crane_release" ci-hook started
@@ -147,7 +147,7 @@ test "a self-hosted job takes a pool build slot first and gives it back in an al
         \\on: workflow_dispatch
         \\jobs:
         \\  t:
-        \\    runs-on: crane-server1
+        \\    runs-on: crane-linux-2
         \\    steps:
         \\      - id: pool-slot
         \\        run: ~/actions-runner/hooks/crane_release ci-hook started
@@ -163,7 +163,7 @@ test "a self-hosted job whose first step is not the slot claim fails" {
         \\on: workflow_dispatch
         \\jobs:
         \\  t:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
         \\    steps:
         \\      - uses: actions/checkout@v4
         \\      - id: pool-slot
@@ -187,7 +187,7 @@ test "a slot taken with no always() step to give it back fails" {
         \\on: workflow_dispatch
         \\jobs:
         \\  t:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
         \\    steps:
         \\      - id: pool-slot
         \\        run: ~/actions-runner/hooks/crane_release ci-hook started
@@ -205,7 +205,7 @@ test "a GitHub-hosted job needs no slot; a self-hosted job beside it in the same
         \\    steps:
         \\      - run: zig build test
         \\  server1:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
         \\    steps:
         \\      - id: pool-slot
         \\        run: ~/actions-runner/hooks/crane_release ci-hook started
@@ -221,7 +221,7 @@ test "a GitHub-hosted job needs no slot; a self-hosted job beside it in the same
         \\      - id: pool-slot
         \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\  server1:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
         \\    steps:
         \\      - run: zig build test
     ));
@@ -237,9 +237,9 @@ test "a claim of the job's own beside the hook's fails: 997998159's inline claim
         \\    branches: [main]
         \\jobs:
         \\  test:
-        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    runs-on: [self-hosted, Linux, X64, crane-linux-2]
         \\    steps:
-        \\      - name: Take a server1 build slot (waits out timed windows)
+        \\      - name: Take a linux-2 build slot (waits out timed windows)
         \\        id: pool-slot
         \\        shell: bash
         \\        run: |
@@ -247,7 +247,7 @@ test "a claim of the job's own beside the hook's fails: 997998159's inline claim
         \\          until mkdir ~/crane-slots/1 2>/dev/null; do sleep 10; done
         \\          echo "lease=$lease" >> "$GITHUB_OUTPUT"
         \\      - uses: actions/checkout@v4
-        \\      - name: Give the server1 build slot back
+        \\      - name: Give the linux-2 build slot back
         \\        if: always()
         \\        env:
         \\          LEASE: ${{ steps.pool-slot.outputs.lease }}
@@ -260,7 +260,7 @@ test "text inside a run script is not the step's id or condition" {
         \\on: workflow_dispatch
         \\jobs:
         \\  t:
-        \\    runs-on: [self-hosted, crane-server1]
+        \\    runs-on: [self-hosted, crane-linux-2]
         \\    steps:
         \\      - run: |
         \\          echo "id: pool-slot"
@@ -289,7 +289,7 @@ test "a definition with a self-hosted job that takes no slot is unsafe on the ru
         \\  workflow_dispatch:
         \\jobs:
         \\  test:
-        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    runs-on: [self-hosted, Linux, X64, crane-linux-2]
         \\    steps:
         \\      - uses: actions/checkout@v4
         \\      - run: zig build test -j2
@@ -301,9 +301,9 @@ test "a definition with a self-hosted job that takes no slot is unsafe on the ru
         \\    branches: [main]
         \\jobs:
         \\  test:
-        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    runs-on: [self-hosted, Linux, X64, crane-linux-2]
         \\    steps:
-        \\      - name: Take a server1 build slot
+        \\      - name: Take a linux-2 build slot
         \\        id: pool-slot
         \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\      - uses: actions/checkout@v4
@@ -326,7 +326,7 @@ test "a definition with a self-hosted job that takes no slot is unsafe on the ru
         \\  hosted:
         \\    runs-on: macos-15
         \\  t:
-        \\    runs-on: crane-server1
+        \\    runs-on: crane-linux-2
         \\    steps:
         \\      - id: pool-slot
         \\        run: ~/actions-runner/hooks/crane_release ci-hook started
@@ -363,7 +363,7 @@ test "with the job hook installed, a definition that claims its own slot is unsa
         \\    branches: [main]
         \\jobs:
         \\  test:
-        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    runs-on: [self-hosted, Linux, X64, crane-linux-2]
         \\    steps:
         \\      - id: pool-slot
         \\        run: |
@@ -373,4 +373,9 @@ test "with the job hook installed, a definition that claims its own slot is unsa
         \\          LEASE: ${{ steps.pool-slot.outputs.lease }}
         \\        run: kill "$LEASE"
     ));
+}
+
+test "the self-hosted runner is linux-2's: it registers as linux-2 with the label crane-linux-2 (the pool's host rename, the user, 2026-12-15; [ruling rename1-1])" {
+    try testing.expectEqualStrings("crane-linux-2", workflows.runner_label);
+    try testing.expectEqualStrings("linux-2", workflows.runner_name);
 }

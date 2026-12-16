@@ -2,8 +2,8 @@
 //! window` (tools/perf_bench/window.zig) and `wpt_ab`
 //! (tests/wpt_runner/ab.zig) - the clock every line a person reads is
 //! stamped with (12-hour US Eastern: AGENTS.md, "Times are US Eastern"),
-//! commit abbreviations, and SHA256SUMS lines as shasum and sha256sum write
-//! them. std only.
+//! commit abbreviations, SHA256SUMS lines as shasum and sha256sum write
+//! them, and the pool's host names across their 2026-12-15 rename. std only.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -173,6 +173,39 @@ pub fn sumsProblem(arena: Allocator, io: std.Io, dir: []const u8, required: []co
     return null;
 }
 
+// Host names.
+
+/// The pool's host rename (the user, 2026-12-15 2:39 PM ET: "I want to
+/// rename the server1 and server2 to linux-1 and linux-2 and chat, chat2,
+/// chat3 to macos-1, macos-2, macos-3"; 2:55 PM ET: "chat2 is now macos-3
+/// and chat3 is now macos-2"): each old name, as `hostname -s`,
+/// a Mac's LocalHostName or its mDNS name said it, and the machine's name
+/// now. A console frozen before the rename records the old name in
+/// BUILD_INFO's host=, copied_to= and built_on=, and a machine reports
+/// its old name until it is renamed: both are the same machine.
+const renamed_hosts = [_][2][]const u8{
+    .{ "server1", "linux-1" },
+    .{ "server2", "linux-2" },
+    .{ "chat", "macos-1" },
+    .{ "chat2", "macos-3" },
+    .{ "chat3", "macos-2" },
+    .{ "chat.local", "macos-1.local" },
+    .{ "chat2.local", "macos-3.local" },
+    .{ "chat3.local", "macos-2.local" },
+};
+
+/// `name` under the machine's name since the 2026-12-15 rename; any other
+/// name is itself.
+pub fn canonicalHost(name: []const u8) []const u8 {
+    for (renamed_hosts) |p| if (std.mem.eql(u8, p[0], name)) return p[1];
+    return name;
+}
+
+/// Whether two host names name one machine (`canonicalHost`).
+pub fn sameHost(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, canonicalHost(a), canonicalHost(b));
+}
+
 const testing = std.testing;
 
 test "the clock reads US Eastern, 12-hour, across both daylight-time changes" {
@@ -247,4 +280,31 @@ test "a dir's SHA256SUMS: every listed file matches and the required ones are li
     try testing.expect(std.mem.indexOf(u8, (try sumsProblem(a, io, dir, &.{ "wpt_runner", "wpt_ab" })).?, "does not cover wpt_ab") != null);
     try tmp.dir.writeFile(io, .{ .sub_path = "wpt_runner", .data = "another runner" });
     try testing.expect(std.mem.indexOf(u8, (try sumsProblem(a, io, dir, &.{"wpt_runner"})).?, "does not match") != null);
+}
+
+test "the pool's host rename (the user, 2026-12-15): each old name is its new name, nothing else is" {
+    const pairs = [_][2][]const u8{
+        .{ "server1", "linux-1" },
+        .{ "server2", "linux-2" },
+        .{ "chat", "macos-1" },
+        .{ "chat2", "macos-3" },
+        .{ "chat3", "macos-2" },
+        .{ "chat.local", "macos-1.local" },
+        .{ "chat2.local", "macos-3.local" },
+        .{ "chat3.local", "macos-2.local" },
+    };
+    for (pairs) |p| {
+        try testing.expectEqualStrings(p[1], canonicalHost(p[0]));
+        try testing.expectEqualStrings(p[1], canonicalHost(p[1]));
+        try testing.expect(sameHost(p[0], p[1]));
+        try testing.expect(sameHost(p[1], p[0]));
+    }
+    // Two machines stay two machines; a name the rename does not list is itself.
+    try testing.expect(!sameHost("chat", "macos-2"));
+    try testing.expect(!sameHost("server1", "linux-2"));
+    try testing.expect(!sameHost("chat3", "chat3.local"));
+    // Not by number (2:55 PM ET): the Mac minis took the lower numbers - chat3 is macos-2, chat2 macos-3.
+    try testing.expect(!sameHost("chat2", "macos-2"));
+    try testing.expect(!sameHost("chat3", "macos-3"));
+    for ([_][]const u8{ "Mac", "server3", "chat33", "chat3x", "" }) |h| try testing.expectEqualStrings(h, canonicalHost(h));
 }
