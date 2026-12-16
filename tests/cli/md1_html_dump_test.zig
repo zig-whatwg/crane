@@ -65,7 +65,7 @@ test "--html-dump flags: a bad value is refused, naming it and what was expected
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     _ = cli.parse(.crane, &.{"--html-dump=pdf"}, &bad) catch |err| try cli.writeOptionsError(&out.writer, "crane", err, bad, "usage\n");
-    try testing.expectEqualStrings("crane: pdf: not a dump format (expected html or markdown, comma-separated)\nusage\n", out.written());
+    try testing.expectEqualStrings("crane: pdf: not a dump format (expected html, markdown or links, comma-separated)\nusage\n", out.written());
 }
 
 test "--categoryContent: Crane's content category is on by default and off with --no-category-content" {

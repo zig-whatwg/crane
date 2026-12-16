@@ -43,8 +43,8 @@ test "default tools/list returns all 32 tools (33 minus Chrome-only lighthouse_a
     const list_resp = try h.send("tools/list", "{}");
     const tools_arr = list_resp.object.get("result").?.object.get("tools").?.array.items;
     // chrome-devtools-mcp's 32, then Crane's own content category (GitHub
-    // #465, [ruling md1-1] Q2: get_page_markdown).
-    try testing.expectEqual(@as(usize, 32 + 1), tools_arr.len);
+    // #465, [rulings md1-1] Q2, md1-6: get_page_markdown, list_page_links).
+    try testing.expectEqual(@as(usize, 32 + 2), tools_arr.len);
     try testing.expectEqualStrings("get_page_markdown", tools_arr[32].object.get("name").?.string);
 
     const required_renderer = [_][]const u8{
@@ -107,10 +107,10 @@ test "click_at with --experimentalVision clicks what the renderer's estimated bo
     defer h.stop();
 
     // Enable --experimentalVision: click_at appears in tools/list (Chrome's 33 tools, then Crane's
-    // get_page_markdown).
+    // get_page_markdown and list_page_links).
     try configureOptions(&h, .{ .experimental_vision = true }, null);
     const list_resp = try h.send("tools/list", "{}");
-    try testing.expectEqual(@as(usize, 33 + 1), list_resp.object.get("result").?.object.get("tools").?.array.items.len);
+    try testing.expectEqual(@as(usize, 33 + 2), list_resp.object.get("result").?.object.get("tools").?.array.items.len);
     const setup = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => { document.body.innerHTML = '<button id=b style=\\\"display:block;width:100px;height:40px\\\">go</button>'; window.hits = []; document.getElementById('b').addEventListener('click', (e) => hits.push(e.detail + '@' + e.target.id)); return 1; }\"}");
     try testing.expect(!setup.is_error);
     const click_at = try h.tool("click_at", "{\"pageId\":1,\"x\":20,\"y\":20}");
@@ -188,10 +188,10 @@ test "mock_network and remove_network_mock: file body, upstream URL, diagnostics
     try configureOptions(&h, .{ .category_network_mocks = true }, &roots);
 
     // tools/list includes mock_network and remove_network_mock (Chrome's 34, then Crane's
-    // get_page_markdown).
+    // get_page_markdown and list_page_links).
     const list_resp = try h.send("tools/list", "{}");
     const tools_arr = list_resp.object.get("result").?.object.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 34 + 1), tools_arr.len);
+    try testing.expectEqual(@as(usize, 34 + 2), tools_arr.len);
 
     // Inspect when none configured.
     const empty = try h.tool("mock_network", "{\"pageId\":1}");

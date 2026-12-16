@@ -90,11 +90,7 @@ test "a 100 and a 103 before the final response: the first interim and the final
     };
     var response = try send(&server);
     defer response.deinit();
-    try testing.expectEqual(@as(u16, 200), response.status);
-    if (response.first_interim_response_us == 0) return error.NoInterimTime;
-    const interim = @as(f64, @floatFromInt(response.first_interim_response_us)) / std.time.us_per_ms;
-    // The final status line came two pauses (120 ms) after the 100's.
-    try testing.expect(response.time_to_first_byte_ms - interim >= 100);
+    try expectTimed(&response);
 }
 
 test "a 103 alone is the first interim response" {
@@ -107,9 +103,38 @@ test "a 103 alone is the first interim response" {
     };
     var response = try send(&server);
     defer response.deinit();
+    try expectTimed(&response);
+}
+
+test "a 103 the client reads together with the final response is still the first interim response (GH #508)" {
+    // What a client starved for longer than the server's pause reads: the
+    // 103 and the final response at once.
+    var server: Paced = .{
+        .parts = &.{"HTTP/1.1 103 Early Hints\r\nLink: </empty.js>; rel=preload; as=script\r\n\r\n" ++ final_response},
+        .pause_ms = 60,
+    };
+    var response = try send(&server);
+    defer response.deinit();
+    try expectTimed(&response);
+}
+
+/// The response is the final one, its first interim start was timed, and
+/// the final start is not before it - the order the network saw them in.
+///
+/// Not how far apart they are (GH #508): both are the client's times - curl's
+/// STARTTRANSFER at the 1xx's first header line, and that plus the time from
+/// the 1xx's status line to the final's (curl_backend responseStarts) - so a
+/// client starved for longer than the server's pause reads the 1xx and the
+/// final response in one read, and the gap is near 0 with nothing wrong. A
+/// gap the server's pause opened is a bound load can break, never one it
+/// must honour (tests/AGENTS.md, "Tests check instruction counts and events,
+/// never elapsed time"). The server still pauses, so on a quiet host the
+/// two times stay apart as a browser's would.
+fn expectTimed(response: *const network.NetworkResponse) !void {
+    try testing.expectEqual(@as(u16, 200), response.status);
     if (response.first_interim_response_us == 0) return error.NoInterimTime;
     const interim = @as(f64, @floatFromInt(response.first_interim_response_us)) / std.time.us_per_ms;
-    try testing.expect(response.time_to_first_byte_ms - interim >= 50);
+    try testing.expect(response.time_to_first_byte_ms >= interim);
 }
 
 test "no interim response: no first interim time" {
