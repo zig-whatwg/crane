@@ -48,13 +48,13 @@ A patch release must rebuild from tags alone, years later, after any third-party
 
 | Dependency | Pinned as | Held for a patch release by |
 | :--- | :--- | :--- |
-| curl (Crane's fork) | build.zig.zon `git+https://github.com/zig-whatwg/curl#61f0347745309932face8da70290317158215df5`, content hash | tag `crane-X.Y.Z` on zig-whatwg/curl (a branch can be force-pushed; a tag keeps the commit reachable) |
-| nghttp2 (Crane's fork) | `git+https://github.com/zig-whatwg/nghttp2#c62429a6f83c576c5ff46d31ec69dea6ecb7d214` | tag `crane-X.Y.Z` on zig-whatwg/nghttp2 |
+| curl (Crane's fork) | build.zig.zon `git+https://github.com/zig-whatwg/curl#<commit>`, content hash (`e3e1c4a9cfc9` since GitHub #230 dropped the package's dead brotli dependency) | tag `crane-X.Y.Z` on zig-whatwg/curl (a branch can be force-pushed; a tag keeps the commit reachable) |
+| nghttp2 (Crane's fork) | `git+https://github.com/zig-whatwg/nghttp2#<commit>` (`c62429a6f83c`) | tag `crane-X.Y.Z` on zig-whatwg/nghttp2 |
 | BoringSSL | release asset of zig-whatwg/boringssl `source-5b83e5d1abf0`, content hash | that release (Crane's own mirror of googlesource's archive, GitHub #209); never re-uploaded |
 | Brotli, libjpeg-turbo, NanoSVG, Expat, Mbed TLS | `codeload.github.com` archives of upstream commits, content hashes | the `deps-vX.Y.Z` mirror (below) |
 | SQLite | `www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz` | the mirror |
 | zlib | `git+https://github.com/allyourcodebase/zlib#d3b5519d3b73...` | the mirror |
-| curl's own packages, fetched by its build though Crane links its own: allyourcodebase/openssl (and its openssl/openssl 3.3.2 source), allyourcodebase/zlib 1.3.1-1 | curl's build.zig.zon | the mirror |
+| curl's own packages - allyourcodebase's zlib, zstd, openssl, mbedtls and boringssl, and what those pull in (OpenSSL's source, nasm, patch, googletest) - which `--fetch=all` fetches though no build compiles one (Crane links its own zlib, BoringSSL and Mbed TLS) | curl's build.zig.zon | the mirror |
 | V8 15.7.112.43 with ICU (Chrome 157) | `jsengines/v8/15.7.112.43-icu` on each host, `~/crane-release-assets/v8/15.7.112.43/<target>-static` on the release hosts; built by [`scripts/build-v8-15.7.sh`](../scripts/build-v8-15.7.sh) from tag 15.7.112.43 (`307108153d1e`), depot_tools pinned at `c4cdaeebba9b` | zig-whatwg/crane release `v8-prebuilt-15.7.112.43`, frozen: `build-v8.yml` refuses to replace an asset, so a rebuild is a new tag |
 | Zig 0.17.1-dev+77c319a0f0 | [`tools/zig_toolchain.zig`](../tools/zig_toolchain.zig), `~/crane-toolchains/zig-0.17.1-dev+77c319a0f0` | zig-whatwg/crane release `toolchain-zig-0.17.1-dev.77c319a0f0`, frozen the same way (`build-zig-toolchain.yml`) |
 | WPT (Crane's fork, tests only) | the `tests/wpt` gitlink | tag `crane-X.Y.Z` on zig-whatwg/wpt |
@@ -70,19 +70,23 @@ Host packages the release hosts need (llvm-objcopy 21, qemu-user and Ubuntu's li
 
 ```bash
 V=X.Y.Z SHA=<sha>
-# 1. The forks: a lightweight tag at the commit each pin names.
-gh api repos/zig-whatwg/curl/git/refs -f ref=refs/tags/crane-$V -f sha=61f0347745309932face8da70290317158215df5
-gh api repos/zig-whatwg/nghttp2/git/refs -f ref=refs/tags/crane-$V -f sha=c62429a6f83c576c5ff46d31ec69dea6ecb7d214
+# 1. The forks: a lightweight tag at the commit each pin names, read from build.zig.zon at <sha>.
+for fork in curl nghttp2; do
+  pin=$(git show $SHA:build.zig.zon | sed -n "s|.*github.com/zig-whatwg/$fork#\([0-9a-f]\{40\}\).*|\1|p")
+  [ ${#pin} = 40 ] || { echo "no $fork pin in build.zig.zon"; break; }
+  gh api repos/zig-whatwg/$fork/git/refs -f ref=refs/tags/crane-$V -f sha=$pin
+done
 gh api repos/zig-whatwg/wpt/git/refs -f ref=refs/tags/crane-$V -f sha=$(git ls-tree $SHA tests/wpt | awk '{print $3}')
 
 # 2. The mirror: every package a build of <sha> fetches, lazy ones included, as
 #    the global cache holds it, one tarball per package named by its hash
-#    (on a Linux pool host, in a checkout of <sha>):
-export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d)
+#    (on a Linux pool host, in a checkout of <sha>), the package directory empty too, so
+#    every package comes from the network (GitHub #230's proof ran with both empty):
+export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d) ZIG_LOCAL_PKG_DIR=$(mktemp -d)
 zig build --fetch=all -j2
-#    It exits 1 on curl's lazy brotli (hexops/brotli): that repository is gone, and Crane never
-#    uses it (curl_build.zig passes .brotli = false and links Crane's own Brotli; GitHub #496).
-#    Any OTHER failed package is a real gap: stop.
+#    It exits 0: any failed package is a real gap, stop. (Until GitHub #230 it exited 1 on the
+#    curl fork's lazy brotli package, whose github.com/hexops/brotli is gone; the fork dropped
+#    it at e3e1c4a9cfc9. At that pin it fetched 27 packages.)
 #    Zig 0.17's global cache keeps each package as the FILE p/<hash>.tar.gz (the extracted
 #    trees go to the project's zig-pkg/), so the mirror is those files, copied unchanged:
 mkdir -p deps && cp "$ZIG_GLOBAL_CACHE_DIR"/p/*.tar.gz deps/
