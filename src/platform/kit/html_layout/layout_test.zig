@@ -771,3 +771,226 @@ test "a customizable select lays out its button; its picker's content only while
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Memory: what a laid-out document holds ([rulings geo2-20, geo2-21]). The
+// release console measured 3.8 KB per element on a 3,000-element page
+// (tmp/geo2/split): every working list of the pass, every outgrown buffer of
+// the box tree's lists and one LayoutStyle copy per element stayed in the
+// document's arena until the next layout.
+// ---------------------------------------------------------------------------
+
+/// std.testing.allocator, counting the bytes live through it and their
+/// peak; freed memory reads back as 0xAA, so a list freed while the layout
+/// still reads it shows as garbage.
+const CountingAllocator = struct {
+    child: std.mem.Allocator = testing.allocator,
+    live: usize = 0,
+    peak: usize = 0,
+
+    fn allocator(self: *CountingAllocator) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn grew(self: *CountingAllocator, old_len: usize, new_len: usize) void {
+        self.live = self.live - old_len + new_len;
+        self.peak = @max(self.peak, self.live);
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        const out = self.child.rawAlloc(len, alignment, ret_addr) orelse return null;
+        self.grew(0, len);
+        return out;
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        if (!self.child.rawResize(memory, alignment, new_len, ret_addr)) return false;
+        self.grew(memory.len, new_len);
+        return true;
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        const out = self.child.rawRemap(memory, alignment, new_len, ret_addr) orelse return null;
+        self.grew(memory.len, new_len);
+        return out;
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        @memset(memory, 0xAA);
+        self.child.rawFree(memory, alignment, ret_addr);
+        self.live -= memory.len;
+    }
+};
+
+/// A Fixture whose Layout allocates through a CountingAllocator (the test
+/// tree keeps testing.allocator, so `counting.live` is the layout's alone).
+const CountedFixture = struct {
+    counting: *CountingAllocator,
+    tree: TestTree,
+    layout: root.Layout,
+
+    fn init(counting: *CountingAllocator) !CountedFixture {
+        return .{ .counting = counting, .tree = try TestTree.init(testing.allocator), .layout = .init(counting.allocator()) };
+    }
+
+    fn deinit(self: *CountedFixture) void {
+        self.layout.deinit();
+        self.tree.deinit();
+    }
+
+    /// Lays the document out (a read of `node`'s box) and answers the
+    /// document's layout.
+    fn layOut(self: *CountedFixture, node: u64) !*root.DocumentLayout {
+        self.layout.setSource(self.tree.source());
+        _ = self.layout.layoutBox(TestTree.document, .{ .id = node });
+        return self.layout.documents.get(TestTree.document.id) orelse error.NoLayout;
+    }
+
+    fn boxOf(doc: *root.DocumentLayout, node: u64) !*const root.box_tree.Box {
+        const index = doc.tree.of(.{ .id = node }) orelse return error.NoBox;
+        return doc.tree.get(index);
+    }
+};
+
+test "elements whose computed values are equal share one LayoutStyle; a different value gets its own" {
+    var counting: CountingAllocator = .{};
+    var f = try CountedFixture.init(&counting);
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const a = try f.tree.element(body, "div", sized(test_tree.block(), null, 10));
+    const b = try f.tree.element(body, "div", sized(test_tree.block(), null, 10));
+    const c = try f.tree.element(body, "div", sized(test_tree.block(), null, 11));
+    const doc = try f.layOut(body);
+    const box_a = try CountedFixture.boxOf(doc, a);
+    const box_b = try CountedFixture.boxOf(doc, b);
+    const box_c = try CountedFixture.boxOf(doc, c);
+    try testing.expectEqual(box_a.style, box_b.style);
+    try testing.expect(box_a.style != box_c.style);
+    try testing.expectEqual(@as(f64, 10), box_b.height);
+    try testing.expectEqual(@as(f64, 11), box_c.height);
+}
+
+test "the root's blockification changes its own copy: an element whose computed values equal the root's keeps its display" {
+    var counting: CountingAllocator = .{};
+    var f = try CountedFixture.init(&counting);
+    defer f.deinit();
+    // The root and its child compute the same values, display inline: the
+    // root is blockified (Display 4 2.7), the child stays an inline box.
+    const html = try f.tree.element(TestTree.document.id, "html", test_tree.inlineBox());
+    const span = try f.tree.element(html, "span", test_tree.inlineBox());
+    _ = try f.tree.text(span, "AB");
+    const doc = try f.layOut(span);
+    const root_box = try CountedFixture.boxOf(doc, html);
+    const span_box = try CountedFixture.boxOf(doc, span);
+    try testing.expectEqual(root.box_tree.Kind.block, root_box.kind);
+    try testing.expectEqual(platform.LayoutDisplay.Outer.block, root_box.style.display.outer);
+    try testing.expectEqual(root.box_tree.Kind.inline_box, span_box.kind);
+    try testing.expectEqual(platform.LayoutDisplay.Outer.inline_, span_box.style.display.outer);
+    try testing.expect(root_box.style != span_box.style);
+}
+
+test "the box tree's lists are not kept in the document's arena, and a relayout reuses them" {
+    var counting: CountingAllocator = .{};
+    var f = try CountedFixture.init(&counting);
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const count = 5_000;
+    for (0..count) |_| _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 1));
+    const doc = try f.layOut(body);
+    try testing.expect(doc.tree.boxes.items.len >= count);
+    // An arena never frees an outgrown buffer: the box list's growth alone
+    // would leave more than the list itself there.
+    const in_arena = doc.arena.queryCapacity();
+    if (in_arena >= count * @sizeOf(root.box_tree.Box)) {
+        std.debug.print("the document's arena holds {d} bytes for {d} boxes of {d} bytes\n", .{ in_arena, count, @sizeOf(root.box_tree.Box) });
+        return error.TestUnexpectedResult;
+    }
+    const capacity = doc.tree.boxes.capacity;
+    const held = counting.live;
+    f.tree.touch();
+    const again = try f.layOut(body);
+    try testing.expectEqual(capacity, again.tree.boxes.capacity);
+    // The arena's reset may join its buffers into one: a node header's
+    // bytes either way, never the lists again.
+    try testing.expect(counting.live <= held + 4096);
+}
+
+test "a layout's working lists are freed when its formatting context is done" {
+    var counting: CountingAllocator = .{};
+    var f = try CountedFixture.init(&counting);
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    // One paragraph of 4,000 words: 8,000 pieces, about 150 lines.
+    const words = 4_000;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(testing.allocator);
+    for (0..words) |_| try text.appendSlice(testing.allocator, "ab ");
+    const p = try f.tree.element(body, "p", test_tree.block());
+    _ = try f.tree.text(p, text.items);
+    _ = try f.layOut(p);
+    // What stays: the text's copy (12 KB), a handful of boxes, a fragment
+    // per line and two styles. The pieces alone were over 250 KB.
+    const limit = 100 * 1024;
+    if (counting.live >= limit) {
+        std.debug.print("the layout holds {d} bytes after laying out {d} words (limit {d})\n", .{ counting.live, words, limit });
+        return error.TestUnexpectedResult;
+    }
+}
+
+/// style-recalc.html's card (tests/perf/workloads/style-recalc.html), as the
+/// release console's probe laid it out: a heading with a link and a
+/// ::before, a byline with a ::after, and a list of three inline-block
+/// buttons each with an inline-block ::before - 13 elements.
+fn addCard(tree: *TestTree, section: u64) !void {
+    var card_style = test_tree.block();
+    for (0..4) |side| {
+        card_style.margin[side] = LayoutLength.fixed(4);
+        card_style.padding[side] = LayoutLength.fixed(2);
+        card_style.border[side] = 1;
+    }
+    var title_style = test_tree.block();
+    title_style.font_weight = 700;
+    const card = try tree.element(section, "div", card_style);
+    const h3 = try tree.element(card, "h3", title_style);
+    _ = try tree.pseudo(h3, .before, "> ", test_tree.inlineBox());
+    const link = try tree.element(h3, "a", test_tree.inlineBox());
+    // The test tree keeps the slice: a literal outlives it.
+    _ = try tree.text(link, "Headline 123");
+    const meta = try tree.element(card, "p", test_tree.block());
+    const by = try tree.element(meta, "span", test_tree.inlineBox());
+    _ = try tree.text(by, "by someone");
+    _ = try tree.text(meta, " ");
+    const time = try tree.element(meta, "time", test_tree.inlineBox());
+    _ = try tree.text(time, "today");
+    _ = try tree.pseudo(meta, .after, " *", test_tree.inlineBox());
+    const list = try tree.element(card, "ul", test_tree.block());
+    var marker_style = test_tree.inlineBlock();
+    marker_style.width = LayoutLength.fixed(4);
+    for ([_][]const u8{ "a", "b", "c" }) |label| {
+        const item = try tree.element(list, "li", test_tree.block());
+        const button = try tree.element(item, "a", test_tree.inlineBlock());
+        _ = try tree.pseudo(button, .before, "", marker_style);
+        _ = try tree.text(button, label);
+    }
+}
+
+test "a laid-out document holds under 1 KB per element (style-recalc.html's 3,000-element page)" {
+    var counting: CountingAllocator = .{};
+    var f = try CountedFixture.init(&counting);
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const section = try f.tree.element(body, "div", test_tree.block());
+    const cards = 250;
+    for (0..cards) |_| try addCard(&f.tree, section);
+    const elements = 3 + 13 * cards;
+    _ = try f.layOut(body);
+    const per_element = counting.live / elements;
+    if (per_element >= 1024) {
+        std.debug.print("the layout holds {d} bytes for {d} elements: {d} per element (peak {d})\n", .{ counting.live, elements, per_element, counting.peak });
+        return error.TestUnexpectedResult;
+    }
+}
