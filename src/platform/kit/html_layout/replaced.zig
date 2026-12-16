@@ -67,23 +67,24 @@ pub fn contentSize(box: *const Box, cb_width: f64, cb_height: ?f64, extra_h: f64
 pub fn naturalOf(box: *const Box) platform.NaturalSize {
     const font = text_metrics.Font.of(box.style);
     const line = style_mod.lineHeight(box.style, font);
+    const natural: platform.NaturalSize = if (box.natural) |own| own.* else .{};
     return switch (box.replaced) {
         .no => .{},
-        .image, .image_input => if (box.natural.has_width or box.natural.has_height or box.natural.ratio > 0) box.natural else .{ .has_width = true, .has_height = true },
-        .svg => if (box.natural.has_width or box.natural.has_height or box.natural.ratio > 0) box.natural else .{},
-        .video => if (box.natural.has_width and box.natural.has_height) box.natural else sized(300, 150),
-        .canvas => box.natural,
+        .image, .image_input => if (natural.has_width or natural.has_height or natural.ratio > 0) natural else .{ .has_width = true, .has_height = true },
+        .svg => if (natural.has_width or natural.has_height or natural.ratio > 0) natural else .{},
+        .video => if (natural.has_width and natural.has_height) natural else sized(300, 150),
+        .canvas => natural,
         .iframe, .embed, .object => sized(300, 150),
         .audio => sized(300, 54),
-        .text_input => sized(box.natural.width * 0.507 * box.style.font_size + 3.135 * box.style.font_size, line),
+        .text_input => sized(natural.width * 0.507 * box.style.font_size + 3.135 * box.style.font_size, line),
         .file => sized(253, line),
         .textarea => blk: {
             const mono = text_metrics.Font{ .face = &text_metrics.dejavu_sans_mono, .size = box.style.font_size };
-            break :blk sized(box.natural.width * mono.advance('0') + 15, box.natural.height * line);
+            break :blk sized(natural.width * mono.advance('0') + 15, natural.height * line);
         },
         .select => blk: {
             const label = if (box.text.len > 0) font.width(box.text) else 0;
-            const rows = box.natural.height;
+            const rows = natural.height;
             break :blk sized(label + 24, if (rows > 1) rows * line else line);
         },
         .checkbox, .radio => sized(13, 13),
@@ -102,7 +103,8 @@ const testing = std.testing;
 
 test "an image with only a natural size is that size; with a width, the ratio sets the height" {
     var style: platform.LayoutStyle = .{};
-    var box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .image, .natural = .{ .has_width = true, .has_height = true, .width = 200, .height = 100 } };
+    const natural: platform.NaturalSize = .{ .has_width = true, .has_height = true, .width = 200, .height = 100 };
+    var box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .image, .natural = &natural };
     try testing.expectEqual(@as(f64, 200), contentSize(&box, 800, null, 0, 0, false)[0]);
     try testing.expectEqual(@as(f64, 100), contentSize(&box, 800, null, 0, 0, false)[1]);
     style.width = platform.LayoutLength.fixed(50);
@@ -118,6 +120,7 @@ test "an image with only a natural size is that size; with a width, the ratio se
 test "a text field of size 20 at 13.33px is Chrome's 177px of content" {
     var style: platform.LayoutStyle = .{};
     style.font_size = 13.333333;
-    const box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .text_input, .natural = .{ .width = 20 } };
+    const natural: platform.NaturalSize = .{ .width = 20 };
+    const box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .text_input, .natural = &natural };
     try testing.expectApproxEqAbs(@as(f64, 177), contentSize(&box, 800, null, 0, 0, false)[0], 0.5);
 }

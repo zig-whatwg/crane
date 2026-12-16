@@ -856,6 +856,10 @@ const CountedFixture = struct {
     }
 };
 
+test "a Box is at most 240 bytes: a replaced box's natural size lives beside it, in the arena" {
+    try testing.expect(@sizeOf(root.box_tree.Box) <= 240);
+}
+
 test "elements whose computed values are equal share one LayoutStyle; a different value gets its own" {
     var counting: CountingAllocator = .{};
     var f = try CountedFixture.init(&counting);

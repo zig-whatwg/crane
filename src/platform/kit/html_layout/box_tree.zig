@@ -103,8 +103,10 @@ pub const Box = struct {
     replaced: Replaced = .no,
     /// A replaced element's natural size; an <input>'s or <textarea>'s
     /// size/cols/rows attribute in `natural.width`/`natural.height` when it
-    /// has no natural size of its own (replaced.zig).
-    natural: platform.NaturalSize = .{},
+    /// has no natural size of its own (replaced.zig). In the arena, for a
+    /// replaced box only: null for every other box, which keeps a Box 32
+    /// bytes smaller ([ruling geo2-21]).
+    natural: ?*const platform.NaturalSize = null,
     /// The element is the HTML root, body, table, td or th (offsetParent).
     html_role: HtmlRole = .other,
     out_of_flow: OutOfFlow = .no,
@@ -346,7 +348,9 @@ pub const Builder = struct {
         });
         if (!self.tree.by_node.contains(node.id)) try self.tree.by_node.put(self.allocator, node.id, index);
         if (replaced != .no) {
-            self.tree.get(index).natural = try self.naturalOf(node, replaced);
+            const natural = try self.arena.create(platform.NaturalSize);
+            natural.* = try self.naturalOf(node, replaced);
+            self.tree.get(index).natural = natural;
             return index;
         }
         if (style.content_visibility_hidden) return index;
