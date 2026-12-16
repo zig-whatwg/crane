@@ -151,8 +151,8 @@ test "Capability - name returns correct strings" {
 // C API Export Tests
 // =============================================================================
 
-test "C API - whatwg_platform_create and destroy" {
-    const backend = exports.whatwg_platform_create();
+test "C API - crane_platform_create and destroy" {
+    const backend = exports.crane_platform_create();
     try testing.expect(backend != null);
 
     // Verify it's properly initialized
@@ -160,94 +160,94 @@ test "C API - whatwg_platform_create and destroy" {
     try testing.expect(backend.?.clipboard == null);
 
     // Cleanup
-    exports.whatwg_platform_destroy(backend);
+    exports.crane_platform_destroy(backend);
 }
 
-test "C API - whatwg_platform_create_with_context" {
+test "C API - crane_platform_create_with_context" {
     var my_context: u64 = 0xDEADBEEF;
-    const backend = exports.whatwg_platform_create_with_context(&my_context);
+    const backend = exports.crane_platform_create_with_context(&my_context);
     try testing.expect(backend != null);
-    defer exports.whatwg_platform_destroy(backend);
+    defer exports.crane_platform_destroy(backend);
 
     // Verify context is set
-    const ctx = exports.whatwg_platform_get_user_context(backend);
+    const ctx = exports.crane_platform_get_user_context(backend);
     try testing.expect(ctx != null);
 
     const ctx_ptr: *u64 = @ptrCast(@alignCast(ctx.?));
     try testing.expectEqual(@as(u64, 0xDEADBEEF), ctx_ptr.*);
 }
 
-test "C API - whatwg_platform_get_version" {
-    const backend = exports.whatwg_platform_create();
-    defer exports.whatwg_platform_destroy(backend);
+test "C API - crane_platform_get_version" {
+    const backend = exports.crane_platform_create();
+    defer exports.crane_platform_destroy(backend);
 
-    const version = exports.whatwg_platform_get_version(backend);
+    const version = exports.crane_platform_get_version(backend);
     try testing.expectEqual(PLATFORM_BACKEND_VERSION, version);
 
     // Null backend returns 0
-    try testing.expectEqual(@as(u32, 0), exports.whatwg_platform_get_version(null));
+    try testing.expectEqual(@as(u32, 0), exports.crane_platform_get_version(null));
 }
 
-test "C API - whatwg_platform_expected_version" {
-    const expected = exports.whatwg_platform_expected_version();
+test "C API - crane_platform_expected_version" {
+    const expected = exports.crane_platform_expected_version();
     try testing.expectEqual(PLATFORM_BACKEND_VERSION, expected);
 }
 
-test "C API - whatwg_platform_is_compatible" {
-    const backend = exports.whatwg_platform_create();
-    defer exports.whatwg_platform_destroy(backend);
+test "C API - crane_platform_is_compatible" {
+    const backend = exports.crane_platform_create();
+    defer exports.crane_platform_destroy(backend);
 
-    try testing.expect(exports.whatwg_platform_is_compatible(backend));
+    try testing.expect(exports.crane_platform_is_compatible(backend));
 
     // Null backend is not compatible
-    try testing.expect(!exports.whatwg_platform_is_compatible(null));
+    try testing.expect(!exports.crane_platform_is_compatible(null));
 }
 
-test "C API - whatwg_platform_has_capability" {
-    const backend = exports.whatwg_platform_create();
-    defer exports.whatwg_platform_destroy(backend);
+test "C API - crane_platform_has_capability" {
+    const backend = exports.crane_platform_create();
+    defer exports.crane_platform_destroy(backend);
 
     // Empty backend has no capabilities
-    try testing.expect(!exports.whatwg_platform_has_capability(backend, exports.WHATWG_CAP_CLIPBOARD));
-    try testing.expect(!exports.whatwg_platform_has_capability(backend, exports.WHATWG_CAP_NETWORK));
+    try testing.expect(!exports.crane_platform_has_capability(backend, exports.CRANE_CAP_CLIPBOARD));
+    try testing.expect(!exports.crane_platform_has_capability(backend, exports.CRANE_CAP_NETWORK));
 
     // Set clipboard capability
-    exports.whatwg_platform_set_clipboard(backend, &stub.stub_clipboard_vtable);
-    try testing.expect(exports.whatwg_platform_has_capability(backend, exports.WHATWG_CAP_CLIPBOARD));
-    try testing.expect(!exports.whatwg_platform_has_capability(backend, exports.WHATWG_CAP_NETWORK));
+    exports.crane_platform_set_clipboard(backend, &stub.stub_clipboard_vtable);
+    try testing.expect(exports.crane_platform_has_capability(backend, exports.CRANE_CAP_CLIPBOARD));
+    try testing.expect(!exports.crane_platform_has_capability(backend, exports.CRANE_CAP_NETWORK));
 }
 
-test "C API - whatwg_platform_capability_count" {
-    const backend = exports.whatwg_platform_create();
-    defer exports.whatwg_platform_destroy(backend);
+test "C API - crane_platform_capability_count" {
+    const backend = exports.crane_platform_create();
+    defer exports.crane_platform_destroy(backend);
 
     // Empty backend
-    try testing.expectEqual(@as(u32, 0), exports.whatwg_platform_capability_count(backend));
+    try testing.expectEqual(@as(u32, 0), exports.crane_platform_capability_count(backend));
 
     // Add capabilities
-    exports.whatwg_platform_set_clipboard(backend, &stub.stub_clipboard_vtable);
-    try testing.expectEqual(@as(u32, 1), exports.whatwg_platform_capability_count(backend));
+    exports.crane_platform_set_clipboard(backend, &stub.stub_clipboard_vtable);
+    try testing.expectEqual(@as(u32, 1), exports.crane_platform_capability_count(backend));
 
-    exports.whatwg_platform_set_timer(backend, &stub.stub_timer_vtable);
-    try testing.expectEqual(@as(u32, 2), exports.whatwg_platform_capability_count(backend));
+    exports.crane_platform_set_timer(backend, &stub.stub_timer_vtable);
+    try testing.expectEqual(@as(u32, 2), exports.crane_platform_capability_count(backend));
 
-    exports.whatwg_platform_set_storage(backend, &stub.stub_storage_vtable);
-    try testing.expectEqual(@as(u32, 3), exports.whatwg_platform_capability_count(backend));
+    exports.crane_platform_set_storage(backend, &stub.stub_storage_vtable);
+    try testing.expectEqual(@as(u32, 3), exports.crane_platform_capability_count(backend));
 }
 
 test "C API - capability setters work correctly" {
-    const backend = exports.whatwg_platform_create();
-    defer exports.whatwg_platform_destroy(backend);
+    const backend = exports.crane_platform_create();
+    defer exports.crane_platform_destroy(backend);
 
     // Set all core capabilities
-    exports.whatwg_platform_set_clipboard(backend, &stub.stub_clipboard_vtable);
-    exports.whatwg_platform_set_timer(backend, &stub.stub_timer_vtable);
-    exports.whatwg_platform_set_network(backend, &stub.stub_network_vtable);
-    exports.whatwg_platform_set_storage(backend, &stub.stub_storage_vtable);
-    exports.whatwg_platform_set_layout(backend, &stub.stub_layout_vtable);
-    exports.whatwg_platform_set_ui(backend, &stub.stub_ui_vtable);
-    exports.whatwg_platform_set_screen(backend, &stub.stub_screen_vtable);
-    exports.whatwg_platform_set_geolocation(backend, &stub.stub_geolocation_vtable);
+    exports.crane_platform_set_clipboard(backend, &stub.stub_clipboard_vtable);
+    exports.crane_platform_set_timer(backend, &stub.stub_timer_vtable);
+    exports.crane_platform_set_network(backend, &stub.stub_network_vtable);
+    exports.crane_platform_set_storage(backend, &stub.stub_storage_vtable);
+    exports.crane_platform_set_layout(backend, &stub.stub_layout_vtable);
+    exports.crane_platform_set_ui(backend, &stub.stub_ui_vtable);
+    exports.crane_platform_set_screen(backend, &stub.stub_screen_vtable);
+    exports.crane_platform_set_geolocation(backend, &stub.stub_geolocation_vtable);
 
     // Verify all are set
     try testing.expect(backend.?.clipboard != null);
@@ -262,17 +262,17 @@ test "C API - capability setters work correctly" {
 
 test "C API - null-safe operations" {
     // All operations should handle null gracefully
-    exports.whatwg_platform_destroy(null);
-    try testing.expectEqual(@as(u32, 0), exports.whatwg_platform_get_version(null));
-    try testing.expect(!exports.whatwg_platform_is_compatible(null));
-    try testing.expect(!exports.whatwg_platform_has_capability(null, 0));
-    try testing.expectEqual(@as(u32, 0), exports.whatwg_platform_capability_count(null));
-    try testing.expect(exports.whatwg_platform_get_user_context(null) == null);
+    exports.crane_platform_destroy(null);
+    try testing.expectEqual(@as(u32, 0), exports.crane_platform_get_version(null));
+    try testing.expect(!exports.crane_platform_is_compatible(null));
+    try testing.expect(!exports.crane_platform_has_capability(null, 0));
+    try testing.expectEqual(@as(u32, 0), exports.crane_platform_capability_count(null));
+    try testing.expect(exports.crane_platform_get_user_context(null) == null);
 
     // Setters should be safe with null backend
-    exports.whatwg_platform_set_user_context(null, null);
-    exports.whatwg_platform_set_clipboard(null, null);
-    exports.whatwg_platform_set_timer(null, null);
+    exports.crane_platform_set_user_context(null, null);
+    exports.crane_platform_set_clipboard(null, null);
+    exports.crane_platform_set_timer(null, null);
 }
 
 // =============================================================================
@@ -471,8 +471,8 @@ test "Layout VTable - bounding rect" {
 test "Memory - no leaks with repeated create/destroy" {
     // Rapidly create and destroy backends to verify no leaks
     for (0..100) |_| {
-        const backend = exports.whatwg_platform_create();
-        exports.whatwg_platform_destroy(backend);
+        const backend = exports.crane_platform_create();
+        exports.crane_platform_destroy(backend);
     }
     // If testing.allocator (which is std.testing.allocator) doesn't
     // report leaks, we're good
@@ -539,9 +539,9 @@ test "Edge case - large buffer operations" {
 }
 
 test "Edge case - invalid capability constant" {
-    const backend = exports.whatwg_platform_create();
-    defer exports.whatwg_platform_destroy(backend);
+    const backend = exports.crane_platform_create();
+    defer exports.crane_platform_destroy(backend);
 
     // Invalid capability constant (> max enum value)
-    try testing.expect(!exports.whatwg_platform_has_capability(backend, 255));
+    try testing.expect(!exports.crane_platform_has_capability(backend, 255));
 }

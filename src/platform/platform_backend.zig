@@ -14,13 +14,13 @@
 //! ## Usage (Swift)
 //!
 //! ```swift
-//! let platform = WhatWGPlatform(
+//! let platform = CranePlatform(
 //!     clipboard: IOSClipboard(),  // nil = undefined in JS
 //!     network: IOSNetwork(),
 //!     storage: IOSStorage(),
 //!     // ... other capabilities
 //! )
-//! let browser = try WhatWGBrowser(platform: platform)
+//! let browser = try CraneBrowser(platform: platform)
 //! ```
 //!
 //! ## Usage (Zig)

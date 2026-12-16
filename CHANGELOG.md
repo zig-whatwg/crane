@@ -14,8 +14,47 @@ A release's version is build.zig.zon's `.version`, the one place it is written
 - **`crane_version()`** in `include/crane.h`: libcrane's version,
   build.zig.zon's `.version`, as a static string (#492).
 
+### Changed
+
+- **The project's old name is gone from Crane's public names** (#519).
+  `include/whatwg.h`, `whatwg_backend.h` and `whatwg_types.h` (the platform
+  backend's C API) are `include/crane_platform.h`,
+  `crane_platform_backend.h` and `crane_platform_types.h`, and every
+  `whatwg_` / `WHATWG_` name in them is `crane_` / `CRANE_`
+  (`whatwg_platform_t` is `crane_platform_t`, `whatwg_*_vtable_t`
+  `crane_*_vtable_t`, `WHATWG_CAP_*` `CRANE_CAP_*`); `include/module.modulemap`'s
+  module `CWhatWG` is `CCrane`. The headers can be included together with
+  `crane.h`.
+- libwhatwg (static and shared, the `lib` build step) is libcrane_platform:
+  its 41 exported `whatwg_platform_*` functions are `crane_platform_*`, and
+  its 31 exported `WHATWG_CAP_*` constants `CRANE_CAP_*` (#519).
+- The build's public Zig module `whatwg` (`src/root.zig`, every module) is
+  `crane-specs` (#519).
+- The Swift binding's package and module `WhatWG` are `Crane`,
+  `CWhatWG.xcframework` is `CCrane.xcframework` and its `WhatWG*` types are
+  `Crane*`; the Kotlin binding is `bindings/kotlin/crane`, package
+  `com.crane`, with `Crane*` types and the JNI library `crane-jni` (#519).
+
 ### Removed
 
+- From libcrane (`libcrane.a`, shipped by 0.1.0, whose header `crane.h`
+  declared none of them; #519): `whatwg_runtime_init` and
+  `whatwg_runtime_shutdown` (use `crane_process_init` and
+  `crane_process_shutdown`), `whatwg_browser_create`, `_destroy`,
+  `_navigate` and `_evaluate` (use `crane_browser_create`,
+  `crane_browser_destroy`, `crane_tab_create`, `crane_tab_navigate` and
+  `crane_tab_evaluate`), `whatwg_interface_count` (it returned a fixed 800),
+  and its copies of the platform backend's 41 `whatwg_platform_*` functions
+  and 31 `WHATWG_CAP_*` constants, which are libcrane_platform's
+  (`crane_platform_*`, `CRANE_CAP_*`).
+- `include/whatwg.h`'s `whatwg_context_create`, `_destroy`, `_evaluate`,
+  `_run_event_loop` and `_step_event_loop` and `whatwg_free`, which no
+  library ever exported: `crane.h`'s Browsers and tabs do that work, each
+  Browser running its own event loop on a thread of its own - with the Swift
+  and Kotlin bindings' `runEventLoop()` and `stepEventLoop()` (#519).
+- libwhatwg_full and the `lib-full` build step (the same library as
+  libcrane, the `crane-lib` step), and the stub `whatwg` executable with the
+  `run` step (#519).
 - libcrane's `whatwg_version()` export, which no header declared: it is
   `crane_version()` now (#492).
 - `whatwg_version_string()` from `include/whatwg.h`, which no library ever

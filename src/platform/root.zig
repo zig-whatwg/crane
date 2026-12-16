@@ -34,9 +34,9 @@ pub const Capability = platform_backend.Capability;
 pub const PLATFORM_BACKEND_VERSION = platform_backend.PLATFORM_BACKEND_VERSION;
 
 // C ABI exports (re-export for convenience)
-pub const whatwg_platform_create = exports.whatwg_platform_create;
-pub const whatwg_platform_destroy = exports.whatwg_platform_destroy;
-pub const whatwg_platform_get_version = exports.whatwg_platform_get_version;
+pub const crane_platform_create = exports.crane_platform_create;
+pub const crane_platform_destroy = exports.crane_platform_destroy;
+pub const crane_platform_get_version = exports.crane_platform_get_version;
 
 // VTable types (C-compatible)
 pub const ClipboardVTable = vtables.ClipboardVTable;

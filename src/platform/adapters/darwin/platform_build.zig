@@ -32,22 +32,23 @@ pub const facts: platform_build.Facts = .{
     // The tools that read Mach-O objects test against one made for macOS.
     .object_format = .{ .name = "mach_o", .target = "aarch64-macos-none" },
     .checks = &.{
-        // lib-full for aarch64-ios, its own `zig build` like check-linux: a
-        // static library, so it builds every C library and all of Crane for
-        // iOS and links nothing (an iOS link also needs an engine prebuilt for
+        // crane-lib (libcrane.a) for aarch64-ios, its own `zig build` like
+        // check-linux: a static library, so it builds every C library and all
+        // of Crane for iOS and links nothing (an iOS link also needs an engine prebuilt for
         // the phone that matches the adapter - 24 of the engine's API symbols
         // are missing from today's, lane zig017trial - and iOS ships on its
         // system engine). -Dios-sdk passes through (`forwarded`): the merge
         // check runs `zig build check-ios -Dios-sdk=$HOME/sdks/iPhoneOS.sdk
         // -j2`. PAUSED (the user, 2026-11-10 15:55 ET: "skip ios builds and
         // tests for now until we get js core implemented"): the sub-build's
-        // engine links nothing yet for iOS, so its lib-full fails with that
+        // engine links nothing yet for iOS, so its crane-lib fails with that
         // adapter's reason, and this step with it, until the adapter builds
-        // lib-full; it is no gate.
+        // it; it is no gate. (Until GitHub #519 the sub-build was lib-full,
+        // libwhatwg_full.a: the same root module as libcrane's.)
         .{
             .step = "check-ios",
-            .description = "lib-full for aarch64-ios (a static library: built, not linked); -Dios-sdk passes through",
-            .sub_step = "lib-full",
+            .description = "crane-lib (libcrane.a) for aarch64-ios (a static library: built, not linked); -Dios-sdk passes through",
+            .sub_step = "crane-lib",
             .targets = &.{"aarch64-ios"},
             .forward_options = true,
         },

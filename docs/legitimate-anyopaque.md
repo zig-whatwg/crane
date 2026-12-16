@@ -1,6 +1,6 @@
 # Legitimate anyopaque Uses
 
-This document catalogs all legitimate `anyopaque` uses in the WHATWG codebase that are required
+This document catalogs all legitimate `anyopaque` uses in the Crane codebase that are required
 for FFI, C ABI compatibility, or established Zig patterns (like VTables). These uses should
 **NOT** be refactored and are marked with `// KEEP: anyopaque required - [reason]` comments.
 
@@ -74,11 +74,11 @@ C-compatible exports for Swift, Kotlin, and other language bindings.
 
 ```zig
 // Line 125: User context for platform backend
-pub export fn whatwg_platform_create_with_context(user_context: ?*anyopaque) callconv(.c) ?*PlatformBackend
+pub export fn crane_platform_create_with_context(user_context: ?*anyopaque) callconv(.c) ?*PlatformBackend
 
 // Lines 188-199: User context getter/setter
-pub export fn whatwg_platform_get_user_context(backend: ?*const PlatformBackend) callconv(.c) ?*anyopaque
-pub export fn whatwg_platform_set_user_context(backend: ?*PlatformBackend, user_context: ?*anyopaque) callconv(.c) void
+pub export fn crane_platform_get_user_context(backend: ?*const PlatformBackend) callconv(.c) ?*anyopaque
+pub export fn crane_platform_set_user_context(backend: ?*PlatformBackend, user_context: ?*anyopaque) callconv(.c) void
 ```
 
 #### `src/platform/vtables.zig`

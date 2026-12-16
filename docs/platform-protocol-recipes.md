@@ -780,6 +780,14 @@ chosen and each link-plan row records its minimum OS version.
 
 ## Step 15. The C API (decision 4)
 
+**Status** (GitHub #519, 2026-12-15): done in part. include/crane.h is the C API; the header-less
+`whatwg_browser_*` and `whatwg_runtime_*` functions, `whatwg_interface_count`, include/whatwg.h's
+never-exported context calls and lib_exports.zig's platform re-exports are gone, with libwhatwg_full
+(`lib-full`; libcrane is the same root). The platform backend's old C ABI below was RENAMED, not
+retired, because the Swift and Kotlin bindings still build on it: libwhatwg is libcrane_platform,
+include/whatwg*.h are include/crane_platform*.h, `whatwg_platform_*` are `crane_platform_*`. Its
+retirement, and the bindings' rewrite against crane.h, remain.
+
 **Retires**: the old C ABI - src/platform/exports.zig, platform_backend.zig, vtables.zig and stub_platform_backend.zig, build.zig's `lib` step (libwhatwg) with its packaging in .github/workflows/{swift,kotlin,release}.yml, src/lib_exports.zig's whatwg_platform_* re-exports and PlatformBackend reference, tests/platform/platform_backend_test.zig, include/whatwg_backend.h and docs/swift-integration.md's section - and the old src/platform/root.zig, once nothing it lists remains.
 
 **Files**: include/crane.h - `crane_browser_create(const crane_browser_config_t *)` with the
