@@ -16,7 +16,8 @@
 //!   order (Blink's CSSPropertyID order) and layout-dependent resolved
 //!   values are the style engine's and the renderer's, measured by WPT;
 //! - styleSheetIds, backendNodeIds and frame ids renamed by first
-//!   appearance (the browsers' own numbers and tokens).
+//!   appearance (the browsers' own numbers and tokens);
+//! - takeCoverageDelta's `timestamp` (each browser's monotonic clock).
 
 const std = @import("std");
 const trace = @import("cdp2a_trace.zig");
@@ -41,6 +42,13 @@ const html =
     \\#x { animation-name: k; --v: 3; }
     \\.n { & .m { color: green; } }
     \\@property --p { syntax: '<length>'; inherits: false; initial-value: 0px; }
+    \\</style><style id=s3>
+    \\@media screen { .m3 { color: red; } }
+    \\@supports (color: red) { .m3 { color: red; } }
+    \\@container (min-width: 1px) { .m3 { color: red; } }
+    \\@scope (.n) { .m3 { color: red; } }
+    \\@keyframes k3 { from { color: red; } }
+    \\@property --q { syntax: '*'; inherits: true; }
     \\</style></head><body><div id=x><p class=a style="color: purple; --w: 1">t</p><p class=n><span class=m>m</span></p><div id=none style="display: none">h</div></div><font id=f color=red>f</font></body></html>
 ;
 
@@ -78,13 +86,43 @@ const steps = [_]trace.Step{
     .{ .label = "adopted", .method = "script", .params = "const c = new CSSStyleSheet(); c.replaceSync('p { tab-size: 4; }'); document.adoptedStyleSheets = [c];" },
     .{ .label = "cssom-insert", .method = "script", .params = "document.getElementById('s1').sheet.insertRule('.cssom { color: red; }', 0);" },
     .{ .label = "text-after-cssom", .method = "CSS.getStyleSheetText", .params = "{\"styleSheetId\":\"$sheetOf(#s1)\"}" },
-    .{ .label = "track", .method = "CSS.trackComputedStyleUpdates", .params = "{\"propertiesToTrack\":[{\"name\":\"color\",\"value\":\"rgb(0, 0, 255)\"}]}" },
-    .{ .label = "track-change", .method = "script", .params = "document.querySelector('p.a').style.color = 'blue';" },
-    .{ .label = "take", .method = "CSS.takeComputedStyleUpdates" },
-    .{ .label = "track-off", .method = "CSS.trackComputedStyleUpdates", .params = "{\"propertiesToTrack\":[]}" },
+    .{ .label = "setMediaText", .method = "CSS.setMediaText", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\",\"range\":{\"startLine\":1,\"startColumn\":7,\"endLine\":1,\"endColumn\":13},\"text\":\"print\"}" },
+    .{ .label = "setSupportsText", .method = "CSS.setSupportsText", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\",\"range\":{\"startLine\":2,\"startColumn\":10,\"endLine\":2,\"endColumn\":22},\"text\":\"(color: blue)\"}" },
+    .{ .label = "setContainerQueryText", .method = "CSS.setContainerQueryText", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\",\"range\":{\"startLine\":3,\"startColumn\":11,\"endLine\":3,\"endColumn\":27},\"text\":\"(min-width: 2px)\"}" },
+    .{ .label = "setScopeText", .method = "CSS.setScopeText", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\",\"range\":{\"startLine\":4,\"startColumn\":7,\"endLine\":4,\"endColumn\":11},\"text\":\"(.x)\"}" },
+    .{ .label = "setKeyframeKey", .method = "CSS.setKeyframeKey", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\",\"range\":{\"startLine\":5,\"startColumn\":16,\"endLine\":5,\"endColumn\":20},\"keyText\":\"to\"}" },
+    .{ .label = "setPropertyRulePropertyName", .method = "CSS.setPropertyRulePropertyName", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\",\"range\":{\"startLine\":6,\"startColumn\":10,\"endLine\":6,\"endColumn\":13},\"propertyName\":\"--r\"}" },
+    .{ .label = "text-s3", .method = "CSS.getStyleSheetText", .params = "{\"styleSheetId\":\"$sheetOf(#s3)\"}" },
+    .{ .label = "collectClassNames", .method = "CSS.collectClassNames", .params = "{\"styleSheetId\":\"$sheetOf(#s1)\"}" },
+    .{ .label = "getLocationForSelector", .method = "CSS.getLocationForSelector", .params = "{\"styleSheetId\":\"$sheetOf(#s1)\",\"selectorText\":\".a::before\"}" },
+    .{ .label = "getLonghandProperties", .method = "CSS.getLonghandProperties", .params = "{\"shorthandName\":\"margin\",\"value\":\"1px 2px\"}" },
+    .{ .label = "resolveValues", .method = "CSS.resolveValues", .params = "{\"values\":[\"2em\",\"calc(1px + 2px)\"],\"nodeId\":$node(p.a),\"propertyName\":\"word-spacing\"}" },
+    .{ .label = "getLayersForNode", .method = "CSS.getLayersForNode", .params = "{\"nodeId\":$node(p.a)}" },
+    .{ .label = "getAnimatedStylesForNode", .method = "CSS.getAnimatedStylesForNode", .params = "{\"nodeId\":$node(#x)}" },
+    .{ .label = "forceStartingStyle", .method = "CSS.forceStartingStyle", .params = "{\"nodeId\":$node(p.a),\"forced\":true}" },
+    .{ .label = "forceStartingStyle-off", .method = "CSS.forceStartingStyle", .params = "{\"nodeId\":$node(p.a),\"forced\":false}" },
+    .{ .label = "forcePositionTryOption", .method = "CSS.forcePositionTryOption", .params = "{\"nodeId\":$node(p.a),\"index\":1}" },
+    .{ .label = "forcePositionTryOption-negative", .method = "CSS.forcePositionTryOption", .params = "{\"nodeId\":$node(p.a),\"index\":-1}" },
+    .{ .label = "setEffectivePropertyValueForNode", .method = "CSS.setEffectivePropertyValueForNode", .params = "{\"nodeId\":$node(p.a),\"propertyName\":\"color\",\"value\":\"maroon\"}" },
+    .{ .label = "inline-p-after-effective", .method = "CSS.getInlineStylesForNode", .params = "{\"nodeId\":$node(p.a)}" },
+    .{ .label = "startRuleUsageTracking", .method = "CSS.startRuleUsageTracking" },
+    .{ .label = "takeCoverageDelta", .method = "CSS.takeCoverageDelta" },
+    .{ .label = "stopRuleUsageTracking", .method = "CSS.stopRuleUsageTracking" },
+    .{ .label = "setLocalFontsEnabled", .method = "CSS.setLocalFontsEnabled", .params = "{\"enabled\":false}" },
+    .{ .label = "trackForNode", .method = "CSS.trackComputedStyleUpdatesForNode", .params = "{\"nodeId\":$node(p.a)}" },
+    .{ .label = "trackForNode-change", .method = "script", .params = "document.querySelector('p.a').style.color = 'navy'; getComputedStyle(document.querySelector('p.a')).color; await new Promise((resolve) => setTimeout(resolve, 200));" },
+    .{ .label = "trackForNode-off", .method = "CSS.trackComputedStyleUpdatesForNode" },
     .{ .label = "background-colors-none", .method = "CSS.getBackgroundColors", .params = "{\"nodeId\":$node(#none)}" },
     .{ .label = "platform-fonts-none", .method = "CSS.getPlatformFontsForNode", .params = "{\"nodeId\":$node(#none)}" },
     .{ .label = "environment", .method = "CSS.getEnvironmentVariables" },
+    .{ .label = "take-untracked", .method = "CSS.takeComputedStyleUpdates" },
+    // Last: Chrome answers takeComputedStyleUpdates only once a tracked
+    // node's style changed, so a change it does not see leaves this step
+    // waiting (the partial recording ends here).
+    .{ .label = "track", .method = "CSS.trackComputedStyleUpdates", .params = "{\"propertiesToTrack\":[{\"name\":\"color\",\"value\":\"rgb(0, 0, 255)\"}]}" },
+    .{ .label = "track-change", .method = "script", .params = "document.querySelector('p.a').style.color = 'blue'; getComputedStyle(document.querySelector('p.a')).color;" },
+    .{ .label = "take", .method = "CSS.takeComputedStyleUpdates" },
+    .{ .label = "track-off", .method = "CSS.trackComputedStyleUpdates", .params = "{\"propertiesToTrack\":[]}" },
     .{ .label = "disable", .method = "CSS.disable" },
     .{ .label = "matched-after-disable", .method = "CSS.getMatchedStylesForNode", .params = "{\"nodeId\":$node(p.a)}" },
 };
@@ -177,6 +215,8 @@ test "the CSS domain's answers and events for one page and one list of commands 
                 .{ .key = "frameId", .kind = "frame" },
                 .{ .key = "loaderId", .kind = "loader" },
             },
+            // takeCoverageDelta's monotonic time: each browser's clock.
+            .dropped = &.{"timestamp"},
             .rewrite = rewrite,
         },
     });

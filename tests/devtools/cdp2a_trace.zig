@@ -109,10 +109,12 @@ pub fn run(trace: Trace) !void {
         const client = try cdp.Client.openWebSocket(allocator, port, path, null);
         defer client.close();
         if (client.upgrade_status != 101) return error.UpgradeRefused;
-        try runSteps(allocator, client, trace, &raw);
         const dir = std.mem.span(std.c.getenv("CRANE_CDP2A_RECORD_DIR") orelse return error.NoRecordDir);
         const out = try std.fs.path.join(allocator, &.{ dir, trace.fixture });
         defer allocator.free(out);
+        // Written after every step too, so a step Chrome never answers
+        // leaves the trace up to it.
+        try runSteps(allocator, client, trace, &raw, out);
         try writeFile(out, raw.items);
         return;
     }
@@ -126,7 +128,7 @@ pub fn run(trace: Trace) !void {
     defer allocator.free(path);
     const client = try cdp.Client.openWebSocket(allocator, server.port, path, null);
     defer client.close();
-    try runSteps(allocator, client, trace, &raw);
+    try runSteps(allocator, client, trace, &raw, null);
 
     const fixture_path = try std.fs.path.join(allocator, &.{ "tests/devtools/fixtures", trace.fixture });
     defer allocator.free(fixture_path);
@@ -178,7 +180,7 @@ const State = struct {
     }
 };
 
-fn runSteps(allocator: Allocator, client: *cdp.Client, trace: Trace, out: *std.ArrayList(u8)) !void {
+fn runSteps(allocator: Allocator, client: *cdp.Client, trace: Trace, out: *std.ArrayList(u8), partial: ?[]const u8) !void {
     var state: State = .{ .allocator = allocator, .client = client };
     defer state.deinit();
     var page_enable = try client.call("Page.enable", "{}", "");
@@ -200,6 +202,11 @@ fn runSteps(allocator: Allocator, client: *cdp.Client, trace: Trace, out: *std.A
 
     for (trace.steps) |step| {
         progress("step {s}", .{step.label});
+        if (partial) |path| {
+            const so_far = try std.fmt.allocPrint(allocator, "{s}# waiting for {s}\n", .{ out.items, step.label });
+            defer allocator.free(so_far);
+            try writeFile(path, so_far);
+        }
         const params = try substitute(&state, step.params);
         defer allocator.free(params);
         try out.print(allocator, "step {s} {s} ", .{ step.label, step.method });
@@ -470,7 +477,8 @@ pub fn canonicalTrace(allocator: Allocator, raw: []const u8, canon: Canon) ![]u8
     errdefer out.deinit(allocator);
     var lines = std.mem.splitScalar(u8, raw, '\n');
     while (lines.next()) |line| {
-        if (line.len == 0) continue;
+        // "#" lines: a partial recording's notes.
+        if (line.len == 0 or line[0] == '#') continue;
         if (std.mem.startsWith(u8, line, "step ")) {
             const rest = line["step ".len..];
             const label_end = std.mem.indexOfScalar(u8, rest, ' ') orelse return error.BadTrace;
