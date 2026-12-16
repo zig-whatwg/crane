@@ -139,8 +139,7 @@ CRANE_C_CASE(dialogs_beforeunload_on_close) {
     /* Asked, and the embedder says stay: the tab is not closed. */
     crane_c_events_answer(events, CRANE_C_ANSWER_DISMISS, NULL);
     from = crane_c_event_count(events);
-    crane_status kept = crane_tab_close(b, tab, true);
-    CHECK_MSG(kept != CRANE_OK, "crane_tab_close answered stay: %s", crane_c_status_name(kept));
+    CHECK_STATUS(crane_tab_close(b, tab, true), CRANE_ERR_CLOSE_CANCELED);
     CHECK(crane_c_find_detail(events, CRANE_EVENT_DIALOG_OPENING, tab, CRANE_DIALOG_BEFOREUNLOAD, from) >= 0);
     CHECK_EVAL(b, tab, "document.title", "{\"type\":\"string\",\"value\":\"leaving\"}");
 

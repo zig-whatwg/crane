@@ -20,6 +20,7 @@ test "an embedder that does not answer dialogs hears them, and the platform's di
     try run(&crane_c_case_dialogs_left_to_the_platform);
 }
 
-test "crane_tab_close with prompt_unload asks beforeunload: stay keeps the tab, leave closes it" {
+test "crane_tab_close with prompt_unload asks beforeunload: stay keeps the tab (CRANE_ERR_CLOSE_CANCELED), leave closes it" {
+    // GitHub #538: stay answered CRANE_ERR_INTERNAL.
     try run(&crane_c_case_dialogs_beforeunload_on_close);
 }

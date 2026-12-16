@@ -33,6 +33,9 @@ pub const Status = enum(c_int) {
     /// A dialog opened in the tab while the call waited for it (WebDriver's
     /// "unexpected alert open"): answer it, then call again.
     user_prompt_open = 12,
+    /// crane_tab_close with prompt_unload: the page's beforeunload prompt
+    /// was answered "stay", and the tab stays open (GitHub #538).
+    close_canceled = 13,
 };
 
 pub const Readiness = enum(c_int) { none = 0, interactive = 1, complete = 2 };
