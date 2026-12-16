@@ -1,0 +1,15 @@
+# Testing: A site that waits for a page's requests must leave them connection slots
+
+**Date**: 2026-12-15
+**Lesson**: A test server that holds one answer until a page has made N more requests is betting that those requests can still reach it. Every held request keeps one of its origin's six HTTP/1.1 connection slots, and the waiting request keeps one too, so count what can still arrive, not what the page starts.
+
+**Why**: Crane, like Chromium, gives each destination (scheme, host, port) six HTTP/1.1 connections: network_context.max_connections_per_host, and Chromium's g_max_sockets_per_group. A navigation request takes one like any other: Chromium's navigation_url_loader_impl.cc DCHECKs that a navigation never carries LOAD_IGNORE_LIMITS, which only synchronous loads set. A request the server never answers holds its slot until the client gives up or the document is aborted, so a seventh request to that origin waits for a slot. "Answer B after five more of the page's requests" can therefore be unreachable, depending on the order in which the requests got their slots.
+
+**What Happened**: GH #507. tests/devtools/survey1_nav_site.zig held /b.html until five more `/hang` image requests from /a.html had arrived after B's request. The images and the pages shared one origin. Crane runs the HTML navigate step 25.3 ("abort a document and its descendants") when the navigation starts. That freed the six slots the old images held, but A stayed active and its timer kept starting images. One image that reached the site before B's request left four slots for the five B waited for. B was never answered, the navigation never committed, and after 60 s the test gave up. At the site's stop, the queued images produced the "Failed to connect ... ConnectionRefused" warnings. This happened in two lanes' Linux gates in one hour. A trace with the site's arrivals timed showed it. The first six hangs arrived 21 ms apart. At the navigation, the abort's burst let twenty queued ones through. Then B arrived, and the next five arrived with no slot to spare. A test option that makes the site take B's request only after one more image (`late_navigation`) failed on every run, alone too.
+
+**Fix**:
+1. Give the held requests an origin of their own, a second listener. The request the test is waiting on then never waits behind them for a slot.
+2. Count requests the page started at the moment that matters, with the page's own label. A's script switches its image URLs from `/hang?a<n>` to `/hang?w<n>` in its beforeunload handler (navigate step 25.1, before the navigation's fetch). B is answered once five `w` requests have come.
+3. Check that the count is reachable: the `w` images have six slots of their own, which is more than five, however late B's request arrives.
+
+**Takeaway**: **Before a fixture holds one answer until N other requests arrive, count the connection slots: held requests and the waiting one share their origin's six. Put held requests on an origin of their own, and count arrivals the page labels at the event you mean (e.g. its beforeunload), not arrivals after the held request came.**
