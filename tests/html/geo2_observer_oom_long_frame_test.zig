@@ -1,6 +1,6 @@
 //! The observers' out-of-memory delivery sweep (bindfix2_observer_delivery_
 //! oom_test.zig, whose rounds this repeats) with every frame of the sweep 60 ms
-//! long: a requestAnimationFrame callback spins, so each rendering update is a
+//! or longer: a requestAnimationFrame callback spins, so each rendering update is a
 //! long animation frame and "queue a long animation frame entry" checks the
 //! frame's style and layout stack (Long Animation Frames, step 1's assertion;
 //! src/dom/frame_timing.zig queueLongAnimationFrameEntry). A failure path that
@@ -74,8 +74,11 @@ fn sweep(kind: Kind, rounds: usize) !void {
         try expectAnswer(realm, allocator, "globalThis.targets = [...document.querySelectorAll('div')]; globalThis.calls = 0; globalThis.seen = 0; String(targets.length)", std.fmt.comptimePrint("{d}", .{targets}));
 
         // Every frame of the sweep is a long animation frame: a
-        // requestAnimationFrame callback spins 60 ms while `spin` is true.
-        try expectAnswer(realm, allocator, "globalThis.spin = false; globalThis.spinning = false; globalThis.frame = () => { if (!spin) { spinning = false; return; } const end = performance.now() + 60; while (performance.now() < end) {} requestAnimationFrame(frame); }; globalThis.startSpin = () => { spin = true; if (!spinning) { spinning = true; requestAnimationFrame(frame); } }; 'ok'", "ok");
+        // requestAnimationFrame callback spins while `spin` is true - a count,
+        // not a clock (lint_test_clocks): 150 million additions are 75 ms or
+        // more on the pool's fastest host, past the 50 ms that makes a frame
+        // long.
+        try expectAnswer(realm, allocator, "globalThis.spin = false; globalThis.spinning = false; globalThis.frame = () => { if (!spin) { spinning = false; return; } let x = 0; for (let i = 0; i < 1.5e8; i++) x += i; globalThis.sink = x; requestAnimationFrame(frame); }; globalThis.startSpin = () => { spin = true; if (!spinning) { spinning = true; requestAnimationFrame(frame); } }; 'ok'", "ok");
 
         // The control: every target's entry, in one call.
         try expectAnswer(realm, allocator, kind.observeAll(), "ok");
