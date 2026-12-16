@@ -197,7 +197,7 @@ Everything below is compiled into the `crane` program, into `libcrane.a`, or int
 
 ### curl
 
-- Crane's fork, https://github.com/zig-whatwg/curl branch `crane/8.18.0-boringssl1-net2-h2` at `61f0347745309932face8da70290317158215df5`, pinned in `build.zig.zon`: curl 8.18.0 (tag `curl-8_18_0`) plus five commits - the Zig packaging of allyourcodebase/curl at `5184bb9ff29cb0878be7983734c6852602570ea5` (MIT License (Expat), Copyright (c) contributors; its build scripts only, nothing of it is compiled in; text in the fork's `zig/LICENSE-allyourcodebase-curl`), a CONNECT_ONLY connection left without curl's HTTP/2 filter, `CURLOPT_HTTP_LENIENT`, `CURLOPT_SSL_FUNCTION` (a per-connection SSL callback), and the HTTP/2 connection and stream priority options (`CURLOPT_HTTP2_SETTINGS`, `CURLOPT_HTTP2_CONNECTION_WINDOW`, `CURLOPT_HTTP2_PSEUDO_HEADER_ORDER`, `CURLOPT_STREAM_URGENCY`, `CURLOPT_HTTP1_CONNECTION_IN_PLACE`). The four curl changes are Crane's own code, drafted for upstream curl; the last reproduces the algorithm of Chromium's `net/spdy/http2_priority_dependencies.cc` (BSD-3-Clause, Copyright 2016 The Chromium Authors), not its code. Compiled by `src/platform/kit/curl/curl_build.zig`, with Crane's zlib and BoringSSL in place of the curl package's own pins (its `zlib` and `openssl` packages are fetched by its build script and never compiled in).
+- Crane's fork, https://github.com/zig-whatwg/curl branch `crane/8.18.0-boringssl1-net2-h2` at `e3e1c4a9cfc99bfc54a35715405b5578f7c012b7`, pinned in `build.zig.zon`: curl 8.18.0 (tag `curl-8_18_0`) plus six commits - the Zig packaging of allyourcodebase/curl at `5184bb9ff29cb0878be7983734c6852602570ea5` (MIT License (Expat), Copyright (c) contributors; its build scripts only, nothing of it is compiled in; text in the fork's `zig/LICENSE-allyourcodebase-curl`), with its lazy brotli package dropped (build scripts only), a CONNECT_ONLY connection left without curl's HTTP/2 filter, `CURLOPT_HTTP_LENIENT`, `CURLOPT_SSL_FUNCTION` (a per-connection SSL callback), and the HTTP/2 connection and stream priority options (`CURLOPT_HTTP2_SETTINGS`, `CURLOPT_HTTP2_CONNECTION_WINDOW`, `CURLOPT_HTTP2_PSEUDO_HEADER_ORDER`, `CURLOPT_STREAM_URGENCY`, `CURLOPT_HTTP1_CONNECTION_IN_PLACE`). The four curl changes are Crane's own code, drafted for upstream curl; the last reproduces the algorithm of Chromium's `net/spdy/http2_priority_dependencies.cc` (BSD-3-Clause, Copyright 2016 The Chromium Authors), not its code. Compiled by `src/platform/kit/curl/curl_build.zig`, with Crane's zlib and BoringSSL in place of the curl package's own pins (its `zlib` and `openssl` packages are fetched by its build script and never compiled in).
 - Copyright (c) 1996 - 2025, Daniel Stenberg, <daniel@haxx.se>, and many contributors, see the THANKS file.
 - License: curl's COPYING (text N below).
 
@@ -2203,7 +2203,7 @@ For more information, please refer to <http://unlicense.org/>
 
 ### N. curl's COPYING
 
-Source: `COPYING` in Crane's curl fork at `61f0347745309932face8da70290317158215df5`.
+Source: `COPYING` in Crane's curl fork at `e3e1c4a9cfc99bfc54a35715405b5578f7c012b7` (unchanged since `61f0347745309932face8da70290317158215df5`).
 
 ```
 COPYRIGHT AND PERMISSION NOTICE
