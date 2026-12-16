@@ -654,3 +654,45 @@ test "size containment sizes a box as if empty, then by contain-intrinsic-size (
     try testing.expectEqual(@as(f64, 0), r.width);
     try testing.expectEqual(@as(f64, 30), r.height);
 }
+
+test "a box with height: 0, no border, padding or content collapses through: the margins around it are one (CSS 2 8.3.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    _ = try f.tree.element(body, "div", sized(withMargins(test_tree.block(), .{ 0, 0, 20, 0 }), null, 10));
+    const zero = try f.tree.element(body, "div", sized(withMargins(test_tree.block(), .{ 30, 0, 5, 0 }), null, 0));
+    const after = try f.tree.element(body, "div", sized(withMargins(test_tree.block(), .{ 10, 0, 0, 0 }), null, 10));
+    f.start();
+    // 10, then one collapsed margin of max(20, 30, 5, 10).
+    try testing.expectEqual(@as(f64, 40), (try f.rect(after)).y);
+    try testing.expectEqual(@as(f64, 0), (try f.rect(zero)).height);
+}
+
+test "margin-trim with self-collapsing children: a self-collapsing first child's margins and the next one's start margin collapsed with them are trimmed; trailing self-collapsing children sit at the last content edge (CSS Box 4 3.3.1)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var start_trim = withMargins(test_tree.block(), .{ 10, 0, 0, 0 });
+    start_trim.margin_trim_block_start = true;
+    start_trim.margin_trim_block_end = true;
+    const first_container = try f.tree.element(body, "div", start_trim);
+    const empty_first = try f.tree.element(first_container, "div", sized(test_tree.block(), 50, 0));
+    const second = try f.tree.element(first_container, "div", sized(withMargins(test_tree.block(), .{ 40, 0, 0, 0 }), 50, 50));
+    var end_trim = test_tree.block();
+    end_trim.margin_trim_block_end = true;
+    end_trim.border = .{ 3, 0, 3, 0 };
+    const last_container = try f.tree.element(body, "div", end_trim);
+    _ = try f.tree.element(last_container, "div", sized(test_tree.block(), null, 94));
+    const trailing_a = try f.tree.element(last_container, "div", withMargins(test_tree.block(), .{ 222, 0, 0, 0 }));
+    const trailing_b = try f.tree.element(last_container, "div", withMargins(test_tree.block(), .{ 222, 0, 0, 0 }));
+    f.start();
+    // The container's own 10px top margin stays; nothing of its children's.
+    try testing.expectEqual(@as(f64, 10), (try f.rect(first_container)).y);
+    try testing.expectEqual(@as(f64, 10), (try f.rect(empty_first)).y);
+    try testing.expectEqual(@as(f64, 10), (try f.rect(second)).y);
+    try testing.expectEqual(@as(f64, 50), (try f.rect(first_container)).height);
+    // 60: the second container; 3 border, 94 content, 3 border.
+    try testing.expectEqual(@as(f64, 100), (try f.rect(last_container)).height);
+    try testing.expectEqual(@as(f64, 60 + 3 + 94), (try f.rect(trailing_a)).y);
+    try testing.expectEqual(@as(f64, 60 + 3 + 94), (try f.rect(trailing_b)).y);
+}
