@@ -134,7 +134,9 @@ pub const usage =
     \\  --<name>=true|false and --no-<name>)
     \\
     \\Dump the page and exit (the HTML engine's dumps; no listeners, waits for load):
-    \\  --html-dump=<formats>            html and/or markdown, comma-separated, in order
+    \\  --html-dump=<formats>            html, markdown and/or links (JSON lines: every
+    \\                                   link and the page's crawl signals), comma-
+    \\                                   separated, in order, from one page load
     \\  --dump-dom                       Chrome's spelling of --html-dump=html
     \\  --html-dump-selector=<css>       Only the first element the selector matches
     \\  --html-dump-max-bytes=<n>        Cut each dump at about n bytes, then [truncated]
@@ -143,6 +145,8 @@ pub const usage =
     \\  --html-markdown-images=keep|alt|none
     \\  --html-markdown-front-matter     A YAML header: title, url, canonical, lang,
     \\                                   description
+    \\  --html-with-frames               Frames' documents too: inline in the Markdown
+    \\                                   (under a heading naming their URL), their links
     \\
     \\Browser & network options:
     \\  --user-data-dir=<dir>            Profile directory (also --userDataDir)
