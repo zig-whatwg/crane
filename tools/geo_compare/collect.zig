@@ -17,7 +17,6 @@
 //! why, a fresh browser starts and the run goes on.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const cdp_ws = @import("cdp_ws");
@@ -63,19 +62,20 @@ pub const chrome_flags = [_][]const u8{
     "--use-mock-keychain",
     "--hide-scrollbars",
     "--force-device-scale-factor=1",
+    // A Chrome for Testing copy has no AppArmor profile on the pool's Linux
+    // hosts, so its namespace sandbox cannot start (perf_bench engines.zig
+    // chromeOsFlags); the harness's pages are its own, so every host runs
+    // Chrome without one, and the argv is the same on every OS.
+    "--no-sandbox",
 };
 
 /// The argv that starts `engine` serving CDP on `port`.
-pub fn launchArgv(arena: Allocator, engine: Engine, binary: []const u8, port: u16, profile: []const u8, viewport: corpus_mod.Viewport, os: std.Target.Os.Tag) ![]const []const u8 {
+pub fn launchArgv(arena: Allocator, engine: Engine, binary: []const u8, port: u16, profile: []const u8, viewport: corpus_mod.Viewport) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.append(arena, binary);
     switch (engine) {
         .chrome => {
             try argv.appendSlice(arena, &chrome_flags);
-            // A Chrome for Testing copy has no AppArmor profile on the pool's
-            // Linux hosts, so its namespace sandbox cannot start (perf_bench
-            // engines.zig chromeOsFlags).
-            if (os == .linux) try argv.append(arena, "--no-sandbox");
             try argv.append(arena, try std.fmt.allocPrint(arena, "--window-size={d},{d}", .{ viewport.width, viewport.height }));
             try argv.append(arena, try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port}));
             try argv.append(arena, try std.fmt.allocPrint(arena, "--user-data-dir={s}", .{profile}));
@@ -203,7 +203,7 @@ fn startBrowser(gpa: Allocator, arena: Allocator, io: Io, options: Options, view
     const profile = try std.fmt.allocPrint(arena, "{s}.profile-{d}", .{ options.out, serial });
     Io.Dir.cwd().deleteTree(io, profile) catch {};
     try Io.Dir.cwd().createDirPath(io, profile);
-    const argv = try launchArgv(arena, options.engine, options.binary, port, profile, viewport, builtin.os.tag);
+    const argv = try launchArgv(arena, options.engine, options.binary, port, profile, viewport);
     const log_path = try std.fmt.allocPrint(arena, "{s}.browser-{d}.log", .{ options.out, serial });
     const log = try Io.Dir.cwd().createFile(io, log_path, .{});
     defer log.close(io);
@@ -467,17 +467,16 @@ test "Chrome starts headless with a profile, its endpoint and the corpus window;
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const chrome = try launchArgv(arena, .chrome, "/b/chrome", 9333, "/o/p", .{ .width = 1280, .height = 720 }, .linux);
+    const chrome = try launchArgv(arena, .chrome, "/b/chrome", 9333, "/o/p", .{ .width = 1280, .height = 720 });
     try testing.expectEqualStrings("/b/chrome", chrome[0]);
     try testing.expectEqualStrings("--headless=new", chrome[1]);
-    try testing.expectEqualStrings("--no-sandbox", chrome[chrome_flags.len + 1]);
-    try testing.expectEqualStrings("--window-size=1280,720", chrome[chrome_flags.len + 2]);
-    try testing.expectEqualStrings("--remote-debugging-port=9333", chrome[chrome_flags.len + 3]);
-    try testing.expectEqualStrings("--user-data-dir=/o/p", chrome[chrome_flags.len + 4]);
+    try testing.expectEqualStrings("--no-sandbox", chrome[chrome_flags.len]);
+    try testing.expectEqualStrings("--window-size=1280,720", chrome[chrome_flags.len + 1]);
+    try testing.expectEqualStrings("--remote-debugging-port=9333", chrome[chrome_flags.len + 2]);
+    try testing.expectEqualStrings("--user-data-dir=/o/p", chrome[chrome_flags.len + 3]);
     try testing.expectEqualStrings("about:blank", chrome[chrome.len - 1]);
-    const mac_chrome = try launchArgv(arena, .chrome, "/b/chrome", 9333, "/o/p", .{}, .macos);
-    try testing.expectEqual(chrome.len - 1, mac_chrome.len);
-    const crane = try launchArgv(arena, .crane, "/b/crane", 9334, "/o/p", .{ .width = 800, .height = 600 }, .linux);
+    try testing.expectEqual(chrome_flags.len + 5, chrome.len);
+    const crane = try launchArgv(arena, .crane, "/b/crane", 9334, "/o/p", .{ .width = 800, .height = 600 });
     try testing.expectEqualStrings("/b/crane", crane[0]);
     try testing.expectEqualStrings("--remote-debugging-port=9334", crane[1]);
     try testing.expectEqualStrings("--mcp-port=off", crane[2]);
