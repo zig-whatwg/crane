@@ -150,12 +150,6 @@ class WhatWGPlatform : AutoCloseable {
 
     companion object {
         /**
-         * Returns the library version string.
-         */
-        val version: String
-            get() = JNIBridge.versionString()
-
-        /**
          * Returns the expected ABI version.
          */
         val abiVersion: Int

@@ -7,7 +7,7 @@
 # v8-gn.h), out/static/obj/ (the three V8 archives, libc++_chromium.a and librust_v8.a), libcxx/ (that
 # libc++'s headers and the compile flags a consumer needs, read from the build), icu/ (ICU's public
 # headers and the defines a consumer compiles them with, read from the build), args.gn, PROVENANCE,
-# SHA256SUMS, ninja-tail.txt, rust.txt and smoke.txt. The plan: tmp/plans/v8-update-plan.md (lane
+# SHA256SUMS, LICENSES.txt (see "LICENSES"), ninja-tail.txt, rust.txt and smoke.txt. The plan: tmp/plans/v8-update-plan.md (lane
 # v8up). V8's sources are never patched.
 #
 #   scripts/build-v8-15.7.sh [--static|--dynamic] <step>...   (in this order the first time; `all` runs them all)
@@ -30,6 +30,8 @@
 #                `zig cc` (LLD on Linux), and as a Debug Zig executable linked by Zig's own linker
 #                (-fno-lld: the self-hosted ELF linker Crane's Debug x86_64 builds use), which must run
 #                past main (ELF RELOCATIONS)
+#     licenses   LICENSES.txt: what the archives bundle - each component's version, license and full license
+#                text - from GN's graph of the archives' targets (see "LICENSES"); no compile
 #     install    copy everything to $CRANE_V8/$V8_TAG.new/, write and check SHA256SUMS, then swap it in;
 #                a replaced install's SHA256SUMS is kept as $CRANE_V8/$V8_TAG.SHA256SUMS.replaced-<UTC>
 #                (a pinned artifact is never rewritten in place). In --dynamic mode, installs atomically
@@ -927,6 +929,226 @@ step_smoke() {
   fi
 }
 
+# LICENSES (GitHub #493). Every release ships THIRD_PARTY_NOTICES.md, which must carry the notice and the
+# full license text of everything these archives bundle; a V8 update can add a component or change one's
+# version or license. Step `licenses` writes that list, LICENSES.txt (install keeps it beside the archives,
+# the tarball carries it), and Crane commits a copy as tools/release/engine_licenses.txt, which
+# tests/release/notices_test.zig holds THIRD_PARTY_NOTICES.md to. What it lists, and how it knows:
+#  - what the link takes (license_linked): d8-link-inputs.txt, which step rust reads from d8's link (Chrome's
+#    recipe: V8's objects and Temporal's Rust with the standard library) - each obj/third_party/<dir> object,
+#    each Rust crate's rlib, the standard library's crates, Chromium's Rust allocator shim;
+#  - what GN puts in the archives' targets - v8_monolith, v8_libbase, v8_libplatform, Chromium's libc++ and
+#    libc++abi - besides (license_graph): the directory of each third_party label they depend on, header-only
+#    ones included, and of each third_party file they list among their sources or inputs;
+#  - V8 itself.
+# For each: its name, version and license from its README.chromium or README.v8 - else its LICENSE file
+# and, for a checkout of its own, its commit; a Rust standard library crate's from the toolchain's
+# library/Cargo.lock and its Cargo.toml - and the full text of each license file, kept once per distinct
+# text (by sha256). GN's graph needs the build's arguments only, never a compile: each graph is described
+# in a `gn gen` directory of its own, out/licenses-<n>, from $OUT/args.gn (or the install's) and the
+# args.gn files LICENSE_ARGS names (the published targets' archives each carry theirs), with the link inputs
+# LICENSE_LINK_INPUTS names (default $OUT's or the install's d8-link-inputs.txt), and the list is their union.
+# LICENSES_OUT names the file it writes (default $OUT/LICENSES.txt).
+license_roots() { echo //:v8_monolith //:v8_libbase //:v8_libplatform //buildtools/third_party/libc++:libc++ //buildtools/third_party/libc++abi:libc++abi; }
+
+# One "<component> <how>" line per component GN's graph in out dir $1 puts in the archives' targets, Rust aside
+# (Rust comes from the link: license_linked): "gn-dep" for the directory of a label they depend on (header-only
+# ones included: FP16, fast_float, Dragonbox, LLVM libc's math), "gn-source" for the directory of a third_party/
+# file a target lists among its sources (rapidhash, SipHash, the UTF-8 decoder, Valgrind's header on x64, V8's
+# own third_party/v8, the Torque of Array.prototype.sort among it; never an action's inputs, which are the
+# build's tools: clang, rustc, libclang). The Rust standard library's sources are the toolchain's, and the link
+# says which of its crates ship. GN evaluates every condition for the build's arguments, and V8's CI holds each
+# include to a dep (`gn check`), so no source needs reading.
+license_graph() {
+  local out="$1" gn="$V8/buildtools/$GN_DIR/gn" labels root
+  labels=$(for root in $(license_roots); do echo "$root"; "$gn" desc "$out" "$root" deps --all; done | sed 's/(.*//' | sort -u)
+  printf '%s\n' "$labels" | awk -F/ '
+    $3 == "third_party" && $4 == "rust" { next }
+    $3 == "third_party" && $4 == "v8" && NF >= 5 { d = $5; sub(/:.*/, "", d); print "third_party/v8/" d " gn-dep"; next }
+    $3 == "third_party" { d = $4; sub(/:.*/, "", d); print "third_party/" d " gn-dep"; next }
+    $3 == "buildtools" && $4 == "third_party" { d = $5; sub(/:.*/, "", d); print "third_party/" d " gn-dep"; next }
+  '
+  "$gn" desc "$out" "//*" sources --format=json | awk -v want="$(printf '%s\n' "$labels" | tr '\n' ' ')" '
+    BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) keep[w[i]] = 1 }
+    /^   "\/\/[^"]*": \{/ { match($0, /"[^"]*"/); label = substr($0, RSTART + 1, RLENGTH - 2); sub(/\(.*/, "", label); next }
+    /"sources": \[/ && (label in keep) {
+      line = substr($0, index($0, "\"sources\": [") + 12)
+      while (match(line, /"\/\/third_party\/[^"]*"/)) { print substr(line, RSTART + 3, RLENGTH - 4); line = substr(line, RSTART + RLENGTH) }
+    }' | awk -F/ '
+    $2 == "rust" || $2 == "rust-toolchain" { next }
+    $2 == "v8" && NF >= 4 { print "third_party/v8/" $3 " gn-source"; next }
+    NF >= 3 { print "third_party/" $2 " gn-source" }'
+}
+
+# One "<component> linked" line per component the link inputs $@ name (d8-link-inputs.txt, which step rust
+# reads from d8's link, Chrome's recipe: V8's objects - the monolith's content - and Temporal's Rust with the
+# standard library, which librust_v8.a repacks): each obj/third_party/<dir> object or archive, each Rust crate's
+# rlib, the standard library's crates (lib<crate>_<crate>.rlib in the toolchain's sysroot), the allocator shim.
+license_linked() {
+  awk '
+    $1 == "other" && $2 ~ /^obj\/third_party\// { split($2, p, "/"); print (p[3] == "v8" ? "third_party/v8/" p[4] : "third_party/" p[3]) " linked"; next }
+    ($1 == "rlib" || $1 == "rustobj") && $2 ~ /\/obj\/third_party\/rust\// { s = $2; sub(/.*\/obj\/third_party\/rust\//, "", s); split(s, p, "/"); print "third_party/rust/" p[1] "/" p[2] " linked"; next }
+    ($1 == "rlib" || $1 == "rustobj") && $2 ~ /\/obj\/build\/rust\/allocator\// { print "build/rust/allocator linked"; next }
+    $1 == "rlib" && $2 ~ /\/rustlib\/[^\/]+\/lib\/lib[^\/]+\.rlib$/ {
+      f = $2; sub(/.*\/lib\/lib/, "", f); sub(/\.rlib$/, "", f)
+      n = (length(f) - 1) / 2; if (n == int(n) && substr(f, 1, n) == substr(f, n + 2)) f = substr(f, 1, n)
+      print "rust-std/" f " linked"; next
+    }' "$@"
+}
+
+# A README.chromium / README.v8 field of $1 ("" when absent).
+license_field() { [ -n "$1" ] && awk -v k="$2" 'index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$1" || true; }
+
+# The commit of the checkout $1 (its src/ first) is in when that is not V8's own (a DEPS checkout:
+# third_party/libc++/src, build/), else "".
+license_checkout_commit() {
+  local d top
+  for d in "$1/src" "$1"; do
+    [ -d "$d" ] || continue
+    top=$(git -C "$d" rev-parse --show-toplevel 2> /dev/null || true)
+    if [ -n "$top" ] && [ "$top" != "$V8" ]; then git -C "$d" rev-parse HEAD; return 0; fi
+  done
+  return 0
+}
+
+# A Cargo.toml's `<key> = "<value>"` (or '<value>') in its [<section>] ($1 file, $2 section, $3 key).
+cargo_toml_field() {
+  awk -v sec="[$2]" -v key="$3" -v q="'" '
+    /^\[/ { p = ($0 == sec); next }
+    p && index($0, key " = ") == 1 { v = substr($0, length(key) + 4); gsub("^[\"" q "]|[\"" q "][[:space:]]*$", "", v); print v; exit }' "$1"
+}
+
+# The license expression's SPDX ids, one per line.
+license_ids() { printf '%s\n' "$1" | tr '()' '  ' | tr ' ' '\n' | grep -vE '^(AND|OR|WITH|)$' || true; }
+
+# The "component" record of $1 ($2 how it is reached: linked, gn-source, gn-dep), on stdout, and its license
+# files appended to $3.
+license_record() {
+  local dir="$1" how="$2" files_list="$3" readme="" r name version revision license files f lock crate cargo src id
+  case "$dir" in
+    .)
+      name=V8; version="$V8_TAG $(git rev-parse HEAD)"; license="BSD-3-Clause"
+      files="LICENSE LICENSE.v8 LICENSE.strongtalk LICENSE.fdlibm" ;;
+    rust-std/*)
+      # A crate of the Rust standard library the toolchain builds (//build/rust/std): its library/Cargo.lock
+      # entry, its vendored source (a registry crate) or its in-tree one, its Cargo.toml's license.
+      crate="${dir#rust-std/}"; lock="third_party/rust-toolchain/lib/rustlib/src/rust/library/Cargo.lock"
+      cargo=$(awk -v c="$crate" '/^\[\[package\]\]/ { n = ""; v = ""; s = "" } /^name = / { n = $3; gsub(/"/, "", n) } /^version = / { v = $3; gsub(/"/, "", v) } /^source = / { s = "registry" } /^$/ { m = n; gsub(/-/, "_", m); if (m == c) { print n, v, (s == "" ? "path" : s); found = 1; exit } } END { if (!found) { m = n; gsub(/-/, "_", m); if (m == c) print n, v, (s == "" ? "path" : s) } }' "$lock")
+      [ -n "$cargo" ] || die "licenses: $crate is not in $lock"
+      name="${cargo%% *}"; version=$(echo "$cargo" | cut -d' ' -f2)
+      if [ "${cargo##* }" = registry ]; then
+        src="third_party/rust-toolchain/lib/rustlib/src/rust/library/vendor/$name-$version"
+      else
+        # In the toolchain's own library: its version is the toolchain's commit (its Cargo.toml says 0.0.0).
+        version=$(awk '{ print $3; exit }' third_party/rust-toolchain/VERSION)
+        src=""
+        for f in $(find third_party/rust-toolchain/lib/rustlib/src/rust/library -name Cargo.toml -not -path '*/vendor/*' | sort); do
+          if [ "$(cargo_toml_field "$f" package name)" = "$name" ]; then src="${f%/Cargo.toml}"; break; fi
+        done
+      fi
+      [ -d "$src" ] || die "licenses: no source directory for the Rust standard library crate $name $version"
+      license=$(cargo_toml_field "$src/Cargo.toml" package license)
+      # `license.workspace = true`: the workspace's; an in-tree crate that states none (profiler_builtins) is
+      # the standard library's, under std's license.
+      [ -n "$license" ] || license=$(cargo_toml_field third_party/rust-toolchain/lib/rustlib/src/rust/library/Cargo.toml workspace.package license)
+      [ -n "$license" ] || [ "${cargo##* }" = registry ] || license=$(cargo_toml_field third_party/rust-toolchain/lib/rustlib/src/rust/library/std/Cargo.toml package license)
+      [ -n "$license" ] || die "licenses: no license in $src/Cargo.toml"
+      files=""
+      for f in "$src"/LICENSE* "$src"/COPYING* "$src"/UNLICENSE* "$src"/COPYRIGHT*; do [ -f "$f" ] && files="$files $f"; done
+      if [ -z "$files" ]; then
+        # An in-tree crate ships no license file of its own: the toolchain's texts of its license's ids.
+        for id in $(license_ids "$license" | sort -u); do
+          f="third_party/rust-toolchain/share/doc/rustc/licenses/$id.txt"
+          [ -f "$f" ] || die "licenses: no text $f for $name's license $license"
+          files="$files $f"
+        done
+      fi ;;
+    *)
+      for r in README.chromium README.v8; do [ -f "$dir/$r" ] && { readme="$dir/$r"; break; }; done
+      name=$(license_field "$readme" Name); version=$(license_field "$readme" Version); revision=$(license_field "$readme" Revision)
+      license=$(license_field "$readme" License); files=$(license_field "$readme" "License File" | tr ',' ' ')
+      [ -n "$name" ] || name="$dir"
+      case "$version" in ''|N/A|0) version="" ;; esac
+      case "$revision" in ''|N/A|DEPS) revision="" ;; esac
+      [ -n "$version" ] || version="$revision"
+      [ -n "$version" ] || version=$(license_checkout_commit "$dir")
+      [ -n "$version" ] || version="-"
+      if [ -z "$files" ]; then
+        for f in LICENSE LICENSE.TXT LICENSE.txt src/LICENSE.TXT src/LICENSE COPYING; do [ -f "$dir/$f" ] && { files="$dir/$f"; break; }; done
+      else
+        files=$(for f in $files; do case "$f" in //*) echo "${f#//}" ;; *) echo "$dir/$f" ;; esac; done | tr '\n' ' ')
+      fi
+      [ -n "$license" ] || license="-" ;;
+  esac
+  printf 'component %s\nname %s\nversion %s\nlicense %s\nhow %s\n' "$dir" "$name" "$version" "$license" "$how"
+  [ -n "${files// /}" ] || printf 'license-file -\n'
+  for f in $files; do
+    [ -f "$f" ] || die "licenses: $dir's license file $f does not exist"
+    printf 'license-file %s %s\n' "$f" "$($SHA256 "$f" | cut -c1-64)"
+    printf '%s\n' "$f" >> "$files_list"
+  done
+  echo
+}
+
+step_licenses() {
+  check_stop licenses
+  cd "$V8"
+  local out_file="${LICENSES_OUT:-$V8/$OUT/LICENSES.txt}" work n=0 graphs="" made=() args=() a d how
+  work=$(mktemp -d)
+  : > "$work/graphs"
+  if [ -f "$OUT/build.ninja" ]; then
+    # This build's own graph.
+    graphs="$OUT"
+    printf 'graph %s %s\n' "$($SHA256 "$OUT/args.gn" | cut -c1-12)" "$(grep -E '^(target_os|target_cpu) ' "$OUT/args.gn" | tr '\n' ' ' | sed 's/ *$//')" >> "$work/graphs"
+  elif [ -z "${LICENSE_ARGS:-}" ]; then
+    for a in "$OUT/args.gn" "$DEST/args.gn"; do [ -s "$a" ] && { args+=("$a"); break; }; done
+  fi
+  for a in ${LICENSE_ARGS:-}; do args+=("$a"); done
+  for a in ${args[@]+"${args[@]}"}; do
+    [ -s "$a" ] || die "licenses: no arguments file $a"
+    n=$((n + 1)); d="out/licenses-$n"; rm -rf "$d"; mkdir -p "$d"; made+=("$d")
+    # The sysroot picks the headers a compile reads, not a target's deps, and a host describing another
+    # CPU's graph may not hold that CPU's sysroot (GN asserts it exists): none for the description.
+    { grep -v -e '^#' -e '^use_sysroot' "$a"; [ "$HOST_OS" != linux ] || echo "use_sysroot = false"; } > "$d/args.gn"
+    "buildtools/$GN_DIR/gn" gen "$d" > "$work/gn-gen-$n.txt" 2>&1 || { cat "$work/gn-gen-$n.txt"; die "licenses: gn gen $d (from $a) failed"; }
+    graphs="$graphs $d"
+    printf 'graph %s %s\n' "$($SHA256 "$a" | cut -c1-12)" "$(grep -E '^(target_os|target_cpu) ' "$a" | tr '\n' ' ' | sed 's/ *$//')" >> "$work/graphs"
+  done
+  [ -n "${graphs// /}" ] || die "licenses: no GN graph: no $OUT/build.ninja, no args.gn in $OUT or $DEST, no LICENSE_ARGS"
+  local links="${LICENSE_LINK_INPUTS:-}"
+  if [ -z "$links" ]; then
+    for a in "$OUT/d8-link-inputs.txt" "$DEST/d8-link-inputs.txt"; do [ -s "$a" ] && { links="$a"; break; }; done
+  fi
+  [ -n "$links" ] || die "licenses: no d8-link-inputs.txt (step rust writes it) in $OUT or $DEST, and no LICENSE_LINK_INPUTS"
+  for a in $links; do [ -s "$a" ] || die "licenses: no link inputs $a"; printf 'link %s %s\n' "$($SHA256 "$a" | cut -c1-12)" "$(grep -c '' "$a") inputs" >> "$work/graphs"; done
+  { for d in $graphs; do license_graph "$d"; done; license_linked $links; } | sort -u > "$work/found"
+  # Each component once: reached by the link first, then as a GN source, then as a GN dep.
+  awk '{ r = ($2 == "linked" ? 3 : $2 == "gn-source" ? 2 : 1); if (r > rank[$1]) { rank[$1] = r; how[$1] = $2 } } END { for (c in how) print c, how[c] }' "$work/found" | sort > "$work/components"
+  {
+    echo "# V8's license manifest: what the static archives Crane links bundle - each component, its version, its"
+    echo "# license and the full text of its license files. Written by scripts/build-v8-15.7.sh licenses (GitHub #493;"
+    echo "# that step's header says how it knows); tests/release/notices_test.zig holds THIRD_PARTY_NOTICES.md to it."
+    echo "# A V8 update writes it again and copies it to tools/release/engine_licenses.txt."
+    echo "v8 $V8_TAG $(git rev-parse HEAD)"
+    sort -u "$work/graphs"
+    echo
+    license_record . linked "$work/files"
+    while read -r d how; do license_record "$d" "$how" "$work/files"; done < "$work/components"
+    sort -u "$work/files" | while read -r f; do printf '%s %s\n' "$($SHA256 "$f" | cut -c1-64)" "$f"; done | sort -k1,1 -u | while read -r sum f; do
+      printf 'text %s %s\n' "$sum" "$f"
+      # Each line "| <line>" ("|" for an empty one), trailing white space off; a file whose last line has no
+      # newline still ends its own line.
+      awk '{ sub(/[[:space:]]+$/, ""); print ($0 == "" ? "|" : "| " $0) }' "$f"
+      printf 'end\n\n'
+    done
+  } > "$work/LICENSES.txt"
+  mkdir -p "$(dirname "$out_file")"
+  mv "$work/LICENSES.txt" "$out_file"
+  for d in ${made[@]+"${made[@]}"}; do rm -rf "$d"; done
+  rm -rf "$work"
+  log "licenses: $(grep -c '^component ' "$out_file") components, $(grep -c '^text ' "$out_file") license texts -> $out_file"
+}
+
 step_install() {
   check_stop install
   if [ "$V8_LINK" = dynamic ]; then
@@ -1007,6 +1229,8 @@ step_install() {
   cp "$OUT/args.gn" "$DEST/args.gn"
   tail -40 "$OUT/ninja.log.txt" > "$DEST/ninja-tail.txt"
   cp "$OUT/rust.txt" "$OUT/smoke.txt" "$OUT/system-libs.txt" "$OUT/d8-link-inputs.txt" "$OUT/d8-smoke.txt" "$DEST/"
+  [ -s "$OUT/LICENSES.txt" ] || die "install: no $OUT/LICENSES.txt: run step licenses first (THIRD_PARTY_NOTICES.md is held to it)"
+  cp "$OUT/LICENSES.txt" "$DEST/"
   {
     echo "V8 $V8_TAG ($(git rev-parse HEAD)) for $HOST_OS $TARGET_CPU, built $(date -u +%FT%TZ) on $(hostname) by scripts/build-v8-15.7.sh"
     echo "ICU: $(icu_major) (third_party/icu at this tag's DEPS, $(git -C third_party/icu rev-parse --short=12 HEAD 2> /dev/null || echo '?')); data linked in (icu_use_data_file = false, $(wc -c < third_party/icu/common/icudtl.dat | tr -d ' ') bytes of common/icudtl.dat)"
@@ -1047,7 +1271,7 @@ step_tarball() {
   else
     [ -s "$DEST/SHA256SUMS" ] || die "static build not installed at $DEST; run 'install' first"
     local items=() f
-    for f in out/static include libcxx icu system-libs.txt args.gn PROVENANCE SHA256SUMS; do
+    for f in out/static include libcxx icu system-libs.txt args.gn LICENSES.txt PROVENANCE SHA256SUMS; do
       [ -e "$DEST/$f" ] && items+=("$f")
     done
     tar -C "$DEST" -czf "$archive" "${items[@]}"
@@ -1068,13 +1292,13 @@ step_clean() {
   log "clean: checkout now $(du -sh "$V8_ROOT" | cut -f1); free $(df -Ph "$V8_ROOT" | awk 'NR == 2 {print $4}')"
 }
 
-[ "${#STEPS[@]}" -gt 0 ] || { sed -n '2,36p' "$0"; exit 2; }
+[ "${#STEPS[@]}" -gt 0 ] || { sed -n '2,41p' "$0"; exit 2; }
 mkdir -p "$V8_ROOT"
 echo "$$ $0 $*" > "$PIDFILE"
 for step in "${STEPS[@]}"; do
   case "$step" in
-    all) for s in deps checkout build rust verify smoke install; do "step_$s"; done ;;
-    deps|checkout|build|verify|rust|smoke|install|tarball|clean) "step_$step" ;;
+    all) for s in deps checkout build rust verify smoke licenses install; do "step_$s"; done ;;
+    deps|checkout|build|verify|rust|smoke|licenses|install|tarball|clean) "step_$step" ;;
     *) die "unknown step: $step" ;;
   esac
 done

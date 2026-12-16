@@ -64,6 +64,13 @@ typedef enum {
     CRANE_READY_COMPLETE = 2     /* the new document's load */
 } crane_readiness;
 
+/* ---- The library ------------------------------------------------------ */
+
+/* Crane's version: build.zig.zon's .version, as every version string Crane
+ * states (X.Y.Z, or X.Y.Z-dev between releases). A static string, never
+ * freed; callable before crane_process_init. */
+const char *crane_version(void);
+
 /* ---- The process ------------------------------------------------------ */
 
 typedef struct {

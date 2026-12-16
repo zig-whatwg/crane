@@ -27,6 +27,9 @@ pub const Handlers = struct {
     pub const Security = @import("security.zig");
     pub const Accessibility = @import("accessibility.zig");
     pub const WebAuthn = @import("webauthn.zig");
+    /// Crane's private, in-process-only method for its MCP server's
+    /// get_page_markdown (GitHub #465, [ruling md1-1]).
+    pub const Crane = @import("crane_content.zig");
 };
 
 /// What a page session keeps of its state across its renderer's crash (GH
