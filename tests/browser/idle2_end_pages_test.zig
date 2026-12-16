@@ -122,6 +122,33 @@ test "endPages ends a page with hundreds of busy tasks queued: none of them star
     try testing.expect(try endAndCount(host, &ticks) <= 1);
 }
 
+/// A timer whose callback runs at least 60 ms - past the 50 ms of a long
+/// animation frame (Long Animation Frames §3.2.1, dom.frame_timing
+/// .long_frame_threshold_ms) - says so, and never returns. The data: URL
+/// keeps each line break as %0A: the URL parser drops raw ones.
+const long_frame_page =
+    \\data:text/html,<script>setTimeout(()=>{console.log('tick');%0A
+    \\// wall-clock: lower bound: the callback must outlast a long animation frame's 50 ms, which load only lengthens%0A
+    \\const t0=performance.now();while(performance.now()-t0<60){}%0A
+    \\console.log('tick');for(;;){}},0)</script>
+;
+
+test "endPages ends a task whose script ran past a long animation frame: the Browser ends without a crash, its frame never queued" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const host = try BrowserHost.start(gpa.allocator(), .{});
+    defer host.stop();
+    var ticks: Ticks = .{};
+    // The second tick is logged 60 ms or more into the task, which then
+    // never returns: endPages kills it with the callback's script still on
+    // its frame's style and layout stack - a killed agent's checkpoint never
+    // finishes the pending script (HTML "perform a microtask checkpoint"
+    // step 8) - and the task's end then ends a frame of 60 ms or more.
+    try openCounting(host, &ticks, long_frame_page);
+    try waitForTicks(&ticks, 2);
+    try testing.expect(try endAndCount(host, &ticks) == 0);
+}
+
 test "endPages after the Browser has ended does nothing, and stop still returns" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
