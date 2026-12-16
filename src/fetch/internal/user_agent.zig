@@ -173,6 +173,148 @@ pub const full_version = crane_full_version;
 /// until one does, Crane states none ("").
 pub const platform_version = "";
 
+// ---- A host's user agent override of the client hints (CDP's
+// userAgentMetadata; GH #501). Crane's own values above are unchanged.
+
+/// The values UA-CH reports - navigator.userAgentData's and the Sec-CH-UA
+/// headers' - as one record: Blink's blink::UserAgentMetadata
+/// (third_party/blink/public/common/user_agent/user_agent_metadata.h), which
+/// Chrome 157's EmulationHandler::SetUserAgentOverride fills from CDP's
+/// Emulation.UserAgentMetadata
+/// (content/browser/devtools/protocol/emulation_handler.cc).
+pub const Metadata = struct {
+    brands: []const BrandVersion = &.{},
+    full_version_list: []const BrandVersion = &.{},
+    full_version: []const u8 = "",
+    platform: []const u8 = "",
+    platform_version: []const u8 = "",
+    architecture: []const u8 = "",
+    model: []const u8 = "",
+    mobile: bool = false,
+    bitness: []const u8 = "",
+    wow64: bool = false,
+    form_factors: []const []const u8 = &.{},
+
+    /// A copy of `self` whose every string and list `allocator` owns
+    /// (`destroy`).
+    pub fn clone(self: *const Metadata, allocator: std.mem.Allocator) std.mem.Allocator.Error!*Metadata {
+        const copy = try allocator.create(Metadata);
+        copy.* = .{ .mobile = self.mobile, .wow64 = self.wow64 };
+        errdefer copy.destroy(allocator);
+        copy.brands = try cloneBrands(allocator, self.brands);
+        copy.full_version_list = try cloneBrands(allocator, self.full_version_list);
+        copy.full_version = try allocator.dupe(u8, self.full_version);
+        copy.platform = try allocator.dupe(u8, self.platform);
+        copy.platform_version = try allocator.dupe(u8, self.platform_version);
+        copy.architecture = try allocator.dupe(u8, self.architecture);
+        copy.model = try allocator.dupe(u8, self.model);
+        copy.bitness = try allocator.dupe(u8, self.bitness);
+        const forms = try allocator.alloc([]const u8, self.form_factors.len);
+        @memset(forms, "");
+        copy.form_factors = forms;
+        for (self.form_factors, forms) |from, *to| to.* = try allocator.dupe(u8, from);
+        return copy;
+    }
+
+    /// Free a copy `clone` made.
+    pub fn destroy(self: *Metadata, allocator: std.mem.Allocator) void {
+        freeBrands(allocator, self.brands);
+        freeBrands(allocator, self.full_version_list);
+        for ([_][]const u8{ self.full_version, self.platform, self.platform_version, self.architecture, self.model, self.bitness }) |text| allocator.free(text);
+        for (self.form_factors) |form| allocator.free(form);
+        allocator.free(self.form_factors);
+        allocator.destroy(self);
+    }
+
+    fn cloneBrands(allocator: std.mem.Allocator, list: []const BrandVersion) std.mem.Allocator.Error![]const BrandVersion {
+        const out = try allocator.alloc(BrandVersion, list.len);
+        @memset(out, .{ .brand = "", .version = "" });
+        errdefer freeBrands(allocator, out);
+        for (list, out) |from, *to| {
+            to.brand = try allocator.dupe(u8, from.brand);
+            to.version = try allocator.dupe(u8, from.version);
+        }
+        return out;
+    }
+
+    fn freeBrands(allocator: std.mem.Allocator, list: []const BrandVersion) void {
+        for (list) |entry| {
+            allocator.free(entry.brand);
+            allocator.free(entry.version);
+        }
+        allocator.free(list);
+    }
+};
+
+const own_form_factors = [_][]const u8{form_factors};
+
+/// Crane's own metadata: the values above, as one record.
+pub const own_metadata: Metadata = .{
+    .brands = brands,
+    .full_version_list = full_version_list,
+    .full_version = full_version,
+    .platform = platform_name,
+    .platform_version = platform_version,
+    .architecture = architecture,
+    .model = model,
+    .mobile = mobile,
+    .bitness = bitness,
+    .wow64 = wow64,
+    .form_factors = &own_form_factors,
+};
+
+/// What a context whose user agent is overridden WITHOUT metadata reports:
+/// Blink's empty UserAgentMetadata - LocalDOMWindow::GetUserAgentMetadata
+/// takes `value_or(blink::UserAgentMetadata())` of the frame's, which
+/// InspectorEmulationAgent::ApplyUserAgentMetadataOverride sets to the
+/// override's metadata (none) whenever a user agent override is set. No
+/// brands, not mobile, every string empty.
+pub const empty_metadata: Metadata = .{};
+
+/// The metadata a context reports: Crane's own while its user agent is not
+/// overridden (`overridden` false), else the override's - or the empty
+/// metadata when the override carries none.
+pub fn reported(overridden: bool, override_metadata: ?*const Metadata) *const Metadata {
+    if (!overridden) return &own_metadata;
+    return override_metadata orelse &empty_metadata;
+}
+
+/// UA-CH 3.1's Sec-CH-UA (and Sec-CH-UA-Full-Version-List) value for
+/// `list`: a structured-field list of strings, each with its `v` parameter
+/// - none for an empty version, as Blink's SerializeBrandVersionList
+/// (user_agent_metadata.cc) leaves it out. OWNED.
+pub fn serializeBrandList(allocator: std.mem.Allocator, list: []const BrandVersion) std.mem.Allocator.Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    for (list, 0..) |entry, i| {
+        if (i > 0) try out.appendSlice(allocator, ", ");
+        try appendStructuredString(allocator, &out, entry.brand);
+        if (entry.version.len == 0) continue;
+        try out.appendSlice(allocator, ";v=");
+        try appendStructuredString(allocator, &out, entry.version);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+/// A structured-field string (RFC 8941 4.1.6): quoted, `"` and `\`
+/// escaped. Its characters are printable ASCII - CDP refuses any other
+/// (emulation_handler.cc ValidateClientHintString). OWNED.
+pub fn serializeString(allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try appendStructuredString(allocator, &out, text);
+    return out.toOwnedSlice(allocator);
+}
+
+fn appendStructuredString(allocator: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8) std.mem.Allocator.Error!void {
+    try out.append(allocator, '"');
+    for (text) |c| {
+        if (c == '"' or c == '\\') try out.append(allocator, '\\');
+        try out.append(allocator, c);
+    }
+    try out.append(allocator, '"');
+}
+
 /// What the tests expect of build.zig.zon's version, worked out here and not
 /// from the constants above: the token's major.minor, the brand's major and
 /// the full version's major.minor.patch.
@@ -240,4 +382,46 @@ test "appVersion is the user agent after Mozilla/" {
     try std.testing.expect(std.mem.startsWith(u8, default_user_agent, "Mozilla/"));
     try std.testing.expect(std.mem.endsWith(u8, default_user_agent, app_version));
     try std.testing.expect(std.mem.startsWith(u8, app_version, "5.0 "));
+}
+
+test "Crane's own metadata is the values Sec-CH-UA and navigator.userAgentData report" {
+    try std.testing.expectEqual(brands.ptr, own_metadata.brands.ptr);
+    try std.testing.expectEqualStrings(platform_name, own_metadata.platform);
+    try std.testing.expectEqualStrings(form_factors, own_metadata.form_factors[0]);
+    const header = try serializeBrandList(std.testing.allocator, own_metadata.brands);
+    defer std.testing.allocator.free(header);
+    try std.testing.expectEqualStrings(sec_ch_ua, header);
+    try std.testing.expectEqual(&own_metadata, reported(false, &empty_metadata));
+    try std.testing.expectEqual(&empty_metadata, reported(true, null));
+}
+
+test "an override's metadata: owned copies, and its brand list and strings serialized as structured fields" {
+    const allocator = std.testing.allocator;
+    const given: Metadata = .{
+        .brands = &.{ .{ .brand = "Not\\A\"Brand", .version = "8" }, .{ .brand = "Emu", .version = "" } },
+        .platform = "Android",
+        .mobile = true,
+        .form_factors = &.{ "Mobile", "Tablet" },
+    };
+    const copy = try given.clone(allocator);
+    defer copy.destroy(allocator);
+    try std.testing.expect(copy.brands.ptr != given.brands.ptr);
+    try std.testing.expectEqualStrings("Tablet", copy.form_factors[1]);
+    const header = try serializeBrandList(allocator, copy.brands);
+    defer allocator.free(header);
+    try std.testing.expectEqualStrings("\"Not\\\\A\\\"Brand\";v=\"8\", \"Emu\"", header);
+    const platform = try serializeString(allocator, copy.platform);
+    defer allocator.free(platform);
+    try std.testing.expectEqualStrings("\"Android\"", platform);
+    try std.testing.expect(reported(true, copy).mobile);
+}
+
+test "Metadata.clone frees what it copied when an allocation fails" {
+    const given: Metadata = .{ .brands = &.{.{ .brand = "B", .version = "1" }}, .full_version_list = &.{.{ .brand = "B", .version = "1.2.3.4" }}, .platform = "P", .form_factors = &.{"Desktop"} };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator, metadata: *const Metadata) !void {
+            const copy = try metadata.clone(allocator);
+            copy.destroy(allocator);
+        }
+    }.run, .{&given});
 }

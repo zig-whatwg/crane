@@ -32,6 +32,16 @@
             "command": "TZ=America/New_York date '+Current time: %a %b %-d %Y, %-I:%M %p %Z' && date -u '+(%H:%M UTC)'"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "zig run --cache-dir \"$HOME/Library/Caches/crane-guard-cache\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/crane_guard.zig\" -- userprompt",
+            "timeout": 120,
+            "statusMessage": "crane_guard"
+          }
+        ]
       }
     ]
   },

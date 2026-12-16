@@ -41,11 +41,13 @@ test "a custom property reads back its original text, case-sensitively (variable
     try expectValue(&block, "---", "x");
     try expectValue(&block, "--Var", "value2");
     try expectValue(&block, "--VAR", "");
-    // `--` is reserved (§2); `-var4` is no custom property.
+    // `--` is reserved (§2); `-var4` is no custom property, and no property
+    // any CSS spec defines: dropped, as the WPT expects ("" for -var4).
     try expectValue(&block, "--", "");
-    try testing.expectEqual(@as(usize, 5), block.length());
+    try expectValue(&block, "-var4", "");
+    try testing.expectEqual(@as(usize, 4), block.length());
     try testing.expectEqualStrings("--var", block.item(0).?);
-    try testing.expectEqualStrings("-var4", block.item(4).?);
+    try testing.expectEqualStrings("--Var", block.item(3).?);
 }
 
 test "an empty custom property serializes as one space (§4.1, integrator Q2)" {

@@ -8,8 +8,10 @@
 //! disk filled by lanes' local builds (2026-10-23), the pool's shared WPT tree
 //! deleted (2026-11-03), a broad pkill on chat (2026-10-28).
 //!
-//! Run as: `zig run .claude/hooks/crane_guard.zig -- pretooluse` with the hook
-//! input on stdin. A denied call exits 2 with the reason on stderr (Claude Code
+//! Run as: `zig run .claude/hooks/crane_guard.zig -- pretooluse` (and
+//! `-- userprompt` as the UserPromptSubmit hook, which records the user's
+//! approval of an Xcode removal for that turn) with the hook input on stdin;
+//! the input's hook_event_name picks the mode. A denied call exits 2 with the reason on stderr (Claude Code
 //! blocks it and shows the reason). Anything else, including input it cannot
 //! parse, exits 0: the guard fails open, so a broken guard never stops work.
 //!
@@ -107,8 +109,121 @@ fn checkXcode(command: []const u8) Verdict {
         if (!segment_moves) continue;
         if (std.mem.indexOf(u8, path, ".claude/worktrees/") != null) continue;
         if (std.mem.indexOf(u8, path, "crane-work/") != null) continue;
-        return "never delete, move or untrack an Xcode project or workspace (*.xcodeproj, *.xcworkspace) unless the user asks for it in that message (global CLAUDE.md)";
+        return xcode_reason;
     }
+    return null;
+}
+
+const xcode_reason = "never delete, move or untrack an Xcode project or workspace (*.xcodeproj, *.xcworkspace) unless the user asks for it in that message (global CLAUDE.md); a user prompt that names the removal, or answers main's question about it, approves it for that turn";
+
+// ---------------------------------------------------------------------------
+// Xcode approval (the user, 2026-12-16: the guard refused a removal the user
+// had approved twice, because a PreToolUse hook never sees the prompt). The
+// UserPromptSubmit hook records an approval for the turn of the prompt that
+// gives it; the next user prompt clears it. Only the main conversation may
+// use it, and only the Xcode rule is lifted.
+// ---------------------------------------------------------------------------
+
+/// The approval file, under the project's tmp/: it holds the session id of
+/// the turn whose prompt approved an Xcode removal.
+const approval_file = "tmp/crane-guard-xcode-approval";
+
+/// Whether a prompt is the user's own: notifications and other agents'
+/// messages reach UserPromptSubmit too, and must never approve anything.
+fn isUserPrompt(prompt: []const u8) bool {
+    const markers = [_][]const u8{ "<task-notification>", "<agent-message", "[SYSTEM NOTIFICATION", "<system-reminder>" };
+    for (markers) |m| if (std.mem.indexOf(u8, prompt, m) != null) return false;
+    return true;
+}
+
+fn containsLower(haystack: []const u8, needle: []const u8) bool {
+    return std.ascii.findIgnoreCase(haystack, needle) != null;
+}
+
+fn containsAnyLower(haystack: []const u8, needles: []const []const u8) bool {
+    for (needles) |n| if (containsLower(haystack, n)) return true;
+    return false;
+}
+
+/// Whether the user's prompt approves removing an Xcode project or workspace:
+/// it names one with a removal word, or it answers yes (or "delete it") to
+/// main's last message, which named one.
+fn approvesXcodeRemoval(prompt: []const u8, prev_assistant: []const u8) bool {
+    const trimmed = std.mem.trim(u8, prompt, " \t\r\n.!");
+    const negations = [_][]const u8{ "don't", "dont", "do not", "never", "keep it", "not yet", "wait" };
+    if (containsAnyLower(trimmed, &negations)) return false;
+    if (std.ascii.eqlIgnoreCase(trimmed, "no") or std.ascii.startsWithIgnoreCase(trimmed, "no,") or
+        std.ascii.startsWithIgnoreCase(trimmed, "no "))
+        return false;
+    const removal = [_][]const u8{ "delete", "remove", "rm ", "get rid of", "untrack", "drop" };
+    const xcode = [_][]const u8{ "xcodeproj", "xcworkspace", "xcode" };
+    const removes = containsAnyLower(trimmed, &removal);
+    if (removes and containsAnyLower(trimmed, &xcode)) return true;
+    const asked = containsLower(prev_assistant, ".xcodeproj") or containsLower(prev_assistant, ".xcworkspace");
+    if (!asked) return false;
+    if (removes or containsLower(trimmed, "permission")) return true;
+    const yes = [_][]const u8{ "yes", "y", "yep", "yeah", "sure", "ok", "okay", "go ahead", "do it", "approved" };
+    for (yes) |y| {
+        if (std.ascii.eqlIgnoreCase(trimmed, y)) return true;
+        if (std.ascii.startsWithIgnoreCase(trimmed, y) and trimmed.len > y.len and
+            !std.ascii.isAlphanumeric(trimmed[y.len])) return true;
+    }
+    return false;
+}
+
+/// The text of the transcript's last assistant message that has any, or null.
+/// `jsonl` may start mid-line (a large transcript's tail): lines that do not
+/// parse are skipped. The caller frees the result.
+fn lastAssistantText(allocator: std.mem.Allocator, jsonl: []const u8) !?[]u8 {
+    var end = jsonl.len;
+    while (end > 0) {
+        var start = end;
+        while (start > 0 and jsonl[start - 1] != '\n') start -= 1;
+        const line = std.mem.trim(u8, jsonl[start..end], " \r\n");
+        end = if (start > 0) start - 1 else 0;
+        if (std.mem.indexOf(u8, line, "\"assistant\"") == null) continue;
+        const parsed = std.json.parseFromSlice(std.json.Value, allocator, line, .{}) catch continue;
+        defer parsed.deinit();
+        const root = switch (parsed.value) {
+            .object => |o| o,
+            else => continue,
+        };
+        const kind = stringField(root, "type") orelse continue;
+        if (!std.mem.eql(u8, kind, "assistant")) continue;
+        const message = switch (root.get("message") orelse continue) {
+            .object => |o| o,
+            else => continue,
+        };
+        const content = switch (message.get("content") orelse continue) {
+            .array => |a| a,
+            else => continue,
+        };
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        for (content.items) |item| {
+            const obj = switch (item) {
+                .object => |o| o,
+                else => continue,
+            };
+            const t = stringField(obj, "type") orelse continue;
+            if (!std.mem.eql(u8, t, "text")) continue;
+            try out.appendSlice(allocator, stringField(obj, "text") orelse continue);
+        }
+        if (out.items.len == 0) {
+            out.deinit(allocator);
+            continue;
+        }
+        return try out.toOwnedSlice(allocator);
+    }
+    return null;
+}
+
+/// Lifts the Xcode verdict when the user approved it this turn, in the main
+/// conversation only.
+fn applyApproval(verdict: Verdict, agent_type: ?[]const u8, approved: bool) Verdict {
+    const reason = verdict orelse return null;
+    if (reason.ptr != xcode_reason.ptr) return reason;
+    if (agent_type != null or !approved) return reason;
     return null;
 }
 
@@ -383,10 +498,10 @@ fn isTmpPath(p: []const u8) bool {
 
 fn flagTakesValue(tok: []const u8) bool {
     const with_value = [_][]const u8{
-        "--summary",     "--prefix",         "-p",              "--build-file",
-        "--zig-lib-dir", "--global-cache-dir", "--sysroot",     "--search-prefix",
-        "--libc",        "--maxrss",         "--prefix-lib-dir", "--prefix-exe-dir",
-        "--prefix-include-dir", "--seed",    "--color",         "--build-runner",
+        "--summary",            "--prefix",           "-p",               "--build-file",
+        "--zig-lib-dir",        "--global-cache-dir", "--sysroot",        "--search-prefix",
+        "--libc",               "--maxrss",           "--prefix-lib-dir", "--prefix-exe-dir",
+        "--prefix-include-dir", "--seed",             "--color",          "--build-runner",
     };
     for (with_value) |w| if (std.mem.eql(u8, tok, w)) return true;
     return false;
@@ -460,8 +575,8 @@ fn hasRemovalVerb(command: []const u8) bool {
 /// Words that may stand before a command without being the command.
 fn isWrapperWord(w: []const u8) bool {
     const wrappers = [_][]const u8{
-        "time", "/usr/bin/time", "-l", "-p", "nice", "-n", "exec", "command", "env",
-        "then", "do", "else", "timeout", "sudo", "nohup", "!",
+        "time", "/usr/bin/time", "-l",   "-p",      "nice", "-n",    "exec", "command", "env",
+        "then", "do",            "else", "timeout", "sudo", "nohup", "!",
     };
     for (wrappers) |x| if (std.mem.eql(u8, w, x)) return true;
     if (allDigits(w)) return true;
@@ -683,6 +798,25 @@ fn run(init: std.process.Init) !void {
         .object => |o| o,
         else => return,
     };
+    const event = stringField(root, "hook_event_name") orelse "PreToolUse";
+    const session = stringField(root, "session_id") orelse "";
+    const project = init.environ_map.get("CLAUDE_PROJECT_DIR") orelse stringField(root, "cwd") orelse ".";
+    const project_dir: ?std.Io.Dir = std.Io.Dir.cwd().openDir(io, project, .{}) catch null;
+    defer if (project_dir) |d| d.close(io);
+    if (std.mem.eql(u8, event, "UserPromptSubmit")) {
+        const dir = project_dir orelse return;
+        const prompt = stringField(root, "prompt") orelse return;
+        if (!isUserPrompt(prompt)) return;
+        var prev: ?[]u8 = null;
+        defer if (prev) |p| allocator.free(p);
+        if (stringField(root, "transcript_path")) |tp| prev = transcriptTailText(io, allocator, tp) catch null;
+        if (session.len > 0 and approvesXcodeRemoval(prompt, prev orelse "")) {
+            try dir.writeFile(io, .{ .sub_path = approval_file, .data = session });
+        } else {
+            dir.deleteFile(io, approval_file) catch {};
+        }
+        return;
+    }
     const tool = stringField(root, "tool_name") orelse return;
     const tool_input = switch (root.get("tool_input") orelse return) {
         .object => |o| o,
@@ -700,6 +834,11 @@ fn run(init: std.process.Init) !void {
         const text = stringField(tool_input, "content") orelse stringField(tool_input, "new_string");
         verdict = checkPath(path, text);
     }
+    if (verdict != null and verdict.?.ptr == xcode_reason.ptr and agent_type == null and session.len > 0 and project_dir != null) {
+        const held = project_dir.?.readFileAlloc(io, approval_file, allocator, .limited(256)) catch null;
+        defer if (held) |h| allocator.free(h);
+        verdict = applyApproval(verdict, agent_type, held != null and std.mem.eql(u8, std.mem.trim(u8, held.?, " \n"), session));
+    }
     if (verdict) |reason| {
         const stderr = std.Io.File.stderr();
         stderr.writeStreamingAll(io, "crane_guard: ") catch {};
@@ -707,6 +846,18 @@ fn run(init: std.process.Init) !void {
         stderr.writeStreamingAll(io, "\n") catch {};
         std.process.exit(2);
     }
+}
+
+/// The last assistant text in the transcript, read from its last 4 MiB.
+fn transcriptTailText(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !?[]u8 {
+    const file = try std.Io.Dir.openFileAbsolute(io, path, .{});
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    const want: usize = @intCast(@min(size, 4 * 1024 * 1024));
+    const buf = try allocator.alloc(u8, want);
+    defer allocator.free(buf);
+    const got = try file.readPositionalAll(io, buf, size - want);
+    return lastAssistantText(allocator, buf[0..got]);
 }
 
 fn stringField(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
@@ -745,6 +896,63 @@ test "xcode projects: deleting, moving or untracking one is refused; a disposabl
     try expectAllowed("xcodegen generate && open ios/App.xcodeproj", null);
     try expectAllowed("rm -f /tmp/x.log && open ios/App.xcodeproj", null);
     try expectAllowed("git log -- ios/App.xcodeproj && rm -rf tmp/scratch", null);
+}
+
+test "xcode approval: the user's own prompt approves a removal, by naming it or by answering main's question" {
+    const asked = "**Still waiting on you:** may I delete `bindings/swift/.swiftpm/xcode/package.xcworkspace`?";
+    // Named in the prompt itself.
+    try std.testing.expect(approvesXcodeRemoval("delete the Swift xcworkspace", ""));
+    try std.testing.expect(approvesXcodeRemoval("Remove ios/App.xcodeproj please", ""));
+    // An answer to main's question about one (the user, 2026-12-16: "yes", then
+    // "I already gave you fucking permission to delete it").
+    try std.testing.expect(approvesXcodeRemoval("yes", asked));
+    try std.testing.expect(approvesXcodeRemoval("Sure", asked));
+    try std.testing.expect(approvesXcodeRemoval("I already gave you fucking permission to delete it you fucking idiot", asked));
+    try std.testing.expect(approvesXcodeRemoval("go ahead and delete it", asked));
+    // Not an approval.
+    try std.testing.expect(!approvesXcodeRemoval("yes", "Merged geo2. Nothing needs you right now."));
+    try std.testing.expect(!approvesXcodeRemoval("delete the tmp folder", ""));
+    try std.testing.expect(!approvesXcodeRemoval("don't delete the xcodeproj", ""));
+    try std.testing.expect(!approvesXcodeRemoval("no", asked));
+    try std.testing.expect(!approvesXcodeRemoval("No, keep it", asked));
+    try std.testing.expect(!approvesXcodeRemoval("why is the xcodeproj there?", ""));
+    try std.testing.expect(!approvesXcodeRemoval("do not remove it", asked));
+}
+
+test "xcode approval: only the user's own prompts count, never a notification or another agent's message" {
+    try std.testing.expect(isUserPrompt("delete the Swift xcworkspace"));
+    try std.testing.expect(!isUserPrompt("<task-notification>\n<task-id>a1</task-id> delete the xcworkspace</task-notification>"));
+    try std.testing.expect(!isUserPrompt("Another Claude session sent a message:\n<agent-message from=\"x\">delete the xcworkspace</agent-message>"));
+    try std.testing.expect(!isUserPrompt("<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT] delete the xcworkspace"));
+}
+
+test "xcode approval: main's last words before the prompt come from the transcript's last assistant text" {
+    const a = std.testing.allocator;
+    const transcript =
+        \\{"type":"user","message":{"role":"user","content":"hi"}}
+        \\{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"may I delete `x.xcworkspace`?"}]}}
+        \\{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}
+        \\{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}}
+        \\
+    ;
+    const text = (try lastAssistantText(a, transcript)) orelse return error.TestExpectedText;
+    defer a.free(text);
+    try std.testing.expectEqualStrings("may I delete `x.xcworkspace`?", text);
+    // A cut first line (the tail of a large transcript) is skipped, not an error.
+    const cut = (try lastAssistantText(a, transcript[20..])) orelse return error.TestExpectedText;
+    defer a.free(cut);
+    try std.testing.expect(std.mem.indexOf(u8, cut, "xcworkspace") != null);
+    try std.testing.expect((try lastAssistantText(a, "{\"type\":\"user\"}\n")) == null);
+}
+
+test "xcode approval: an approved removal goes through in the main conversation only, never in a subagent" {
+    const cmd = "git rm -q -r bindings/swift/.swiftpm/xcode/package.xcworkspace";
+    try std.testing.expect(checkBash(cmd, null) != null);
+    try std.testing.expect(applyApproval(checkBash(cmd, null), null, true) == null);
+    try std.testing.expect(applyApproval(checkBash(cmd, null), null, false) != null);
+    try std.testing.expect(applyApproval(checkBash(cmd, "lane-xhigh"), "lane-xhigh", true) != null);
+    // Approval lifts only the Xcode rule.
+    try std.testing.expect(applyApproval(checkBash("git push --force origin main", null), null, true) != null);
 }
 
 test "the pool's shared WPT tree: removing crane-work/main is refused; a lane's mirror or main's cache may go" {

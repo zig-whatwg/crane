@@ -127,6 +127,7 @@ pub fn installHooks() void {
     // The select element's reset algorithm is this file's, as the rest of
     // the selection model is: installed before any option exists.
     controls.install(.{ .is = &isSelectElement, .reset = &resetSelect, .selected_index = &selectedIndex, .set_selected_index = &setSelectedIndex, .pick_option = &pickOption, .selection_invariant = &selectionInvariant });
+    controls.install(.{ .is = &isOptionElement, .set_option_selectedness = &setSelectednessAlone });
     @import("dom").teardown_sweeps.install(.element_types, &cleanupAllRemainingInternal);
     dom.attribute_change_steps.install("option", &optionAttributeChanged);
     dom.attribute_change_steps.install("select", &selectAttributeChanged);
@@ -251,6 +252,20 @@ const ownerSelect = @import("html").forms.select_picker.ownerSelect;
 /// What an option says about itself, before the select's reset algorithm.
 fn isSelectElement(element: *runtime.Instance) bool {
     return element.stateAs(interfaces.HTMLSelectElement.State) != null;
+}
+
+fn isOptionElement(element: *runtime.Instance) bool {
+    return element.stateAs(State) != null;
+}
+
+/// dom.form_controls, for option elements: set `option`'s selectedness to
+/// `selected` and leave its dirtiness - the Option() legacy factory
+/// function's step 6 (HTML 4.10.10), which the `selected` setter cannot do:
+/// it makes the option dirty, so a later `selected` content attribute change
+/// would no longer reach its selectedness (option-element-constructor.html,
+/// "does not set dirtiness"; Chrome, Firefox and Safari 11/11).
+fn setSelectednessAlone(option: *runtime.Instance, selected: bool) anyerror!void {
+    try writeSelection(option, selected, null, null);
 }
 
 /// dom.form_controls, for select elements: "The reset algorithm for a select

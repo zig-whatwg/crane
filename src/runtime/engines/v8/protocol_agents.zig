@@ -531,8 +531,25 @@ pub fn nudgeable(isolate: *ffi.Isolate) bool {
 /// Whether `createAgent` entered `isolate` for its agent's life
 /// (`AgentRecord.entered_for_life`): `destroyAgent` exits it last.
 pub fn enteredForLife(isolate: *ffi.Isolate) bool {
-    const record = recordOf(isolate) orelse return false;
+    // Asked by destroyAgent, the agent's end: an end begun before it
+    // (`forgetAgent`) hides nothing from it (`endingRecordOf`).
+    const record = endingRecordOf(isolate) orelse return false;
     return record.entered_for_life;
+}
+
+/// The record of the agent whose isolate this is, whether or not its end
+/// has begun (`AgentRecord.ending`); null for an isolate createAgent did not
+/// make, or whose record `removeAgent` took out. For the agent's END alone
+/// (destroyAgent, endAgent), which must find everything the record holds
+/// whoever began the end: `recordOf` hides an ending agent from everything
+/// else, and when the end itself used it after its own first step had run
+/// (agents.forgetAgent), it skipped all the record's cleanup -
+/// memory_limit.uninstall among it - and removeAgent freed the record with
+/// V8's callbacks still holding it (GH #526).
+fn endingRecordOf(isolate: *ffi.Isolate) ?*AgentRecord {
+    std.Io.Threaded.mutexLockUncancelable(&agents_lock);
+    defer std.Io.Threaded.mutexUnlock(&agents_lock);
+    return agents.get(isolate);
 }
 
 /// The record of the agent whose isolate this is, from the agent registry
@@ -1118,7 +1135,10 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
 pub fn endAgent(agent: *Agent) void {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     ffi.v8_Isolate_CloseForegroundTasks(isolate);
-    const record = recordOf(isolate);
+    // The record whether or not the end began before this (`forgetAgent`,
+    // which this repeats as a no-op): what it holds ends here either way
+    // (`endingRecordOf`; GH #526).
+    const record = endingRecordOf(isolate);
     const allocator = if (record) |r| r.allocator else allocatorOf(isolate);
     const shadow_realms = if (record) |r| r.shadow_realms else null;
     const pattern_matcher = if (record) |r| r.pattern_matcher else null;
@@ -2005,6 +2025,13 @@ fn removeAgent(isolate: *ffi.Isolate) void {
         break :blk kv.value;
     };
     invariant.assert(record.ending, @src());
+    // V8 holds the record as the data of the memory limit's near-heap-limit
+    // callback and collection epilogue until memory_limit.uninstall takes
+    // them off: freed with them on, the end's own last collections run the
+    // epilogue on freed memory (GH #526: a worker's object written over, the
+    // cage budget's count underflowed). Corruption in any build, so checked
+    // in every build.
+    if (record.memory_limit.installed) std.debug.panic("removeAgent: the agent's record would be freed with its memory-limit callbacks still on its isolate (memory_limit.uninstall did not run)", .{});
     const alloc = record.allocator;
     @import("protocol_worlds.zig").endAgent(isolate, &record.worlds);
     protocol_modules.endAgent(&record.modules, alloc);

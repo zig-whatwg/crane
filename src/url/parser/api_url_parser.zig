@@ -96,7 +96,21 @@ pub fn encodingParseAndSerializeAgainstRecord(
     base: ?*const URLRecord,
     encoding: *const basic_parser.Encoding,
 ) error{OutOfMemory}!?[]const u8 {
-    var record = basic_parser.parseWithEncoding(allocator, input, base, encoding) catch |err| switch (err) {
+    // HTML encoding-parse hands the URL parser a string - an attribute's
+    // value, a DOMString, which Crane holds as WTF-8 - and "the basic URL
+    // parser takes a scalar value string input" (URL 4.4): Infra's
+    // conversion makes each lone surrogate (ED A0..BF xx) U+FFFD, as Chrome,
+    // Firefox and Safari encode it (html/infrastructure/urls/resolving-urls/
+    // query-encoding/lone-surrogates.sub.html). Not in the basic parser
+    // itself: a byte sequence it is given (a `Location` header value) keeps
+    // its bytes, as Chrome escapes them.
+    var scalar: ?[]u8 = null;
+    defer if (scalar) |bytes| allocator.free(bytes);
+    if (std.mem.indexOfScalar(u8, input, 0xED) != null) {
+        scalar = try allocator.dupe(u8, input);
+        infra.string.replaceLoneSurrogatesWtf8(scalar.?);
+    }
+    var record = basic_parser.parseWithEncoding(allocator, scalar orelse input, base, encoding) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return null,
     };
