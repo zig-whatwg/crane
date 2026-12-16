@@ -5,7 +5,7 @@
 
 **Why**: Before #511 the HTML headless renderer was off: offsetHeight, getBoundingClientRect and checkVisibility answered 0, 0x0 and `true` for every element. `assert_equals(a.bottom, b.bottom)` held for any two elements. Main's checkVisibility always returned true, so "the picker's option is visible" held as well.
 
-**What Happened**: The early FULL A/B of #511 gained 1,255 subtests and cut blocking files from 408 to 275. It also lost 9 PASSes, all of this kind:
+**What Happened**: The early FULL A/B of #511 gained well over a thousand upstream subtests and cut the blocking files by more than a hundred. It also lost 9 PASSes, all of this kind:
 - span-limits.html compares a rowspan cell's bottom with the last row's (table layout, phase 3: ruled);
 - delete-to-make-editing-host-empty and editing-host-with-only-out-of-flow-child compare an empty editing host's height with a filled one (Blink's HasLineIfEmpty: fixed);
 - select-pseudo-open-* call checkVisibility() on options of an open customizable select (the select was laid out as a replaced box, so its options had no box: fixed);
