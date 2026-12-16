@@ -221,60 +221,74 @@ const RefusedPort = struct {
 };
 
 /// A server of another process's on a fixed port, answering every request
-/// 200 "ok".
+/// 200 "ok". Bound with SO_REUSEADDR alone, so a re-run binds the port
+/// through the last run's TIME_WAITs; never SO_REUSEPORT (what
+/// std.Io.net's `reuse_address` also sets): with it a parallel process's
+/// squatter shares the port, and the kernel may hand this one's wake-up
+/// connection to the other's accept - its stop then waits forever (a stress
+/// of six launchers at once timed out 5 runs in 600 on Linux, 37 on macOS).
 const Squatter = struct {
-    server: std.Io.net.Server,
+    fd: std.c.fd_t,
     port: u16,
     thread: std.Thread,
     stopping: std.atomic.Value(bool) = .init(false),
 
     fn start(self: *Squatter, port: u16) !void {
-        const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(port) };
-        // SO_REUSEADDR: a re-run binds the port through the last run's
-        // TIME_WAITs (without it the launcher's re-runs were skipped).
-        self.* = .{ .server = try address.listen(std.testing.io, .{ .reuse_address = true }), .port = port, .thread = undefined };
-        errdefer self.server.deinit(std.testing.io);
+        const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+        if (fd < 0) return error.SocketFailed;
+        errdefer _ = std.c.close(fd);
+        const one: c_int = 1;
+        if (std.c.setsockopt(fd, std.c.SOL.SOCKET, std.c.SO.REUSEADDR, &one, @sizeOf(c_int)) != 0) return error.SetsockoptFailed;
+        var address = loopback(port);
+        if (std.c.bind(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) != 0) return error.AddressInUse;
+        if (std.c.listen(fd, 16) != 0) return error.ListenFailed;
+        self.* = .{ .fd = fd, .port = port, .thread = undefined };
         self.thread = try std.Thread.spawn(.{}, serve, .{self});
     }
 
+    fn loopback(port: u16) std.c.sockaddr.in {
+        return .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7f000001) };
+    }
+
     fn serve(self: *Squatter) void {
-        const io = std.testing.io;
         while (true) {
-            const stream = self.server.accept(io) catch return;
-            defer stream.close(io);
+            const connection = std.c.accept(self.fd, null, null);
+            if (connection < 0) {
+                if (self.stopping.load(.acquire)) return;
+                continue;
+            }
+            defer _ = std.c.close(connection);
             if (self.stopping.load(.acquire)) return;
-            var in_buf: [4096]u8 = undefined;
-            var reader = stream.reader(io, &in_buf);
-            while (std.mem.indexOf(u8, reader.interface.buffered(), "\r\n\r\n") == null) reader.interface.fillMore() catch break;
-            var out_buf: [0]u8 = .{};
-            var writer = stream.writer(io, &out_buf);
-            writer.interface.writeAll("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok") catch {};
-            writer.interface.flush() catch {};
+            var buf: [4096]u8 = undefined;
+            var len: usize = 0;
+            while (len < buf.len and std.mem.indexOf(u8, buf[0..len], "\r\n\r\n") == null) {
+                const n = std.c.read(connection, buf[len..].ptr, buf.len - len);
+                if (n <= 0) break;
+                len += @intCast(n);
+            }
+            const answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+            _ = std.c.write(connection, answer.ptr, answer.len);
         }
     }
 
-    /// Wake the accept with a connection of its own, join, close.
+    /// Wake the accept with a connection of its own - the port is this
+    /// squatter's alone, so it lands there - join, close.
     fn stop(self: *Squatter) void {
-        const io = std.testing.io;
         self.stopping.store(true, .release);
-        const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(self.port) };
         // As LoopbackListener.stop: a host short of ephemeral ports frees
-        // them as their TIME_WAITs end, so that is retried; the thread in
-        // accept() must be woken before the join.
+        // them as their TIME_WAITs end, so that is retried.
+        var address = loopback(self.port);
         var attempt: u32 = 0;
-        const wake = while (true) : (attempt += 1) {
-            break address.connect(io, .{ .mode = .stream }) catch |err| switch (err) {
-                error.ConnectionResetByPeer => null,
-                else => {
-                    if (attempt >= 6000) std.debug.panic("Squatter.stop: cannot wake the accept thread: {t}", .{err});
-                    std.Io.sleep(io, .fromMilliseconds(10), .awake) catch {};
-                    continue;
-                },
-            };
+        const wake: std.c.fd_t = while (true) : (attempt += 1) {
+            const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+            if (fd >= 0 and std.c.connect(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) == 0) break fd;
+            if (fd >= 0) _ = std.c.close(fd);
+            if (attempt >= 6000) std.debug.panic("Squatter.stop: cannot wake the accept thread", .{});
+            std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
         };
         self.thread.join();
-        if (wake) |w| w.close(io);
-        self.server.deinit(io);
+        _ = std.c.close(wake);
+        _ = std.c.close(self.fd);
     }
 };
 
