@@ -475,6 +475,42 @@ CRANE_C_CASE(events_window_open_then_popup_tab) {
     return 0;
 }
 
+/* The TAB_CREATED of the tab `script` (run with a user gesture in a tab of
+ * the server's /page) makes: its url is where its first navigation goes,
+ * the server's `path`. */
+static int popup_names_its_url(crane_c_test *t, const char *script, const char *path) {
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    size_t from = crane_c_event_count(events);
+    char json[256];
+    CHECK_OK(crane_c_eval(b, tab, script, CRANE_EVAL_USER_ACTIVATION, json, sizeof json));
+    size_t created = 0;
+    WAIT_AT(created, events, CRANE_EVENT_TAB_CREATED, 0, from);
+    crane_c_event e = crane_c_event_at(events, created);
+    CHECK(e.created_by_web_content);
+    char url[128];
+    CHECK_STR(e.url, crane_c_server_url(server, path, url, sizeof url));
+    return 0;
+}
+
+CRANE_C_CASE(events_tab_created_names_a_popups_url) {
+    /* window.open(): the window open steps' urlRecord. */
+    return popup_names_its_url(t, "void window.open('/a')", "/a");
+}
+
+CRANE_C_CASE(events_tab_created_names_a_links_url) {
+    /* A hyperlink whose target names no navigable: "the rules for choosing
+     * a navigable" make a new top-level traversable, which then navigates
+     * to the link's URL. */
+    return popup_names_its_url(t,
+                               "const a = document.createElement('a'); a.href = '/b'; a.target = '_blank';"
+                               " document.body.append(a); a.click(); 1",
+                               "/b");
+}
+
 /* Navigate `tab` to the server's /a then /b, traverse back, and answer
  * the index of the traversal's NAVIGATION_COMMITTED. */
 static int back_from_b(crane_c_test *t, crane_c_server *server, crane_c_events *events, crane_browser_t *b,

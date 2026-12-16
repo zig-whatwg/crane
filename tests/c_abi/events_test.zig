@@ -7,6 +7,8 @@ const run = @import("c_case.zig").run;
 
 extern fn crane_c_case_events_tab_created_and_destroyed(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_tab_created_names_its_first_url(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_events_tab_created_names_a_popups_url(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_events_tab_created_names_a_links_url(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_navigation_milestones_in_order(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_navigation_by_the_document(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_events_frame_created_and_destroyed(why: [*]u8, len: usize) c_int;
@@ -29,10 +31,18 @@ test "TAB_CREATED and TAB_DESTROYED, with struct_size, the context and the opene
 }
 
 test "TAB_CREATED names the URL the tab's first navigation goes to" {
-    // Waits for GitHub #535: TAB_CREATED's url is always about:blank.
-    // When it is fixed: try run(&crane_c_case_events_tab_created_names_its_first_url);
-    _ = &crane_c_case_events_tab_created_names_its_first_url;
-    return error.SkipZigTest;
+    // GitHub #535: TAB_CREATED's url was always about:blank.
+    try run(&crane_c_case_events_tab_created_names_its_first_url);
+}
+
+test "TAB_CREATED names a popup's URL: window.open()'s" {
+    // GitHub #535.
+    try run(&crane_c_case_events_tab_created_names_a_popups_url);
+}
+
+test "TAB_CREATED names a popup's URL: a hyperlink's whose target names no navigable" {
+    // GitHub #535.
+    try run(&crane_c_case_events_tab_created_names_a_links_url);
 }
 
 test "a navigation's milestones in the spec's order: started, ready, committed, document start, DOMContentLoaded, load, stopped loading" {
