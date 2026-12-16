@@ -67,7 +67,19 @@ pub const AbortReason = enum {
     canceled_by_beforeunload,
     /// Its navigable went (removed, closed, its Browser ended).
     navigable_gone,
-    /// Refused before its request (a policy, a file: URL from web content).
+    /// A policy refused it before its request, and nothing commits
+    /// ([ruling capi1-13], GitHub #532): the navigation rate limit (HTML
+    /// navigate step 12, "allowed to perform a navigation or history
+    /// update"), a web page's navigation to a file: URL, a frame's
+    /// self-referential navigation. The first two are refused before the
+    /// navigation started: their `aborted` comes with no `started`, and no
+    /// `stopped_loading` follows (HTML's step 12 likewise reports WebDriver
+    /// BiDi "navigation failed" for a navigation BiDi never heard started).
+    /// A policy whose answer is an error document - CSP, frame-ancestors,
+    /// X-Frame-Options, COEP and CORP, mixed content: a network error the
+    /// navigation commits ("create navigation params by fetching") - is
+    /// `ready_to_commit` network_error then `committed`, not an abort; a
+    /// navigation sandboxing refuses (navigate step 6.2) never exists.
     blocked,
 };
 
@@ -147,7 +159,9 @@ pub const Event = union(enum) {
     committed: struct { url: []const u8, document: DocumentRef, mime_type: []const u8, error_page: bool = false, restored: bool = false, kind: CommitKind = .regular },
     /// A same-document navigation updated the URL (CDP navigatedWithinDocument).
     same_document: struct { url: []const u8, kind: SameDocumentKind },
-    /// A started navigation ended without committing (CDP loadingFailed).
+    /// A started navigation ended without committing (CDP loadingFailed) -
+    /// or, `blocked` only, one refused before it started, never reported
+    /// `started` (AbortReason.blocked).
     aborted: struct { reason: AbortReason },
     /// A document's DOMContentLoaded fired (HTML "the end" step 6).
     dom_content_loaded: struct { document: DocumentRef },

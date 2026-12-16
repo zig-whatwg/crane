@@ -2066,6 +2066,11 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     if (options.traversal_entry == 0 and options.user_involvement != .browser_ui and
         source != null and source.?.sandbox_blocked) return;
 
+    // Step 7: "Let navigationId be the result of generating a random UUID" -
+    // here a number - before the steps that may refuse the navigation
+    // (step 12 reports it refused, by this id).
+    const id = next_navigation_id.fetchAdd(1, .monotonic);
+
     // Step 9: "If navigable's active document's unload counter is greater
     // than 0, then ... return."
     if (active) |doc| {
@@ -2091,8 +2096,12 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // update returns blocked, then ... return." Not for the navigations the
     // engine starts itself - an element's insertion, a traversal, the
     // browser's UI - which Blink's limiter does not count either.
+    // The step invokes WebDriver BiDi navigation failed (status
+    // "canceled") with navigationId before any navigation started (step
+    // 18): the observer hears it aborted, blocked, with no `started`
+    // ([ruling capi1-13], GitHub #532).
     if (!options.initial_insertion and options.traversal_entry == 0 and options.user_involvement != .browser_ui) {
-        if (!browsing_context.allowedToNavigateOrUpdateHistory()) return;
+        if (!browsing_context.allowedToNavigateOrUpdateHistory()) return reportBlockedBeforeStart(integration, id);
     }
 
     // The navigable's session history has its current entry before anything
@@ -2166,9 +2175,8 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     const first_navigation = integration.first_navigation_pending and !navigate_steps.isJavascript(url);
     if (!navigate_steps.isJavascript(url)) integration.first_navigation_pending = false;
 
-    // Step 7's navigation ID, and step 19: set the ongoing navigation - which
-    // ends any earlier one.
-    const id = next_navigation_id.fetchAdd(1, .monotonic);
+    // Step 19: set the ongoing navigation - which ends any earlier one - to
+    // step 7's navigation ID.
     if (options.traversal_entry != 0) {
         // A traversal's (or reload's) navigation: "apply the history step"
         // sets the navigable's ongoing navigation itself - not through "set
@@ -2501,6 +2509,10 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
                 if (isOngoing(integration, id)) integration.ongoing_navigation = .none;
                 endNavigation(list, id);
                 endLoadDelay(integration);
+                // Refused before it started: the observer hears it blocked
+                // ([ruling capi1-13], GitHub #532), before the navigation API
+                // runs script.
+                reportBlockedBeforeStart(integration, id);
                 if (integration.browsing_context.?.getActiveWindow()) |window| dom_module.navigation_api.informAboutAbortingNavigation(@ptrCast(@alignCast(window)));
                 return;
             }
@@ -3623,8 +3635,23 @@ fn cancelSelfReferential(record: *Navigation) void {
     const integration = record.integration;
     log.debug("[navigation] canceled a self-referential frame navigation to {s}", .{record.url});
     if (isOngoing(integration, record.id)) integration.ongoing_navigation = .none;
-    endNavigation(record.navigables, record.id);
+    // A policy refused it before its request: blocked ([ruling capi1-13],
+    // GitHub #532), after its `started`.
+    endNavigationFor(record.navigables, record.id, .blocked);
     endLoadDelay(integration);
+}
+
+/// html_core.navigation.observer: navigation `id` of `integration` was
+/// refused before it started - by navigate step 12's "allowed to perform a
+/// navigation or history update", or as a web page's navigation to a file:
+/// URL - so the observer, which never heard it started, hears it aborted,
+/// blocked, and nothing more: its navigable never started loading, so no
+/// `stopped_loading` follows. HTML's own precedent: step 12 invokes
+/// WebDriver BiDi navigation failed for a navigation BiDi never heard
+/// started (step 18) ([ruling capi1-13], GitHub #532).
+fn reportBlockedBeforeStart(integration: *IFrameIntegration, id: u64) void {
+    const bc = integration.browsing_context orelse return;
+    observer.notify(integration.navigables, .{ .navigable_id = bc.id, .navigation_id = id, .event = .{ .aborted = .{ .reason = .blocked } } });
 }
 
 /// A response made of `html`, as a fetch would have answered it.
