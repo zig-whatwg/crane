@@ -216,12 +216,12 @@ CRANE_C_CASE(tabs_evaluate_timeout) {
     CHECK_OK(crane_c_browser(t, &options, &b));
     crane_tab_id tab = 0;
     CHECK_OK(crane_c_open(b, NULL, &tab));
-    /* A promise that never settles, awaited: the call's own limit ends it -
-     * 30 s, fixed in the library, which this case waits out (GitHub #545: a
-     * caller-set limit, after which this case waits a small one). */
+    /* A promise that never settles, awaited: the call's limit ends the wait
+     * - the caller's, 100 ms (GitHub #545; crane_tab_evaluate's is 30 s). */
     crane_evaluate_result_t result = {0};
     const char *never = "new Promise(() => {})";
-    CHECK_STATUS(crane_tab_evaluate(b, tab, never, strlen(never), CRANE_EVAL_AWAIT_PROMISE, &result), CRANE_ERR_TIMEOUT);
+    crane_evaluate_options_t short_wait = {.struct_size = sizeof short_wait, .flags = CRANE_EVAL_AWAIT_PROMISE, .timeout_ms = 100};
+    CHECK_STATUS(crane_tab_evaluate_with_options(b, tab, never, strlen(never), &short_wait, &result), CRANE_ERR_TIMEOUT);
     CHECK(result.json == NULL);
     /* The tab answers on. */
     CHECK_EVAL(b, tab, "'after'", "{\"type\":\"string\",\"value\":\"after\"}");
@@ -242,5 +242,51 @@ CRANE_C_CASE(tabs_evaluate_unawaited_promise) {
     /* And an awaited rejection's Error is a script.ErrorRemoteValue. */
     CHECK_OK(crane_c_eval(b, tab, "Promise.reject(new Error('rejected from C'))", CRANE_EVAL_AWAIT_PROMISE, json, sizeof json));
     CHECK_CONTAINS(json, "\"exception\":{\"type\":\"error\"");
+    return 0;
+}
+
+/* `source` evaluated with `options`: CRANE_OK and its JSON in `json`. */
+static crane_status eval_with(crane_browser_t *b, crane_tab_id tab, const char *source,
+                              const crane_evaluate_options_t *options, char *json, size_t json_len) {
+    crane_evaluate_result_t result;
+    memset(&result, 0, sizeof result);
+    json[0] = '\0';
+    crane_status status = crane_tab_evaluate_with_options(b, tab, source, strlen(source), options, &result);
+    if (status == CRANE_OK)
+        snprintf(json, json_len, "%s%s", result.exception ? "EXCEPTION " : "", result.json ? result.json : "(null)");
+    crane_evaluate_result_free(&result);
+    return status;
+}
+
+CRANE_C_CASE(tabs_evaluate_with_options) {
+    crane_browser_options_t options = crane_c_options();
+    crane_browser_t *b = NULL;
+    CHECK_OK(crane_c_browser(t, &options, &b));
+    crane_tab_id tab = 0;
+    CHECK_OK(crane_c_open(b, NULL, &tab));
+    char json[512];
+    /* NULL options: crane_tab_evaluate's - no flags. */
+    CHECK_OK(eval_with(b, tab, "1 + 1", NULL, json, sizeof json));
+    CHECK_STR(json, "{\"type\":\"number\",\"value\":2}");
+    /* timeout_ms 0: the 30 s default; the flags are read. */
+    crane_evaluate_options_t awaited = {.struct_size = sizeof awaited, .flags = CRANE_EVAL_AWAIT_PROMISE};
+    CHECK_OK(eval_with(b, tab, "Promise.resolve(8)", &awaited, json, sizeof json));
+    CHECK_STR(json, "{\"type\":\"number\",\"value\":8}");
+    /* No limit: the call waits for a promise a page timer settles. */
+    crane_evaluate_options_t unbounded = {.struct_size = sizeof unbounded, .flags = CRANE_EVAL_AWAIT_PROMISE,
+                                          .timeout_ms = CRANE_EVAL_TIMEOUT_NONE};
+    CHECK_OK(eval_with(b, tab, "new Promise((r) => setTimeout(() => r('settled'), 200))", &unbounded, json, sizeof json));
+    CHECK_STR(json, "{\"type\":\"string\",\"value\":\"settled\"}");
+    CHECK_OK(eval_with(b, tab, "navigator.userActivation.isActive", &(crane_evaluate_options_t){.struct_size = sizeof(crane_evaluate_options_t), .flags = CRANE_EVAL_USER_ACTIVATION}, json, sizeof json));
+    CHECK_STR(json, "{\"type\":\"boolean\",\"value\":true}");
+    /* An older embedder's struct, ending before timeout_ms: its 1 ms is
+     * never read - the default waits for the timer's promise. */
+    crane_evaluate_options_t older = {.struct_size = (uint32_t)offsetof(crane_evaluate_options_t, timeout_ms),
+                                      .flags = CRANE_EVAL_AWAIT_PROMISE, .timeout_ms = 1};
+    CHECK_OK(eval_with(b, tab, "new Promise((r) => setTimeout(() => r('default'), 50))", &older, json, sizeof json));
+    CHECK_STR(json, "{\"type\":\"string\",\"value\":\"default\"}");
+    /* Too small to hold struct_size: refused. */
+    crane_evaluate_options_t unsized = {.struct_size = 3, .flags = 0};
+    CHECK_STATUS(eval_with(b, tab, "1", &unsized, json, sizeof json), CRANE_ERR_INVALID_ARGUMENT);
     return 0;
 }
