@@ -939,15 +939,16 @@ pub fn set_search(instance: *runtime.Instance, value: runtime.USVString) anyerro
         try copy.setQuery(null);
     } else {
         // Steps 5.1-5.3: remove one '?'; the query-state override initializes
-        // the query to empty, then encodes it in UTF-8. Golden rule 2: the
-        // spec text's step 5.3 passes the relevant Document's encoding, but
-        // whatwg/html#8309 (2022-09-22, fixing #8308, implementer support
-        // from all three engines) removed it and the 2022-10-31 navigation
-        // rewrite (0a97a81da7) put it back by mistake (whatwg/html#13448).
-        // Chrome 159, Firefox 162 and Safari 27.2 use UTF-8
-        // (html/infrastructure/urls/resolving-urls/query-encoding/
+        // the query to empty, then encodes it in UTF-8. A departure from the
+        // spec text (docs/deviations.md): step 5.3 passes the relevant
+        // Document's encoding, but whatwg/html#8309 (2022-09-22, fixing
+        // #8308, all three engines in favour) removed it and the 2022-10-31
+        // navigation rewrite (0a97a81da7) put it back by mistake
+        // (whatwg/html#13448). Chrome 159, Firefox 162 and Safari 27.2 use
+        // UTF-8 (html/infrastructure/urls/resolving-urls/query-encoding/
         // location.sub.html "location.search", 5/5 in all three for
-        // windows-1252 and x-cp1251, wpt.fyi 2026-12-14 c154e12b61).
+        // windows-1252 and x-cp1251, wpt.fyi 2026-12-14 c154e12b61), as
+        // URL.search and every other API URL do.
         const input = if (value[0] == '?') value[1..] else value;
         _ = try basic_parser.parseWithEncodingAndStateOverride(allocator, input, &copy, .query, html_core.parser.encoding_sniffing.utf_8);
     }

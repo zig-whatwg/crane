@@ -227,8 +227,9 @@ pub const DeclarationBlock = struct {
             // CSSOM "parse a CSS declaration block" drops what the CSS specs
             // ignore - an unknown property's declaration, as Chrome, Firefox
             // and Safari do (css/cssom/style-set-cssText.html). Crane keeps
-            // one for read-back only when a CSS spec defines the name: the
-            // stated deviation, narrowed by ruling conf2-2.
+            // one for read-back only when a CSS spec defines the name: a
+            // departure from the spec (docs/deviations.md), narrowed by
+            // rulings conf2-2 and conf2-3.
             if (!isSpecDeclarationName(name)) return;
             try self.setUnparsed(name, value_text, important);
             return;
