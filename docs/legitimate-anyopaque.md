@@ -1,6 +1,6 @@
 # Legitimate anyopaque Uses
 
-This document catalogs all legitimate `anyopaque` uses in the WHATWG codebase that are required
+This document catalogs all legitimate `anyopaque` uses in the Crane codebase that are required
 for FFI, C ABI compatibility, or established Zig patterns (like VTables). These uses should
 **NOT** be refactored and are marked with `// KEEP: anyopaque required - [reason]` comments.
 
@@ -67,31 +67,10 @@ pub fn fromInstanceAnyopaque(inst: *anyopaque) JSValue
 pub fn fromAnyopaque(ptr: ?*const anyopaque) JSValue
 ```
 
-### Platform Capabilities (C ABI Exports)
+### Platform Capabilities
 
-#### `src/platform/exports.zig`
-C-compatible exports for Swift, Kotlin, and other language bindings.
-
-```zig
-// Line 125: User context for platform backend
-pub export fn whatwg_platform_create_with_context(user_context: ?*anyopaque) callconv(.c) ?*PlatformBackend
-
-// Lines 188-199: User context getter/setter
-pub export fn whatwg_platform_get_user_context(backend: ?*const PlatformBackend) callconv(.c) ?*anyopaque
-pub export fn whatwg_platform_set_user_context(backend: ?*PlatformBackend, user_context: ?*anyopaque) callconv(.c) void
-```
-
-#### `src/platform/vtables.zig`
-VTable definitions for platform capabilities using C calling convention.
-
-```zig
-// Line 37: Common opaque pointer type
-pub const OpaquePtr = ?*anyopaque;
-
-// Lines 41-44: C-compatible allocator interface
-pub const AllocFn = *const fn (size: usize, user_data: OpaquePtr) callconv(.c) ?[*]u8;
-pub const FreeFn = *const fn (ptr: [*]u8, size: usize, user_data: OpaquePtr) callconv(.c) void;
-```
+(The platform backend's C ABI - src/platform/exports.zig and vtables.zig - was retired with
+GitHub #519.)
 
 #### Backend VTables (Common Pattern)
 Each platform backend uses the same VTable pattern:
