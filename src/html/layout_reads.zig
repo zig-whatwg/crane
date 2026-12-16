@@ -72,6 +72,19 @@ fn shownDocument(document: *runtime.Instance) ?*platform.BrowserPlatform {
     return browser;
 }
 
+/// Tell the platform's layout that `element`'s box changed with nothing
+/// in the DOM or the style moving (protocol 6.9 invalidateLayout): an
+/// image's natural size arriving, an object deciding what it represents.
+pub fn invalidate(element: *runtime.Instance) void {
+    if (platform.capabilities.layout == .unsupported) {
+        return;
+    } else {
+        const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
+        const browser = platform_state.of(document.ctx) orelse return;
+        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(element), .attribute);
+    }
+}
+
 /// CSSOM View 5's hit test at (`x`, `y`) of `document`'s viewport: the
 /// elements whose boxes are there, topmost first, the root element last -
 /// the renderer's answer (platform 6.9 hitTest), its ids resolved back to

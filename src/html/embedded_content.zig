@@ -263,7 +263,17 @@ pub fn removed(content: *Content) void {
     advanceProcessing(content);
     terminateFetch(content);
     destroyNavigable(content);
-    content.represents = if (content.kind == .object) .fallback else .nothing;
+    setRepresents(content, if (content.kind == .object) .fallback else .nothing);
+}
+
+/// Set what the element represents. An object's layout box follows it - a
+/// replaced box, or (its fallback) an ordinary element (HTML 15.4.1;
+/// dom.embedded_rendering) - so a change tells the platform's layout, as an
+/// image's natural size arriving does: nothing in the DOM or the style moved.
+fn setRepresents(content: *Content, represents: Represents) void {
+    if (content.represents == represents) return;
+    content.represents = represents;
+    if (content.kind == .object and !content.element_gone) @import("layout_reads.zig").invalidate(content.element);
 }
 
 /// The element's attribute change steps for `local_name` (no namespace).
@@ -549,7 +559,7 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
             // image sniffing rules to determine the type of the image. The
             // object element represents the specified image."
             destroyNavigable(content);
-            content.represents = .image;
+            setRepresents(content, .image);
             // Step 11: "If the object element does not represent its content
             // navigable, then once the resource is completely loaded, queue
             // an element task on the DOM manipulation task source given the
@@ -575,7 +585,7 @@ fn loadFailed(content: *Content) void {
 /// children. This is the element's fallback content. Destroy a child
 /// navigable given the element."
 fn fallback(content: *Content) void {
-    content.represents = .fallback;
+    setRepresents(content, .fallback);
     destroyNavigable(content);
 }
 
@@ -630,7 +640,7 @@ fn embedResponse(content: *Content, response: *const ResponseSummary) void {
         .navigable => showNavigable(content, response.url, false),
         .image => {
             destroyNavigable(content);
-            content.represents = .image;
+            setRepresents(content, .image);
             queueTask(content, .fire_load, content.current, null);
         },
     }
@@ -640,7 +650,7 @@ fn embedResponse(content: *Content, response: *const ResponseSummary) void {
 /// ... element now represents nothing."
 fn displayNoPlugin(content: *Content) void {
     destroyNavigable(content);
-    content.represents = .nothing;
+    setRepresents(content, .nothing);
 }
 
 /// CSP 6.1.9: "If plugin content is loaded without an associated URL
@@ -678,7 +688,7 @@ fn showNavigable(content: *Content, url: []const u8, about_blank_stays: bool) vo
         log.debug("{s}: no child navigable for {s}", .{ @tagName(content.kind), url });
         return fallback(content);
     }
-    content.represents = .navigable;
+    setRepresents(content, .navigable);
     const integration = content.integration.?;
     if (about_blank_stays and navigate_steps.matchesAboutBlank(url)) {
         queueTask(content, .fire_load, content.current, null);
