@@ -1027,8 +1027,10 @@ license_record() {
       fi
       [ -d "$src" ] || die "licenses: no source directory for the Rust standard library crate $name $version"
       license=$(cargo_toml_field "$src/Cargo.toml" package license)
-      # `license.workspace = true`: the workspace's.
+      # `license.workspace = true`: the workspace's; an in-tree crate that states none (profiler_builtins) is
+      # the standard library's, under std's license.
       [ -n "$license" ] || license=$(cargo_toml_field third_party/rust-toolchain/lib/rustlib/src/rust/library/Cargo.toml workspace.package license)
+      [ -n "$license" ] || [ "${cargo##* }" = registry ] || license=$(cargo_toml_field third_party/rust-toolchain/lib/rustlib/src/rust/library/std/Cargo.toml package license)
       [ -n "$license" ] || die "licenses: no license in $src/Cargo.toml"
       files=""
       for f in "$src"/LICENSE* "$src"/COPYING* "$src"/UNLICENSE* "$src"/COPYRIGHT*; do [ -f "$f" ] && files="$files $f"; done
