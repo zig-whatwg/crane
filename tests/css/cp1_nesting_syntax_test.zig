@@ -81,13 +81,16 @@ test "nesting syntax custom-property ambiguity does not reveal rules inside valu
 }
 
 test "nesting syntax style attributes still return declarations only" {
-    // Preservation pin: this API deliberately drops nested rules and
-    // keeps all declarations, unlike a style rule's ordered child list.
-    const declarations = try css.rules.parseDeclarationList(a, "color: red; & { width: 2px; } color: green;");
+    // A style attribute is CSS Syntax's "parse a list of declarations"
+    // (CSSOM, w3c/csswg-drafts 5823c7a7c3): no nested rules, so a rule is the
+    // remnants of a bad declaration up to the next `;`, and the declaration
+    // after it goes with it (css/cssom/style-set-cssText.html; Chrome,
+    // Firefox and Safari 3/3) - unlike a style rule's ordered child list.
+    const declarations = try css.rules.parseDeclarationList(a, "color: red; & { width: 2px; } color: green; color: blue;");
     defer css.rules.freeDeclarationList(a, declarations);
     try std.testing.expectEqual(@as(usize, 2), declarations.len);
     try std.testing.expectEqualStrings("red", declarations[0].value);
-    try std.testing.expectEqualStrings("green", declarations[1].value);
+    try std.testing.expectEqualStrings("blue", declarations[1].value);
 }
 
 test "nesting syntax unwinds every allocation failure" {

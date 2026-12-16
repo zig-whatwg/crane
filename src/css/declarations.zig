@@ -224,6 +224,12 @@ pub const DeclarationBlock = struct {
         const property = properties.lookup(name) orelse {
             if (self.context == .position_try) return;
             if (self.context == .keyframe and (important or !keyframePropertyAllowed(name))) return;
+            // CSSOM "parse a CSS declaration block" drops what the CSS specs
+            // ignore - an unknown property's declaration, as Chrome, Firefox
+            // and Safari do (css/cssom/style-set-cssText.html). Crane keeps
+            // one for read-back only when a CSS spec defines the name: the
+            // stated deviation, narrowed by ruling conf2-2.
+            if (!isSpecDeclarationName(name)) return;
             try self.setUnparsed(name, value_text, important);
             return;
         };
@@ -976,6 +982,38 @@ fn appendDeclaration(comptime name_encoding: enum { raw, identifier }, out: *std
     try out.append(allocator, ';');
 }
 
+/// The names the CSS specifications define for declarations - properties
+/// and at-rule descriptors (a @font-face rule's block keeps `src` and
+/// `font-display` for read-back) - webref's CSS data, vendored and dated in
+/// spec_declaration_names.txt. A declaration Crane does not support must
+/// name one to be kept for read-back.
+const spec_declaration_names = blk: {
+    @setEvalBranchQuota(1_000_000);
+    const text = @embedFile("spec_declaration_names.txt");
+    var count: usize = 0;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (line[0] != '#') count += 1;
+    }
+    var entries: [count]struct { []const u8 } = undefined;
+    var i: usize = 0;
+    lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (line[0] == '#') continue;
+        entries[i] = .{line};
+        i += 1;
+    }
+    break :blk std.StaticStringMap(void).initComptime(entries);
+};
+
+/// Whether `name`, ASCII case-insensitively, is a property or descriptor
+/// some CSS specification defines (`spec_declaration_names`).
+fn isSpecDeclarationName(name: []const u8) bool {
+    var buffer: [64]u8 = undefined;
+    if (name.len > buffer.len) return false;
+    return spec_declaration_names.has(std.ascii.lowerString(&buffer, name));
+}
+
 const all_longhand_count = Shorthand.all.longhands().len;
 
 fn containsLonghand(ls: []const Longhand, l: Longhand) bool {
@@ -1248,14 +1286,34 @@ test "a shorthand with mixed importance or a missing longhand reads as empty" {
     try expectCssText(&block, "margin-right: 1px; margin-bottom: 1px; margin-left: 1px; margin-top: 2px !important; padding-left: 1px;");
 }
 
-test "unsupported properties are kept for read-back only" {
-    var block = try DeclarationBlock.parse(testOptions(), "not-a-property: spin 1s; --x: { a }; color: red");
+test "unsupported properties a CSS spec defines are kept for read-back only; any other unknown name is dropped" {
+    // scroll-timeline-name: in webref's CSS data, not in Crane's table.
+    // css/cssom/style-set-cssText.html: "invalid: rule" is dropped, as in
+    // Chrome, Firefox and Safari.
+    var block = try DeclarationBlock.parse(testOptions(), "Scroll-Timeline-Name: --t; not-a-property: spin 1s; invalid: rule; --x: { a }; color: red");
     defer block.deinit();
-    try expectValue(&block, "not-a-property", "spin 1s");
-    try expectValue(&block, "NOT-A-PROPERTY", "spin 1s");
+    try expectValue(&block, "scroll-timeline-name", "--t");
+    try expectValue(&block, "SCROLL-TIMELINE-NAME", "--t");
+    try expectValue(&block, "not-a-property", "");
+    try expectValue(&block, "invalid", "");
     var it = block.typed();
     try testing.expectEqual(Longhand.color, it.next().?.longhand);
     try testing.expect(it.next() == null);
+}
+
+test "the vendored CSS spec declaration names: webref's 920 property and descriptor names, ASCII lowercase" {
+    try testing.expectEqual(@as(usize, 920), spec_declaration_names.keys().len);
+    for (spec_declaration_names.keys()) |name| {
+        for (name) |c| try testing.expect(c == '-' or std.ascii.isLower(c) or std.ascii.isDigit(c));
+    }
+    try testing.expect(isSpecDeclarationName("color"));
+    try testing.expect(isSpecDeclarationName("SCROLL-TIMELINE-NAME"));
+    try testing.expect(isSpecDeclarationName("-webkit-box-flex"));
+    try testing.expect(isSpecDeclarationName("src"));
+    try testing.expect(isSpecDeclarationName("font-display"));
+    try testing.expect(!isSpecDeclarationName("invalid"));
+    try testing.expect(!isSpecDeclarationName("not-a-property"));
+    try testing.expect(!isSpecDeclarationName("-var4"));
 }
 
 test "setProperty and removeProperty (CSSOM 6.6.1)" {
