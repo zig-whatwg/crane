@@ -2859,6 +2859,13 @@ pub const FloorRetired = struct {
     }
 };
 
+/// STUB (red commit).
+pub fn suiteDir(arena: Allocator, suite: []const u8) ?struct { prefix: []const u8, only_test_files: bool } {
+    _ = arena;
+    _ = suite;
+    return null;
+}
+
 /// The top-level test blocks of a Zig file: lines that start (at column 0)
 /// with `test "`. A count, not a parse (lane mgfix2): an indented `test "`
 /// (inside a struct), a comment or a `test name {` is not one.
@@ -9143,6 +9150,144 @@ test "the check: Markdown under src/ is docs unless a .zig file embeds it or bui
             try testing.expect(reportHas(&r, "MISSING zig build test on linux", readme ++ " (a file the lane changes"));
             try testing.expect(reportHas(&r, "MISSING release console smoke on macos", readme ++ " (a file the lane changes"));
         }
+    }
+}
+
+// [ruling mgfix2-1]: tests main deleted with their files. rename3 deleted
+// tests/platform/platform_backend_test.zig, and every lane after it ran
+// tests-platform 295 tests against a reference of 327.
+
+const main_gone_reference_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-platform: seed 0x9, batch 10: PASS 327 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 1311/1311 tests passed
+    \\
+;
+
+fn mainGoneRunBody(comptime platform: []const u8) []const u8 {
+    return "test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test_launcher: tests-platform: seed 0x9, batch 10: PASS " ++ platform ++ " SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "global state: 219 variables, none above the baseline (214).\n" ++
+        "  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0\n" ++
+        "engine boundary: 0 references in 0 files, none above the baseline.\n" ++
+        "Build Summary: 1056/1056 steps succeeded; 1279/1279 tests passed\n";
+}
+
+const gone_file = "tests/platform/platform_backend_test.zig";
+const gone_dir_listing = gone_file ++ "\x00tests/platform/keep_test.zig\x00tests/platform/helper.zig\x00tests/platform/notes.md\x00";
+
+/// floorRepo with the reference's tree (sha_m, which is also the run's
+/// merge base here: the reference is read at it) holding the deleted file
+/// with 32 test blocks. `at_base`, `at_run`, `at_tip` say where else it
+/// exists. The reference is sha_o, older than the run's merge base sha_m.
+fn mainGoneRepo(ar: Allocator, g: *FakeGit, at_base: bool, at_run: bool, at_tip: bool) !void {
+    try floorRepo(ar, g);
+    try g.put(ar, "ls-tree -r --name-only -z " ++ sha_o ++ " -- tests/platform/", gone_dir_listing);
+    try g.put(ar, "show " ++ sha_o ++ ":" ++ gone_file, try zigWithTests(ar, 32));
+    try g.put(ar, "show " ++ sha_o ++ ":tests/platform/keep_test.zig", try zigWithTests(ar, 3));
+    try g.put(ar, "show " ++ sha_o ++ ":tests/platform/helper.zig", try zigWithTests(ar, 9));
+    // keep_test.zig and helper.zig exist everywhere: never counted.
+    for ([_][]const u8{ sha_m, sha_a, sha_b }) |t| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:tests/platform/keep_test.zig", .{t}), try zigWithTests(ar, 3));
+        try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:tests/platform/helper.zig", .{t}), try zigWithTests(ar, 9));
+    }
+    const where = [_]struct { t: []const u8, here: bool }{ .{ .t = sha_m, .here = at_base }, .{ .t = sha_a, .here = at_run }, .{ .t = sha_b, .here = at_tip } };
+    for (where) |w| if (w.here) try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:{s}", .{ w.t, gone_file }), try zigWithTests(ar, 32));
+}
+
+fn mainGoneEvidence(ar: Allocator, comptime body: []const u8, extra: []const u8) !Evidence {
+    var ev = try randomEvidence(ar, body);
+    var bad: std.ArrayList([]const u8) = .empty;
+    ev.rulings = try parseRulings(ar, try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, extra }), &bad);
+    ev.bad_rulings = bad.items;
+    ev.floor = try floorFiles(ar, sha_o, main_gone_reference_body);
+    return ev;
+}
+
+test "suiteDir: tests-<dir> and src-<x> name their directories; other suites name none" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const t = suiteDir(ar, "tests-platform").?;
+    try testing.expectEqualStrings("tests/platform/", t.prefix);
+    try testing.expect(t.only_test_files);
+    const s = suiteDir(ar, "src-platform").?;
+    try testing.expectEqualStrings("src/platform/", s.prefix);
+    try testing.expect(!s.only_test_files);
+    try testing.expect(suiteDir(ar, "tests-") == null);
+    try testing.expect(suiteDir(ar, "wpt_runner-url") == null);
+    try testing.expect(suiteDir(ar, "tools-merge_gate") == null);
+    try testing.expect(suiteDir(ar, "tests") == null);
+}
+
+test "the per-suite floor: tests of a file main deleted lower the reference without a ruling; a branch's deletion, or a file at the merge base, does not ([ruling mgfix2-1])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+
+    // rename3's case: 327 in the reference, 295 here, platform_backend_test.zig
+    // (32 test blocks) at the reference's tree and at none of the three others.
+    {
+        var g: FakeGit = .{};
+        try mainGoneRepo(ar, &g, false, false, false);
+        const r = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("295"), ""), held_text, policy);
+        for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r.problems);
+        try testing.expect(reportHas(&r, "OK   per-suite floor", "tests-platform lost 32 test blocks of 1 files main deleted (" ++ gone_file));
+        // The usual slack still applies to what is left: 295 - 3 passes, 291 does not.
+        const r2 = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("292"), ""), held_text, policy);
+        try testing.expectEqual(@as(u32, 0), r2.problems);
+        const r3 = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("291"), ""), held_text, policy);
+        try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-platform ran 291 tests, the reference 327"));
+        try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "295 after main's deletion of 32 test blocks"));
+    }
+    // The branch deleted it: the file exists at the merge base, so it is not
+    // main's to retire, and without `floor-retired` the floor refuses.
+    {
+        var g: FakeGit = .{};
+        try mainGoneRepo(ar, &g, true, false, false);
+        const r = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("295"), ""), held_text, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "tests-platform ran 295 tests, the reference 327"));
+        try testing.expect(!reportHas(&r, "OK   per-suite floor", "main deleted"));
+    }
+    // Present at the run's tree or at the tip: a file the build still has.
+    for ([_][2]bool{ .{ true, false }, .{ false, true } }) |at| {
+        var g: FakeGit = .{};
+        try mainGoneRepo(ar, &g, false, at[0], at[1]);
+        const r = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("295"), ""), held_text, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "tests-platform ran 295 tests, the reference 327"));
+    }
+    // A suite whose files cannot be derived from its name: the floor holds,
+    // and the line says so.
+    {
+        var g: FakeGit = .{};
+        try mainGoneRepo(ar, &g, false, false, false);
+        var ev = try mainGoneEvidence(ar, mainGoneRunBody("295"), "");
+        const renamed = try std.mem.replaceOwned(u8, ar, ev.floor[0].suites[1].name, "tests-platform", "platform_protocol_x");
+        for (ev.floor) |it| for (it.suites) |*sc| if (mem.eql(u8, sc.name, "tests-platform")) {
+            @constCast(sc).name = renamed;
+        };
+        for (ev.items) |it| for (it.suites) |*sc| if (mem.eql(u8, sc.name, "tests-platform")) {
+            @constCast(sc).name = renamed;
+        };
+        const r = try check(ar, g.git(), opts, ev, held_text, policy);
+        try testing.expect(reportHas(&r, "MISSING zig build test on linux", "cannot be derived from its name"));
+    }
+    // A file deleted by both: a floor-retired ruling for the branch's file and main's.
+    {
+        var g: FakeGit = .{};
+        try mainGoneRepo(ar, &g, false, false, false);
+        try g.put(ar, "show " ++ sha_m ++ ":tests/platform/branch_gone_test.zig", try zigWithTests(ar, 10));
+        const held = held_text ++ "- 1:00 PM ET main: [ruling lane1-31] floor-retired: the branch deletes tests/platform/branch_gone_test.zig\n";
+        const r = try check(ar, g.git(), opts, try mainGoneEvidence(ar, mainGoneRunBody("285"), "lane1-31\tfloor-retired\ttests-platform\ttests/platform/branch_gone_test.zig\n"), held, policy);
+        for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+        try testing.expectEqual(@as(u32, 0), r.problems);
+        try testing.expect(reportHas(&r, "OK   per-suite floor", "and main deleted 32 test blocks of " ++ gone_file));
     }
 }
 
