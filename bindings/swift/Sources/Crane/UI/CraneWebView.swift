@@ -9,20 +9,20 @@ import AppKit
 public typealias PlatformColor = NSColor
 #endif
 
-/// A native SwiftUI view that displays web content using the WHATWG browser engine.
+/// A native SwiftUI view that displays web content using Crane.
 ///
-/// `WhatWGWebView` uses SwiftUI's Canvas for rendering and native gesture recognizers
-/// for interaction. It integrates with `WhatWGBrowser` for navigation and JavaScript execution.
+/// `CraneWebView` uses SwiftUI's Canvas for rendering and native gesture recognizers
+/// for interaction. It integrates with `CraneBrowser` for navigation and JavaScript execution.
 ///
 /// ## Example Usage
 ///
 /// ```swift
 /// struct BrowserView: View {
-///     @State var browser = WhatWGBrowser()
+///     @State var browser = CraneBrowser()
 ///
 ///     var body: some View {
 ///         VStack {
-///             WhatWGWebView(browser: browser)
+///             CraneWebView(browser: browser)
 ///                 .background(Color.white)
 ///
 ///             ToolbarView(browser: browser)
@@ -32,10 +32,10 @@ public typealias PlatformColor = NSColor
 /// ```
 ///
 @available(iOS 17.0, macOS 14.0, *)
-public struct WhatWGWebView: View {
+public struct CraneWebView: View {
     
     /// The browser instance controlling this view.
-    var browser: WhatWGBrowser
+    var browser: CraneBrowser
     
     /// Configuration options for the web view.
     public var configuration: Configuration
@@ -54,7 +54,7 @@ public struct WhatWGWebView: View {
     /// - Parameters:
     ///   - browser: The browser instance to use.
     ///   - configuration: Optional configuration. Defaults to standard configuration.
-    public init(browser: WhatWGBrowser, configuration: Configuration = .standard) {
+    public init(browser: CraneBrowser, configuration: Configuration = .standard) {
         self.browser = browser
         self.configuration = configuration
     }
@@ -105,7 +105,7 @@ public struct WhatWGWebView: View {
         let placeholderText: String
         if browser.isLoading {
             placeholderText = """
-            WHATWG Browser Engine
+            Crane
             
             Loading: \(browser.urlString)
             
@@ -113,7 +113,7 @@ public struct WhatWGWebView: View {
             """
         } else if let url = browser.navigationState.url {
             placeholderText = """
-            WHATWG Browser Engine
+            Crane
             
             URL: \(url.absoluteString)
             Title: \(browser.title)
@@ -122,7 +122,7 @@ public struct WhatWGWebView: View {
             """
         } else {
             placeholderText = """
-            WHATWG Browser Engine
+            Crane
             
             No content loaded.
             Enter a URL to begin browsing.
@@ -247,7 +247,7 @@ public struct WhatWGWebView: View {
 // MARK: - Configuration
 
 @available(iOS 17.0, macOS 14.0, *)
-extension WhatWGWebView {
+extension CraneWebView {
     
     /// Configuration options for the web view.
     public struct Configuration: Sendable {
@@ -344,38 +344,38 @@ extension WhatWGWebView {
 // MARK: - View Modifiers
 
 @available(iOS 17.0, macOS 14.0, *)
-extension WhatWGWebView {
+extension CraneWebView {
     
     /// Sets whether JavaScript is enabled.
-    public func javaScriptEnabled(_ enabled: Bool) -> WhatWGWebView {
+    public func javaScriptEnabled(_ enabled: Bool) -> CraneWebView {
         var copy = self
         copy.configuration.javaScriptEnabled = enabled
         return copy
     }
     
     /// Sets the background color.
-    public func webViewBackgroundColor(_ color: PlatformColor) -> WhatWGWebView {
+    public func webViewBackgroundColor(_ color: PlatformColor) -> CraneWebView {
         var copy = self
         copy.configuration.backgroundColor = color
         return copy
     }
     
     /// Sets whether to allow zoom gestures.
-    public func allowsZooming(_ allows: Bool) -> WhatWGWebView {
+    public func allowsZooming(_ allows: Bool) -> CraneWebView {
         var copy = self
         copy.configuration.allowsZooming = allows
         return copy
     }
     
     /// Sets whether to allow back/forward navigation gestures.
-    public func allowsBackForwardGestures(_ allows: Bool) -> WhatWGWebView {
+    public func allowsBackForwardGestures(_ allows: Bool) -> CraneWebView {
         var copy = self
         copy.configuration.allowsBackForwardNavigationGestures = allows
         return copy
     }
     
     /// Sets a custom user agent string.
-    public func userAgent(_ userAgent: String?) -> WhatWGWebView {
+    public func userAgent(_ userAgent: String?) -> CraneWebView {
         var copy = self
         copy.configuration.customUserAgent = userAgent
         return copy

@@ -1,25 +1,25 @@
 import Foundation
-import CWhatWG
+import CCrane
 
 // MARK: - Provider Configuration
 
 /// Configuration struct for platform provider injection.
 ///
 /// `ProviderConfiguration` allows you to customize which platform providers
-/// are used by the WHATWG platform. Each provider is optional, allowing you
+/// are used by the Crane platform. Each provider is optional, allowing you
 /// to mix default implementations with custom providers.
 ///
 /// ## Example Usage
 ///
 /// ```swift
 /// // Use default configuration
-/// let platform = WhatWGPlatform(configuration: .default)
+/// let platform = CranePlatform(configuration: .default)
 ///
 /// // Use minimal configuration (no providers)
-/// let platform = WhatWGPlatform(configuration: .minimal)
+/// let platform = CranePlatform(configuration: .minimal)
 ///
 /// // Custom configuration with builder
-/// let platform = WhatWGPlatform {
+/// let platform = CranePlatform {
 ///     $0.clipboard = UIPasteboardClipboardProvider()
 ///     $0.storage = MyCloudStorageProvider()
 ///     $0.network = URLSessionNetworkProvider()
@@ -258,22 +258,22 @@ public final class ProviderConfigurationBuilder {
     }
 }
 
-// MARK: - WhatWG Platform
+// MARK: - Crane Platform
 
-/// Main entry point for the WHATWG Platform Backend.
+/// Main entry point for the Crane platform backend.
 ///
-/// `WhatWGPlatform` is the unified interface for embedders to provide platform
-/// capabilities to the WHATWG browser engine. It wraps the C ABI and provides
+/// `CranePlatform` is the unified interface for embedders to provide platform
+/// capabilities to Crane. It wraps the C ABI and provides
 /// a Swift-native API.
 ///
 /// ## Example Usage
 ///
 /// ```swift
 /// // Using default configuration
-/// let platform = WhatWGPlatform(configuration: .default)
+/// let platform = CranePlatform(configuration: .default)
 ///
 /// // Using builder closure
-/// let platform = WhatWGPlatform {
+/// let platform = CranePlatform {
 ///     $0.clipboard = UIPasteboardClipboardProvider()
 ///     $0.storage = MyCloudStorageProvider()
 /// }
@@ -282,7 +282,7 @@ public final class ProviderConfigurationBuilder {
 /// let context = try platform.createContext()
 /// ```
 ///
-public final class WhatWGPlatform {
+public final class CranePlatform {
     
     // MARK: - Properties
     
@@ -350,21 +350,21 @@ public final class WhatWGPlatform {
     
     // MARK: - Initialization
     
-    /// Creates a new WHATWG Platform instance with the specified configuration.
+    /// Creates a new Crane platform instance with the specified configuration.
     ///
     /// - Parameter configuration: The provider configuration to use.
     public init(configuration: ProviderConfiguration = .minimal) {
         self.configuration = configuration
     }
     
-    /// Creates a new WHATWG Platform instance using a builder closure.
+    /// Creates a new Crane platform instance using a builder closure.
     ///
     /// - Parameter builder: A closure that configures the provider configuration.
     ///
     /// ## Example
     ///
     /// ```swift
-    /// let platform = WhatWGPlatform {
+    /// let platform = CranePlatform {
     ///     $0.clipboard = UIPasteboardClipboardProvider()
     ///     $0.network = URLSessionNetworkProvider()
     ///     $0.storage = MyCloudStorageProvider()
@@ -378,7 +378,7 @@ public final class WhatWGPlatform {
     
     deinit {
         if let handle = handle {
-            whatwg_platform_destroy(handle)
+            crane_platform_destroy(handle)
         }
     }
     
@@ -386,12 +386,12 @@ public final class WhatWGPlatform {
     
     /// Initializes the platform with configured capabilities.
     ///
-    /// - Throws: `WhatWGError` if initialization fails.
+    /// - Throws: `CraneError` if initialization fails.
     public func initialize() throws {
         guard handle == nil else { return }
         
-        guard let newHandle = whatwg_platform_create() else {
-            throw WhatWGError.initializationFailed
+        guard let newHandle = crane_platform_create() else {
+            throw CraneError.initializationFailed
         }
         
         handle = newHandle
@@ -402,23 +402,23 @@ public final class WhatWGPlatform {
     
     /// Creates a new execution context (realm/window).
     ///
-    /// - Returns: A new `WhatWGContext` instance.
-    /// - Throws: `WhatWGError` if context creation fails.
-    public func createContext() throws -> WhatWGContext {
+    /// - Returns: A new `CraneContext` instance.
+    /// - Throws: `CraneError` if context creation fails.
+    public func createContext() throws -> CraneContext {
         try initialize()
-        return try WhatWGContext(platform: self)
+        return try CraneContext(platform: self)
     }
     
     // MARK: - Version Information
     
-    // No library version string: libwhatwg (whatwg.h) has none, and the
+    // No library version string: libcrane_platform (crane_platform.h) has none, and the
     // placeholder this returned ("0.1.0-dev") went with the header's
-    // undefined whatwg_version_string() (GitHub #492). The ABI version is
+    // undefined crane_version_string() (GitHub #492). The ABI version is
     // what this library's compatibility is checked by.
 
     /// Returns the expected ABI version.
     public static var abiVersion: UInt32 {
-        whatwg_platform_expected_version()
+        crane_platform_expected_version()
     }
     
     // MARK: - Capabilities
@@ -435,7 +435,7 @@ public final class WhatWGPlatform {
         
         // Fall back to C API if initialized
         guard let handle = handle else { return false }
-        return whatwg_platform_has_capability(handle, capability.rawValue)
+        return crane_platform_has_capability(handle, capability.rawValue)
     }
     
     /// Returns a list of all configured capabilities.
@@ -453,8 +453,8 @@ public final class WhatWGPlatform {
 
 // MARK: - Errors
 
-/// Errors that can occur when using WhatWGPlatform.
-public enum WhatWGError: Error, LocalizedError, Equatable {
+/// Errors that can occur when using CranePlatform.
+public enum CraneError: Error, LocalizedError, Equatable {
     case initializationFailed
     case contextCreationFailed
     case notInitialized
@@ -464,7 +464,7 @@ public enum WhatWGError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .initializationFailed:
-            return "Failed to initialize WHATWG Platform"
+            return "Failed to initialize the Crane platform"
         case .contextCreationFailed:
             return "Failed to create execution context"
         case .notInitialized:

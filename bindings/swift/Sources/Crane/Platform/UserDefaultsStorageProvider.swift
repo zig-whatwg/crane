@@ -10,7 +10,7 @@ import Foundation
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.storageProvider = UserDefaultsStorageProvider()
 /// ```
 ///
@@ -24,8 +24,8 @@ public final class UserDefaultsStorageProvider: StorageProvider, @unchecked Send
     ///
     /// - Parameters:
     ///   - defaults: The UserDefaults instance to use. Defaults to `.standard`.
-    ///   - keyPrefix: A prefix for all keys to avoid collisions. Defaults to "whatwg_storage_".
-    public init(defaults: UserDefaults = .standard, keyPrefix: String = "whatwg_storage_") {
+    ///   - keyPrefix: A prefix for all keys to avoid collisions. Defaults to "crane_storage_".
+    public init(defaults: UserDefaults = .standard, keyPrefix: String = "crane_storage_") {
         self.defaults = defaults
         self.keyPrefix = keyPrefix
     }
@@ -95,7 +95,7 @@ public final class FileSystemStorageProvider: StorageProvider, @unchecked Sendab
             self.directory = dir
         } else {
             let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            self.directory = documentsPath.appendingPathComponent("whatwg_storage", isDirectory: true)
+            self.directory = documentsPath.appendingPathComponent("crane_storage", isDirectory: true)
         }
         
         // Create directory if needed

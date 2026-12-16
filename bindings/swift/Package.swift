@@ -4,7 +4,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "WhatWG",
+    name: "Crane",
     platforms: [
         .iOS("17.0"),
         .macOS("14.0"),
@@ -14,8 +14,8 @@ let package = Package(
     products: [
         // Products define the executables and libraries a package produces, making them visible to other packages.
         .library(
-            name: "WhatWG",
-            targets: ["WhatWG"]
+            name: "Crane",
+            targets: ["Crane"]
         ),
     ],
     dependencies: [
@@ -23,24 +23,24 @@ let package = Package(
     ],
     targets: [
         // System library target for the Zig-compiled C library
-        .binaryTarget(name: "CWhatWG", path: "CWhatWG.xcframework"),
+        .binaryTarget(name: "CCrane", path: "CCrane.xcframework"),
         // Main library target
         .target(
-            name: "WhatWG",
-            dependencies: ["CWhatWG"],
-            path: "Sources/WhatWG"
+            name: "Crane",
+            dependencies: ["CCrane"],
+            path: "Sources/Crane"
         ),
         // Test target
         .testTarget(
-            name: "WhatWGTests",
-            dependencies: ["WhatWG"],
-            path: "Tests/WhatWGTests"
+            name: "CraneTests",
+            dependencies: ["Crane"],
+            path: "Tests/CraneTests"
         ),
 
         .executableTarget(
-            name: "WhatWGTest",
+            name: "CraneTest",
             dependencies: [
-                "WhatWG"
+                "Crane"
             ]
         ),
     ]

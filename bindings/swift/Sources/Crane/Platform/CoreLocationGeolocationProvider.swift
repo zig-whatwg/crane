@@ -12,7 +12,7 @@ import CoreLocation
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.geolocationProvider = CoreLocationGeolocationProvider()
 /// ```
 ///

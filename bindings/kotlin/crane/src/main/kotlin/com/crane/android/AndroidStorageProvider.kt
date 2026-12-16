@@ -1,8 +1,8 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.whatwg.providers.StorageProvider
+import com.crane.providers.StorageProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.storageProvider = AndroidStorageProvider(context)
  * ```
  *
@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
  */
 class AndroidStorageProvider(
     context: Context,
-    preferenceName: String = "whatwg_storage"
+    preferenceName: String = "crane_storage"
 ) : StorageProvider {
     
     private val preferences: SharedPreferences = context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
@@ -84,7 +84,7 @@ class AndroidStorageProvider(
  */
 class AndroidFileStorageProvider(
     context: Context,
-    directoryName: String = "whatwg_storage"
+    directoryName: String = "crane_storage"
 ) : StorageProvider {
     
     private val storageDir = context.getDir(directoryName, Context.MODE_PRIVATE)

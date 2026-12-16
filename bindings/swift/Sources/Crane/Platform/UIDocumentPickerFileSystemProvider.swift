@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.fileSystemProvider = UIDocumentPickerFileSystemProvider()
 /// ```
 ///
@@ -54,7 +54,7 @@ public final class UIDocumentPickerFileSystemProvider: FileSystemProvider, @unch
                 let handles = urls.map { iOSFileHandle(url: $0) as FileHandle }
                 continuation.resume(returning: handles)
             } onCancel: {
-                continuation.resume(throwing: WhatWGError.operationFailed("User cancelled"))
+                continuation.resume(throwing: CraneError.operationFailed("User cancelled"))
             }
             
             // Keep delegate alive
@@ -90,7 +90,7 @@ public final class UIDocumentPickerFileSystemProvider: FileSystemProvider, @unch
         if response == .OK {
             return panel.urls.map { iOSFileHandle(url: $0) }
         } else {
-            throw WhatWGError.operationFailed("User cancelled")
+            throw CraneError.operationFailed("User cancelled")
         }
         #endif
     }
@@ -124,7 +124,7 @@ public final class UIDocumentPickerFileSystemProvider: FileSystemProvider, @unch
             try Data().write(to: url)
             return iOSFileHandle(url: url)
         } else {
-            throw WhatWGError.operationFailed("User cancelled")
+            throw CraneError.operationFailed("User cancelled")
         }
         #endif
     }
@@ -140,10 +140,10 @@ public final class UIDocumentPickerFileSystemProvider: FileSystemProvider, @unch
                 if let url = urls.first {
                     continuation.resume(returning: iOSDirectoryHandle(url: url))
                 } else {
-                    continuation.resume(throwing: WhatWGError.operationFailed("No directory selected"))
+                    continuation.resume(throwing: CraneError.operationFailed("No directory selected"))
                 }
             } onCancel: {
-                continuation.resume(throwing: WhatWGError.operationFailed("User cancelled"))
+                continuation.resume(throwing: CraneError.operationFailed("User cancelled"))
             }
             
             objc_setAssociatedObject(documentPicker, "delegate", delegate, .OBJC_ASSOCIATION_RETAIN)
@@ -161,7 +161,7 @@ public final class UIDocumentPickerFileSystemProvider: FileSystemProvider, @unch
         if response == .OK, let url = panel.url {
             return iOSDirectoryHandle(url: url)
         } else {
-            throw WhatWGError.operationFailed("User cancelled")
+            throw CraneError.operationFailed("User cancelled")
         }
         #endif
     }
@@ -293,7 +293,7 @@ final class iOSDirectoryHandle: DirectoryHandle, @unchecked Sendable {
             if create {
                 try Data().write(to: fileURL)
             } else {
-                throw WhatWGError.operationFailed("File not found: \(name)")
+                throw CraneError.operationFailed("File not found: \(name)")
             }
         }
         
@@ -310,7 +310,7 @@ final class iOSDirectoryHandle: DirectoryHandle, @unchecked Sendable {
             if create {
                 try fileManager.createDirectory(at: dirURL, withIntermediateDirectories: true)
             } else {
-                throw WhatWGError.operationFailed("Directory not found: \(name)")
+                throw CraneError.operationFailed("Directory not found: \(name)")
             }
         }
         
@@ -361,7 +361,7 @@ final class iOSFileWritableStream: FileWritableStream, @unchecked Sendable {
         }
         
         guard let handle = fileHandle else {
-            throw WhatWGError.operationFailed("Failed to open file for writing")
+            throw CraneError.operationFailed("Failed to open file for writing")
         }
         
         try handle.seek(toOffset: currentPosition)
@@ -385,7 +385,7 @@ final class iOSFileWritableStream: FileWritableStream, @unchecked Sendable {
         }
         
         guard let handle = fileHandle else {
-            throw WhatWGError.operationFailed("Failed to open file for writing")
+            throw CraneError.operationFailed("Failed to open file for writing")
         }
         
         try handle.truncate(atOffset: size)

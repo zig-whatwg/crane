@@ -1,13 +1,13 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import com.whatwg.providers.NetworkProvider
-import com.whatwg.providers.NetworkRequest as WhatWGNetworkRequest
-import com.whatwg.providers.NetworkResponse
+import com.crane.providers.NetworkProvider
+import com.crane.providers.NetworkRequest as CraneNetworkRequest
+import com.crane.providers.NetworkResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.networkProvider = AndroidNetworkProvider(context)
  * ```
  *
@@ -69,7 +69,7 @@ class AndroidNetworkProvider(context: Context) : NetworkProvider {
         )
     }
     
-    override suspend fun fetch(request: WhatWGNetworkRequest): NetworkResponse = withContext(Dispatchers.IO) {
+    override suspend fun fetch(request: CraneNetworkRequest): NetworkResponse = withContext(Dispatchers.IO) {
         val url = URL(request.url)
         val connection = url.openConnection() as HttpURLConnection
         

@@ -1,6 +1,6 @@
 #if os(iOS) || os(macOS)
 import XCTest
-@testable import WhatWG
+@testable import Crane
 
 /// Tests for capability provider implementations.
 @available(iOS 14.0, macOS 11.0, *)

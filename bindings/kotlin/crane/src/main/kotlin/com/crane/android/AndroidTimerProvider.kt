@@ -1,8 +1,8 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.os.Handler
 import android.os.Looper
-import com.whatwg.providers.TimerProvider
+import com.crane.providers.TimerProvider
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.timerProvider = AndroidTimerProvider()
  * ```
  */

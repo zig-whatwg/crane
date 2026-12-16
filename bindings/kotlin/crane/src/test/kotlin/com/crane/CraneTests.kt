@@ -1,15 +1,15 @@
-package com.whatwg
+package com.crane
 
 import org.junit.Test
 import org.junit.Assert.*
 
 /**
- * Unit tests for WHATWG Platform.
+ * Unit tests for the Crane platform.
  *
  * Note: Tests that require native library are skipped in unit tests.
  * Integration tests should be run on Android device/emulator.
  */
-class WhatWGTests {
+class CraneTests {
 
     // MARK: - Capability Tests
 
@@ -48,15 +48,15 @@ class WhatWGTests {
     // MARK: - Exception Tests
 
     @Test
-    fun testWhatWGException() {
-        val exception = WhatWGException("Test error")
+    fun testCraneException() {
+        val exception = CraneException("Test error")
         assertEquals("Test error", exception.message)
     }
 
     @Test
-    fun testWhatWGExceptionWithCause() {
+    fun testCraneExceptionWithCause() {
         val cause = RuntimeException("Cause")
-        val exception = WhatWGException("Test error", cause)
+        val exception = CraneException("Test error", cause)
         assertEquals("Test error", exception.message)
         assertEquals(cause, exception.cause)
     }

@@ -10,7 +10,7 @@ import UserNotifications
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.notificationProvider = UserNotificationsNotificationProvider()
 /// ```
 ///
@@ -52,7 +52,7 @@ public final class UserNotificationsNotificationProvider: NotificationProvider, 
     
     public func show(options: NotificationOptions) async throws -> NotificationHandle {
         guard permission == .granted else {
-            throw WhatWGError.operationFailed("Notification permission not granted")
+            throw CraneError.operationFailed("Notification permission not granted")
         }
         
         let content = UNMutableNotificationContent()

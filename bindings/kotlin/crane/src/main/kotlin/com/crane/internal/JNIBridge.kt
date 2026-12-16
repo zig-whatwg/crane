@@ -1,7 +1,7 @@
-package com.whatwg.internal
+package com.crane.internal
 
 /**
- * JNI bridge to the native WHATWG library.
+ * JNI bridge to the native Crane libraries.
  *
  * This object contains all JNI method declarations that bridge
  * to the C library. All methods are internal to the library.
@@ -38,7 +38,7 @@ internal object JNIBridge {
      * Checks if a capability is available.
      *
      * @param handle Native platform handle.
-     * @param capability Capability value from [com.whatwg.Capability].
+     * @param capability Capability value from [com.crane.Capability].
      * @return `true` if capability is configured.
      */
     @JvmStatic
@@ -64,31 +64,15 @@ internal object JNIBridge {
     external fun contextDestroy(handle: Long)
 
     /**
-     * Evaluates JavaScript in a context.
+     * Evaluates JavaScript in a context (include/crane.h's crane_tab_evaluate).
      *
      * @param handle Native context handle.
      * @param script JavaScript code to evaluate.
-     * @return Result string, or null on error.
+     * @return The completion value as a WebDriver BiDi script.RemoteValue in
+     *   JSON, or null when the script threw or the call failed.
      */
     @JvmStatic
     external fun contextEvaluate(handle: Long, script: String): String?
-
-    /**
-     * Runs the event loop until no more tasks.
-     *
-     * @param handle Native context handle.
-     */
-    @JvmStatic
-    external fun contextRunEventLoop(handle: Long)
-
-    /**
-     * Performs one event loop iteration.
-     *
-     * @param handle Native context handle.
-     * @return `true` if more tasks pending.
-     */
-    @JvmStatic
-    external fun contextStepEventLoop(handle: Long): Boolean
 
     // MARK: - Clipboard VTable
 

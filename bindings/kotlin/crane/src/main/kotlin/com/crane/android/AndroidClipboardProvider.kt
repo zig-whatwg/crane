@@ -1,10 +1,10 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import com.whatwg.providers.ClipboardProvider
+import com.crane.providers.ClipboardProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.clipboardProvider = AndroidClipboardProvider(context)
  * ```
  *

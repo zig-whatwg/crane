@@ -1,4 +1,4 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -6,8 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.EditText
-import com.whatwg.providers.UIProvider
-import com.whatwg.providers.WindowHandle
+import com.crane.providers.UIProvider
+import com.crane.providers.WindowHandle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -23,7 +23,7 @@ import kotlin.coroutines.resume
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.uiProvider = AndroidUIProvider(activity)
  * ```
  *

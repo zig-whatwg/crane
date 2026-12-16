@@ -5,18 +5,18 @@ import SwiftUI
 
 /// Main browser controller for SwiftUI integration.
 ///
-/// `WhatWGBrowser` uses the Observation framework to manage browser state and provides
+/// `CraneBrowser` uses the Observation framework to manage browser state and provides
 /// navigation, tab management, and JavaScript execution capabilities.
 ///
 /// ## Example Usage
 ///
 /// ```swift
 /// struct ContentView: View {
-///     @State var browser = WhatWGBrowser()
+///     @State var browser = CraneBrowser()
 ///
 ///     var body: some View {
 ///         VStack {
-///             WhatWGWebView(browser: browser)
+///             CraneWebView(browser: browser)
 ///             HStack {
 ///                 Button("Back") { browser.goBack() }
 ///                     .disabled(!browser.canGoBack)
@@ -34,7 +34,7 @@ import SwiftUI
 @available(iOS 17.0, macOS 14.0, *)
 @Observable
 @MainActor
-public final class WhatWGBrowser {
+public final class CraneBrowser {
     
     // MARK: - Observable Properties
     
@@ -78,7 +78,7 @@ public final class WhatWGBrowser {
     // MARK: - Properties
     
     /// The underlying platform instance.
-    private let platform: WhatWGPlatform
+    private let platform: CranePlatform
     
     /// History entries for the current tab.
     public private(set) var history: [HistoryEntry] = []
@@ -94,8 +94,8 @@ public final class WhatWGBrowser {
     /// Creates a new browser instance.
     ///
     /// - Parameter platform: The platform to use. Creates a default one if nil.
-    public init(platform: WhatWGPlatform? = nil) {
-        self.platform = platform ?? WhatWGPlatform()
+    public init(platform: CranePlatform? = nil) {
+        self.platform = platform ?? CranePlatform()
         
         // Create initial tab
         let initialTab = BrowserTab(isActive: true)
@@ -243,7 +243,7 @@ public final class WhatWGBrowser {
     
     /// Handles a tap event at the specified location.
     ///
-    /// This method is called by `WhatWGWebView` when a tap gesture is recognized.
+    /// This method is called by `CraneWebView` when a tap gesture is recognized.
     /// Override to implement hit testing, link activation, and other tap-based interactions.
     ///
     /// - Parameter location: The tap location in content coordinates.
@@ -260,7 +260,7 @@ public final class WhatWGBrowser {
     
     /// Handles scroll offset changes.
     ///
-    /// This method is called by `WhatWGWebView` when the scroll position changes.
+    /// This method is called by `CraneWebView` when the scroll position changes.
     /// Override to implement scroll-based interactions like lazy loading.
     ///
     /// - Parameter offset: The new scroll offset in content coordinates.
@@ -277,7 +277,7 @@ public final class WhatWGBrowser {
     
     /// Renders content to a graphics context.
     ///
-    /// This method is called by `WhatWGWebView` to render web content.
+    /// This method is called by `CraneWebView` to render web content.
     /// Override to implement actual DOM rendering.
     ///
     /// - Parameters:
@@ -290,7 +290,7 @@ public final class WhatWGBrowser {
         // 3. Composite layers
         // 4. Apply CSS transforms and effects
         
-        // Currently handled by WhatWGWebView's Canvas directly
+        // Currently handled by CraneWebView's Canvas directly
     }
     
     /// Callback for tap events.

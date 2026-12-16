@@ -1,4 +1,4 @@
-module CWhatWG {
-    header "whatwg.h"
+module CCrane {
+    header "crane_platform.h"
     export *
 }

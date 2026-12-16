@@ -1,10 +1,10 @@
-package com.whatwg
+package com.crane
 
 import org.junit.Test
 import org.junit.Assert.*
 
 /**
- * Unit tests for WhatWGPlatform initialization and configuration.
+ * Unit tests for CranePlatform initialization and configuration.
  * 
  * Note: Tests that require native library loading are tested in 
  * instrumented tests (androidTest).
@@ -15,20 +15,20 @@ class PlatformTests {
 
     @Test
     fun testPlatformCreation() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         assertNotNull(platform)
     }
 
     @Test
     fun testPlatformWithCustomEngine() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         platform.engine = JSEngine.QUICKJS
         assertEquals(JSEngine.QUICKJS, platform.engine)
     }
 
     @Test
     fun testDefaultEngine() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         assertEquals(JSEngine.QUICKJS, platform.engine)
     }
 
@@ -61,28 +61,28 @@ class PlatformTests {
 
     @Test
     fun testSetClipboardProviderNull() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         platform.clipboardProvider = null
         assertNull(platform.clipboardProvider)
     }
 
     @Test
     fun testSetTimerProviderNull() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         platform.timerProvider = null
         assertNull(platform.timerProvider)
     }
 
     @Test
     fun testSetNetworkProviderNull() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         platform.networkProvider = null
         assertNull(platform.networkProvider)
     }
 
     @Test
     fun testSetStorageProviderNull() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         platform.storageProvider = null
         assertNull(platform.storageProvider)
     }
@@ -117,15 +117,15 @@ class PlatformTests {
     // MARK: - Exception Tests
 
     @Test
-    fun testWhatWGException() {
-        val exception = WhatWGException("Test error")
+    fun testCraneException() {
+        val exception = CraneException("Test error")
         assertEquals("Test error", exception.message)
     }
 
     @Test
-    fun testWhatWGExceptionWithCause() {
+    fun testCraneExceptionWithCause() {
         val cause = RuntimeException("Cause")
-        val exception = WhatWGException("Test error", cause)
+        val exception = CraneException("Test error", cause)
         assertEquals("Test error", exception.message)
         assertEquals(cause, exception.cause)
     }
@@ -134,14 +134,14 @@ class PlatformTests {
 
     @Test
     fun testPlatformClose() {
-        val platform = WhatWGPlatform()
+        val platform = CranePlatform()
         // Should not throw
         platform.close()
     }
 
     @Test
     fun testPlatformUseBlock() {
-        WhatWGPlatform().use { platform ->
+        CranePlatform().use { platform ->
             assertNotNull(platform)
         }
         // Platform should be closed after use block

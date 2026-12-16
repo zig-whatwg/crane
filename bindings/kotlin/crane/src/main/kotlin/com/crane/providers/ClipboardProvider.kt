@@ -1,9 +1,9 @@
-package com.whatwg.providers
+package com.crane.providers
 
 /**
  * Interface for providing clipboard functionality.
  *
- * Implement this interface to provide clipboard access to the WHATWG platform.
+ * Implement this interface to provide clipboard access to the Crane platform.
  *
  * ## Example Implementation
  *

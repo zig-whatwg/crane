@@ -1,6 +1,6 @@
 /**
  * @file callback_bridge.cpp
- * @brief Callback bridge implementation for WHATWG Kotlin bindings
+ * @brief Callback bridge implementation for Crane's Kotlin bindings
  * 
  * This file implements the callback context management functions that
  * allow native code to call back into Kotlin.
@@ -11,7 +11,7 @@
 #include <string.h>
 #include <android/log.h>
 
-#define LOG_TAG "WhatWG-Callback"
+#define LOG_TAG "Crane-Callback"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 

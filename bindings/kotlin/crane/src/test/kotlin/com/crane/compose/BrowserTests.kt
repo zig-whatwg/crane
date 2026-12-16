@@ -1,11 +1,11 @@
-package com.whatwg.compose
+package com.crane.compose
 
 import org.junit.Test
 import org.junit.Assert.*
 import java.net.URL
 
 /**
- * Unit tests for WhatWGBrowser Compose component.
+ * Unit tests for CraneBrowser Compose component.
  * 
  * Note: Tests that require Android context or native library are in
  * instrumented tests (androidTest).

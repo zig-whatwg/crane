@@ -1,3 +1,3 @@
-rootProject.name = "whatwg-android"
+rootProject.name = "crane-android"
 
-include(":whatwg")
+include(":crane")

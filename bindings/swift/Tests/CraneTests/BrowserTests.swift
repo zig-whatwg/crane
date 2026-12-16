@@ -1,8 +1,8 @@
 #if os(iOS) || os(macOS)
 import XCTest
-@testable import WhatWG
+@testable import Crane
 
-/// Tests for WhatWGBrowser SwiftUI component.
+/// Tests for CraneBrowser SwiftUI component.
 @available(iOS 17.0, macOS 14.0, *)
 @MainActor
 final class BrowserTests: XCTestCase {
@@ -10,18 +10,18 @@ final class BrowserTests: XCTestCase {
     // MARK: - Initialization
     
     func testBrowserCreation() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         XCTAssertNotNil(browser)
     }
     
     func testBrowserWithCustomPlatform() {
-        let platform = WhatWGPlatform()
-        let browser = WhatWGBrowser(platform: platform)
+        let platform = CranePlatform()
+        let browser = CraneBrowser(platform: platform)
         XCTAssertNotNil(browser)
     }
     
     func testInitialState() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         
         XCTAssertTrue(browser.urlString.isEmpty)
         XCTAssertTrue(browser.title.isEmpty)
@@ -36,13 +36,13 @@ final class BrowserTests: XCTestCase {
     // MARK: - Tab Management
     
     func testInitialTab() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         XCTAssertEqual(browser.tabs.count, 1)
         XCTAssertEqual(browser.activeTabIndex, 0)
     }
     
     func testNewTab() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let tabId = browser.newTab()
         
         XCTAssertEqual(browser.tabs.count, 2)
@@ -51,7 +51,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testNewTabInactive() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         _ = browser.newTab(makeActive: false)
         
         XCTAssertEqual(browser.tabs.count, 2)
@@ -59,7 +59,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testCloseTab() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let tab1 = browser.tabs[0].id
         let tab2 = browser.newTab()
         
@@ -70,7 +70,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testCloseLastTab() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let originalId = browser.tabs[0].id
         browser.closeTab(originalId)
         
@@ -80,7 +80,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testSwitchToTab() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let tab1 = browser.tabs[0].id
         _ = browser.newTab()
         
@@ -93,7 +93,7 @@ final class BrowserTests: XCTestCase {
     // MARK: - Navigation
     
     func testLoadURLWithString() async {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         browser.urlString = "https://example.com"
         browser.loadURL()
         
@@ -102,7 +102,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testLoadURLAddsScheme() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         browser.urlString = "example.com"
         browser.loadURL()
         
@@ -110,7 +110,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testLoadURLWithURL() async {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let url = URL(string: "https://example.com/path")!
         browser.loadURL(url)
         
@@ -119,7 +119,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testInvalidURL() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         browser.urlString = "not a valid url :::"
         browser.loadURL()
         
@@ -132,7 +132,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testEmptyURLDoesNothing() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         browser.urlString = ""
         browser.loadURL()
         
@@ -141,7 +141,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testSecureURL() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let url = URL(string: "https://example.com")!
         browser.loadURL(url)
         
@@ -152,7 +152,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testInsecureURL() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let url = URL(string: "http://example.com")!
         browser.loadURL(url)
         
@@ -165,7 +165,7 @@ final class BrowserTests: XCTestCase {
     // MARK: - Navigation History
     
     func testGoBack() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         
         // Can't go back initially
         XCTAssertFalse(browser.canGoBack)
@@ -173,7 +173,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testGoForward() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         
         // Can't go forward initially
         XCTAssertFalse(browser.canGoForward)
@@ -181,7 +181,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testReload() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let url = URL(string: "https://example.com")!
         browser.loadURL(url)
         
@@ -193,7 +193,7 @@ final class BrowserTests: XCTestCase {
     }
     
     func testStopLoading() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         browser.urlString = "https://example.com"
         browser.loadURL()
         
@@ -205,7 +205,7 @@ final class BrowserTests: XCTestCase {
     // MARK: - History
     
     func testHistoryAfterNavigation() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let url = URL(string: "https://example.com")!
         browser.loadURL(url)
         
@@ -219,7 +219,7 @@ final class BrowserTests: XCTestCase {
     // MARK: - Navigation Events
     
     func testNavigationEventCallback() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         var receivedEvents: [NavigationEvent] = []
         
         browser.onNavigationEvent = { event in
@@ -246,7 +246,7 @@ final class BrowserTests: XCTestCase {
     // MARK: - JavaScript Execution
     
     func testEvaluateJavaScript() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let result = try await browser.evaluateJavaScript("1 + 1")
         // Current implementation returns nil
         XCTAssertNil(result)
@@ -255,14 +255,14 @@ final class BrowserTests: XCTestCase {
     // MARK: - Navigation State
     
     func testNavigationState() {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         
         XCTAssertEqual(browser.navigationState, .empty)
         XCTAssertNil(browser.navigationState.url)
     }
     
     func testNavigationStateAfterLoad() async throws {
-        let browser = WhatWGBrowser()
+        let browser = CraneBrowser()
         let url = URL(string: "https://example.com")!
         browser.loadURL(url)
         

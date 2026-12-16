@@ -28,10 +28,10 @@ jobs:
       - name: Build Zig library for Android (arm64-v8a only, KNOWN BROKEN)
         run: |
           # Build for different Android architectures
-          mkdir -p bindings/kotlin/whatwg/src/main/jniLibs/arm64-v8a
-          mkdir -p bindings/kotlin/whatwg/src/main/jniLibs/armeabi-v7a
-          mkdir -p bindings/kotlin/whatwg/src/main/jniLibs/x86_64
-          mkdir -p bindings/kotlin/whatwg/src/main/jniLibs/x86
+          mkdir -p bindings/kotlin/crane/src/main/jniLibs/arm64-v8a
+          mkdir -p bindings/kotlin/crane/src/main/jniLibs/armeabi-v7a
+          mkdir -p bindings/kotlin/crane/src/main/jniLibs/x86_64
+          mkdir -p bindings/kotlin/crane/src/main/jniLibs/x86
           
           # Build for arm64-v8a.
           #
@@ -39,18 +39,18 @@ jobs:
           # visibly instead of being swallowed by `|| true`:
           #   * only arm64-v8a is attempted, so three of the four ABI
           #     directories created above are always left empty;
-          #   * whatwg/src/main/cpp/jni_bridge.cpp calls whatwg_context_create,
-          #     whatwg_context_evaluate and other C
-          #     symbols that no Zig code exports, so the JNI layer cannot link
-          #     even once this command starts succeeding.
+          #   * crane/src/main/cpp/jni_bridge.cpp calls include/crane.h's
+          #     Browser and tab calls (libcrane), and no libcrane is built for
+          #     Android (the engine links nothing for a phone target), so the
+          #     JNI layer cannot link even once this command starts succeeding.
           # Do not re-add `|| true`. Fix the Android build or the C exports.
           zig build -Doptimize=ReleaseFast -Dtarget=aarch64-linux-android
 
           # A green step has to mean a real artifact exists. This replaces the
           # previous `echo "Android native library build requires NDK integration"`,
           # which asserted the Android goal instead of verifying it.
-          if [ ! -f zig-out/lib/libwhatwg.so ]; then
-            echo "::error::zig build reported success but produced no zig-out/lib/libwhatwg.so for aarch64-linux-android"
+          if [ ! -f zig-out/lib/libcrane_platform.so ]; then
+            echo "::error::zig build reported success but produced no zig-out/lib/libcrane_platform.so for aarch64-linux-android"
             exit 1
           fi
 
@@ -130,7 +130,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run Instrumented Tests (whatwg/src/androidTest does not exist)
+      - name: Run Instrumented Tests (crane/src/androidTest does not exist)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -138,7 +138,7 @@ jobs:
           profile: Nexus 6
           # No `|| echo "Instrumented tests require full setup"` fallback: a failing
           # instrumented test run must fail the job. Note that there is currently no
-          # whatwg/src/androidTest source set, so connectedAndroidTest has no tests
+          # crane/src/androidTest source set, so connectedAndroidTest has no tests
           # to execute even once the wrapper exists.
           script: cd bindings/kotlin && ./gradlew connectedAndroidTest --no-daemon
 
@@ -167,6 +167,6 @@ jobs:
             exit 1
           fi
           # No ktlint plugin is applied in bindings/kotlin/build.gradle.kts or
-          # bindings/kotlin/whatwg/build.gradle.kts, so this task does not exist
+          # bindings/kotlin/crane/build.gradle.kts, so this task does not exist
           # yet and this command is expected to fail until it is added.
           ./gradlew ktlintCheck --no-daemon

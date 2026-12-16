@@ -25,8 +25,8 @@ jobs:
         run: |
           zig build -Doptimize=ReleaseFast
           # Create universal library for macOS
-          mkdir -p bindings/swift/Sources/CWhatWG/lib
-          cp zig-out/lib/libwhatwg.a bindings/swift/Sources/CWhatWG/lib/
+          mkdir -p bindings/swift/Sources/CCrane/lib
+          cp zig-out/lib/libcrane_platform.a bindings/swift/Sources/CCrane/lib/
 
       - name: Build Swift Package
         working-directory: bindings/swift
@@ -56,31 +56,31 @@ jobs:
         run: |
           # Build for iOS arm64
           zig build -Doptimize=ReleaseFast -Dtarget=aarch64-ios
-          mkdir -p bindings/swift/Sources/CWhatWG/lib
-          cp zig-out/lib/libwhatwg.a bindings/swift/Sources/CWhatWG/lib/
+          mkdir -p bindings/swift/Sources/CCrane/lib
+          cp zig-out/lib/libcrane_platform.a bindings/swift/Sources/CCrane/lib/
 
-      - name: Build Swift Package for iOS (KNOWN BROKEN - CWhatWG.xcframework has no iOS slice)
+      - name: Build Swift Package for iOS (KNOWN BROKEN - CCrane.xcframework has no iOS slice)
         working-directory: bindings/swift
         run: |
-          # KNOWN BROKEN, left failing on purpose. CWhatWG.xcframework/Info.plist
+          # KNOWN BROKEN, left failing on purpose. CCrane.xcframework/Info.plist
           # declares exactly one slice, macos-arm64, and that slice does not even
-          # contain the libwhatwg.a its Info.plist names (only 4 headers are
+          # contain the libcrane_platform.a its Info.plist names (only 4 headers are
           # committed). Nothing can link for iOS until an ios-arm64-simulator
           # slice exists. Do not re-add a `|| echo` to make this green.
           xcodebuild build \
-            -scheme WhatWG \
+            -scheme Crane \
             -destination 'platform=iOS Simulator,name=iPhone 15,OS=latest' \
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO
 
-      - name: Run Tests on iOS Simulator (KNOWN BROKEN - CWhatWG.xcframework has no iOS slice)
+      - name: Run Tests on iOS Simulator (KNOWN BROKEN - CCrane.xcframework has no iOS slice)
         working-directory: bindings/swift
         run: |
           # KNOWN BROKEN, left failing on purpose. See the build step above.
           # A green tick here previously meant only that `echo` succeeded.
           xcodebuild test \
-            -scheme WhatWG \
+            -scheme Crane \
             -destination 'platform=iOS Simulator,name=iPhone 15,OS=latest' \
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \

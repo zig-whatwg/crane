@@ -1,5 +1,5 @@
 import Foundation
-import CWhatWG
+import CCrane
 
 // MARK: - C Interop Helpers
 
@@ -36,9 +36,9 @@ extension String {
 
 /// Container for Swift providers passed to C callbacks.
 internal class ProviderContext {
-    weak var platform: WhatWGPlatform?
+    weak var platform: CranePlatform?
     
-    init(platform: WhatWGPlatform) {
+    init(platform: CranePlatform) {
         self.platform = platform
     }
 }
@@ -46,8 +46,8 @@ internal class ProviderContext {
 // MARK: - VTable Builders
 
 /// Creates a clipboard VTable that bridges to a Swift provider.
-internal func makeClipboardVTable(context: UnsafeMutableRawPointer) -> whatwg_clipboard_vtable_t {
-    var vtable = whatwg_clipboard_vtable_t()
+internal func makeClipboardVTable(context: UnsafeMutableRawPointer) -> crane_clipboard_vtable_t {
+    var vtable = crane_clipboard_vtable_t()
     
     // read_text callback
     vtable.read_text = { userContext, buffer, bufferLen in
@@ -58,25 +58,25 @@ internal func makeClipboardVTable(context: UnsafeMutableRawPointer) -> whatwg_cl
         
         // This would need async bridging in real implementation
         // For now, return not available
-        return Int32(WHATWG_CLIPBOARD_NOT_AVAILABLE.rawValue)
+        return Int32(CRANE_CLIPBOARD_NOT_AVAILABLE.rawValue)
     }
     
     // write_text callback
     vtable.write_text = { userContext, text, textLen in
         guard let ctx = userContext?.assumingMemoryBound(to: ProviderContext.self).pointee,
               let provider = ctx.platform?.clipboardProvider else {
-            return whatwg_clipboard_result_t(WHATWG_CLIPBOARD_NOT_AVAILABLE.rawValue)
+            return crane_clipboard_result_t(CRANE_CLIPBOARD_NOT_AVAILABLE.rawValue)
         }
         
-        return whatwg_clipboard_result_t(WHATWG_CLIPBOARD_NOT_AVAILABLE.rawValue)
+        return crane_clipboard_result_t(CRANE_CLIPBOARD_NOT_AVAILABLE.rawValue)
     }
     
     return vtable
 }
 
 /// Creates a timer VTable that bridges to a Swift provider.
-internal func makeTimerVTable(context: UnsafeMutableRawPointer) -> whatwg_timer_vtable_t {
-    var vtable = whatwg_timer_vtable_t()
+internal func makeTimerVTable(context: UnsafeMutableRawPointer) -> crane_timer_vtable_t {
+    var vtable = crane_timer_vtable_t()
     
     return vtable
 }

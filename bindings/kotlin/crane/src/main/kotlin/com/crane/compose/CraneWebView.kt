@@ -1,4 +1,4 @@
-package com.whatwg.compose
+package com.crane.compose
 
 import android.content.Context
 import android.graphics.Canvas
@@ -22,20 +22,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.net.URL
 
 /**
- * A Composable that displays web content using the WHATWG browser engine.
+ * A Composable that displays web content using Crane.
  *
- * `WhatWGWebView` wraps the underlying platform-specific web view and integrates
- * with `WhatWGBrowser` for navigation and JavaScript execution.
+ * `CraneWebView` wraps the underlying platform-specific web view and integrates
+ * with `CraneBrowser` for navigation and JavaScript execution.
  *
  * ## Example Usage
  *
  * ```kotlin
  * @Composable
  * fun BrowserScreen() {
- *     val browser = rememberWhatWGBrowser()
+ *     val browser = rememberCraneBrowser()
  *
  *     Column {
- *         WhatWGWebView(
+ *         CraneWebView(
  *             browser = browser,
  *             modifier = Modifier.weight(1f)
  *         )
@@ -46,8 +46,8 @@ import java.net.URL
  * ```
  */
 @Composable
-fun WhatWGWebView(
-    browser: WhatWGBrowser,
+fun CraneWebView(
+    browser: CraneBrowser,
     modifier: Modifier = Modifier,
     configuration: WebViewConfiguration = WebViewConfiguration.Default
 ) {
@@ -64,7 +64,7 @@ fun WhatWGWebView(
 
     AndroidView(
         factory = { ctx ->
-            WhatWGWebViewContainer(ctx, configuration).apply {
+            CraneWebViewContainer(ctx, configuration).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -198,9 +198,9 @@ data class WebViewConfiguration(
  * The Android View container that hosts the web content.
  *
  * This view manages the actual rendering and interaction with web content.
- * It interfaces with the underlying WHATWG browser engine.
+ * It interfaces with Crane.
  */
-internal class WhatWGWebViewContainer(
+internal class CraneWebViewContainer(
     context: Context,
     private val configuration: WebViewConfiguration
 ) : FrameLayout(context) {
@@ -226,7 +226,7 @@ internal class WhatWGWebViewContainer(
     /**
      * Updates the container based on browser state.
      */
-    fun update(browser: WhatWGBrowser) {
+    fun update(browser: CraneBrowser) {
         val stateUrl = browser.navigationState.url
 
         if (stateUrl != null && stateUrl != currentUrl && browser.isLoading) {
@@ -296,7 +296,7 @@ internal class ContentRenderView(context: Context) : View(context) {
 
         // Draw title
         canvas.drawText(
-            "WHATWG Browser Engine",
+            "Crane",
             centerX,
             centerY - 80f,
             textPaint
@@ -338,7 +338,7 @@ internal class ContentRenderView(context: Context) : View(context) {
  */
 @Composable
 fun WebViewLoadingIndicator(
-    browser: WhatWGBrowser,
+    browser: CraneBrowser,
     modifier: Modifier = Modifier
 ) {
     if (browser.isLoading) {
@@ -354,7 +354,7 @@ fun WebViewLoadingIndicator(
  */
 @Composable
 fun WebViewSecurityIndicator(
-    browser: WhatWGBrowser,
+    browser: CraneBrowser,
     modifier: Modifier = Modifier
 ) {
     val securityState = browser.navigationState.securityState

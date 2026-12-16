@@ -10,7 +10,7 @@ import Network
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.networkProvider = URLSessionNetworkProvider()
 /// ```
 ///
@@ -28,7 +28,7 @@ public final class URLSessionNetworkProvider: NetworkProvider, @unchecked Sendab
     public init(session: URLSession = .shared) {
         self.session = session
         self.monitor = NWPathMonitor()
-        self.monitorQueue = DispatchQueue(label: "com.whatwg.network.monitor")
+        self.monitorQueue = DispatchQueue(label: "com.crane.network.monitor")
         
         // Start monitoring network status
         monitor.pathUpdateHandler = { [weak self] path in

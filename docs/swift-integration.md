@@ -31,10 +31,10 @@ Or in Xcode:
 
 ```swift
 import SwiftUI
-import WhatWG
+import Crane
 
 struct ContentView: View {
-    @State var browser = WhatWGBrowser()
+    @State var browser = CraneBrowser()
     
     var body: some View {
         VStack(spacing: 0) {
@@ -66,7 +66,7 @@ struct ContentView: View {
             }
             
             // Web content
-            WhatWGWebView(browser: browser)
+            CraneWebView(browser: browser)
         }
     }
 }
@@ -75,13 +75,13 @@ struct ContentView: View {
 ### Platform Initialization
 
 ```swift
-import WhatWG
+import Crane
 
 // Create platform with default providers
-let platform = WhatWGPlatform()
+let platform = CranePlatform()
 
 // Or with custom provider configuration
-let platform = WhatWGPlatform(providers: ProviderConfiguration(
+let platform = CranePlatform(providers: ProviderConfiguration(
     clipboard: UIPasteboardClipboardProvider(),
     timer: DispatchTimerProvider(),
     network: URLSessionNetworkProvider(),
@@ -93,7 +93,7 @@ let platform = WhatWGPlatform(providers: ProviderConfiguration(
 ))
 
 // Or using the builder pattern
-let platform = WhatWGPlatform { config in
+let platform = CranePlatform { config in
     config
         .storage(MyCloudStorageProvider())
         .network(CachingNetworkProvider())
@@ -112,13 +112,13 @@ let context = try platform.createContext()
 
 ```swift
 // Default - all system providers enabled
-let platform = WhatWGPlatform(providers: .default)
+let platform = CranePlatform(providers: .default)
 
 // Minimal - only required providers (timer, network, storage)
-let platform = WhatWGPlatform(providers: .minimal)
+let platform = CranePlatform(providers: .minimal)
 
 // Network only - for headless/API use cases
-let platform = WhatWGPlatform(providers: .networkOnly)
+let platform = CranePlatform(providers: .networkOnly)
 ```
 
 ### Custom Provider Injection
@@ -160,7 +160,7 @@ final class MyCloudStorageProvider: StorageProvider, Sendable {
 }
 
 // Use it
-let platform = WhatWGPlatform { config in
+let platform = CranePlatform { config in
     config.storage(MyCloudStorageProvider(apiKey: "..."))
 }
 ```
@@ -189,14 +189,14 @@ On macOS, use the AppKit-based providers:
 
 ## Browser Component
 
-### WhatWGBrowser
+### CraneBrowser
 
-The `WhatWGBrowser` class uses the `@Observable` macro for SwiftUI integration:
+The `CraneBrowser` class uses the `@Observable` macro for SwiftUI integration:
 
 ```swift
 @MainActor
 @Observable
-public final class WhatWGBrowser {
+public final class CraneBrowser {
     // Observable state
     var urlString: String
     private(set) var title: String
@@ -232,19 +232,19 @@ public final class WhatWGBrowser {
 }
 ```
 
-### WhatWGWebView
+### CraneWebView
 
-The `WhatWGWebView` is a native SwiftUI view using Canvas-based rendering:
+The `CraneWebView` is a native SwiftUI view using Canvas-based rendering:
 
 ```swift
 // Basic usage
-WhatWGWebView(browser: browser)
+CraneWebView(browser: browser)
 
 // With configuration
-WhatWGWebView(browser: browser, configuration: .reader)
+CraneWebView(browser: browser, configuration: .reader)
 
 // With modifiers
-WhatWGWebView(browser: browser)
+CraneWebView(browser: browser)
     .javaScriptEnabled(true)
     .allowsZooming(true)
     .allowsBackForwardGestures(true)
@@ -253,7 +253,7 @@ WhatWGWebView(browser: browser)
 
 ### Gesture Handling
 
-WhatWGWebView supports native SwiftUI gestures:
+CraneWebView supports native SwiftUI gestures:
 
 - **Tap**: `SpatialTapGesture` for link clicks and interactions
 - **Scroll**: `DragGesture` with momentum for content scrolling
@@ -264,16 +264,16 @@ WhatWGWebView supports native SwiftUI gestures:
 
 ```swift
 // Standard (default)
-WhatWGWebView.Configuration.standard
+CraneWebView.Configuration.standard
 
 // Minimal (JS disabled)
-WhatWGWebView.Configuration.minimal
+CraneWebView.Configuration.minimal
 
 // Reader mode
-WhatWGWebView.Configuration.reader
+CraneWebView.Configuration.reader
 
 // Custom
-let config = WhatWGWebView.Configuration(
+let config = CraneWebView.Configuration(
     javaScriptEnabled: true,
     allowsInlineMediaPlayback: true,
     mediaAutoplayPolicy: .userGesture,
@@ -363,13 +363,13 @@ Crane follows Swift's standard memory management patterns:
 ```swift
 // Browser is automatically cleaned up when view is dismissed
 struct BrowserView: View {
-    @State var browser = WhatWGBrowser()
+    @State var browser = CraneBrowser()
     // browser is automatically cleaned up when view is removed
 }
 
 // Manual cleanup if needed
 class ViewController: UIViewController {
-    var browser: WhatWGBrowser?
+    var browser: CraneBrowser?
     
     deinit {
         browser = nil // Triggers cleanup
@@ -402,12 +402,12 @@ If you're upgrading from a version using `ObservableObject`:
 ```swift
 import Combine
 
-@StateObject var browser = WhatWGBrowser()
+@StateObject var browser = CraneBrowser()
 ```
 
 ### After (@Observable)
 ```swift
-@State var browser = WhatWGBrowser()
+@State var browser = CraneBrowser()
 ```
 
 ### Provider Name Changes
@@ -467,13 +467,13 @@ browser.onConsoleMessage = { message in
 
 ## Example Project
 
-See `bindings/swift/Examples/WhatWGBrowserApp/` for a complete example iOS/macOS browser application.
+See `bindings/swift/Examples/CraneBrowserApp/` for a complete example iOS/macOS browser application.
 
 ## API Reference
 
 For complete API documentation, see:
-- [WhatWGPlatform](api/WhatWGPlatform.md)
-- [WhatWGBrowser](api/WhatWGBrowser.md)
-- [WhatWGWebView](api/WhatWGWebView.md)
+- [CranePlatform](api/CranePlatform.md)
+- [CraneBrowser](api/CraneBrowser.md)
+- [CraneWebView](api/CraneWebView.md)
 - [Provider Protocols](api/Providers.md)
 - [ProviderConfiguration](api/ProviderConfiguration.md)

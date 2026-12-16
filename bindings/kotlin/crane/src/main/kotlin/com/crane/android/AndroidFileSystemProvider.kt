@@ -1,4 +1,4 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.app.Activity
 import android.content.Context
@@ -7,12 +7,12 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResultLauncher
-import com.whatwg.providers.DirectoryHandle
-import com.whatwg.providers.DirectoryPickerOptions
-import com.whatwg.providers.FileHandle
-import com.whatwg.providers.FilePickerOptions
-import com.whatwg.providers.FileSystemProvider
-import com.whatwg.providers.FileWritableStream
+import com.crane.providers.DirectoryHandle
+import com.crane.providers.DirectoryPickerOptions
+import com.crane.providers.FileHandle
+import com.crane.providers.FilePickerOptions
+import com.crane.providers.FileSystemProvider
+import com.crane.providers.FileWritableStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,7 +31,7 @@ import java.io.RandomAccessFile
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.fileSystemProvider = AndroidFileSystemProvider(context)
  * ```
  *

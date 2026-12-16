@@ -1,5 +1,5 @@
 import Foundation
-import CWhatWG
+import CCrane
 
 /// An execution context (realm/window) for running JavaScript.
 ///
@@ -10,7 +10,7 @@ import CWhatWG
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// let context = try platform.createContext()
 ///
 /// // Execute JavaScript
@@ -20,15 +20,19 @@ import CWhatWG
 /// context.destroy()
 /// ```
 ///
-/// - Note: Context execution is currently not implemented. The C library
-///   needs to be rebuilt with context support.
+/// - Note: Context execution is not wired yet: this binding imports only the
+///   platform backend (include/crane_platform.h). Crane's host API,
+///   include/crane.h, does the work - a Browser with a tab
+///   (crane_browser_create, crane_tab_create, crane_tab_evaluate) - and each
+///   Browser runs its own event loop on a thread of its own, so there is no
+///   event loop to run or step from here (GitHub #519).
 ///
-public final class WhatWGContext {
+public final class CraneContext {
     
     // MARK: - Properties
     
     /// The platform this context belongs to.
-    public private(set) weak var platform: WhatWGPlatform?
+    public private(set) weak var platform: CranePlatform?
     
     /// The underlying C context handle.
     internal var handle: OpaquePointer?
@@ -41,18 +45,16 @@ public final class WhatWGContext {
     /// Creates a new context within the given platform.
     ///
     /// - Parameter platform: The platform to create the context in.
-    /// - Throws: `WhatWGError` if context creation fails.
-    internal init(platform: WhatWGPlatform) throws {
+    /// - Throws: `CraneError` if context creation fails.
+    internal init(platform: CranePlatform) throws {
         self.platform = platform
         
         guard platform.handle != nil else {
-            throw WhatWGError.notInitialized
+            throw CraneError.notInitialized
         }
         
-        // Context creation is not yet implemented in the C library.
-        // For now, we create a context without a C handle.
-        // This allows the Swift API to be tested while the C implementation
-        // is being developed.
+        // Not wired yet to include/crane.h (see the type's note): a context
+        // without a C handle, so the Swift API can be tested meanwhile.
         self.handle = nil
     }
     
@@ -68,7 +70,7 @@ public final class WhatWGContext {
     public func destroy() {
         guard !isDestroyed else { return }
         
-        // Context destruction will be implemented when C library support is added.
+        // crane_browser_destroy, once the context is wired to include/crane.h.
         self.handle = nil
         isDestroyed = true
     }
@@ -79,54 +81,25 @@ public final class WhatWGContext {
     ///
     /// - Parameter script: The JavaScript code to execute.
     /// - Returns: The result of the evaluation as a string representation.
-    /// - Throws: `WhatWGError` if evaluation fails.
+    /// - Throws: `CraneError` if evaluation fails.
     ///
-    /// - Note: JavaScript evaluation is not yet implemented in the C library.
+    /// - Note: Not wired yet to include/crane.h's crane_tab_evaluate (see
+    ///   the type's note).
     public func evaluate(_ script: String) throws -> String? {
         guard !isDestroyed else {
-            throw WhatWGError.notInitialized
+            throw CraneError.notInitialized
         }
         
-        // JavaScript evaluation is not yet implemented in the C library.
-        throw WhatWGError.operationFailed("JavaScript evaluation not yet implemented")
-    }
-    
-    // MARK: - Event Loop
-    
-    /// Runs the event loop until there are no more pending tasks.
-    ///
-    /// This is typically used for testing or command-line tools.
-    ///
-    /// - Note: Event loop is not yet implemented in the C library.
-    public func runEventLoop() throws {
-        guard !isDestroyed else {
-            throw WhatWGError.notInitialized
-        }
-        
-        // Event loop is not yet implemented in the C library.
-        // This is a no-op for now.
-    }
-    
-    /// Performs a single iteration of the event loop.
-    ///
-    /// - Returns: `true` if there are more tasks pending.
-    ///
-    /// - Note: Event loop is not yet implemented in the C library.
-    public func stepEventLoop() throws -> Bool {
-        guard !isDestroyed else {
-            throw WhatWGError.notInitialized
-        }
-        
-        // Event loop is not yet implemented in the C library.
-        return false
+        // Not wired yet to include/crane.h's crane_tab_evaluate.
+        throw CraneError.operationFailed("JavaScript evaluation not yet implemented")
     }
 }
 
-// MARK: - WhatWGRealm Type Alias
+// MARK: - CraneRealm Type Alias
 
 /// A realm is a JavaScript execution environment.
 ///
 /// In WHATWG terminology, a realm is associated with a global object
 /// (like Window or WorkerGlobalScope). This type alias provides
 /// semantic clarity when working with different execution contexts.
-public typealias WhatWGRealm = WhatWGContext
+public typealias CraneRealm = CraneContext

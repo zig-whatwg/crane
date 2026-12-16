@@ -1,4 +1,4 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -11,10 +11,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.whatwg.providers.NotificationHandle
-import com.whatwg.providers.NotificationOptions
-import com.whatwg.providers.NotificationPermission
-import com.whatwg.providers.NotificationProvider
+import com.crane.providers.NotificationHandle
+import com.crane.providers.NotificationOptions
+import com.crane.providers.NotificationPermission
+import com.crane.providers.NotificationProvider
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.notificationProvider = AndroidNotificationProvider(context)
  * ```
  *
@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class AndroidNotificationProvider(
     private val context: Context,
-    private val channelId: String = "whatwg_default",
+    private val channelId: String = "crane_default",
     private val channelName: String = "Default",
     private val smallIconRes: Int = android.R.drawable.ic_dialog_info
 ) : NotificationProvider {

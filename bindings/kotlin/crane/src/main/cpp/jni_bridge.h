@@ -1,14 +1,14 @@
 /**
  * @file jni_bridge.h
- * @brief JNI bridge header for WHATWG Kotlin bindings
+ * @brief JNI bridge header for Crane's Kotlin bindings
  * 
- * This header declares the JNI native methods that bridge Kotlin to the
- * WHATWG C library. It also provides callback context management for
+ * This header declares the JNI native methods that bridge Kotlin to
+ * Crane's C libraries. It also provides callback context management for
  * passing Kotlin callbacks to native code.
  */
 
-#ifndef WHATWG_JNI_BRIDGE_H
-#define WHATWG_JNI_BRIDGE_H
+#ifndef CRANE_JNI_BRIDGE_H
+#define CRANE_JNI_BRIDGE_H
 
 #include <jni.h>
 #include <stdint.h>
@@ -192,4 +192,4 @@ void jni_throw_exception(JNIEnv* env, const char* exception_class, const char* m
 }
 #endif
 
-#endif /* WHATWG_JNI_BRIDGE_H */
+#endif /* CRANE_JNI_BRIDGE_H */

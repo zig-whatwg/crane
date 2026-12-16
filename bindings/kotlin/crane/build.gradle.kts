@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.whatwg"
+    namespace = "com.crane"
     compileSdk = 34
 
     defaultConfig {

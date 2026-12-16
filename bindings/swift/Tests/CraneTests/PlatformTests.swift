@@ -1,24 +1,24 @@
 import XCTest
-@testable import WhatWG
+@testable import Crane
 
-/// Tests for WhatWGPlatform initialization and configuration.
+/// Tests for CranePlatform initialization and configuration.
 final class PlatformTests: XCTestCase {
     
     // MARK: - Initialization
     
     func testPlatformCreation() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         XCTAssertNotNil(platform)
     }
     
     func testPlatformWithCustomEngine() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         platform.engine = .quickJS
         XCTAssertEqual(platform.engine, .quickJS)
     }
     
     func testDefaultEngine() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         // Default should be JSC on Apple platforms
         #if os(iOS) || os(macOS)
         XCTAssertEqual(platform.engine, .javaScriptCore)
@@ -28,7 +28,7 @@ final class PlatformTests: XCTestCase {
     // MARK: - Version Info
     
     func testABIVersion() {
-        let version = WhatWGPlatform.abiVersion
+        let version = CranePlatform.abiVersion
         XCTAssertGreaterThan(version, 0, "ABI version should be positive")
     }
     
@@ -59,14 +59,14 @@ final class PlatformTests: XCTestCase {
     #if os(iOS) || os(macOS)
     @available(iOS 17.0, macOS 14.0, *)
     func testSetClipboardProvider() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         let provider = iOSClipboardProvider()
         platform.clipboardProvider = provider
         XCTAssertNotNil(platform.clipboardProvider)
     }
     
     func testSetTimerProvider() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         let provider = iOSTimerProvider()
         platform.timerProvider = provider
         XCTAssertNotNil(platform.timerProvider)
@@ -74,14 +74,14 @@ final class PlatformTests: XCTestCase {
     
     @available(iOS 17.0, macOS 14.0, *)
     func testSetNetworkProvider() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         let provider = iOSNetworkProvider()
         platform.networkProvider = provider
         XCTAssertNotNil(platform.networkProvider)
     }
     
     func testSetStorageProvider() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         let provider = iOSStorageProvider()
         platform.storageProvider = provider
         XCTAssertNotNil(platform.storageProvider)
@@ -89,7 +89,7 @@ final class PlatformTests: XCTestCase {
     
     @available(iOS 17.0, macOS 14.0, *)
     func testSetMultipleProviders() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         platform.clipboardProvider = iOSClipboardProvider()
         platform.timerProvider = iOSTimerProvider()
         platform.networkProvider = iOSNetworkProvider()
@@ -129,21 +129,21 @@ final class PlatformTests: XCTestCase {
     // MARK: - Error Tests
     
     func testErrorDescriptions() {
-        XCTAssertNotNil(WhatWGError.initializationFailed.errorDescription)
-        XCTAssertNotNil(WhatWGError.contextCreationFailed.errorDescription)
-        XCTAssertNotNil(WhatWGError.notInitialized.errorDescription)
-        XCTAssertNotNil(WhatWGError.capabilityNotAvailable(.clipboard).errorDescription)
-        XCTAssertNotNil(WhatWGError.operationFailed("test").errorDescription)
+        XCTAssertNotNil(CraneError.initializationFailed.errorDescription)
+        XCTAssertNotNil(CraneError.contextCreationFailed.errorDescription)
+        XCTAssertNotNil(CraneError.notInitialized.errorDescription)
+        XCTAssertNotNil(CraneError.capabilityNotAvailable(.clipboard).errorDescription)
+        XCTAssertNotNil(CraneError.operationFailed("test").errorDescription)
     }
     
     func testErrorEquality() {
         XCTAssertEqual(
-            WhatWGError.capabilityNotAvailable(.clipboard),
-            WhatWGError.capabilityNotAvailable(.clipboard)
+            CraneError.capabilityNotAvailable(.clipboard),
+            CraneError.capabilityNotAvailable(.clipboard)
         )
         XCTAssertNotEqual(
-            WhatWGError.capabilityNotAvailable(.clipboard),
-            WhatWGError.capabilityNotAvailable(.network)
+            CraneError.capabilityNotAvailable(.clipboard),
+            CraneError.capabilityNotAvailable(.network)
         )
     }
 }

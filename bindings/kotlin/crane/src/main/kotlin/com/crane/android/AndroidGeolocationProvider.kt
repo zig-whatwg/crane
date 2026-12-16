@@ -1,4 +1,4 @@
-package com.whatwg.android
+package com.crane.android
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -7,11 +7,11 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
-import com.whatwg.providers.GeolocationCoordinates
-import com.whatwg.providers.GeolocationException
-import com.whatwg.providers.GeolocationPosition
-import com.whatwg.providers.GeolocationProvider
-import com.whatwg.providers.PositionOptions
+import com.crane.providers.GeolocationCoordinates
+import com.crane.providers.GeolocationException
+import com.crane.providers.GeolocationPosition
+import com.crane.providers.GeolocationProvider
+import com.crane.providers.PositionOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,7 +28,7 @@ import kotlin.coroutines.resumeWithException
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  * platform.geolocationProvider = AndroidGeolocationProvider(context)
  * ```
  *

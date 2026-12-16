@@ -15,7 +15,7 @@ local.properties
 *.class
 
 # Native libraries (built separately)
-whatwg/src/main/jniLibs/
+crane/src/main/jniLibs/
 
 # Logs
 *.log

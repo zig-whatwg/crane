@@ -1,7 +1,7 @@
-package com.whatwg
+package com.crane
 
 /**
- * JavaScript engine selection for the WHATWG Platform.
+ * JavaScript engine selection for the Crane platform.
  *
  * The platform supports multiple JavaScript engines. Choose the engine
  * based on your target platform and requirements.

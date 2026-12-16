@@ -2,7 +2,7 @@ import Foundation
 
 /// Protocol for providing clipboard functionality.
 ///
-/// Implement this protocol to provide clipboard access to the WHATWG platform.
+/// Implement this protocol to provide clipboard access to the Crane platform.
 ///
 /// ## Example Implementation
 ///
@@ -76,7 +76,7 @@ public extension ClipboardProvider {
         // Default: only text is supported
         guard type == "text/plain",
               let text = String(data: data, encoding: .utf8) else {
-            throw WhatWGError.operationFailed("Unsupported clipboard type: \(type)")
+            throw CraneError.operationFailed("Unsupported clipboard type: \(type)")
         }
         try await writeText(text)
     }

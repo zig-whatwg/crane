@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.clipboardProvider = UIPasteboardClipboardProvider()
 /// ```
 ///

@@ -21,7 +21,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.whatwg:whatwg:1.0.0")
+    implementation("com.crane:crane:1.0.0")
 }
 ```
 
@@ -50,11 +50,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import com.whatwg.compose.*
+import com.crane.compose.*
 
 @Composable
 fun BrowserScreen() {
-    val browser = rememberWhatWGBrowser()
+    val browser = rememberCraneBrowser()
     
     Column {
         // URL bar
@@ -100,7 +100,7 @@ fun BrowserScreen() {
         }
         
         // Web content
-        WhatWGWebView(
+        CraneWebView(
             browser = browser,
             modifier = Modifier.weight(1f)
         )
@@ -112,17 +112,17 @@ fun BrowserScreen() {
 
 ```kotlin
 import android.content.Context
-import com.whatwg.*
-import com.whatwg.android.*
+import com.crane.*
+import com.crane.android.*
 
 class MyApplication : Application() {
-    lateinit var platform: WhatWGPlatform
+    lateinit var platform: CranePlatform
     
     override fun onCreate() {
         super.onCreate()
         
         // Initialize platform with Android providers
-        platform = WhatWGPlatform().apply {
+        platform = CranePlatform().apply {
             clipboardProvider = AndroidClipboardProvider(this@MyApplication)
             timerProvider = AndroidTimerProvider()
             networkProvider = AndroidNetworkProvider()
@@ -145,7 +145,7 @@ class MyApplication : Application() {
 Implement custom capability providers by implementing the provider interfaces:
 
 ```kotlin
-import com.whatwg.providers.*
+import com.crane.providers.*
 
 class MyClipboardProvider(
     private val context: Context
@@ -195,13 +195,13 @@ class MyClipboardProvider(
 
 ## Browser Component
 
-### WhatWGBrowser
+### CraneBrowser
 
-The `WhatWGBrowser` class manages browser state with Compose-compatible state:
+The `CraneBrowser` class manages browser state with Compose-compatible state:
 
 ```kotlin
 @Stable
-class WhatWGBrowser {
+class CraneBrowser {
     // Observable state
     var urlString: String by mutableStateOf("")
     val navigationState: NavigationState by derivedStateOf { ... }
@@ -242,22 +242,22 @@ class WhatWGBrowser {
 }
 ```
 
-### WhatWGWebView
+### CraneWebView
 
-The `WhatWGWebView` composable displays web content:
+The `CraneWebView` composable displays web content:
 
 ```kotlin
 // Basic usage
-WhatWGWebView(browser = browser)
+CraneWebView(browser = browser)
 
 // With modifier
-WhatWGWebView(
+CraneWebView(
     browser = browser,
     modifier = Modifier.fillMaxSize()
 )
 
 // With configuration
-WhatWGWebView(
+CraneWebView(
     browser = browser,
     configuration = WebViewConfiguration.Reader
 )
@@ -301,7 +301,7 @@ Collect navigation events using Kotlin flows:
 ```kotlin
 @Composable
 fun BrowserWithEvents() {
-    val browser = rememberWhatWGBrowser()
+    val browser = rememberCraneBrowser()
     
     LaunchedEffect(browser) {
         browser.navigationEvents.collect { event ->
@@ -334,7 +334,7 @@ fun BrowserWithEvents() {
         }
     }
     
-    WhatWGWebView(browser = browser)
+    CraneWebView(browser = browser)
 }
 ```
 
@@ -434,14 +434,14 @@ val locationPermission = rememberLauncherForActivityResult(
 Add to `proguard-rules.pro`:
 
 ```proguard
-# Keep WhatWG native methods
--keepclasseswithmembernames class com.whatwg.** {
+# Keep Crane native methods
+-keepclasseswithmembernames class com.crane.** {
     native <methods>;
 }
 
 # Keep callback interfaces
--keep interface com.whatwg.providers.** { *; }
--keep class com.whatwg.compose.** { *; }
+-keep interface com.crane.providers.** { *; }
+-keep class com.crane.compose.** { *; }
 ```
 
 ## JNI Considerations
@@ -453,7 +453,7 @@ The Crane library uses JNI for native code integration:
 // If manual loading is needed:
 companion object {
     init {
-        System.loadLibrary("whatwg")
+        System.loadLibrary("crane-jni")
     }
 }
 
@@ -493,14 +493,14 @@ withContext(Dispatchers.Main) {
 // Enable verbose logging
 if (BuildConfig.DEBUG) {
     browser.consoleMessages
-        .onEach { Log.d("WhatWG", "[${it.level}] ${it.text}") }
+        .onEach { Log.d("Crane", "[${it.level}] ${it.text}") }
         .launchIn(lifecycleScope)
 }
 ```
 
 ## Best Practices
 
-1. **Use `rememberWhatWGBrowser()`** - Proper lifecycle management
+1. **Use `rememberCraneBrowser()`** - Proper lifecycle management
 2. **Handle configuration changes** - Browser state survives rotation
 3. **Request permissions early** - Better user experience
 4. **Monitor memory** - WebViews can be memory-intensive
@@ -514,7 +514,7 @@ See `bindings/kotlin/examples/browser/` for a complete example Android browser a
 ## API Reference
 
 For complete API documentation, see:
-- [WhatWGPlatform](api/WhatWGPlatform.md)
-- [WhatWGBrowser](api/WhatWGBrowser.md)
-- [WhatWGWebView](api/WhatWGWebView.md)
+- [CranePlatform](api/CranePlatform.md)
+- [CraneBrowser](api/CraneBrowser.md)
+- [CraneWebView](api/CraneWebView.md)
 - [Provider Interfaces](api/Providers.md)

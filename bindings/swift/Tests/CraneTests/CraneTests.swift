@@ -1,17 +1,17 @@
 import XCTest
-@testable import WhatWG
+@testable import Crane
 
-final class WhatWGTests: XCTestCase {
+final class CraneTests: XCTestCase {
     
     // MARK: - Platform Tests
     
     func testPlatformCreation() {
-        let platform = WhatWGPlatform()
+        let platform = CranePlatform()
         XCTAssertNotNil(platform)
     }
     
     func testABIVersion() {
-        let version = WhatWGPlatform.abiVersion
+        let version = CranePlatform.abiVersion
         XCTAssertGreaterThan(version, 0)
     }
     
@@ -48,10 +48,10 @@ final class WhatWGTests: XCTestCase {
     // MARK: - Error Tests
     
     func testErrorDescriptions() {
-        XCTAssertNotNil(WhatWGError.initializationFailed.errorDescription)
-        XCTAssertNotNil(WhatWGError.contextCreationFailed.errorDescription)
-        XCTAssertNotNil(WhatWGError.notInitialized.errorDescription)
-        XCTAssertNotNil(WhatWGError.capabilityNotAvailable(.clipboard).errorDescription)
-        XCTAssertNotNil(WhatWGError.operationFailed("test").errorDescription)
+        XCTAssertNotNil(CraneError.initializationFailed.errorDescription)
+        XCTAssertNotNil(CraneError.contextCreationFailed.errorDescription)
+        XCTAssertNotNil(CraneError.notInitialized.errorDescription)
+        XCTAssertNotNil(CraneError.capabilityNotAvailable(.clipboard).errorDescription)
+        XCTAssertNotNil(CraneError.operationFailed("test").errorDescription)
     }
 }

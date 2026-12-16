@@ -92,7 +92,7 @@ const platform = try Platform.init(.{
 - **Apple ecosystem integration** - Best integration with Apple frameworks
 
 ```swift
-let platform = WhatWGPlatform()
+let platform = CranePlatform()
 platform.engine = .javaScriptCore
 
 // JSC is automatically available on Apple platforms
@@ -196,7 +196,7 @@ enum JSEngine {
     case quickJS
 }
 
-let platform = WhatWGPlatform()
+let platform = CranePlatform()
 
 switch selectedEngine {
 case .v8:
@@ -217,7 +217,7 @@ enum class JSEngine {
     QUICKJS
 }
 
-val platform = WhatWGPlatform().apply {
+val platform = CranePlatform().apply {
     engine = when (selectedEngine) {
         JSEngine.V8 -> JSEngine.V8
         JSEngine.JAVASCRIPT_CORE -> JSEngine.JAVASCRIPT_CORE

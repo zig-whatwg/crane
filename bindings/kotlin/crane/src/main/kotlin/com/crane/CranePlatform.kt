@@ -1,19 +1,19 @@
-package com.whatwg
+package com.crane
 
-import com.whatwg.internal.JNIBridge
-import com.whatwg.providers.*
+import com.crane.internal.JNIBridge
+import com.crane.providers.*
 
 /**
- * Main entry point for the WHATWG Platform Backend.
+ * Main entry point for the Crane platform backend.
  *
- * `WhatWGPlatform` is the unified interface for embedders to provide platform
- * capabilities to the WHATWG browser engine. It wraps the native library and
+ * `CranePlatform` is the unified interface for embedders to provide platform
+ * capabilities to Crane. It wraps the native library and
  * provides a Kotlin-native API.
  *
  * ## Example Usage
  *
  * ```kotlin
- * val platform = WhatWGPlatform()
+ * val platform = CranePlatform()
  *
  * // Configure capabilities
  * platform.clipboardProvider = MyClipboardProvider()
@@ -25,7 +25,7 @@ import com.whatwg.providers.*
  * // Use the context...
  * ```
  */
-class WhatWGPlatform : AutoCloseable {
+class CranePlatform : AutoCloseable {
 
     // MARK: - Properties
 
@@ -86,14 +86,14 @@ class WhatWGPlatform : AutoCloseable {
     /**
      * Initializes the platform with configured capabilities.
      *
-     * @throws WhatWGException if initialization fails.
+     * @throws CraneException if initialization fails.
      */
     fun initialize() {
         if (nativeHandle != 0L) return
 
         nativeHandle = JNIBridge.platformCreate()
         if (nativeHandle == 0L) {
-            throw WhatWGException("Failed to initialize WHATWG Platform")
+            throw CraneException("Failed to initialize the Crane platform")
         }
 
         // Configure VTables based on providers
@@ -103,12 +103,12 @@ class WhatWGPlatform : AutoCloseable {
     /**
      * Creates a new execution context (realm/window).
      *
-     * @return A new [WhatWGContext] instance.
-     * @throws WhatWGException if context creation fails.
+     * @return A new [CraneContext] instance.
+     * @throws CraneException if context creation fails.
      */
-    fun createContext(): WhatWGContext {
+    fun createContext(): CraneContext {
         initialize()
-        return WhatWGContext(this)
+        return CraneContext(this)
     }
 
     // MARK: - Capabilities
@@ -156,18 +156,20 @@ class WhatWGPlatform : AutoCloseable {
             get() = JNIBridge.expectedVersion()
 
         /**
-         * Loads the native library.
+         * Loads the native library: the JNI bridge (CMakeLists.txt's
+         * crane-jni), which links libcrane_platform and libcrane. Until
+         * GitHub #519 this loaded libwhatwg, which holds no JNI method.
          */
         init {
-            System.loadLibrary("whatwg")
+            System.loadLibrary("crane-jni")
         }
     }
 }
 
 /**
- * Errors that can occur when using WhatWGPlatform.
+ * Errors that can occur when using CranePlatform.
  */
-class WhatWGException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class CraneException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * Platform capabilities that can be provided.

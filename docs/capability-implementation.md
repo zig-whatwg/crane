@@ -69,8 +69,8 @@ pub const ClipboardVTable = extern struct {
 ### C Header
 
 ```c
-// include/whatwg_backend.h
-typedef struct WhatWGClipboardVTable {
+// include/crane_platform_backend.h
+typedef struct crane_clipboard_vtable_t {
     void* context;
     
     void (*read_text)(
@@ -98,7 +98,7 @@ typedef struct WhatWGClipboardVTable {
         void (*callback)(bool success, void* user_data),
         void* user_data
     );
-} WhatWGClipboardVTable;
+} crane_clipboard_vtable_t;
 ```
 
 ## Implementing in Swift
@@ -106,7 +106,7 @@ typedef struct WhatWGClipboardVTable {
 ### Protocol Definition
 
 ```swift
-// bindings/swift/Sources/WhatWG/Providers/ClipboardProvider.swift
+// bindings/swift/Sources/Crane/Providers/ClipboardProvider.swift
 public protocol ClipboardProvider {
     func readText() async throws -> String?
     func writeText(_ text: String) async throws
@@ -118,7 +118,7 @@ public protocol ClipboardProvider {
 ### iOS Implementation
 
 ```swift
-// bindings/swift/Sources/WhatWG/iOS/iOSClipboardProvider.swift
+// bindings/swift/Sources/Crane/iOS/iOSClipboardProvider.swift
 import UIKit
 
 public final class iOSClipboardProvider: ClipboardProvider {
@@ -159,7 +159,7 @@ public final class iOSClipboardProvider: ClipboardProvider {
 ### VTable Bridge
 
 ```swift
-// bindings/swift/Sources/WhatWG/Internal/ClipboardBridge.swift
+// bindings/swift/Sources/Crane/Internal/ClipboardBridge.swift
 import Foundation
 
 internal final class ClipboardBridge {
@@ -169,8 +169,8 @@ internal final class ClipboardBridge {
         self.provider = provider
     }
     
-    func createVTable() -> WhatWGClipboardVTable {
-        var vtable = WhatWGClipboardVTable()
+    func createVTable() -> crane_clipboard_vtable_t {
+        var vtable = crane_clipboard_vtable_t()
         vtable.context = Unmanaged.passRetained(self).toOpaque()
         vtable.read_text = { context, callback, userData in
             guard let bridge = Unmanaged<ClipboardBridge>
@@ -207,7 +207,7 @@ internal final class ClipboardBridge {
 ### Interface Definition
 
 ```kotlin
-// bindings/kotlin/whatwg/src/main/kotlin/com/whatwg/providers/ClipboardProvider.kt
+// bindings/kotlin/crane/src/main/kotlin/com/crane/providers/ClipboardProvider.kt
 interface ClipboardProvider {
     suspend fun readText(): String?
     suspend fun writeText(text: String)
@@ -219,7 +219,7 @@ interface ClipboardProvider {
 ### Android Implementation
 
 ```kotlin
-// bindings/kotlin/whatwg/src/main/kotlin/com/whatwg/android/AndroidClipboardProvider.kt
+// bindings/kotlin/crane/src/main/kotlin/com/crane/android/AndroidClipboardProvider.kt
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -262,16 +262,16 @@ class AndroidClipboardProvider(
 ### JNI Bridge
 
 ```cpp
-// bindings/kotlin/whatwg/src/main/cpp/clipboard_bridge.cpp
+// bindings/kotlin/crane/src/main/cpp/clipboard_bridge.cpp
 #include <jni.h>
-#include "whatwg_backend.h"
+#include "crane_platform_backend.h"
 
 static JavaVM* g_jvm = nullptr;
 static jclass g_providerClass = nullptr;
 static jmethodID g_readTextMethod = nullptr;
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_whatwg_internal_JNIBridge_nativeSetClipboardProvider(
+Java_com_crane_internal_JNIBridge_nativeSetClipboardProvider(
     JNIEnv* env,
     jclass clazz,
     jlong platformHandle,
@@ -281,9 +281,9 @@ Java_com_whatwg_internal_JNIBridge_nativeSetClipboardProvider(
     g_providerClass = (jclass)env->NewGlobalRef(env->GetObjectClass(provider));
     g_readTextMethod = env->GetMethodID(g_providerClass, "readText", "()Ljava/lang/String;");
     
-    auto* platform = reinterpret_cast<WhatWGPlatformBackend*>(platformHandle);
+    auto* platform = reinterpret_cast<CranePlatformBackend*>(platformHandle);
     
-    static WhatWGClipboardVTable vtable = {
+    static crane_clipboard_vtable_t vtable = {
         .context = env->NewGlobalRef(provider),
         .read_text = [](void* context, auto callback, void* userData) {
             JNIEnv* env;
@@ -313,7 +313,7 @@ Java_com_whatwg_internal_JNIBridge_nativeSetClipboardProvider(
 
 ```c
 // my_clipboard.c
-#include "whatwg_backend.h"
+#include "crane_platform_backend.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -343,12 +343,12 @@ static void my_write_text(
     callback(true, user_data);
 }
 
-WhatWGClipboardVTable* create_my_clipboard() {
+crane_clipboard_vtable_t* create_my_clipboard() {
     MyClipboardContext* ctx = malloc(sizeof(MyClipboardContext));
     ctx->current_text = NULL;
     ctx->current_html = NULL;
     
-    WhatWGClipboardVTable* vtable = malloc(sizeof(WhatWGClipboardVTable));
+    crane_clipboard_vtable_t* vtable = malloc(sizeof(crane_clipboard_vtable_t));
     vtable->context = ctx;
     vtable->read_text = my_read_text;
     vtable->write_text = my_write_text;

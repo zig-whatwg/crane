@@ -9,7 +9,7 @@ import Foundation
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.timerProvider = DispatchTimerProvider()
 /// ```
 ///
@@ -23,7 +23,7 @@ public final class DispatchTimerProvider: TimerProvider, @unchecked Sendable {
     /// Creates a new iOS timer provider.
     ///
     /// - Parameter queue: The dispatch queue for timer callbacks. Defaults to a background queue.
-    public init(queue: DispatchQueue = DispatchQueue(label: "com.whatwg.timers", qos: .userInitiated)) {
+    public init(queue: DispatchQueue = DispatchQueue(label: "com.crane.timers", qos: .userInitiated)) {
         self.queue = queue
     }
     

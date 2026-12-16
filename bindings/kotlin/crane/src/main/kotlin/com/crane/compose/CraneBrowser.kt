@@ -1,4 +1,4 @@
-package com.whatwg.compose
+package com.crane.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -9,7 +9,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.whatwg.WhatWGPlatform
+import com.crane.CranePlatform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,7 +25,7 @@ import java.util.UUID
 /**
  * Main browser controller for Jetpack Compose integration.
  *
- * `WhatWGBrowser` manages browser state and provides navigation, tab management,
+ * `CraneBrowser` manages browser state and provides navigation, tab management,
  * and JavaScript execution capabilities using Compose state management.
  *
  * ## Example Usage
@@ -33,10 +33,10 @@ import java.util.UUID
  * ```kotlin
  * @Composable
  * fun BrowserScreen() {
- *     val browser = rememberWhatWGBrowser()
+ *     val browser = rememberCraneBrowser()
  *
  *     Column {
- *         WhatWGWebView(browser = browser)
+ *         CraneWebView(browser = browser)
  *
  *         Row {
  *             Button(
@@ -73,8 +73,8 @@ import java.util.UUID
  * ```
  */
 @Stable
-class WhatWGBrowser internal constructor(
-    private val platform: WhatWGPlatform
+class CraneBrowser internal constructor(
+    private val platform: CranePlatform
 ) {
     // MARK: - Coroutine Scope
 
@@ -449,16 +449,16 @@ class WhatWGBrowser internal constructor(
 }
 
 /**
- * Creates and remembers a [WhatWGBrowser] instance.
+ * Creates and remembers a [CraneBrowser] instance.
  *
  * @param platform The platform to use. Creates a default one if null.
- * @return A remembered [WhatWGBrowser] instance.
+ * @return A remembered [CraneBrowser] instance.
  */
 @Composable
-fun rememberWhatWGBrowser(
-    platform: WhatWGPlatform = remember { WhatWGPlatform() }
-): WhatWGBrowser {
-    val browser = remember(platform) { WhatWGBrowser(platform) }
+fun rememberCraneBrowser(
+    platform: CranePlatform = remember { CranePlatform() }
+): CraneBrowser {
+    val browser = remember(platform) { CraneBrowser(platform) }
 
     DisposableEffect(browser) {
         onDispose {

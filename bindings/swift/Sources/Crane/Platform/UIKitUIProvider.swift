@@ -9,7 +9,7 @@ import UIKit
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.uiProvider = UIKitUIProvider()
 /// ```
 ///
@@ -189,7 +189,7 @@ import AppKit
 /// ## Example Usage
 ///
 /// ```swift
-/// let platform = WhatWGPlatform()
+/// let platform = CranePlatform()
 /// platform.uiProvider = AppKitUIProvider()
 /// ```
 ///
