@@ -36,7 +36,7 @@ const Reply = @import("../dispatch.zig").Reply;
 const host_bridge = @import("../host_bridge.zig");
 const frames = @import("../frames.zig");
 const contexts = @import("../contexts.zig");
-const idleness = @import("../idleness.zig");
+const idleness = @import("html").navigation.idleness;
 const fetch_observer = @import("../fetch_observer.zig");
 const P = protocol.Page;
 
