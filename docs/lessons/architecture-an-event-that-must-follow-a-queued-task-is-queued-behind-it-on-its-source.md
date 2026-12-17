@@ -1,0 +1,16 @@
+# Architecture: An event that must follow a queued task is queued behind it on its task source, not sent from a later phase or timed after it
+
+**Date**: 2026-12-17
+**Lesson**: When a CDP event must come after another event that a task already queued will send, queue the later event as a task on the same task source and loop; never send it from the rendering task, and never trust a delay to keep the order.
+
+**Why**: Crane's window event loop does not run tasks strictly in the order they were queued. A rendering task jumps ahead of the page's tasks once 100 ms have passed since the last frame (event_loop.zig `renderingRaised`, Chromium's kRenderingStarved). It is also placed at its refresh moment, ahead of tasks that a long task queued after that moment (`queueRenderingTask`). A native timer's callback runs at the poll of step 4, ahead of tasks that the next drain will take. A loaded host produces all three schedules. Only one order is guaranteed: tasks of one task source run in the order they were queued, because a source has one task queue and the processing model takes its first runnable task.
+
+**What Happened**: GH #564. cdp2a_css_chrome_trace_test failed once inside a loaded macOS `zig build test` at "trackForNode-change". Chrome's trace for that step is styleSheetChanged (at the mutation), styleSheetChanged (InspectorRevalidateDOMTask, a 0 ms timer on the DOM manipulation runner), then computedStyleUpdated (a task posted 50 ms after the recalc, InspectorCSSAgent::DidUpdateComputedStyle). Crane sent computedStyleUpdated from the rendering update's style step. A starved frame ran ahead of the DOM agent's revalidation task, so the event overtook the second styleSheetChanged. The first fix idea, a 50 ms timer that sends the event, would still fail: when 50 ms pass inside the rendering task after its style step, the timer fires at step 4, before the next drain runs the revalidation task. The red test was also wrong at first: the cdpd1 harness puts the page URL into its JSON as it is, so `style="..."` in the data URL made Page.navigate time out. Both "red" tests failed for that reason, not for the order. Reading the failure text before counting a red caught it.
+
+**Fix**:
+1. Find which task sends the earlier event (here dom.zig `scheduleRevalidation`, `.dom_manipulation`, queued at the mutation) and confirm that it is queued before the later event's cause can be seen. The rendering update always comes after the mutation.
+2. Send the later event from a task on that same source and loop. Here the 50 ms timer (Blink's throttle) only QUEUES the task; it never sends.
+3. Write one forced test per schedule that can reorder them: a starved frame (150 ms held after the mutation), and the delay passing inside the rendering task after the style step (150 ms in a ResizeObserver's first delivery, which runs at step 16 after the CSS agent's check). Each test waits for the event, settles, and checks the whole order. Prove that the second test fails a timer that sends directly.
+4. Read each red's failure text: a red counts only when it fails on the assertion it was written for.
+
+**Takeaway**: **An ordering between two CDP events rests on the task source, not on time: queue the later event as a task on the earlier one's source and loop, and test it under a starved frame and under the delay elapsing inside one task.**
