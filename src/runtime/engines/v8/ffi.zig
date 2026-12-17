@@ -4108,6 +4108,10 @@ pub extern fn v8_Proxy_Revoke(proxy: *Object) void;
 /// @return true if revoked, false otherwise or if not a Proxy
 pub extern fn v8_Proxy_IsRevoked(proxy: *Object) bool;
 
+/// The object's kind by its internal slots, numbered as engine.ObjectKind
+/// (WebDriver BiDi "serialize as a remote value" step 6's order); 0 for none.
+pub extern fn v8_Value_ObjectKind(value: *Value) c_int;
+
 /// Create a transparent Proxy for legacy platform objects with WebIDL-compliant
 /// [[OwnPropertyKeys]] enumeration order: indexed → named → own → symbols
 /// A strong edge, invisible to script, from `holder` to `value` (a private

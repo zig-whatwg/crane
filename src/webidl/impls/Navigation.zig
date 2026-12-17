@@ -167,6 +167,10 @@ const EventRecord = struct {
     handlers_run: bool = false,
     /// "Wait for all"s not yet settled.
     waits: u32 = 0,
+    /// Commit step 7.2 began this intercepted event's URL change (push,
+    /// replace or traverse) and the navigable has not applied it yet:
+    /// dom.navigation_api.takeInterceptedUrlChange answers for it once.
+    url_change_pending: bool = false,
 
     fn destroy(self: *EventRecord, allocator: Allocator) void {
         for (self.precommit_handlers.items) |h| h.release();
@@ -291,6 +295,7 @@ pub fn installHooks() void {
         .redirect = &redirectHook,
         .add_handler = &addHandlerHook,
         .suppresses_normal_scroll_restoration = &suppressesNormalScrollRestorationHook,
+        .take_intercepted_url_change = &takeInterceptedUrlChangeHook,
     });
 }
 
@@ -1922,7 +1927,14 @@ fn commit(instance: *runtime.Instance, internal: *InternalState, record: *EventR
     defer if (script_scope) |s| engine.cleanUpAfterRunningScript(s);
     // Step 7.1.
     record.interception_state = .committed;
-    // Step 7.2.
+    // Step 7.2. The URL change a push, replace or traverse makes is the
+    // interception's: the host's navigation observer hears it as such
+    // (takeInterceptedUrlChangeHook).
+    // The record is not touched after the update below: the update runs
+    // the event's handlers, which may end the navigation. A flag the update
+    // never took (it failed first) stays on an event no later change
+    // matches - a later navigation aborts it and is the ongoing one.
+    record.url_change_pending = record.navigation_type != .reload;
     switch (record.navigation_type) {
         .push, .replace => {
             // "Run the URL and history update steps given event's relevant
@@ -2274,6 +2286,20 @@ fn potentiallyResetFocus(instance: *runtime.Instance, internal: *InternalState, 
 fn suppressesNormalScrollRestorationHook(window: *runtime.Instance) bool {
     const target = targetOf(window) orelse return false;
     return target.internal.suppress_scroll;
+}
+
+/// dom.navigation_api.takeInterceptedUrlChange: true, once, when `window`'s
+/// ongoing navigate event was intercepted, is a `kind` navigation, and its
+/// commit (step 7.2) began the URL change the navigable is applying. An
+/// event aborted since is no longer the ongoing one, so a later push,
+/// replace or traversal is reported as itself.
+fn takeInterceptedUrlChangeHook(window: *runtime.Instance, kind: dom.navigation_api.Kind) bool {
+    const target = targetOf(window) orelse return false;
+    const record = target.internal.ongoing_event orelse return false;
+    if (!record.url_change_pending or record.interception_state != .committed) return false;
+    if (record.navigation_type != kind) return false;
+    record.url_change_pending = false;
+    return true;
 }
 
 /// HTML "restore scroll position data" given `entry`, for its document's

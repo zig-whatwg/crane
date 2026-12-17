@@ -128,6 +128,8 @@ pub const Implementation = struct {
     /// `window`'s navigation API's "suppress normal scroll restoration during
     /// ongoing navigation" (set while an intercepted traversal commits).
     suppresses_normal_scroll_restoration: ?*const fn (window: *runtime.Instance) bool = null,
+    /// `takeInterceptedUrlChange`'s answer for `window`.
+    take_intercepted_url_change: ?*const fn (window: *runtime.Instance, kind: Kind) bool = null,
 };
 
 var implementation: Hook(?Implementation) = .init(null);
@@ -152,6 +154,19 @@ pub fn suppressesNormalScrollRestoration(window: *runtime.Instance) bool {
     const impl = implementation.get() orelse return false;
     const suppresses = impl.suppresses_normal_scroll_restoration orelse return false;
     return suppresses(window);
+}
+
+/// Whether the same-document URL change of `kind` (push, replace or
+/// traverse) `window`'s navigable is applying is the one HTML "commit a
+/// navigate event" step 7.2 began for an intercepted navigate event of that
+/// navigationType - the navigation API's intercept(), which the host's
+/// navigation observer reports as such (SameDocumentKind.intercept). It
+/// answers true once per committed event: the change is then reported.
+/// With no Navigation object made, nothing was intercepted.
+pub fn takeInterceptedUrlChange(window: *runtime.Instance, kind: Kind) bool {
+    const impl = implementation.get() orelse return false;
+    const take = impl.take_intercepted_url_change orelse return false;
+    return take(window, kind);
 }
 
 /// Update the existing navigation focus flag without creating a Navigation.
