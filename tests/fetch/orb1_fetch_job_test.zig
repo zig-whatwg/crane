@@ -492,7 +492,10 @@ test "orb1 job: #562 - a same-site cross-origin no-cors document prefetch is blo
     x.push("<!doctype html><script>prefetched</script>");
     x.finish();
     try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
-    try testing.expect((try outcome(x.job)).network_error);
+    // Destination "": a null body, not a network error ([ruling orb1-12]).
+    const got = try outcome(x.job);
+    try testing.expect(!got.network_error);
+    try testing.expect(got.body == null);
     try testing.expectEqual(@as(usize, 0), fx.entries());
 
     // The popup's navigation, in the same partition (same site).
