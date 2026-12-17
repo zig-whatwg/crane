@@ -53,11 +53,8 @@ pub const linux_browsers = [_]EngineName{ .chrome, .firefox, .lightpanda, .ladyb
 /// 2026-12-10 8:26 PM ET).
 pub const break_label = "method change: macOS wall time -> Linux instructions";
 
-/// The label of a change of the program Crane is timed as (report.zig
-/// `programChanges`; GitHub #549): "instrument change: repl -> crane".
-pub fn programBreakLabel(arena: Allocator, change: report.ProgramChange) ![]const u8 {
-    return std.fmt.allocPrint(arena, "instrument change: {s} -> {s}", .{ change.from, change.to });
-}
+/// The label of a change of the program Crane is timed as (GitHub #549).
+pub const programBreakLabel = report.programBreakLabel;
 
 /// A Linux round's label: "14L".
 pub fn label(arena: Allocator, round: u32) ![]const u8 {
@@ -689,11 +686,25 @@ fn writeSafari(w: W, arena: Allocator, safari: ?*const Model) !void {
         try writePct(w, c[1]);
         try w.writeAll("</td>");
     }
-    try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n</tbody></table></div>\n<p>On macOS the instructions are each process&rsquo;s own count, the kernel&rsquo;s work for it included, and Safari&rsquo;s WebKit processes are its set.</p>\n</section>\n", .{wk.versus.time_n});
+    try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n</tbody></table></div>\n<p>On macOS the instructions are each process&rsquo;s own count, the kernel&rsquo;s work for it included, and Safari&rsquo;s WebKit processes are its set.</p>\n", .{wk.versus.time_n});
+    // The Mac's Crane rows change program as the Linux rows do (GitHub #549, [ruling norepl1-5]).
+    for (try report.programChanges(arena, m)) |c| {
+        try w.writeAll("<p class=\"chart-note\">From the week of ");
+        try html.text(w, report.dateOf(m, c.round, .crane));
+        try w.writeAll(" Crane is timed on the Mac as <code>");
+        try html.text(w, c.to);
+        try w.writeAll("</code>, where the weeks before it timed <code>");
+        try html.text(w, c.from);
+        try w.writeAll("</code> (GitHub #549): a change of instrument, not of Crane - its ratios to Safari read the new program from that week on.</p>\n");
+    }
+    try w.writeAll("</section>\n");
 }
 
-fn writeMethod(w: W) !void {
-    try w.writeAll("<section id=\"method\"><h2>How it is measured</h2>\n<p>Every engine runs the same pages from <code>tests/perf/</code>, headless, launched fresh with a fresh profile for each run, in alternating order, five runs a round, on one Linux server held for the window. Crane is its release console (ReleaseSafe) for the published Linux CPU, <code>-Dcpu=baseline</code>. A row&rsquo;s figure is the median over its runs; the headline&rsquo;s are geometric means. The method: <code>docs/performance.md</code>.</p>\n</section>\n");
+/// How the page's rows are measured; Crane named as the program the latest
+/// round timed (GitHub #549: the crane, or the retired console before it).
+fn writeMethod(w: W, m: *const Model) !void {
+    const crane_is = if (std.mem.eql(u8, report.craneProgram(m, m.latest_round) orelse "repl", "crane")) "its own binary, the release <code>crane</code> (ReleaseSafe)" else "its release console (ReleaseSafe)";
+    try w.print("<section id=\"method\"><h2>How it is measured</h2>\n<p>Every engine runs the same pages from <code>tests/perf/</code>, headless, launched fresh with a fresh profile for each run, in alternating order, five runs a round, on one Linux server held for the window. Crane is {s} for the published Linux CPU, <code>-Dcpu=baseline</code>. A row&rsquo;s figure is the median over its runs; the headline&rsquo;s are geometric means. The method: <code>docs/performance.md</code>.</p>\n</section>\n", .{crane_is});
 }
 
 /// The Linux page and its card.
@@ -738,7 +749,7 @@ pub fn render(arena: Allocator, in: Inputs, o: report.Options) !report.Output {
     try writeRound(w, arena, m, round);
     try writeSafari(w, arena, in.safari);
     try report.writeEngines(w, arena, m);
-    try writeMethod(w);
+    try writeMethod(w, m);
     try w.writeAll("<footer class=\"foot\"><p>Written as HTML by <code>tools/perf_bench</code> from the benchmark journals (docs/performance.md).</p></footer>\n</main>\n</body>\n</html>\n");
     return .{ .index_html = out.written(), .card_png = png };
 }

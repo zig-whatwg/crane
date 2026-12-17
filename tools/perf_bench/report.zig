@@ -1818,6 +1818,12 @@ fn writeProgress(w: W, arena: Allocator, m: *const Model) !void {
     try w.print("<section id=\"progress\"><h2>Progress</h2>\n<h3>Crane over time</h3>\n<p>Crane&rsquo;s own time and memory in each measurement round as a share of round {d}&rsquo;s: the geometric mean, over the workloads both rounds ran, of each workload&rsquo;s figure over its round-{d} figure (memory is the steady footprint). Round {d} is 100%; lower is better.</p>\n<div class=\"trend-pair\">\n", .{ first, first, first });
     var cpoints: std.ArrayList(chart.Point) = .empty;
     for (pts) |p| try cpoints.append(arena, .{ .label = try std.fmt.allocPrint(arena, "Round {d}", .{p.round}), .short = try std.fmt.allocPrint(arena, "{d}", .{p.round}), .date = p.date, .commit = p.commit });
+    // Each change of the program Crane is timed as (GitHub #549) breaks the line where it lands.
+    const changes = try programChanges(arena, m);
+    var breaks: std.ArrayList(chart.Break) = .empty;
+    for (changes) |c| for (pts, 0..) |p, i| if (p.round == c.round and i > 0) {
+        try breaks.append(arena, .{ .before = i, .label = try programBreakLabel(arena, c) });
+    };
     for ([_]Measure{ .time, .steady }) |measure| {
         const what = if (measure == .time) "time" else "memory";
         var values: std.ArrayList(?f64) = .empty;
@@ -1830,13 +1836,13 @@ fn writeProgress(w: W, arena: Allocator, m: *const Model) !void {
         }
         try w.print("<figure class=\"chart trend\"><figcaption class=\"trend-title\"><strong>{s}</strong> as a share of round {d}&rsquo;s &middot; lower is better</figcaption>", .{ if (measure == .time) "Time" else "Memory", first });
         const aria = try std.fmt.allocPrint(arena, "Crane's {s} as a share of round {d}'s over {d} rounds, from round {d} to round {d}; lower is better. The figures are in the list below.", .{ what, first, pts.len, first, pts[pts.len - 1].round });
-        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round" });
+        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .breaks = breaks.items });
         try w.writeAll("</figure>\n");
     }
     try w.writeAll("</div>\n");
     try writeTargetNotes(w, try targetChanges(arena, m));
     try writeWarmupNotes(w, try warmupChanges(arena, m));
-    try writeProgramNotes(w, try programChanges(arena, m), "", &instrument_steps);
+    try writeProgramNotes(w, changes, "", &instrument_steps);
     try w.writeAll("<ul class=\"round-notes\">\n");
     for (pts, 0..) |p, i| {
         try w.print("<li><strong>Round {d}</strong>, ", .{p.round});
@@ -1980,6 +1986,12 @@ pub fn programChanges(arena: Allocator, m: *const Model) ![]const ProgramChange 
         before = program;
     }
     return out.items;
+}
+
+/// The label of a change of program's break on a progress chart:
+/// "instrument change: repl -> crane".
+pub fn programBreakLabel(arena: Allocator, change: ProgramChange) ![]const u8 {
+    return std.fmt.allocPrint(arena, "instrument change: {s} -> {s}", .{ change.from, change.to });
 }
 
 /// The footnote for each change of program (`programChanges`), its round

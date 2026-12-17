@@ -2105,6 +2105,10 @@ Crane, and the published series marks it where it lands:
 - **Crane against Crane**: the first daily round after the change times the day before's console as its
   control, and its line says the control is the retired console, so its figures hold the change of
   instrument as well as the day's merges.
+- **every page that publishes Crane rows carries it** ([ruling norepl1-5]): the macOS page's progress charts
+  (`report.zig` `writeProgress`) break and note it as the Linux page's do; Safari's week (`linux_report.zig`
+  `writeSafari`) says from which week its Crane side is the crane; and the method line names the program the
+  latest round timed.
 
 **What stays** ([ruling norepl1-1] Q4): every console frozen before keeps its command line. A pin whose
 binary's file name is `repl` (`engines.zig` `craneBinaryOf`) - an earlier round's drift control, the day
