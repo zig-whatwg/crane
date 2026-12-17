@@ -13,8 +13,8 @@
 //!       (a memory-only pass of a lane's cost pair, never a round): each
 //!       timed workload's footprint is read once more after a full
 //!       collection the page asks for. --pressure (the pressure pass,
-//!       [ruling mempress1-3]): a collected pass whose Crane consoles run in
-//!       their remote-debugging mode and get the critical memory-pressure
+//!       [ruling mempress1-3]): a collected pass whose Crane builds serve
+//!       CDP (`--remote-debugging-port`) and get the critical memory-pressure
 //!       notice over CDP after each collection; only its collected figure is
 //!       read. The run stops when <n> launches of
 //!       one engine in a row (default 3; 0: never) ended in a timeout or a
@@ -534,8 +534,8 @@ fn checkLaunches(gpa: Allocator, arena: Allocator, io: Io, args: *const Args, in
     const records = journal.parseJournal(arena, bytes, &failure) catch |err| fail("check: {s}:{d}: {t}", .{ journal_path, failure.line, err });
     var all_problems: std.ArrayList([]const u8) = .empty;
     try all_problems.appendSlice(arena, try runner.checkProblems(arena, records, inputs.pins));
-    // Each Crane console started from its snapshot (GitHub #211: it is built
-    // into the console, so a frozen dir's file list cannot say so).
+    // Each Crane build started from its snapshot (GitHub #211: it is built
+    // into the binary, so a frozen dir's file list cannot say so).
     for (inputs.pins, 0..) |pin, i| {
         if (!pin.name.isCrane()) continue;
         const label = try engines.pinLabel(arena, inputs.pins, i);

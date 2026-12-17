@@ -4378,6 +4378,12 @@ struct IsolateData {
     /// (kSomeDependants). Written on the isolate's thread; a diagnostic the
     /// tests read (v8_Debug_ContextDisposals).
     uint64_t context_disposals[2] = {0, 0};
+    /// How many times a critical memory-pressure notice began to end this
+    /// isolate's background optimizing compiles before collecting
+    /// (endConcurrentCompiles, GitHub #546). Counted before the wait, read
+    /// from any thread (v8_Debug_ConcurrentCompileEnds): a test that holds a
+    /// compile job lets it go once the count moves.
+    std::atomic<uint64_t> concurrent_compile_ends{0};
     /// navigation_collection.zig: a navigation replaced a main frame's
     /// document, and the agent's next engine-task step owes V8 a look at how
     /// much the heap holds - and, over the build's threshold, a critical
@@ -7708,18 +7714,23 @@ extern "C" uint64_t v8_test_NodeWrappers_TryResetRootCalls(Isolate* isolate) {
 }
 
 /// At least `n` young-generation collections of `isolate` (entered by the
-/// caller), by filling its young generation with unreachable arrays - V8's
+/// caller), by filling its young generation with unreachable strings - V8's
 /// public API asks for a scavenge only with --expose-gc
 /// (RequestGarbageCollectionForTesting), which Crane's process never sets.
+/// Strings, because a string needs no context: no realm is entered between
+/// calls (every Window realm is entered per call, lane bfh1), and the arrays
+/// this made needed one - they found the page's, entered for its life.
 /// Bounded: a young generation that never fills does not hang the test (it
 /// sees fewer collections than it asked for).
 extern "C" void v8_test_Isolate_MinorGC(Isolate* isolate, uint32_t n) {
     IsolateData* record = isolateData(isolate);
     if (!record) return;
+    uint8_t fill[512];
+    memset(fill, 'x', sizeof fill);
     const uint64_t target = record->gc_pauses.minor_count + n;
     for (int round = 0; round < 1 << 16 && record->gc_pauses.minor_count < target; round++) {
         HandleScope scope(isolate);
-        for (int i = 0; i < 256; i++) (void)Array::New(isolate, 128);
+        for (int i = 0; i < 256; i++) (void)String::NewFromOneByte(isolate, fill, NewStringType::kNormal, static_cast<int>(sizeof fill));
     }
 }
 
@@ -8235,14 +8246,95 @@ extern "C" bool v8_test_Isolate_CppHeapIsMarking(Isolate* isolate) {
 /// dispatchers (it clears the compilation cache too, which Crane starts V8
 /// without). A compile job in flight holds its function through persistent
 /// handles, and with it the function's context: a page left while one runs
-/// survives the collection that should take it (GitHub #542). The product's
-/// own notices abort without blocking (ContextDisposedNotification,
-/// FreeCachesOnMemoryPressure: kDontBlock), so a running job lives on;
-/// whether the product should wait is GitHub #546. Never called from
-/// product code. On the isolate's thread, the isolate entered.
+/// survives the collection that should take it (GitHub #542). The product
+/// waits the same way before a critical notice (endConcurrentCompiles, GitHub
+/// #546); a test calls this hook to end the compiles at other points, or after
+/// it lets a held job go. Never called from product code. On the isolate's
+/// thread, the isolate entered.
 extern "C" void v8_test_Isolate_FinishConcurrentCompiles(Isolate* isolate) {
     if (!isolate) return;
     isolate->ClearCachesForTesting();
+}
+
+// ---- tests/v8: V8's own synchronization points (GitHub #546) ----
+//
+// TESTS ONLY [ruling gcjob1-1]: nothing in the product calls these hooks, and
+// their names keep the v8_test_ prefix. They are the adapter's only use of
+// V8-internal symbols.
+//
+// V8 15.7 compiles synchronization points into every build, release
+// included: SYNCHRONIZATION_POINT(name) (src/common/synchronization-point-
+// support.h) at the start of every TurboFan phase (PipelineImpl::Run,
+// src/compiler/pipeline.cc:853: "Turbofan" + the phase's name, e.g.
+// "TurbofanEarlyGraphTrimming"). A thread that reaches an armed point blocks
+// there until it is resumed or its timeout passes. Such a point lets a test
+// hold a background compile job deterministically while it runs. V8's own
+// tests drive them with %BlockAt / %WaitUntilBlocked / %Resume
+// (src/runtime/runtime-test.cc:2915-2965). Crane starts V8 without
+// --allow-natives-syntax, so these hooks call the same C++ entry points:
+// SynchronizationPointSupport::Get() reads `instance_`, which V8::Initialize
+// sets (src/init/v8.cc:179).
+//
+// The declarations below are written by hand, because V8's archive ships
+// only include/. They were checked against V8 15.7.112.43's
+// synchronization-point-support.h and its time.h (TimeDelta is one int64_t of
+// microseconds and trivially copyable, so it is passed in a register). `nm`
+// on the 15.7.112.43 macOS libv8_monolith.a lists them as global symbols:
+// T RequestBlockAt(std::__Cr::string, v8::base::TimeDelta), T
+// WaitUntilBlocked(std::__Cr::string_view, TimeDelta), T
+// Resume(std::__Cr::string_view), S instance_. A V8 UPDATE MUST RE-VERIFY
+// THEM: the header's signatures, TimeDelta's layout, and the symbols in the
+// new archive. A mismatch here fails at link time, or worse at run time.
+namespace v8 {
+namespace base {
+class TimeDelta final {
+ public:
+    int64_t delta_;  // microseconds (src/base/platform/time.h)
+};
+}  // namespace base
+namespace internal {
+class SynchronizationPointSupport {
+ public:
+    static SynchronizationPointSupport* instance_;
+    void RequestBlockAt(std::string synchronization_point, base::TimeDelta timeout);
+    bool Resume(std::string_view synchronization_point);
+    bool WaitUntilBlocked(std::string_view synchronization_point, base::TimeDelta timeout);
+};
+}  // namespace internal
+}  // namespace v8
+
+static v8::base::TimeDelta syncPointMilliseconds(uint32_t milliseconds) {
+    return v8::base::TimeDelta{static_cast<int64_t>(milliseconds) * 1000};
+}
+
+/// tests/v8: arm V8's synchronization point `name`, process-wide. Any thread
+/// except this one that reaches it then blocks until
+/// v8_test_CompileSyncPoint_Resume(name), or until `timeout_ms` has passed
+/// since it arrived, when it goes on by itself. V8 cannot disarm the slow
+/// path afterwards: every later synchronization point of the process takes a
+/// lock and a map lookup, and none blocks.
+extern "C" void v8_test_CompileSyncPoint_BlockAt(const char* name, uint32_t timeout_ms) {
+    auto* points = v8::internal::SynchronizationPointSupport::instance_;
+    if (!points || !name) return;
+    points->RequestBlockAt(std::string(name), syncPointMilliseconds(timeout_ms));
+}
+
+/// tests/v8: whether a thread is blocked at the armed point `name` - waiting
+/// for one up to `timeout_ms`. The calling thread's V8 heap is parked while it
+/// waits, so a collection on another thread can go on. False when the point is
+/// not armed, or when nothing arrived in time; V8 prints why to stderr.
+extern "C" bool v8_test_CompileSyncPoint_WaitUntilBlocked(const char* name, uint32_t timeout_ms) {
+    auto* points = v8::internal::SynchronizationPointSupport::instance_;
+    if (!points || !name) return false;
+    return points->WaitUntilBlocked(std::string_view(name), syncPointMilliseconds(timeout_ms));
+}
+
+/// tests/v8: disarm the point `name` and wake every thread blocked there.
+/// False when it was not armed; V8 prints that to stderr.
+extern "C" bool v8_test_CompileSyncPoint_Resume(const char* name) {
+    auto* points = v8::internal::SynchronizationPointSupport::instance_;
+    if (!points || !name) return false;
+    return points->Resume(std::string_view(name));
 }
 
 Isolate* v8_Isolate_NewWithOptions(const CraneIsolateOptions* options);
@@ -9401,6 +9493,78 @@ extern "C" void v8_Debug_ContextDisposals(Isolate* isolate, uint64_t* main_frame
     *child_frame = record->context_disposals[1];
 }
 
+/// End `isolate`'s background optimizing compiles - cancel them, WAIT for the
+/// ones running on worker threads, and dispose them all - before a critical
+/// notice collects (GitHub #546, [ruling gcjob1-2]). On the isolate's thread.
+///
+/// Why: a compile job holds the function it compiles through persistent
+/// handles that V8's collector treats as strong roots (15.7 src/heap/heap.cc
+/// Heap::IterateRoots: safepoint_->Iterate and persistent_handles_list()->
+/// Iterate). The function holds its context, and the context holds the global
+/// and everything the page holds. V8 aborts a page's compiles when the page
+/// goes (Isolate::ContextDisposedNotification) and again when a critical
+/// notice drops its caches (heap.cc FreeCachesOnMemoryPressure). Both abort
+/// WITHOUT waiting (AbortConcurrentOptimization(kDontBlock)), so the critical
+/// notice ran a full collection that kept the page a navigation had just left
+/// (23 MB in tests/v8/page_realm_operations_test.zig, "a page left while a
+/// background ... job of its code runs"). The page stayed until the job ended,
+/// the agent's thread disposed it (at the next interrupt check of running
+/// script, or the next abort), and V8 collected again. With kDontBlock,
+/// TurboFan's running job is only marked cancelled, and it stops at its next
+/// phase boundary (optimizing-compile-dispatcher.cc FlushQueues,
+/// CancelCompilationJobsForIsolate). Maglev never cancels a running job
+/// (maglev-concurrent-dispatcher.cc Flush).
+///
+/// The other engines: Gecko and WebKit both make their collector wait for
+/// running compiles, and neither lets one keep a dying global through a
+/// collection.
+/// - SpiderMonkey: every major GC's prepare phase calls
+///   CancelOffThreadCompile(rt, Zone::Prepare) (js/src/gc/GC.cpp
+///   maybeDiscardJitCodeForGC). For the zones it collects, that cancels each
+///   in-progress Ion task and waits until it stops
+///   (js/src/vm/HelperThreads.cpp cancelOffThreadIonCompile,
+///   WaitForRunningCompiles::Yes). Firefox main, c137d449b1.
+/// - JavaScriptCore: the collector suspends every compiler thread at its next
+///   safepoint (heap/Collector.cpp suspendCompilerThreads ->
+///   jit/JITWorklist.cpp JITWorklist::suspendAllThreads). It visits a plan
+///   only if the plan's code block is otherwise alive (JITPlan::
+///   isKnownToBeLiveDuringGC), and at the collection's end it cancels the dead
+///   ones (JITWorklist::removeDeadPlans). WebKit main, 92ec9acb7d.
+/// - Chrome: Blink sends only V8's non-blocking notices, so it keeps the page.
+///   Crane departs from it, by the golden rule's merits. The wait costs nothing
+///   when no compile runs (a mean of 0 us and a max of 2 us over 2,000 calls,
+///   lane gcjob1's probe, macOS). When one runs, it costs the rest of that
+///   compile's phase, or the rest of a Maglev compile. A 900-statement
+///   function on macOS waited p50 33 ms and max 75 ms on a quiet host, and p50
+///   443 ms and max 842 ms on a starved one. In return, the collection the
+///   notice exists for takes the page.
+///
+/// How: Isolate::ClearCachesForTesting (15.7 src/api/api.cc:10943-10948) is
+/// V8's only public way to abort with kBlock (src/execution/isolate.cc
+/// Isolate::AbortConcurrentOptimization over the TurboFan and Maglev
+/// dispatchers). V8 notes "Should only be called from testing code. The method
+/// can potentially block for a long time" (include/v8-isolate.h:901-906).
+/// Crane uses it in the product on purpose: the blocking is the point here.
+/// Its two other steps, ClearSerializerData and compilation_cache()->Clear(),
+/// are what the same critical notice's FreeCachesOnMemoryPressure does a moment
+/// later, so the wait is the only change. A V8 UPDATE MUST RE-CHECK what
+/// ClearCachesForTesting does beyond AbortConcurrentOptimization(kBlock). It
+/// must not start clearing something the critical notice keeps, and it must
+/// still wait. The tests above pin the wait.
+static void endConcurrentCompiles(Isolate* isolate) {
+    if (IsolateData* record = isolateData(isolate)) record->concurrent_compile_ends.fetch_add(1, std::memory_order_release);
+    isolate->ClearCachesForTesting();
+}
+
+/// How many times a critical notice began to end `isolate`'s background
+/// compiles (IsolateData::concurrent_compile_ends): 0 for a null isolate or one
+/// this file did not make. Any thread: tests/v8 reads it on a helper thread,
+/// which lets a compile job it holds go on once the wait has begun.
+extern "C" uint64_t v8_Debug_ConcurrentCompileEnds(Isolate* isolate) {
+    IsolateData* record = isolateData(isolate);
+    return record ? record->concurrent_compile_ends.load(std::memory_order_acquire) : 0;
+}
+
 /// Tell V8 how short of memory the system is - Isolate::
 /// MemoryPressureNotification, the one signal Blink sends for it
 /// (content/renderer/blink_isolates_pressure_listener.cc OnReleaseMemory ->
@@ -9412,12 +9576,16 @@ extern "C" void v8_Debug_ContextDisposals(Isolate* isolate, uint64_t* main_frame
 /// moderate starts an incremental collection that reduces the footprint,
 /// which its marking job finishes in foreground tasks; critical drops its
 /// caches and collects everything now, a second time when the first left
-/// much to free (CollectGarbageOnMemoryPressure).
+/// much to free (CollectGarbageOnMemoryPressure). Before a critical notice,
+/// the isolate's background optimizing compiles are ended
+/// (`endConcurrentCompiles`), so that no compile job keeps a page alive through
+/// the collection.
 void v8_Isolate_MemoryPressureNotification(Isolate* isolate, int level) {
     if (!isolate) return;
     // A critical notice collects before it returns: the collecting isolate
     // is the current one (collectingRecord).
     CollectingScope collecting(isolate);
+    if (level >= 2) endConcurrentCompiles(isolate);
     isolate->MemoryPressureNotification(level >= 2 ? MemoryPressureLevel::kCritical
                                         : level == 1 ? MemoryPressureLevel::kModerate
                                                      : MemoryPressureLevel::kNone);

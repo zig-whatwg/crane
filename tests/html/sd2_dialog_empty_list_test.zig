@@ -6,6 +6,7 @@ const interfaces = @import("interfaces");
 const runtime = @import("runtime");
 const browser_mod = @import("browser");
 const helpers = @import("edges_node_holders_helpers.zig");
+const AgentThreadOnly = @import("agent_thread_failures.zig").AgentThreadOnly;
 
 fn emptyPointerupPreservesNextPress() !void {
     const page = try helpers.Page.open();
@@ -110,6 +111,9 @@ fn removalDoesNotDismissAnotherDialog() !void {
 /// One registration allocation fails; later allocations still succeed, so
 /// the watcher can be established. This allocator belongs to the Browser
 /// for its whole lifetime, with std.testing.allocator checking its releases.
+/// It keeps its fields unlocked, so it serves the Browser's agent's thread
+/// alone (AgentThreadOnly): the Browser's other threads allocate from its
+/// memory too, and theirs go to `child` (GitHub #524).
 const RegistrationFailure = struct {
     child: std.mem.Allocator = std.testing.allocator,
     size: usize = 0,
@@ -154,9 +158,10 @@ const RegistrationFailure = struct {
 
 fn registrationFailureStillSetsWatcher(comptime failure: enum { state, entry }) !void {
     var failing: RegistrationFailure = .{};
+    var memory: AgentThreadOnly = .init(failing.allocator(), failing.child);
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;

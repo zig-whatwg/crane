@@ -1818,6 +1818,12 @@ fn writeProgress(w: W, arena: Allocator, m: *const Model) !void {
     try w.print("<section id=\"progress\"><h2>Progress</h2>\n<h3>Crane over time</h3>\n<p>Crane&rsquo;s own time and memory in each measurement round as a share of round {d}&rsquo;s: the geometric mean, over the workloads both rounds ran, of each workload&rsquo;s figure over its round-{d} figure (memory is the steady footprint). Round {d} is 100%; lower is better.</p>\n<div class=\"trend-pair\">\n", .{ first, first, first });
     var cpoints: std.ArrayList(chart.Point) = .empty;
     for (pts) |p| try cpoints.append(arena, .{ .label = try std.fmt.allocPrint(arena, "Round {d}", .{p.round}), .short = try std.fmt.allocPrint(arena, "{d}", .{p.round}), .date = p.date, .commit = p.commit });
+    // Each change of the program Crane is timed as (GitHub #549) breaks the line where it lands.
+    const changes = try programChanges(arena, m);
+    var breaks: std.ArrayList(chart.Break) = .empty;
+    for (changes) |c| for (pts, 0..) |p, i| if (p.round == c.round and i > 0) {
+        try breaks.append(arena, .{ .before = i, .label = try programBreakLabel(arena, c) });
+    };
     for ([_]Measure{ .time, .steady }) |measure| {
         const what = if (measure == .time) "time" else "memory";
         var values: std.ArrayList(?f64) = .empty;
@@ -1830,12 +1836,13 @@ fn writeProgress(w: W, arena: Allocator, m: *const Model) !void {
         }
         try w.print("<figure class=\"chart trend\"><figcaption class=\"trend-title\"><strong>{s}</strong> as a share of round {d}&rsquo;s &middot; lower is better</figcaption>", .{ if (measure == .time) "Time" else "Memory", first });
         const aria = try std.fmt.allocPrint(arena, "Crane's {s} as a share of round {d}'s over {d} rounds, from round {d} to round {d}; lower is better. The figures are in the list below.", .{ what, first, pts.len, first, pts[pts.len - 1].round });
-        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round" });
+        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .breaks = breaks.items });
         try w.writeAll("</figure>\n");
     }
     try w.writeAll("</div>\n");
     try writeTargetNotes(w, try targetChanges(arena, m));
     try writeWarmupNotes(w, try warmupChanges(arena, m));
+    try writeProgramNotes(w, changes, "", &instrument_steps);
     try w.writeAll("<ul class=\"round-notes\">\n");
     for (pts, 0..) |p, i| {
         try w.print("<li><strong>Round {d}</strong>, ", .{p.round});
@@ -1929,6 +1936,106 @@ fn writeWarmupNotes(w: W, changes: []const WarmupChange) !void {
         try w.print("<p class=\"chart-note\">From round {d} each timed workload warms up for at least {d:.0} ms", .{ c.round, c.min_ms });
         if (c.before_ms > 0) try w.print(" ({d:.0} ms before)", .{c.before_ms});
         try w.print(" as well as its {d} runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). From round {d} on, time, instructions and the round&rsquo;s memory figures read differently - a change of method, not of Crane: a row whose runs are short reads faster; a row that leaves garbage retires more instructions between its marks, as V8&rsquo;s background collector now runs during the samples and the count is the whole process&rsquo;s, while the main thread&rsquo;s time is not; and the memory figures follow what the longer warm-up left. Every engine in a round runs the same harness, so its engines still compare with one another; a lane&rsquo;s cost pair reads memory on a pass that keeps the runs alone, so its memory verdicts are unchanged.</p>\n", .{ c.min_runs, c.round });
+    }
+}
+
+/// A round from which Crane (`crane`) is timed as another program: its rows'
+/// binary has another file name than the round's before (GitHub #549: the
+/// crane, the browser that ships, in place of the retired console, repl). A
+/// change of instrument, marked where it lands (`writeProgramNotes`) and, on
+/// a chart, as a break in the line.
+pub const ProgramChange = struct { round: u32, from: []const u8, to: []const u8 };
+
+/// The instrument step of a change of program, measured at one commit: the
+/// earlier program as the base and the later one as the tip, one window
+/// ([ruling norepl1-1] Q8), its figures the tip over the base.
+pub const InstrumentStep = struct {
+    from: []const u8,
+    to: []const u8,
+    /// The one commit both were built from, and the window's date.
+    commit: []const u8,
+    date: []const u8,
+    /// Geometric means over `n` workloads, the later program over the earlier.
+    instr_ratio: f64,
+    time_ratio: ?f64 = null,
+    /// The workloads the instruction mean is over, and the time mean's where
+    /// it differs (0: the same).
+    n: u32,
+    time_n: u32 = 0,
+};
+
+/// The measured instrument steps, each written beside its change.
+pub const instrument_steps = [_]InstrumentStep{
+    // Lane norepl1's batch 3b ([ruling norepl1-1] Q8): b8c825f5e's release
+    // repl as the base, its release crane as the tip (-Dcpu=baseline, both
+    // built in one mirror on linux-2), the base's perf_bench window
+    // --verdict=instructions --same-commit --steps=D,C, seven launches a
+    // side, the whole suite, on linux-2 beside the builds, 1:46-2:53 AM ET
+    // 2026-12-17: within the bar on instructions, no row over; SPREAD
+    // instructions 0.0031 / 0.0001 (wpt-results/lanes/norepl1/evidence/step/).
+    .{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0009, .time_ratio = 1.0059, .n = 197, .time_n = 200 },
+};
+
+/// The file name of the binary Crane's (`crane`) rows of `round` were timed
+/// as; null where the round has none. A gc_bench row's binary is gc_bench.
+pub fn craneProgram(m: *const Model, round: u32) ?[]const u8 {
+    for (m.cells) |c| {
+        if (c.round != round or c.engine != .crane or c.kind == .gc_bench) continue;
+        return std.fs.path.basename(c.engine_info.binary);
+    }
+    return null;
+}
+
+/// Each round whose Crane rows were timed as another program than the round
+/// before's (`craneProgram`).
+pub fn programChanges(arena: Allocator, m: *const Model) ![]const ProgramChange {
+    var out: std.ArrayList(ProgramChange) = .empty;
+    // A round with no Crane rows neither changes the program nor resets it.
+    var before: ?[]const u8 = null;
+    for (m.rounds) |r| {
+        const program = craneProgram(m, r) orelse continue;
+        if (before) |b| if (!std.mem.eql(u8, b, program)) try out.append(arena, .{ .round = r, .from = b, .to = program });
+        before = program;
+    }
+    return out.items;
+}
+
+/// The label of a change of program's break on a progress chart:
+/// "instrument change: repl -> crane".
+pub fn programBreakLabel(arena: Allocator, change: ProgramChange) ![]const u8 {
+    return std.fmt.allocPrint(arena, "instrument change: {s} -> {s}", .{ change.from, change.to });
+}
+
+/// The footnote for each change of program (`programChanges`), its round
+/// written with `suffix` ("L" on the Linux page), and the step's figures
+/// where `steps` has them: a change of instrument, said where it lands.
+pub fn writeProgramNotes(w: W, changes: []const ProgramChange, suffix: []const u8, steps: []const InstrumentStep) !void {
+    for (changes) |c| {
+        try w.print("<p class=\"chart-note\" id=\"program-change-{d}\">From round {d}{s} Crane is timed as <code>", .{ c.round, c.round, suffix });
+        try html.text(w, c.to);
+        try w.writeAll("</code>, where the rounds before it timed <code>");
+        try html.text(w, c.from);
+        try w.writeAll("</code>");
+        const retired = std.mem.eql(u8, c.from, "repl") and std.mem.eql(u8, c.to, "crane");
+        if (retired) try w.writeAll(" - its own binary, the browser that ships, in place of the retired console (GitHub #549). The two are built from one source over one build graph; the crane links its DevTools and MCP servers and starts neither");
+        try w.writeAll(": a change of instrument, not of Crane, and the progress line breaks there.");
+        for (steps) |st| {
+            if (!std.mem.eql(u8, st.from, c.from) or !std.mem.eql(u8, st.to, c.to)) continue;
+            try w.writeAll(" At one commit, <code>");
+            try html.text(w, st.commit);
+            try w.writeAll("</code> (");
+            try html.text(w, st.date);
+            try w.writeAll("), the ");
+            try html.text(w, if (retired) "crane" else st.to);
+            try w.print(" retired {d:.3}&times; the {s}&rsquo;s instructions", .{ st.instr_ratio, if (retired) "console" else st.from });
+            if (st.time_ratio) |t| try w.print(" and took {d:.3}&times; its wall time", .{t});
+            if (st.time_n != 0 and st.time_n != st.n and st.time_ratio != null)
+                try w.print(" (geometric means over {d} workloads for the instructions and {d} for the time, one Linux window).", .{ st.n, st.time_n })
+            else
+                try w.print(" (geometric means over {d} workloads, one Linux window).", .{st.n});
+            break;
+        }
+        try w.writeAll("</p>\n");
     }
 }
 
@@ -2838,6 +2945,31 @@ test "a round without Crane ReleaseFast has no column for it" {
     try testing.expect(std.mem.indexOf(u8, page, "id=\"release-fast\"") == null);
 }
 
+test "the macOS page carries the change of program too: a break on each progress chart and the note under them ([ruling norepl1-5])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var records: std.ArrayList(journal.Record) = .empty;
+    for ([_]u32{ 0, 1, 2 }) |round| {
+        var r = try timed(a, round, .crane, if (round == 0) "aaa" else if (round == 1) "bbb" else "ccc", "dom.a", 0, 20, 100);
+        r.engine.binary = if (round < 2) "/bins/x/repl" else "/bins/x/crane";
+        try records.append(a, r);
+        try records.append(a, try timed(a, round, .chrome, "157", "dom.a", 0, 10, 400));
+    }
+    const m = try build(a, records.items);
+    const page = (try render(a, &m, .{})).index_html;
+    const at = std.mem.indexOf(u8, page, "id=\"progress\"").?;
+    const progress_html = page[at..std.mem.indexOfPos(u8, page, at, "</section>").?];
+    // Two charts (time, memory), each broken once, before round 2.
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, progress_html, "<line class=\"break\""));
+    try testing.expect(std.mem.indexOf(u8, progress_html, "instrument change: repl -&gt; crane</text>") != null);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, progress_html, "From round 2 Crane is timed as <code>crane</code>"));
+    // One program throughout: no break.
+    const before = try build(a, records.items[0..4]);
+    const plain = (try render(a, &before, .{})).index_html;
+    try testing.expect(std.mem.indexOf(u8, plain, "<line class=\"break\"") == null);
+}
+
 test "a re-measured engine: Crane's drift control against the first window, within noise or not" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -3475,6 +3607,79 @@ test "the warm-up floor: the round where it changes is marked, in a sentence, an
     out.clearRetainingCapacity();
     try writeWarmupNotes(&out.writer, &.{});
     try testing.expectEqual(@as(usize, 0), out.written().len);
+}
+
+test "the change of program: the round whose Crane rows were timed as another binary is marked, in a sentence with the step measured at one commit (GitHub #549)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var r1 = try timed(a, 1, .crane, "aaa", "fetch.a", 0, 8, 100);
+    r1.engine.binary = "/bins/main-aaa/repl";
+    var r2 = try timed(a, 2, .crane, "bbb", "fetch.a", 0, 8, 100);
+    r2.engine.binary = "/bins/main-bbb/repl";
+    var r3 = try timed(a, 3, .crane, "ccc", "fetch.a", 0, 8, 100);
+    r3.engine.binary = "/bins/main-ccc/crane";
+    // A gc_bench row's binary is gc_bench, and a browser's is its own: neither is Crane's program.
+    var gc = try timed(a, 3, .crane, "ccc", "gc.a", 0, 8, 100);
+    gc.kind = .gc_bench;
+    gc.engine.binary = "/bins/main-ccc/gc_bench";
+    var chrome = try timed(a, 3, .chrome, "157", "fetch.a", 0, 4, 400);
+    chrome.engine.binary = "/c/chrome";
+    // The day before's console as the drift control: not Crane's own rows.
+    var control = try timed(a, 3, .crane_control, "bbb", "fetch.a", 0, 8, 100);
+    control.engine.binary = "/bins/main-bbb/repl";
+    const m = try build(a, &.{ r1, r2, gc, chrome, control, r3 });
+    try testing.expectEqualStrings("repl", craneProgram(&m, 1).?);
+    try testing.expectEqualStrings("crane", craneProgram(&m, 3).?);
+    const changes = try programChanges(a, &m);
+    try testing.expectEqual(@as(usize, 1), changes.len);
+    try testing.expectEqual(@as(u32, 3), changes[0].round);
+    try testing.expectEqualStrings("repl", changes[0].from);
+    try testing.expectEqualStrings("crane", changes[0].to);
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    // Without a measured step: the change, said.
+    try writeProgramNotes(&out.writer, changes, "L", &.{});
+    const plain = out.written();
+    try testing.expect(std.mem.startsWith(u8, plain, "<p class=\"chart-note\" id=\"program-change-3\">From round 3L Crane is timed as <code>crane</code>, where the rounds before it timed <code>repl</code>"));
+    try testing.expect(std.mem.indexOf(u8, plain, "GitHub #549") != null);
+    try testing.expect(std.mem.indexOf(u8, plain, "a change of instrument, not of Crane") != null);
+    try testing.expect(std.mem.indexOf(u8, plain, "At one commit") == null);
+    try testing.expect(std.mem.endsWith(u8, plain, "</p>\n"));
+    // With it: the step's figures, the later program over the earlier.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, changes, "L", &.{.{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0123, .time_ratio = 0.998, .n = 103 }});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "At one commit, <code>b8c825f5e</code> (2026-12-17), the crane retired 1.012&times; the console&rsquo;s instructions and took 0.998&times; its wall time (geometric means over 103 workloads, one Linux window).") != null);
+    // The two means over different workloads say so.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, changes, "L", &.{.{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0009, .time_ratio = 1.0059, .n = 197, .time_n = 200 }});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "the crane retired 1.001&times; the console&rsquo;s instructions and took 1.006&times; its wall time (geometric means over 197 workloads for the instructions and 200 for the time, one Linux window).") != null);
+    // A step of another change is not this one's.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, changes, "", &.{.{ .from = "crane", .to = "crane2", .commit = "x", .date = "y", .instr_ratio = 2, .n = 1 }});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "From round 3 Crane") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "At one commit") == null);
+    // No change, no note; one program throughout, no change.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, &.{}, "L", &instrument_steps);
+    try testing.expectEqual(@as(usize, 0), out.written().len);
+    const same = try build(a, &.{ r1, r2 });
+    try testing.expectEqual(@as(usize, 0), (try programChanges(a, &same)).len);
+}
+
+test "the instrument step of GitHub #549 is recorded: the repl as the base and the crane as the tip, at one commit, in one Linux instruction window ([ruling norepl1-1] Q8)" {
+    var found: ?InstrumentStep = null;
+    for (instrument_steps) |st| if (std.mem.eql(u8, st.from, "repl") and std.mem.eql(u8, st.to, "crane")) {
+        found = st;
+    };
+    const st = found orelse return error.TestUnexpectedResult;
+    // The middle commit of lane norepl1's batch 3b: its perf_bench launches both programs by their names.
+    try testing.expectEqualStrings("b8c825f5e", st.commit);
+    try testing.expect(chart.dayOf(st.date) != null);
+    // The whole suite's headline rows, and a ratio a change of program can make (not a unit slip).
+    try testing.expect(st.n >= 100);
+    try testing.expect(st.instr_ratio > 0.5 and st.instr_ratio < 2.0);
+    if (st.time_ratio) |t| try testing.expect(t > 0.5 and t < 2.0);
 }
 
 test "every round has its note, in order" {

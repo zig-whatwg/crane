@@ -3,9 +3,9 @@
 //! type="text/markdown">`), print that file instead of converting the page.
 //! Fall back to converting when there is no such link or it does not load as
 //! `text/markdown` or `text/plain`." The alternate loads in a tab the host
-//! opens; a text/markdown answer reaches the CLI through HTML's hand-off to
-//! external software ([ruling md1-11]), a text/plain one as its text
-//! document.
+//! opens; a text/markdown or text/plain answer is a text document (text/
+//! markdown since GitHub #527, [ruling text1-1]), whose text - the body as
+//! served - the CLI prints.
 
 const std = @import("std");
 const testing = std.testing;

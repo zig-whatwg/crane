@@ -38,7 +38,6 @@ fn tabRealm(agent: *protocol.Agent) !runtime.Context {
         .timer = null,
         .origin = "https://example.test",
         .create_global_object = WindowHost.createGlobalObject,
-        .entered_for_life = false,
     });
 }
 

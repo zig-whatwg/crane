@@ -8,10 +8,10 @@
 // so `require` stays synchronous as in Jest - for what only Node can answer: module resolution, the
 // transform, and a read-only view of the checkout's files.
 //
-//   node server.mjs run --react=<React checkout> --browser=crane --console=<repl> --out=<dir>
+//   node server.mjs run --react=<React checkout> --browser=crane --crane=<crane binary> --out=<dir>
 //   node server.mjs run --react=<React checkout> --browser=chrome --chrome=<executable> --out=<dir>
 //       [--exclusions=<list>] [--files=<regexp>] [--test-name=<regexp>] [--parallel=<n>] [--file-timeout-ms=<ms>]
-//       [--init=<script>]   (Chrome: a diagnosis script run in each page first)
+//       [--init=<script>]   (a diagnosis script run in each page first; never in a run of record)
 //   node server.mjs serve --react=<React checkout>          (the page at http://localhost/, by hand)
 //
 // The run writes <out>/jest.json, Jest's own `--json` shape (@jest/test-result's formatTestResults),
@@ -24,7 +24,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire, isBuiltin, builtinModules} from 'node:module';
-import {spawn, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const harnessDir = path.dirname(fileURLToPath(import.meta.url));
@@ -471,30 +471,19 @@ function startRun(testPath) {
   return r;
 }
 
-// Crane: a fresh release console per file, as Jest gives each file a fresh environment; the page is
-// opened the way a user opens it, and the run is started from the console the way a user types it.
+// Crane: a fresh browser per file, as Jest gives each file a fresh environment - the crane binary,
+// launched by Playwright as the Chrome column's browser is (a Chrome launch: Playwright's switches, CDP
+// over its pipe; the console that took typed input is retired, GitHub #549) - and the same page and
+// run in it as in Chrome.
 async function runInCrane(r, logPath, timeoutMs) {
-  const consolePath = args.console;
-  const child = spawn(consolePath, ['http://localhost/', `--timeout=${Math.min(timeoutMs, 600_000)}`], {
-    env: {...process.env, TZ: 'UTC'},
-    stdio: ['pipe', 'pipe', 'pipe'],
-    detached: true,
-  });
-  const log = fs.createWriteStream(logPath);
-  child.stdout.pipe(log, {end: false});
-  child.stderr.pipe(log, {end: false});
-  child.stdin.end(`await __reactJest.run(${JSON.stringify(r.testPath)}, ${JSON.stringify(r.runId)})\n.exit\n`);
-  const exited = new Promise(res => child.on('exit', (code, signal) => res({code, signal})));
-  const timer = new Promise(res => setTimeout(() => res('timeout'), timeoutMs));
-  const first = await Promise.race([r.done.then(() => 'result'), exited.then(e => ({exit: e})), timer]);
-  let end = first;
-  if (first === 'result') {
-    // The page has answered; the console exits on `.exit`.
-    end = await Promise.race([exited.then(e => ({exit: e})), new Promise(res => setTimeout(() => res('linger'), 30_000))]);
+  const {chromium} = harnessRequire('playwright-core');
+  const craneBrowser = await chromium.launch({executablePath: args.crane, headless: true, env: {...process.env, TZ: 'UTC'}});
+  try {
+    return await runInPage(craneBrowser, r, logPath, timeoutMs);
+  } finally {
+    // Browser.close; a crane that does not end in 30 s is left to Playwright's exit handler.
+    await Promise.race([craneBrowser.close().catch(() => {}), new Promise(res => setTimeout(res, 30_000))]);
   }
-  try { process.kill(-child.pid, 'SIGKILL'); } catch {}
-  log.end();
-  return {first, end};
 }
 
 // Chrome: the same page in a fresh browser context per file, driven over CDP by Playwright.
@@ -504,9 +493,15 @@ async function runInChrome(r, logPath, timeoutMs) {
     const {chromium} = harnessRequire('playwright-core');
     chromeBrowser = await chromium.launch({executablePath: args.chrome, headless: true, env: {...process.env, TZ: 'UTC'}});
   }
-  const browserContext = await chromeBrowser.newContext();
+  return runInPage(chromeBrowser, r, logPath, timeoutMs);
+}
+
+// One file in a fresh browser context of `browser`: the page at http://localhost/, the run started with
+// page.evaluate, the page's console and errors kept in the file's log.
+async function runInPage(browser, r, logPath, timeoutMs) {
+  const browserContext = await browser.newContext();
   const page = await browserContext.newPage();
-  // --init=<file>: a diagnosis script run in the page before the harness (Chrome only; never in a run of record).
+  // --init=<file>: a diagnosis script run in the page before the harness (never in a run of record).
   if (args.init) await page.addInitScript({path: args.init});
   const lines = [];
   page.on('console', m => lines.push(`[${m.type()}] ${m.text()}`));
@@ -555,6 +550,7 @@ async function run() {
   const timeoutMs = Number(args['file-timeout-ms'] ?? 600_000);
   const browser = args.browser;
   if (browser !== 'crane' && browser !== 'chrome') throw new Error('--browser=crane|chrome');
+  if (browser === 'crane' && !args.crane) throw new Error('--browser=crane needs --crane=<crane binary> (the console that took typed input is retired: GitHub #549)');
   const aggregated = testResult.makeEmptyAggregatedTestResult();
   aggregated.startTime = Date.now();
   const outcomes = [];

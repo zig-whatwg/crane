@@ -452,20 +452,21 @@ entered per call.
   accessor, once the realm's Browser has started its access monitoring
   (`BrowserScope.window_access_monitored`; before that a use costs one load,
   as Chromium's empty CoopAccessMonitor list does); the host only queues
-  reports [window_access_reporting]. It is entered only for
-  the calls that run in it (it is made while the parent's script runs), and
-  ends before its parent does if it has not already. A parentless realm that
-  is not `auxiliary` - the host's page - is the agent's entered realm for its
-  life, unless it is made with `WindowRealmOptions.entered_for_life = false`:
-  a tab the host opened beside its first page (Browser.createTab), entered
-  only for the calls that run in it, so that tabs end in any order (lane
-  cdph). A realm whose WindowProxy went on
+  reports [window_access_reporting]. It ends before its parent does if it
+  has not already. Every Window realm - a frame's, a popup's, a host tab's
+  and the host's page - is entered only for the calls that run in it, and
+  while it is made: no realm is the agent's entered realm for its life
+  (lane bfh1, [ruling bfh1-2]; until then the Browser's first page was, and
+  `WindowRealmOptions.entered_for_life = false` let a host tab be entered
+  per call, lane cdph). So outside script no realm is entered, and an
+  agent's top-level realms - tabs, and a page the back/forward cache keeps
+  beside the page that replaced it - end in any order, which an engine that
+  exits entered contexts only in reverse order (V8) needs. A realm whose WindowProxy went on
   to a later one (`window_proxy_of`) is severed from its Window at its end:
   a function of it that script still holds finds no Window, not a freed one.
   That realm - a frame's, or a parentless top-level page's - is detached by
   `destroyWindowRealm(.global_detached)` and ends once collected or with the
-  realm that took its proxy; a parentless one hands its context and isolate
-  entries to that realm. `WindowRealmOptions.auxiliary` marks a popup's
+  realm that took its proxy. `WindowRealmOptions.auxiliary` marks a popup's
   realm: a top-level realm with no parent edge - `parent` names its creator,
   read during creation for its window operations, and it is made and left as
   a frame's is. A realm's end never ends an auxiliary realm: a popup's realm

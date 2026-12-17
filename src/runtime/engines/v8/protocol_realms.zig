@@ -34,9 +34,9 @@ const log = std.log.scoped(.protocol_realms);
 
 /// What the adapter keeps for a Window realm it made, until its end.
 const WindowRealmState = struct {
-    /// The agent - the isolate - and whether making the realm entered it.
+    /// The agent - the isolate. No realm keeps it entered: the agent's thread
+    /// does, for the agent's life (protocol_agents createAgent).
     isolate: *ffi.Isolate,
-    entered_isolate: bool,
     /// HTML IsPlatformObjectSameOrigin, as the host supplied it: asked by the
     /// access checks on this realm's WindowProxy and Locations
     /// (cross_origin.zig) on every access from another realm.
@@ -49,11 +49,6 @@ const WindowRealmState = struct {
     /// that made a new Window): the proxy is that realm's now, so this one's
     /// end must not detach it again.
     window_proxy_handed_on: bool = false,
-    /// The realm's context is entered for its life - until it ends, or until
-    /// a realm that takes over its WindowProxy is entered in its place. Never
-    /// for a realm with a parent (a frame's), which is made while its parent's
-    /// script runs.
-    context_entered: bool = true,
     /// The parent navigable's realm (WindowRealmOptions.parent) - a frame's
     /// container document's realm - or null: a top-level realm, the host's
     /// page or a popup. A parentless realm whose WindowProxy a later realm
@@ -62,10 +57,10 @@ const WindowRealmState = struct {
     parent: ?Context = null,
     /// A popup's realm (WindowRealmOptions.auxiliary): top-level and no
     /// realm's child - its creator gave it window operations while it was
-    /// made, and nothing else - and, unlike the host's page, not entered for
-    /// its life. No realm's end ends it: it ends when its own navigable is
-    /// destroyed, through destroyWindowRealm (lane rep1 b2; Blink: a popup's
-    /// frame is the main frame of its own Page, its opener a weak link).
+    /// made, and nothing else. No realm's end ends it: it ends when its own
+    /// navigable is destroyed, through destroyWindowRealm (lane rep1 b2;
+    /// Blink: a popup's frame is the main frame of its own Page, its opener a
+    /// weak link).
     auxiliary: bool = false,
     /// The realm's Window is its page's top-level one - a top-level
     /// traversable's, an auxiliary one's included (a popup is the main frame
@@ -220,15 +215,6 @@ fn contextOf(realm: Context) ?*ffi.Context {
     return @ptrCast(@alignCast(engine_ctx));
 }
 
-/// Whether `context` is the one most recently entered in `isolate`: V8 exits
-/// contexts only in the reverse of the order they were entered.
-fn isLastEntered(isolate: *ffi.Isolate, context: *ffi.Context) bool {
-    const entered = ffi.v8_Isolate_GetEnteredOrMicrotaskContext(isolate) orelse return false;
-    defer ffi.v8_Context_Dispose(entered);
-    const address = ffi.v8_Context_GetRawAddress(context) orelse return false;
-    return ffi.v8_Context_GetRawAddress(entered) == address;
-}
-
 /// The runtime realm a V8 context is, releasing the context handle.
 fn realmOfOwnedContext(context: ?*ffi.Context) ?Context {
     const ctx = context orelse return null;
@@ -253,10 +239,16 @@ fn realmOfOwnedContext(context: ?*ffi.Context) ?Context {
 ///    host's `agent_cluster_cross_origin_isolated` false), the global's
 ///    SharedArrayBuffer is deleted (shared_array_buffer_exposure.zig).
 ///
-/// The realm's context stays entered for the realm's life, so it is made
-/// with no script running in the agent - as HTML makes a Window's realm, from
-/// a navigation's task: a context entered above a running script's would
-/// have to be exited before that script's.
+/// The realm's context is entered while it is made - its global is set up
+/// inside it - and left before this returns, as every call into it after
+/// enters and leaves it (engine.createWindowRealm): no realm is entered for
+/// its life, the host's page included (lane bfh1, [ruling bfh1-2]). So it can
+/// be made inside another realm's script - a popup's, a frame's, a
+/// javascript: URL's document - and any two top-level realms end in either
+/// order: V8 exits contexts only in the reverse order of entering them, and
+/// none stays entered to be out of order. Blink enters a context per task
+/// (ScriptState::Scope); the agent's thread keeps the isolate current for
+/// the agent's life (protocol_agents createAgent).
 pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Context {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(options.agent));
     const allocator = options.allocator;
@@ -267,12 +259,13 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
         return error.OperationFailed;
     };
 
-    // The agent stays entered while its realm lives: the page's context is
-    // entered for its whole life, and a context can be entered only in its
-    // own isolate.
+    // The agent is entered while the realm is made - a context can be entered
+    // only in its own isolate - unless it is current already (its thread's
+    // agent, createAgent), and left last, after the context. Declared before
+    // the context's entry, so it runs after its exit on every path.
     const entered_isolate = ffi.v8_Isolate_GetCurrent() != isolate;
     if (entered_isolate) ffi.v8_Isolate_Enter(isolate);
-    errdefer if (entered_isolate) ffi.v8_Isolate_Exit(isolate);
+    defer if (entered_isolate) ffi.v8_Isolate_Exit(isolate);
 
     // [reuse_window_proxy]: the WindowProxy of the realm this one replaces.
     // Blink's LocalWindowProxy::DisposeContext(kFrameWillBeReused): the proxy
@@ -286,20 +279,6 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     // (lane newwin1, E1).
     var predecessor: ?*WindowRealmState = null;
     var predecessor_realm: ?Context = null;
-    // A parentless predecessor's entries pass to this realm: its context's
-    // (exited below, this one entered in its place) and its isolate's. Its
-    // end must not exit the isolate under the realm that lives on.
-    var takes_isolate_entry = false;
-    var exited_predecessor: ?*ffi.Context = null;
-    errdefer if (predecessor) |state| {
-        // No realm was made: what was handed over goes back, so that the
-        // predecessor's end balances them as before.
-        if (takes_isolate_entry) state.entered_isolate = true;
-        if (exited_predecessor) |old_context| {
-            ffi.v8_Context_Enter(old_context);
-            state.context_entered = true;
-        }
-    };
     // ORDER (lane v8up b3e): the hand-on below - handOn and Context::DetachGlobal of the old realm - comes
     // BEFORE every fallible step that follows (the context, the realm record, the host's Window, its
     // binding, the realm state and lists), because V8's Context::New / FromSnapshot take a global proxy only
@@ -332,22 +311,6 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
                 state.window_proxy_handed_on = true;
                 predecessor = state;
                 predecessor_realm = old;
-                // The new realm is entered in the old one's place: V8 exits
-                // contexts only in reverse order, and the old realm ends
-                // while the new one lives.
-                if (state.context_entered and isLastEntered(isolate, old_context)) {
-                    ffi.v8_Context_Exit(old_context);
-                    state.context_entered = false;
-                    exited_predecessor = old_context;
-                }
-                // A top-level page's realm entered its isolate for its life:
-                // that entry is the new realm's now. Left with the old realm,
-                // its end - at collection, or a detach that could not be made
-                // - would exit the isolate under the page that lives on.
-                if (state.parent == null and state.entered_isolate) {
-                    state.entered_isolate = false;
-                    takes_isolate_entry = true;
-                }
             }
         },
     }
@@ -411,8 +374,8 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     // WebAssembly constructors use NewTarget's realm for prototype fallback;
     // Memory/Table also adapt V8 13.1's old `index` descriptor spelling.
     ffi.v8_WebAssembly_InstallAddressDescriptors(isolate, context);
-    // The page's context stays entered while it lives; destroyWindowRealm
-    // exits it. A frame's is entered only while it is made (below).
+    // Entered while the realm is made, and left at the end (below), as every
+    // Window realm's context is.
     ffi.v8_Context_Enter(context);
     var registered = false;
     // The host's Window, once it made one (below), and its slab generation
@@ -513,7 +476,6 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     errdefer allocator.destroy(state);
     state.* = .{
         .isolate = isolate,
-        .entered_isolate = entered_isolate or takes_isolate_entry,
         .is_platform_object_same_origin = options.is_platform_object_same_origin,
         .report_window_access = options.report_window_access,
         .host = options.host,
@@ -558,37 +520,20 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     // this one took the main world's from go on with it (protocol_worlds).
     if (predecessor_realm) |old| @import("protocol_worlds.zig").handOnWorldProxies(old, realm);
 
-    if (options.parent) |parent| {
-        // A frame's window gets the window operations its parent's has, and
-        // a popup's those of its creator's.
-        page_realm.defineOnFrame(isolate, context, realm, parent);
-        // Made while the parent's - or the creator's - script runs: its
-        // context leaves the stack now, and is entered for each call that
-        // runs in it. Only the host's page is entered for its life.
-        ffi.v8_Context_Exit(context);
-        state.context_entered = false;
-        if (entered_isolate) {
-            ffi.v8_Isolate_Exit(isolate);
-            state.entered_isolate = false;
-        }
-    } else if (!options.entered_for_life and !options.auxiliary) {
-        // A tab the host opened beside its first page
-        // (WindowRealmOptions.entered_for_life false): top-level and
-        // parentless like the host's page, but entered only for the calls
-        // that run in it, as a frame's and a popup's are - so that two tabs
-        // never stack entered contexts, and one can end while another lives
-        // (V8 exits contexts only in the reverse order of entering them).
-        // The isolate entry this call made for the realm goes with it; an
-        // entry it took over from a predecessor (`takes_isolate_entry`: a
-        // predecessor entered for its life, which a tab's never is) stays
-        // the new realm's.
-        ffi.v8_Context_Exit(context);
-        state.context_entered = false;
-        if (entered_isolate) {
-            ffi.v8_Isolate_Exit(isolate);
-            state.entered_isolate = takes_isolate_entry;
-        }
-    }
+    // A frame's window gets the window operations its parent's has, and a
+    // popup's those of its creator's.
+    if (options.parent) |parent| page_realm.defineOnFrame(isolate, context, realm, parent);
+    // The context leaves the stack: the realm is entered for each call that
+    // runs in it, the host's page's as a frame's, a popup's and a host tab's
+    // (lane bfh1, [ruling bfh1-2]). It was the agent's entered realm for its
+    // life when it was the Browser's first page - the WPT runner's and the
+    // console's - and V8 exits contexts only in the reverse order of entering
+    // them: a page the back/forward cache kept under the next page's realm
+    // could then neither end first nor be shown again (GitHub #534). Made
+    // inside another realm's script, it leaves that script's context on top
+    // as it found it. The isolate entry made for the making goes last (the
+    // `defer` above).
+    ffi.v8_Context_Exit(context);
     return realm;
 }
 
@@ -888,6 +833,9 @@ fn isEnding(ending_realms: ?*const EndingRealm, realm: Context) bool {
 /// Browser's end). No realm's end ends a popup's realm: it is no realm's
 /// child.
 pub fn destroyWindowRealm(realm: Context, how: engine.WindowRealmEnd) void {
+    // Its agent current for the end's engine calls (`AgentEntry`).
+    const agent_entry = AgentEntry.of(realm);
+    defer agent_entry.leave();
     if (stateOf(realm)) |state| {
         if ((state.parent != null or state.auxiliary) and state.detached == null) switch (how) {
             .navigable_destroyed => return detach(realm, state),
@@ -896,6 +844,32 @@ pub fn destroyWindowRealm(realm: Context, how: engine.WindowRealmEnd) void {
     }
     endRealm(realm, how);
 }
+
+/// A realm's agent entered for its detach or end when it is not the thread's
+/// current isolate, and left after. A Browser's agent is its thread's,
+/// current for the agent's life (protocol_agents createAgent); an agent made
+/// while another was current on its thread - a test's second agent - is
+/// entered per call, as every call into its realms enters it
+/// (protocol_support enter). Until every Window realm was entered per call
+/// (lane bfh1), the first page's realm of such an agent kept its isolate
+/// entered for the realm's life, and the realm's end found it current; its
+/// tabs', frames' and popups' ends ran their engine calls under the thread's
+/// other isolate.
+const AgentEntry = struct {
+    isolate: ?*ffi.Isolate = null,
+
+    fn of(realm: Context) AgentEntry {
+        const agent = realm.agent orelse return .{};
+        const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
+        if (ffi.v8_Isolate_GetCurrent() == isolate) return .{};
+        ffi.v8_Isolate_Enter(isolate);
+        return .{ .isolate = isolate };
+    }
+
+    fn leave(self: AgentEntry) void {
+        if (self.isolate) |isolate| ffi.v8_Isolate_Exit(isolate);
+    }
+};
 
 /// engine.detachWindowRealm: HTML "destroy a child navigable" for `realm`, a
 /// realm whose navigable was destroyed - detached (`detach`) when it is still
@@ -1076,6 +1050,10 @@ fn endCollectedRealm(data: ?*anyopaque) void {
     const record: *Detached = @ptrCast(@alignCast(data orelse return));
     record.task_queued = false;
     if (record.ended) return record.destroy();
+    // A task of its page's loop, outside any call: its agent current for
+    // the end (`AgentEntry`).
+    const agent_entry = AgentEntry.of(record.realm);
+    defer agent_entry.leave();
     // The collector took this realm because nothing reaches it - which says
     // nothing of its children: a realm it holds (a predecessor E1 hung under
     // it, a frame detached with its document) may still be reached by script
@@ -1117,13 +1095,11 @@ fn isLive(context: *ffi.Context) bool {
     return !ffi.v8_Global_IsEmpty(@ptrCast(context));
 }
 
-/// The context a realm's end enters for itself (`enterForEnd`). A realm
-/// entered only per call - a host tab's (WindowRealmOptions.entered_for_life
-/// false), a frame's, a popup's - can end outside any call into it: its host
-/// closes the tab, the collector's queue ends it. With no page entered for
-/// its life beside it (the host's first page closed, or never made) no
-/// context is entered then, and the end runs in its own, as an
-/// entered-for-life realm's end always did: Blink's
+/// The context a realm's end enters for itself (`enterForEnd`). Every Window
+/// realm is entered per call (`createWindowRealm`), so one can end outside
+/// any call into it: its host closes the tab or navigates the page, the
+/// back/forward cache evicts it, the collector's queue ends it. No context
+/// is entered then, and the end runs in its own: Blink's
 /// LocalWindowProxy::DisposeContext runs under a ScriptState::Scope on the
 /// context it disposes (local_window_proxy.cc). Its agent's isolate is
 /// current already: the agent's thread keeps it entered for the agent's life
@@ -1131,9 +1107,8 @@ fn isLive(context: *ffi.Context) bool {
 /// null isolate in its first HandleScope, SIGSEGV at 0x228, in
 /// cdph_host_realm_entry_test and cdph_host_tabs_test).
 const EndEntry = struct {
-    /// The context this entry entered, if any: exited at the end's step 3,
-    /// where an entered-for-life realm's is (`exitContext`), or here, by an
-    /// end that returned before it.
+    /// The context this entry entered, if any: exited at the end's step 3
+    /// (`exitContext`), or here, by an end that returned before it.
     context: ?*ffi.Context = null,
 
     /// Exit the context this entry entered, if it is still entered.
@@ -1149,13 +1124,11 @@ const EndEntry = struct {
 };
 
 /// Enter `realm`'s context for its end when its agent is current and no
-/// context is entered at all - the end of a realm entered per call, outside
-/// any call. A realm whose end runs inside an entered context (a frame's
-/// inside its parent's script, a tab's beside the host's first page) is
+/// context is entered at all - an end outside any call. A realm whose end
+/// runs inside an entered context (a frame's inside its parent's script) is
 /// left as it was.
 fn enterForEnd(realm: Context, state: ?*WindowRealmState) EndEntry {
     const s = state orelse return .{};
-    if (s.context_entered) return .{};
     if (ffi.v8_Isolate_GetCurrent() != s.isolate) return .{};
     if (ffi.v8_Isolate_GetEnteredOrMicrotaskContext(s.isolate)) |entered| {
         ffi.v8_Context_Dispose(entered);
@@ -1190,9 +1163,9 @@ fn endRealm(realm: Context, how: engine.WindowRealmEnd) void {
         top.* = ending.next;
     };
 
-    // The end runs inside its context, as an entered-for-life realm's always
-    // did (`enterForEnd`): a realm entered per call may end with no context
-    // entered. Left last - after its step 3, or on an early return.
+    // The end runs inside its context when it runs outside any call
+    // (`enterForEnd`): every realm is entered per call, and may end with no
+    // context entered. Left last - after its step 3, or on an early return.
     var end_entry = enterForEnd(realm, stateOf(realm));
     defer end_entry.leave();
 
@@ -1298,20 +1271,11 @@ fn endRealm(realm: Context, how: engine.WindowRealmEnd) void {
         // finds none and throws a TypeError, rather than reading freed memory.
         .navigable_destroyed => {},
     };
-    // 3. Exit the context entered for the realm's life - unless a realm
-    // that took over its WindowProxy was entered in its place - or entered
-    // for its end (`enterForEnd`). Only the last entered context can be
-    // exited; one still under another is left entered rather than exited out
-    // of order, which V8 does not survive.
-    if (end_entry.context != null) {
-        // Entered for the end: nothing entered since is left entered.
-        end_entry.exitContext();
-    } else if ((if (state) |s| s.context_entered else true) and isLive(context)) {
-        if (isLastEntered(isolate, context))
-            ffi.v8_Context_Exit(context)
-        else
-            log.warn("a Window realm ended under another entered context; its context stays entered", .{});
-    }
+    // 3. Exit the context entered for the end (`enterForEnd`), if it was:
+    // nothing entered since is left entered. No realm is entered for its life
+    // (`createWindowRealm`), so there is no other entry of the realm's to
+    // exit - and none to exit out of the order V8 allows.
+    end_entry.exitContext();
     // 4. Tell V8 the context is disposed (`notifyContextDisposed`) - unless
     // the realm was detached, when V8 was told then, at the moment Blink
     // tells it (the navigation, the frame's removal), or the collector took
@@ -1320,7 +1284,6 @@ fn endRealm(realm: Context, how: engine.WindowRealmEnd) void {
     // entered. Then release the handle - a detached realm's weak arm with it.
     if (detached == null and isLive(context)) notifyContextDisposed(isolate, context, state);
     ffi.v8_Context_Dispose(context);
-    if (state) |s| if (s.entered_isolate) ffi.v8_Isolate_Exit(isolate);
     // 5. The Window's storage goes back to its Browser's slab: its teardown
     // ran (step 1, which marks it), every engine object that named it was
     // severed (above) and its realm's sweep is over - now, or, when this

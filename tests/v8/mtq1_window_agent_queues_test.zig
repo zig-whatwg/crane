@@ -62,7 +62,7 @@ const Realms = struct {
     e: runtime.Context,
 };
 
-fn windowRealm(agent: *engine.Agent, key: u64, parent: ?runtime.Context, origin: ?[]const u8, entered_for_life: bool) !runtime.Context {
+fn windowRealm(agent: *engine.Agent, key: u64, parent: ?runtime.Context, origin: ?[]const u8) !runtime.Context {
     return engine.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
         .agent = agent,
@@ -72,7 +72,6 @@ fn windowRealm(agent: *engine.Agent, key: u64, parent: ?runtime.Context, origin:
         .origin = origin,
         .parent = parent,
         .create_global_object = createGlobal,
-        .entered_for_life = entered_for_life,
         .agent_cluster = key,
     });
 }
@@ -95,15 +94,15 @@ fn withRealms(comptime body: fn (*const Realms) anyerror!void) !void {
             const hooks: engine.HostHooks = .{};
             const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .allocator = testing.allocator });
             defer engine.destroyAgent(agent);
-            const a = try windowRealm(agent, 1, null, "https://a.mtq1.test", true);
+            const a = try windowRealm(agent, 1, null, "https://a.mtq1.test");
             defer engine.destroyWindowRealm(a, .global_detached);
-            const b = try windowRealm(agent, 2, null, "https://b.mtq1.test", false);
+            const b = try windowRealm(agent, 2, null, "https://b.mtq1.test");
             defer engine.destroyWindowRealm(b, .global_detached);
-            const c = try windowRealm(agent, 1, null, "https://a.mtq1.test", false);
+            const c = try windowRealm(agent, 1, null, "https://a.mtq1.test");
             defer engine.destroyWindowRealm(c, .global_detached);
-            const d = try windowRealm(agent, 0, a, "https://a.mtq1.test", false);
+            const d = try windowRealm(agent, 0, a, "https://a.mtq1.test");
             defer engine.destroyWindowRealm(d, .navigable_destroyed);
-            const e = try windowRealm(agent, 0, null, null, false);
+            const e = try windowRealm(agent, 0, null, null);
             defer engine.destroyWindowRealm(e, .global_detached);
             try body(&.{ .agent = agent, .a = a, .b = b, .c = c, .d = d, .e = e });
         }

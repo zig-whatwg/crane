@@ -1,21 +1,27 @@
-//! `fw_matrix run`: each suite's pages in Crane's console, the result read
-//! from the framework's own report, one journal record per test and per
-//! page (tmp/plans/framework-matrix-plan.md, section 2.1).
+//! `fw_matrix run`: each suite's pages in Crane, the result read from the
+//! framework's own report, one journal record per test and per page
+//! (tmp/plans/framework-matrix-plan.md, section 2.1).
 //!
 //! Per suite: a static server over its fetched tree (server.zig) - or the
 //! project's own test server where the manifest names one (external.zig:
-//! jQuery's jtr serve under the pinned Node) - then per
-//! page a FRESH console - `repl <url> --timeout=<ms>` - given three lines of
-//! input: the reader's wait, its read and `.exit` (readers.zig). The console
-//! IS the browser (tools/repl.zig): the page is opened the way a user opens
+//! jQuery's jtr serve under the pinned Node) - then per page a FRESH crane
+//! (`crane --remote-debugging-port=0 --mcp-port=off`), driven over the
+//! Chrome DevTools Protocol as a test runner drives a browser
+//! (tools/crane_cdp.zig; GitHub #549 retired the console that took typed
+//! input): the page is opened with Page.navigate, its load waited for, then
+//! the reader's two expressions (readers.zig) are evaluated in it as Chrome
+//! DevTools' console evaluates a typed line - the wait, then the read - and
+//! the page's console output (Runtime.consoleAPICalled, exceptionThrown) is
+//! written to `<suite>-<page>.out` the way the console printed it; the
+//! crane's own log goes to `.err`. The page is opened the way a user opens
 //! it and read the way a user reads it in DevTools; the harness injects
 //! nothing and edits no upstream file (jQuery's own server adds its runner's
 //! listeners.js to test/'s page, as it does for every browser; without a
 //! reportId in the URL that script returns at once). The exclusion list becomes the framework's
 //! own URL filter (exclusions.zig), so excluded tests never run, and each is
-//! journaled as NOTRUN with its kind and reason. At most `parallel` consoles
+//! journaled as NOTRUN with its kind and reason. At most `parallel` cranes
 //! at once (perf_bench's shape: a process per page, its own process group,
-//! stdin closed then SIGTERM then SIGKILL to end it).
+//! Browser.close, else SIGTERM then SIGKILL to end it).
 //!
 //! A page's outcome:
 //!   OK       the framework's final summary was read and its own counts
@@ -23,7 +29,7 @@
 //!   TIMEOUT  the wait ended on the page's budget or a stall: the tests
 //!            reported so far are kept, the rest of the page's due tests are
 //!            TIMEOUT records;
-//!   CRASH    the console ended abnormally: its due tests unreported are
+//!   CRASH    the crane ended abnormally: its due tests unreported are
 //!            CRASH records (none when nothing could be read);
 //!   ERROR    no report, the counts disagree, or an exclusion names a test
 //!            the page does not define (an upstream rename: the run fails).
@@ -38,11 +44,14 @@ const journal = @import("journal.zig");
 const server_mod = @import("server.zig");
 const external = @import("external.zig");
 const fetch = @import("fetch.zig");
+const crane_cdp = @import("crane_cdp");
 
 pub const Config = struct {
     suites: []const manifest.Suite,
     frameworks_dir: []const u8,
     excluded_dir: []const u8,
+    /// The crane binary; for a comparison run (`browser`), that browser's
+    /// executable.
     console: []const u8,
     console_sha256: []const u8,
     crane_commit: []const u8,
@@ -328,6 +337,9 @@ const ConsoleEnd = struct {
     /// page's stall time before its report appeared.
     stalled: bool = false,
     wall_ms: u64,
+    /// A crane's CDP conversation that ended early on its own (not because
+    /// the harness ended the crane): where and why.
+    problem: ?[]const u8 = null,
 
     fn text(e: ConsoleEnd, arena: Allocator) ![]const u8 {
         if (e.term) |t| {
@@ -348,15 +360,24 @@ const ConsoleEnd = struct {
 const Waiter = external.Waiter;
 const signalGroup = external.signalGroup;
 
-/// When the harness ends a console whose page's report is its console
+/// When the harness ends a browser whose page's report is its console
 /// output: a browser that never exits by itself, once its stderr holds the
-/// end of QUnit's TAP; Crane's console on a Jasmine page, once its stdout
+/// end of QUnit's TAP; a crane on a Jasmine page, once the page's output
 /// holds Jasmine's summary.
-const Until = enum { exit, tap_on_stderr, jasmine_on_stdout };
+const Until = enum { exit, tap_on_stderr, jasmine_in_output };
 
-/// One console: `argv`, `input` on its stdin (then closed), its output to
-/// the two files; ended by the harness at `deadline_ms`, or as `until` says.
-fn runConsole(io: Io, argv: []const []const u8, input: []const u8, out_path: []const u8, err_path: []const u8, deadline_ms: u64, stop_file: ?[]const u8, until: Until, stall_ms: u64) !ConsoleEnd {
+/// How long a crane has to exit after its conversation ended (Browser.close,
+/// or a conversation that could not go on) before the harness ends it.
+const close_grace_ms: u64 = 10_000;
+
+/// One browser on one page: `argv`, ended by the harness at `deadline_ms`,
+/// or as `until` says. With a `script` it is a crane driven over CDP: its
+/// stdout and stderr go to `err_path` (its own log, where its endpoint is
+/// printed) and the conversation (crane_cdp.Conversation, on a thread of
+/// its own) writes the page's output to `out_path`; otherwise the browser's
+/// stdout goes to `out_path` and its stderr to `err_path`. Stdin is
+/// /dev/null.
+fn runConsole(gpa: Allocator, arena: Allocator, io: Io, argv: []const []const u8, out_path: []const u8, err_path: []const u8, deadline_ms: u64, stop_file: ?[]const u8, until: Until, stall_ms: u64, script: ?crane_cdp.Script) !ConsoleEnd {
     const out_file = try Io.Dir.cwd().createFile(io, out_path, .{});
     defer out_file.close(io);
     const err_file = try Io.Dir.cwd().createFile(io, err_path, .{});
@@ -364,32 +385,44 @@ fn runConsole(io: Io, argv: []const []const u8, input: []const u8, out_path: []c
     const t0 = Io.Timestamp.now(io, .awake);
     var w: Waiter = .{ .io = io, .child = try std.process.spawn(io, .{
         .argv = argv,
-        .stdin = .pipe,
-        .stdout = .{ .file = out_file },
+        .stdin = .ignore,
+        .stdout = .{ .file = if (script != null) err_file else out_file },
         .stderr = .{ .file = err_file },
         .pgid = 0,
     }) };
     // The pid before the waiter owns the Child (perf_bench runner.zig).
     const pid: i32 = w.child.id.?;
-    const stdin = w.child.stdin.?;
-    w.child.stdin = null;
     const thread = try std.Thread.spawn(.{}, Waiter.wait, .{&w});
-    stdin.writeStreamingAll(io, input) catch {};
-    stdin.close(io);
+    var out_buffer: [64 * 1024]u8 = undefined;
+    var out_writer = out_file.writerStreaming(io, &out_buffer);
+    var talk: ?crane_cdp.Conversation = if (script) |sc| .{ .gpa = gpa, .io = io, .log_path = err_path, .out = &out_writer.interface, .script = sc, .exited = &w.done } else null;
+    const talker: ?std.Thread = if (talk) |*t| (std.Thread.spawn(.{}, crane_cdp.Conversation.run, .{t}) catch |err| {
+        signalGroup(pid, .KILL);
+        thread.join();
+        return err;
+    }) else null;
     // Wait in one-second steps, so a stop file (a host's CLOSING NOTICE)
-    // ends the console within a second.
+    // ends the browser within a second.
     var waited: u64 = 0;
     var stopped = false;
     var at_end = false;
     var stalled = false;
     var last_len: usize = 0;
     var grew_at: u64 = 0;
+    var talk_ended_at: ?u64 = null;
     while (!w.done.load(.acquire) and waited < deadline_ms) : (waited += 1000) {
         w.waitFor(@min(1000, deadline_ms - waited));
         if (stop_file) |f| if (Io.Dir.cwd().access(io, f, .{})) {
             stopped = true;
             break;
         } else |_| {};
+        // A crane whose conversation is over exits; one that does not is
+        // ended once its grace is over.
+        if (talk) |*t| if (t.done.load(.acquire)) {
+            if (talk_ended_at) |at| {
+                if (waited - at >= close_grace_ms) break;
+            } else talk_ended_at = waited;
+        };
         if (until != .exit) {
             var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
             defer arena_state.deinit();
@@ -398,7 +431,7 @@ fn runConsole(io: Io, argv: []const []const u8, input: []const u8, out_path: []c
             const ended = switch (until) {
                 .exit => unreachable,
                 .tap_on_stderr => readers.tapEnded(a, text) catch false,
-                .jasmine_on_stdout => readers.jasmineEnded(a, text) catch false,
+                .jasmine_in_output => readers.jasmineEnded(a, text) catch false,
             };
             if (ended) {
                 at_end = true;
@@ -425,8 +458,14 @@ fn runConsole(io: Io, argv: []const []const u8, input: []const u8, out_path: []c
         }
     }
     thread.join();
+    // The crane is gone, so is its socket: the conversation ends.
+    if (talker) |t| t.join();
+    out_writer.interface.flush() catch {};
     const wall: u64 = @intCast(@max(0, t0.durationTo(Io.Timestamp.now(io, .awake)).toMilliseconds()));
-    return .{ .term = w.term, .killed = killed and !at_end, .stopped = stopped, .at_end = at_end, .stalled = stalled, .wall_ms = wall };
+    // A conversation that ended early on its own, not at the harness's end
+    // of the crane.
+    const problem: ?[]const u8 = if (talk) |*t| (if (t.stage != .closed and !(killed and talk_ended_at == null) and !stopped and !at_end) try t.problem(arena) else null) else null;
+    return .{ .term = w.term, .killed = killed and !at_end, .stopped = stopped, .at_end = at_end, .stalled = stalled, .wall_ms = wall, .problem = problem };
 }
 
 /// The tests `defined` that belong to a page: a QUnit module page's module
@@ -456,15 +495,15 @@ fn firstErrorLine(output: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The lines of the console's output that report an uncaught exception or
-/// an unhandled rejection (the console's printer begins them "Uncaught ").
+/// The lines of the page's output that report an uncaught exception or an
+/// unhandled rejection (crane_cdp writes them as the console printed them,
+/// beginning "Uncaught ").
 fn uncaughtLines(arena: Allocator, output: []const u8, into: *std.ArrayList([]const u8)) !void {
     var it = std.mem.splitScalar(u8, output, '\n');
     while (it.next()) |line| {
         if (into.items.len >= journal.max_errors) return;
-        // At the line's start, or after the console's "[frame <url>] " /
-        // "[worker <url>] " / "[tab n] " mark - never inside the page's
-        // own log text.
+        // At the line's start, or after a "[frame <url>] " / "[worker
+        // <url>] " mark - never inside the page's own log text.
         const at = std.mem.indexOf(u8, line, "Uncaught ") orelse continue;
         if (at != 0 and !(line[0] == '[' and at >= 2 and line[at - 2] == ']' and line[at - 1] == ' ')) continue;
         try into.append(arena, try arena.dupe(u8, line[at..@min(line.len, at + 500)]));
@@ -514,8 +553,7 @@ fn runPage(shared: *Shared, page: manifest.Page) !void {
 
     const budget_ms: u64 = @as(u64, suite.page_budget_s) * 1000;
     const stall_ms: u64 = @as(u64, suite.page_stall_s) * 1000;
-    const input = try readers.consoleInput(arena, suite.reader, budget_ms, stall_ms);
-    const timeout_arg = try std.fmt.allocPrint(arena, "--timeout={d}", .{budget_ms + 60_000});
+    const exprs = try readers.expressions(arena, suite.reader, budget_ms, stall_ms);
     const out_path = try std.fmt.allocPrint(arena, "{s}/console/{s}-{s}.out", .{ config.out_dir, suite.id, page.id });
     const err_path = try std.fmt.allocPrint(arena, "{s}/console/{s}-{s}.err", .{ config.out_dir, suite.id, page.id });
     // A browser for the comparison column: headless, a profile of its own
@@ -528,10 +566,18 @@ fn runPage(shared: *Shared, page: manifest.Page) !void {
         "--disable-background-networking",                                "--disable-component-update", "--enable-logging=stderr", "--log-level=0",
         try std.fmt.allocPrint(arena, "--user-data-dir={s}", .{profile}), url,
     };
+    // A crane: its page's load, then the wait and the read, each waited for
+    // at most the budget and a minute (the console's --timeout was); the
+    // whole run within the budget and two minutes.
+    const crane_expressions: []const []const u8 = if (exprs.read) |read| try arena.dupe([]const u8, &.{ exprs.wait, read }) else try arena.dupe([]const u8, &.{exprs.wait});
     const end = if (config.browser != null)
-        try runConsole(io, &browser_argv, "", out_path, err_path, budget_ms, config.stop_file, .tap_on_stderr, stall_ms)
+        try runConsole(gpa, arena, io, &browser_argv, out_path, err_path, budget_ms, config.stop_file, .tap_on_stderr, stall_ms, null)
     else
-        try runConsole(io, &.{ config.console, url, timeout_arg }, input, out_path, err_path, budget_ms + 120_000, config.stop_file, if (suite.reader == .jasmine_console) .jasmine_on_stdout else .exit, stall_ms);
+        try runConsole(gpa, arena, io, try crane_cdp.argv(arena, config.console, &.{}), out_path, err_path, budget_ms + 120_000, config.stop_file, if (suite.reader == .jasmine_console) .jasmine_in_output else .exit, stall_ms, .{
+            .url = url,
+            .timeout_ms = budget_ms + 60_000,
+            .expressions = crane_expressions,
+        });
     if (end.stopped) {
         shared.mutex.lockUncancelable(io);
         defer shared.mutex.unlock(io);
@@ -551,6 +597,7 @@ fn runPage(shared: *Shared, page: manifest.Page) !void {
     } else if (result_json) |j| readers.parse(arena, suite.reader, j) catch null else null;
 
     var problems: std.ArrayList([]const u8) = .empty;
+    if (end.problem) |p| try problems.append(arena, p);
     var console_errors: std.ArrayList([]const u8) = .empty;
     var records: std.ArrayList(journal.TestRecord) = .empty;
     const base: journal.TestRecord = .{
@@ -647,7 +694,7 @@ fn runPage(shared: *Shared, page: manifest.Page) !void {
             } else rec.name = d;
             rec.id = d;
             rec.status = unreported_status;
-            rec.message = if (unreported_status == .CRASH) "the console ended before the framework reported it" else "the page's run did not reach it in its time";
+            rec.message = if (unreported_status == .CRASH) "the crane ended before the framework reported it" else "the page's run did not reach it in its time";
             try records.append(arena, rec);
             unreported += 1;
         }
@@ -664,7 +711,7 @@ fn runPage(shared: *Shared, page: manifest.Page) !void {
         if (status == .TIMEOUT) try problems.append(arena, try std.fmt.allocPrint(arena, "the framework's run did not end within the page's budget ({d} s) or stalled ({d} s without progress); {d} due test(s) unreported", .{ suite.page_budget_s, suite.page_stall_s, unreported }));
     } else {
         status = if (end.stalled) .TIMEOUT else if (!end.clean()) .CRASH else .ERROR;
-        try problems.append(arena, if (config.browser != null) "the browser's console carried no TAP report" else if (result_json == null) "the console printed no report" else "the report could not be parsed");
+        try problems.append(arena, if (config.browser != null) "the browser's console carried no TAP report" else if (result_json == null) "the page logged no report" else "the report could not be parsed");
         if (end.stalled) try problems.append(arena, try std.fmt.allocPrint(arena, "its output stopped growing for {d} s", .{suite.page_stall_s}));
         // What the page printed that stopped its framework: Jasmine's
         // runner logs the error that aborted the run (web-test-runner-
@@ -751,7 +798,7 @@ test "definedForPage: a module page's tests, compared lower-cased" {
     try testing.expectEqual(@as(usize, 4), (try definedForPage(arena_state.allocator(), &defined, null)).len);
 }
 
-test "uncaughtLines: the console's uncaught reports, capped" {
+test "uncaughtLines: the page's uncaught reports, capped" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     var into: std.ArrayList([]const u8) = .empty;
@@ -760,7 +807,7 @@ test "uncaughtLines: the console's uncaught reports, capped" {
     try testing.expectEqualStrings("Uncaught TypeError: x is not a function", into.items[0]);
 }
 
-test "a console run: input on stdin, output to its file, its end; a deadline ends a hung one" {
+test "a browser run: its output to its file, its end; a deadline ends a hung one; a stop file ends one within a second" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
@@ -769,24 +816,102 @@ test "a console run: input on stdin, output to its file, its end; a deadline end
     defer testing.allocator.free(out);
     const err = try std.fmt.allocPrint(testing.allocator, "{s}/c.err", .{dir});
     defer testing.allocator.free(err);
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
 
-    const e = try runConsole(testing.io, &.{ "/bin/sh", "-c", "cat; echo bye >&2" }, "CRANE-FW-RESULT {}\n", out, err, 10_000, null, .exit, 60_000);
+    // Stdin is /dev/null: `cat` ends at once.
+    const e = try runConsole(testing.allocator, a, testing.io, &.{ "/bin/sh", "-c", "cat; echo 'CRANE-FW-RESULT {}'; echo bye >&2" }, out, err, 10_000, null, .exit, 60_000, null);
     try testing.expect(e.clean());
+    try testing.expect(e.wall_ms < 5_000);
     const got = try tmp.dir.readFileAlloc(testing.io, "c.out", testing.allocator, .limited(100));
     defer testing.allocator.free(got);
     try testing.expectEqualStrings("{}", readers.findResult(got).?);
 
-    const hung = try runConsole(testing.io, &.{ "/bin/sh", "-c", "trap '' TERM; while :; do sleep 0.1; done" }, "", out, err, 300, null, .exit, 60_000);
+    const hung = try runConsole(testing.allocator, a, testing.io, &.{ "/bin/sh", "-c", "trap '' TERM; while :; do sleep 0.1; done" }, out, err, 300, null, .exit, 60_000, null);
     try testing.expect(hung.killed);
     try testing.expect(!hung.clean());
 
-    // A stop file ends a console at the next one-second step.
+    // A stop file ends a browser at the next one-second step.
     const stop = try std.fmt.allocPrint(testing.allocator, "{s}/STOP", .{dir});
     defer testing.allocator.free(stop);
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "STOP", .data = "" });
-    const stopped = try runConsole(testing.io, &.{ "/bin/sleep", "30" }, "", out, err, 60_000, stop, .exit, 60_000);
+    const stopped = try runConsole(testing.allocator, a, testing.io, &.{ "/bin/sleep", "30" }, out, err, 60_000, stop, .exit, 60_000, null);
     try testing.expect(stopped.stopped);
     try testing.expect(stopped.wall_ms < 20_000);
+}
+
+/// Writes `path` once the fake crane has answered Browser.close: the
+/// stand-in crane's shell exits on it, as a crane exits on Browser.close.
+fn closeWhenClosed(fake: *crane_cdp.FakeCrane, path: []const u8) void {
+    while (!fake.closed.load(.acquire)) Io.sleep(testing.io, .fromMilliseconds(10), .awake) catch {};
+    Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = path, .data = "" }) catch {};
+}
+
+test "a crane run: its banner and log to .err, the page's output over CDP to .out, the wait and the read evaluated, Browser.close and a clean exit" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir);
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const out = try std.fmt.allocPrint(a, "{s}/k.out", .{dir});
+    const err = try std.fmt.allocPrint(a, "{s}/k.err", .{dir});
+    const closed = try std.fmt.allocPrint(a, "{s}/CLOSED", .{dir});
+
+    const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(0) };
+    var fake: crane_cdp.FakeCrane = .{ .io = io, .listener = try address.listen(io, .{ .reuse_address = true }), .result_line = "CRANE-FW-RESULT {\"summary\":\"1 tests completed in 5 milliseconds\"}" };
+    try fake.start();
+    const closer = try std.Thread.spawn(.{}, closeWhenClosed, .{ &fake, closed });
+    // A crane on the fake endpoint: its banner on stderr, then it runs
+    // until the browser is closed.
+    var banner_buf: [256]u8 = undefined;
+    const script = try std.fmt.allocPrint(a, "printf '%s' '{s}' >&2; while [ ! -e '{s}' ]; do sleep 0.05; done; echo 'Browser closed, shutting down...' >&2", .{ try fake.banner(&banner_buf), closed });
+    const e = try runConsole(testing.allocator, a, io, &.{ "/bin/sh", "-c", script }, out, err, 30_000, null, .exit, 60_000, .{
+        .url = "http://127.0.0.1:1/test/?module=basic",
+        .timeout_ms = 10_000,
+        .expressions = &.{ "await new Promise((resolve) => setTimeout(resolve, 1))", "(() => {})()" },
+    });
+    closer.join();
+    fake.join();
+    try testing.expect(e.problem == null);
+    try testing.expect(e.clean());
+    try testing.expect(!e.killed);
+    const got = try Io.Dir.cwd().readFileAlloc(io, out, a, .limited(1 << 20));
+    try testing.expectEqualStrings("{\"summary\":\"1 tests completed in 5 milliseconds\"}", readers.findResult(got) orelse return error.TestNoResult);
+    // The page's uncaught error, as the console printed it.
+    var errors: std.ArrayList([]const u8) = .empty;
+    try uncaughtLines(a, got, &errors);
+    try testing.expectEqual(@as(usize, 2), errors.items.len);
+    try testing.expectEqualStrings("Uncaught TypeError: thrown later", errors.items[0]);
+    try testing.expectEqualStrings("Uncaught 1", errors.items[1]);
+    const log = try Io.Dir.cwd().readFileAlloc(io, err, a, .limited(1 << 20));
+    try testing.expect(std.mem.indexOf(u8, log, crane_cdp.listening_line) != null);
+    try testing.expectEqualStrings("http://127.0.0.1:1/test/?module=basic", fake.navigated[0..fake.navigated_len]);
+}
+
+test "a crane that never prints its endpoint: the conversation's end is a problem, and the crane is ended" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir);
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const out = try std.fmt.allocPrint(a, "{s}/n.out", .{dir});
+    const err = try std.fmt.allocPrint(a, "{s}/n.err", .{dir});
+    // It exits at once, saying why.
+    const e = try runConsole(testing.allocator, a, io, &.{ "/bin/sh", "-c", "echo 'crane: remote debugging could not start: Busy' >&2; exit 1" }, out, err, 30_000, null, .exit, 60_000, .{
+        .url = "http://127.0.0.1:1/",
+        .timeout_ms = 1000,
+        .expressions = &.{"1"},
+    });
+    try testing.expect(!e.clean());
+    try testing.expect(e.wall_ms < 10_000);
+    try testing.expectEqualStrings("the harness's CDP conversation with the crane ended at start: CraneExited", e.problem.?);
 }
 
 test "a browser that never exits: ended once its stderr holds the end of QUnit's TAP, a clean end" {
@@ -800,16 +925,19 @@ test "a browser that never exits: ended once its stderr holds the end of QUnit's
     defer testing.allocator.free(err);
     // Prints the TAP end, then keeps running as Chrome does.
     const script = "printf '[1:INFO:CONSOLE:1] \"1..1\", source: x (1)\\n[1:INFO:CONSOLE:1] \"# fail 0\", source: x (1)\\n' >&2; while :; do sleep 0.1; done";
-    const e = try runConsole(testing.io, &.{ "/bin/sh", "-c", script }, "", out, err, 30_000, null, .tap_on_stderr, 60_000);
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const e = try runConsole(testing.allocator, a, testing.io, &.{ "/bin/sh", "-c", script }, out, err, 30_000, null, .tap_on_stderr, 60_000, null);
     try testing.expect(e.at_end);
     try testing.expect(e.clean());
     try testing.expect(e.wall_ms < 15_000);
     // Without the end it runs to its deadline, and that is not clean.
-    const cut = try runConsole(testing.io, &.{ "/bin/sh", "-c", "while :; do sleep 0.1; done" }, "", out, err, 1500, null, .tap_on_stderr, 60_000);
+    const cut = try runConsole(testing.allocator, a, testing.io, &.{ "/bin/sh", "-c", "while :; do sleep 0.1; done" }, out, err, 1500, null, .tap_on_stderr, 60_000, null);
     try testing.expect(!cut.at_end and !cut.clean());
     // Output that stops growing ends it at the stall time, before its
     // deadline.
-    const quiet = try runConsole(testing.io, &.{ "/bin/sh", "-c", "echo started >&2; while :; do sleep 0.1; done" }, "", out, err, 30_000, null, .tap_on_stderr, 2000);
+    const quiet = try runConsole(testing.allocator, a, testing.io, &.{ "/bin/sh", "-c", "echo started >&2; while :; do sleep 0.1; done" }, out, err, 30_000, null, .tap_on_stderr, 2000, null);
     try testing.expect(quiet.stalled and !quiet.clean());
     try testing.expect(quiet.wall_ms < 15_000);
 }

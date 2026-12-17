@@ -202,6 +202,16 @@ pub fn forceLayout(browser: *BrowserPlatform, document: LayoutNode) void {
     _ = .{ browser, document };
 }
 
+/// No renderer reads Crane's tree.
+pub fn setLayoutSource(browser: *BrowserPlatform, source: platform.LayoutSource) void {
+    _ = .{ browser, source };
+}
+
+/// Nothing is kept for a document.
+pub fn discardLayout(browser: *BrowserPlatform, document: LayoutNode) void {
+    _ = .{ browser, document };
+}
+
 // ---------------------------------------------------------------------------
 // 6.1 resident memory: diagnostics report nothing
 // ---------------------------------------------------------------------------

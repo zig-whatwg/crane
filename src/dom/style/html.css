@@ -36,6 +36,13 @@ input[type=hidden i] { display: none !important; }
 @namespace "http://www.w3.org/1999/xhtml";
 
 html, body { display: block; }
+/* 15.3.2 The page: the body's margins default to 8px when no margin
+ * attribute gives them (its marginheight, marginwidth, topmargin, ...
+ * attributes are presentational hints: dimension_hints.zig). 15.3.2 leaves
+ * the default's cascade level open; Chrome's, Firefox's and Safari's UA
+ * sheets all put it here, and at this level `body { margin: revert }`
+ * restores the 8px ([ruling geo2-6]; GitHub #522). */
+body { margin: 8px; }
 
 /* 15.3.3 Flow content */
 @namespace "http://www.w3.org/1999/xhtml";

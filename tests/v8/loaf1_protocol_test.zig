@@ -301,6 +301,31 @@ test "recordTimingInfoForUserCallback: a raw invocation hands the hook its ident
     try testing.expectEqual(@as(usize, 1), host.user_callbacks);
 }
 
+test "recordTimingInfoForUserCallback: an invocation whose arguments fail to convert records nothing - only the call's clean-up finishes what the hook opens (GH #554)" {
+    var host: Host = .{};
+    const page = try Page.open(&host);
+    defer page.close(&host);
+
+    const function = try page.eval("(function my_callback() { globalThis.ran = true; })");
+    defer function.release();
+    const callback: protocol.CallbackFunction = .{ .function = .{ .value = function.value }, .context = page.realm };
+    // One argument more than a call converts (protocol_callbacks.zig
+    // max_arguments, 32): the conversion fails, and the call never happens.
+    // Before GH #554 the hook had opened the callback's timing entry first,
+    // and nothing closed it: Long Animation Frames' "script" stayed on the
+    // frame's style and layout stack.
+    const args: [33]runtime.JSValue = @splat(runtime.JSValue.fromNumber(1));
+    try testing.expectError(error.OperationFailed, protocol.invokeCallbackFunction(page.realm, "FrameRequestCallback", &callback, .undefined, &args, .rethrow));
+    try testing.expectEqual(@as(usize, 0), host.user_callbacks);
+    try testing.expect(!host.ran());
+
+    // The same callback with its arguments converted is recorded, once.
+    const completion = try protocol.invokeCallbackFunction(page.realm, "FrameRequestCallback", &callback, .undefined, args[0..1], .rethrow);
+    completion.normal.release();
+    try testing.expectEqual(@as(usize, 1), host.user_callbacks);
+    try testing.expect(host.ran());
+}
+
 test "recordTimingInfoForUserCallback: typed invocations take ReturnOptions.identifier; constructions record too" {
     var host: Host = .{};
     const page = try Page.open(&host);
