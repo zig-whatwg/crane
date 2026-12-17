@@ -73,6 +73,8 @@ test "list_page_links: every link with its region, the page's signals, the CLI's
     const structured = result.get("structuredContent").?.object;
     try testing.expectEqualStrings(page_url, structured.get("url").?.string);
     try testing.expectEqualStrings("en", structured.get("lang").?.string);
+    // A data: URL's response has no X-Robots-Tag (tests/cli/md1_dump_run_test.zig serves one).
+    try testing.expect(structured.get("x_robots_tag") == null);
     try testing.expect(!structured.get("truncated").?.bool);
     const links = structured.get("links").?.array.items;
     try testing.expectEqual(@as(usize, 3), links.len);
