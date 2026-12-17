@@ -349,6 +349,25 @@ CRANE_C_CASE(events_aborted_superseded_by_the_embedder) {
     return 0;
 }
 
+CRANE_C_CASE(events_aborted_superseded_by_a_traversal) {
+    /* history.back() while /a's next navigation waits: the traversal to
+     * /page replaces it (HTML "apply the history step" step 8.3.4 sets the
+     * navigable's ongoing navigation to "traversal"). */
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    char url[128];
+    CHECK_OK(crane_tab_navigate(b, tab, crane_c_server_url(server, "/a", url, sizeof url), CRANE_READY_COMPLETE, NULL));
+    size_t from = 0;
+    if (start_hanging(t, server, events, b, tab, &from)) return 1;
+    char json[256];
+    CHECK_OK(crane_c_eval(b, tab, "history.back(); 1", 0, json, sizeof json));
+    WAIT_DETAIL_ANY(events, CRANE_EVENT_NAVIGATION_ABORTED, tab, CRANE_ABORT_SUPERSEDED, from);
+    return 0;
+}
+
 CRANE_C_CASE(events_aborted_stopped) {
     crane_c_server *server = NULL;
     crane_c_events *events = NULL;
@@ -396,6 +415,84 @@ CRANE_C_CASE(events_aborted_canceled_by_beforeunload) {
     WAIT_DETAIL_ANY(events, CRANE_EVENT_DIALOG_OPENING, tab, CRANE_DIALOG_BEFOREUNLOAD, from);
     WAIT_DETAIL_ANY(events, CRANE_EVENT_NAVIGATION_ABORTED, tab, CRANE_ABORT_CANCELED_BY_BEFOREUNLOAD, from);
     CHECK_EVAL(b, tab, "document.title", "{\"type\":\"string\",\"value\":\"page\"}");
+    return 0;
+}
+
+/* ABORTED blocked (GitHub #532): the navigation `script` starts in a tab of
+ * the server's /page is refused before its request, with no STARTED - its
+ * navigable never started loading, so no STOPPED_LOADING either - and the
+ * tab keeps its page. */
+static int blocked_before_it_starts(crane_c_test *t, const char *script) {
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    size_t from = crane_c_event_count(events);
+    char json[256];
+    CHECK_OK(crane_c_eval(b, tab, script, 0, json, sizeof json));
+    size_t at = 0;
+    WAIT_DETAIL_AT(at, events, CRANE_EVENT_NAVIGATION_ABORTED, tab, CRANE_ABORT_BLOCKED, from);
+    crane_c_event e = crane_c_event_at(events, at);
+    CHECK(e.navigation_id != 0);
+    CHECK_MSG(crane_c_find(events, CRANE_EVENT_NAVIGATION_STARTED, tab, from) < 0,
+              "a navigation refused before it starts reported NAVIGATION_STARTED");
+    CHECK_MSG(crane_c_find(events, CRANE_EVENT_STOPPED_LOADING, tab, at) < 0,
+              "a navigation refused before it starts reported STOPPED_LOADING");
+    CHECK_EVAL(b, tab, "document.title", "{\"type\":\"string\",\"value\":\"page\"}");
+    return 0;
+}
+
+CRANE_C_CASE(events_aborted_blocked_by_the_navigation_rate_limit) {
+    /* HTML navigate step 12: the navigable's "allowed to perform a
+     * navigation or history update" returns blocked - every call counts,
+     * and Crane allows 200 in its window - so the 201st, a navigation,
+     * ends before it starts. */
+    return blocked_before_it_starts(t, "for (let i = 0; i < 200; i++) {"
+                                       " try { history.replaceState(null, '', '?' + i); } catch (e) {} }"
+                                       " location.href = '/a'; 1");
+}
+
+CRANE_C_CASE(events_aborted_blocked_file_url_from_web_content) {
+    /* A web page's navigation of its tab to a file: URL: refused, as every
+     * browser refuses local resources to web content. */
+    return blocked_before_it_starts(t, "location.href = 'file:///'; 1");
+}
+
+CRANE_C_CASE(events_aborted_blocked_self_referential_frame) {
+    /* A frame's navigation to the URL two of its ancestors show is canceled
+     * before its request (Chromium's self-reference bound): it started, so
+     * its ABORTED follows its STARTED. */
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    size_t from = crane_c_event_count(events);
+    char json[256];
+    /* /page in a frame of /page is one level of self-reference, allowed;
+     * /page in a frame of that frame is the second. */
+    CHECK_OK(crane_c_eval(b, tab,
+                          "new Promise((resolve) => {"
+                          " const outer = document.createElement('iframe');"
+                          " outer.onload = () => {"
+                          "  if (outer.contentWindow.location.pathname !== '/page') return;"
+                          "  const inner = outer.contentDocument.createElement('iframe');"
+                          "  outer.contentDocument.body.append(inner);"
+                          "  inner.contentWindow.location.href = '/page';"
+                          "  resolve(1);"
+                          " };"
+                          " document.body.append(outer);"
+                          " outer.contentWindow.location.href = '/page';"
+                          "})",
+                          CRANE_EVAL_AWAIT_PROMISE, json, sizeof json));
+    size_t at = 0;
+    WAIT_DETAIL_AT(at, events, CRANE_EVENT_NAVIGATION_ABORTED, 0, CRANE_ABORT_BLOCKED, from);
+    crane_c_event aborted = crane_c_event_at(events, at);
+    CHECK(aborted.tab != tab);
+    long started = crane_c_find(events, CRANE_EVENT_NAVIGATION_STARTED, aborted.tab, from);
+    CHECK_MSG(started >= 0 && (size_t)started < at, "the frame's blocked navigation reported no NAVIGATION_STARTED before it");
+    CHECK_U64(crane_c_event_at(events, (size_t)started).navigation_id, aborted.navigation_id);
     return 0;
 }
 
@@ -454,6 +551,42 @@ CRANE_C_CASE(events_window_open_then_popup_tab) {
     CHECK_MSG(listed, "crane_tab_list does not list the popup %llu with its opener %llu", (unsigned long long)popup,
               (unsigned long long)tab);
     return 0;
+}
+
+/* The TAB_CREATED of the tab `script` (run with a user gesture in a tab of
+ * the server's /page) makes: its url is where its first navigation goes,
+ * the server's `path`. */
+static int popup_names_its_url(crane_c_test *t, const char *script, const char *path) {
+    crane_c_server *server = NULL;
+    crane_c_events *events = NULL;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(page_tab(t, &server, &events, &b, &tab));
+    size_t from = crane_c_event_count(events);
+    char json[256];
+    CHECK_OK(crane_c_eval(b, tab, script, CRANE_EVAL_USER_ACTIVATION, json, sizeof json));
+    size_t created = 0;
+    WAIT_AT(created, events, CRANE_EVENT_TAB_CREATED, 0, from);
+    crane_c_event e = crane_c_event_at(events, created);
+    CHECK(e.created_by_web_content);
+    char url[128];
+    CHECK_STR(e.url, crane_c_server_url(server, path, url, sizeof url));
+    return 0;
+}
+
+CRANE_C_CASE(events_tab_created_names_a_popups_url) {
+    /* window.open(): the window open steps' urlRecord. */
+    return popup_names_its_url(t, "void window.open('/a')", "/a");
+}
+
+CRANE_C_CASE(events_tab_created_names_a_links_url) {
+    /* A hyperlink whose target names no navigable: "the rules for choosing
+     * a navigable" make a new top-level traversable, which then navigates
+     * to the link's URL. */
+    return popup_names_its_url(t,
+                               "const a = document.createElement('a'); a.href = '/b'; a.target = '_blank';"
+                               " document.body.append(a); a.click(); 1",
+                               "/b");
 }
 
 /* Navigate `tab` to the server's /a then /b, traverse back, and answer

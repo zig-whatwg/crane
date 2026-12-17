@@ -235,10 +235,14 @@ test "an observed mutation whose record script never reads makes no NodeList and
     try onFreshThread(unreadRecordsMakeNoListAndNoRescue);
 }
 
-/// Outstanding bytes of the allocator a Browser is given.
+/// Outstanding bytes of the allocator a Browser is given. Atomic: the
+/// Browser's other threads allocate from its memory too (its network
+/// thread's favicon fetch from the first settle on), and a plain counter
+/// raced (GitHub #524). A resize adds before it subtracts, so the count never
+/// dips below what is live.
 const CountingAllocator = struct {
     child: std.mem.Allocator,
-    outstanding: usize = 0,
+    outstanding: std.atomic.Value(usize) = .init(0),
 
     fn allocator(self: *CountingAllocator) std.mem.Allocator {
         return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
@@ -246,25 +250,27 @@ const CountingAllocator = struct {
     fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
         const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
         const result = self.child.rawAlloc(len, alignment, ra) orelse return null;
-        self.outstanding += len;
+        _ = self.outstanding.fetchAdd(len, .monotonic);
         return result;
     }
     fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) bool {
         const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
         if (!self.child.rawResize(memory, alignment, new_len, ra)) return false;
-        self.outstanding = self.outstanding - memory.len + new_len;
+        _ = self.outstanding.fetchAdd(new_len, .monotonic);
+        _ = self.outstanding.fetchSub(memory.len, .monotonic);
         return true;
     }
     fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) ?[*]u8 {
         const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
         const result = self.child.rawRemap(memory, alignment, new_len, ra) orelse return null;
-        self.outstanding = self.outstanding - memory.len + new_len;
+        _ = self.outstanding.fetchAdd(new_len, .monotonic);
+        _ = self.outstanding.fetchSub(memory.len, .monotonic);
         return result;
     }
     fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
         const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
         self.child.rawFree(memory, alignment, ra);
-        self.outstanding -= memory.len;
+        _ = self.outstanding.fetchSub(memory.len, .monotonic);
     }
 };
 
@@ -316,7 +322,7 @@ fn retainedAfterDroppedLists(lists: bool) !Retained {
     // lists retain.
     try droppedListsPass(browser, page, script);
     const instances_before = slab.stats().currently_allocated;
-    const native_before = counting.outstanding;
+    const native_before = counting.outstanding.load(.monotonic);
     const arena_before = if (arena) |a| a.stats().bytes_in_use else 0;
     try droppedListsPass(browser, page, script);
     const wrappers = try liveWrappers(browser);
@@ -324,7 +330,7 @@ fn retainedAfterDroppedLists(lists: bool) !Retained {
     return .{
         .instances = slab.stats().currently_allocated -| instances_before,
         .wrappers = wrappers,
-        .native = counting.outstanding -| native_before,
+        .native = counting.outstanding.load(.monotonic) -| native_before,
         .arena = (if (arena) |a| a.stats().bytes_in_use else 0) -| arena_before,
     };
 }
