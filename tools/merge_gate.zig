@@ -1964,6 +1964,10 @@ pub fn parseCompare(arena: Allocator, text: []const u8, first_line: usize) !Comp
             c.declared_subs = numberAfter(l, "tests and subtests that differ: ");
             continue;
         }
+        // The headline (tests/wpt_runner/ab.zig writeSides): upstream WPT and
+        // Crane's own tests apart since lane mgfix2; the first two are the
+        // headline of an A/B from before that.
+        if (mem.startsWith(u8, l, "  upstream WPT: ") or mem.startsWith(u8, l, "  Crane's own tests (crane/): ")) continue;
         if (mem.startsWith(u8, l, "  files: ") or mem.startsWith(u8, l, "  passed subtests: ")) continue;
         if (mem.startsWith(u8, l, "    ")) {
             const s = l[4..];
@@ -6269,8 +6273,9 @@ test "verify: -Dverify-files naming a variable no assignment of the command sets
 
 const ab_compare_text =
     \\==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa
-    \\  files: base 3 tip 3; OK 3 -> 3; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0
-    \\  passed subtests: base 10 tip 12 (+2); blocking files: base 0 tip 0 (+0)
+    \\  upstream WPT: files base 3 tip 3; OK 3 -> 3; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0
+    \\  upstream WPT: passed subtests: base 10 tip 12 (+2); blocking files: base 0 tip 0 (+0)
+    \\  Crane's own tests (crane/): files base 2 tip 2; passed subtests: base 40 tip 41 (+1); blocking files: base 0 tip 0 (+0)
     \\  files whose record changed: 2 (1 lost subtests, 0 newly blocking, 0 new crashes); tests and subtests that differ: 4; changed files: 2
     \\  LOST  url/a.html: OK 5 -> OK 4
     \\  GAINED  css/p.html: OK 2 -> OK 5
@@ -6307,6 +6312,25 @@ test "wpt_ab's comparison: file lines, subtest lines, and losses the per-file co
     const nb = try parseCompare(ar, "==== THE A/B x: base a against tip b\n  files whose record changed: 1 (1 lost subtests, 1 newly blocking, 0 new crashes); tests and subtests that differ: 0; changed files: 1\n  LOST NEWLY-BLOCKING url/b.html: OK 3 -> OK 0\n", 1);
     try testing.expect(nb.files[0].newly_blocking);
     try testing.expectEqualStrings("url/b.html", nb.files[0].path);
+}
+
+test "wpt_ab's comparison: a block from before the upstream/Crane split (files:, passed subtests:) reads the same" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const old_text =
+        \\==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa
+        \\  files: base 3 tip 3; OK 3 -> 3; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0
+        \\  passed subtests: base 10 tip 12 (+2); blocking files: base 0 tip 0 (+0)
+        \\  files whose record changed: 1 (1 lost subtests, 0 newly blocking, 0 new crashes); tests and subtests that differ: 1; changed files: 1
+        \\  LOST  url/a.html: OK 5 -> OK 4
+        \\    /url/a.html :: x  PASS -> FAIL
+        \\
+    ;
+    const c = try parseCompare(ar, old_text, 1);
+    try testing.expect(c.reconciled());
+    try testing.expectEqual(@as(usize, 1), c.files.len);
+    try testing.expectEqualStrings("url/a.html", c.files[0].path);
 }
 
 test "wpt_ab's ADDED section after the block (an A/B against a generation whose worklist lacked the files, GH #240) is not read as file lines" {

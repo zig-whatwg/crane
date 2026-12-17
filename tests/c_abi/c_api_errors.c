@@ -36,6 +36,7 @@ CRANE_C_CASE(errors_null_arguments) {
     CHECK_STATUS(crane_tab_reload(NULL, tab, CRANE_READY_NONE, &navigated), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_tab_traverse_history(NULL, tab, -1), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_tab_evaluate(NULL, tab, "1", 1, 0, &result), CRANE_ERR_INVALID_ARGUMENT);
+    CHECK_STATUS(crane_tab_evaluate_with_options(NULL, tab, "1", 1, NULL, &result), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_tab_close(NULL, tab, false), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_tab_answer_dialog(NULL, tab, true, NULL), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_browser_start_mcp(NULL, NULL, &info), CRANE_ERR_INVALID_ARGUMENT);
@@ -47,6 +48,8 @@ CRANE_C_CASE(errors_null_arguments) {
     CHECK_STATUS(crane_tab_navigate(b, tab, NULL, CRANE_READY_NONE, &navigated), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_tab_evaluate(b, tab, NULL, 1, 0, &result), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_tab_evaluate(b, tab, "1", 1, 0, NULL), CRANE_ERR_INVALID_ARGUMENT);
+    CHECK_STATUS(crane_tab_evaluate_with_options(b, tab, NULL, 1, NULL, &result), CRANE_ERR_INVALID_ARGUMENT);
+    CHECK_STATUS(crane_tab_evaluate_with_options(b, tab, "1", 1, NULL, NULL), CRANE_ERR_INVALID_ARGUMENT);
     CHECK_STATUS(crane_browser_start_mcp(b, NULL, NULL), CRANE_ERR_INVALID_ARGUMENT);
     /* The frees and the destroy take NULL. */
     crane_browser_destroy(NULL);
@@ -77,6 +80,8 @@ CRANE_C_CASE(errors_no_such_tab) {
         CHECK_STATUS(crane_tab_reload(b, tab, CRANE_READY_COMPLETE, &navigated), CRANE_ERR_NO_SUCH_TAB);
         CHECK_STATUS(crane_tab_traverse_history(b, tab, -1), CRANE_ERR_NO_SUCH_TAB);
         CHECK_STATUS(crane_tab_evaluate(b, tab, "1", 1, 0, &result), CRANE_ERR_NO_SUCH_TAB);
+        CHECK(result.json == NULL);
+        CHECK_STATUS(crane_tab_evaluate_with_options(b, tab, "1", 1, NULL, &result), CRANE_ERR_NO_SUCH_TAB);
         CHECK(result.json == NULL);
         CHECK_STATUS(crane_tab_close(b, tab, false), CRANE_ERR_NO_SUCH_TAB);
         /* No dialog is open in a tab that is not there. */
