@@ -205,7 +205,14 @@ fn sweep(kind: Kind, rounds: usize) !void {
                     return error.RoundRanNothing;
                 }
             }
-            // Whatever the round left pending runs now.
+            // Whatever the round left pending runs now, with memory. A frame
+            // clock whose timer or rendering task could not be made under out
+            // of memory stays unarmed, and the chain's next callback - with
+            // any observation waiting for a rendering update - waits for the
+            // next request for a frame (GitHub #574: most rounds leave it
+            // so). One frame asked for here runs it in its own round, so no
+            // round's chain runs into the next one's.
+            try expectAnswer(realm, allocator, "typeof requestAnimationFrame(() => {})", "number");
             try loop_settle.settle(browser);
             try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
             // A sweep past the last allocation fails nothing.
