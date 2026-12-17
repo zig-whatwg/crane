@@ -50,3 +50,40 @@ test "without remote debugging an unknown switch is still refused" {
     try testing.expectError(error.UnknownOption, crane.parseOptions(&.{"--no-sandbox"}, &bad));
     try testing.expectEqualStrings("--no-sandbox", bad);
 }
+
+// [ruling norepl1-1] Q2 (lane norepl1, GitHub #549): a Chrome launcher's
+// command line - remote debugging asked for, no MCP switch (Puppeteer,
+// Playwright, chromedriver) - is Chrome's, and Chrome opens no MCP
+// listener: crane takes 9223 only when it is started as crane - bare, or
+// with an MCP switch. Two launched cranes no longer contend for 9223.
+test "a Chrome launch opens no MCP listener; bare crane keeps CDP and MCP; an MCP switch keeps MCP" {
+    var bad: []const u8 = "";
+    // Puppeteer's and Playwright's command lines.
+    const port = try crane.parseOptions(&.{ "--headless=new", "--remote-debugging-port=0", "--user-data-dir=/tmp/p", "about:blank" }, &bad);
+    try testing.expectEqual(@as(?u16, 0), port.remote_debugging_port);
+    try testing.expectEqual(@as(?u16, null), port.mcp_port);
+    const pipe = try crane.parseOptions(&.{ "--remote-debugging-pipe", "--no-startup-window" }, &bad);
+    try testing.expectEqual(@as(?u16, null), pipe.mcp_port);
+    // Bare crane: both listeners on their defaults.
+    const bare = try crane.parseOptions(&.{}, &bad);
+    try testing.expectEqual(@as(?u16, 9222), bare.remote_debugging_port);
+    try testing.expectEqual(@as(?u16, 9223), bare.mcp_port);
+    // A URL alone is no Chrome launch: both still.
+    const url = try crane.parseOptions(&.{"https://example.com/"}, &bad);
+    try testing.expectEqual(@as(?u16, 9223), url.mcp_port);
+    // An MCP switch beside remote debugging: crane's own command line.
+    const both = try crane.parseOptions(&.{ "--remote-debugging-port=9333", "--mcp-port=9444" }, &bad);
+    try testing.expectEqual(@as(?u16, 9333), both.remote_debugging_port);
+    try testing.expectEqual(@as(?u16, 9444), both.mcp_port);
+    const mcp_off = try crane.parseOptions(&.{ "--remote-debugging-port=0", "--mcp-port=off" }, &bad);
+    try testing.expectEqual(@as(?u16, null), mcp_off.mcp_port);
+    // Any MCP switch says so - its host, its TLS, its token - not only its port.
+    for ([_][]const u8{ "--mcp-host=127.0.0.1", "--mcp-tls", "--mcp-token-file=/tmp/t" }) |mcp_switch| {
+        const named = try crane.parseOptions(&.{ "--remote-debugging-port=0", mcp_switch }, &bad);
+        try testing.expectEqual(@as(?u16, 9223), named.mcp_port);
+    }
+    // Remote debugging turned off is no Chrome launch: MCP keeps its default.
+    const cdp_off = try crane.parseOptions(&.{"--remote-debugging-port=off"}, &bad);
+    try testing.expectEqual(@as(?u16, null), cdp_off.remote_debugging_port);
+    try testing.expectEqual(@as(?u16, 9223), cdp_off.mcp_port);
+}
