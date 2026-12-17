@@ -493,7 +493,7 @@ fn createEntry(realm: runtime.Context, target: *runtime.Instance) ?MadeEntry {
     // 6-8. contentRect: the content box at (padding left, padding top) -
     // all zero for a target with no layout box (Blink's ResizeObserverEntry
     // for an element with no LayoutObject).
-    const padding: Padding = if (layoutBoxOf(target) != null) paddingOf(target) else .{};
+    const padding: Padding = if (layoutBoxOf(target)) |box| (if (box.flags.inline_box) .{} else paddingOf(target)) else .{};
     const rect = interfaces.DOMRectReadOnly.call_constructor(
         realm,
         webidl.Opt(f64).passed(padding.left),
@@ -621,26 +621,38 @@ const Padding = struct { top: f64 = 0, right: f64 = 0, bottom: f64 = 0, left: f6
 
 /// The target's padding, from its resolved style (CSSOM's resolved value of
 /// a padding is the used value). The renderer protocol gives a box's offset
-/// (border box) and client (padding box) rects, not its content box, so the
-/// content box is the client box less this. TODO(renderer): a percentage
-/// padding resolves against the containing block, which only the renderer
-/// knows - it reads as 0 here until the protocol gives the content box.
+/// (border box) and client rects, not its content box, so the content box
+/// is the border box less the borders and this. TODO(renderer): a
+/// percentage padding resolves against the containing block, which only the
+/// renderer knows - it reads as 0 here until the protocol gives the content
+/// box.
 fn paddingOf(target: *runtime.Instance) Padding {
-    var padding: Padding = .{};
-    const style_hold = (dom.style.engine.computedStyle(target, null) catch return padding) orelse return padding;
+    return sidesOf(target, .{ .padding_top, .padding_right, .padding_bottom, .padding_left });
+}
+
+/// The target's border widths, from its resolved style (the used widths:
+/// 0 where the style is none or hidden).
+fn bordersOf(target: *runtime.Instance) Padding {
+    return sidesOf(target, .{ .border_top_width, .border_right_width, .border_bottom_width, .border_left_width });
+}
+
+/// Four px lengths of the target's resolved style, top, right, bottom, left.
+fn sidesOf(target: *runtime.Instance, comptime properties: anytype) Padding {
+    var sides: Padding = .{};
+    const style_hold = (dom.style.engine.computedStyle(target, null) catch return sides) orelse return sides;
     defer style_hold.release();
     const style = style_hold.style;
     const allocator = target.ctx.allocator;
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(allocator);
-    inline for (.{ .{ "top", .padding_top }, .{ "right", .padding_right }, .{ "bottom", .padding_bottom }, .{ "left", .padding_left } }) |side| {
+    inline for (.{ "top", "right", "bottom", "left" }, properties) |side, property| {
         text.clearRetainingCapacity();
-        style.serializeResolved(side[1], &text, allocator) catch {};
+        style.serializeResolved(property, &text, allocator) catch {};
         if (std.mem.endsWith(u8, text.items, "px")) {
-            @field(padding, side[0]) = std.fmt.parseFloat(f64, text.items[0 .. text.items.len - 2]) catch 0;
+            @field(sides, side) = std.fmt.parseFloat(f64, text.items[0 .. text.items.len - 2]) catch 0;
         }
     }
-    return padding;
+    return sides;
 }
 
 /// Whether the target's writing mode is vertical: its inline axis is the
@@ -656,6 +668,9 @@ fn isVertical(target: *runtime.Instance) bool {
 /// no layout box - every target, without a platform that lays out - is 0x0.
 fn calculateBoxSize(target: *runtime.Instance, observed_box: Box) Size {
     const box = layoutBoxOf(target) orelse return .{};
+    // A non-replaced inline element's sizes are empty (section 3.1; Blink's
+    // ComputeZoomAdjustedBox measures only a LayoutBox, not a LayoutInline).
+    if (box.flags.inline_box) return .{};
     // The physical width and height of the observed box.
     var width: f64 = 0;
     var height: f64 = 0;
@@ -668,10 +683,19 @@ fn calculateBoxSize(target: *runtime.Instance, observed_box: Box) Size {
         // 2. content-box: the content area's dimensions. 3.
         //    device-pixel-content-box: the content area's in integral device
         //    pixels.
+        //    The box's own content box: its border box less its borders
+        //    and padding - never the client rect, which CSSOM View makes
+        //    the viewport's for the root (no-quirks) and the body (quirks).
+        //    Blink (ResizeObserverUtilities::ComputeZoomAdjustedBox, the
+        //    LayoutBox's ContentSize), Gecko (ResizeObserver.cpp
+        //    CalculateBoxSize, the frame's content rect) and WebKit
+        //    (ResizeObservation::computeObservedSizes, the renderer's
+        //    content box) all measure the element's own box.
         ._content_box_, ._device_pixel_content_box_ => {
             const padding = paddingOf(target);
-            width = @max(0, box.client.width - padding.left - padding.right);
-            height = @max(0, box.client.height - padding.top - padding.bottom);
+            const borders = bordersOf(target);
+            width = @max(0, box.offset.width - borders.left - borders.right - padding.left - padding.right);
+            height = @max(0, box.offset.height - borders.top - borders.bottom - padding.top - padding.bottom);
             if (observed_box == ._device_pixel_content_box_) {
                 const ratio = devicePixelRatioOf(target);
                 width = @round(width * ratio);

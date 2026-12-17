@@ -203,17 +203,23 @@ pub const SiblingCounts = struct {
     }
 };
 
-/// The one per-type presentational hint an element's style keeps, by kind:
-/// HTML §15's background hint (eight HTML table and body tags), HTML
-/// 15.3.4's font hint (the HTML font element), and SVG 2 §6.6's
-/// presentation attributes (SVG elements). The three sets of element types
-/// are disjoint, so one slot serves all three - a pointer on every styled
-/// element instead of three (lane quick1 b4). Each hint type starts with
-/// this header (`header`), and the slot points at it.
+/// The presentational hints an element's style keeps, by kind: HTML §15's
+/// background hint (eight HTML table and body tags), HTML 15.3.4's font
+/// hint (the HTML font element), SVG 2 §6.6's presentation attributes (SVG
+/// elements) and HTML 15's dimension, pixel length and aspect-ratio hints
+/// (dimension_hints.zig: body, tables, hr, embedded content). One slot - a
+/// pointer on every styled element instead of four (lane quick1 b4) - holds
+/// a short chain, at most one hint of each kind: the background and the
+/// dimension hints land on the same table and body elements (GitHub #522).
+/// Each hint type starts with this header (`header`), and the slot points at
+/// the first. An SVG hint is shared between elements (svg_hints.Cache), so
+/// its `next` is never written: no SVG element carries another kind.
 pub const Hint = struct {
     kind: Kind,
+    /// The next hint of the element's chain.
+    next: ?*Hint = null,
 
-    pub const Kind = enum(u8) { background, font, svg };
+    pub const Kind = enum(u8) { background, font, svg, dimension };
 };
 
 /// HTML §15's dynamic background hint. Allocated only for the eight
@@ -423,65 +429,99 @@ pub const ElementStyle = struct {
         return true;
     }
 
+    /// The chain's hint of `kind`, if it holds one.
+    fn hintOf(self: *const ElementStyle, kind: Hint.Kind) ?*Hint {
+        var at = self.hint;
+        while (at) |hint| : (at = hint.next) {
+            if (hint.kind == kind) return hint;
+        }
+        return null;
+    }
+
     /// The background hint, if the slot holds one.
     pub fn backgroundHint(self: *const ElementStyle) ?*BackgroundHint {
-        const hint = self.hint orelse return null;
-        if (hint.kind != .background) return null;
+        const hint = self.hintOf(.background) orelse return null;
         return @alignCast(@fieldParentPtr("header", hint));
     }
 
     /// The font hint, if the slot holds one.
     pub fn fontHint(self: *const ElementStyle) ?*@import("font_hints.zig").FontHint {
-        const hint = self.hint orelse return null;
-        if (hint.kind != .font) return null;
+        const hint = self.hintOf(.font) orelse return null;
         return @alignCast(@fieldParentPtr("header", hint));
     }
 
     /// The SVG presentation-attribute hint, if the slot holds one.
     pub fn svgHint(self: *const ElementStyle) ?*@import("svg_hints.zig").SvgHint {
-        const hint = self.hint orelse return null;
-        if (hint.kind != .svg) return null;
+        const hint = self.hintOf(.svg) orelse return null;
         return @alignCast(@fieldParentPtr("header", hint));
     }
 
-    /// Keep `hint` in the slot, dropping the one of its kind it replaces.
-    /// One element carries hints of one kind only (`Hint`): a slot holding
-    /// another kind is a broken assumption, which fails here, loudly, in
-    /// every safe build, rather than freeing the other hint unseen.
+    /// The dimension, pixel length and aspect-ratio hint, if the slot
+    /// holds one (dimension_hints.zig).
+    pub fn dimensionHint(self: *const ElementStyle) ?*@import("dimension_hints.zig").DimensionHint {
+        const hint = self.hintOf(.dimension) orelse return null;
+        return @alignCast(@fieldParentPtr("header", hint));
+    }
+
+    /// Keep `hint` in the slot: in place of the chain's hint of its kind
+    /// (destroyed), else linked at the chain's head. An element alone in
+    /// its kind writes no `next`: a shared SVG hint is never linked.
     pub fn setHint(self: *ElementStyle, hint: *Hint) void {
-        if (self.hint) |old| {
-            if (old.kind != hint.kind) @panic("ElementStyle.setHint: an element with presentational hints of two kinds");
+        var link: *?*Hint = &self.hint;
+        while (link.*) |old| : (link = &old.next) {
+            if (old.kind != hint.kind) continue;
+            if (old.next) |rest| {
+                // Another kind follows: an HTML hint, never a shared one.
+                if (hint.kind == .svg) @panic("ElementStyle.setHint: an SVG hint linked into a chain");
+                hint.next = rest;
+                old.next = null;
+            }
+            link.* = hint;
             destroyHint(old);
+            return;
+        }
+        if (self.hint) |first| {
+            if (hint.kind == .svg or first.kind == .svg) @panic("ElementStyle.setHint: an SVG hint linked into a chain");
+            hint.next = first;
         }
         self.hint = hint;
     }
 
+    /// Unlink and destroy the chain's hint of `kind`, if any.
+    fn dropKind(self: *ElementStyle, kind: Hint.Kind) void {
+        var link: *?*Hint = &self.hint;
+        while (link.*) |hint| : (link = &hint.next) {
+            if (hint.kind != kind) continue;
+            link.* = hint.next;
+            hint.next = null;
+            destroyHint(hint);
+            return;
+        }
+    }
+
     pub fn dropBackgroundHint(self: *ElementStyle) void {
-        const hint = self.hint orelse return;
-        if (hint.kind != .background) return;
-        destroyHint(hint);
-        self.hint = null;
+        self.dropKind(.background);
     }
 
     pub fn dropFontHint(self: *ElementStyle) void {
-        const hint = self.hint orelse return;
-        if (hint.kind != .font) return;
-        destroyHint(hint);
-        self.hint = null;
+        self.dropKind(.font);
     }
 
     pub fn dropSvgHint(self: *ElementStyle) void {
-        const hint = self.hint orelse return;
-        if (hint.kind != .svg) return;
-        destroyHint(hint);
-        self.hint = null;
+        self.dropKind(.svg);
     }
 
-    /// Drop the slot's hint, whatever its kind.
+    pub fn dropDimensionHint(self: *ElementStyle) void {
+        self.dropKind(.dimension);
+    }
+
+    /// Drop the slot's hints, whatever their kinds.
     pub fn dropHint(self: *ElementStyle) void {
-        const hint = self.hint orelse return;
-        destroyHint(hint);
-        self.hint = null;
+        while (self.hint) |hint| {
+            self.hint = hint.next;
+            hint.next = null;
+            destroyHint(hint);
+        }
     }
 
     fn destroyHint(hint: *Hint) void {
@@ -489,6 +529,7 @@ pub const ElementStyle = struct {
             .background => @as(*BackgroundHint, @alignCast(@fieldParentPtr("header", hint))).destroy(),
             .font => @as(*@import("font_hints.zig").FontHint, @alignCast(@fieldParentPtr("header", hint))).destroy(),
             .svg => @as(*@import("svg_hints.zig").SvgHint, @alignCast(@fieldParentPtr("header", hint))).destroy(),
+            .dimension => @as(*@import("dimension_hints.zig").DimensionHint, @alignCast(@fieldParentPtr("header", hint))).destroy(),
         }
     }
 

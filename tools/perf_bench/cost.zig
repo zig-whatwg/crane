@@ -1794,7 +1794,7 @@ fn testRecord(arena: Allocator, name: journal.EngineName, version: []const u8, w
         .round = 0,
         .time = "2026-11-17T10:00:00Z",
         .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
-        .engine = .{ .name = name, .version = version, .build = "release", .commit = version, .optimize = "o", .v8 = "v8", .binary = "/b/repl", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
+        .engine = .{ .name = name, .version = version, .build = "release", .commit = version, .optimize = "o", .v8 = "v8", .binary = "/b/crane", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
         .page = "workloads/streams.html",
         .workload = workload,
         .kind = .timed,

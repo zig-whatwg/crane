@@ -169,11 +169,10 @@ pub fn updateImageData(image: *runtime.Instance) void {
 }
 
 /// The layout node id of `node` that a geometry read passes the platform's
-/// layout operations (docs/platform-protocol.md 6.9): its address, opaque to
-/// the platform - an id for the queried element only, with no table behind
-/// it, until OQ4's DOM-to-renderer design names nodes. 0 is none.
+/// layout operations (docs/platform-protocol.md 6.9): dom.layout_source's,
+/// which cannot outlive its node. 0 is none.
 pub fn layoutNode(node: ?*runtime.Instance) platform.LayoutNode {
-    return .{ .id = if (node) |n| @intFromPtr(n) else 0 };
+    return @import("layout_source.zig").nodeId(node);
 }
 
 pub fn installCanvasElement(usability: *const fn (*runtime.Instance) Usability) void {

@@ -14,7 +14,6 @@
 
 // === Legacy Backends (For Backward Compatibility) ===
 pub const timer_backend = @import("timer_backend.zig");
-pub const layout_backend = @import("layout_backend.zig");
 pub const clipboard_backend = @import("clipboard_backend.zig");
 pub const notification_backend = @import("notification_backend.zig");
 pub const push_backend = @import("push_backend.zig");
@@ -23,11 +22,6 @@ pub const push_backend = @import("push_backend.zig");
 pub const TimerBackend = timer_backend.TimerBackend;
 pub const RealTimerBackend = timer_backend.RealTimerBackend;
 pub const MockTimerBackend = timer_backend.MockTimerBackend;
-
-pub const LayoutBackend = layout_backend.LayoutBackend;
-pub const StubLayoutBackend = layout_backend.StubLayoutBackend;
-pub const DOMRect = layout_backend.DOMRect;
-pub const DOMRectList = layout_backend.DOMRectList;
 
 pub const ClipboardBackend = clipboard_backend.ClipboardBackend;
 pub const StubClipboardBackend = clipboard_backend.StubClipboardBackend;

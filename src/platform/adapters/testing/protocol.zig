@@ -21,6 +21,10 @@ const platform = @import("platform");
 const platform_options = @import("platform_options");
 const posix = @import("kit_posix");
 const headless = @import("kit_headless");
+/// The HTML headless renderer's layout (kit/html_layout, protocol 6.9;
+/// GitHub #511): on in every build - `-Dplatform-without=layout` compiles
+/// its consumers out.
+const html_layout = @import("kit_html_layout");
 /// The remote debugging transport (protocol 6.12) over kit/posix's
 /// sockets, unless devtools_transport is compiled out (`-Dcdp=false`).
 const devtools_transport_built_in = for (platform_options.platform_without) |capability| {
@@ -406,6 +410,8 @@ const Extra = struct {
     clipboard_hold: ClipboardHold,
     /// The Browser's fake platform trust store, when a test set one.
     trust_store: FakeTrustStore,
+    /// The Browser's layout: a box tree per document (kit/html_layout).
+    layout: html_layout.Layout,
 
     pub fn init(allocator: std.mem.Allocator, options: *const platform.BrowserOptions) error{OutOfMemory}!Extra {
         return .{
@@ -418,6 +424,7 @@ const Extra = struct {
             .dialogs = .init(allocator),
             .clipboard_hold = .init(allocator),
             .trust_store = .init(allocator),
+            .layout = .init(allocator),
         };
     }
 
@@ -429,10 +436,17 @@ const Extra = struct {
         self.clipboard.deinit();
         self.user_files.deinit();
         self.environment.deinit();
+        self.layout.deinit();
     }
 };
 
 const State = browser_state.BrowserState(Extra);
+
+fn layoutOf(browser: *platform.BrowserPlatform) *html_layout.Layout {
+    return &State.of(browser).extra.layout;
+}
+
+const layout_ops = html_layout.Operations(layoutOf);
 
 /// 6.10.3 for files a host names by path: the Browser's kit/posix token
 /// table (user_files.zig). A picker's tokens would share it; there is none.
@@ -558,15 +572,21 @@ pub const protocol = struct {
         // kit/sfnt (decision 20): web fonts in Zig, and fixed default,
         // installed and system faces, so no answer depends on the machine.
         c.font_decoding = .native;
-        // layout: headless's, unsupported - no renderer plugs in here, and
-        // Crane never computes a box itself (D3, the user 2026-11-09 22:21
-        // UTC: geometry is a read on the compiled-in platform's renderer).
+        // layout: Crane never computes a box itself (D3, the user 2026-11-09
+        // 22:21 UTC: geometry is a read on the compiled-in platform's
+        // renderer) - kit/html_layout's below.
         // HTML's PDF viewer supported (the user, 2026-11-14: on in Crane's
         // default platforms, as in Chrome, Firefox and Safari): a PDF in a
         // navigable is the inline PDF viewer document Crane makes; drawing it
         // is the renderer's (6.9), and an embedder without one builds with
         // -Dplatform-without=pdf_viewer.
         c.pdf_viewer = .native;
+        // The HTML headless renderer's approximate layout (kit/html_layout,
+        // GitHub #511; the user, 2026-12-15: on everywhere). Deviations: an
+        // approximation - block and inline layout with per-face advance
+        // tables (no shaping), flex, grid, floats, positioning and tables
+        // approximated, no scrolling or transforms yet (geo-design 5, 6).
+        c.layout = .emulated;
         // Scripted per-Browser geolocation source & permission policy (lane geo1).
         // Default: unavailable / ungoverned (matching headless darwin/linux).
         c.geolocation = .emulated;
@@ -802,13 +822,13 @@ pub const protocol = struct {
     pub const rsaVerify = crypto.rsaVerify;
     pub const rsaEncrypt = crypto.rsaEncrypt;
     pub const rsaDecrypt = crypto.rsaDecrypt;
-    pub const layoutBox = headless.layoutBox;
-    pub const clientRects = headless.clientRects;
+    pub const layoutBox = layout_ops.layoutBox;
+    pub const clientRects = layout_ops.clientRects;
     pub const scrollPosition = headless.scrollPosition;
     pub const setScrollPosition = headless.setScrollPosition;
-    pub const hitTest = headless.hitTest;
-    pub const isRendered = headless.isRendered;
-    pub const renderedText = headless.renderedText;
+    pub const hitTest = layout_ops.hitTest;
+    pub const isRendered = layout_ops.isRendered;
+    pub const renderedText = layout_ops.renderedText;
     pub const viewport = headless.viewport;
 
     pub fn cssEnvironmentVariable(browser: *platform.BrowserPlatform, tab: platform.TabId, variable: platform.CssEnvironmentVariable, x: u32, y: u32) ?f64 {
@@ -826,8 +846,10 @@ pub const protocol = struct {
         return State.of(browser).extra.environment.set(browser, tab, variable, x, y, value);
     }
 
-    pub const invalidateLayout = headless.invalidateLayout;
-    pub const forceLayout = headless.forceLayout;
+    pub const invalidateLayout = layout_ops.invalidateLayout;
+    pub const forceLayout = layout_ops.forceLayout;
+    pub const setLayoutSource = layout_ops.setLayoutSource;
+    pub const discardLayout = layout_ops.discardLayout;
 
     pub fn platformPermissionState(browser: *platform.BrowserPlatform, requester: *const platform.Requester, descriptor: *const platform.PermissionDescriptor) platform.PlatformPermission {
         _ = requester;
@@ -1055,6 +1077,13 @@ pub const protocol = struct {
         std.Io.Threaded.mutexLockUncancelable(&geo.mutex);
         defer std.Io.Threaded.mutexUnlock(&geo.mutex);
         return geo.pending_requests.items.len;
+    }
+
+    /// Test control: how many times this Browser's layout laid a document
+    /// out (kit/html_layout Layout.passes) - none until something reads
+    /// geometry ([ruling geo2-28]).
+    pub fn layoutPasses(browser: *platform.BrowserPlatform) u64 {
+        return State.of(browser).extra.layout.passes;
     }
 
     /// Test control: total calls made to `currentPosition` on this Browser.

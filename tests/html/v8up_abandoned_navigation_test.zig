@@ -23,6 +23,7 @@ const interfaces = @import("interfaces");
 const dom = @import("dom");
 const loop_settle = @import("loop_settle.zig");
 const oom_round = @import("oom_round.zig");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 fn onFreshThread(comptime body: fn () anyerror!void) !void {
     const Run = struct {
@@ -54,16 +55,19 @@ fn expectEval(page: *browser_mod.Context, source: []const u8, expected: []const 
 }
 
 /// A Browser on a FailingAllocator over c_allocator (an out-of-memory path
-/// elsewhere may leak; that is not these tests'), showing `markup`.
+/// elsewhere may leak; that is not these tests'), showing `markup`. The
+/// FailingAllocator serves the agent's thread alone, the thread that makes the
+/// fixture (AgentThreadFailures; the Browser's other threads allocate from
+/// its memory too, GitHub #524).
 const Fixture = struct {
-    failing: std.testing.FailingAllocator,
+    memory: AgentThreadFailures,
     browser: *browser_mod.Browser = undefined,
     page: *browser_mod.Context = undefined,
 
     fn start(self: *Fixture, markup: []const u8) !void {
         // The failures are injected through the allocator given to Browser.init:
         // the Browser's general memory is that allocator's (.host), not its heap's.
-        self.browser = try browser_mod.Browser.init(self.failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+        self.browser = try browser_mod.Browser.init(self.memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
         errdefer self.browser.deinit();
         dom.refcount_teardown.allowLiveNodesAtAgentEnd(&self.browser.agent_host.deferred_teardown, "out-of-memory rounds may leave a tree held");
         try self.browser.navigate("about:blank", .window);
@@ -89,10 +93,10 @@ const Fixture = struct {
     /// (tests/html/oom_round.zig: never a fixed time, lane flakes4 queue
     /// 92); memory is back after. Whether an allocation failed.
     fn failingRound(self: *Fixture, round: usize, script: []const u8) bool {
-        oom_round.arm(&self.failing, round);
+        oom_round.arm(&self.memory.failing, round);
         self.page.runScript(script) catch {};
-        oom_round.run(self.browser, &self.failing);
-        return oom_round.disarm(&self.failing);
+        oom_round.run(self.browser, &self.memory.failing);
+        return oom_round.disarm(&self.memory.failing);
     }
 };
 
@@ -179,7 +183,7 @@ const srcdoc_navigation = "document.getElementById('s').srcdoc = '<p>again ' + (
 /// realm when the new realm was MADE (protocol_realms createWindowRealm, E2):
 /// a navigation abandoned after that ended them with the new realm.
 fn popupOutlivesAbandonedNavigation() !void {
-    var fixture: Fixture = .{ .failing = .init(std.heap.c_allocator, .{}) };
+    var fixture: Fixture = .{ .memory = .init(std.heap.c_allocator, .{}) };
     try fixture.start(srcdoc_page);
     defer fixture.browser.deinit();
     const page = fixture.page;
@@ -258,7 +262,7 @@ const javascript_frame_recovery = "document.getElementById('n').src = 'about:bla
 /// entry, the document, its parse) is abandoned like any other: the frame
 /// keeps its Window, its document and its realm.
 fn javascriptUrlDocumentAbandoned() !void {
-    var fixture: Fixture = .{ .failing = .init(std.heap.c_allocator, .{}) };
+    var fixture: Fixture = .{ .memory = .init(std.heap.c_allocator, .{}) };
     try fixture.start(javascript_page);
     defer fixture.browser.deinit();
     const frame = try fixture.frame("document.getElementById('n')");
@@ -311,7 +315,7 @@ test "a javascript: URL's document that fails after its new realm was made leave
 /// leave the page either committed (a new realm whose Window has its
 /// document) or exactly as it was.
 fn hostPageNavigationCommitsOrNothing() !void {
-    var fixture: Fixture = .{ .failing = .init(std.heap.c_allocator, .{}) };
+    var fixture: Fixture = .{ .memory = .init(std.heap.c_allocator, .{}) };
     try fixture.start("<!doctype html><p>page");
     defer fixture.browser.deinit();
     const page = fixture.page;

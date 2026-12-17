@@ -32,6 +32,7 @@ const Browser = @import("browser").Browser;
 const loop_settle = @import("loop_settle.zig");
 const give_up = @import("give_up");
 const oom_round = @import("oom_round.zig");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 const page_url = "https://bindfix2.test/page.html";
 const targets = 40;
@@ -68,63 +69,12 @@ fn page() []const u8 {
     return html;
 }
 
-/// The Browser's general memory (.host): an allocation on the agent's
-/// thread - the sweep's, which makes the Browser and turns its loop - goes
-/// through `failing`, which the rounds arm; any other thread's goes
-/// straight to `parent`, the thread-safe DebugAllocator under it. Other
-/// threads allocate from a Browser's general memory by contract - its
-/// network thread's favicon fetch from the first settle on - and a
-/// FailingAllocator counts and indexes with no lock (TSan: a data race in
-/// FailingAllocator.free). Only the agent's thread fails, which is what the
-/// rounds are for: the rendering update, the gathering, the entries, the
-/// wraps and the callback all run there, and a round's i-th allocation is
-/// then the same one run to run, as it was not while the network thread's
-/// counted too. A mutex around the FailingAllocator would make its counts
-/// safe, but still race oom_round's unlocked arm and disarm, and land a
-/// round's failure on the network thread by timing.
-const AgentThreadFailures = struct {
-    failing: std.testing.FailingAllocator,
-    parent: std.mem.Allocator,
-    thread: std.Thread.Id,
-
-    /// On the agent's thread.
-    fn init(parent: std.mem.Allocator) AgentThreadFailures {
-        return .{ .failing = .init(parent, .{}), .parent = parent, .thread = std.Thread.getCurrentId() };
-    }
-
-    /// Must not move once called: the allocator points into it.
-    fn allocator(self: *AgentThreadFailures) std.mem.Allocator {
-        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
-    }
-
-    fn route(ctx: *anyopaque) std.mem.Allocator {
-        const self: *AgentThreadFailures = @ptrCast(@alignCast(ctx));
-        return if (std.Thread.getCurrentId() == self.thread) self.failing.allocator() else self.parent;
-    }
-
-    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
-        return route(ctx).rawAlloc(len, alignment, ret);
-    }
-
-    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) bool {
-        return route(ctx).rawResize(memory, alignment, new_len, ret);
-    }
-
-    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) ?[*]u8 {
-        return route(ctx).rawRemap(memory, alignment, new_len, ret);
-    }
-
-    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
-        route(ctx).rawFree(memory, alignment, ret);
-    }
-};
-
 fn sweep(kind: Kind, rounds: usize) !void {
     var debug: @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 }) = .init;
     var leaked = false;
     defer if (leaked) std.debug.print("the sweep's Browser leaked\n", .{});
     {
-        var memory: AgentThreadFailures = .init(debug.allocator());
+        var memory: AgentThreadFailures = .init(debug.allocator(), .{});
         const failing = &memory.failing;
         // The failures are injected through the allocator given to
         // Browser.init: the Browser's general memory is that allocator's

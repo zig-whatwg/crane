@@ -13,9 +13,14 @@
 //! intersection-observer/explicit-root-different-document.html and
 //! not-in-containing-block-chain.html (lane io2, queue 12).
 //!
-//! A target in the chain keeps Crane's stand-in geometry (no layout box: a
-//! zero rect at the origin, inside the stand-in root bounds): "true 1".
+//! A target in the chain intersects its root: "true 1". Only t16 has a
+//! box with an area: `<b>x</b>` in an inline root, whose root intersection
+//! rectangle is the root's bounding box (Intersection Observer 3.2.4, an
+//! element root with no content clip) - one glyph of the UA's 16px serif,
+//! 8x17, with the HTML headless renderer's layout (#511); 0x0 built without
+//! layout.
 const std = @import("std");
+const platform = @import("platform");
 const testing = std.testing;
 const Browser = @import("browser").Browser;
 
@@ -104,7 +109,7 @@ test "explicit-root targets outside the root's document or containing block chai
     // child through display:contents; an absolute box whose container is a
     // positioned box below the root.
     try page.expect("results.t1", "true 1 0x0");
-    try page.expect("results.t16", "true 1 0x0");
+    try page.expect("results.t16", if (platform.capabilities.layout == .unsupported) "true 1 0x0" else "true 1 8x17");
     try page.expect("results.t15", "true 1 0x0");
     try page.expect("results.t5", "true 1 0x0");
     // A sibling (not-in-containing-block-chain.html).

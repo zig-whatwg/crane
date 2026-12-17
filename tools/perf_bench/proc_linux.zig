@@ -325,7 +325,7 @@ test "a /proc file is read to its end, though its size reads 0" {
 
 test "a stat line: the fields are counted from the last parenthesis, whatever the name holds" {
     // A console of the pool, cut after its start time.
-    const plain = "4711 (repl) S 4700 4711 4700 0 -1 4194304 52981 0 12 0 1834 219 0 0 20 0 23 0 88123456 1291845632 31402 18446744073709551615 1 1 0 0 0 0 0 4096 17642 0 0 0 17 5 0 0 0 0 0\n";
+    const plain = "4711 (crane) S 4700 4711 4700 0 -1 4194304 52981 0 12 0 1834 219 0 0 20 0 23 0 88123456 1291845632 31402 18446744073709551615 1 1 0 0 0 0 0 4096 17642 0 0 0 17 5 0 0 0 0 0\n";
     const s = parseStat(plain).?;
     try testing.expectEqual(@as(u8, 'S'), s.state);
     try testing.expectEqual(@as(i32, 4700), s.ppid);
@@ -341,13 +341,13 @@ test "a stat line: the fields are counted from the last parenthesis, whatever th
     try testing.expectEqual(@as(u64, 3), o.stime);
     try testing.expectEqual(@as(u64, 5), o.starttime);
     // A line cut short, and text that is no stat line.
-    try testing.expectEqual(@as(?Stat, null), parseStat("4711 (repl) S 4700 4711"));
+    try testing.expectEqual(@as(?Stat, null), parseStat("4711 (crane) S 4700 4711"));
     try testing.expectEqual(@as(?Stat, null), parseStat(""));
     try testing.expectEqual(@as(?Stat, null), parseStat("no parenthesis"));
 }
 
 test "a status file: resident, anonymous and swapped memory in bytes; the footprint is what the process itself holds" {
-    const text = "Name:\trepl\nUmask:\t0022\nState:\tS (sleeping)\nVmPeak:\t 1392384 kB\nVmSize:\t 1261568 kB\n" ++
+    const text = "Name:\tcrane\nUmask:\t0022\nState:\tS (sleeping)\nVmPeak:\t 1392384 kB\nVmSize:\t 1261568 kB\n" ++
         "VmHWM:\t  153204 kB\nVmRSS:\t  151404 kB\nRssAnon:\t   98432 kB\nRssFile:\t   52844 kB\nRssShmem:\t     128 kB\n" ++
         "VmData:\t  402112 kB\nVmSwap:\t    2048 kB\nThreads:\t23\n";
     const s = parseStatus(text);
@@ -361,7 +361,7 @@ test "a status file: resident, anonymous and swapped memory in bytes; the footpr
     try testing.expectEqual(@as(?u64, null), old.rss_anon);
     try testing.expectEqual(@as(u64, 151404 * 1024), old.footprint());
     // A zombie's status has no memory lines at all.
-    const zombie = parseStatus("Name:\trepl\nState:\tZ (zombie)\nThreads:\t1\n");
+    const zombie = parseStatus("Name:\tcrane\nState:\tZ (zombie)\nThreads:\t1\n");
     try testing.expectEqual(@as(u64, 0), zombie.footprint());
     try testing.expectEqual(@as(?u64, null), zombie.vm_rss);
 }

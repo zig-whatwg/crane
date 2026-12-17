@@ -1,0 +1,753 @@
+//! Crane's side of the platform's layout input (docs/platform-protocol.md
+//! 6.9, LayoutSource; tmp/plans/geo-design.md 2.1 and 2.2; GitHub #511): how
+//! whatever renderer the compiled-in platform plugs in reads Crane's flat
+//! tree and computed values. Generic, not HTML-renderer code: it answers what
+//! the DOM holds and CSS computed - never a size, a position or anything
+//! else a renderer decides - so a SwiftUI or Compose renderer reads the same.
+//!
+//! Node identity (geo-design 2.2). A LayoutNode id is the node's slot in its
+//! Browser's heap and the low bits of the slot's slab generation, packed:
+//! `resolve` answers the node only while the slot still holds the occupant
+//! the id was made for, so an id a renderer keeps past its node's end names
+//! nothing - never a node a reissued slot now holds (runtime.SlabAllocator:
+//! a generation is never reused within a Browser). A pseudo-element's box
+//! is its originating element's id with the pseudo-element's kind in two
+//! bits.
+//!
+//!     bits 63..32  the slot's index in the Browser's heap window (offset >> 5)
+//!     bits 31..30  the box: the node itself, ::before, ::after or ::marker
+//!     bits 29..0   the slot's generation, its low 30 bits
+//!
+//! A stale id is mistaken for a live one only when its slot was reissued
+//! under a generation equal in its low 30 bits: one in 2^30 per reuse.
+//!
+//! Every read runs on the Browser's agent thread inside a 6.9 call. It runs
+//! no script and changes nothing: a computed style is read held and released
+//! inside the call (lint-held-style), and every string a read answers lives
+//! in `Source.scratch` (or in the node) until the next read.
+
+const std = @import("std");
+const runtime = @import("runtime");
+const platform = @import("platform");
+const interfaces = @import("interfaces");
+const css = @import("css");
+const NodeBase = @import("node_base.zig").NodeBase;
+const bridge = @import("instance_bridge.zig");
+const a11y = @import("accessibility.zig");
+const element_data = @import("element_data.zig");
+const shadows = @import("shadow_hosts.zig");
+const slots = @import("slot_helpers.zig");
+const style_engine = @import("style/engine.zig");
+const style_hooks = @import("style/hooks.zig");
+const refcount = @import("refcount.zig");
+const document_internals = @import("document_internals.zig");
+const character_data = @import("character_data.zig");
+const image_sources = @import("image_sources.zig");
+const html_pseudo_classes = @import("html_pseudo_classes.zig");
+const embedded_rendering = @import("embedded_rendering.zig");
+
+const Instance = runtime.Instance;
+pub const LayoutNode = platform.LayoutNode;
+pub const LayoutNodeKind = platform.LayoutNodeKind;
+pub const LayoutStyle = platform.LayoutStyle;
+const LayoutLength = platform.LayoutLength;
+const ComputedStyle = css.computed_style.ComputedStyle;
+const Value = css.style_values.Value;
+
+/// Which box of a node an id names.
+pub const Pseudo = enum(u2) { none = 0, before = 1, after = 2, marker = 3 };
+
+const Heap = runtime.BrowserScope.Heap;
+const slot_shift = std.math.log2_int(usize, runtime.SlabAllocator.slot_bytes);
+const address_mask: u64 = (@as(u64, 1) << 56) - 1;
+const generation_bits = 30;
+const generation_mask: u64 = (@as(u64, 1) << generation_bits) - 1;
+
+/// The window a Browser heap's slots are in (heap.heapOf's masking); 0 for
+/// a pointer32 heap, whose slot index is the address's.
+fn windowBase(address: u64) u64 {
+    return switch (Heap.profile) {
+        .full, .small => (address & address_mask) & ~(Heap.layout.window_bytes - 1),
+        .pointer32 => 0,
+    };
+}
+
+/// The id of `node`'s own box, or of its pseudo-element `pseudo`'s.
+pub fn idOf(node: *Instance, pseudo: Pseudo) LayoutNode {
+    const address: u64 = @intFromPtr(node) & address_mask;
+    const index = (address - windowBase(address)) >> slot_shift;
+    const generation = runtime.SlabAllocator.generationOf(node) & generation_mask;
+    return .{ .id = (index << 32) | (@as(u64, @backingInt(pseudo)) << generation_bits) | generation };
+}
+
+pub const Resolved = struct { node: *Instance, pseudo: Pseudo };
+
+/// What `id` names in the Browser whose heap holds `anchor` (any of its
+/// Instances: the document a read is about): the node, while its slot holds
+/// the occupant the id was made for; null otherwise.
+pub fn resolve(anchor: *const Instance, id: LayoutNode) ?Resolved {
+    return resolveIn(windowBase(@intFromPtr(anchor)), id);
+}
+
+fn resolveIn(base: u64, id: LayoutNode) ?Resolved {
+    if (id.id == 0) return null;
+    const offset = (id.id >> 32) << slot_shift;
+    // Only a slot of the heap's objects range is read: an id that is no
+    // node's (an address handed in by mistake) names nothing.
+    if (Heap.profile == .full) {
+        if (offset < Heap.layout.objects.offset or offset >= Heap.layout.objects.end()) return null;
+    } else if (Heap.profile == .small) {
+        if (offset >= Heap.layout.window_bytes) return null;
+    }
+    const address = base + offset;
+    if (address == 0) return null;
+    const node: *Instance = @ptrFromInt(@as(usize, @intCast(address)));
+    const generation = runtime.SlabAllocator.generationOf(node);
+    if (generation == runtime.SlabAllocator.dead_generation) return null;
+    if ((generation & generation_mask) != (id.id & generation_mask)) return null;
+    const pseudo: Pseudo = @fromBackingInt(@as(u2, @truncate(id.id >> generation_bits)));
+    return .{ .node = node, .pseudo = pseudo };
+}
+
+/// The id a read about `node` (or null: none) passes the platform.
+pub fn nodeId(node: ?*Instance) LayoutNode {
+    return if (node) |n| idOf(n, .none) else .none;
+}
+
+/// The node a renderer's id names, for a read that answers one (hitTest,
+/// offsetParent): a pseudo-element's box answers its element.
+pub fn nodeOf(anchor: *const Instance, id: LayoutNode) ?*Instance {
+    const resolved = resolve(anchor, id) orelse return null;
+    return resolved.node;
+}
+
+/// The source's context: one per Browser, kept by its platform state.
+pub const Source = struct {
+    allocator: std.mem.Allocator,
+    /// The Browser whose heap issues its nodes: every id of the Browser
+    /// names a slot in that heap's window.
+    scope: *runtime.BrowserScope,
+    /// What `text` answers for a pseudo-element: valid until the next read.
+    scratch: std.ArrayList(u8) = .empty,
+
+    /// The source of `scope`'s Browser. Its heap may not exist yet - the
+    /// platform state is made as the Browser starts, the heap with its first
+    /// object (BrowserScope.heapEngine) - so its window is read when an id
+    /// is resolved, by which time a node exists to name.
+    pub fn init(allocator: std.mem.Allocator, scope: *runtime.BrowserScope) Source {
+        return .{ .allocator = allocator, .scope = scope };
+    }
+
+    fn resolveId(self: *const Source, id: LayoutNode) ?Resolved {
+        const heap = self.scope.heap orelse return null;
+        return resolveIn(windowBase(@intFromPtr(heap)), id);
+    }
+
+    pub fn deinit(self: *Source) void {
+        self.scratch.deinit(self.allocator);
+    }
+
+    /// The LayoutSource the platform is handed (setLayoutSource). `self`
+    /// must outlive every 6.9 call of its Browser.
+    pub fn layoutSource(self: *Source) platform.LayoutSource {
+        return .{
+            .context = self,
+            .children = children,
+            .kind = kind,
+            .text = text,
+            .name = name,
+            .attribute = attribute,
+            .style = style,
+            .naturalSize = naturalSize,
+            .viewportSize = viewportSize,
+            .quirksMode = quirksMode,
+            .revision = revision,
+        };
+    }
+};
+
+fn sourceOf(context: ?*anyopaque) *Source {
+    return @ptrCast(@alignCast(context.?));
+}
+
+// ---------------------------------------------------------------------------
+// The reads
+// ---------------------------------------------------------------------------
+
+/// The flat tree's children of `id` (DOM 4.2.2.3, CSS Scoping 3) with the
+/// boxes of an element's pseudo-elements: ::marker and ::before first,
+/// ::after last - Blink's LayoutTreeBuilderTraversal order, as
+/// accessibility_tree's flatChildren walks it.
+fn children(context: ?*anyopaque, id: LayoutNode, out: [*]LayoutNode, capacity: u32) callconv(.c) u32 {
+    const resolved = sourceOf(context).resolveId(id) orelse return 0;
+    if (resolved.pseudo != .none) return 0;
+    const node = resolved.node;
+    const base = bridge.getNodeBase(node) orelse return 0;
+    var list: Collector = .{ .out = out, .capacity = capacity };
+    if (base.node_type == NodeBase.ELEMENT_NODE) {
+        const pseudos = style_engine.generatedPseudosForLayout(node);
+        if (pseudos.marker) list.add(idOf(node, .marker));
+        if (pseudos.before) list.add(idOf(node, .before));
+        if (shadows.rootForHost(node)) |shadow| {
+            if (bridge.getNodeBase(shadow)) |shadow_base| list.childNodes(shadow_base);
+        } else if (slotted(base)) |slot| {
+            for (slot.assigned_nodes.items) |ref| if (ref.get()) |assigned| if (a11y.instance(assigned)) |n| list.add(idOf(n, .none));
+        } else {
+            list.childNodes(base);
+        }
+        if (pseudos.after) list.add(idOf(node, .after));
+    } else if (base.node_type == NodeBase.DOCUMENT_NODE or base.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE) {
+        list.childNodes(base);
+    }
+    return list.count;
+}
+
+/// A slot with assigned nodes: its flat-tree children are those (CSS
+/// Scoping 3: an unassigned slot's are its own children).
+fn slotted(base: *NodeBase) ?*slots.SlotState {
+    const slot = slots.slotState(base) orelse return null;
+    return if (slot.hasAssignedNodes()) slot else null;
+}
+
+const Collector = struct {
+    out: [*]LayoutNode,
+    capacity: u32,
+    count: u32 = 0,
+
+    fn add(self: *Collector, id: LayoutNode) void {
+        if (self.count < self.capacity) self.out[self.count] = id;
+        self.count += 1;
+    }
+
+    fn childNodes(self: *Collector, base: *NodeBase) void {
+        var at = base.firstChild();
+        while (at) |current| : (at = current.next_sibling) {
+            if (a11y.instance(current)) |n| self.add(idOf(n, .none));
+        }
+    }
+};
+
+fn kind(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.LayoutNodeKind {
+    const resolved = sourceOf(context).resolveId(id) orelse return .none;
+    switch (resolved.pseudo) {
+        .before => return .before,
+        .after => return .after,
+        .marker => return .marker,
+        .none => {},
+    }
+    const base = bridge.getNodeBase(resolved.node) orelse return .none;
+    return switch (base.node_type) {
+        NodeBase.ELEMENT_NODE => .element,
+        NodeBase.TEXT_NODE, NodeBase.CDATA_SECTION_NODE => .text,
+        NodeBase.DOCUMENT_NODE => .document,
+        else => .none,
+    };
+}
+
+/// A Text node's data; a ::before's or ::after's generated text - the
+/// strings of its computed `content` (CSS Content 3: counters, quotes and
+/// images are left out: APPROXIMATION).
+fn text(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Str {
+    const source = sourceOf(context);
+    const resolved = source.resolveId(id) orelse return .empty;
+    switch (resolved.pseudo) {
+        .none => return platform.Str.from(character_data.dataOf(resolved.node) orelse ""),
+        .marker => return .empty,
+        .before, .after => {},
+    }
+    const held = (style_engine.computedStyle(resolved.node, pseudoName(resolved.pseudo)) catch return .empty) orelse return .empty;
+    defer held.release();
+    const value = held.style.get(.content);
+    if (value != .content) return .empty;
+    source.scratch.clearRetainingCapacity();
+    const content = value.content;
+    const items = if (content.alternate) |alternate| content.items[0..alternate] else content.items;
+    for (items) |item| if (item.kind == .text) {
+        source.scratch.appendSlice(source.allocator, item.text) catch return .empty;
+    };
+    return platform.Str.from(source.scratch.items);
+}
+
+fn pseudoName(pseudo: Pseudo) []const u8 {
+    return switch (pseudo) {
+        .before => "before",
+        .after => "after",
+        .marker => "marker",
+        .none => "",
+    };
+}
+
+fn name(context: ?*anyopaque, id: LayoutNode, namespace: *platform.LayoutNamespace) callconv(.c) platform.Str {
+    namespace.* = .other;
+    const resolved = sourceOf(context).resolveId(id) orelse return .empty;
+    if (resolved.pseudo != .none) return .empty;
+    const data = element_data.of(resolved.node) orelse return .empty;
+    const ns = data.namespaceSlice() orelse "";
+    namespace.* = if (std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) .html else if (std.mem.eql(u8, ns, "http://www.w3.org/2000/svg")) .svg else if (std.mem.eql(u8, ns, "http://www.w3.org/1998/Math/MathML")) .mathml else .other;
+    return platform.Str.from(data.localName());
+}
+
+fn attribute(context: ?*anyopaque, id: LayoutNode, attribute_name: platform.Str, present: *bool) callconv(.c) platform.Str {
+    present.* = false;
+    const resolved = sourceOf(context).resolveId(id) orelse return .empty;
+    if (resolved.pseudo != .none) return .empty;
+    const value = a11y.attribute(resolved.node, attribute_name.slice()) orelse return .empty;
+    present.* = true;
+    return platform.Str.from(value);
+}
+
+fn style(context: ?*anyopaque, id: LayoutNode, out: *LayoutStyle) callconv(.c) bool {
+    const resolved = sourceOf(context).resolveId(id) orelse return false;
+    const pseudo: ?[]const u8 = if (resolved.pseudo == .none) null else pseudoName(resolved.pseudo);
+    const held = (style_engine.computedStyle(resolved.node, pseudo) catch return false) orelse return false;
+    defer held.release();
+    fill(held.style, out);
+    if (resolved.pseudo == .none) elementState(resolved.node, held.style, out);
+    return true;
+}
+
+/// What an element's box takes from HTML's state rather than its style: an
+/// editing host keeps a line when empty (it matches :read-write and its
+/// parent does not - an input's or a textarea's box is replaced anyway);
+/// a customizable select (appearance: base-select) lays out its children,
+/// its picker's while it matches :open.
+fn elementState(element: *runtime.Instance, computed: *const ComputedStyle, out: *LayoutStyle) void {
+    if (html_pseudo_classes.matches(element, .read_write)) {
+        const parent = a11y.parent(element);
+        out.line_if_empty = if (parent) |p| !html_pseudo_classes.matches(p, .read_write) else true;
+    }
+    const data = element_data.of(element) orelse return;
+    if (std.mem.eql(u8, data.localName(), "select") and computed.keyword(.appearance) == .base_select) {
+        out.base_select = true;
+        out.picker_open = html_pseudo_classes.matches(element, .open);
+    }
+}
+
+/// An image's decoded size (HTML "check the usability of the image
+/// argument": a good image is fully decoded); none otherwise.
+fn naturalSize(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.NaturalSize {
+    const resolved = sourceOf(context).resolveId(id) orelse return .{};
+    if (resolved.pseudo != .none) return .{};
+    const data = element_data.of(resolved.node) orelse return .{};
+    if (std.mem.eql(u8, data.localName(), "object")) return .{ .nested_content = embedded_rendering.representsNestedContent(resolved.node) };
+    if (!std.mem.eql(u8, data.localName(), "img")) return .{};
+    return switch (image_sources.imageUsability(resolved.node)) {
+        .good => |source| .{ .has_width = true, .has_height = true, .width = @floatFromInt(source.width), .height = @floatFromInt(source.height) },
+        else => .{},
+    };
+}
+
+/// innerWidth and innerHeight as the document's media queries see them
+/// (the style engine's media values: the viewport Crane holds, a host's
+/// emulation override included).
+fn viewportSize(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Size {
+    const resolved = sourceOf(context).resolveId(id) orelse return .{};
+    const media = style_hooks.mediaValues(resolved.node);
+    return .{ .width = media.width, .height = media.height };
+}
+
+fn quirksMode(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.QuirksMode {
+    const resolved = sourceOf(context).resolveId(id) orelse return .no_quirks;
+    return switch (document_internals.getMode(resolved.node) orelse .no_quirks) {
+        .no_quirks => .no_quirks,
+        .quirks => .quirks,
+        .limited_quirks => .limited_quirks,
+    };
+}
+
+/// The document's layout input revision (geo-design 3): its DOM tree
+/// version, which every mutation moves; its style engine's generation,
+/// sheets and slot versions, which a style sheet, a media query or a slot
+/// assignment moves, and the dynamic state changes its invalidation handled
+/// (:hover, :focus); its environment revision; and the viewport. An image's
+/// natural size arriving reaches the renderer by invalidateLayout.
+fn revision(context: ?*anyopaque, id: LayoutNode) callconv(.c) u64 {
+    const resolved = sourceOf(context).resolveId(id) orelse return 0;
+    const document = resolved.node;
+    var hash = std.hash.Wyhash.init(0x6c61796f7574);
+    const tree = refcount.treeVersion(document) orelse 0;
+    hash.update(std.mem.asBytes(&tree));
+    if (style_hooks.engineOf(document)) |engine| {
+        const generation = engine.generation;
+        const sheets = engine.sheets_version;
+        const slot_version = engine.slotVersion();
+        const states = engine.dynamicStateChanges();
+        hash.update(std.mem.asBytes(&generation));
+        hash.update(std.mem.asBytes(&sheets));
+        hash.update(std.mem.asBytes(&slot_version));
+        hash.update(std.mem.asBytes(&states));
+    }
+    const environment = style_hooks.environmentRevision(document);
+    hash.update(std.mem.asBytes(&environment));
+    const media = style_hooks.mediaValues(document);
+    hash.update(std.mem.asBytes(&media.width));
+    hash.update(std.mem.asBytes(&media.height));
+    return hash.final() | 1;
+}
+
+// ---------------------------------------------------------------------------
+// Computed values to LayoutStyle
+// ---------------------------------------------------------------------------
+
+/// `computed`'s values as a layout reads them (platform.LayoutStyle): CSS's
+/// computed values typed, nothing resolved against a box.
+pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
+    const display = computed.display();
+    out.display = .{
+        .box = switch (display.box) {
+            .normal => .normal,
+            .none => .none,
+            .contents => .contents,
+            .internal => .internal,
+        },
+        .outer = switch (display.outer) {
+            .block => .block,
+            .inline_ => .inline_,
+            .run_in => .run_in,
+        },
+        .inner = switch (display.inner) {
+            .flow => .flow,
+            .flow_root => .flow_root,
+            .table => .table,
+            .flex => .flex,
+            .grid => .grid,
+            .ruby => .ruby,
+            .math => .math,
+        },
+        .list_item = display.list_item,
+        .internal = @fromBackingInt(@as(u8, @backingInt(display.internal))),
+    };
+    out.position = switch (computed.keyword(.position)) {
+        .relative => .relative,
+        .absolute => .absolute,
+        .fixed => .fixed,
+        .sticky => .sticky,
+        else => .static,
+    };
+    out.float = switch (computed.keyword(.float)) {
+        .left, .inline_start => .left,
+        .right, .inline_end => .right,
+        else => .none,
+    };
+    out.clear = switch (computed.keyword(.clear)) {
+        .left, .inline_start => .left,
+        .right, .inline_end => .right,
+        .both => .both,
+        else => .none,
+    };
+    out.box_sizing = if (computed.keyword(.box_sizing) == .border_box) .border_box else .content_box;
+    out.width = size(computed.get(.width));
+    out.height = size(computed.get(.height));
+    out.min_width = size(computed.get(.min_width));
+    out.min_height = size(computed.get(.min_height));
+    out.max_width = size(computed.get(.max_width));
+    out.max_height = size(computed.get(.max_height));
+    // `auto` min sizes are 0 for a block (CSS Sizing 3 4.5; a flex or grid
+    // item's automatic minimum is phase 3's).
+    if (out.min_width.kind == .auto) out.min_width = LayoutLength.fixed(0);
+    if (out.min_height.kind == .auto) out.min_height = LayoutLength.fixed(0);
+    const sides = [4]struct { css.properties.Longhand, css.properties.Longhand, css.properties.Longhand, css.properties.Longhand }{
+        .{ .margin_top, .padding_top, .top, .border_top_width },
+        .{ .margin_right, .padding_right, .right, .border_right_width },
+        .{ .margin_bottom, .padding_bottom, .bottom, .border_bottom_width },
+        .{ .margin_left, .padding_left, .left, .border_left_width },
+    };
+    for (sides, 0..) |side, i| {
+        out.margin[i] = size(computed.get(side[0]));
+        out.padding[i] = size(computed.get(side[1]));
+        out.inset[i] = size(computed.get(side[2]));
+        // Backgrounds 3 3.3: a none or hidden side has a used width of 0.
+        out.border[i] = if (computed.undrawnBorderWidth(side[3])) 0 else px(computed.get(side[3]));
+    }
+    out.overflow_x = overflow(computed.keyword(.overflow_x));
+    out.overflow_y = overflow(computed.keyword(.overflow_y));
+    out.visibility = switch (computed.keyword(.visibility)) {
+        .hidden => .hidden,
+        .collapse => .collapse,
+        else => .visible,
+    };
+    out.pointer_events_none = computed.keyword(.pointer_events) == .none;
+    const z = computed.get(.z_index);
+    out.z_index_auto = z != .integer;
+    out.z_index = if (z == .integer) z.integer else 0;
+    const opacity = computed.get(.opacity);
+    out.opacity = if (opacity == .number) @floatCast(opacity.number) else 1;
+    out.font_size = px(computed.get(.font_size));
+    const line_height = computed.get(.line_height);
+    out.line_height = switch (line_height) {
+        .number => |n| .{ .kind = .number, .value = n },
+        .length => |l| .{ .kind = .length, .value = l.value },
+        else => .{},
+    };
+    fontFamilies(computed.get(.font_family), out);
+    const weight = computed.get(.font_weight);
+    out.font_weight = if (weight == .number) @floatCast(weight.number) else 400;
+    out.font_italic = switch (computed.keyword(.font_style)) {
+        .italic, .oblique => true,
+        else => computed.get(.font_style) == .font_oblique,
+    };
+    out.letter_spacing = px(computed.get(.letter_spacing));
+    out.word_spacing = px(computed.get(.word_spacing));
+    const indent = computed.get(.text_indent);
+    out.text_indent = if (indent == .indent) size(indent.indent.offset) else size(indent);
+    out.text_align = switch (computed.keyword(.text_align)) {
+        .end => .end,
+        .left, ._webkit_left => .left,
+        .right, ._webkit_right => .right,
+        .center, ._webkit_center, ._internal_th_center => .center,
+        .justify => .justify,
+        .match_parent => .match_parent,
+        else => .start,
+    };
+    const transform = computed.textTransform();
+    out.text_transform = switch (transform.case) {
+        .uppercase => .uppercase,
+        .lowercase => .lowercase,
+        .capitalize => .capitalize,
+        else => .none,
+    };
+    out.white_space_collapse = switch (computed.keyword(.white_space_collapse)) {
+        .preserve => .preserve,
+        .preserve_breaks => .preserve_breaks,
+        .preserve_spaces => .preserve_spaces,
+        .break_spaces => .break_spaces,
+        .discard => .discard,
+        else => .collapse,
+    };
+    out.text_wrap_mode = if (computed.keyword(.text_wrap_mode) == .nowrap) .nowrap else .wrap;
+    out.word_break = switch (computed.keyword(.word_break)) {
+        .break_all => .break_all,
+        .keep_all => .keep_all,
+        .break_word => .break_word,
+        else => .normal,
+    };
+    out.overflow_wrap = switch (computed.keyword(.overflow_wrap)) {
+        .break_word => .break_word,
+        .anywhere => .anywhere,
+        else => .normal,
+    };
+    out.direction = if (computed.keyword(.direction) == .rtl) .rtl else .ltr;
+    out.writing_mode = switch (computed.keyword(.writing_mode)) {
+        .vertical_rl => .vertical_rl,
+        .vertical_lr => .vertical_lr,
+        .sideways_rl => .sideways_rl,
+        .sideways_lr => .sideways_lr,
+        else => .horizontal_tb,
+    };
+    // vertical-align is a shorthand (CSS Inline 3 4.2): alignment-baseline
+    // names the baseline, baseline-shift raises or lowers it (sub, super,
+    // top, center, bottom, or a length).
+    const shift = computed.get(.baseline_shift);
+    out.vertical_align = switch (shift) {
+        .keyword => |k| .{ .kind = switch (k) {
+            .sub => .sub,
+            .super => .super,
+            .top => .top,
+            .bottom => .bottom,
+            .center => .middle,
+            else => .baseline,
+        } },
+        else => blk: {
+            const length = size(shift);
+            if (length.kind == .length and (length.px != 0 or length.percent != 0)) break :blk .{ .kind = .length, .length = length };
+            break :blk .{ .kind = switch (computed.keyword(.alignment_baseline)) {
+                .text_top => .text_top,
+                .text_bottom => .text_bottom,
+                .middle, .central => .middle,
+                else => .baseline,
+            } };
+        },
+    };
+    out.list_style_position = if (computed.keyword(.list_style_position) == .inside) .inside else .outside;
+    aspectRatio(computed.get(.aspect_ratio), out);
+    out.content_visibility_hidden = computed.keyword(.content_visibility) == .hidden;
+    // Size containment: contain's size or inline-size, and
+    // content-visibility: hidden, which turns size containment on (CSS
+    // Contain 2 3.2, 3.3, 4).
+    out.size_containment = switch (computed.get(.contain).containment.size) {
+        .size => .size,
+        .inline_size => .inline_size,
+        .none => .none,
+    };
+    if (out.content_visibility_hidden) out.size_containment = .size;
+    out.contain_intrinsic_width = containIntrinsic(computed.get(.contain_intrinsic_width));
+    out.contain_intrinsic_height = containIntrinsic(computed.get(.contain_intrinsic_height));
+    // margin-trim computes to none, block (both sides), block-start or
+    // block-end (CSS Box 4 3.3).
+    switch (computed.keyword(.margin_trim)) {
+        .block => {
+            out.margin_trim_block_start = true;
+            out.margin_trim_block_end = true;
+        },
+        .block_start => out.margin_trim_block_start = true,
+        .block_end => out.margin_trim_block_end = true,
+        else => {},
+    }
+}
+
+fn overflow(keyword: css.style_values.Keyword) LayoutStyle.Overflow {
+    return switch (keyword) {
+        .hidden => .hidden,
+        .clip => .clip,
+        .scroll => .scroll,
+        .auto => .auto,
+        else => .visible,
+    };
+}
+
+/// A computed length's px (0 for anything else).
+fn px(value: Value) f64 {
+    return switch (value) {
+        .length => |l| if (l.unit == .px) l.value else 0,
+        .number => |n| n,
+        else => 0,
+    };
+}
+
+/// A computed size, margin, padding, inset or other <length-percentage>
+/// (CSS Values 4 10.10: a computed calc() is a sum of a length and a
+/// percentage, which LayoutLength carries; one that is not - min(), max()
+/// and clamp() of a percentage - is taken as its first argument's
+/// (APPROXIMATION)).
+/// A computed `contain-intrinsic-width` or `-height` (CSS Sizing 4 5.1):
+/// none, a length, or `auto` and a length (or none): the length in px, -1
+/// for none.
+fn containIntrinsic(value: Value) f64 {
+    const length = switch (value) {
+        .text_values => |list| if (list.items.len == 2) list.items[1] else return -1,
+        else => value,
+    };
+    return switch (length) {
+        .length => |l| if (l.unit == .px) l.value else -1,
+        .number => |n| n,
+        else => -1,
+    };
+}
+
+fn size(value: Value) LayoutLength {
+    return switch (value) {
+        .length => |l| switch (l.unit) {
+            .px => LayoutLength.fixed(l.value),
+            .percent => LayoutLength.percentage(l.value),
+            else => .{},
+        },
+        .number => |n| LayoutLength.fixed(n),
+        .keyword => |k| switch (k) {
+            .none => .{ .kind = .none },
+            .min_content => .{ .kind = .min_content },
+            .max_content => .{ .kind = .max_content },
+            .fit_content => .{ .kind = .fit_content },
+            .stretch => .{ .kind = .stretch },
+            else => .{},
+        },
+        .calculation => |expression| calc(expression.root),
+        else => .{},
+    };
+}
+
+fn calc(root: *const css.math_values.Node) LayoutLength {
+    var out: LayoutLength = .{ .kind = .length };
+    if (!linear(root, 1, &out)) {
+        out = .{ .kind = .length };
+        var first = root;
+        while (first.children.len > 0 and (first.tag == .min or first.tag == .max or first.tag == .clamp)) first = first.children[if (first.tag == .clamp) 1 else 0];
+        if (!linear(first, 1, &out)) return .{};
+    }
+    return out;
+}
+
+/// Accumulate `node` times `scale` into `out` when it is linear in px and
+/// percentages.
+fn linear(node: *const css.math_values.Node, scale: f64, out: *LayoutLength) bool {
+    switch (node.tag) {
+        .numeric => switch (node.numeric.unit) {
+            .px => out.px += scale * node.numeric.value,
+            .percent => {
+                out.percent += scale * node.numeric.value;
+                out.has_percent = true;
+            },
+            .number => return node.numeric.value == 0,
+            else => return false,
+        },
+        .sum => for (node.children) |child| {
+            if (!linear(child, scale, out)) return false;
+        },
+        .negate => return node.children.len == 1 and linear(node.children[0], -scale, out),
+        .product => {
+            var factor: f64 = scale;
+            var term: ?*const css.math_values.Node = null;
+            for (node.children) |child| {
+                if (child.tag == .numeric and child.numeric.unit == .number) {
+                    factor *= child.numeric.value;
+                } else if (term == null) {
+                    term = child;
+                } else return false;
+            }
+            return if (term) |t| linear(t, factor, out) else false;
+        },
+        else => return false,
+    }
+    return true;
+}
+
+/// The family list's named families before its first generic one, and that
+/// generic (LayoutStyle.font_family, font_generic).
+fn fontFamilies(value: Value, out: *LayoutStyle) void {
+    out.font_family_len = 0;
+    out.font_generic = .none;
+    if (value != .font_family) return;
+    var len: usize = 0;
+    for (value.font_family.items) |item| switch (item) {
+        .generic => |g| {
+            out.font_generic = switch (g) {
+                .serif => .serif,
+                .sans_serif => .sans_serif,
+                .cursive => .cursive,
+                .fantasy => .fantasy,
+                .monospace => .monospace,
+                .system_ui => .system_ui,
+                .math => .math,
+                .ui_serif => .ui_serif,
+                .ui_sans_serif => .ui_sans_serif,
+                .ui_monospace => .ui_monospace,
+                .ui_rounded => .ui_rounded,
+            };
+            break;
+        },
+        .named => |n| {
+            if (len > 0 and len < out.font_family.len) {
+                out.font_family[len] = ',';
+                len += 1;
+            }
+            for (n.name) |c| {
+                if (len >= out.font_family.len) break;
+                out.font_family[len] = std.ascii.toLower(c);
+                len += 1;
+            }
+        },
+    };
+    out.font_family_len = @intCast(len);
+}
+
+/// CSS Sizing 4 aspect-ratio: `auto`, a ratio, or both.
+fn aspectRatio(value: Value, out: *LayoutStyle) void {
+    out.aspect_ratio_auto = true;
+    out.aspect_ratio = 0;
+    if (value != .text_values) return;
+    var numbers: [2]f64 = .{ 0, 0 };
+    var count: usize = 0;
+    var auto = false;
+    for (value.text_values.items) |item| switch (item) {
+        .keyword => |k| if (k == .auto) {
+            auto = true;
+        },
+        .number => |n| if (count < 2) {
+            numbers[count] = n;
+            count += 1;
+        },
+        else => {},
+    };
+    out.aspect_ratio_auto = auto;
+    if (count == 2 and numbers[1] > 0) out.aspect_ratio = numbers[0] / numbers[1];
+    if (count == 1) out.aspect_ratio = numbers[0];
+}

@@ -1,6 +1,8 @@
 //! Lane md1 batch 3 (GitHub #465, [ruling md1-11]): a navigation whose
-//! response HTML hands to external software (a text/markdown answer: "load
-//! a document" makes no Document of it) gives the host its whole body on the
+//! response HTML hands to external software (a text/csv answer: "load a
+//! document" makes no Document of it - text/csv is one of the data types
+//! Crane still hands off, GitHub #527 [ruling text1-1]; text/markdown is a
+//! text document since then) gives the host its whole body on the
 //! ready_to_commit milestone - the host is that software - and the page
 //! sees nothing new: no document, no event.
 
@@ -19,7 +21,7 @@ const page =
     \\  addEventListener(type, () => window.seen.push(type));
     \\</script>
 ;
-const notes = "# Notes\n\nServed as Markdown.\n";
+const table = "name,count\nnotes,2\n";
 
 /// What the host hears of one tab: each ready_to_commit, its body copied.
 const Recorder = struct {
@@ -80,16 +82,16 @@ fn evaluate(browser: *Browser, source: []const u8) ![]u8 {
     return ctx.evaluateScriptToString(source, testing.allocator);
 }
 
-test "a text/markdown navigation hands its whole body to the host's listener, and the page keeps its document and hears no event" {
+test "a text/csv navigation hands its whole body to the host's listener, and the page keeps its document and hears no event" {
     const site = try Site.start(testing.allocator, &.{
         .{ .path = "/page", .body = page },
-        .{ .path = "/notes.md", .content_type = "text/markdown; charset=utf-8", .body = notes },
+        .{ .path = "/table.csv", .content_type = "text/csv; charset=utf-8", .body = table },
     });
     defer site.stop();
     const page_url = try site.url(testing.allocator, "/page");
     defer testing.allocator.free(page_url);
-    const notes_url = try site.url(testing.allocator, "/notes.md");
-    defer testing.allocator.free(notes_url);
+    const table_url = try site.url(testing.allocator, "/table.csv");
+    defer testing.allocator.free(table_url);
 
     const browser = try Browser.init(testing.allocator, .{});
     defer browser.deinit();
@@ -121,8 +123,8 @@ test "a text/markdown navigation hands its whole body to the host's listener, an
         try testing.expectEqualStrings("DOMContentLoaded,load,pageshow", seen);
     }
 
-    // The Markdown: handed off - its body to the host, nothing to the page.
-    try browser.navigateTraversable(tab, notes_url);
+    // The table: handed off - its body to the host, nothing to the page.
+    try browser.navigateTraversable(tab, table_url);
     const HandedOff = struct {
         browser: *Browser,
         tab: u64,
@@ -136,9 +138,9 @@ test "a text/markdown navigation hands its whole body to the host's listener, an
     var handed: HandedOff = .{ .browser = browser, .tab = tab, .recorder = &recorder, .readies = recorder.readies };
     try spinUntil(browser, &handed, HandedOff.met);
     try testing.expect(recorder.download);
-    try testing.expectEqualStrings(notes, recorder.body.items);
-    try testing.expect(std.mem.startsWith(u8, recorder.mime_type.items, "text/markdown"));
-    try testing.expectEqual(@as(u32, 1), site.count("/notes.md"));
+    try testing.expectEqualStrings(table, recorder.body.items);
+    try testing.expect(std.mem.startsWith(u8, recorder.mime_type.items, "text/csv"));
+    try testing.expectEqual(@as(u32, 1), site.count("/table.csv"));
 
     // The page: the same document, no commit, no new event.
     _ = try browser.runEventLoopBlocking(50);
