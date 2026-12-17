@@ -1875,8 +1875,14 @@ pub fn queueAgentMicrotask(realm: Context, steps: engine.RealmSteps, data: ?*any
 /// - `.moderate` starts an incremental collection that reduces the footprint;
 ///   V8's marking job finishes it in foreground tasks, the event loop's
 ///   engine-task step. Nothing is collected here.
-/// - `.critical` drops V8's caches and collects everything now - once, and a
-///   second time when the first left much to free
+/// - `.critical` first ends the isolate's background optimizing compiles -
+///   TurboFan's and Maglev's, waiting for the running ones (v8_wrapper.cpp
+///   endConcurrentCompiles, GitHub #546): a running job holds the page whose
+///   code it compiles, and V8's own notices abort without waiting, so the
+///   collection took nothing of a page left while one ran. Blink does not
+///   wait, and keeps such a page; SpiderMonkey and JavaScriptCore make their
+///   collector wait. Then it drops V8's caches and collects everything now -
+///   once, and a second time when the first left much to free
 ///   (Heap::CollectGarbageOnMemoryPressure) - with the weak callbacks' second
 ///   pass run inside it (kGCCallbackFlagCollectAllAvailableGarbage), so what
 ///   the collection found dead is finalized before it returns. Then the
