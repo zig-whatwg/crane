@@ -5,9 +5,12 @@
 //! request is exactly a browser's." The header goes on the navigation
 //! request alone, as an embedder adds headers to one navigation (Chrome's
 //! LoadURLParams.extra_headers, Gecko's LoadURIOptions.headers, WebKit's
-//! loadRequest with its NSURLRequest's headers; [ruling md1-9] G5), and a
-//! text/markdown answer reaches the CLI through HTML's hand-off to external
-//! software ([ruling md1-11]).
+//! loadRequest with its NSURLRequest's headers; [ruling md1-9] G5). A
+//! text/markdown answer commits a text document (GitHub #527, [ruling
+//! text1-1]: Crane shows text/* inline as all three browsers do), whose text
+//! - the body as served - the CLI prints; one sent as an attachment is still
+//! handed to external software, and reaches the CLI through that hand-off
+//! ([ruling md1-11]).
 
 const std = @import("std");
 const testing = std.testing;
@@ -106,8 +109,9 @@ test "--html-markdown-negotiate asks the navigation alone - through its redirect
         try expectAccept(site, "/html-only", .negotiated);
         try expectAccept(site, "/pic.png", .browser);
     }
-    // --json names where the Markdown came from; a negotiated answer has no
-    // HTML document, so html and links are left out and stderr says so.
+    // --json names where the Markdown came from. The answer is a text
+    // document, so its links dump is that document's: the page record (its
+    // URL and status) and no links, and stderr is quiet.
     {
         var run = try runDump(&.{ "--html-dump=markdown,links", "--json", "--html-markdown-negotiate", doc });
         defer run.deinit();
@@ -119,8 +123,45 @@ test "--html-markdown-negotiate asks the navigation alone - through its redirect
         try testing.expectEqualStrings("negotiated", object.get("markdown_source").?.string);
         try testing.expectEqual(@as(i64, 200), object.get("status").?.integer);
         try testing.expectEqualStrings(doc, object.get("url").?.string);
+        try testing.expect(object.get("links") != null);
+        try testing.expectEqualStrings("", run.err.written());
+    }
+    // --html-dump=html of a negotiated answer: its text document's markup,
+    // the Markdown as the text of one pre.
+    {
+        var run = try runDump(&.{ "--html-dump=html", "--html-markdown-negotiate", doc });
+        defer run.deinit();
+        try testing.expectEqual(@as(u8, 0), run.code);
+        try testing.expectEqualStrings("<html><head></head><body><pre># Doc\n\nServed as *Markdown*, as it is.\n</pre></body></html>\n", run.out.written());
+        try testing.expectEqualStrings("", run.err.written());
+    }
+}
+
+test "--html-markdown-negotiate prints a text/markdown attachment, which HTML hands to external software, as served - with no HTML document" {
+    const site = try Site.start(testing.allocator, &.{
+        .{ .path = "/notes", .body = doc_html, .markdown_body = doc_md, .headers = &.{.{ "Content-Disposition", "attachment; filename=notes.md" }} },
+    });
+    defer site.stop();
+    const notes = try site.url(testing.allocator, "/notes");
+    defer testing.allocator.free(notes);
+    {
+        var run = try runDump(&.{ "--html-dump=markdown", "--html-markdown-negotiate", notes });
+        defer run.deinit();
+        try testing.expectEqual(@as(u8, 0), run.code);
+        try testing.expectEqualStrings(doc_md, run.out.written());
+        try testing.expectEqualStrings("", run.err.written());
+    }
+    {
+        var run = try runDump(&.{ "--html-dump=markdown,links", "--json", "--html-markdown-negotiate", notes });
+        defer run.deinit();
+        const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, std.mem.trimEnd(u8, run.out.written(), "\n"), .{});
+        defer parsed.deinit();
+        const object = parsed.value.object;
+        try testing.expectEqualStrings(doc_md, object.get("markdown").?.string);
+        try testing.expectEqualStrings("negotiated", object.get("markdown_source").?.string);
+        try testing.expectEqualStrings(notes, object.get("url").?.string);
         try testing.expect(object.get("links") == null);
-        const want = try std.fmt.allocPrint(testing.allocator, "crane: {s}: the server answered text/markdown: no HTML document for --html-dump=links\n", .{doc});
+        const want = try std.fmt.allocPrint(testing.allocator, "crane: {s}: the server answered text/markdown: no HTML document for --html-dump=links\n", .{notes});
         defer testing.allocator.free(want);
         try testing.expectEqualStrings(want, run.err.written());
     }
