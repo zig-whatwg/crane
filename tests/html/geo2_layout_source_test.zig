@@ -170,7 +170,7 @@ test "computed values, typed: display, sizes and percentages, calc(), margins, b
     try testing.expectEqual(platform.LayoutDisplay.Box.none, none.display.box);
 }
 
-test "the revision moves with a mutation and a style change, and not with a read" {
+test "the revision's tree part moves with a mutation, its document part with a style sheet, neither with a read" {
     const page = try Page.open("<!doctype html><body><div id=t>x</div></body>");
     defer page.close();
     const r = page.reads();
@@ -178,16 +178,25 @@ test "the revision moves with a mutation and a style change, and not with a read
     // The first style read builds the style engine's sheets, which moves
     // its generation once; from then on a read moves nothing.
     _ = try page.style(try page.id("document.getElementById('t')"));
-    const first = r.revision(r.context, document);
-    try testing.expect(first != 0);
+    var first: platform.LayoutRevision = .{};
+    r.revision(r.context, document, &first);
+    try testing.expect(first.tree != 0 and first.document != 0);
     _ = try page.style(try page.id("document.getElementById('t')"));
-    try testing.expectEqual(first, r.revision(r.context, document));
+    var again: platform.LayoutRevision = .{};
+    r.revision(r.context, document, &again);
+    try testing.expectEqual(first, again);
+    // A mutation the style invalidation narrows: the tree part alone (each
+    // mutation is reported per node while the document is laid out).
     try page.run("document.getElementById('t').textContent = 'y'");
-    const second = r.revision(r.context, document);
-    try testing.expect(second != first);
+    var second: platform.LayoutRevision = .{};
+    r.revision(r.context, document, &second);
+    try testing.expect(second.tree != first.tree);
+    // A style sheet: the document part (the whole document lays out).
     try page.run("document.head.appendChild(document.createElement('style')).textContent = 'div { width: 10px }'");
     _ = try page.style(try page.id("document.getElementById('t')"));
-    try testing.expect(r.revision(r.context, document) != second);
+    var third: platform.LayoutRevision = .{};
+    r.revision(r.context, document, &third);
+    try testing.expect(third.document != second.document);
 }
 
 test "a document's mode and viewport: the media values Crane holds" {

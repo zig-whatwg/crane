@@ -195,7 +195,7 @@ docker run --rm -it ubuntu:20.04 bash -c '
   timeout -s INT 20 ~/.local/bin/crane "data:text/html,<script>console.log(\"ran\", 6*7)</script>" --remote-debugging-port=0 --mcp-port=0 | grep "ran 42"'
 ```
 
-(and `--platform linux/arm64` on an arm64 host for linux-arm64). Both also: `sha256sum -c` of a hand download against `SHA256SUMS.txt`, and a C program linked against the library asset as [README.md, "Embedding Crane from C"](../README.md#embedding-crane-from-c) shows, printing `ran 42`.
+(and `--platform linux/arm64` on an arm64 host for linux-arm64). Both also: `sha256sum -c` of a hand download against `SHA256SUMS.txt`, and a C program linked against the library asset as [docs/embedding.md, "Embedding Crane from C"](embedding.md#embedding-crane-from-c) shows, printing `ran 42`.
 
 ## README, CHANGELOG and crane-www
 

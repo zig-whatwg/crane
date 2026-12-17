@@ -32,20 +32,23 @@ pub fn clientRects(tree: *const Tree, frame: Frame, index: Index, allocator: All
     const box = tree.get(index);
     const scroll = frame.scroll;
     if (box.kind == .inline_box or box.kind == .text) {
+        // Fragments and the box's own position are its frame's.
+        const origin_x, const origin_y = tree.contentOrigin(tree.frameOf(index));
         const frags = tree.fragmentsOf(box);
         if (frags.len == 0) {
             // An inline box on no line (empty, at a line's end): one empty
             // rect where it is (Blink gives an empty inline its position).
             const out = try allocator.alloc(Rect, 1);
-            out[0] = .{ .x = box.x - scroll.x, .y = box.y - scroll.y, .width = 0, .height = 0 };
+            out[0] = .{ .x = origin_x + box.x - scroll.x, .y = origin_y + box.y - scroll.y, .width = 0, .height = 0 };
             return out;
         }
         const out = try allocator.alloc(Rect, frags.len);
-        for (frags, out) |r, *o| o.* = .{ .x = r.x - scroll.x, .y = r.y - scroll.y, .width = r.width, .height = r.height };
+        for (frags, out) |r, *o| o.* = .{ .x = origin_x + r.x - scroll.x, .y = origin_y + r.y - scroll.y, .width = r.width, .height = r.height };
         return out;
     }
+    const x, const y = tree.absolute(index);
     const out = try allocator.alloc(Rect, 1);
-    out[0] = .{ .x = box.x - scroll.x, .y = box.y - scroll.y, .width = box.width, .height = box.height };
+    out[0] = .{ .x = x - scroll.x, .y = y - scroll.y, .width = box.width, .height = box.height };
     return out;
 }
 
@@ -54,10 +57,12 @@ pub fn clientRects(tree: *const Tree, frame: Frame, index: Index, allocator: All
 /// rendered here; zero for an inline box; the viewport's for the root in
 /// no-quirks mode and the body in quirks mode), scroll* (the scrollable
 /// overflow, at least the client size).
-pub fn metrics(tree: *const Tree, frame: Frame, index: Index) platform.BoxMetrics {
+pub fn metrics(tree: *Tree, frame: Frame, index: Index) platform.BoxMetrics {
     const box = tree.get(index);
     const parent = offsetParent(tree, index);
+    const border = box.border();
     var offset: Rect = .{ .width = box.width, .height = box.height };
+    const x, const y = tree.absolute(index);
     if (box.html_role == .body) {
         // offsetTop and offsetLeft step 1: zero for the body.
     } else if (parent) |p| {
@@ -72,15 +77,17 @@ pub fn metrics(tree: *const Tree, frame: Frame, index: Index) platform.BoxMetric
         // (w3c/csswg-drafts#10549, open). Any other offsetParent: from its
         // padding edge.
         if (pb.html_role == .body and pb.style.position == .static) {
-            offset.x = box.x;
-            offset.y = box.y;
+            offset.x = x;
+            offset.y = y;
         } else {
-            offset.x = box.x - (pb.x + pb.border[left]);
-            offset.y = box.y - (pb.y + pb.border[top]);
+            const px, const py = tree.absolute(p);
+            const p_border = pb.border();
+            offset.x = x - (px + p_border[left]);
+            offset.y = y - (py + p_border[top]);
         }
     } else {
-        offset.x = box.x;
-        offset.y = box.y;
+        offset.x = x;
+        offset.y = y;
     }
     var client: Rect = .{};
     const viewport_client = (box.html_role == .root and frame.quirks != .quirks) or (box.html_role == .body and frame.quirks == .quirks);
@@ -88,14 +95,15 @@ pub fn metrics(tree: *const Tree, frame: Frame, index: Index) platform.BoxMetric
         client = .{ .width = frame.viewport.width, .height = frame.viewport.height };
     } else if (box.kind != .inline_box and box.kind != .text) {
         client = .{
-            .x = box.border[left],
-            .y = box.border[top],
-            .width = @max(0, box.width - box.border[left] - box.border[right]),
-            .height = @max(0, box.height - box.border[top] - box.border[bottom]),
+            .x = border[left],
+            .y = border[top],
+            .width = @max(0, box.width - border[left] - border[right]),
+            .height = @max(0, box.height - border[top] - border[bottom]),
         };
     }
-    const scroll_width = @max(client.width, box.overflow_width);
-    const scroll_height = @max(client.height, box.overflow_height);
+    const overflow_width, const overflow_height = overflow(tree, index);
+    const scroll_width = @max(client.width, overflow_width);
+    const scroll_height = @max(client.height, overflow_height);
     return .{
         .offset = offset,
         .offset_parent = if (parent) |p| tree.get(p).node else .none,
@@ -132,31 +140,53 @@ pub fn offsetParent(tree: *const Tree, index: Index) ?Index {
     return null;
 }
 
-/// Every box's scrollable overflow (CSS Overflow 3 2.2), approximated: the
+/// A box's scrollable overflow (CSS Overflow 3 2.2), approximated: the
 /// union of its border box and its descendants', from its padding box's
 /// origin; a scroll container's descendants count, its own overflow stops
-/// at its padding box for its ancestors.
-pub fn computeOverflow(tree: *Tree, index: Index) struct { f64, f64 } {
+/// at its padding box for its ancestors. Its width and height.
+pub fn overflow(tree: *Tree, index: Index) struct { f64, f64 } {
+    const max_right, const max_bottom = extent(tree, index);
     const box = tree.get(index);
-    var max_right = box.x + box.width;
-    var max_bottom = box.y + box.height;
-    var it = tree.children(index);
-    while (it.next()) |child| {
-        const r, const b = computeOverflow(tree, child);
-        max_right = @max(max_right, r);
-        max_bottom = @max(max_bottom, b);
+    const border = box.border();
+    var width = @max(0, max_right - border[left]);
+    var height = @max(0, max_bottom - border[top]);
+    // Beyond the box's own right and bottom borders the content is within.
+    width = @max(0, width - (if (max_right == box.width) border[right] else 0));
+    height = @max(0, height - (if (max_bottom == box.height) border[bottom] else 0));
+    return .{ width, height };
+}
+
+/// How far right and down `index`'s border box, its fragments and its
+/// descendants' reach, from its border box's origin: kept in the box
+/// (`extent_right`/`extent_bottom`) until a layout moves something in its
+/// subtree (Tree.invalidateOverflow), so a read after a change computes the
+/// boxes on the changed path only.
+pub fn extent(tree: *Tree, index: Index) struct { f64, f64 } {
+    const box = tree.get(index);
+    if (box.flags.overflow_valid) return .{ box.extent_right, box.extent_bottom };
+    var max_right = box.width;
+    var max_bottom = box.height;
+    // Where the children's positions are from: this box's content box, or -
+    // for inline flow content - the frame this box's position is from too.
+    const border = box.border();
+    const child_x, const child_y = if (box.isFrame()) .{ border[left] + box.padding[left], border[top] + box.padding[top] } else .{ -box.x, -box.y };
+    var child = box.first_child;
+    while (child != box_tree.none) {
+        const c = tree.get(child);
+        // A scroll container's overflow stops at its own box for its
+        // ancestors.
+        const r, const b = if (style_mod.isScrollContainer(c.style)) .{ c.width, c.height } else extent(tree, child);
+        max_right = @max(max_right, child_x + c.x + r);
+        max_bottom = @max(max_bottom, child_y + c.y + b);
+        child = c.next_sibling;
     }
     for (tree.fragmentsOf(box)) |frag| {
-        max_right = @max(max_right, frag.x + frag.width);
-        max_bottom = @max(max_bottom, frag.y + frag.height);
+        max_right = @max(max_right, frag.x - box.x + frag.width);
+        max_bottom = @max(max_bottom, frag.y - box.y + frag.height);
     }
-    const origin_x = box.x + box.border[left];
-    const origin_y = box.y + box.border[top];
-    box.overflow_width = @max(0, max_right - origin_x - box.border[right] * 0);
-    box.overflow_height = @max(0, max_bottom - origin_y);
-    // Beyond the box's own right and bottom borders the content is within.
-    box.overflow_width = @max(0, box.overflow_width - (if (max_right == box.x + box.width) box.border[right] else 0));
-    box.overflow_height = @max(0, box.overflow_height - (if (max_bottom == box.y + box.height) box.border[bottom] else 0));
-    if (style_mod.isScrollContainer(box.style)) return .{ box.x + box.width, box.y + box.height };
+    const kept = tree.get(index);
+    kept.extent_right = max_right;
+    kept.extent_bottom = max_bottom;
+    kept.flags.overflow_valid = true;
     return .{ max_right, max_bottom };
 }
