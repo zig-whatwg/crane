@@ -478,6 +478,16 @@ pub const FetchJob = struct {
             self.params.process_response = callback;
         }
 
+        // Step 11: a preloaded response candidate from the Window client's
+        // document - or, the document keeping nothing that answers it, the
+        // entry this fetch fills for the document. Before steps 12 and 14
+        // add Accept and Accept-Language, as the spec orders them: step 11's
+        // "the unsafe-request flag is not set or request's header list is
+        // empty" reads the headers the caller set, so an XMLHttpRequest with
+        // no author request headers consumes a preload (GH #395:
+        // preload/preload-xhr.html fetched the resource twice).
+        self.consumeDocumentResource();
+
         // Step 12: a request whose header list does not contain `Accept`
         // gets one, before main fetch - and so before a service worker sees
         // the request (fetch-event.https.html "Service Worker headers in the
@@ -539,11 +549,6 @@ pub const FetchJob = struct {
             }
             self.request.header_list.set(header.name, header.value) catch return FetchError.OutOfMemory;
         }
-
-        // Step 11: a preloaded response candidate from the Window client's
-        // document - or, the document keeping nothing that answers it, the
-        // entry this fetch fills for the document.
-        self.consumeDocumentResource();
 
         // The Browser's fetch observer hears the fetch begin (Blink's
         // probe::WillSendRequest), and names it.
