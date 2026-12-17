@@ -116,6 +116,14 @@ pub const DocumentRef = struct {
     generation: u64,
 };
 
+/// A network quiet milestone's document and when its quiet began: the
+/// process's monotonic clock in nanoseconds (platform.monotonicNow), the
+/// timestamp CDP's lifecycleEvent carries.
+pub const NetworkQuiet = struct {
+    document: DocumentRef,
+    at_ns: i64,
+};
+
 /// One milestone of one navigable.
 pub const Milestone = struct {
     navigable_id: u64,
@@ -174,6 +182,19 @@ pub const Event = union(enum) {
     dom_content_loaded: struct { document: DocumentRef },
     /// A document's load fired (HTML "the end" step 9).
     load: struct { document: DocumentRef },
+    /// The document's network has been almost quiet - no more than two of
+    /// its fetches in flight - for 500 ms (idleness.zig, Blink's
+    /// IdlenessDetector: LocalFrame::NetworkBecameAlmostIdle; CDP
+    /// lifecycleEvent networkAlmostIdle, Puppeteer's networkidle2). Once
+    /// for the document's life; not for a document that no navigation's
+    /// DOMContentLoaded or a host's wait started its detector for. Comes
+    /// when the check finds it, which may be later than the 500 ms; `at_ns`
+    /// is when the quiet began (GitHub #529).
+    network_almost_idle: NetworkQuiet,
+    /// The same with none of its fetches in flight (LocalFrame::
+    /// NetworkBecameIdle; CDP lifecycleEvent networkIdle, Puppeteer's
+    /// networkidle0). After network_almost_idle when both are due at once.
+    network_idle: NetworkQuiet,
     /// The navigable is done loading: its document's load has run and no
     /// navigation of it is in flight, or a navigation ended with nothing
     /// left loading (CDP frameStoppedLoading).

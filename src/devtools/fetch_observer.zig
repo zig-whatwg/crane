@@ -119,8 +119,6 @@ pub const RequestInfo = struct {
     /// 23's whole body) are announced with it.
     response_seen: bool = false,
     pending_data: u64 = 0,
-    /// The navigable whose in-flight count this request is in.
-    counted_frame: ?u64 = null,
     /// Whom the request is for, as `willSendRequest` attributed it while
     /// its client stood (`attributed`).
     who: KeptAttribution = .{},
@@ -137,12 +135,10 @@ pub const State = struct {
     /// Navigation id -> the navigable it navigates (`started` milestones):
     /// which frame a navigation request is for.
     navigations: std.AutoHashMapUnmanaged(u64, u64) = .empty,
-    /// Requests in flight, by id.
+    /// Requests in flight, by id. A frame's network idleness is the
+    /// engine's (the Browser's count and detector, src/browser/
+    /// network_idleness.zig; GitHub #529): DevTools only reads it.
     requests: std.AutoHashMapUnmanaged(u64, RequestInfo) = .empty,
-    /// Each navigable's subresource fetches in flight (Page.lifecycleEvent's
-    /// networkAlmostIdle / networkIdle: Blink's IdlenessDetector counts a
-    /// frame's active requests).
-    in_flight: std.AutoHashMapUnmanaged(u64, u32) = .empty,
     /// Each navigable's document's factory clock (fetch_interception.
     /// clockNow): noted at its commit and when a session on its tab enables
     /// or disables Fetch (fetch_interception.remakeFactories) - Chrome makes a
@@ -155,7 +151,6 @@ pub const State = struct {
     /// (infra.tombstones.TombstoneGuard; tools/lint_tombstones.zig).
     navigations_guard: TombstoneGuard = .{},
     requests_guard: TombstoneGuard = .{},
-    in_flight_guard: TombstoneGuard = .{},
     clocks_guard: TombstoneGuard = .{},
 
     pub fn deinit(self: *State, allocator: Allocator) void {
@@ -164,60 +159,21 @@ pub const State = struct {
         var it = self.requests.valueIterator();
         while (it.next()) |r| r.deinit(allocator);
         self.requests.deinit(allocator);
-        self.in_flight.deinit(allocator);
     }
 };
-
-/// `navigable`'s subresource fetches in flight now.
-pub fn inFlight(side: *BrowserSide, navigable: u64) u32 {
-    return side.fetch_state.in_flight.get(navigable) orelse 0;
-}
-
-/// A navigable's in-flight count moved: every page session of its tab hears
-/// it (`onNetworkActivity(session, navigable_id, in_flight)` in a handler
-/// module - Page's lifecycle events networkAlmostIdle at 2 or fewer and
-/// networkIdle at 0, each after its quiet period, as Blink's
-/// IdlenessDetector).
-fn countInFlight(side: *BrowserSide, tab: u64, navigable: u64, delta: i32) void {
-    const state = &side.fetch_state;
-    state.in_flight_guard.beforeInsert(&state.in_flight);
-    const entry = state.in_flight.getOrPut(side.allocator, navigable) catch return;
-    if (!entry.found_existing) entry.value_ptr.* = 0;
-    if (delta > 0) entry.value_ptr.* += 1 else entry.value_ptr.* -|= 1;
-    const now = entry.value_ptr.*;
-    if (now == 0 and state.in_flight.remove(navigable)) state.in_flight_guard.noteRemoval(&state.in_flight);
-    // The frame's idleness detector hears it whether or not a session
-    // listens (Blink's IdlenessDetector, per frame: domains/page.zig).
-    @import("domains/page.zig").onBrowserNetworkActivity(side, navigable, now);
-    const page_domains = @import("domains/page_domains.zig");
-    var buffer: [16]*PageSession = undefined;
-    var n: usize = 0;
-    for (side.sessions.items) |s| {
-        if (s.tab != tab or n == buffer.len) continue;
-        buffer[n] = s;
-        n += 1;
-    }
-    for (buffer[0..n]) |s| {
-        inline for (@typeInfo(page_domains.Handlers).@"struct".decl_names) |name| {
-            const H = @field(page_domains.Handlers, name);
-            if (comptime @hasDecl(H, "onNetworkActivity")) H.onNetworkActivity(s, navigable, now);
-        }
-    }
-}
 
 /// The request's record, while it is in flight.
 pub fn requestInfo(side: *BrowserSide, request_id: u64) ?*RequestInfo {
     return side.fetch_state.requests.getPtr(request_id);
 }
 
-/// The request is over: its record goes, and its in-flight count.
-fn endRequest(side: *BrowserSide, request_id: u64, tab: ?u64) void {
+/// The request is over: its record goes.
+fn endRequest(side: *BrowserSide, request_id: u64) void {
     const state = &side.fetch_state;
     fetch_interception.forget(side, request_id);
     var removed = state.requests.fetchRemove(request_id) orelse return;
     state.requests_guard.noteRemoval(&state.requests);
     removed.value.deinit(side.allocator);
-    if (removed.value.counted_frame) |frame| if (tab) |t| countInFlight(side, t, frame, -1);
     // A navigation's request (its id is the navigation's): nothing of it
     // is looked up again, whether its document committed already (a body
     // that outlived the commit, `settleNavigation`) or will.
@@ -471,11 +427,6 @@ fn willSendRequest(context: *anyopaque, request: *const InternalRequest) u64 {
         // The factory it goes through: a navigation's, made as it starts; a
         // subresource's, its document's (F3c2d).
         entry.value_ptr.fetch_clock = if (request.navigation_id != 0) fetch_interception.clockNow(side) else state.clocks.get(who.frame) orelse 0;
-        // A subresource fetch's first hop: one more in flight for its frame.
-        if (request.request_id == 0 and request.navigation_id == 0) {
-            entry.value_ptr.counted_frame = who.frame;
-            countInFlight(side, who.tab, who.frame, 1);
-        }
     }
     const info = entry.value_ptr;
     info.who = .{ .tab = who.tab, .frame = who.frame, .loader = who.loader };
@@ -671,7 +622,7 @@ fn dataReceived(context: *anyopaque, request: *const InternalRequest, bytes: []c
 fn loadingFinished(context: *anyopaque, request: *const InternalRequest, encoded_length: u64) void {
     const side = sideOf(context) orelse return;
     const who = attributed(side, request) orelse return;
-    endRequest(side, request.request_id, who.tab);
+    endRequest(side, request.request_id);
     var buffer: [16]*PageSession = undefined;
     var id_buffer: [48]u8 = undefined;
     // Served from Blink's memory cache: nothing came over any wire.
@@ -689,11 +640,10 @@ fn loadingFinished(context: *anyopaque, request: *const InternalRequest, encoded
 fn loadingFailed(context: *anyopaque, request: *const InternalRequest, error_text: []const u8, canceled: bool) void {
     const side = sideOf(context) orelse return;
     const who = attributed(side, request) orelse {
-        // Its frame went: the count goes with the frame.
-        endRequest(side, request.request_id, null);
+        endRequest(side, request.request_id);
         return;
     };
-    endRequest(side, request.request_id, who.tab);
+    endRequest(side, request.request_id);
     var buffer: [16]*PageSession = undefined;
     var id_buffer: [48]u8 = undefined;
     for (sessionsWith(side, who.tab, "Network", &buffer)) |s| {
