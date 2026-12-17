@@ -23,7 +23,8 @@
 //! script on, and every one after it, until the round ends - so the rounds
 //! walk through queueing the records, the notify's clone, the wrapping and
 //! the callback. The Browser allocates from a FailingAllocator over a
-//! DebugAllocator: a double free is the DebugAllocator's error report (or a
+//! DebugAllocator on its agent's thread (AgentThreadFailures; another
+//! thread's from the DebugAllocator alone, GitHub #524): a double free is the DebugAllocator's error report (or a
 //! crash), a dropped record its leak report at the end. Before the sweep, a
 //! control with memory to spare: the three records are delivered in one
 //! call. After it, the observer still delivers.
@@ -32,6 +33,7 @@ const testing = std.testing;
 const runtime = @import("runtime");
 const engine = @import("engine");
 const Browser = @import("browser").Browser;
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 const page_url = "https://leaks6.test/page.html";
 
@@ -55,10 +57,11 @@ fn sweep(rounds: usize) !void {
     var leaked = false;
     defer if (leaked) std.debug.print("the sweep's Browser leaked\n", .{});
     {
-        var failing = std.testing.FailingAllocator.init(debug.allocator(), .{});
+        var memory: AgentThreadFailures = .init(debug.allocator(), .{});
+        const failing = &memory.failing;
         // The failures are injected through the allocator given to Browser.init:
         // the Browser's general memory is that allocator's (.host), not its heap's.
-        const browser = try Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+        const browser = try Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
         defer browser.deinit();
         try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
         const page = browser.current_context orelse return error.NoPage;

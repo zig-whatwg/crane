@@ -40,6 +40,7 @@ const dom = @import("dom");
 const html_core = @import("html_core");
 const loop_settle = @import("loop_settle.zig");
 const oom_round = @import("oom_round.zig");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 const BrowsingContext = html_core.window.BrowsingContext;
 const Navigables = html_core.window.Navigables;
 
@@ -188,10 +189,11 @@ fn showsAnother(browser: *browser_mod.Browser, was: ?*runtime.Instance, was_gene
 }
 
 fn sweep(rounds: usize) !void {
-    var failing = std.testing.FailingAllocator.init(std.heap.c_allocator, .{});
+    var memory: AgentThreadFailures = .init(std.heap.c_allocator, .{});
+    const failing = &memory.failing;
     // The failures are injected through the allocator given to Browser.init:
     // the Browser's general memory is that allocator's (.host), not its heap's.
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "", .general_memory = .host });
     defer browser.deinit();
     // Out-of-memory rounds may leave a tree held (an OOM path elsewhere may leak, which is not this test's).
     @import("dom").refcount_teardown.allowLiveNodesAtAgentEnd(&browser.agent_host.deferred_teardown, "out-of-memory rounds may leave a tree held");
@@ -225,10 +227,10 @@ fn sweep(rounds: usize) !void {
         const script = try std.fmt.bufPrint(&script_buffer, "document.getElementById('n').src = 'data:text/html,<p>{d}</p>';", .{round});
         const was = try shownDocument(browser);
         const was_generation: u64 = if (was) |d| runtime.SlabAllocator.generationOf(d) else 0;
-        oom_round.arm(&failing, round);
+        oom_round.arm(failing, round);
         page.runScript(script) catch {};
-        oom_round.run(browser, &failing);
-        const induced = oom_round.disarm(&failing);
+        oom_round.run(browser, failing);
+        const induced = oom_round.disarm(failing);
         // A round that failed nothing ends the sweep only if it ran its work:
         // the navigation committed a new document.
         if (!induced and !try showsAnother(browser, was, was_generation)) {

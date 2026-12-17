@@ -12,9 +12,11 @@
 //! another owner's keep on the same wrapper, THAT owner's keep. Row 130's
 //! selectedcontent queue reaches it from an option's removal.
 //!
-//! The test fails every allocation of the Browser's from the take on (a
-//! FailingAllocator over c_allocator: an out-of-memory path elsewhere may
-//! leak, which is not this test's), then lets memory back and releases.
+//! The test fails every allocation of the Browser's agent's thread from the
+//! take on (a FailingAllocator over c_allocator: an out-of-memory path
+//! elsewhere may leak, which is not this test's; another thread's goes to
+//! c_allocator alone - AgentThreadFailures, GitHub #524), then lets memory
+//! back and releases.
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
@@ -22,6 +24,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const dom = @import("dom");
 const h = @import("refcount_holders_helpers.zig");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 fn instanceOf(node: *dom.NodeBase) !*runtime.Instance {
     return @ptrCast(@alignCast(dom.instance_bridge.getInstance(node) orelse return error.NotANode));
@@ -51,8 +54,9 @@ fn unwrappedChild(browser: *browser_mod.Browser) !*runtime.Instance {
 }
 
 fn aFailedTakeRecordsNoKeep() !void {
-    var failing = std.testing.FailingAllocator.init(std.heap.c_allocator, .{});
-    const browser = try open(failing.allocator());
+    var memory: AgentThreadFailures = .init(std.heap.c_allocator, .{});
+    const failing = &memory.failing;
+    const browser = try open(memory.allocator());
     defer browser.deinit();
     const p = try unwrappedChild(browser);
     var hold: dom.node_holds.TaskHold = .{};
