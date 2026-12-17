@@ -9709,8 +9709,8 @@ const KeptRecord = struct {
     frames: std.ArrayListUnmanaged(dom_module.bfcache.KeptFrame) = .empty,
     parked: std.ArrayListUnmanaged(*html_core.BrowsingContext) = .empty,
     /// The page's latest entry (HTML "latest entry"): the session history
-    /// entry it was left from - its navigable's active entry as it is kept
-    /// (`storeKeptPage`), or the entry a traversal away from it left
+    /// entry it was left from - its navigable's listed current entry as it is
+    /// kept (`storeKeptPage`), or the entry a traversal away from it left
     /// (`restoreFromBfcache`). 0 when not known. Shown again at another entry
     /// of its document state, it takes that entry's URL and state.
     latest_entry_id: u64 = 0,
@@ -9790,11 +9790,11 @@ fn storeKeptPage(integration: *IFrameIntegration, kept_in: KeptDocument, realm: 
     const history = bc.joint_history;
     const state = if (history) |h| h.documentStateOf(@ptrCast(kept.document)) else null;
     // Left by a navigation, the page's latest entry is its navigable's
-    // active one still: the new document's entry is not made until the
-    // navigation is finalized, after this commit.
+    // listed current entry still - not its active one, which is the
+    // navigation's new pending entry by now (JointHistory.activeEntry).
     if (record.latest_entry_id == 0) {
-        if (history) |h| if (h.activeEntry(bc.id)) |active| {
-            record.latest_entry_id = active.id;
+        if (history) |h| if (h.listedCurrentEntry(bc.id)) |current| {
+            record.latest_entry_id = current.id;
         };
     }
     const page: dom_module.bfcache.KeptPage = .{
