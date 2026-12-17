@@ -2361,6 +2361,11 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
             // the update's walk of this subtree may not take it as theirs
             // (Walk.resolved). A kept one is, so they stand.
             if (subtree_marked and state.cached.?.serial != serial_before) state.walk.resolved = true;
+            // The values its children read moved: a laid-out document's
+            // layout reads its children's styles again (GitHub #547;
+            // layout_source.changed is one bit test where nothing is laid
+            // out, and no style is compared here).
+            if (serial != serial_before) @import("../layout_source.zig").changed(e, .inherited);
         }
         const cached = state.cached.?;
         if (i == lineage.items.len - 1) {
@@ -4993,6 +4998,10 @@ pub fn cachedStyleSerialForTest(element: *runtime.Instance) ?u32 {
 pub fn dynamicStateChanged(element: *runtime.Instance) void {
     const node = instance_bridge.getNodeBase(element) orelse return;
     if (!node.is_connected) return;
+    // What the layout reads of the element's state besides its style (an
+    // editing host's line, a customizable select's picker: layout_source's
+    // elementState), read again by a laid-out document's layout (GitHub #547).
+    @import("../layout_source.zig").changed(element, .style);
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
     // The styles that read the element's states, invalidated ([ruling

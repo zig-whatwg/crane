@@ -17,17 +17,22 @@
 //!   <br>) is applied here (box_tree.zig, replaced.zig), never in Crane.
 //!
 //! A Browser's `Layout` keeps, per document, the box tree built from the
-//! input revision it was laid out at. Every read lays out again first when
-//! the source's revision moved (geo-design 3: whole-document relayout;
-//! incremental relayout is phase 6's, if the cost rows ask). A document's
-//! state ends with `discardLayout` or the Browser.
+//! input revision it was laid out at, and updates it in place: Crane reports
+//! each change while the document is laid out (protocol 6.9 invalidateLayout;
+//! GitHub #547), and a read lays out again only what the reports reach
+//! (incremental.zig) - the whole document when the revision's document part
+//! moved (a style sheet, a media query, the viewport) or its tree part moved
+//! with nothing reported (the net: `full_passes` counts it). In a Debug
+//! build every incremental layout is checked against a whole-document one
+//! (verify.zig). A document's state ends with `discardLayout` or the Browser.
 //!
-//! Phase 2 (this): box generation, block and inline layout, T1 text,
-//! replaced elements and form controls, hit testing. Flex, grid,
-//! positioning, floats and tables are approximated (block.zig) until
-//! phase 3; scrolling and transforms are phase 4's.
+//! Phase 2: box generation, block and inline layout, T1 text, replaced
+//! elements and form controls, hit testing. Flex, grid, positioning, floats
+//! and tables are approximated (block.zig) until phase 3; scrolling and
+//! transforms are phase 4's.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const platform = @import("platform");
 
 pub const box_tree = @import("box_tree.zig");
@@ -39,24 +44,43 @@ pub const fragments = @import("fragments.zig");
 pub const hit_test = @import("hit_test.zig");
 pub const source = @import("source.zig");
 pub const style = @import("style.zig");
+pub const incremental = @import("incremental.zig");
+pub const verify = @import("verify.zig");
 
 const LayoutNode = platform.LayoutNode;
 const BrowserPlatform = platform.BrowserPlatform;
 const Allocator = std.mem.Allocator;
 
+/// A change Crane reported (invalidateLayout), read by the next layout.
+pub const Report = struct {
+    node: LayoutNode,
+    reason: platform.InvalidationReason,
+};
+
 /// One document's layout: its box tree and what it was built from.
 pub const DocumentLayout = struct {
-    arena: std.heap.ArenaAllocator,
+    /// What a layout pass reads into and works in: child lists, copies, the
+    /// incremental pass's sets. Reset when the pass is done.
+    scratch: std.heap.ArenaAllocator,
     /// The source revision the tree was laid out at; null before the first.
-    revision: ?u64 = null,
+    revision: ?platform.LayoutRevision = null,
     tree: box_tree.Tree = .{},
     frame: fragments.Frame = .{ .viewport = .{}, .quirks = .no_quirks },
-    /// Painting order, made on the first hit test after a layout.
-    paint_order: ?[]box_tree.Index = null,
+    /// The changes reported since the last layout, in order.
+    reports: std.ArrayList(Report) = .empty,
+    /// More were reported than an incremental layout is worth: the next is
+    /// the whole document's.
+    reports_overflowed: bool = false,
 
     fn deinit(self: *DocumentLayout, allocator: Allocator) void {
         self.tree.deinit(allocator);
-        self.arena.deinit();
+        self.reports.deinit(allocator);
+        self.scratch.deinit();
+    }
+
+    /// The reports past which the next layout is the whole document's.
+    fn reportLimit(self: *const DocumentLayout) usize {
+        return @max(1024, self.tree.liveCount());
     }
 };
 
@@ -67,11 +91,22 @@ pub const Layout = struct {
     /// Per document id: an array map, which deletes by swapping (documents
     /// come and go all session: a std HashMap would fill with tombstones).
     documents: std.AutoArrayHashMapUnmanaged(u64, *DocumentLayout) = .empty,
-    /// How many times a document was laid out. Only a geometry read lays one
-    /// out (`ensure`, from the 6.9 reads): never a rendering update, so a
-    /// headless page that reads no geometry pays for no boxes ([ruling
-    /// geo2-28]). The testing platform's `layoutPasses` reads it.
+    /// How many times a document was laid out, whole or in part. Only a
+    /// geometry read lays one out (`ensure`, from the 6.9 reads): never a
+    /// rendering update, so a headless page that reads no geometry pays for
+    /// no boxes ([ruling geo2-28]). The testing platform's `layoutPasses`
+    /// reads it.
     passes: u64 = 0,
+    /// The passes that laid out the whole document (the first, a document-
+    /// wide change, or a change nothing reported): a test of a reported
+    /// change reads that it laid out only what changed.
+    full_passes: u64 = 0,
+    /// Each incremental layout compared with a whole-document one (verify.zig;
+    /// a difference panics): on in Debug builds - the tests and the bug-
+    /// finding WPT run.
+    verify_incremental: bool = builtin.mode == .debug,
+    /// The comparisons made.
+    verifications: u64 = 0,
 
     pub fn init(allocator: Allocator) Layout {
         return .{ .allocator = allocator };
@@ -89,11 +124,20 @@ pub const Layout = struct {
         self.source = layout_source;
     }
 
-    /// Crane reported a change no revision sees (an image's natural size,
-    /// a dynamic state): the next read lays the document out again.
-    pub fn invalidate(self: *Layout, document: LayoutNode) void {
+    /// Crane reported a change (protocol 6.9 invalidateLayout): the next
+    /// read lays out what it reaches. Nothing is kept for a document not
+    /// laid out yet: its first read lays it all out.
+    pub fn invalidate(self: *Layout, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason) void {
         const doc = self.documents.get(document.id) orelse return;
-        doc.revision = null;
+        if (doc.reports_overflowed) return;
+        if (doc.reports.items.len >= doc.reportLimit()) return self.overflow(doc);
+        doc.reports.append(self.allocator, .{ .node = node, .reason = reason }) catch self.overflow(doc);
+    }
+
+    fn overflow(self: *Layout, doc: *DocumentLayout) void {
+        _ = self;
+        doc.reports_overflowed = true;
+        doc.reports.clearRetainingCapacity();
     }
 
     pub fn discard(self: *Layout, document: LayoutNode) void {
@@ -115,21 +159,87 @@ pub const Layout = struct {
                 _ = self.documents.swapRemove(document.id);
                 return null;
             };
-            doc.* = .{ .arena = .init(self.allocator) };
+            doc.* = .{ .scratch = .init(self.allocator) };
             entry.value_ptr.* = doc;
         }
         const doc = entry.value_ptr.*;
-        if (doc.revision != null and doc.revision.? == now) return doc;
+        if (doc.revision) |was| {
+            if (was.tree == now.tree and was.document == now.document and doc.reports.items.len == 0 and !doc.reports_overflowed) return doc;
+        }
         self.passes += 1;
-        layOut(doc, self.allocator, src, document) catch {
-            // Out of memory part way: no boxes until the next try.
-            _ = doc.arena.reset(.retain_capacity);
-            doc.tree.clear();
-            doc.revision = null;
-            return doc;
-        };
-        doc.revision = now;
+        defer {
+            doc.reports.clearRetainingCapacity();
+            doc.reports_overflowed = false;
+            _ = doc.scratch.reset(.{ .retain_with_limit = 64 * 1024 });
+        }
+        // The whole document: its first layout, a document-wide change, more
+        // reports than are worth reading, or the tree's version moved with no
+        // report (a change went unreported: the net).
+        const whole = doc.revision == null or doc.revision.?.document != now.document or doc.reports_overflowed or doc.reports.items.len == 0 or doc.tree.root == box_tree.none;
+        if (!whole) {
+            if (incremental.relayout(doc, self.allocator, src, document)) {
+                if (self.verify_incremental) self.check(doc, src, document);
+                doc.revision = laidOutAt(src, document);
+                return doc;
+            } else |err| switch (err) {
+                // What the pass met is the whole document's to lay out.
+                error.Whole => {},
+                error.OutOfMemory => return self.failed(doc),
+            }
+        }
+        self.full_passes += 1;
+        layOut(doc, self.allocator, src, document) catch return self.failed(doc);
+        doc.revision = laidOutAt(src, document);
         return doc;
+    }
+
+    /// The revision a layout's reads left: a style read builds what it
+    /// first needs (the style engine's sheets move its generation then), so
+    /// what the layout read is the source as it is after it, not before.
+    fn laidOutAt(src: platform.LayoutSource, document: LayoutNode) platform.LayoutRevision {
+        return source.revision(src, document);
+    }
+
+    /// Out of memory part way: no boxes until the next try.
+    fn failed(self: *Layout, doc: *DocumentLayout) *DocumentLayout {
+        doc.tree.clear(self.allocator);
+        doc.revision = null;
+        return doc;
+    }
+
+    /// Debug builds: `doc`, laid out incrementally, against a whole-document
+    /// layout of the same input. The reads of the second layout resolve no
+    /// style the first did not (it read every changed one): what they would
+    /// report is dropped.
+    fn check(self: *Layout, doc: *DocumentLayout, src: platform.LayoutSource, document: LayoutNode) void {
+        const kept = doc.reports.items.len;
+        defer doc.reports.shrinkRetainingCapacity(kept);
+        var whole: DocumentLayout = .{ .scratch = .init(self.allocator) };
+        defer whole.deinit(self.allocator);
+        layOut(&whole, self.allocator, src, document) catch return;
+        self.verifications += 1;
+        var message: [512]u8 = undefined;
+        var at: verify.At = .{};
+        if (verify.differsAt(&doc.tree, &whole.tree, &message, &at)) |difference| {
+            const Names = struct {
+                src: platform.LayoutSource,
+                pub fn of(names: @This(), node: LayoutNode) []const u8 {
+                    if (node.id == 0) return "(anonymous)";
+                    var namespace: platform.LayoutNamespace = .other;
+                    return switch (names.src.kind(names.src.context, node)) {
+                        .text => "#text",
+                        .before => "::before",
+                        .after => "::after",
+                        .marker => "::marker",
+                        else => names.src.name(names.src.context, node, &namespace).slice(),
+                    };
+                }
+            };
+            var detail: [8192]u8 = undefined;
+            var writer: std.Io.Writer = .fixed(&detail);
+            verify.describe(&doc.tree, &whole.tree, at, Names{ .src = src }, &writer);
+            std.debug.panic("html_layout: an incremental layout differs from the whole document's: {s}\n{s}", .{ difference, writer.buffered() });
+        }
     }
 
     fn boxOf(self: *Layout, document: LayoutNode, node: LayoutNode) ?struct { *DocumentLayout, box_tree.Index } {
@@ -153,12 +263,11 @@ pub const Layout = struct {
         // CSSOM View 5 step 1: a point outside the viewport hits nothing.
         if (point.x < 0 or point.y < 0 or point.x >= doc.frame.viewport.width or point.y >= doc.frame.viewport.height or doc.tree.root == box_tree.none)
             return allocator.alloc(LayoutNode, 0);
-        const arena = doc.arena.allocator();
-        if (doc.paint_order == null) doc.paint_order = hit_test.paintOrder(&doc.tree, arena) catch return error.OutOfMemory;
+        if (doc.tree.paint_order == null) doc.tree.paint_order = hit_test.paintOrder(&doc.tree, self.allocator) catch return error.OutOfMemory;
         var hits: std.ArrayList(LayoutNode) = .empty;
         defer hits.deinit(allocator);
         const page: platform.Point = .{ .x = point.x + doc.frame.scroll.x, .y = point.y + doc.frame.scroll.y };
-        hit_test.hit(&doc.tree, doc.paint_order.?, page, allocator, &hits) catch return error.OutOfMemory;
+        hit_test.hit(&doc.tree, doc.tree.paint_order.?, page, allocator, &hits) catch return error.OutOfMemory;
         return hits.toOwnedSlice(allocator) catch error.OutOfMemory;
     }
 
@@ -167,26 +276,20 @@ pub const Layout = struct {
     }
 };
 
-/// Build `doc`'s box tree from the source and lay it out. `allocator` is
-/// the Browser's general allocator: what the pass needs only while it runs.
+/// Build `doc`'s box tree from the source and lay it all out. `allocator`
+/// is the Browser's general allocator.
 fn layOut(doc: *DocumentLayout, allocator: Allocator, src: platform.LayoutSource, document: LayoutNode) Allocator.Error!void {
-    _ = doc.arena.reset(.retain_capacity);
-    doc.tree.clear();
-    doc.paint_order = null;
-    const arena = doc.arena.allocator();
-    const reader: source.Reader = .{ .source = src, .arena = arena };
+    doc.tree.clear(allocator);
+    const reader: source.Reader = .{ .source = src, .scratch = doc.scratch.allocator() };
     const viewport = reader.viewportSize(document);
     const quirks = reader.quirksMode(document);
     doc.frame = .{ .viewport = viewport, .quirks = quirks };
-    var builder: box_tree.Builder = .{ .arena = arena, .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = quirks };
-    defer builder.deinit();
+    var builder: box_tree.Builder = .{ .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = quirks };
     try builder.build(document);
     var scratch: block.Scratch = .init(allocator);
     defer scratch.deinit();
-    var ctx: block.Context = .{ .tree = &doc.tree, .allocator = allocator, .scratch = &scratch, .viewport = viewport, .quirks = quirks };
-    defer ctx.positioned.deinit(allocator);
+    var ctx: block.Context = .{ .tree = &doc.tree, .reader = reader, .allocator = allocator, .scratch = &scratch, .viewport = viewport, .quirks = quirks };
     try block.layoutDocument(&ctx);
-    if (doc.tree.root != box_tree.none) _ = fragments.computeOverflow(&doc.tree, doc.tree.root);
 }
 
 /// The 6.9 operations over a Browser's `Layout`, for an adapter to alias:
@@ -216,11 +319,9 @@ pub fn Operations(comptime layoutOf: fn (*BrowserPlatform) *Layout) type {
             return null;
         }
 
-        /// Whole-document relayout on the next read (phase 6 makes it
-        /// incremental, if the cost rows ask).
+        /// Kept for the next read, which lays out what it reaches.
         pub fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason) void {
-            _ = .{ node, reason };
-            layoutOf(browser).invalidate(document);
+            layoutOf(browser).invalidate(document, node, reason);
         }
 
         pub fn forceLayout(browser: *BrowserPlatform, document: LayoutNode) void {
@@ -242,4 +343,5 @@ test {
     _ = style;
     _ = replaced;
     _ = @import("layout_test.zig");
+    _ = @import("incremental_test.zig");
 }

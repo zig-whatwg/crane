@@ -89,6 +89,26 @@ const Collector = struct {
                 try self.emit(.{ .kind = .out_of_flow, .box = child });
                 continue;
             }
+            // Inline flow content takes its place and fragments from this
+            // layout alone: what an earlier one gave it goes (a box on no
+            // line has none, at 0, 0).
+            switch (c.kind) {
+                .text, .line_break, .inline_box => {
+                    tree.fragment_garbage += c.fragment_count;
+                    c.fragment_count = 0;
+                    c.x = 0;
+                    c.y = 0;
+                    c.width = 0;
+                    c.height = 0;
+                    // A block an earlier layout made of it (block-in-inline)
+                    // left its own; an inline box sets its sides below.
+                    c.margin = @splat(0);
+                    c.padding = @splat(0);
+                    c.baseline = std.math.nan(f64);
+                    c.flags.overflow_valid = false;
+                },
+                else => {},
+            }
             switch (c.kind) {
                 .text => try self.text(child),
                 .line_break => {
@@ -99,11 +119,11 @@ const Collector = struct {
                     const pad = style_mod.paddings(c.style, self.container_width);
                     const margins = style_mod.margins(c.style, self.container_width);
                     c.padding = pad;
-                    c.border = c.style.border;
+                    const border = c.border();
                     c.margin = .{ 0, margins[right] orelse 0, 0, margins[left] orelse 0 };
-                    try self.emit(.{ .kind = .open, .box = child, .width = c.margin[left] + c.border[left] + c.padding[left] });
+                    try self.emit(.{ .kind = .open, .box = child, .width = c.margin[left] + border[left] + c.padding[left] });
                     try self.collect(child);
-                    try self.emit(.{ .kind = .close, .box = child, .width = c.margin[right] + c.border[right] + c.padding[right] });
+                    try self.emit(.{ .kind = .close, .box = child, .width = c.margin[right] + border[right] + c.padding[right] });
                 },
                 .atomic_inline, .block, .anonymous_block => {
                     _ = try block.layoutBlockLevel(self.ctx, child, .{ .width = self.container_width, .height = self.available.height }, .shrink);
@@ -119,12 +139,15 @@ const Collector = struct {
     fn text(self: *Collector, index: Index) Allocator.Error!void {
         const box = self.ctx.tree.get(index);
         const style = box.style;
+        // Read from the source (borrowed until its next read: nothing below
+        // reads it again before the text is segmented).
+        const source_text = box_tree.textOf(self.ctx.tree, self.ctx.reader, index);
         const font = Font.of(style);
         const collapse = style.white_space_collapse == .collapse or style.white_space_collapse == .preserve_breaks;
         const keep_newlines = style.white_space_collapse != .collapse;
         const wrap = style.text_wrap_mode == .wrap;
         const break_all = style.word_break == .break_all;
-        const data = try transformed(self.allocator, box.text, style.text_transform);
+        const data = try transformed(self.allocator, source_text, style.text_transform);
         var i: usize = 0;
         var word_start: ?usize = null;
         while (i < data.len) {
@@ -270,7 +293,8 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
                     const b = tree.get(p.box);
                     const m = metricsOf(b.style, Font.of(b.style));
                     extent.add(alignOf(tree, p.box, m.above, m.below), m.above, m.below);
-                    if (p.width > 0 or b.border[top] + b.border[bottom] + b.padding[top] + b.padding[bottom] > 0) visible = true;
+                    const border = b.border();
+                    if (p.width > 0 or border[top] + border[bottom] + b.padding[top] + b.padding[bottom] > 0) visible = true;
                 },
                 .close => if (p.width > 0) {
                     visible = true;
@@ -388,7 +412,7 @@ fn atomicBaseline(a: *const Box) f64 {
     const outer = a.height + a.margin[top] + a.margin[bottom];
     if (a.replaced != .no) return outer;
     if (a.style.overflow_x != .visible or a.style.overflow_y != .visible) return outer;
-    if (a.baseline) |b| return a.margin[top] + b;
+    if (a.baselineOrNull()) |b| return a.margin[top] + b;
     return outer;
 }
 
@@ -542,7 +566,7 @@ fn place(ctx: *block.Context, scratch: Allocator, index: Index, pieces: []Piece,
             .out_of_flow => {
                 const o = tree.get(p.box);
                 switch (o.out_of_flow) {
-                    .absolute, .fixed => try ctx.positioned.append(ctx.allocator, .{ .box = p.box, .origin_box = index, .static_x = p.x, .static_y = line.top }),
+                    .absolute, .fixed => try block.recordStatic(ctx, p.box, .{ .origin_box = index, .x = p.x, .y = line.top }),
                     // Placed as the lines were built (Breaker).
                     .float_left, .float_right => {},
                     .no => {},
@@ -638,11 +662,11 @@ fn collectFragments(ctx: *block.Context, scratch: Allocator, index: Index, piece
         if (!entry.found_existing) entry.value_ptr.* = .empty;
         try entry.value_ptr.append(scratch, s);
     }
+    var rects: std.ArrayList(platform.Rect) = .empty;
     var it = by_box.iterator();
     while (it.next()) |entry| {
         const b = tree.get(entry.key_ptr.*);
-        b.fragment_start = @intCast(tree.fragments.items.len);
-        b.fragment_count = 0;
+        rects.clearRetainingCapacity();
         for (entry.value_ptr.items) |s| {
             const line = lines[s.line];
             if (!line.visible and b.kind == .text) continue;
@@ -657,12 +681,15 @@ fn collectFragments(ctx: *block.Context, scratch: Allocator, index: Index, piece
             const x1 = if (std.math.isInf(s.x1)) x0 else s.x1;
             var rect: platform.Rect = .{ .x = x0, .y = baseline - ascent, .width = @max(0, x1 - x0), .height = ascent + descent };
             if (b.kind == .inline_box) {
-                rect.y -= b.padding[top] + b.border[top];
-                rect.height += b.padding[top] + b.padding[bottom] + b.border[top] + b.border[bottom];
+                const border = b.border();
+                rect.y -= b.padding[top] + border[top];
+                rect.height += b.padding[top] + b.padding[bottom] + border[top] + border[bottom];
             }
-            try tree.fragments.append(ctx.allocator, rect);
-            b.fragment_count += 1;
+            try rects.append(scratch, rect);
         }
+        // In the box's own slots while they are enough (Tree.reserveFragments).
+        const slots = try tree.reserveFragments(ctx.allocator, entry.key_ptr.*, @intCast(rects.items.len));
+        @memcpy(slots, rects.items);
         // The inline box's own rectangle (for offset* and hit testing): the
         // union of its fragments.
         if (b.fragment_count > 0) {

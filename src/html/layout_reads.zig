@@ -62,13 +62,17 @@ fn laidOut(node: *runtime.Instance) ?struct { *platform.BrowserPlatform, *runtim
 }
 
 /// The Browser of `document` when its Window shows it (a document with no
-/// browsing context is laid out by no renderer).
+/// browsing context is laid out by no renderer). A read about it lays it
+/// out: from here on its mutations are reported to the layout as they
+/// happen (dom.refcount's layout watch; GitHub #547), so the next read lays
+/// out what they reach.
 fn shownDocument(document: *runtime.Instance) ?*platform.BrowserPlatform {
     const browser = platform_state.of(document.ctx) orelse return null;
     const window = dom.global_settings.liveGlobalOf(document.ctx) orelse return null;
     if (window.stateAs(interfaces.Window.State) == null) return null;
     const shown = interfaces.Window.get_document(window) catch return null;
     if (shown != document) return null;
+    dom.refcount.watchLayout(document);
     return browser;
 }
 

@@ -358,7 +358,7 @@ test "a read lays out again only when the source's revision moved; discardLayout
     try testing.expectEqual(@as(f64, 20), (try f.rect(div)).height);
     // A change no revision sees, reported: laid out again.
     f.tree.at(div).style.height = LayoutLength.fixed(30);
-    f.layout.invalidate(TestTree.document);
+    f.layout.invalidate(TestTree.document, .{ .id = div }, .style);
     try testing.expectEqual(@as(f64, 30), (try f.rect(div)).height);
     f.layout.discard(TestTree.document);
     try testing.expectEqual(@as(u32, 0), f.layout.documents.count());
@@ -856,7 +856,7 @@ const CountedFixture = struct {
     }
 };
 
-test "a Box is at most 240 bytes: a replaced box's natural size lives beside it, in the arena" {
+test "a Box is at most 240 bytes: a replaced box's natural size lives beside it" {
     try testing.expect(@sizeOf(root.box_tree.Box) <= 240);
 }
 
@@ -897,7 +897,7 @@ test "the root's blockification changes its own copy: an element whose computed 
     try testing.expect(root_box.style != span_box.style);
 }
 
-test "the box tree's lists are not kept in the document's arena, and a relayout reuses them" {
+test "the box tree's lists are the general allocator's, and a whole-document relayout reuses them" {
     var counting: CountingAllocator = .{};
     var f = try CountedFixture.init(&counting);
     defer f.deinit();
@@ -906,20 +906,19 @@ test "the box tree's lists are not kept in the document's arena, and a relayout 
     for (0..count) |_| _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 1));
     const doc = try f.layOut(body);
     try testing.expect(doc.tree.boxes.items.len >= count);
-    // An arena never frees an outgrown buffer: the box list's growth alone
-    // would leave more than the list itself there.
-    const in_arena = doc.arena.queryCapacity();
-    if (in_arena >= count * @sizeOf(root.box_tree.Box)) {
-        std.debug.print("the document's arena holds {d} bytes for {d} boxes of {d} bytes\n", .{ in_arena, count, @sizeOf(root.box_tree.Box) });
+    // What a pass reads into is its scratch, reset when it is done: never
+    // the lists' size.
+    const in_scratch = doc.scratch.queryCapacity();
+    if (in_scratch >= count * @sizeOf(root.box_tree.Box)) {
+        std.debug.print("the document's scratch holds {d} bytes for {d} boxes of {d} bytes\n", .{ in_scratch, count, @sizeOf(root.box_tree.Box) });
         return error.TestUnexpectedResult;
     }
     const capacity = doc.tree.boxes.capacity;
     const held = counting.live;
+    // Nothing reported: the next read lays the whole document out again.
     f.tree.touch();
     const again = try f.layOut(body);
     try testing.expectEqual(capacity, again.tree.boxes.capacity);
-    // The arena's reset may join its buffers into one: a node header's
-    // bytes either way, never the lists again.
     try testing.expect(counting.live <= held + 4096);
 }
 
@@ -936,8 +935,9 @@ test "a layout's working lists are freed when its formatting context is done" {
     const p = try f.tree.element(body, "p", test_tree.block());
     _ = try f.tree.text(p, text.items);
     _ = try f.layOut(p);
-    // What stays: the text's copy (12 KB), a handful of boxes, a fragment
-    // per line and two styles. The pieces alone were over 250 KB.
+    // What stays: a handful of boxes, a fragment per line and two styles
+    // (the text is read from the source when laid out, never copied). The
+    // pieces alone were over 250 KB.
     const limit = 100 * 1024;
     if (counting.live >= limit) {
         std.debug.print("the layout holds {d} bytes after laying out {d} words (limit {d})\n", .{ counting.live, words, limit });

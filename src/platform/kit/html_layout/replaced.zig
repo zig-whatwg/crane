@@ -83,7 +83,9 @@ pub fn naturalOf(box: *const Box) platform.NaturalSize {
             break :blk sized(natural.width * mono.advance('0') + 15, natural.height * line);
         },
         .select => blk: {
-            const label = if (box.text.len > 0) font.width(box.text) else 0;
+            // The selected option's label is not measured (APPROXIMATION):
+            // the button's room alone.
+            const label: f64 = 0;
             const rows = natural.height;
             break :blk sized(label + 24, if (rows > 1) rows * line else line);
         },
@@ -103,7 +105,7 @@ const testing = std.testing;
 
 test "an image with only a natural size is that size; with a width, the ratio sets the height" {
     var style: platform.LayoutStyle = .{};
-    const natural: platform.NaturalSize = .{ .has_width = true, .has_height = true, .width = 200, .height = 100 };
+    var natural: platform.NaturalSize = .{ .has_width = true, .has_height = true, .width = 200, .height = 100 };
     var box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .image, .natural = &natural };
     try testing.expectEqual(@as(f64, 200), contentSize(&box, 800, null, 0, 0, false)[0]);
     try testing.expectEqual(@as(f64, 100), contentSize(&box, 800, null, 0, 0, false)[1]);
@@ -120,7 +122,7 @@ test "an image with only a natural size is that size; with a width, the ratio se
 test "a text field of size 20 at 13.33px is Chrome's 177px of content" {
     var style: platform.LayoutStyle = .{};
     style.font_size = 13.333333;
-    const natural: platform.NaturalSize = .{ .width = 20 };
+    var natural: platform.NaturalSize = .{ .width = 20 };
     const box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .text_input, .natural = &natural };
     try testing.expectApproxEqAbs(@as(f64, 177), contentSize(&box, 800, null, 0, 0, false)[0], 0.5);
 }

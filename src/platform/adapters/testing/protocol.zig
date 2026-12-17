@@ -1086,6 +1086,28 @@ pub const protocol = struct {
         return State.of(browser).extra.layout.passes;
     }
 
+    /// Test control: the passes among `layoutPasses` that laid the whole
+    /// document out (its first layout, a document-wide change, a change
+    /// nothing reported) - a reported change lays out only what it reaches
+    /// (kit/html_layout Layout.full_passes; GitHub #547).
+    pub fn layoutFullPasses(browser: *platform.BrowserPlatform) u64 {
+        return State.of(browser).extra.layout.full_passes;
+    }
+
+    /// Test control: the incremental layouts compared with a whole-document
+    /// layout of the same input (Debug builds; a difference panics).
+    pub fn layoutVerifications(browser: *platform.BrowserPlatform) u64 {
+        return State.of(browser).extra.layout.verifications;
+    }
+
+    /// Test control: how many times a box of this Browser's documents was
+    /// laid out (not answered from its cache), over its layouts' lives.
+    pub fn layoutBoxLayouts(browser: *platform.BrowserPlatform) u64 {
+        var total: u64 = 0;
+        for (State.of(browser).extra.layout.documents.values()) |doc| total += doc.tree.layouts;
+        return total;
+    }
+
     /// Test control: total calls made to `currentPosition` on this Browser.
     pub fn geolocationRequestCalls(browser: *platform.BrowserPlatform) usize {
         const geo = &State.of(browser).extra.geolocation;
