@@ -29,7 +29,7 @@ Crane team opens the issues, and Crane does not accept pull requests.
 3. **A crash?** Crane prints a crash banner to stderr. Paste it whole, from
    its first line of `=` to its last. If nothing kept stderr (an MCP
    client's, for one), paste the crash's entry from the crash log instead
-   ([Crash reports](README.md#crash-reports)). The banner holds no personal
+   ([Crash reports](docs/crash-reports.md)). The banner holds no personal
    data. Its last block has instructions for an AI agent, which follows this
    same workflow.
 
@@ -69,7 +69,7 @@ through a
 [`AGENTS.md`](AGENTS.md) is the rulebook for the people and agents who work
 on Crane. In short: each spec algorithm is implemented step by step, a
 failing test comes first, there are no leaks, and nobody edits a generated
-file by hand. [`README.md`](README.md) explains how to build Crane and run
+file by hand. [`docs/building.md`](docs/building.md) explains how to build Crane and run
 its tests.
 
 ## License

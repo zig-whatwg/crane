@@ -511,12 +511,18 @@ pub const DocumentCounts = struct {
     /// while set, the next move asks the document's event loop for a
     /// rendering opportunity, once, and clears it - an element is focused,
     /// and any mutation may make it unfocusable (update the rendering step
-    /// 17, the focus fixup), which re-arms it.
+    /// 17, the focus fixup), which re-arms it. And the LAYOUT WATCH: set once
+    /// the platform's layout laid the document out (a geometry read,
+    /// html.layout_reads), every move from then on is reported to it as it
+    /// happens - the node whose children, data or attributes moved it
+    /// (dom.layout_source.changed; protocol 6.9 invalidateLayout; GitHub
+    /// #547) - so it lays out what changed, not the whole document.
     version: Version = .{},
 
     pub const Version = packed struct(u64) {
-        tree: u63 = 0,
+        tree: u62 = 0,
         rendering_watch: bool = false,
+        layout_watch: bool = false,
     };
 };
 
@@ -524,11 +530,39 @@ pub const DocumentCounts = struct {
 /// rendering watch asks a frame of.
 const Mutated = union(enum) { instance: *runtime.Instance, node: *NodeBase };
 
-fn bumpTreeVersion(counts: *DocumentCounts, mutated: Mutated) void {
+fn bumpTreeVersion(counts: *DocumentCounts, mutated: Mutated, layout: LayoutChange) void {
     counts.version.tree +%= 1;
+    if (counts.version.layout_watch) layoutChanged(mutated, layout);
     if (!counts.version.rendering_watch) return;
     counts.version.rendering_watch = false;
     renderingWatchFired(mutated);
+}
+
+/// What a tree version move is to the platform's layout.
+const LayoutChange = @import("platform").InvalidationReason;
+
+/// A laid-out document's tree version moved: its layout is told what moved
+/// it (`DocumentCounts.version.layout_watch`).
+noinline fn layoutChanged(mutated: Mutated, reason: LayoutChange) void {
+    const instance: *runtime.Instance = switch (mutated) {
+        .instance => |node_instance| node_instance,
+        .node => |node| node.registeredInstance() orelse return,
+    };
+    @import("layout_source.zig").changed(instance, reason);
+}
+
+/// Start reporting `document`'s mutations to the platform's layout
+/// (`DocumentCounts.version.layout_watch`): html.layout_reads', before the
+/// read that lays it out. Stays set for the document's life.
+pub fn watchLayout(document: *runtime.Instance) void {
+    const counts = documentCounts(document) orelse return;
+    if (!counts.version.layout_watch) counts.version.layout_watch = true;
+}
+
+/// Whether `document`'s mutations are reported to the platform's layout.
+pub fn layoutWatched(document: *runtime.Instance) bool {
+    const counts = documentCounts(document) orelse return false;
+    return counts.version.layout_watch;
 }
 
 /// A watched document mutated: its node's document asks for a frame.
@@ -561,7 +595,7 @@ pub fn treeVersion(document: *runtime.Instance) ?u64 {
 /// attribute changes"): its node document's tree version moves.
 pub fn attributeChanged(element: *runtime.Instance) void {
     const accessor = hooks.read().node_document_counts orelse return;
-    if (accessor(element)) |counts| bumpTreeVersion(counts, .{ .instance = element });
+    if (accessor(element)) |counts| bumpTreeVersion(counts, .{ .instance = element }, .attribute);
 }
 
 /// `node`'s data changed (DOM "replace data", steps 5-7): its node
@@ -571,7 +605,7 @@ pub fn attributeChanged(element: *runtime.Instance) void {
 /// elements does not read data, but an XPath iterator's nodes may.
 pub fn characterDataChanged(node: *runtime.Instance) void {
     const accessor = hooks.read().node_document_counts orelse return;
-    if (accessor(node)) |counts| bumpTreeVersion(counts, .{ .instance = node });
+    if (accessor(node)) |counts| bumpTreeVersion(counts, .{ .instance = node }, .text);
 }
 
 /// Which form owns `element`, or whether it is listed at all, changed without
@@ -585,7 +619,7 @@ pub fn characterDataChanged(node: *runtime.Instance) void {
 /// the form's listed elements and collections the same way.
 pub fn formAssociationChanged(element: *runtime.Instance) void {
     const accessor = hooks.read().node_document_counts orelse return;
-    if (accessor(element)) |counts| bumpTreeVersion(counts, .{ .instance = element });
+    if (accessor(element)) |counts| bumpTreeVersion(counts, .{ .instance = element }, .attribute);
 }
 
 /// What the owners supply: the Document impl its counts, the Node impl the
@@ -1111,7 +1145,7 @@ pub fn linkChild(node: *NodeBase, parent: *NodeBase) void {
     // document's either way.
     const reached: ?*NodeBase = if (holds != 0) walkAdd(null, parent, delta) else null;
     const document = if (reached) |r| countsAt(parent, r) else countsOfParent(parent);
-    if (document) |counts| bumpTreeVersion(counts, .{ .node = parent });
+    if (document) |counts| bumpTreeVersion(counts, .{ .node = parent }, .tree);
     // No longer a detached root of its document.
     const own_counts = if (!was_foreign) null else if (sameNodeDocument(node, parent)) document else countsOfNodeDocument(node);
     if (was_foreign) foreignRootLeft(own_counts, node.documentBase());
@@ -1199,7 +1233,7 @@ fn unlink(node: *NodeBase, held: bool) void {
     // they now belong, and before the audit looks at it (defers run last
     // first).
     defer if (held) holdRemovedRoot(node);
-    if (document) |counts| bumpTreeVersion(counts, .{ .node = parent });
+    if (document) |counts| bumpTreeVersion(counts, .{ .node = parent }, .tree);
     const tree_root = reached orelse return;
     if (foreign and tree_root.rc_flags.foreign and node.documentKey() == tree_root.documentKey()) return;
     adjustForeign(tree_root, -delta);
@@ -1223,7 +1257,11 @@ pub fn moveChild(node: *NodeBase, new_parent: *NodeBase) void {
     const moves = holds != 0 and old_parent != new_parent;
     const reached: ?*NodeBase = if (moves) walkAdd(null, new_parent, delta) else null;
     const counts_at = if (reached) |r| countsAt(new_parent, r) else countsOfParent(new_parent);
-    if (counts_at) |counts| bumpTreeVersion(counts, .{ .node = new_parent });
+    if (counts_at) |counts| {
+        bumpTreeVersion(counts, .{ .node = new_parent }, .tree);
+        // The old parent's children changed too (a move is one version move).
+        if (counts.version.layout_watch and old_parent != new_parent) layoutChanged(.{ .node = old_parent }, .tree);
+    }
     const new_root = reached orelse return;
     const old_root = walkAdd(null, old_parent, -delta);
     if (new_root != old_root) {
@@ -1279,6 +1317,9 @@ pub fn hostAttached(hosted_root: *NodeBase, host: *NodeBase) void {
     const was_foreign = hosted_root.rc_flags.foreign;
     hosted_root.rc_flags.foreign = false;
     hosted_root.rc_flags.hosted = true;
+    // A shadow root attached: the host's flat-tree children are its own now
+    // (no tree version moves; a laid-out document's layout is told).
+    if (host.registeredInstance()) |host_instance| @import("layout_source.zig").changed(host_instance, .tree);
     const own_counts = if (was_foreign) countsOfNodeDocument(hosted_root) else null;
     // No longer a detached root of its document.
     if (was_foreign) foreignRootLeft(own_counts, hosted_root.documentBase());
@@ -1359,11 +1400,11 @@ pub fn nodeDocumentChanged(node: *NodeBase, old: ?*DocumentCounts, new: ?*Docume
     if (node.node_type == NodeBase.DOCUMENT_NODE) return;
     if (old) |counts| {
         addTo(&counts.referencing_nodes, -1, "referencing_nodes");
-        bumpTreeVersion(counts, .{ .node = node });
+        bumpTreeVersion(counts, .{ .node = node }, .tree);
     }
     if (new) |counts| {
         addTo(&counts.referencing_nodes, 1, "referencing_nodes");
-        if (old != null) bumpTreeVersion(counts, .{ .node = node });
+        if (old != null) bumpTreeVersion(counts, .{ .node = node }, .tree);
     }
     if (node.parent_node != null or node.rc_flags.hosted) return;
     const holds: i64 = node.subtree_holds;

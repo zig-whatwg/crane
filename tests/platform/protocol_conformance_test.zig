@@ -784,9 +784,13 @@ const TwoNodeSource = struct {
         _ = .{ context, node };
         return .no_quirks;
     }
-    fn revision(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) u64 {
+    fn revision(context: ?*anyopaque, node: platform.LayoutNode, out: *platform.LayoutRevision) callconv(.c) void {
         _ = .{ context, node };
-        return 1;
+        out.* = .{ .tree = 1, .document = 1 };
+    }
+    fn parent(context: ?*anyopaque, node: platform.LayoutNode) callconv(.c) platform.LayoutNode {
+        _ = context;
+        return .{ .id = node.id -| 1 };
     }
     const source: platform.LayoutSource = .{
         .children = children,
@@ -799,6 +803,7 @@ const TwoNodeSource = struct {
         .viewportSize = viewportSize,
         .quirksMode = quirksMode,
         .revision = revision,
+        .parent = parent,
     };
 };
 

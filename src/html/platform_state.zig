@@ -74,6 +74,7 @@ pub fn createWith(scope: *runtime.BrowserScope, options: *const platform.Browser
     // once, before any other layout call.
     if (platform.capabilities.layout != .unsupported) {
         state.layout_source = .init(state.allocator, scope);
+        state.layout_source.?.browser = browser;
         platform.setLayoutSource(browser, state.layout_source.?.layoutSource());
     }
     return browser;
@@ -201,12 +202,26 @@ pub fn browserClockOf(realm: runtime.Context) platform.BrowserClock {
     return platform.browserClock(browser);
 }
 
-/// The platform owner installs the style provider once, at process start.
+/// The platform owner installs the style provider once, at process start,
+/// and what tells the platform's layout of a change (dom.layout_source).
 pub fn installHooks() void {
     @import("dom").style.environment_variables.install(.{
         .value = &environmentValue,
         .revision = &environmentRevision,
     });
+    dom.style.hooks.install(.{ .layout_changed = &layoutChanged });
+}
+
+/// Protocol 6.9 invalidateLayout for a laid-out document's change
+/// (dom.layout_source.changed, through dom.style.hooks): its Browser's layout lays out what the
+/// change reaches at its next read (GitHub #547).
+fn layoutChanged(document: *runtime.Instance, node: *runtime.Instance, reason: platform.InvalidationReason) void {
+    if (platform.capabilities.layout == .unsupported) {
+        return;
+    } else {
+        const browser = of(document.ctx) orelse return;
+        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(node), reason);
+    }
 }
 
 /// An unloading document cleanup step (HTML 7.5.x "unload" / "destroy a

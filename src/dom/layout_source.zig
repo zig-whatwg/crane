@@ -129,6 +129,10 @@ pub const Source = struct {
     scope: *runtime.BrowserScope,
     /// What `text` answers for a pseudo-element: valid until the next read.
     scratch: std.ArrayList(u8) = .empty,
+    /// The Browser's platform, which `revision` reads the environment's
+    /// revision from (html.platform_state sets it with the source): a
+    /// read's revision asks no supplement lookup for it.
+    browser: ?*platform.BrowserPlatform = null,
 
     /// The source of `scope`'s Browser. Its heap may not exist yet - the
     /// platform state is made as the Browser starts, the heap with its first
@@ -162,9 +166,40 @@ pub const Source = struct {
             .viewportSize = viewportSize,
             .quirksMode = quirksMode,
             .revision = revision,
+            .parent = parentOf,
         };
     }
 };
+
+// ---------------------------------------------------------------------------
+// Reporting changes (protocol 6.9 invalidateLayout; GitHub #547)
+// ---------------------------------------------------------------------------
+
+/// `node`'s change, told to its document's layout when the document is laid
+/// out (refcount's layout watch: a geometry read laid it out); nothing
+/// otherwise - a page that reads no geometry pays one bit test. The tree
+/// version's moves report through here (refcount.bumpTreeVersion), and so
+/// do the style changes the style engine narrows to elements
+/// (style/invalidation.zig, style/engine.zig): each a node and why, the
+/// layout reading what changed again when it next lays out.
+pub fn changed(node: *Instance, reason: platform.InvalidationReason) void {
+    const base = bridge.getNodeBase(node) orelse return;
+    const document_base = if (base.node_type == NodeBase.DOCUMENT_NODE) base else base.getNodeDocument() orelse return;
+    const document = document_base.registeredInstance() orelse return;
+    if (!refcount.layoutWatched(document)) return;
+    const send = style_hooks.layoutChanged() orelse return;
+    send(document, node, reason);
+}
+
+/// `changed` for a node the caller has as a NodeBase.
+pub fn changedNode(node: *NodeBase, reason: platform.InvalidationReason) void {
+    const document_base = if (node.node_type == NodeBase.DOCUMENT_NODE) node else node.getNodeDocument() orelse return;
+    const document = document_base.registeredInstance() orelse return;
+    if (!refcount.layoutWatched(document)) return;
+    const instance = node.registeredInstance() orelse return;
+    const send = style_hooks.layoutChanged() orelse return;
+    send(document, instance, reason);
+}
 
 fn sourceOf(context: ?*anyopaque) *Source {
     return @ptrCast(@alignCast(context.?));
@@ -355,34 +390,98 @@ fn quirksMode(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Quirks
     };
 }
 
-/// The document's layout input revision (geo-design 3): its DOM tree
-/// version, which every mutation moves; its style engine's generation,
-/// sheets and slot versions, which a style sheet, a media query or a slot
-/// assignment moves, and the dynamic state changes its invalidation handled
-/// (:hover, :focus); its environment revision; and the viewport. An image's
-/// natural size arriving reaches the renderer by invalidateLayout.
-fn revision(context: ?*anyopaque, id: LayoutNode) callconv(.c) u64 {
-    const resolved = sourceOf(context).resolveId(id) orelse return 0;
+/// The document's layout input revision (geo-design 3; GitHub #547), in two
+/// parts. `tree`: its DOM tree version, which every mutation moves - and
+/// while the document is laid out each mutation is reported as it happens
+/// (`changed`). `document`: what may change any box and is reported by no
+/// node - its style engine's generation and sheets version (a style sheet,
+/// a media query, a font), its slot version (an assignment the style
+/// invalidation could not narrow), its style tree version (a mutation the
+/// style invalidation left to the whole document: StyleEngine.
+/// styleTreeVersion, the tree version less the changes it handled), its
+/// environment revision, and the viewport. A style change the invalidation
+/// narrowed moves neither: each element it reaches is reported (`changed`).
+fn revision(context: ?*anyopaque, id: LayoutNode, out: *platform.LayoutRevision) callconv(.c) void {
+    out.* = .{};
+    const resolved = sourceOf(context).resolveId(id) orelse return;
     const document = resolved.node;
-    var hash = std.hash.Wyhash.init(0x6c61796f7574);
-    const tree = refcount.treeVersion(document) orelse 0;
-    hash.update(std.mem.asBytes(&tree));
+    out.tree = refcount.treeVersion(document) orelse 0;
+    var mix: u64 = 0x6c61796f7574;
     if (style_hooks.engineOf(document)) |engine| {
-        const generation = engine.generation;
-        const sheets = engine.sheets_version;
-        const slot_version = engine.slotVersion();
-        const states = engine.dynamicStateChanges();
-        hash.update(std.mem.asBytes(&generation));
-        hash.update(std.mem.asBytes(&sheets));
-        hash.update(std.mem.asBytes(&slot_version));
-        hash.update(std.mem.asBytes(&states));
+        mix = combine(mix, engine.styleTreeVersionFrom(out.tree));
+        mix = combine(mix, engine.generation);
+        mix = combine(mix, engine.sheets_version);
+        mix = combine(mix, engine.slotVersion());
+    } else {
+        // No style engine: no change is narrowed.
+        mix = combine(mix, out.tree);
     }
-    const environment = style_hooks.environmentRevision(document);
-    hash.update(std.mem.asBytes(&environment));
-    const media = style_hooks.mediaValues(document);
-    hash.update(std.mem.asBytes(&media.width));
-    hash.update(std.mem.asBytes(&media.height));
-    return hash.final() | 1;
+    const source = sourceOf(context);
+    const environment = if (source.browser) |browser| platform.cssEnvironmentRevision(browser, tabOf(document)) else style_hooks.environmentRevision(document);
+    mix = combine(mix, environment);
+    // The viewport: innerWidth and innerHeight, what the media values'
+    // width and height are (viewportSize) - read alone, not through the
+    // whole media environment (preferences, the screen, the host's
+    // overrides), which no box reads and every read would pay for.
+    const width, const height = innerSize(document);
+    mix = combine(mix, @as(u32, @bitCast(width)));
+    mix = combine(mix, @as(u32, @bitCast(height)));
+    out.document = mix;
+}
+
+/// The tab `document`'s realm is of (0: none), as html.platform_state.tabOf.
+fn tabOf(document: *runtime.Instance) platform.TabId {
+    const tab = runtime.TabScope.ofRealm(document.ctx) orelse return 0;
+    return tab.id;
+}
+
+/// The viewport of `document`'s Window, in CSS px; 0 x 0 with none.
+fn innerSize(document: *runtime.Instance) struct { i32, i32 } {
+    const window = (interfaces.Document.get_defaultView(document) catch null) orelse return .{ 0, 0 };
+    return .{ interfaces.Window.get_innerWidth(window) catch 0, interfaces.Window.get_innerHeight(window) catch 0 };
+}
+
+/// One more number into a revision: a multiply-xorshift step, so a move of
+/// any one number moves the result.
+fn combine(hash: u64, value: u64) u64 {
+    var h = (hash ^ value) *% 0x9E3779B97F4A7C15;
+    h ^= h >> 29;
+    return h;
+}
+
+/// The flat-tree parent of `id` (DOM 4.2.2.3, CSS Scoping 3), as `children`
+/// lists the children: a slotted node's slot, a shadow root's top nodes'
+/// host, a pseudo-element box's element, the root element's document; none
+/// for a light child of a shadow host that no slot takes, for a slot's
+/// fallback while it has assigned nodes, and for a detached tree's root.
+fn parentOf(context: ?*anyopaque, id: LayoutNode) callconv(.c) LayoutNode {
+    const resolved = sourceOf(context).resolveId(id) orelse return .none;
+    if (resolved.pseudo != .none) return idOf(resolved.node, .none);
+    const base = bridge.getNodeBase(resolved.node) orelse return .none;
+    // A shadow root stands for its host's flat-tree children: what changes
+    // its children changes the host's.
+    if (base.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE) {
+        if (resolved.node.stateAs(interfaces.ShadowRoot.State) == null) return .none;
+        const host = interfaces.ShadowRoot.get_host(resolved.node) catch return .none;
+        return idOf(host, .none);
+    }
+    if (slots.slottable(base)) |slottable| if (slottable.state.assignedSlot()) |slot| return nodeId(a11y.instance(slot));
+    const up = base.parent_node orelse return .none;
+    switch (up.node_type) {
+        NodeBase.DOCUMENT_NODE => return nodeId(a11y.instance(up)),
+        NodeBase.ELEMENT_NODE => {
+            if (up.is_shadow_host) return .none;
+            if (slotted(up) != null) return .none;
+            return nodeId(a11y.instance(up));
+        },
+        NodeBase.DOCUMENT_FRAGMENT_NODE => {
+            const root = a11y.instance(up) orelse return .none;
+            if (root.stateAs(interfaces.ShadowRoot.State) == null) return .none;
+            const host = interfaces.ShadowRoot.get_host(root) catch return .none;
+            return idOf(host, .none);
+        },
+        else => return .none,
+    }
 }
 
 // ---------------------------------------------------------------------------

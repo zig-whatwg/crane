@@ -22,7 +22,7 @@
 //! element did not become interactive within the configured timeout." The
 //! geometry-bound differences - pointer-events: none refused rather than
 //! clicked through, overlays, coordinates, scrolling - are the differential's
-//! expected differences (rulings (b) and (c)); README.md's "Element input" says
+//! expected differences (rulings (b) and (c)); docs/mcp.md's "Element input" says
 //! what an agent sees.
 
 const std = @import("std");

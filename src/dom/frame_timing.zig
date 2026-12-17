@@ -359,11 +359,34 @@ pub const State = struct {
     completed: std.ArrayListUnmanaged(CompletedFrame) = .empty,
     /// The last pending script's serial (`nextScriptSerial`).
     script_serial: u32 = 0,
+    /// The Browser's clock - its event loop's (update_the_rendering.
+    /// loopClock), which its window realms' HR-Time reads - taken when the
+    /// first frame timing info is made (`takeClock`). Every Long Animation
+    /// Frames moment is on it: "the unsafe shared current time" is the
+    /// relevant global's, and its relative times are made against a time
+    /// origin on that clock (GH #573: the process clock was read instead,
+    /// so on the testing platform's virtual clock an entry mixed two
+    /// clocks and a frame was long only in real time). On darwin and linux
+    /// it is the process clock.
+    clock: platform.BrowserClock = .real,
+    clock_taken: bool = false,
 
     const max_completed: usize = 64;
 
     pub fn init(allocator: Allocator) State {
         return .{ .allocator = allocator };
+    }
+
+    /// The Browser's clock, from `realm`'s event loop, once.
+    fn takeClock(self: *State, realm: runtime.Context) void {
+        if (self.clock_taken) return;
+        self.clock = update_the_rendering.loopClock(realm);
+        self.clock_taken = true;
+    }
+
+    /// The unsafe shared current time on the Browser's clock (ns).
+    pub fn nowNs(self: *const State) i64 {
+        return @intCast(self.clock.monotonicNow().ns);
     }
 
     pub fn deinit(self: *State) void {
@@ -485,6 +508,7 @@ pub fn recordTaskStartTimeFound(document: *Instance, unsafe_task_start_ns: i64) 
 
     const scope = runtime.BrowserScope.ofInstance(root);
     const state = scope.table(.frame_timing, State) catch return null;
+    state.takeClock(root.ctx);
     state.pruneDead();
 
     // 4. If root's current frame timing info is null, set it to a new frame
@@ -633,7 +657,7 @@ pub fn recordRenderingTime(document: *Instance, frame: update_the_rendering.Fram
 
     // 5-6. Compute frameDuration between relative high resolution time of
     //      timingInfo.start_time and current high resolution time.
-    const now_ns: i64 = @intCast(platform.monotonicNow().ns);
+    const now_ns = state.nowNs();
     const start_ms = relativeMs(root.ctx, info.start_time_ns);
     const now_ms = relativeMs(root.ctx, now_ns);
     const frame_duration_ms = now_ms - start_ms;
@@ -704,7 +728,7 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
     // Step 2: Let paintTimingInfo be a new paint timing info whose rendering
     // update end time is the current high resolution time given document's
     // relevant global object (and presentation_time = null).
-    const now_ns: i64 = @intCast(platform.monotonicNow().ns);
+    const now_ns = state.nowNs();
     const paint_timing_info: PaintTimingInfo = .{
         .rendering_update_end_time = relativeMs(document.ctx, now_ns),
         .presentation_time = null,
@@ -972,6 +996,16 @@ pub fn windowAttribution(entry_window: *Instance, script_window: ?same_object.Li
     // The same top-level traversable: "same-page".
     if (topWindowOf(entry_window) == topWindowOf(window)) return .same_page;
     return .other;
+}
+
+/// The unsafe shared current time for Long Animation Frames given
+/// `document` (ns): on its Browser's clock (State.clock) - the one its
+/// relevant global's HR-Time reads - never the process clock (GH #573).
+pub fn nowNs(document: *Instance) i64 {
+    if (runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State)) |state| {
+        if (state.clock_taken) return state.nowNs();
+    }
+    return @intCast(update_the_rendering.loopClock(document.ctx).monotonicNow().ns);
 }
 
 /// The rendering task began for `document` (browser/rendering.zig, after
