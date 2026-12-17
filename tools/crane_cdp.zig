@@ -361,8 +361,9 @@ fn propertyValue(w: *Io.Writer, prop: json.Value) Io.Writer.Error!void {
 fn previewPrimitive(w: *Io.Writer, p: json.Value) Io.Writer.Error!void {
     const t = str(get(p, "type")) orelse "undefined";
     const description = str(get(p, "description")) orelse "";
+    const subtype: []const u8 = str(get(p, "subtype")) orelse "";
     if (std.mem.eql(u8, t, "string")) return quoted(w, description);
-    if (std.mem.eql(u8, t, "object") and get(p, "properties") != null and (str(get(p, "subtype")) orelse "").len == 0) return preview(w, p, description);
+    if (std.mem.eql(u8, t, "object") and get(p, "properties") != null and subtype.len == 0) return preview(w, p, description);
     return w.writeAll(description);
 }
 
