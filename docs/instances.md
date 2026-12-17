@@ -59,7 +59,7 @@ A Browser reserves its heap at start (`BrowserConfig.general_memory = .crane`, f
 platform's `GeneralMemoryPolicy`; embedders may opt into `.host`); unit tests and the standalone
 scope reserve at first object. The window agent's event loop drives the task-scoped quarantine
 (512 KiB production, 8 MiB bug-finding) and idle span decommit (1 s for node/state spans, 200 ms
-for general and satellite spans). Observability (batch C): `--memory-map` in `repl` and `gc_bench`
+for general and satellite spans). Observability (batch C): `--memory-map` in `gc_bench`
 (`src/browser/memory_map.zig`), 4-partition columns in `gc_bench`, `standalone_heap_*` counters in
 the test runner, tooling `AllocObserver` / Darwin `malloc_logger` callouts (`-Dheap-alloc-log`, no
 `malloc_zone_t`), and lint ratchets (`lint-direct-allocator`, `lint-pointer-align`,
@@ -260,7 +260,7 @@ reaches a Profile's worker outlives its maker's Browser. B6a-2: the service work
 Profile's (`Manager.adoptScope` at `Profile.create`): one registration map, job queue and set of running
 workers for every Browser of it, hearing the Profile's own cookie change listeners; a job's fetch client
 and a page's message to a worker are the manager's memory. A Browser with no Profile keeps both managers
-of its own, as before. The repl console, crane and MCP make the default Profile by one rule
+of its own, as before. crane and MCP make the default Profile by one rule
 (`browser_cli.defaultProfile`: a renderer limit above 1, the default).
 
 Each Browser of a Profile has a **cache of the Profile's heap** (GH #413, `BrowserScope.profile_cache`):
