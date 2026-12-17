@@ -65,8 +65,8 @@ pub const Revision = struct {
 };
 
 pub const links = struct {
-    pub const crane = "https://github.com/zig-whatwg/crane";
-    pub const wpt_fork = "https://github.com/zig-whatwg/wpt";
+    pub const crane = "https://github.com/crane-casa/crane";
+    pub const wpt_fork = "https://github.com/crane-casa/wpt";
     pub const wpt_upstream = "https://github.com/web-platform-tests/wpt";
     pub const wpt_docs = "https://web-platform-tests.org/";
 };
@@ -235,7 +235,7 @@ pub const Site = struct {
         return if (s.history.len > 0) s.history[s.history.len - 1] else .{};
     }
 
-    /// The site's own path ("/crane/" for https://zig-whatwg.github.io/crane/):
+    /// The site's own path ("/crane/" for https://crane-casa.github.io/crane/):
     /// 404.html is served at every missing address, so it names its assets from it.
     pub fn basePath(s: *const Site) []const u8 {
         const scheme = std.mem.indexOf(u8, s.site_url, "://") orelse return "/";

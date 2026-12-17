@@ -55,14 +55,14 @@
         // Apache-2.0 (THIRD_PARTY_NOTICES.md). The archive
         // boringssl.googlesource.com serves for that commit (the host
         // Chromium's DEPS fetches it from), mirrored byte for byte as a
-        // release asset of zig-whatwg/boringssl (GitHub #209: a 503 from
+        // release asset of crane-casa/boringssl (GitHub #209: a 503 from
         // googlesource failed a cold build). It has no top directory: the
         // build's fetch of GitHub's codeload tarball of the same commit kept
         // its top directory and hashed differently (N-V-__8AACkfeA4A-cu7...,
         // against this content hash, which `zig fetch` gives for the mirror
         // and for googlesource's own URL).
         .boringssl = .{
-            .url = "https://github.com/zig-whatwg/boringssl/releases/download/source-5b83e5d1abf0/boringssl-5b83e5d1abf0ae0033ae52ab579d906b67633b2c.tar.gz",
+            .url = "https://github.com/crane-casa/boringssl/releases/download/source-5b83e5d1abf0/boringssl-5b83e5d1abf0ae0033ae52ab579d906b67633b2c.tar.gz",
             .hash = "N-V-__8AACkfeA4Xius8UCnAnXfFZCrMmxzpwfxvtqGJRrpI",
             .lazy = true,
         },
@@ -72,7 +72,7 @@
             .lazy = true,
         },
         // libcurl - HTTP client library for Fetch network requests. Crane's
-        // fork, zig-whatwg/curl branch crane/8.18.0-boringssl1-net2-h2 (its
+        // fork, crane-casa/curl branch crane/8.18.0-boringssl1-net2-h2 (its
         // e3e1c4a9 drops the package's lazy brotli dependency, whose
         // github.com/hexops/brotli is gone: GitHub #230): curl
         // 8.18.0 with the Zig packaging of allyourcodebase/curl 5184bb9
@@ -88,7 +88,7 @@
         // CURLOPT_HTTP1_CONNECTION_IN_PLACE; queue 248-H2). Drafted for
         // upstream curl (THIRD_PARTY_NOTICES.md).
         .curl = .{
-            .url = "git+https://github.com/zig-whatwg/curl#e3e1c4a9cfc99bfc54a35715405b5578f7c012b7",
+            .url = "git+https://github.com/crane-casa/curl#e3e1c4a9cfc99bfc54a35715405b5578f7c012b7",
             .hash = "curl-8.18.0-mFDAWAhnYAC7ZzbpDVPXgQLWJs4eNACAmLg5qkL0AmYJ",
             .lazy = true, // Only fetch when fetch module is used
         },
@@ -103,7 +103,7 @@
             .lazy = true,
         },
         // nghttp2 - HTTP/2 for libcurl and the WebSocket transport. Crane's
-        // fork, zig-whatwg/nghttp2 branch crane/1.70.0: nghttp2 1.70.0 (tag
+        // fork, crane-casa/nghttp2 branch crane/1.70.0: nghttp2 1.70.0 (tag
         // v1.70.0) with nghttp2_option_set_send_rfc7540_priorities - a
         // request's HEADERS frame carries its priority fields again, as
         // Chrome's do - and the HPACK decoder's limit raised when a larger
@@ -112,7 +112,7 @@
         // by kit/curl's curl_build.zig (buildNghttp2, lib/ only). Never a
         // system library.
         .nghttp2 = .{
-            .url = "git+https://github.com/zig-whatwg/nghttp2#c62429a6f83c576c5ff46d31ec69dea6ecb7d214",
+            .url = "git+https://github.com/crane-casa/nghttp2#c62429a6f83c576c5ff46d31ec69dea6ecb7d214",
             .hash = "N-V-__8AAOFqWQAdv4MfVRJMjWlFR8mBKl15fT42wMqOhCyH",
             .lazy = true,
         },

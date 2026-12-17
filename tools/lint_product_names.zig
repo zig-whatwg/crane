@@ -1,7 +1,8 @@
 //! lint-product-names: Crane's public names say crane, never whatwg.
 //!
-//! The project began as "whatwg" (the zig-whatwg organization's first
-//! repository), and its public surface kept that name after it became Crane:
+//! The project began as "whatwg" (the first repository of the GitHub
+//! organization then named zig-whatwg, crane-casa since 2026-12-17), and its
+//! public surface kept that name after it became Crane:
 //! C headers include/whatwg*.h, the libraries libwhatwg and libwhatwg_full,
 //! 48 exported whatwg_* functions, the Swift (WhatWG) and Kotlin (com.whatwg)
 //! bindings and the build's `whatwg` module. GitHub #519 renamed them to
@@ -29,9 +30,13 @@
 //!
 //! Every match is case-insensitive (whatwg, WhatWG, WHATWG). Not product
 //! names, so never flagged: the standards body's web addresses ("whatwg.org",
-//! as in https://html.spec.whatwg.org/) and the GitHub organization
-//! ("zig-whatwg"), wherever they appear; prose (comments, Markdown); a step's
-//! description; a string that is no name (an embedded script). Not scanned:
+//! as in https://html.spec.whatwg.org/), wherever they appear; prose
+//! (comments, Markdown); a step's description; a string that is no name (an
+//! embedded script). The GitHub organization's old name, "zig-whatwg", is
+//! flagged like any other spelling since the organization became crane-casa
+//! (2026-12-17): in code it is a stale address, which GitHub redirects only
+//! until another account takes the name, while prose that records the old
+//! name (a lesson, a comment quoting an old URL) is never scanned. Not scanned:
 //! a directory whose name starts with "." (a tool's state - SwiftPM's
 //! .swiftpm, Gradle's .gradle) and xcuserdata (a developer's Xcode state).
 //!
@@ -80,15 +85,13 @@ const tree_roots = [_][]const u8{ "include", "bindings", "examples", "tests/c_ab
 const export_roots = [_][]const u8{ "src", "tests/c_abi", "examples" };
 
 /// Where an unflagged spelling of the old name starts, or null: the first
-/// case-insensitive "whatwg" in `text` that is not part of "whatwg.org" or
-/// "zig-whatwg".
+/// case-insensitive "whatwg" in `text` that is not part of "whatwg.org".
 pub fn productName(text: []const u8) ?usize {
     var from: usize = 0;
     while (std.ascii.findIgnoreCasePos(text, from, old_name)) |at| {
         from = at + old_name.len;
         const web_address = std.ascii.startsWithIgnoreCase(text[at..], old_name ++ ".org");
-        const organization = at >= 4 and std.ascii.startsWithIgnoreCase(text[at - 4 ..], "zig-" ++ old_name);
-        if (!web_address and !organization) return at;
+        if (!web_address) return at;
     }
     return null;
 }
@@ -360,7 +363,7 @@ const Report = struct {
         if (s.kind == .path) {
             try r.out.print("{s}: error: {s} - Crane's names are crane / Crane (GitHub #519)\n", .{ path, s.kind.describe() });
         } else {
-            try r.out.print("{s}:{d}:{d}: error: {s} holds \"whatwg\": {s} - Crane's names are crane / Crane (GitHub #519; whatwg stays only in whatwg.org addresses and the zig-whatwg organization)\n", .{ path, s.line, s.column, s.kind.describe(), s.text });
+            try r.out.print("{s}:{d}:{d}: error: {s} holds \"whatwg\": {s} - Crane's names are crane / Crane (GitHub #519; whatwg stays only in whatwg.org addresses; the organization is crane-casa)\n", .{ path, s.line, s.column, s.kind.describe(), s.text });
         }
     }
 };
@@ -491,14 +494,19 @@ pub fn main(init: std.process.Init) !void {
 
 const testing = std.testing;
 
-test "the old name in any case is found; the standards body's addresses and the organization are not" {
+test "the old name in any case is found, the old organization's too; the standards body's addresses are not" {
     try testing.expectEqual(@as(?usize, 0), productName("whatwg_platform_create"));
     try testing.expectEqual(@as(?usize, 7), productName("import WhatWG"));
     try testing.expectEqual(@as(?usize, 1), productName("CWhatWG.xcframework"));
     try testing.expectEqual(@as(?usize, 0), productName("WHATWG_CAP_TIMER"));
     try testing.expectEqual(@as(?usize, null), productName("https://html.spec.whatwg.org/multipage/"));
-    try testing.expectEqual(@as(?usize, null), productName("https://github.com/zig-whatwg/crane"));
-    try testing.expectEqual(@as(?usize, null), productName("zig-whatwg.github.io/crane"));
+    // The organization is crane-casa since 2026-12-17: zig-whatwg in code or
+    // a string is a stale address (GitHub redirects it only until another
+    // account takes the name), so it fails like any other spelling.
+    try testing.expectEqual(@as(?usize, 23), productName("https://github.com/zig-whatwg/crane"));
+    try testing.expectEqual(@as(?usize, 4), productName("zig-whatwg.github.io/crane"));
+    try testing.expectEqual(@as(?usize, null), productName("https://github.com/crane-casa/crane"));
+    try testing.expectEqual(@as(?usize, null), productName("crane-casa.github.io/crane"));
     try testing.expectEqual(@as(?usize, null), productName("crane_platform_create"));
     // An address first, then a name on the same line: the name is found.
     try testing.expectEqual(@as(?usize, 30), productName("\"https://dom.spec.whatwg.org\" whatwg"));
@@ -678,7 +686,9 @@ test "check reports each kind with its place, and nothing for a tree that says c
     var clean = testing.tmpDir(.{});
     defer clean.cleanup();
     try clean.dir.createDirPath(io, "include");
-    try clean.dir.writeFile(io, .{ .sub_path = "include/crane_platform.h", .data = "/* WHATWG */\nint crane_platform_create(void); /* https://zig-whatwg.github.io/crane/ */\n" });
+    // Prose keeps history readable: a comment may still name the old
+    // organization; the code names the new one.
+    try clean.dir.writeFile(io, .{ .sub_path = "include/crane_platform.h", .data = "/* WHATWG */\nint crane_platform_create(void); /* was https://zig-whatwg.github.io/crane/ */\nstatic const char *crane_home = \"https://github.com/crane-casa/crane\";\n" });
     var w2: std.Io.Writer = .fixed(&buf);
     try testing.expectEqual(@as(usize, 0), try check(io, testing.allocator, clean.dir, &w2));
 }
