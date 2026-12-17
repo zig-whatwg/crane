@@ -130,7 +130,9 @@ fn queueUpdate(instance: *runtime.Instance) void {
     };
     internal.queued = Queued.of(document);
     dom.document_lifecycle.delayLoadEvent(document);
-    loop.queueMicrotask(.{ .callback = UpdateMicrotask.run, .context = context });
+    // On the element's window agent's queue (Microtask.realm): a host's DOM
+    // edit or the parser queues it outside any script (lane bfh1).
+    loop.queueMicrotask(.{ .callback = UpdateMicrotask.run, .context = context, .realm = instance.ctx });
 }
 
 /// A queued update's microtask: the element, checked by slab generation.

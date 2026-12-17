@@ -2314,7 +2314,16 @@ pub const EventLoop = struct {
         };
         queued.* = .{ .task = task, .allocator = self.allocator, .list = &self.microtasks };
         queued.link();
-        engine.queueMicrotask(self.agent, QueuedMicrotask.run, queued) catch |err| {
+        // [window_agent_microtask_queues] A native step's microtask joins its
+        // relevant realm's window agent's queue (Microtask.realm), which no
+        // realm need be current to name - outside script none is, since every
+        // realm is entered per call (lane bfh1, [ruling bfh1-6]); one script
+        // queues joins the current realm's.
+        const queued_in: engine.Error!void = if (task.realm) |realm|
+            engine.queueAgentMicrotask(@ptrCast(@alignCast(realm)), QueuedMicrotask.run, queued)
+        else
+            engine.queueMicrotask(self.agent, QueuedMicrotask.run, queued);
+        queued_in catch |err| {
             queued.unlink();
             self.allocator.destroy(queued);
             std.log.err("event loop: a microtask was not queued: {}", .{err});
