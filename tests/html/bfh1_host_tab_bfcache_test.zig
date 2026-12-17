@@ -25,12 +25,14 @@ const http = @import("module1_http_server.zig");
 const Browser = browser_mod.Browser;
 const BackForwardCache = browser_mod.back_forward_cache.BackForwardCache;
 
-/// A page that logs its page transition events and counts its loads.
+/// A page that logs its page transition events and popstate, and counts
+/// its loads.
 fn page(comptime title: []const u8) []const u8 {
     return "<!doctype html><title>" ++ title ++ "</title><script>" ++
         "var log = []; var loads = (globalThis.loads || 0) + 1;" ++
         "addEventListener('pageshow', e => log.push('pageshow:' + e.persisted));" ++
         "addEventListener('pagehide', e => log.push('pagehide:' + e.persisted));" ++
+        "addEventListener('popstate', () => log.push('popstate'));" ++
         "</script>";
 }
 
@@ -199,17 +201,18 @@ test "closing one tab, or replacing the first page, leaves another tab's cached 
     try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
 }
 
-/// The document of /a, kept, is shown again at `entry`'s URL: the realm it
-/// had, pageshow persisted, and its location and URL the entry's (HTML
-/// "update document for history step application": the document's URL is
-/// the target entry's) - not the URL it was left at ([ruling bfh1-15]:
-/// Firefox 162 keeps that one; lane bfh1's probe,
+/// The document of /a, kept, is shown again at the entry /a.html, not the
+/// one it was left from (/a.html?p): the realm it had; its latest entry
+/// becomes the target ("update document for history step application" step
+/// 7: popstate) before it is reactivated (step 10: pageshow persisted); and
+/// its location and URL are the entry's - not the URL it was left at
+/// ([ruling bfh1-15]: Firefox 162 keeps that one; lane bfh1's probe,
 /// wpt-results/lanes/bfh1/evidence/cdp-restore-probe/result-entries-webdriver-3.txt).
 fn expectAShownAgain(fixture: *Fixture, bc: *html.BrowsingContext, realm_a: runtime.Context) !void {
     try fixture.waitFor(bc, "/a.html");
     try testing.expectEqual(realm_a, activeRealm(bc).?);
     try expectIn(realm_a, "String(loads)", "1");
-    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,popstate,pageshow:true");
     try expectIn(realm_a, "location.pathname + location.search + ' ' + new URL(document.URL).pathname + new URL(document.URL).search", "/a.html /a.html");
 }
 

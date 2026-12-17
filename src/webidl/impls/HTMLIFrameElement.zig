@@ -9708,6 +9708,12 @@ const KeptRecord = struct {
     /// handed over by `storeKeptPage`: KeptPage.frames borrows `frames`.
     frames: std.ArrayListUnmanaged(dom_module.bfcache.KeptFrame) = .empty,
     parked: std.ArrayListUnmanaged(*html_core.BrowsingContext) = .empty,
+    /// The page's latest entry (HTML "latest entry"): the session history
+    /// entry it was left from - its navigable's active entry as it is kept
+    /// (`storeKeptPage`), or the entry a traversal away from it left
+    /// (`restoreFromBfcache`). 0 when not known. Shown again at another entry
+    /// of its document state, it takes that entry's URL and state.
+    latest_entry_id: u64 = 0,
 
     /// The integration's record as it is now, copied; null out of memory.
     fn capture(integration: *IFrameIntegration) ?*KeptRecord {
@@ -9783,6 +9789,14 @@ fn storeKeptPage(integration: *IFrameIntegration, kept_in: KeptDocument, realm: 
     kept.parked = .empty;
     const history = bc.joint_history;
     const state = if (history) |h| h.documentStateOf(@ptrCast(kept.document)) else null;
+    // Left by a navigation, the page's latest entry is its navigable's
+    // active one still: the new document's entry is not made until the
+    // navigation is finalized, after this commit.
+    if (record.latest_entry_id == 0) {
+        if (history) |h| if (h.activeEntry(bc.id)) |active| {
+            record.latest_entry_id = active.id;
+        };
+    }
     const page: dom_module.bfcache.KeptPage = .{
         .traversable = @ptrCast(bc),
         .document_state = state orelse 0,
@@ -10141,6 +10155,7 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
     // webdriver.sh, result-entries-webdriver-3.txt).
     const page = dom_module.bfcache.take(@ptrCast(bc), target_document) orelse return false;
     const record: *KeptRecord = @ptrCast(@alignCast(page.data));
+    const latest_entry_id = record.latest_entry_id;
 
     // Script runs below (pageswap, pagehide): the integration stays.
     integration.busy += 1;
@@ -10197,6 +10212,8 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
 
     if (leaving_realm) |realm| {
         if (kept) |leaving| {
+            // The traversal left it from the entry it showed.
+            if (leaving_record) |kept_record| kept_record.latest_entry_id = from_entry_id;
             if (leaving_record) |kept_record| storeKeptPage(integration, leaving, realm, kept_record) else destroyKeptDocumentAndRealm(integration, leaving, realm);
         } else {
             // Not kept: its document was destroyed by its unload. Its
@@ -10209,6 +10226,23 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
         }
     }
 
+    // "Update document for history step application" step 7: shown again at
+    // an entry that is not its latest one - another entry of its document
+    // state ([ruling bfh1-14]) - the document's latest entry becomes the
+    // target: its URL and history state are the entry's, the navigation API
+    // moves, popstate fires, and hashchange when the fragment changed
+    // (dom.history_traversal.updateSameDocument, History's same-document
+    // traversal) - before the reactivation, step 10. Its location and URL
+    // read the target entry's ([ruling bfh1-15]; Firefox 162 keeps the URL
+    // it was left at).
+    if (latest_entry_id != 0 and latest_entry_id != entry_id) {
+        if (history.entryById(entry_id)) |target| {
+            if (interfaces.Document.get_URL(page.document)) |old_url| {
+                defer page.document.ctx.allocator.free(old_url);
+                dom_module.history_traversal.updateSameDocument(bc, old_url, target);
+            } else |_| {}
+        }
+    }
     // "Update document for history step application" step 7: the navigation
     // API's activation, a traverse from the entry the traversal left.
     const previous = if (history.entryById(from_entry_id)) |from| history.snapshot(from) catch null else null;
