@@ -22,11 +22,12 @@ const text_metrics = @import("text_metrics.zig");
 
 const Box = box_tree.Box;
 
-/// The used content size of replaced `box`, given its containing block.
-/// `border_extra_h`/`_v`: what box-sizing: border-box takes off a size.
-pub fn contentSize(box: *const Box, cb_width: f64, cb_height: ?f64, extra_h: f64, extra_v: f64, block_level: bool) struct { f64, f64 } {
+/// The used content size of replaced `box`, given its containing block and
+/// its own natural size (Tree.naturals; null: none). `border_extra_h`/`_v`:
+/// what box-sizing: border-box takes off a size.
+pub fn contentSize(box: *const Box, own: ?platform.NaturalSize, cb_width: f64, cb_height: ?f64, extra_h: f64, extra_v: f64, block_level: bool) struct { f64, f64 } {
     const style = box.style;
-    const natural = naturalOf(box);
+    const natural = naturalOf(box, own);
     var ratio: ?f64 = if (natural.ratio > 0) natural.ratio else if (natural.has_width and natural.has_height and natural.height > 0) natural.width / natural.height else null;
     if (style.aspect_ratio > 0 and !(style.aspect_ratio_auto and ratio != null)) ratio = style.aspect_ratio;
     const specified_w = style_mod.contentSize(style, style.width, cb_width, extra_h);
@@ -64,10 +65,10 @@ pub fn contentSize(box: *const Box, cb_width: f64, cb_height: ?f64, extra_h: f64
 /// The natural size a replaced element is sized from: its own (an image's
 /// decoded size, a canvas's bitmap) or HTML's and Chrome's defaults for the
 /// kind.
-pub fn naturalOf(box: *const Box) platform.NaturalSize {
+pub fn naturalOf(box: *const Box, own: ?platform.NaturalSize) platform.NaturalSize {
     const font = text_metrics.Font.of(box.style);
     const line = style_mod.lineHeight(box.style, font);
-    const natural: platform.NaturalSize = if (box.natural) |own| own.* else .{};
+    const natural: platform.NaturalSize = own orelse .{};
     return switch (box.replaced) {
         .no => .{},
         .image, .image_input => if (natural.has_width or natural.has_height or natural.ratio > 0) natural else .{ .has_width = true, .has_height = true },
@@ -83,7 +84,9 @@ pub fn naturalOf(box: *const Box) platform.NaturalSize {
             break :blk sized(natural.width * mono.advance('0') + 15, natural.height * line);
         },
         .select => blk: {
-            const label = if (box.text.len > 0) font.width(box.text) else 0;
+            // The selected option's label is not measured (APPROXIMATION):
+            // the button's room alone.
+            const label: f64 = 0;
             const rows = natural.height;
             break :blk sized(label + 24, if (rows > 1) rows * line else line);
         },
@@ -104,23 +107,23 @@ const testing = std.testing;
 test "an image with only a natural size is that size; with a width, the ratio sets the height" {
     var style: platform.LayoutStyle = .{};
     const natural: platform.NaturalSize = .{ .has_width = true, .has_height = true, .width = 200, .height = 100 };
-    var box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .image, .natural = &natural };
-    try testing.expectEqual(@as(f64, 200), contentSize(&box, 800, null, 0, 0, false)[0]);
-    try testing.expectEqual(@as(f64, 100), contentSize(&box, 800, null, 0, 0, false)[1]);
+    var box: Box = .{ .node = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .image };
+    try testing.expectEqual(@as(f64, 200), contentSize(&box, natural, 800, null, 0, 0, false)[0]);
+    try testing.expectEqual(@as(f64, 100), contentSize(&box, natural, 800, null, 0, 0, false)[1]);
     style.width = platform.LayoutLength.fixed(50);
-    try testing.expectEqual(@as(f64, 25), contentSize(&box, 800, null, 0, 0, false)[1]);
+    try testing.expectEqual(@as(f64, 25), contentSize(&box, natural, 800, null, 0, 0, false)[1]);
     style.width = platform.LayoutLength.percentage(50);
-    try testing.expectEqual(@as(f64, 400), contentSize(&box, 800, null, 0, 0, false)[0]);
+    try testing.expectEqual(@as(f64, 400), contentSize(&box, natural, 800, null, 0, 0, false)[0]);
     box.replaced = .iframe;
     style.width = .{};
-    try testing.expectEqual(@as(f64, 300), contentSize(&box, 800, null, 0, 0, false)[0]);
-    try testing.expectEqual(@as(f64, 150), contentSize(&box, 800, null, 0, 0, false)[1]);
+    try testing.expectEqual(@as(f64, 300), contentSize(&box, natural, 800, null, 0, 0, false)[0]);
+    try testing.expectEqual(@as(f64, 150), contentSize(&box, natural, 800, null, 0, 0, false)[1]);
 }
 
 test "a text field of size 20 at 13.33px is Chrome's 177px of content" {
     var style: platform.LayoutStyle = .{};
     style.font_size = 13.333333;
     const natural: platform.NaturalSize = .{ .width = 20 };
-    const box: Box = .{ .node = .none, .element = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .text_input, .natural = &natural };
-    try testing.expectApproxEqAbs(@as(f64, 177), contentSize(&box, 800, null, 0, 0, false)[0], 0.5);
+    const box: Box = .{ .node = .none, .node_kind = .element, .kind = .atomic_inline, .style = &style, .replaced = .text_input };
+    try testing.expectApproxEqAbs(@as(f64, 177), contentSize(&box, natural, 800, null, 0, 0, false)[0], 0.5);
 }
