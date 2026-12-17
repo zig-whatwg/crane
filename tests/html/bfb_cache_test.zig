@@ -125,6 +125,21 @@ const Fixture = struct {
         _ = try self.browser.runEventLoopBlocking(ms);
     }
 
+    /// Spin the loop until the cache keeps no page, its time to live having
+    /// evicted it: that timer is an unreferenced one ([rulings bfh1-16,
+    /// bfh1-17]), which a loop run until idle does not wait for and a host
+    /// spinning for a goal does - a virtual clock moves to it.
+    fn awaitEmptyCache(self: *Fixture) !void {
+        const Goal = struct {
+            fn met(context: *anyopaque) bool {
+                const fixture: *Fixture = @ptrCast(@alignCast(context));
+                return fixture.cached() == 0;
+            }
+        };
+        const outcome = try self.browser.spinEventLoopUntil(.{ .context = self, .met = Goal.met }, @import("give_up").default_ms);
+        try testing.expectEqual(.met, outcome);
+    }
+
     /// Move a virtual-clock Browser's clock `ms` on (the testing platform's
     /// advanceClock: nothing runs until the next turn).
     fn advance(self: *Fixture, ms: u64) !void {
@@ -336,7 +351,7 @@ test "a page leaves the cache after its time to live, and a traversal back fetch
     const bc = try fixture.openPopup("/a.html");
     try fixture.goTo(bc, "location.href = '/b.html'", "/b.html");
     try testing.expectEqual(@as(usize, 1), fixture.cached());
-    try fixture.turn(1300);
+    try fixture.awaitEmptyCache();
     try testing.expectEqual(@as(usize, 0), fixture.cached());
     try fixture.goTo(bc, "history.back()", "/a.html");
     try testing.expectEqual(@as(u32, 2), fixture.server.count("/a.html"));
@@ -585,7 +600,7 @@ test "an owner's restore step runs once per restore, for the restored page, and 
     try testing.expectEqual(before + 2, restore_steps_run.load(.monotonic));
     // A evicted by its time to live: back fetches it again, and no restore
     // step runs for it.
-    try fixture.turn(1300);
+    try fixture.awaitEmptyCache();
     try testing.expectEqual(@as(usize, 0), fixture.cached());
     try fixture.goTo(bc, "history.back()", "/a.html");
     try testing.expectEqual(@as(u32, 2), fixture.server.count("/a.html"));
