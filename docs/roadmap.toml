@@ -1204,7 +1204,7 @@ infra = "engine-adapter"
 owner = "agent"
 status = "done"
 branch = "lane/page-realm"
-paths = ["src/browser/Context.zig", "src/browser/navigation.zig", "src/webdriver/session.zig", "tools/repl.zig", "new adapter files for the page realm's engine half", "its Engine table region", "tests/v8/ (new)", "tests/wpt/crane/eb-page-realm-*"]
+paths = ["src/browser/Context.zig", "src/browser/navigation.zig", "src/webdriver/session.zig", "new adapter files for the page realm's engine half", "its Engine table region", "tests/v8/ (new)", "tests/wpt/crane/eb-page-realm-*"]
 
 [[lane]]
 name = "Engine boundary: runtime internals and unclaimed impls"

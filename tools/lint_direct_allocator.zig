@@ -325,7 +325,7 @@ test "green fixtures: reviewed markers, comments, strings, platform, and codegen
     try testing.expect(!isScanned("src/platform/host.zig"));
     try testing.expect(!isScanned("src/webidl/codegen/writer.zig"));
     try testing.expect(!isScanned("src/webidl/impls_tmp/X.zig"));
-    try testing.expect(!isScanned("tools/repl.zig"));
+    try testing.expect(!isScanned("tools/crane.zig"));
 }
 
 test "ratchet fails on growth and passes at or below baseline" {

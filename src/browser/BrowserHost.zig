@@ -91,7 +91,7 @@ pub const BrowserHost = struct {
     script_abort: ScriptAbort = .{},
 
     /// The tab-scoped abort (`ScriptAbort`), for a host that drives a
-    /// Browser without a BrowserHost: the browser console (tools/repl.zig).
+    /// Browser without a BrowserHost, and for tests that read its bounds.
     pub const TabScriptAbort = ScriptAbort;
 
     /// How long a navigation the browser starts - the address bar

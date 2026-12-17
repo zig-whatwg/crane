@@ -3,8 +3,9 @@
 //! print `ran 42` from the page's console.log within `ready_timeout_s`, then
 //! stop on Ctrl-C (SIGINT) with exit status 0 within `stop_timeout_s` (the
 //! user, 2026-11-26: "the crane bin I should be able to close to ctrl-c").
-//! The same check the release console smoke makes of the repl (AGENTS.md
-//! "Before every commit"), made of the shipped CLI. And it must start from
+//! The merge's release smoke (AGENTS.md "Before every commit") dumps a page
+//! with the release crane; this one starts it as a user does, its
+//! listeners and its log, and stops it. And it must start from
 //! the snapshot built into it (GitHub #211): the binary runs from where the
 //! build put it, beside no snapshot file, and a program that says it started
 //! without one fails, however its page ran.
