@@ -6391,19 +6391,23 @@ pub fn V8Interface(comptime Interface: type) type {
             fn read(self: *PropertyName, property: *v8.Name, info: anytype) ?[]const u8 {
                 if (!v8.v8_Name_IsString(property)) return null;
                 const str: *v8.String = @ptrCast(property);
-                const length: usize = @intCast(@max(v8.v8_String_Utf8Length_Raw(str), 0));
+                // One pass into the stack buffer for a key that fits (lane
+                // qperf1, GitHub #551): it was Utf8Length, then WriteUtf8,
+                // on every read of a named-property interface's property.
+                var length: c_int = 0;
+                if (v8.v8_String_ReadWtf8_Raw(str, &self.stack, self.stack.len, &length) == 1) {
+                    return self.stack[0..@intCast(@max(length, 0))];
+                }
+                @branchHint(.cold);
+                const needed: usize = @intCast(@max(length, 0));
+                const alloc = runtime.allocatorOf(receiverInstance(info) orelse return null);
                 // Room for WriteUtf8's terminating NUL.
-                const buffer: []u8 = if (length < self.stack.len) self.stack[0 .. length + 1] else blk: {
-                    @branchHint(.cold);
-                    const alloc = runtime.allocatorOf(receiverInstance(info) orelse return null);
-                    const bytes = alloc.alloc(u8, length + 1) catch return null;
-                    self.heap = bytes;
-                    self.heap_allocator = alloc;
-                    break :blk bytes;
-                };
-                const written = v8.v8_String_WriteUtf8_Raw(str, buffer.ptr, @intCast(buffer.len));
+                const bytes = alloc.alloc(u8, needed + 1) catch return null;
+                self.heap = bytes;
+                self.heap_allocator = alloc;
+                const written = v8.v8_String_WriteUtf8_Raw(str, bytes.ptr, @intCast(bytes.len));
                 if (written < 0) return null;
-                return buffer[0..@min(@as(usize, @intCast(written)), length)];
+                return bytes[0..@min(@as(usize, @intCast(written)), needed)];
             }
 
             fn deinit(self: *PropertyName) void {
@@ -6925,45 +6929,105 @@ pub fn V8Interface(comptime Interface: type) type {
 
         // The V8 named interceptors: each reads its key's text and runs the
         // step above.
+        //
+        // keyBufferNote: each callback only DECLARES its key (PropertyName,
+        // a 256-byte stack buffer) with runtime safety off, so ReleaseSafe
+        // does not fill the 256 bytes with 0xAA on every property read of a
+        // named-property interface (lane qperf1, GitHub #551: 5% of
+        // `document.getElementById`'s property read). The user's approval,
+        // 2026-11-06 18:04 UTC ("ok to turn off ReleaseSafe's safety around
+        // the buffer"; Z2): the declaration only - the steps are a function
+        // of their own, `@setRuntimeSafety` is lexical, and every check in
+        // them and in what they call stays.
 
         fn namedPropertyGetter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyGetterSteps(&key, property, info);
+        }
+
+        fn namedPropertyGetterSteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedGet(info, key.read(property, info) orelse return .kNo, false);
         }
 
         fn namedPropertyQuery(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyQuerySteps(&key, property, info);
+        }
+
+        fn namedPropertyQuerySteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedQuery(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertyDescriptor(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyDescriptorSteps(&key, property, info);
+        }
+
+        fn namedPropertyDescriptorSteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedDescriptor(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertySetter(property: ?*v8.Name, value: ?*v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertySetterSteps(&key, property, value, info);
+        }
+
+        fn namedPropertySetterSteps(key: *PropertyName, property: ?*v8.Name, value: ?*v8.Value, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedSet(info, key.read(property orelse return .kNo, info) orelse return .kNo, value orelse return .kNo);
         }
 
-        fn namedPropertySetterReadOnly(property: *v8.Name, _: *v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+        fn namedPropertySetterReadOnly(property: *v8.Name, value: *v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            _ = value;
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertySetterReadOnlySteps(&key, property, info);
+        }
+
+        fn namedPropertySetterReadOnlySteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedSetReadOnly(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertyDefiner(property: *v8.Name, desc: *const v8.PropertyDescriptor, info: *const v8.PropertyCallbackInfoBoolean) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyDefinerSteps(&key, property, desc, info);
+        }
+
+        fn namedPropertyDefinerSteps(key: *PropertyName, property: *v8.Name, desc: *const v8.PropertyDescriptor, info: *const v8.PropertyCallbackInfoBoolean) v8.Intercepted {
             defer key.deinit();
             return namedDefine(info, key.read(property, info) orelse return .kNo, desc);
         }
 
         fn namedPropertyDeleter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyDeleterSteps(&key, property, info);
+        }
+
+        fn namedPropertyDeleterSteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedDelete(info, key.read(property, info) orelse return .kNo);
         }

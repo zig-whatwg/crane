@@ -1588,6 +1588,10 @@ pub extern fn v8_Name_IsString(name: *Name) bool;
 // String Functions (for raw pointers from callbacks)
 pub extern fn v8_String_Utf8Length_Raw(str: *const String) c_int;
 pub extern fn v8_String_WriteUtf8_Raw(str: *const String, buffer: [*]u8, length: c_int) c_int;
+/// A property key's WTF-8 in ONE pass when it fits `buffer` (lane qperf1,
+/// GitHub #551): 1 and its byte count in `length`; else 0 and the byte
+/// count it needs in `length` (write it with v8_String_WriteUtf8_Raw).
+pub extern fn v8_String_ReadWtf8_Raw(str: *const String, buffer: [*]u8, capacity: c_int, length: *c_int) c_int;
 
 // Number value extraction for raw pointers (from callbacks/anyopaque)
 pub extern fn v8_Value_NumberValue_Raw(value: *const anyopaque) f64;

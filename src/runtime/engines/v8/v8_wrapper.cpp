@@ -13772,6 +13772,25 @@ int v8_String_WriteUtf8_Raw(const void* str, char* buffer, int length) {
     return writeUtf8NulIfRoom(isolate, string_ptr, buffer, length);
 }
 
+// A property key's WTF-8 in one pass when it fits (lane qperf1, GitHub
+// #551): an interceptor read every key with Utf8Length and then WriteUtf8,
+// two passes over it, on every property read of a named-property interface
+// (a Document's: document.body, document.getElementById). Returns 1 with the
+// bytes written in *length when the whole key fit, else 0 with the bytes it
+// needs in *length.
+int v8_String_ReadWtf8_Raw(const void* str, char* buffer, int capacity, int* length) {
+    Isolate* isolate = Isolate::GetCurrent();
+    const String* string_ptr = reinterpret_cast<const String*>(str);
+    size_t chars = 0;
+    const size_t written = capacity > 0 ? string_ptr->WriteUtf8(isolate, buffer, static_cast<size_t>(capacity), String::WriteFlags::kNone, &chars) : 0;
+    if (chars == static_cast<size_t>(string_ptr->Length())) {
+        *length = static_cast<int>(written);
+        return 1;
+    }
+    *length = static_cast<int>(string_ptr->Utf8Length(isolate));
+    return 0;
+}
+
 // Number value extraction for raw pointers (from callbacks/anyopaque)
 // This works with Global<Value>* handles that are passed through as void*
 double v8_Value_NumberValue_Raw(const void* value) {
