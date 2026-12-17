@@ -51,6 +51,8 @@ fn evaluateIn(realm: runtime.Context, source: []const u8) ![]u8 {
 /// the frames made under it.
 const Heard = struct {
     tab: u64 = 0,
+    /// Navigations committed in the tab, never reset.
+    commits: u32 = 0,
     dcl: ?observer.DocumentRef = null,
     loads: u32 = 0,
     load_at_ns: i64 = 0,
@@ -80,6 +82,7 @@ const Heard = struct {
                 switch (m.event) {
                     // A new document: what was heard was the last one's.
                     .committed => if (m.navigation_id != 0) {
+                        self.commits += 1;
                         self.dcl = null;
                         self.loads = 0;
                         self.almost_idle = null;
@@ -128,6 +131,8 @@ fn Fixture(comptime Http: type) type {
         browser: *Browser,
         tab: u64 = 0,
         heard: Heard = .{},
+        /// The commits `open` waits to have heard.
+        want_commits: u32 = 0,
         proxy_buf: [64]u8 = undefined,
 
         fn start(routes: []const Http.Route) !*Self {
@@ -158,12 +163,14 @@ fn Fixture(comptime Http: type) type {
         /// The browser's own navigation of the tab to `url`, until its
         /// document's load has fired.
         fn open(self: *Self, url: []const u8) !void {
+            self.want_commits = self.heard.commits + 1;
             try self.browser.navigateTraversable(self.tab, url);
             try self.turnUntil("the page loaded", loaded);
         }
 
+        /// The navigation `open` started committed, and its document loaded.
         fn loaded(self: *Self) anyerror!bool {
-            return self.heard.loads > 0 and self.heard.dcl != null;
+            return self.heard.commits >= self.want_commits and self.heard.loads > 0 and self.heard.dcl != null;
         }
 
         fn heardIdle(self: *Self) anyerror!bool {
@@ -439,7 +446,11 @@ test "a frame's fetch is its own document's: removing the frame mid-fetch takes 
     // The page's own document has nothing in flight.
     try testing.expectEqual(@as(u32, 0), f.inFlight());
     try f.runInPage("document.querySelector('iframe').remove(); 'ok'");
-    try testing.expectEqual(@as(u32, 0), f.browser.networkRequestsInFlight(frame));
+    try f.turnUntil("the removed frame's count went", struct {
+        fn done(self: *Fixture(module1)) anyerror!bool {
+            return self.browser.networkRequestsInFlight(self.heard.frames[0]) == 0;
+        }
+    }.done);
     f.server.release("/frame-held");
     // The page went idle with no wait for its frame's fetch.
     try f.expectIdleSince(0);
