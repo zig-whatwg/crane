@@ -54,6 +54,17 @@ fn whole(status: u16, fields: []const Field, body: []const u8) !NetworkResponse 
     return r;
 }
 
+/// A cache config with the wait's bounds (`in_flight_wait_ms`,
+/// `in_flight_stall_ms`), which did not exist before the wait did.
+fn bounds(wait_ms: u32, stall_ms: u32) NetworkContext.HttpCacheConfig {
+    var config: NetworkContext.HttpCacheConfig = .{};
+    if (comptime @hasField(NetworkContext.HttpCacheConfig, "in_flight_wait_ms")) {
+        config.in_flight_wait_ms = wait_ms;
+        config.in_flight_stall_ms = stall_ms;
+    }
+    return config;
+}
+
 const cacheable = [_]Field{ .{ "Cache-Control", "max-age=600" }, .{ "Content-Type", "text/plain" } };
 
 const Fixture = struct {
@@ -271,7 +282,7 @@ test "hc1 in-flight: the waiter going leaves the writer untouched - it still sto
 }
 
 test "hc1 in-flight: the wait ends after in_flight_wait_ms in all - the waiter asks the network and does not wait again" {
-    var fx = try Fixture.init(.{ .in_flight_wait_ms = 100, .in_flight_stall_ms = 50 });
+    var fx = try Fixture.init(bounds(100, 50));
     defer fx.deinit();
     var w = try Writer.start(&fx, "http://a.test/slow");
     defer w.deinit();
@@ -289,7 +300,7 @@ test "hc1 in-flight: the wait ends after in_flight_wait_ms in all - the waiter a
 }
 
 test "hc1 in-flight: once the headers are in, in_flight_stall_ms without a byte ends the wait; a byte restarts it" {
-    var fx = try Fixture.init(.{ .in_flight_wait_ms = 10_000, .in_flight_stall_ms = 50 });
+    var fx = try Fixture.init(bounds(10_000, 50));
     defer fx.deinit();
     var w = try Writer.start(&fx, "http://a.test/stalls");
     defer w.deinit();
@@ -365,7 +376,7 @@ test "hc1 in-flight: requests that revalidate whatever arrives, and drivers that
     }
     {
         // Waits turned off (in_flight_wait_ms 0): WebKit's cache.
-        var off = try Fixture.init(.{ .in_flight_wait_ms = 0 });
+        var off = try Fixture.init(bounds(0, 0));
         defer off.deinit();
         var ow = try Writer.start(&off, "http://a.test/off");
         defer ow.deinit();
