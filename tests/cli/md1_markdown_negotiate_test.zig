@@ -126,13 +126,15 @@ test "--html-markdown-negotiate asks the navigation alone - through its redirect
         try testing.expect(object.get("links") != null);
         try testing.expectEqualStrings("", run.err.written());
     }
-    // --html-dump=html of a negotiated answer: its text document's markup,
+    // The html dump of a negotiated answer (negotiation asks for Markdown
+    // only when the markdown format is dumped): its text document's markup,
     // the Markdown as the text of one pre.
     {
-        var run = try runDump(&.{ "--html-dump=html", "--html-markdown-negotiate", doc });
+        var run = try runDump(&.{ "--html-dump=markdown,html", "--html-markdown-negotiate", doc });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 0), run.code);
-        try testing.expectEqualStrings("<html><head></head><body><pre># Doc\n\nServed as *Markdown*, as it is.\n</pre></body></html>\n", run.out.written());
+        try testing.expectEqualStrings("<!-- crane html-dump: markdown -->\n" ++ doc_md ++
+            "<!-- crane html-dump: html -->\n<html><head></head><body><pre># Doc\n\nServed as *Markdown*, as it is.\n</pre></body></html>\n", run.out.written());
         try testing.expectEqualStrings("", run.err.written());
     }
 }
