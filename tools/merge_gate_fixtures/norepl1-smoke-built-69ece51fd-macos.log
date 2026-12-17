@@ -1,0 +1,17 @@
+crane-remote: norepl1-m placed on macos-1.local (build slot 1; waited 1s; est 20 min from steps history)
+crane-remote: job pid 6700 on macos-1.local; its output: /Users/bcardarella/crane-work/norepl1-m/tmp/crane-remote-6618.log (printed when it ends)
+crane-remote: tree 69ece51fd6d1c62ae6b265bbca2efabec6234fb8 clean
+crane-remote: host macos-1.local os macos mirror norepl1-m job 20261217T023157-21964-27891 at 9:32 PM ET 2026-12-16
+crane-remote: script: 5 lines
+crane-remote> zig build crane-release -j2 -Dcpu=apple_m1 --summary line
+crane-remote> F=$HOME/crane-work/norepl1-m-bins/smoke-69ece51fd
+crane-remote> mkdir -p "$F"
+crane-remote> cp -p zig-out/bin/crane zig-out/bin/crane.modes "$F/"
+crane-remote> "$F/crane" --dump-dom 'data:text/html,<body><script>document.body.textContent=6*7</script>'
+crane-remote: command: zig build crane-release -j2 -Dcpu=apple_m1 --summary line F=$HOME/crane-work/norepl1-m-bins/smoke-69ece51fd mkdir -p "$F" cp -p zig-out/bin/crane zig-out/bin/crane.modes "$F/" "$F/crane" --dump-dom 'data:text/html,<body><script>document.body.textContent=6*7</script>'
+[zig-shim] build waits for memory: needs 18 GB at -j1 (1 heavy roots, at most j+1 at once), 16 GB free in the ledger
+Build Summary: 160/160 steps succeeded
+<html><head></head><body>42</body></html>
+crane-remote: console store: kept ddf82cc36325 (commit 69ece51fd6: crane,crane.modes) in ~/crane-consoles/ddf82cc363259ab18f6ddff1df17790f78ab5932/crane
+crane-remote: memory: peak 18017 MB resident in the job's processes, the largest 17990 MB, -j2 from the zig shim's memory ledger
+crane-remote: exit 0 at 10:06 PM ET 2026-12-16
