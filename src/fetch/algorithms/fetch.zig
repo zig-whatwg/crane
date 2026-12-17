@@ -56,6 +56,11 @@ pub fn fetch(
         // A preloaded response candidate still pending: nothing here can wait
         // for it, so the request is fetched.
         .document_resource => step = try job.abandonDocumentResource(),
+        // Another fetch's response for the request's cache key on its way:
+        // never asked of a job that cannot wait (FetchJob.
+        // can_wait_for_http_cache) - this thread may be the one bringing
+        // it - so the network, should it come.
+        .http_cache => step = try job.abandonHttpCache(),
         .done => return job.takeResult(),
         .network => |needed| step = try job.resumeNetwork(sendObserved(allocator, job, needed)),
         // HTTP-network-or-cache fetch's prompt: the Browser's fetch observer

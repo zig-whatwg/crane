@@ -162,6 +162,25 @@ pub const FetchJob = struct {
     /// HTTP-network-or-cache fetch's use of the HTTP cache while the network
     /// answers `network_request` (steps 11.3-11.5 run on the answer).
     cache_transaction: ?cache_transaction.Transaction = null,
+    /// The driver can wait for a response of the request's cache key that
+    /// another fetch is bringing (the `.http_cache` step; GitHub #570):
+    /// AsyncFetch's can, asking every turn of its loop. The blocking driver
+    /// (fetch.zig: a synchronous XHR, a worker's script) cannot - the
+    /// response may be its own thread's to bring - and so never waits.
+    can_wait_for_http_cache: bool = false,
+    /// The `.http_cache` step's record (the job's reference), until it
+    /// settles or a bound passes (`httpCacheReady`).
+    cache_wait: ?*cache_transaction.InFlight = null,
+    /// When the job began to wait, on the driver's clock (ms): the bound in
+    /// all (`InFlight.wait_ms`) runs from the first wait of the job's, across
+    /// any record it waits on next.
+    cache_wait_since_ms: ?i64 = null,
+    /// The record's progress when the job last saw it change, and when: the
+    /// body's bound (`InFlight.stall_ms`) runs from there.
+    cache_wait_progress: u32 = 0,
+    cache_wait_progress_ms: ?i64 = null,
+    /// A bound passed: the job asks the network from here, waiting no more.
+    cache_wait_given_up: bool = false,
     /// Set once the job is `.done`.
     response: ?*InternalResponse = null,
     /// Main fetch step 23's response, owned until its full body is checked.
@@ -285,6 +304,13 @@ pub const FetchJob = struct {
         /// with resumeDocumentResource once it is not
         /// (`documentResourceReady`).
         document_resource,
+        /// HTTP-network-or-cache fetch step 26: the HTTP cache has no
+        /// response to answer with, but one for the request's key is on its
+        /// way - another fetch's (fetch/cache/transaction.zig, RFC 9111 4's
+        /// collapsed requests). Resume with resumeHttpCache once
+        /// `httpCacheReady`. Only a driver that can wait gets it
+        /// (`can_wait_for_http_cache`).
+        http_cache,
         /// HTTP-network-or-cache fetch prompts the end user for a username
         /// and password (a 401's or a 407's challenge): resume with
         /// `resumeAuth` and the answer - `.default` when nobody answers.
@@ -424,6 +450,9 @@ pub const FetchJob = struct {
         if (self.early_answer) |a| a.deinit(allocator);
         if (self.network_request) |request| http_fetch.freeNetworkRequest(allocator, request);
         if (self.cache_transaction) |*transaction| transaction.deinit();
+        // Waiting for another fetch's response: the hold goes, the writer
+        // is untouched.
+        if (self.cache_wait) |record| record.release();
         // A service worker still answering: its answer is freed when it comes.
         if (self.service_worker_call) |call| {
             call.abandon();
@@ -745,6 +774,10 @@ pub const FetchJob = struct {
     /// its observer hears the headers it goes with (request_sent).
     pub fn observeRequestSent(self: *FetchJob) void {
         if (self.network_request_is_preflight) return;
+        // From here a request for the same cache key waits for this one's
+        // response (cache Transaction.requestSent) - after a DevTools hold
+        // at the request stage, which the driver has asked by now.
+        if (self.cache_transaction) |*transaction| transaction.requestSent();
         const request = if (self.network_request) |*r| r else return;
         const o = self.observer() orelse return;
         if (o.request_sent) |sent| sent(o.context, self.request, request);
@@ -1285,6 +1318,7 @@ pub const FetchJob = struct {
             .is_new_connection_fetch = self.is_new_connection_fetch,
             .prompted = if (self.prompted) |c| c.borrowed() else null,
             .proxy_credentials = if (self.proxy_credentials) |c| c.borrowed() else null,
+            .may_wait_for_cache = self.can_wait_for_http_cache and !self.cache_wait_given_up,
         };
     }
 
@@ -1308,7 +1342,66 @@ pub const FetchJob = struct {
                 self.network_start_time = http_fetch.getCurrentTimeMs();
                 return .{ .network = .{ .request = &self.network_request.? } };
             },
+            .wait => |record| {
+                self.cache_wait = record;
+                // A new record's body bound starts from its own progress.
+                self.cache_wait_progress_ms = null;
+                return .http_cache;
+            },
         }
+    }
+
+    /// The `.http_cache` step: whether to go on - the response the job
+    /// waits for was stored or never will be, or a bound passed: in all
+    /// `InFlight.wait_ms` since the job began to wait, or, once its headers
+    /// are in, `InFlight.stall_ms` without a byte of its body (a writer
+    /// whose own reader stopped reading pauses its transfer). `now_ms` is
+    /// the driver's monotonic clock - the bounds' only clock, so a test
+    /// drives them with its own numbers. The driver asks once a turn.
+    pub fn httpCacheReady(self: *FetchJob, now_ms: i64) bool {
+        const record = self.cache_wait orelse return true;
+        if (record.isSettled()) return true;
+        const since = self.cache_wait_since_ms orelse blk: {
+            self.cache_wait_since_ms = now_ms;
+            break :blk now_ms;
+        };
+        if (now_ms - since >= record.wait_ms) return self.giveUpCacheWait();
+        if (!record.hasHead()) return false;
+        const progress = record.progressCount();
+        const seen = self.cache_wait_progress_ms orelse {
+            self.cache_wait_progress = progress;
+            self.cache_wait_progress_ms = now_ms;
+            return false;
+        };
+        if (progress != self.cache_wait_progress) {
+            self.cache_wait_progress = progress;
+            self.cache_wait_progress_ms = now_ms;
+            return false;
+        }
+        if (now_ms - seen >= record.stall_ms) return self.giveUpCacheWait();
+        return false;
+    }
+
+    fn giveUpCacheWait(self: *FetchJob) bool {
+        self.cache_wait_given_up = true;
+        return true;
+    }
+
+    /// Carry on from the `.http_cache` step: HTTP-network-or-cache fetch
+    /// again - the cache answers now, or the request goes to the network
+    /// (and, given up, waits no more).
+    pub fn resumeHttpCache(self: *FetchJob) FetchError!Step {
+        if (self.cache_wait) |record| record.release();
+        self.cache_wait = null;
+        return self.httpNetworkOrCacheFetch();
+    }
+
+    /// The `.http_cache` step, for a driver that cannot wait: never given
+    /// (`can_wait_for_http_cache` is false), so only a give-up - the
+    /// network.
+    pub fn abandonHttpCache(self: *FetchJob) FetchError!Step {
+        self.cache_wait_given_up = true;
+        return self.resumeHttpCache();
     }
 
     /// HTTP fetch, once HTTP-network-or-cache fetch has returned `response`.
