@@ -42,12 +42,19 @@ pub const Trend = struct {
     /// Each point's place on the x axis, 0 (the first) to 1 (the last): a date scale
     /// (`dateScale`). Null: the points evenly spaced, one round per step.
     x_at: ?[]const f64 = null,
-    /// A change of method just before this point (docs/performance.md, "The Linux series":
-    /// round 14L follows round 14 on another host and another measure): a marker between it and
-    /// the point before, labelled `break_label`, and the line broken there - the two sides are
-    /// joined only through their common point, never by a segment that reads as a change.
-    break_before: ?usize = null,
-    break_label: []const u8 = "",
+    /// The changes of method on this chart, in order (`Break`): each one's marker, label and
+    /// break in the line. Several stack their labels above the plot, the latest nearest it.
+    breaks: []const Break = &.{},
+};
+
+/// A change of method just before a point (docs/performance.md, "The Linux series": round 14L
+/// follows round 14 on another host and another measure; and from the first round that timed the
+/// crane in place of the retired console, a change of instrument, GitHub #549): a marker between
+/// the point and the one before, labelled, and the line broken there - the two sides are joined
+/// only through their common point, never by a segment that reads as a change.
+pub const Break = struct {
+    before: usize,
+    label: []const u8,
 };
 
 /// The days since 1970-01-01 of an ISO date ("2026-12-10"); null for anything else.
@@ -86,6 +93,9 @@ pub fn dateScale(arena: std.mem.Allocator, dates: []const []const u8) !?[]const 
     }
     return out;
 }
+
+/// The height of one change of method's label line above a trend's plot.
+const break_row = 12.0;
 
 const pad = struct {
     const l = 42.0;
@@ -139,7 +149,11 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
         hi = @max(hi, x);
     };
     const s = scaleOf(hi);
-    const ih = t.height - pad.t - pad.b;
+    // Each change of method's label has a line of its own above the plot: the plot starts one
+    // line lower for each beyond the first.
+    const extra_rows: f64 = @floatFromInt(if (t.breaks.len > 1) t.breaks.len - 1 else 0);
+    const top_pad = pad.t + break_row * extra_rows;
+    const ih = t.height - top_pad - pad.b;
     const x0 = pad.l + pad.inset;
     const x1 = t.width - pad.r - pad.inset;
     const n = points.len;
@@ -151,6 +165,7 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
         n: usize,
         ih: f64,
         top: f64,
+        t0: f64,
         at: ?[]const f64,
         fn x(g: @This(), i: usize) f64 {
             if (g.at) |at| return g.x0 + (g.x1 - g.x0) * at[i];
@@ -158,9 +173,9 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
             return g.x0 + g.spacing * @as(f64, @floatFromInt(i));
         }
         fn y(g: @This(), v: f64) f64 {
-            return pad.t + g.ih * (1 - v / g.top);
+            return g.t0 + g.ih * (1 - v / g.top);
         }
-    }{ .x0 = x0, .x1 = x1, .spacing = even, .n = n, .ih = ih, .top = s.top, .at = if (t.x_at) |at| (if (at.len == n) at else null) else null };
+    }{ .x0 = x0, .x1 = x1, .spacing = even, .n = n, .ih = ih, .top = s.top, .t0 = top_pad, .at = if (t.x_at) |at| (if (at.len == n) at else null) else null };
     // On a date scale the labels' room is the closest two DISTINCT places' (two rounds of one
     // day share a place, and one label).
     const spacing = if (geo.at) |at| blk: {
@@ -192,7 +207,7 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
     // (the round's number) and the axis says once what the numbers are; where even those would
     // collide, every k-th round is labelled, counted back from the latest, which always is.
     const full = n <= 1 or spacing >= full_label_spacing;
-    const base = pad.t + ih;
+    const base = top_pad + ih;
     var longest: usize = 0;
     var longest_short: usize = 0;
     for (points) |p| {
@@ -226,12 +241,14 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
             try w.writeAll("</text>");
         }
     }
-    // A change of method: a marker between the two points, labelled at its top.
-    if (t.break_before) |b| if (b > 0 and b < n) {
-        const bx = (geo.x(b - 1) + geo.x(b)) / 2;
-        try w.print("<line class=\"break\" x1=\"{d:.1}\" x2=\"{d:.1}\" y1=\"{d:.1}\" y2=\"{d:.1}\"/>", .{ bx, bx, pad.t - 8, base });
-        try w.print("<text class=\"break-label\" x=\"{d:.1}\" y=\"{d:.1}\" text-anchor=\"{s}\">", .{ bx, pad.t - 12, if (bx > t.width / 2) "end" else "start" });
-        try html.text(w, t.break_label);
+    // Each change of method: a marker between the two points, labelled at its top - the first
+    // change's label on the top line, each later one's a line lower, nearer the plot.
+    for (t.breaks, 0..) |b, k| if (b.before > 0 and b.before < n) {
+        const bx = (geo.x(b.before - 1) + geo.x(b.before)) / 2;
+        const label_y = pad.t - 12 + break_row * @as(f64, @floatFromInt(k));
+        try w.print("<line class=\"break\" x1=\"{d:.1}\" x2=\"{d:.1}\" y1=\"{d:.1}\" y2=\"{d:.1}\"/>", .{ bx, bx, label_y + 4, base });
+        try w.print("<text class=\"break-label\" x=\"{d:.1}\" y=\"{d:.1}\" text-anchor=\"{s}\">", .{ bx, label_y, if (bx > t.width / 2) "end" else "start" });
+        try html.text(w, b.label);
         try w.writeAll("</text>");
     };
     // ONE line through every round with a figure; a round without one breaks it, and so does a
@@ -239,7 +256,7 @@ pub fn trendChart(w: W, points: []const Point, t: Trend) !void {
     try w.writeAll("<path class=\"trend-line\" d=\"");
     var pen = false;
     for (t.values, 0..) |v, i| {
-        if (t.break_before) |b| if (i == b) {
+        for (t.breaks) |b| if (i == b.before) {
             pen = false;
         };
         const x = v orelse {
@@ -575,8 +592,7 @@ test "a change of method: a marker before the point, its label, and the line bro
         .values = &.{ 0.36, 0.35, 0.35, 0.34 },
         .titles = &.{ "a", "b", "c", "d" },
         .x_at = &.{ 0, 0.5, 0.5, 1 },
-        .break_before = 2,
-        .break_label = "method change: macOS wall time -> Linux instructions",
+        .breaks = &.{.{ .before = 2, .label = "method change: macOS wall time -> Linux instructions" }},
     });
     const svg = out.written();
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, svg, "class=\"break\""));
@@ -592,6 +608,48 @@ test "a change of method: a marker before the point, its label, and the line bro
     var plain: Io.Writer.Allocating = .init(a);
     try trendChart(&plain.writer, &points, .{ .aria = "t", .values = &.{ 0.36, 0.35, 0.35, 0.34 }, .titles = &.{ "a", "b", "c", "d" } });
     try testing.expect(std.mem.indexOf(u8, plain.written(), "class=\"break\"") == null);
+}
+
+test "two changes of method: a marker before each, each label on a line of its own above the plot, the line broken at both" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: Io.Writer.Allocating = .init(a);
+    const points = [_]Point{ .{ .label = "13" }, .{ .label = "14" }, .{ .label = "14L" }, .{ .label = "15L" }, .{ .label = "16L" }, .{ .label = "17L" } };
+    try trendChart(&out.writer, &points, .{
+        .aria = "t",
+        .values = &.{ 0.36, 0.35, 0.35, 0.34, 0.37, 0.36 },
+        .titles = &.{ "a", "b", "c", "d", "e", "f" },
+        .breaks = &.{
+            .{ .before = 2, .label = "method change: macOS wall time -> Linux instructions" },
+            .{ .before = 4, .label = "instrument change: repl -> crane" },
+        },
+    });
+    const svg = out.written();
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, svg, "<line class=\"break\""));
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, svg, "class=\"break-label\""));
+    try testing.expect(std.mem.indexOf(u8, svg, "method change: macOS wall time -&gt; Linux instructions</text>") != null);
+    try testing.expect(std.mem.indexOf(u8, svg, "instrument change: repl -&gt; crane</text>") != null);
+    // Each label on its own line: the two labels' y differ, the later change's nearer the plot.
+    const label_y = struct {
+        fn f(s: []const u8, nth: usize) !f64 {
+            var at: usize = 0;
+            var i: usize = 0;
+            while (true) : (i += 1) {
+                at = (std.mem.indexOfPos(u8, s, at, "class=\"break-label\"") orelse return error.TestUnexpectedResult) + 1;
+                if (i == nth) break;
+            }
+            const y_at = std.mem.indexOfPos(u8, s, at, " y=\"").? + 4;
+            return std.fmt.parseFloat(f64, s[y_at..std.mem.indexOfScalarPos(u8, s, y_at, '"').?]);
+        }
+    }.f;
+    try testing.expect(try label_y(svg, 0) < try label_y(svg, 1));
+    try testing.expect(try label_y(svg, 0) > 0);
+    // The line: three pieces, started again at each change.
+    const d_start = std.mem.indexOf(u8, svg, "class=\"trend-line\" d=\"").? + "class=\"trend-line\" d=\"".len;
+    const d = svg[d_start..std.mem.indexOfScalarPos(u8, svg, d_start, '"').?];
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, d, " M"));
+    try testing.expectEqual(@as(usize, 3), std.mem.count(u8, d, " L"));
 }
 
 test "a sparkline: two rounds or more, the latest dotted, no dashed step" {

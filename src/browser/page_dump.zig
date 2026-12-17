@@ -65,8 +65,9 @@ pub fn markdownAlternate(browser: *Browser, id: u64, allocator: Allocator) anyer
     return document_dump.markdownAlternate(allocator, document);
 }
 
-/// Traversable `id`'s document's text when it is a text/plain document,
-/// else null (html.document_dump.plainText). OWNED by `allocator`.
+/// Traversable `id`'s document's text when it is a text/plain or
+/// text/markdown document, else null (html.document_dump.plainText). OWNED
+/// by `allocator`.
 pub fn plainText(browser: *Browser, id: u64, allocator: Allocator) anyerror!?[]u8 {
     const window = browser.traversableWindow(id) orelse return null;
     const document = try interfaces.Window.get_document(window);

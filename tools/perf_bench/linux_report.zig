@@ -53,6 +53,9 @@ pub const linux_browsers = [_]EngineName{ .chrome, .firefox, .lightpanda, .ladyb
 /// 2026-12-10 8:26 PM ET).
 pub const break_label = "method change: macOS wall time -> Linux instructions";
 
+/// The label of a change of the program Crane is timed as (GitHub #549).
+pub const programBreakLabel = report.programBreakLabel;
+
 /// A Linux round's label: "14L".
 pub fn label(arena: Allocator, round: u32) ![]const u8 {
     return std.fmt.allocPrint(arena, "{d}L", .{round});
@@ -203,6 +206,11 @@ pub const SelfCheck = struct {
     /// True when the control is the same bytes as Crane (an A/A).
     same_binary: bool,
     control_version: []const u8,
+    /// The file name of each one's binary: the control is the retired
+    /// console (`repl`) where Crane is the crane in the first round after
+    /// GitHub #549 - the change of instrument, measured with the day's change.
+    crane_program: []const u8 = "crane",
+    control_program: []const u8 = "crane",
     /// The control over Crane, geometric means over the headline's workloads.
     versus: report.Versus,
     /// The headline workload whose instruction ratio is furthest from 1, and it.
@@ -223,6 +231,8 @@ pub fn selfCheck(arena: Allocator, m: *const Model, round: u32) !?SelfCheck {
     var out: SelfCheck = .{
         .same_binary = std.mem.eql(u8, cr.engine_info.binary_sha256, ct.engine_info.binary_sha256),
         .control_version = ct.version,
+        .crane_program = std.fs.path.basename(cr.engine_info.binary),
+        .control_program = std.fs.path.basename(ct.engine_info.binary),
         .versus = try report.compareRounds(arena, m, round, .crane_control, round, .crane),
     };
     for (try m.workloads(arena, round)) |w| {
@@ -440,9 +450,15 @@ fn writeFairness(w: W, arena: Allocator, m: *const Model, round: u32) !void {
 fn writeProgress(w: W, arena: Allocator, in: Inputs) !void {
     const pts = try chained(arena, in.archive, in.linux);
     if (pts.len == 0) return;
-    var break_at: ?usize = null;
+    // The changes of method: the Linux series' start, then each change of
+    // the program Crane is timed as (GitHub #549), where it lands.
+    var breaks: std.ArrayList(chart.Break) = .empty;
     for (pts, 0..) |p, i| if (p.linux and i > 0 and !pts[i - 1].linux) {
-        break_at = i;
+        try breaks.append(arena, .{ .before = i, .label = break_label });
+    };
+    const changes = try report.programChanges(arena, in.linux);
+    for (changes) |c| for (pts, 0..) |p, i| if (p.linux and p.round == c.round and i > 0) {
+        try breaks.append(arena, .{ .before = i, .label = try programBreakLabel(arena, c) });
     };
     var dates: std.ArrayList([]const u8) = .empty;
     var cpoints: std.ArrayList(chart.Point) = .empty;
@@ -462,10 +478,11 @@ fn writeProgress(w: W, arena: Allocator, in: Inputs) !void {
         }
         try w.print("<figure class=\"chart trend\"><figcaption class=\"trend-title\"><strong>{s}</strong> as a share of round 0&rsquo;s &middot; lower is better</figcaption>", .{if (work) "Work" else "Memory"});
         const aria = try std.fmt.allocPrint(arena, "Crane's {s} as a share of round 0's, from {s} to {s}; macOS wall time through round 14, Linux instructions from round 14L; lower is better. The figures are in the list below.", .{ if (work) "work" else "memory", pts[0].label, pts[pts.len - 1].label });
-        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .x_at = x_at, .break_before = break_at, .break_label = break_label });
+        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .x_at = x_at, .breaks = breaks.items });
         try w.writeAll("</figure>\n");
     }
     try w.writeAll("</div>\n");
+    try report.writeProgramNotes(w, changes, "L", &report.instrument_steps);
     // The Linux rounds' notes: the tables' rounds.
     var dated: std.ArrayList(Dated) = .empty;
     for (pts) |p| if (p.linux) try dated.append(arena, .{ .round = p.round, .date = p.date });
@@ -524,6 +541,13 @@ fn writeSelfCheck(w: W, arena: Allocator, m: *const Model, round: u32) !void {
         try w.writeAll("Beside Crane ran the console of the round before, <code>");
         try html.text(w, sc.control_version);
         try w.writeAll("</code>, alternating with it: the change between the two, measured together. ");
+        if (!std.mem.eql(u8, sc.crane_program, sc.control_program)) {
+            try w.writeAll("The earlier console is the retired console, <code>");
+            try html.text(w, sc.control_program);
+            try w.writeAll("</code>, and Crane is timed as <code>");
+            try html.text(w, sc.crane_program);
+            try w.writeAll("</code> from this round (GitHub #549): the figures below hold that change of instrument as well as the day&rsquo;s merges. ");
+        }
     }
     try w.print("The {s} over Crane: instructions ", .{if (sc.same_binary) "copy" else "earlier console"});
     try writeRatio(w, sc.versus.instr_ratio);
@@ -662,11 +686,25 @@ fn writeSafari(w: W, arena: Allocator, safari: ?*const Model) !void {
         try writePct(w, c[1]);
         try w.writeAll("</td>");
     }
-    try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n</tbody></table></div>\n<p>On macOS the instructions are each process&rsquo;s own count, the kernel&rsquo;s work for it included, and Safari&rsquo;s WebKit processes are its set.</p>\n</section>\n", .{wk.versus.time_n});
+    try w.print("<td class=\"n\" data-label=\"Workloads\">{d}</td></tr>\n</tbody></table></div>\n<p>On macOS the instructions are each process&rsquo;s own count, the kernel&rsquo;s work for it included, and Safari&rsquo;s WebKit processes are its set.</p>\n", .{wk.versus.time_n});
+    // The Mac's Crane rows change program as the Linux rows do (GitHub #549, [ruling norepl1-5]).
+    for (try report.programChanges(arena, m)) |c| {
+        try w.writeAll("<p class=\"chart-note\">From the week of ");
+        try html.text(w, report.dateOf(m, c.round, .crane));
+        try w.writeAll(" Crane is timed on the Mac as <code>");
+        try html.text(w, c.to);
+        try w.writeAll("</code>, where the weeks before it timed <code>");
+        try html.text(w, c.from);
+        try w.writeAll("</code> (GitHub #549): a change of instrument, not of Crane - its ratios to Safari read the new program from that week on.</p>\n");
+    }
+    try w.writeAll("</section>\n");
 }
 
-fn writeMethod(w: W) !void {
-    try w.writeAll("<section id=\"method\"><h2>How it is measured</h2>\n<p>Every engine runs the same pages from <code>tests/perf/</code>, headless, launched fresh with a fresh profile for each run, in alternating order, five runs a round, on one Linux server held for the window. Crane is its release console (ReleaseSafe) for the published Linux CPU, <code>-Dcpu=baseline</code>. A row&rsquo;s figure is the median over its runs; the headline&rsquo;s are geometric means. The method: <code>docs/performance.md</code>.</p>\n</section>\n");
+/// How the page's rows are measured; Crane named as the program the latest
+/// round timed (GitHub #549: the crane, or the retired console before it).
+fn writeMethod(w: W, m: *const Model) !void {
+    const crane_is = if (std.mem.eql(u8, report.craneProgram(m, m.latest_round) orelse "repl", "crane")) "its own binary, the release <code>crane</code> (ReleaseSafe)" else "its release console (ReleaseSafe)";
+    try w.print("<section id=\"method\"><h2>How it is measured</h2>\n<p>Every engine runs the same pages from <code>tests/perf/</code>, headless, launched fresh with a fresh profile for each run, in alternating order, five runs a round, on one Linux server held for the window. Crane is {s} for the published Linux CPU, <code>-Dcpu=baseline</code>. A row&rsquo;s figure is the median over its runs; the headline&rsquo;s are geometric means. The method: <code>docs/performance.md</code>.</p>\n</section>\n", .{crane_is});
 }
 
 /// The Linux page and its card.
@@ -711,7 +749,7 @@ pub fn render(arena: Allocator, in: Inputs, o: report.Options) !report.Output {
     try writeRound(w, arena, m, round);
     try writeSafari(w, arena, in.safari);
     try report.writeEngines(w, arena, m);
-    try writeMethod(w);
+    try writeMethod(w, m);
     try w.writeAll("<footer class=\"foot\"><p>Written as HTML by <code>tools/perf_bench</code> from the benchmark journals (docs/performance.md).</p></footer>\n</main>\n</body>\n</html>\n");
     return .{ .index_html = out.written(), .card_png = png };
 }
@@ -1009,6 +1047,79 @@ test "the Linux page: the headline in instructions, the method change and the ar
     try testing.expect(has(page, "class=\"break\""));
     try testing.expect(has(page, "Round 14L"));
     try testing.expect(out.card_png.len > 0);
+}
+
+test "the change of program on the Linux page: a second break in the progress, its note with the step, and the round's Crane against the day before's console says so (GitHub #549)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recs: std.ArrayList(journal.Record) = .empty;
+    // 14L and 15L timed the retired console; 16L the crane, beside 15L's console as its control.
+    for ([_]u32{ 14, 15, 16 }) |round| for ([_][]const u8{ "dom.a", "dom.b" }) |w| {
+        const time = try std.fmt.allocPrint(a, "2026-12-{d}T09:00:00Z", .{round - 4});
+        const version = try std.fmt.allocPrint(a, "{d}{d}{d}{d}aaaaaaa", .{ round, round, round, round });
+        var crane = try rec(a, .{ .round = round, .name = .crane, .version = version, .workload = w, .time = time, .instr = 4_000_000 });
+        crane.engine.binary = if (round == 16) try std.fmt.allocPrint(a, "/bins/main-{s}/crane", .{version}) else try std.fmt.allocPrint(a, "/bins/main-{s}/repl", .{version});
+        try recs.append(a, crane);
+        if (round == 16) {
+            var control = try rec(a, .{ .round = round, .name = .crane_control, .version = "1515aaaaaaa", .sha = sha_b, .workload = w, .time = time, .instr = 3_900_000 });
+            control.engine.binary = "/bins/main-1515aaaaaaa/repl";
+            try recs.append(a, control);
+        }
+        try recs.append(a, try rec(a, .{ .round = round, .name = .chrome, .version = "160.0.8195.19", .workload = w, .time = time, .instr = 2_000_000 }));
+    };
+    const linux = try report.build(a, recs.items);
+    var mac: std.ArrayList(journal.Record) = .empty;
+    try mac.append(a, try rec(a, .{ .round = 0, .name = .crane, .version = "9b0f1b1f382", .ms = 100, .host = mac_host, .time = "2026-11-05T18:00:00Z" }));
+    try mac.append(a, try rec(a, .{ .round = 14, .name = .crane, .version = "1414aaaaaaa", .ms = 40, .host = mac_host, .time = "2026-12-10T17:00:00Z" }));
+    const archive = try report.build(a, mac.items);
+    const page = (try render(a, .{ .linux = &linux, .archive = &archive }, .{})).index_html;
+    // Two changes on each progress chart: the method's at 14L, the program's at 16L.
+    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, page, "<line class=\"break\""));
+    try testing.expect(has(page, "method change: macOS wall time -&gt; Linux instructions</text>"));
+    try testing.expect(has(page, "instrument change: repl -&gt; crane</text>"));
+    // The note under the charts, once.
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, page, "From round 16L Crane is timed as <code>crane</code>"));
+    // The round's Crane against Crane: the control is the retired console.
+    try testing.expect(has(page, "id=\"self-check\""));
+    try testing.expect(has(page, "the retired console, <code>repl</code>"));
+    // The method names the program the latest round timed.
+    try testing.expect(has(page, "Crane is its own binary, the release <code>crane</code> (ReleaseSafe)"));
+    // One program throughout: no second break, no note.
+    const before = try report.build(a, recs.items[0 .. recs.items.len / 3 * 2]);
+    const plain = (try render(a, .{ .linux = &before, .archive = &archive }, .{})).index_html;
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, plain, "<line class=\"break\""));
+    try testing.expect(!has(plain, "instrument change"));
+    try testing.expect(!has(plain, "Crane is timed as <code>"));
+}
+
+test "the change of program on Safari's week and in the method: the Mac's Crane rows carry it too (GitHub #549, [ruling norepl1-5])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const linux = try report.build(a, try round14L(a));
+    var srecs: std.ArrayList(journal.Record) = .empty;
+    // Week 1 timed the retired console beside Safari; week 2 the crane.
+    for ([_]u32{ 1, 2 }) |week| {
+        const time = if (week == 1) "2026-12-13T10:00:00Z" else "2026-12-20T10:00:00Z";
+        var crane = try rec(a, .{ .round = week, .name = .crane, .version = if (week == 1) "bbbbbbbbbbb" else "ccccccccccc", .ms = 30, .host = mac_host, .time = time });
+        crane.engine.binary = if (week == 1) "/w/week-1/console/repl" else "/w/week-2/console/crane";
+        try srecs.append(a, crane);
+        try srecs.append(a, try rec(a, .{ .round = week, .name = .safari, .version = "27.2", .ms = 10, .host = mac_host, .time = time }));
+    }
+    const safari = try report.build(a, srecs.items);
+    const page = (try render(a, .{ .linux = &linux, .safari = &safari }, .{})).index_html;
+    const at = std.mem.indexOf(u8, page, "id=\"safari\"").?;
+    const end = std.mem.indexOfPos(u8, page, at, "</section>").?;
+    const section = page[at..end];
+    try testing.expect(std.mem.indexOf(u8, section, "From the week of 2026-12-20 Crane is timed on the Mac as <code>crane</code>, where the weeks before it timed <code>repl</code>") != null);
+    try testing.expect(std.mem.indexOf(u8, section, "GitHub #549") != null);
+    // One program throughout: no note.
+    const one = try report.build(a, srecs.items[0..2]);
+    const plain = (try render(a, .{ .linux = &linux, .safari = &one }, .{})).index_html;
+    try testing.expect(!has(plain, "Crane is timed on the Mac as"));
+    // The method names the program the latest round timed: round 14L's was the retired console.
+    try testing.expect(has(plain, "Crane is its release console (ReleaseSafe)"));
 }
 
 test "the archive's page: the macOS series under its banner, the site's assets two levels up" {

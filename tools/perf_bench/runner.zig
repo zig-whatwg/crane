@@ -432,7 +432,7 @@ pub fn resetPeaks(r: *const proc.Reading) bool {
     return all;
 }
 
-/// A collected pass's CDP link to a Crane console's browser target ([ruling
+/// A collected pass's CDP link to a Crane build's browser target ([ruling
 /// perf-2]): opened at the page's first `pressure` mark, on the server's
 /// thread that answers it, and used by each one after. The launch's end
 /// shuts it down first - a notice waiting on the console's reply returns -
@@ -464,9 +464,10 @@ pub const PressureLink = struct {
         try cdp.simulatePressure(&session, "critical");
     }
 
-    /// The console serves CDP once its first window has opened
-    /// (tools/repl.zig serveDevtools), long before the page's first workload
-    /// ends; a few seconds of retries cover a loaded host.
+    /// A Crane build serves CDP once its DevTools server has started
+    /// (tools/crane.zig serveDaemon; the retired console once its first window
+    /// had opened), long before the page's first workload ends; a few
+    /// seconds of retries cover a loaded host.
     fn connect(self: *PressureLink) !void {
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
@@ -530,8 +531,10 @@ const Process = struct {
         return self.exited.load(.acquire);
     }
 
-    /// Ask it to end, then make it: stdin closed (the console ends on end of
-    /// input, as Ctrl+D), then SIGTERM to its process group, then SIGKILL.
+    /// Ask it to end, then make it: stdin closed where the runner holds it
+    /// (the retired console ends on end of input, as Ctrl+D), then SIGTERM to
+    /// its process group - which the crane, and every browser, takes as its
+    /// clean shutdown (tools/crane.zig serveDaemon) - then SIGKILL.
     fn end(self: *Process) void {
         if (self.stdin) |f| {
             f.close(self.io);
@@ -1560,12 +1563,14 @@ test "a run's guard: N launches of one engine in a row that time out or crash st
     try testing.expectEqual(LaunchEnd.stopped, LaunchEnd.of(.stopped));
 }
 
-test "perf_bench check refuses a Crane console that says it started without its snapshot (GitHub #211)" {
+test "perf_bench check refuses a Crane build that says it started without its snapshot (GitHub #211)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // A console built with its snapshot inside it says nothing of it.
-    try testing.expectEqual(@as(?[]const u8, null), try snapshotProblem(a, "crane", "repl: the browser console\nran 42\n"));
+    // A build with its snapshot inside it says nothing of it: the crane's
+    // banner and log (GitHub #549), or the retired console's.
+    try testing.expectEqual(@as(?[]const u8, null), try snapshotProblem(a, "crane", "Crane 0.1.0-dev (7636f14a2)\nPress Ctrl-C to stop.\n[nav] tab 1 -> http://127.0.0.1:8000/workloads/dom.html?perf=e00.0.0\n"));
+    try testing.expectEqual(@as(?[]const u8, null), try snapshotProblem(a, "crane_control", "repl: the browser console\nran 42\n"));
     // Today's process says why it has none.
     try testing.expectEqualStrings(
         "crane_base: started without its snapshot: warning(process): starting without a snapshot: why (each page's realm is built from scratch: a slower start)",
@@ -1581,8 +1586,8 @@ test "perf_bench check's launches: every pinned engine needs an ok record of the
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
     const pins = [_]engines.Pin{
-        .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/repl", .sha256 = sha },
-        .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/repl", .sha256 = sha },
+        .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/crane", .sha256 = sha },
+        .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/crane", .sha256 = sha },
         .{ .name = .chrome, .version = "157", .build = "stable", .binary = "/c/chrome", .sha256 = sha },
     };
     const record: journal.Record = .{
@@ -1590,7 +1595,7 @@ test "perf_bench check's launches: every pinned engine needs an ok record of the
         .round = 0,
         .time = "2026-11-24T22:00:00Z",
         .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
-        .engine = .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/repl", .binary_sha256 = sha, .flags = &.{} },
+        .engine = .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/crane", .binary_sha256 = sha, .flags = &.{} },
         .page = check_page.page,
         .workload = "overhead.empty",
         .kind = .timed,
@@ -1624,16 +1629,16 @@ test "a shared run's check: each tip is its own console, found by its binary ([r
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
     const pins = [_]engines.Pin{
-        .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/repl", .sha256 = sha },
-        .{ .name = .crane, .version = "tip1", .build = "release", .binary = "/t1/repl", .sha256 = sha },
-        .{ .name = .crane, .version = "tip2", .build = "release", .binary = "/t2/repl", .sha256 = sha },
+        .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/crane", .sha256 = sha },
+        .{ .name = .crane, .version = "tip1", .build = "release", .binary = "/t1/crane", .sha256 = sha },
+        .{ .name = .crane, .version = "tip2", .build = "release", .binary = "/t2/crane", .sha256 = sha },
     };
     const ok: journal.Record = .{
         .format = journal.format_name,
         .round = 0,
         .time = "2026-11-30T22:00:00Z",
         .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
-        .engine = .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/repl", .binary_sha256 = sha, .flags = &.{} },
+        .engine = .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/crane", .binary_sha256 = sha, .flags = &.{} },
         .page = check_page.page,
         .workload = "overhead.empty",
         .kind = .timed,
@@ -1642,14 +1647,14 @@ test "a shared run's check: each tip is its own console, found by its binary ([r
     };
     var tip1 = ok;
     tip1.engine.name = .crane;
-    tip1.engine.binary = "/t1/repl";
+    tip1.engine.binary = "/t1/crane";
     // The second tip's console made no record: the first tip's does not
     // stand for it.
     const problems = try checkProblems(a, &.{ ok, tip1 }, &pins);
     try testing.expectEqual(@as(usize, 1), problems.len);
     try testing.expectEqualStrings("crane-2: no record of overhead.empty (the launch made none)", problems[0]);
     var tip2 = tip1;
-    tip2.engine.binary = "/t2/repl";
+    tip2.engine.binary = "/t2/crane";
     try testing.expectEqual(@as(usize, 0), (try checkProblems(a, &.{ ok, tip1, tip2 }, &pins)).len);
     // A record's pin: by name where the name is the set's only one, by
     // binary where a shared set repeats it.
@@ -1657,7 +1662,7 @@ test "a shared run's check: each tip is its own console, found by its binary ([r
     try testing.expectEqual(@as(?usize, 1), pinOf(&pins, tip1));
     try testing.expectEqual(@as(?usize, 2), pinOf(&pins, tip2));
     var stray = tip1;
-    stray.engine.binary = "/t3/repl";
+    stray.engine.binary = "/t3/crane";
     try testing.expectEqual(@as(?usize, null), pinOf(&pins, stray));
 }
 
@@ -1831,7 +1836,7 @@ test "a collected pass's records say how each collected figure was read: after t
         .round = 0,
         .time = "2026-11-30T10:00:00Z",
         .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
-        .engine = .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/repl", .binary_sha256 = sha, .flags = &.{} },
+        .engine = .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/crane", .binary_sha256 = sha, .flags = &.{} },
         .page = "workloads/timers.html",
         .workload = "",
         .kind = .timed,
@@ -1893,8 +1898,8 @@ test "the pressure pass alone runs Crane in its remote-debugging mode and asks t
     const chain_url = try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 200, 500);
     try testing.expectEqualStrings(chain_url, try pressureUrl(a, chain, chain_url));
     const sha = "abababababababababababababababababababababababababababababababab";
-    const crane: engines.Pin = .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha };
-    const base: engines.Pin = .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/m/repl", .sha256 = sha };
+    const crane: engines.Pin = .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/crane", .sha256 = sha };
+    const base: engines.Pin = .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/m/crane", .sha256 = sha };
     const chrome: engines.Pin = .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha };
     const cfg = struct {
         fn of(collected_pass: bool, pressure_pass: bool) Config {
@@ -1933,8 +1938,8 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const tip: engines.Pin = .{ .name = .crane, .version = "7396e9891", .build = "b", .binary = "/w/bins/tip-7396e9891/repl", .sha256 = "" };
-    const base: engines.Pin = .{ .name = .crane_base, .version = "1020309005", .build = "b", .binary = "/w/bins/main-1020309005/repl", .sha256 = "" };
+    const tip: engines.Pin = .{ .name = .crane, .version = "7396e9891", .build = "b", .binary = "/w/bins/tip-7396e9891/crane", .sha256 = "" };
+    const base: engines.Pin = .{ .name = .crane_base, .version = "1020309005", .build = "b", .binary = "/w/bins/main-1020309005/crane", .sha256 = "" };
     const pins = [_]engines.Pin{ tip, base };
     const pages = [_]suite_mod.Page{
         .{ .page = "workloads/dialog.html", .kind = .timed, .workloads = &.{"dom.dialog-modal"} },
@@ -1979,14 +1984,14 @@ test "a Crane console is started through a link of one length to its own directo
     defer tmp.cleanup();
     try tmp.dir.createDirPath(io, "bins/tip-7396e9891");
     try tmp.dir.createDirPath(io, "bins/main-1020309005");
-    try tmp.dir.writeFile(io, .{ .sub_path = "bins/tip-7396e9891/repl", .data = "tip" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "bins/main-1020309005/repl", .data = "base" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bins/tip-7396e9891/crane", .data = "tip" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bins/main-1020309005/crane", .data = "base" });
     try tmp.dir.createDirPath(io, "out/profiles");
     const root = try tmp.dir.realPathFileAlloc(io, ".", a);
     const profile_root = try std.fmt.allocPrint(a, "{s}/out/profiles", .{root});
     const pins = [_]engines.Pin{
-        .{ .name = .crane, .version = "t", .build = "b", .binary = try std.fmt.allocPrint(a, "{s}/bins/tip-7396e9891/repl", .{root}), .sha256 = "" },
-        .{ .name = .crane_base, .version = "b", .build = "b", .binary = try std.fmt.allocPrint(a, "{s}/bins/main-1020309005/repl", .{root}), .sha256 = "" },
+        .{ .name = .crane, .version = "t", .build = "b", .binary = try std.fmt.allocPrint(a, "{s}/bins/tip-7396e9891/crane", .{root}), .sha256 = "" },
+        .{ .name = .crane_base, .version = "b", .build = "b", .binary = try std.fmt.allocPrint(a, "{s}/bins/main-1020309005/crane", .{root}), .sha256 = "" },
         .{ .name = .chrome, .version = "c", .build = "b", .binary = "/Applications/Chrome.app/Contents/MacOS/Chrome", .sha256 = "" },
     };
     try linkConsoles(io, a, profile_root, &pins);
@@ -2001,8 +2006,8 @@ test "a Crane console is started through a link of one length to its own directo
     try testing.expectEqualStrings(pins[2].binary, (try launchNames(a, profile_root, 2, pins[2], 0, 0, 0)).binary);
     unlinkConsoles(io, a, profile_root, &pins);
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "out/profiles/bin", .{}));
-    try testing.expectEqualStrings("tip", try tmp.dir.readFile(io, "bins/tip-7396e9891/repl", &buf));
-    try testing.expectEqualStrings("base", try tmp.dir.readFile(io, "bins/main-1020309005/repl", &buf));
+    try testing.expectEqualStrings("tip", try tmp.dir.readFile(io, "bins/tip-7396e9891/crane", &buf));
+    try testing.expectEqualStrings("base", try tmp.dir.readFile(io, "bins/main-1020309005/crane", &buf));
 }
 
 test "--skip: an engine left out of a page by name; its workloads there recorded as not run, every other engine's untouched" {
