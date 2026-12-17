@@ -1,0 +1,51 @@
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Before you post, **search the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue)** (open and closed) for this bug: if one matches, add what you know there instead.
+
+        The Crane team reads every discussion here, opens the issue itself and links it back to this discussion. Crane does not accept pull requests.
+
+        A security vulnerability goes to a [private security advisory](https://github.com/crane-casa/crane/security/advisories/new), never here.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Search
+      options:
+        - label: I searched the existing discussions and issues, open and closed, and none of them is this bug.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `crane --version` prints (a release, or a nightly with its commit).
+      placeholder: crane 0.1.0 (1ca8672a7)
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: macOS 26.2, arm64
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce it
+      description: The smallest command line, page (a URL, or the HTML inline), CDP or MCP message sequence or C API call that shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash report (if it crashed)
+      description: Paste the crash banner whole, from the first line of `=` to the last; or, if the banner was not kept, the crash's entry from the crash log.
+      render: text

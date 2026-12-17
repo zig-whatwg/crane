@@ -15,51 +15,48 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 test "batch 3 flags: several URLs, --json, --fail-on-http-error, --wait-until, --wait-selector and --timeout, each only with a dump" {
     var bad: []const u8 = "";
-    for ([_]cli.Mode{ .crane, .repl }) |mode| {
-        const o = try cli.parse(mode, &.{ "--html-dump=markdown", "https://a.test/", "--json", "--fail-on-http-error", "--wait-until=domcontentloaded", "--wait-selector=main p", "--timeout=500", "https://b.test/" }, &bad);
-        try testing.expectEqual(@as(usize, 2), o.dumpUrls().len);
-        try testing.expectEqualStrings("https://a.test/", o.dumpUrls()[0]);
-        try testing.expectEqualStrings("https://b.test/", o.dumpUrls()[1]);
-        try testing.expectEqualStrings("https://a.test/", o.url);
-        try testing.expect(o.json);
-        try testing.expect(o.fail_on_http_error);
-        try testing.expectEqual(cli.WaitUntil.domcontentloaded, o.wait_until);
-        try testing.expectEqualStrings("main p", o.wait_selector.?);
-        try testing.expectEqual(@as(u64, 500), o.timeout_ms);
+    const o = try cli.parse(&.{ "--html-dump=markdown", "https://a.test/", "--json", "--fail-on-http-error", "--wait-until=domcontentloaded", "--wait-selector=main p", "--timeout=500", "https://b.test/" }, &bad);
+    try testing.expectEqual(@as(usize, 2), o.dumpUrls().len);
+    try testing.expectEqualStrings("https://a.test/", o.dumpUrls()[0]);
+    try testing.expectEqualStrings("https://b.test/", o.dumpUrls()[1]);
+    try testing.expectEqualStrings("https://a.test/", o.url);
+    try testing.expect(o.json);
+    try testing.expect(o.fail_on_http_error);
+    try testing.expectEqual(cli.WaitUntil.domcontentloaded, o.wait_until);
+    try testing.expectEqualStrings("main p", o.wait_selector.?);
+    try testing.expectEqual(@as(u64, 500), o.timeout_ms);
 
-        // The defaults: one URL, Chrome's --dump-dom wait (load), 30 s.
-        const d = try cli.parse(mode, &.{ "--html-dump=html", "https://a.test/" }, &bad);
-        try testing.expectEqual(@as(usize, 1), d.dumpUrls().len);
-        try testing.expectEqual(cli.WaitUntil.load, d.wait_until);
-        try testing.expect(!d.json and !d.fail_on_http_error and d.wait_selector == null);
-        try testing.expectEqual(cli.default_timeout_ms, d.timeout_ms);
-        // No URL: the first window's about:blank, as before.
-        try testing.expectEqual(@as(usize, 0), (try cli.parse(mode, &.{"--dump-dom"}, &bad)).dumpUrls().len);
+    // The defaults: one URL, Chrome's --dump-dom wait (load), 30 s.
+    const d = try cli.parse(&.{ "--html-dump=html", "https://a.test/" }, &bad);
+    try testing.expectEqual(@as(usize, 1), d.dumpUrls().len);
+    try testing.expectEqual(cli.WaitUntil.load, d.wait_until);
+    try testing.expect(!d.json and !d.fail_on_http_error and d.wait_selector == null);
+    try testing.expectEqual(cli.default_timeout_ms, d.timeout_ms);
+    // No URL: the first window's about:blank, as before.
+    try testing.expectEqual(@as(usize, 0), (try cli.parse(&.{"--dump-dom"}, &bad)).dumpUrls().len);
 
-        // The separate-value spellings.
-        const s = try cli.parse(mode, &.{ "--dump-dom", "--wait-until", "load", "--wait-selector", "#x" }, &bad);
-        try testing.expectEqual(cli.WaitUntil.load, s.wait_until);
-        try testing.expectEqualStrings("#x", s.wait_selector.?);
-        // Puppeteer's networkidle0: the engine's network_idle milestone
-        // (GitHub #529; refused until then, [ruling md1-10]).
-        try testing.expectEqual(cli.WaitUntil.networkidle, (try cli.parse(mode, &.{ "--dump-dom", "--wait-until=networkidle" }, &bad)).wait_until);
+    // The separate-value spellings.
+    const s = try cli.parse(&.{ "--dump-dom", "--wait-until", "load", "--wait-selector", "#x" }, &bad);
+    try testing.expectEqual(cli.WaitUntil.load, s.wait_until);
+    try testing.expectEqualStrings("#x", s.wait_selector.?);
+    // Puppeteer's networkidle0: the engine's network_idle milestone
+    // (GitHub #529; refused until then, [ruling md1-10]).
+    try testing.expectEqual(cli.WaitUntil.networkidle, (try cli.parse(&.{ "--dump-dom", "--wait-until=networkidle" }, &bad)).wait_until);
 
-        // Each is about a dump: alone it is refused, naming itself.
-        for ([_][]const u8{ "--json", "--fail-on-http-error", "--wait-until=load", "--wait-selector=main" }) |flag| {
-            try testing.expectError(error.NeedsHtmlDump, cli.parse(mode, &.{ flag, "https://a.test/" }, &bad));
-            try testing.expectEqualStrings(flag, bad);
-        }
-        // Several URLs only with a dump.
-        try testing.expectError(error.TooManyArguments, cli.parse(mode, &.{ "https://a.test/", "https://b.test/" }, &bad));
-        try testing.expectEqualStrings("https://b.test/", bad);
-        try testing.expectError(error.InvalidWaitUntil, cli.parse(mode, &.{ "--dump-dom", "--wait-until=idle" }, &bad));
-        try testing.expectEqualStrings("idle", bad);
+    // Each is about a dump: alone it is refused, naming itself.
+    for ([_][]const u8{ "--json", "--fail-on-http-error", "--wait-until=load", "--wait-selector=main" }) |flag| {
+        try testing.expectError(error.NeedsHtmlDump, cli.parse(&.{ flag, "https://a.test/" }, &bad));
+        try testing.expectEqualStrings(flag, bad);
     }
-    // --timeout: the console's own without a dump; the CLI's only with one.
-    try testing.expectEqual(@as(u64, 500), (try cli.parse(.repl, &.{"--timeout=500"}, &bad)).timeout_ms);
-    try testing.expectError(error.NeedsHtmlDump, cli.parse(.crane, &.{"--timeout=500"}, &bad));
+    // Several URLs only with a dump.
+    try testing.expectError(error.TooManyArguments, cli.parse(&.{ "https://a.test/", "https://b.test/" }, &bad));
+    try testing.expectEqualStrings("https://b.test/", bad);
+    try testing.expectError(error.InvalidWaitUntil, cli.parse(&.{ "--dump-dom", "--wait-until=idle" }, &bad));
+    try testing.expectEqualStrings("idle", bad);
+    // --timeout: only with a dump.
+    try testing.expectError(error.NeedsHtmlDump, cli.parse(&.{"--timeout=500"}, &bad));
     try testing.expectEqualStrings("--timeout=500", bad);
-    try testing.expectError(error.InvalidTimeout, cli.parse(.crane, &.{ "--dump-dom", "--timeout=soon" }, &bad));
+    try testing.expectError(error.InvalidTimeout, cli.parse(&.{ "--dump-dom", "--timeout=soon" }, &bad));
 
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -105,12 +102,12 @@ const Run = struct {
     }
 };
 
-fn runDump(mode: cli.Mode, args: []const []const u8) !Run {
+fn runDump(args: []const []const u8) !Run {
     var bad: []const u8 = "";
-    const options = try cli.parse(mode, args, &bad);
+    const options = try cli.parse(args, &bad);
     var run: Run = .{ .code = 0, .out = .init(testing.allocator), .err = .init(testing.allocator) };
     errdefer run.deinit();
-    run.code = try cli.runDump(testing.allocator, if (mode == .crane) "crane" else "repl", options, &run.out.writer, &run.err.writer);
+    run.code = try cli.runDump(testing.allocator, "crane", options, &run.out.writer, &run.err.writer);
     return run;
 }
 
@@ -153,7 +150,7 @@ test "runDump --json: several URLs, each in its own tab, one object per URL in o
     const home = try site.url(testing.allocator, "/home");
     defer testing.allocator.free(home);
 
-    var run = try runDump(.crane, &.{ "--html-dump=markdown,links", "--json", a, b, gone, refused, "http://[bad/" });
+    var run = try runDump(&.{ "--html-dump=markdown,links", "--json", a, b, gone, refused, "http://[bad/" });
     defer run.deinit();
     // Two of the five failed: the run says so in its status.
     try testing.expectEqual(@as(u8, 1), run.code);
@@ -217,7 +214,7 @@ test "runDump: without --json each URL's dumps print under a line naming the for
     defer testing.allocator.free(gone);
 
     {
-        var run = try runDump(.repl, &.{ "--html-dump=markdown", a, gone });
+        var run = try runDump(&.{ "--html-dump=markdown", a, gone });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 0), run.code);
         const want = try std.fmt.allocPrint(testing.allocator, "<!-- crane html-dump: markdown {s} -->\n[Home]({s}/home)\n\n# Page A\n\nAlpha.\n<!-- crane html-dump: markdown {s} -->\n# Not here\n", .{ a, a[0 .. a.len - "/a".len], gone });
@@ -226,7 +223,7 @@ test "runDump: without --json each URL's dumps print under a line naming the for
         try testing.expectEqualStrings("", run.err.written());
     }
     {
-        var run = try runDump(.crane, &.{ "--html-dump=markdown", "--fail-on-http-error", gone });
+        var run = try runDump(&.{ "--html-dump=markdown", "--fail-on-http-error", gone });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 1), run.code);
         try testing.expectEqualStrings("# Not here\n", run.out.written());
@@ -252,7 +249,7 @@ test "runDump --wait-until=domcontentloaded dumps at DOMContentLoaded; at load, 
     const page = try site.url(testing.allocator, "/dcl");
     defer testing.allocator.free(page);
     {
-        var run = try runDump(.crane, &.{ "--html-dump=markdown", "--json", "--wait-until=domcontentloaded", "--html-markdown-images=none", page });
+        var run = try runDump(&.{ "--html-dump=markdown", "--json", "--wait-until=domcontentloaded", "--html-markdown-images=none", page });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 0), run.code);
         const lines = try jsonLines(run.out.written());
@@ -262,7 +259,7 @@ test "runDump --wait-until=domcontentloaded dumps at DOMContentLoaded; at load, 
         try testing.expectEqualStrings("", run.err.written());
     }
     {
-        var run = try runDump(.crane, &.{ "--html-dump=markdown", "--json", "--timeout=400", "--html-markdown-images=none", page });
+        var run = try runDump(&.{ "--html-dump=markdown", "--json", "--timeout=400", "--html-markdown-images=none", page });
         defer run.deinit();
         // Giving up is not a failure: the page is dumped as it is.
         try testing.expectEqual(@as(u8, 0), run.code);
@@ -288,31 +285,31 @@ test "runDump --wait-selector waits past load until an element matches; one that
     const page = try site.url(testing.allocator, "/late");
     defer testing.allocator.free(page);
     {
-        var run = try runDump(.repl, &.{ "--html-dump=markdown", page });
+        var run = try runDump(&.{ "--html-dump=markdown", page });
         defer run.deinit();
         try testing.expectEqualStrings("# Late\n", run.out.written());
     }
     {
-        var run = try runDump(.repl, &.{ "--html-dump=markdown", "--wait-selector=main > #late", page });
+        var run = try runDump(&.{ "--html-dump=markdown", "--wait-selector=main > #late", page });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 0), run.code);
         try testing.expectEqualStrings("# Late\n\narrived\n", run.out.written());
         try testing.expectEqualStrings("", run.err.written());
     }
     {
-        var run = try runDump(.repl, &.{ "--html-dump=markdown", "--wait-selector=#never", "--timeout=900", page });
+        var run = try runDump(&.{ "--html-dump=markdown", "--wait-selector=#never", "--timeout=900", page });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 0), run.code);
         try testing.expectEqualStrings("# Late\n\narrived\n", run.out.written());
-        const want = try std.fmt.allocPrint(testing.allocator, "repl: {s}: not ready after 900 ms; dumping what is there\n", .{page});
+        const want = try std.fmt.allocPrint(testing.allocator, "crane: {s}: not ready after 900 ms; dumping what is there\n", .{page});
         defer testing.allocator.free(want);
         try testing.expectEqualStrings(want, run.err.written());
     }
     {
-        var run = try runDump(.repl, &.{ "--html-dump=markdown", "--wait-selector=main >", page });
+        var run = try runDump(&.{ "--html-dump=markdown", "--wait-selector=main >", page });
         defer run.deinit();
         try testing.expectEqual(@as(u8, 1), run.code);
-        try testing.expectEqualStrings("repl: --wait-selector=main >: not a valid CSS selector\n", run.err.written());
+        try testing.expectEqualStrings("crane: --wait-selector=main >: not a valid CSS selector\n", run.err.written());
     }
 }
 
@@ -331,7 +328,7 @@ test "the page record carries the response's X-Robots-Tag, its values combined a
     const plain = try site.url(testing.allocator, "/plain");
     defer testing.allocator.free(plain);
 
-    var run = try runDump(.crane, &.{ "--html-dump=links", "--json", robots, plain });
+    var run = try runDump(&.{ "--html-dump=links", "--json", robots, plain });
     defer run.deinit();
     try testing.expectEqual(@as(u8, 0), run.code);
     const lines = try jsonLines(run.out.written());
@@ -343,7 +340,7 @@ test "the page record carries the response's X-Robots-Tag, its values combined a
     try testing.expect(lines[1].value.object.get("x_robots_tag") == null);
 
     // The links dump's own page record says the same.
-    var plain_run = try runDump(.crane, &.{ "--html-dump=links", robots });
+    var plain_run = try runDump(&.{ "--html-dump=links", robots });
     defer plain_run.deinit();
     const record = std.mem.sliceTo(plain_run.out.written(), '\n');
     try testing.expect(std.mem.indexOf(u8, record, "\"x_robots_tag\":\"noindex, nofollow, googlebot: noarchive\"") != null);

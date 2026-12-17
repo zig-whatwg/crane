@@ -923,7 +923,7 @@ test "platform.adapter counts outside tests/; the transitional names count every
     , &.{
         "3:platform.clipboard_backend",
     });
-    try expectRefs("tools/repl.zig",
+    try expectRefs("tools/crane.zig",
         \\const p = @import("platform");
         \\_ = p.adapter;
     , &.{

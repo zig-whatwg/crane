@@ -60,7 +60,7 @@ pub const poisoning = @import("poisoning.zig");
 /// Whether this process poisons what its tests free (`poisoning.enabled`).
 pub var poison_frees: bool = poisoning.by_default;
 
-/// No thread-local signal stack, as every production root (tools/repl.zig,
+/// No thread-local signal stack, as every production root (tools/crane.zig,
 /// src/webdriver/main.zig, tests/wpt_runner/main.zig, src/lib_exports.zig,
 /// tools/gc_bench.zig): Zig std's default (`signal_stack_size`, 1 << 18) is
 /// a 256 KB thread-local array, so a test executable carried a ~257 KB

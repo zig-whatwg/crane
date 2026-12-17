@@ -235,7 +235,7 @@ pub fn dupeAt(allocator: Allocator, value: std.json.Value, path: []const u8) ![]
 /// script and a named frame (Vitest's "vitest-iframe"), the frame's document,
 /// and JSON for fetch(). A loopback HTTP server answering each request on a
 /// thread of its own with `Connection: close` - the shape of
-/// tests/repl/site.zig, over tests/support/loopback_listener.zig.
+/// tests/browser/site.zig, over tests/support/loopback_listener.zig.
 pub const Site = struct {
     allocator: Allocator,
     listener: LoopbackListener,

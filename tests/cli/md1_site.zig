@@ -3,7 +3,7 @@
 //! a response that never comes), and the site counts each route's requests
 //! and keeps the Accept header its last request sent. Each request is
 //! answered on a thread of its own with `Connection: close`
-//! (tests/repl/site.zig's shape).
+//! (tests/browser/site.zig's shape).
 const std = @import("std");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 

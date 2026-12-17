@@ -125,7 +125,7 @@ pub const rulings_statement =
 /// Where Node runs (the user, 2026-11-11 5:43 PM ET: "we can run node for
 /// the purposes of these tests").
 pub const node_note =
-    "Node runs only the projects' own build steps, test servers and test runners, never inside Crane. jQuery's pages are served by its own test server (jquery-test-runner) with its own dependencies. Angular, htmx, React, Svelte and Vue are run by their own test runners, which drive Crane over the Chrome DevTools Protocol as they drive Chrome: Playwright through Crane's WebDriver server (htmx's web-test-runner, React's suites, Svelte's and Vue's Vitest), Puppeteer by launching Crane's console (Vue's e2e tests, Angular's Bazel web-test-runner). The TodoMVC apps are static files, served as they are.";
+    "Node runs only the projects' own build steps, test servers and test runners, never inside Crane. jQuery's pages are served by its own test server (jquery-test-runner) with its own dependencies. Angular, htmx, React, Svelte and Vue are run by their own test runners, which drive Crane over the Chrome DevTools Protocol as they drive Chrome: Playwright through Crane's WebDriver server (htmx's web-test-runner, React's suites, Svelte's and Vue's Vitest), Puppeteer by launching Crane as its browser (Vue's e2e tests, Angular's Bazel web-test-runner; Crane's console until GitHub #549 retired it, crane since). The TodoMVC apps are static files, served as they are.";
 
 /// The runs in `journals` grouped by suite, each suite's runs ordered by
 /// generation (lane runs, with none, after) then label.
@@ -1142,7 +1142,7 @@ fn suiteMethod(w: W, s: SuiteRuns) !void {
 /// "How this was measured": closed.
 fn writeMethod(arena: Allocator, w: W, m: manifest.Manifest, suites: []const SuiteRuns) !void {
     try w.writeAll("<details class=\"fold fw-sec\" id=\"method\">\n<summary><h2><span class=\"secno\">4</span>How this was measured</h2></summary>\n<div class=\"fold-body\">\n<ul class=\"method\">\n");
-    try w.writeAll("<li>Each page is opened in Crane&#39;s console as a user opens it, and read from the test framework&#39;s own report; Chrome&#39;s numbers come from the same pages, or from the project&#39;s own runner where the project runs its tests that way. Pass rate is the tests that passed of the tests run: tests not run (below) are in neither number.</li>\n");
+    try w.writeAll("<li>Each page is opened in Crane as a user opens it - in Crane&#39;s console until GitHub #549 retired it, since then in crane driven over the Chrome DevTools Protocol as a test runner drives Chrome - and read from the test framework&#39;s own report; Chrome&#39;s numbers come from the same pages, or from the project&#39;s own runner where the project runs its tests that way. Pass rate is the tests that passed of the tests run: tests not run (below) are in neither number.</li>\n");
     var order: std.ArrayList(SuiteRuns) = .empty;
     for (suites) |s| if (s.suite.kind == .project) try order.append(arena, s);
     std.mem.sort(SuiteRuns, order.items, {}, struct {

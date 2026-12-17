@@ -889,10 +889,10 @@ test "crash report (270): two reporters at once send each pending entry once, an
 
 test "crash report (270): the CLI takes --smoke-crash=merged-checks, a crash in several merged safety checks of one function" {
     var bad: []const u8 = "";
-    const options = try crane.browser_cli.parse(.crane, &.{"--smoke-crash=merged-checks"}, &bad);
+    const options = try crane.browser_cli.parse(&.{"--smoke-crash=merged-checks"}, &bad);
     try testing.expect(options.smoke_crash_merged);
     try testing.expect(!options.smoke_crash);
-    try testing.expect(!(try crane.browser_cli.parse(.crane, &.{"--smoke-crash"}, &bad)).smoke_crash_merged);
+    try testing.expect(!(try crane.browser_cli.parse(&.{"--smoke-crash"}, &bad)).smoke_crash_merged);
 }
 
 test "crash report (268a): when Crane's own module has no build ID, nothing could symbolize its offsets: the frames are sent the old way" {

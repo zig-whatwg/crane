@@ -69,7 +69,7 @@ pub const RunnerModes = struct {
 
     /// Whether the build needs Zig's UBSan runtime (`needsUbsanRuntime`):
     /// the bug-finding run's does, the production run's - as the release
-    /// console's - does not.
+    /// crane's - does not.
     pub fn needsUbsanRuntime(self: RunnerModes) bool {
         return needsUbsanRuntimeFor(self.root, self.sanitize_c, self.c_libraries, self.sanitize_c);
     }
@@ -80,7 +80,7 @@ pub const RunnerModes = struct {
 /// `__ubsan_handle_*` - its root's own (the engine adapter's C++ takes the root's
 /// sanitizer), or the C libraries it links. `.trap` traps in place and calls
 /// no handler, so a binary at `.trap` or off throughout needs none: the
-/// production run and the release console link none (docs/lessons/workflow-a-
+/// production run and the release crane link none (docs/lessons/workflow-a-
 /// release-root-over-debug-c-libraries-must-link-the-full-sanitizer-
 /// runtime.md: the root's sanitizer and its C libraries' are one decision).
 /// build.zig bundles the runtime for C libraries at `.full` (a root at
@@ -208,7 +208,7 @@ pub fn checkCLibraries(w: *std.Io.Writer, libraries: []const LinkedCLibrary, run
 /// (ReleaseFast, the column beside it).
 pub const Release = enum { safe, fast };
 
-/// The runner (and the console, and gc_bench) as a release build of Crane
+/// The runner (and the release crane, and gc_bench) as a release build of Crane
 /// runs - every part in the release mode, so Crane's modules leave Debug and
 /// its Debug-only checks (the refcount ledger, the isolate cleanup
 /// validation) are gone; the C code at the mode's own sanitizer default; and
@@ -255,8 +255,8 @@ pub fn releaseOption(release: bool, release_fast: bool) error{TwoReleaseBuilds}!
 }
 
 /// The platform module graph a build links (build.zig maps it to a
-/// `Platform`): the console's - the adapter that answers for the target,
-/// what Crane's own browser ships - or the testing platform's, whose
+/// `Platform`): `console`, the shipped one (crane's, named for the retired
+/// browser console) - the adapter that answers for the target - or the testing platform's, whose
 /// compiled-in test capabilities (image decoders, an in-memory clipboard,
 /// fixed fonts, the replaced-element layout stopgap) only the unit tests use.
 pub const PlatformGraph = enum { console, testing };
@@ -268,10 +268,10 @@ pub const Build = struct {
     platform: PlatformGraph,
 };
 
-/// Crane's production configuration: the release console's
-/// (`zig build repl-exe -Dwpt-runner-release`, tools/repl.zig) - every part
-/// in the release mode, libc's malloc, and the console's platform graph.
-pub fn releaseConsole(release: Release) Build {
+/// Crane's production configuration: the release crane's (`zig build
+/// crane-release`, tools/crane.zig) - every part in the release mode, libc's
+/// malloc, and the shipped platform graph.
+pub fn releaseCrane(release: Release) Build {
     return .{ .modes = releaseRunner(release), .platform = .console };
 }
 
@@ -281,7 +281,7 @@ pub fn releaseConsole(release: Release) Build {
 /// the same tests on debug and sanitizer builds that never feed a score.
 pub const RunnerBuild = enum {
     /// `wpt_runner` (`zig build wpt-runner`): Crane exactly as it runs in
-    /// production (`releaseConsole`). Generation sweeps, the progress site,
+    /// production (`releaseCrane`). Generation sweeps, the progress site,
     /// every lane A/B's pass counts, cost pairs and every timing gate.
     production,
     /// `wpt_runner_bug_finding` (`zig build wpt-runner-bug-finding`): the
@@ -310,13 +310,13 @@ pub const RunnerBuild = enum {
 
 /// One runner build's configuration. `release`: -Dwpt-runner-release or
 /// -Dwpt-runner-release-fast (`releaseOption`), which choose the release
-/// console's mode - and with it production's, ReleaseSafe when neither is
+/// crane's mode - and with it production's, ReleaseSafe when neither is
 /// given. `runner_option`, `optimize`, `optimize_given`: as `runnerModes`,
 /// which decide the bug-finding runner alone (production follows the
-/// console, never a runner option).
+/// release crane, never a runner option).
 pub fn runnerBuild(build: RunnerBuild, release: ?Release, runner_option: ?Mode, optimize: Mode, optimize_given: bool) Build {
     return switch (build) {
-        .production => releaseConsole(release orelse .safe),
+        .production => releaseCrane(release orelse .safe),
         .bug_finding => .{ .modes = runnerModes(runner_option, optimize, optimize_given), .platform = .console },
     };
 }
@@ -324,8 +324,8 @@ pub fn runnerBuild(build: RunnerBuild, release: ?Release, runner_option: ?Mode, 
 /// `modes` as a Crane pin's build identity names them (tools/perf_bench, the
 /// journal's `engine.optimize`): "root ReleaseSafe, Crane modules
 /// ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc".
-/// build.zig installs it beside a release console, as the `optimize` line of
-/// zig-out/bin/repl.modes (`writeModesFile`), so the pin is written from
+/// build.zig installs it beside the release crane, as the `optimize` line of
+/// zig-out/bin/crane.modes (`writeModesFile`), so the pin is written from
 /// what was built.
 pub fn describe(buf: []u8, modes: RunnerModes) error{NoSpaceLeft}![]const u8 {
     return std.fmt.bufPrint(buf, "root {s}, Crane modules {s}, C libraries {s}, sanitize_c {s}, {s}", .{
@@ -381,11 +381,11 @@ pub fn writeCpu(w: *std.Io.Writer, cpu: std.Target.Cpu, native: bool) std.Io.Wri
     if (native) try w.writeAll(" (native)");
 }
 
-/// zig-out/bin/repl.modes: a release console's build identity in its pin's
+/// zig-out/bin/crane.modes: the release crane's build identity in its pin's
 /// own `key=value` lines (tools/perf_bench/engines.zig, `parsePin`) -
 /// `optimize`, its modes (`describe`), and `target_cpu`, the CPU its code
 /// was generated for (`writeCpu`) - so a window script writes those lines of
-/// the pin from what was built (`cat repl.modes`) and checks the target
+/// the pin from what was built (`cat crane.modes`) and checks the target
 /// there (`-Dcpu=apple_m1` records `target_cpu=apple_m1-fuse_aes`: the model,
 /// then Zig's own diff, see its test).
 pub fn writeModesFile(w: *std.Io.Writer, modes: RunnerModes, cpu: std.Target.Cpu, native: bool) std.Io.Writer.Error!void {
@@ -415,19 +415,6 @@ pub fn runnerModes(runner_option: ?Mode, optimize: Mode, optimize_given: bool) R
             .ReleaseFast, .ReleaseSmall => null,
         },
     };
-}
-
-/// The console's modes (tools/repl.zig, Crane's headless browser).
-/// `release`: -Dwpt-runner-release or -Dwpt-runner-release-fast
-/// (`releaseOption`), which make the console Crane's release build - the one
-/// the performance suite times beside the browsers' official releases
-/// (tools/perf_bench, docs/performance.md; the user, 2026-11-04: Crane is
-/// timed in its release build) - `releaseRunner`'s modes exactly, winning
-/// over -Drepl-optimize as they win over -Dwpt-runner-optimize. Otherwise
-/// the runner's rule (`runnerModes`).
-pub fn consoleModes(release: ?Release, console_option: ?Mode, optimize: Mode, optimize_given: bool) RunnerModes {
-    if (release) |r| return releaseRunner(r);
-    return runnerModes(console_option, optimize, optimize_given);
 }
 
 /// A mode's name as `-Doptimize` spells it, for the runner's banner
@@ -528,58 +515,6 @@ test "the release runner is ReleaseSafe throughout, at ReleaseSafe's own C sanit
     try testing.expect(modes.ownGraph(.Debug));
 }
 
-test "with -Dwpt-runner-release the console is the release build: release_runner's modes exactly" {
-    // The performance suite times Crane's headless browser, the console
-    // (tools/perf_bench, docs/performance.md), beside the browsers' official
-    // releases - in the release build (the user, 2026-11-04), never the
-    // correctness modes: every part ReleaseSafe, its C libraries too, the C
-    // code at ReleaseSafe's .trap, and libc's malloc, which the console
-    // already allocates from.
-    const modes = consoleModes(.safe, null, .Debug, false);
-    try testing.expectEqual(release_runner.root, modes.root);
-    try testing.expectEqual(release_runner.crane_modules, modes.crane_modules);
-    try testing.expectEqual(release_runner.c_libraries, modes.c_libraries);
-    try testing.expectEqual(release_runner.sanitize_c, modes.sanitize_c);
-    try testing.expectEqual(RunnerAllocator.production, modes.allocator);
-    // It wins over -Drepl-optimize, as -Dwpt-runner-release wins over
-    // -Dwpt-runner-optimize.
-    try testing.expectEqual(Mode.ReleaseSafe, consoleModes(.safe, .Debug, .Debug, false).root);
-    // Its Crane modules and C libraries are not the shared graph's: a graph
-    // of its own, whose C libraries are built at its root's sanitizer - the
-    // root links no full UBSan runtime (.trap), so C built with .full would
-    // not link (docs/lessons/workflow-a-release-root-over-debug-c-libraries-
-    // must-link-the-full-sanitizer-runtime.md).
-    try testing.expect(modes.ownGraph(.Debug));
-}
-
-test "without -Dwpt-runner-release the console keeps the runner's rule" {
-    const plain = consoleModes(null, null, .Debug, false);
-    const runner = runnerModes(null, .Debug, false);
-    try testing.expectEqual(runner.root, plain.root);
-    try testing.expectEqual(runner.crane_modules, plain.crane_modules);
-    try testing.expectEqual(runner.sanitize_c, plain.sanitize_c);
-    try testing.expectEqual(Mode.Debug, consoleModes(null, .Debug, .Debug, false).root);
-}
-
-test "with -Dwpt-runner-release-fast the console is the release build in ReleaseFast: no C sanitizer, libc malloc" {
-    // The user, 2026-11-05 ("yes"): perf round 0 also times a ReleaseFast
-    // Crane, a column beside the ReleaseSafe release build (the headline).
-    // Every part ReleaseFast - the root (the LLVM pipeline and v8_wrapper.cpp),
-    // Crane's modules (their builtin.mode: no runtime safety) and the C
-    // libraries - with no C sanitizer at all, and the production allocator.
-    const modes = consoleModes(.fast, null, .Debug, false);
-    try testing.expectEqual(Mode.ReleaseFast, modes.root);
-    try testing.expectEqual(Mode.ReleaseFast, modes.crane_modules);
-    try testing.expectEqual(Mode.ReleaseFast, modes.c_libraries);
-    // Off, not null (Zig's default): the build names it, and the C libraries
-    // a ReleaseFast root links are built without one too.
-    try testing.expectEqual(@as(?std.zig.SanitizeC, .off), modes.sanitize_c);
-    try testing.expectEqual(RunnerAllocator.production, modes.allocator);
-    try testing.expect(modes.ownGraph(.Debug));
-    // It wins over -Drepl-optimize, as the ReleaseSafe release build does.
-    try testing.expectEqual(Mode.ReleaseFast, consoleModes(.fast, .Debug, .Debug, false).root);
-}
-
 test "the two release builds differ only in their optimize mode and its C sanitizer" {
     // "Only the optimize mode differs from -Dwpt-runner-release": the same
     // allocator, a graph of its own in both, every part in one mode, and the
@@ -663,8 +598,8 @@ test "a build's CPU target as -Dcpu spells it: the model, each feature it adds o
 test "-Dcpu=apple_m1 builds for apple_m1 without fuse_aes: the record is the resolved CPU, not the model" {
     // std.zig.system.resolveTargetQuery drops fuse_aes from every Apple
     // Silicon model (apple_m1..apple_m5; a workaround for ziglang/zig#37215),
-    // so a console built with -Dcpu=apple_m1 - and a native one on an M4 -
-    // is compiled for the model minus that feature, and its repl.modes says so
+    // so a crane built with -Dcpu=apple_m1 - and a native one on an M4 -
+    // is compiled for the model minus that feature, and its crane.modes says so
     // (perf round 1's first build session, 2026-11-06). A window checks the
     // model and the absence of " (native)", never an exact "apple_m1".
     var buf: [4096]u8 = undefined;
@@ -675,7 +610,7 @@ test "-Dcpu=apple_m1 builds for apple_m1 without fuse_aes: the record is the res
     try testing.expectEqualStrings("apple_m1-fuse_aes", w.buffered());
 }
 
-test "repl.modes: the release console's build identity in its pin's own key=value lines" {
+test "crane.modes: the release crane's build identity in its pin's own key=value lines" {
     // The pin is written from what was built: `optimize` (the modes) and
     // `target_cpu` (the CPU its code is for), one line each, so a window
     // script copies the lines into the pin and checks the target's model.
@@ -694,32 +629,30 @@ test "repl.modes: the release console's build identity in its pin's own key=valu
     );
 }
 
-test "the production runner is the release console: its modes, allocator and platform graph, exactly" {
+test "the production runner is the release crane: its modes, allocator and platform graph, exactly" {
     // The user, 2026-11-09 (15:38 ET): "I want our WPT to only ever run Crane
     // with the exact same configuration and memory setup that Crane would
     // have running in a production environment. We should never special case
     // something." Crane's production configuration is its own browser's,
-    // the release console's (tools/repl.zig under -Dwpt-runner-release, the
+    // the release crane's (tools/crane.zig, `zig build crane-release`, the
     // build /performance/ times). The production runner takes it through
-    // `production`, as the console does, so the two cannot drift: pinned for
-    // the headline build (ReleaseSafe) and for the ReleaseFast column, and
-    // whatever -Drepl-optimize or -Dwpt-runner-optimize say.
+    // `production`, as build.zig's release crane does, so the two cannot
+    // drift: pinned for the headline build (ReleaseSafe) and for the
+    // ReleaseFast column, whatever -Dwpt-runner-optimize says.
     for ([_]?Release{ null, .safe, .fast }) |release| {
         const runner = runnerBuild(.production, release, null, .Debug, false);
-        const console = releaseConsole(release orelse .safe);
-        try testing.expectEqual(console.modes.root, runner.modes.root);
-        try testing.expectEqual(console.modes.crane_modules, runner.modes.crane_modules);
-        try testing.expectEqual(console.modes.c_libraries, runner.modes.c_libraries);
-        try testing.expectEqual(console.modes.sanitize_c, runner.modes.sanitize_c);
-        try testing.expectEqual(console.modes.allocator, runner.modes.allocator);
-        try testing.expectEqual(console.platform, runner.platform);
-        // The release console is what consoleModes builds under the option.
-        const built = consoleModes(release orelse .safe, .Debug, .Debug, true);
-        try testing.expectEqual(built.root, console.modes.root);
-        try testing.expectEqual(built.crane_modules, console.modes.crane_modules);
-        try testing.expectEqual(built.c_libraries, console.modes.c_libraries);
-        try testing.expectEqual(built.sanitize_c, console.modes.sanitize_c);
-        try testing.expectEqual(built.allocator, console.modes.allocator);
+        const crane = releaseCrane(release orelse .safe);
+        try testing.expectEqual(crane.modes.root, runner.modes.root);
+        try testing.expectEqual(crane.modes.crane_modules, runner.modes.crane_modules);
+        try testing.expectEqual(crane.modes.c_libraries, runner.modes.c_libraries);
+        try testing.expectEqual(crane.modes.sanitize_c, runner.modes.sanitize_c);
+        try testing.expectEqual(crane.modes.allocator, runner.modes.allocator);
+        try testing.expectEqual(crane.platform, runner.platform);
+        // The release build exactly (`releaseRunner`), under the option.
+        const release_modes = releaseRunner(release orelse .safe);
+        try testing.expectEqual(release_modes.root, crane.modes.root);
+        try testing.expectEqual(release_modes.sanitize_c, crane.modes.sanitize_c);
+        try testing.expectEqual(RunnerAllocator.production, crane.modes.allocator);
     }
     // -Dwpt-runner-optimize decides nothing of production's.
     const asked_debug = runnerBuild(.production, null, .Debug, .Debug, true);
@@ -727,14 +660,14 @@ test "the production runner is the release console: its modes, allocator and pla
     try testing.expectEqual(Mode.ReleaseSafe, asked_debug.modes.crane_modules);
 }
 
-test "the production runner, spelled out: ReleaseSafe throughout, ReleaseSafe's own C sanitizer, libc malloc, the console's platform" {
+test "the production runner, spelled out: ReleaseSafe throughout, ReleaseSafe's own C sanitizer, libc malloc, the shipped platform" {
     const p = runnerBuild(.production, null, null, .Debug, false);
     try testing.expectEqual(Mode.ReleaseSafe, p.modes.root);
     try testing.expectEqual(Mode.ReleaseSafe, p.modes.crane_modules);
     try testing.expectEqual(Mode.ReleaseSafe, p.modes.c_libraries);
     try testing.expectEqual(@as(?std.zig.SanitizeC, .trap), p.modes.sanitize_c);
     try testing.expectEqual(RunnerAllocator.production, p.modes.allocator);
-    // The console's graph: the target's own platform adapter (linux, darwin),
+    // The shipped graph: the target's own platform adapter (linux, darwin),
     // never the testing platform's compiled-in test capabilities.
     try testing.expectEqual(PlatformGraph.console, p.platform);
     var buf: [160]u8 = undefined;
@@ -763,7 +696,7 @@ test "the bug-finding runner differs from production only in detection: same pla
     try testing.expectEqual(Mode.ReleaseSafe, b.modes.c_libraries);
     try testing.expectEqual(@as(?std.zig.SanitizeC, .full), b.modes.sanitize_c);
     // -Dwpt-runner-optimize=Debug: the Debug bug-finding runner a diagnosis
-    // wants; the release options name the console's build, never this one.
+    // wants; the release options name the release crane's build, never this one.
     try testing.expectEqual(Mode.Debug, runnerBuild(.bug_finding, null, .Debug, .Debug, false).modes.root);
     try testing.expectEqual(RunnerAllocator.debug, runnerBuild(.bug_finding, .safe, null, .Debug, false).modes.allocator);
     try testing.expectEqual(Mode.Debug, runnerBuild(.bug_finding, .fast, null, .Debug, false).modes.crane_modules);
@@ -819,16 +752,16 @@ test "Zig's default C sanitizer per mode, and an explicit one, compare as compil
     try testing.expectEqual(std.zig.SanitizeC.off, effectiveSanitizeC(.off, .Debug));
 }
 
-test "only a build with C at the full sanitizer needs the UBSan runtime: production needs none, as the console" {
+test "only a build with C at the full sanitizer needs the UBSan runtime: production needs none, as the release crane" {
     try testing.expect(!runnerBuild(.production, null, null, .Debug, false).modes.needsUbsanRuntime());
-    try testing.expect(!releaseConsole(.safe).modes.needsUbsanRuntime());
-    try testing.expect(!releaseConsole(.fast).modes.needsUbsanRuntime());
+    try testing.expect(!releaseCrane(.safe).modes.needsUbsanRuntime());
+    try testing.expect(!releaseCrane(.fast).modes.needsUbsanRuntime());
     try testing.expect(runnerBuild(.bug_finding, null, null, .Debug, false).modes.needsUbsanRuntime());
     // A Debug bug-finding runner's C is Debug, full by default.
     try testing.expect(runnerBuild(.bug_finding, null, .Debug, .Debug, false).modes.needsUbsanRuntime());
     try testing.expect(!runnerBuild(.bug_finding, null, .ReleaseFast, .Debug, false).modes.needsUbsanRuntime());
     // A root at .full needs it for its own C++ (v8_wrapper.cpp), whatever its
-    // C libraries are: the console without -Dwpt-runner-release over the
+    // C libraries are: a crane without -Dwpt-runner-release over the
     // shared graph's .trap C under -Doptimize=ReleaseSafe.
     try testing.expect(needsUbsanRuntimeFor(.ReleaseSafe, .full, .ReleaseSafe, null));
     // C libraries at .full need it under a .trap root: the bug-finding run
@@ -860,8 +793,8 @@ test "the C-library check passes when every graph links C libraries of its own i
         linkedForTest("wpt_runner", "mbedtls", 1, .ReleaseSafe, .trap, production),
         linkedForTest("wpt_runner", "z", 2, .ReleaseSafe, .trap, production),
         linkedForTest("wpt_runner", "nghttp2", 3, .ReleaseSafe, .trap, production),
-        // The release console links the production graph: the same artifacts, the same modes.
-        linkedForTest("repl", "mbedtls", 1, .ReleaseSafe, .trap, releaseConsole(.safe).modes),
+        // The release crane links the production graph: the same artifacts, the same modes.
+        linkedForTest("crane", "mbedtls", 1, .ReleaseSafe, .trap, releaseCrane(.safe).modes),
         linkedForTest("wpt_runner_bug_finding", "mbedtls", 11, .ReleaseSafe, .full, bug),
         linkedForTest("wpt_runner_bug_finding", "z", 12, .ReleaseSafe, .full, bug),
         linkedForTest("wpt_runner_bug_finding", "nghttp2", 13, .ReleaseSafe, .full, bug),
@@ -913,10 +846,10 @@ test "the C-library check names a mode mismatch, and a runner that claims .full 
     // -Doptimize=ReleaseSafe had the bug-finding runner on the shared graph:
     // ReleaseSafe C at Zig's default, `.trap`, under modes that say `.full`.
     const bug = runnerBuild(.bug_finding, null, null, .ReleaseSafe, true).modes;
-    const release_fast = releaseConsole(.fast).modes;
+    const release_fast = releaseCrane(.fast).modes;
     const libraries = [_]LinkedCLibrary{
         linkedForTest("wpt_runner_bug_finding", "brotlidec", 5, .ReleaseSafe, null, bug),
-        linkedForTest("repl", "z", 6, .ReleaseSafe, .off, release_fast),
+        linkedForTest("crane", "z", 6, .ReleaseSafe, .off, release_fast),
     };
     // The other direction of the runtime: a bug-finding build that lost it.
     const runtimes = [_]LinkedUbsanRuntime{
@@ -928,7 +861,7 @@ test "the C-library check names a mode mismatch, and a runner that claims .full 
     try testing.expectEqualStrings(
         "wpt_runner_bug_finding links no UBSan runtime, but its modes compile C with the full sanitizer, which calls one\n" ++
             "wpt_runner_bug_finding: brotlidec is compiled ReleaseSafe with sanitize_c trap; its modes say ReleaseSafe with sanitize_c full\n" ++
-            "repl: z is compiled ReleaseSafe with sanitize_c off; its modes say ReleaseFast with sanitize_c off\n",
+            "crane: z is compiled ReleaseSafe with sanitize_c off; its modes say ReleaseFast with sanitize_c off\n",
         w.buffered(),
     );
 }
