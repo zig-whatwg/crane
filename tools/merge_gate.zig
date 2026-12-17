@@ -6302,6 +6302,25 @@ test "fixture, bindfix2's verify under ThreadSanitizer, one command per line" {
     try testing.expectEqual(fixture_files.len, items[0].verify_files.len);
 }
 
+const fixture_smoke = @embedFile("merge_gate_fixtures/norepl1-smoke-built-69ece51fd-macos.log");
+
+test "fixture, lane norepl1's release smoke on a pool Mac: the release crane built as published, copied out of zig-out/bin into $F, its dump of the smoke page the one line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const log = parseRemoteLog(fixture_smoke).?;
+    try testing.expectEqual(Os.macos, log.os.?);
+    const items = try nativeItems(ar, "smoke.log", log);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.smoke, items[0].kind);
+    if (items[0].problem) |p| std.debug.print("smoke: {s}\n", .{p});
+    try testing.expect(items[0].problem == null);
+    try testing.expect(items[0].shape == null);
+    try testing.expectEqualStrings("69ece51fd6d1c62ae6b265bbca2efabec6234fb8", items[0].tree);
+    try testing.expect(mem.endsWith(u8, items[0].shown[0], ": Build Summary: 160/160 steps succeeded"));
+    try testing.expect(mem.endsWith(u8, items[0].shown[1], ": <html><head></head><body>42</body></html>"));
+}
+
 const fixture_trailing = @embedFile("merge_gate_fixtures/crane-remote-trailing-newlines.log");
 
 test "fixture, printed by the installed crane-remote for a command ending in newlines: they are no lines of the block" {
@@ -10427,4 +10446,40 @@ test "the check: a store smoke at a train's git tree stands for a member as the 
     files = try withFile(ar, files, "rulings.txt", rulings_text);
     const r3 = try check(ar, g.git(), train_opts, try readEvidence(ar, files), held_text, train_policy);
     try testing.expect(reportHas(&r3, "MISSING release smoke on macos", "is not the tree that merges"));
+}
+
+const fixture_store_smoke = @embedFile("merge_gate_fixtures/norepl1-store-smoke-69ece51fd-macos.log");
+const fixture_store_tree = "ddf82cc363259ab18f6ddff1df17790f78ab5932";
+
+test "fixture, the store's own smoke on a pool Mac: the release crane lane norepl1's smoke job kept, run by the installed verb, reads as a passing store smoke of its tree (lanes gate3, norepl1)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "store-smoke.log", parseRemoteLog(fixture_store_smoke).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    const it = items[0];
+    if (it.problem) |p| std.debug.print("store smoke: {s}\n", .{p});
+    try testing.expect(it.problem == null);
+    try testing.expect(it.shape == null);
+    try testing.expect(it.store);
+    try testing.expectEqualStrings(fixture_store_tree, it.console_tree.?);
+    try testing.expect(shownHas(it, "recipe=crane-release-apple_m1"));
+    try testing.expect(shownHas(it, "check crane: OK"));
+    try testing.expect(shownHas(it, "check crane.modes: OK"));
+    try testing.expect(shownHas(it, "target_cpu=apple_m1"));
+    try testing.expect(mem.endsWith(u8, it.shown[it.shown.len - 1], ": <html><head></head><body>42</body></html>"));
+    // It stands for a tip whose git tree is that tree, and for no other.
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_b ++ "^{tree}", fixture_store_tree ++ "\n");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const r = try check(ar, g.git(), opts, try storeEvidence(ar, fixture_store_smoke, &.{}), held_text, policy);
+    reportPrint(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK release smoke on macos: store-smoke.log", "the tip's own git tree ddf82cc36325"));
+    var g2: FakeGit = .{};
+    try storeRepo(ar, &g2);
+    const r2 = try check(ar, g2.git(), opts, try storeEvidence(ar, fixture_store_smoke, &.{}), held_text, policy);
+    try testing.expect(reportHas(&r2, "MISSING release smoke on macos", "the store console's tree ddf82cc36325 is not the tree that merges"));
 }
