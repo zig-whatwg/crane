@@ -2658,6 +2658,59 @@
       ]
     },
     {
+      "name": "click_at: a click and a double click at a point",
+      "about": "click_at with --experimentalVision on both servers (src/tools/input.ts clickAt: Puppeteer's page.mouse.click at x,y): Crane hit-tests the HTML headless renderer's estimated boxes (#511), Chrome its own; a button at the body's top-left corner records each click's detail and target (not its client point: GH #525, point-targeted pointer events carry clientX/clientY 0 - extend this case when it is fixed).",
+      "experimental_vision": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { document.body.innerHTML = '<button id=b style=\"display:block;margin:0;width:100px;height:40px\">go</button>'; document.body.style.margin = '8px'; window.hits = []; document.getElementById('b').addEventListener('click', (e) => hits.push(e.detail + '@' + e.target.id)); return document.getElementById('b').getBoundingClientRect().toJSON(); }"
+          }
+        },
+        {
+          "tool": "click_at",
+          "args": {
+            "pageId": 1,
+            "x": 20,
+            "y": 20
+          }
+        },
+        {
+          "tool": "click_at",
+          "args": {
+            "pageId": 1,
+            "x": 30,
+            "y": 25,
+            "dblClick": true
+          }
+        },
+        {
+          "tool": "click_at",
+          "args": {
+            "pageId": 1,
+            "x": 300,
+            "y": 300
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => hits"
+          }
+        }
+      ]
+    },
+    {
       "name": "network mocks: a body file, an upstream, inspection and removal",
       "about": "mock_network and remove_network_mock with --categoryNetworkMocks on both servers (audit M1: they were equal only on their 'disabled' refusals): one route answered from a local body file, one from an upstream URL, the inspection with hit counts, removing one route, then all.",
       "category_network_mocks": true,

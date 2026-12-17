@@ -23,6 +23,10 @@ pub const PlatformState = struct {
     /// Browser"): the last one handed out. Atomic - a worker's realm of the
     /// same Browser asks on its own thread.
     last_request_id: std.atomic.Value(platform.RequestId) = .init(0),
+    /// How the platform's layout reads this Browser's documents
+    /// (dom.layout_source; protocol 6.9 setLayoutSource): handed to the
+    /// platform when it lays out, and kept until the platform has ended.
+    layout_source: ?dom.layout_source.Source = null,
 
     pub fn init(allocator: std.mem.Allocator) PlatformState {
         return .{ .allocator = allocator };
@@ -32,6 +36,9 @@ pub const PlatformState = struct {
     pub fn deinit(self: *PlatformState) void {
         if (self.browser) |browser| platform.destroyBrowserPlatform(browser);
         self.browser = null;
+        // After the platform: it reads through the source until its end.
+        if (self.layout_source) |*source| source.deinit();
+        self.layout_source = null;
     }
 };
 
@@ -63,6 +70,12 @@ pub fn createWith(scope: *runtime.BrowserScope, options: *const platform.Browser
     if (state.browser) |browser| return browser;
     const browser = try platform.createBrowserPlatform(state.allocator, options, events);
     state.browser = browser;
+    // Protocol 6.9: how the platform's layout reads the Browser's documents,
+    // once, before any other layout call.
+    if (platform.capabilities.layout != .unsupported) {
+        state.layout_source = .init(state.allocator, scope);
+        platform.setLayoutSource(browser, state.layout_source.?.layoutSource());
+    }
     return browser;
 }
 
@@ -194,6 +207,20 @@ pub fn installHooks() void {
         .value = &environmentValue,
         .revision = &environmentRevision,
     });
+}
+
+/// An unloading document cleanup step (HTML 7.5.x "unload" / "destroy a
+/// document"): `realm`'s document is going, and with it what the platform's
+/// layout keeps for it (protocol 6.9 discardLayout; geo-design 2.3) - the
+/// point that ends its style engine too, never a collector. Document's
+/// process hooks install it beside fullscreen's (a document's alone).
+pub fn unloadingCleanup(realm: runtime.Context) void {
+    if (platform.capabilities.layout == .unsupported) return;
+    const browser = of(realm) orelse return;
+    const window = dom.global_settings.liveGlobalOf(realm) orelse return;
+    if (window.stateAs(@import("interfaces").Window.State) == null) return;
+    const document = @import("interfaces").Window.get_document(window) catch return;
+    platform.discardLayout(browser, dom.layout_source.nodeId(document));
 }
 
 fn environmentValue(document: *runtime.Instance, variable: @import("dom").style.environment_variables.Variable, x: u32, y: u32) ?f64 {

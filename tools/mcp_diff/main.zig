@@ -153,7 +153,8 @@ pub const tool_catalog = [_]CatalogEntry{
     .{ .name = "press_key", .category = "input" },
     .{ .name = "type_text", .category = "input" },
     .{ .name = "upload_file", .category = "input" },
-    .{ .name = "click_at", .category = "input", .fixed = .needs_renderer, .reason = "Coordinate-based clicks require a renderer/layout engine to hit-test screen coordinates." },
+    // Judged by its cases since the HTML headless renderer's layout hit-tests points (#511).
+    .{ .name = "click_at", .category = "input" },
     // Navigation (6)
     .{ .name = "close_page", .category = "navigation" },
     .{ .name = "list_pages", .category = "navigation" },
@@ -1241,7 +1242,7 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     try std.testing.expectEqual(@as(usize, 1), res.summary.tools_equal);
     try std.testing.expectEqual(@as(usize, 1), res.summary.tools_expected_diff);
     try std.testing.expectEqual(@as(usize, 0), res.summary.tools_differs);
-    try std.testing.expectEqual(@as(usize, 8), res.summary.tools_needs_renderer);
+    try std.testing.expectEqual(@as(usize, 7), res.summary.tools_needs_renderer);
     try std.testing.expectEqual(@as(usize, 10), res.summary.tools_chrome_only);
     // The two WebMCP tools: WebMCP is milestone 0.2 (zig-whatwg/crane#55).
     try std.testing.expectEqual(@as(usize, 2), res.summary.tools_not_implemented);

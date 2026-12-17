@@ -231,10 +231,10 @@ fn nextInside(node: *Instance, root: *Instance, descend: bool) ?*Instance {
 /// answers the same: (element, 0) (the integrator's G5 ruling, 2026-11-12:
 /// DOM fact, not a stand-in). editing/other/empty-elements-insertion.html's
 /// border row and empty-elements-insertion-padding.html: all three pass.
-/// TODO(renderer position-for-point): the layout adapter
-/// (src/platform/layout_adapter.zig) offers caret rects only, no
-/// position-for-point read, so a press on an element with content places
-/// no caret until a renderer answers that read.
+/// TODO(renderer position-for-point): the layout protocol (6.9) has no
+/// position-for-point read until approximate geometry's phase 5 adds
+/// caretAtPoint (tmp/plans/geo-design.md 2.5), so a press on an element
+/// with content places no caret until a renderer answers that read.
 pub fn caretAtHit(hit: *Instance) void {
     if ((interfaces.Node.get_nodeType(hit) catch return) != interfaces.Node.get_ELEMENT_NODE()) return;
     if (!(editing.isEditable(hit) catch false) and !(editing.isEditingHost(hit) catch false)) return;

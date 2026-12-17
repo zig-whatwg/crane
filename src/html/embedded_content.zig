@@ -263,7 +263,17 @@ pub fn removed(content: *Content) void {
     advanceProcessing(content);
     terminateFetch(content);
     destroyNavigable(content);
-    content.represents = if (content.kind == .object) .fallback else .nothing;
+    setRepresents(content, if (content.kind == .object) .fallback else .nothing);
+}
+
+/// Set what the element represents. An object's layout box follows it - a
+/// replaced box, or (its fallback) an ordinary element (HTML 15.4.1;
+/// dom.embedded_rendering) - so a change tells the platform's layout, as an
+/// image's natural size arriving does: nothing in the DOM or the style moved.
+fn setRepresents(content: *Content, represents: Represents) void {
+    if (content.represents == represents) return;
+    content.represents = represents;
+    if (content.kind == .object and !content.element_gone) @import("layout_reads.zig").invalidate(content.element);
 }
 
 /// The element's attribute change steps for `local_name` (no namespace).
@@ -541,6 +551,21 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
         .body = response.head,
     }) catch null;
     defer if (resource_type) |t| content.allocator.free(t);
+    // DEPARTURE from the object element's steps as HTML has them now (GH
+    // #541; docs/deviations.md; [ruling geo2-16], [ruling geo2-17]): steps
+    // 8-9 would show a fetched PDF in the object's content navigable even
+    // in a sandboxed document; Crane shows the fallback content instead.
+    // Chrome (its PDF viewer is a plugin, blocked under any sandbox),
+    // Firefox and Safari all fall back: html/semantics/embedded-content/
+    // the-iframe-element/sandbox_004.htm passes 1/1 in each (wpt.fyi stable
+    // runs 6217594651279360, 4837850072481792, 6230136828198912). Why it is
+    // better: a sandbox's purpose is to keep active content out, and a PDF
+    // viewer is active content. History: whatwg/html#6946 (2021) said so
+    // through the "sandboxed plugins browsing context flag" ("sandboxed
+    // iframes are just never allowed to display plugins", meaning PDFs); the
+    // flag left the spec along with plugins, not because the threat went
+    // away.
+    if (resource_type) |t| if (isPdf(t) and inSandbox(element)) return fallback(content);
     // Step 9: the handler.
     switch (object_resource_type.handlerFor(resource_type)) {
         .navigable => showNavigable(content, response.url, true),
@@ -549,7 +574,7 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
             // image sniffing rules to determine the type of the image. The
             // object element represents the specified image."
             destroyNavigable(content);
-            content.represents = .image;
+            setRepresents(content, .image);
             // Step 11: "If the object element does not represent its content
             // navigable, then once the resource is completely loaded, queue
             // an element task on the DOM manipulation task source given the
@@ -558,6 +583,19 @@ fn objectResponse(content: *Content, response: *const ResponseSummary) void {
         },
         .fallback => fallback(content),
     }
+}
+
+/// The PDF viewer's types (HTML's "PDF viewer mime type objects":
+/// application/pdf, text/pdf).
+fn isPdf(resource_type: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(resource_type, "application/pdf") or std.ascii.eqlIgnoreCase(resource_type, "text/pdf");
+}
+
+/// Whether `element`'s node document is sandboxed: its active sandboxing
+/// flag set is not empty.
+fn inSandbox(element: *runtime.Instance) bool {
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
+    return !dom.document_scripts.activeSandboxingFlags(document).isEmpty();
 }
 
 /// A failed load (steps 3.3, 3.5 and 7): "fire an event named error at the
@@ -575,7 +613,7 @@ fn loadFailed(content: *Content) void {
 /// children. This is the element's fallback content. Destroy a child
 /// navigable given the element."
 fn fallback(content: *Content) void {
-    content.represents = .fallback;
+    setRepresents(content, .fallback);
     destroyNavigable(content);
 }
 
@@ -630,7 +668,7 @@ fn embedResponse(content: *Content, response: *const ResponseSummary) void {
         .navigable => showNavigable(content, response.url, false),
         .image => {
             destroyNavigable(content);
-            content.represents = .image;
+            setRepresents(content, .image);
             queueTask(content, .fire_load, content.current, null);
         },
     }
@@ -640,7 +678,7 @@ fn embedResponse(content: *Content, response: *const ResponseSummary) void {
 /// ... element now represents nothing."
 fn displayNoPlugin(content: *Content) void {
     destroyNavigable(content);
-    content.represents = .nothing;
+    setRepresents(content, .nothing);
 }
 
 /// CSP 6.1.9: "If plugin content is loaded without an associated URL
@@ -678,7 +716,7 @@ fn showNavigable(content: *Content, url: []const u8, about_blank_stays: bool) vo
         log.debug("{s}: no child navigable for {s}", .{ @tagName(content.kind), url });
         return fallback(content);
     }
-    content.represents = .navigable;
+    setRepresents(content, .navigable);
     const integration = content.integration.?;
     if (about_blank_stays and navigate_steps.matchesAboutBlank(url)) {
         queueTask(content, .fire_load, content.current, null);
