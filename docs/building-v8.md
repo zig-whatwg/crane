@@ -25,7 +25,7 @@ Three paths are supported:
 
 ## Option A — Prebuilt V8 Tarballs (Fastest)
 
-Download the tarball matching your target (`macos-arm64`, `macos-x86_64`, `linux-x86_64`, or `linux-arm64`) and link mode (`static` or `dynamic`) from the [`v8-prebuilt-15.7.112.43`](https://github.com/zig-whatwg/crane/releases/tag/v8-prebuilt-15.7.112.43) GitHub pre-release, unpack it, verify its checksums, and pass `-Dv8-dir` when building Crane:
+Download the tarball matching your target (`macos-arm64`, `macos-x86_64`, `linux-x86_64`, or `linux-arm64`) and link mode (`static` or `dynamic`) from the [`v8-prebuilt-15.7.112.43`](https://github.com/crane-casa/crane/releases/tag/v8-prebuilt-15.7.112.43) GitHub pre-release, unpack it, verify its checksums, and pass `-Dv8-dir` when building Crane:
 
 ```bash
 # Static example (unpack anywhere or into jsengines/v8/15.7.112.43-icu)

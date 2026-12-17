@@ -19,7 +19,7 @@ Times are US Eastern. `<sha>` is the release commit's full 40-digit SHA, `X.Y.Z`
 
 ## Preconditions
 
-- **The milestone is closed:** `gh issue list --repo zig-whatwg/crane --milestone X.Y --state open` prints nothing.
+- **The milestone is closed:** `gh issue list --repo crane-casa/crane --milestone X.Y --state open` prints nothing.
 - **Main is green at `<sha>`:** its merge's gates (`merge_gate` for the last merge), the full worklist sweep of that commit, and the release smoke (`zig build crane-release -j2 -Dcpu=apple_m1`, then `crane --dump-dom 'data:text/html,<body><script>document.body.textContent=6*7</script>'` prints exactly `<html><head></head><body>42</body></html>`; AGENTS.md "The release crane runs before every merge").
 - **Code freeze, then the release numbers, measured at the release commit:** once the last change for the release has merged, main's head is the release commit `<sha>`, and nothing else merges until it is tagged. **Release numbers are always measured at the release commit** (the user, 2026-12-15 5:10 AM ET): a fresh WPT generation of `<sha>` (`zig build wpt-progress -j2`, `gh-pages` pushed) and a fresh performance round of `<sha>` (the performance site), after the freeze and before tagging - never an earlier generation's or round's. For 0.1.0 also the Lightpanda per-area comparison at that generation (the user's 0.1 goal, 2026-10-20). Their numbers fill the `{{GEN_*}}`, `{{LP_*}}` and `{{PERF_*}}` placeholders of README.md, CHANGELOG.md and crane-www in one final docs commit, which is the commit tagged. WPT subtests are the WPT files' alone: Crane's own tests (`tests/wpt/crane/`) are reported apart and never added to them.
 - **The nightly of `<sha>` built:** a nightly or `crane_release nightly --dry-run --commit=<sha>` passed every target and the package check.
@@ -50,16 +50,16 @@ A patch release must rebuild from tags alone, years later, after any third-party
 
 | Dependency | Pinned as | Held for a patch release by |
 | :--- | :--- | :--- |
-| curl (Crane's fork) | build.zig.zon `git+https://github.com/zig-whatwg/curl#<commit>`, content hash (`e3e1c4a9cfc9` since GitHub #230 dropped the package's dead brotli dependency) | tag `crane-X.Y.Z` on zig-whatwg/curl (a branch can be force-pushed; a tag keeps the commit reachable) |
-| nghttp2 (Crane's fork) | `git+https://github.com/zig-whatwg/nghttp2#<commit>` (`c62429a6f83c`) | tag `crane-X.Y.Z` on zig-whatwg/nghttp2 |
-| BoringSSL | release asset of zig-whatwg/boringssl `source-5b83e5d1abf0`, content hash | that release (Crane's own mirror of googlesource's archive, GitHub #209); never re-uploaded |
+| curl (Crane's fork) | build.zig.zon `git+https://github.com/crane-casa/curl#<commit>`, content hash (`e3e1c4a9cfc9` since GitHub #230 dropped the package's dead brotli dependency) | tag `crane-X.Y.Z` on crane-casa/curl (a branch can be force-pushed; a tag keeps the commit reachable) |
+| nghttp2 (Crane's fork) | `git+https://github.com/crane-casa/nghttp2#<commit>` (`c62429a6f83c`) | tag `crane-X.Y.Z` on crane-casa/nghttp2 |
+| BoringSSL | release asset of crane-casa/boringssl `source-5b83e5d1abf0`, content hash | that release (Crane's own mirror of googlesource's archive, GitHub #209); never re-uploaded |
 | Brotli, libjpeg-turbo, NanoSVG, Expat, Mbed TLS | `codeload.github.com` archives of upstream commits, content hashes | the `deps-vX.Y.Z` mirror (below) |
 | SQLite | `www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz` | the mirror |
 | zlib | `git+https://github.com/allyourcodebase/zlib#d3b5519d3b73...` | the mirror |
 | curl's own packages - allyourcodebase's zlib, zstd, openssl, mbedtls and boringssl, and what those pull in (OpenSSL's source, nasm, patch, googletest) - which `--fetch=all` fetches though no build compiles one (Crane links its own zlib, BoringSSL and Mbed TLS) | curl's build.zig.zon | the mirror |
-| V8 15.7.112.43 with ICU (Chrome 157) | `jsengines/v8/15.7.112.43-icu` on each host, `~/crane-release-assets/v8/15.7.112.43/<target>-static` on the release hosts; built by [`scripts/build-v8-15.7.sh`](../scripts/build-v8-15.7.sh) from tag 15.7.112.43 (`307108153d1e`), depot_tools pinned at `c4cdaeebba9b` | zig-whatwg/crane release `v8-prebuilt-15.7.112.43`, frozen: `build-v8.yml` refuses to replace an asset, so a rebuild is a new tag |
-| Zig 0.17.1-dev+77c319a0f0 | [`tools/zig_toolchain.zig`](../tools/zig_toolchain.zig), `~/crane-toolchains/zig-0.17.1-dev+77c319a0f0` | zig-whatwg/crane release `toolchain-zig-0.17.1-dev.77c319a0f0`, frozen the same way (`build-zig-toolchain.yml`) |
-| WPT (Crane's fork, tests only) | the `tests/wpt` gitlink | tag `crane-X.Y.Z` on zig-whatwg/wpt |
+| V8 15.7.112.43 with ICU (Chrome 157) | `jsengines/v8/15.7.112.43-icu` on each host, `~/crane-release-assets/v8/15.7.112.43/<target>-static` on the release hosts; built by [`scripts/build-v8-15.7.sh`](../scripts/build-v8-15.7.sh) from tag 15.7.112.43 (`307108153d1e`), depot_tools pinned at `c4cdaeebba9b` | crane-casa/crane release `v8-prebuilt-15.7.112.43`, frozen: `build-v8.yml` refuses to replace an asset, so a rebuild is a new tag |
+| Zig 0.17.1-dev+77c319a0f0 | [`tools/zig_toolchain.zig`](../tools/zig_toolchain.zig), `~/crane-toolchains/zig-0.17.1-dev+77c319a0f0` | crane-casa/crane release `toolchain-zig-0.17.1-dev.77c319a0f0`, frozen the same way (`build-zig-toolchain.yml`) |
+| WPT (Crane's fork, tests only) | the `tests/wpt` gitlink | tag `crane-X.Y.Z` on crane-casa/wpt |
 | sentry-cli 3.8.2 | [`tools/release/sentry.zig`](../tools/release/sentry.zig) (URL and SHA-256) | its SHA-256; a missing release fails the upload, never the build |
 | CI | `.github/actions/setup-zig-pinned`, `setup-v8-prebuilt` (the two releases above) | the frozen releases |
 | crane-www | its own repository | tag `vX.Y.Z` at the commit that publishes the release page |
@@ -68,17 +68,17 @@ Every archive ships `LICENSE` and `THIRD_PARTY_NOTICES.md`, which holds the copy
 
 Host packages the release hosts need (llvm-objcopy 21, qemu-user and Ubuntu's libc6-arm64-cross on Linux; Xcode's tools and Rosetta 2 on macOS) are in [Release host prerequisites](#release-host-prerequisites).
 
-**The commands**, run by main from a checkout of `<sha>` (`gh` authenticated with write access to the zig-whatwg repositories):
+**The commands**, run by main from a checkout of `<sha>` (`gh` authenticated with write access to the crane-casa repositories):
 
 ```bash
 V=X.Y.Z SHA=<sha>
 # 1. The forks: a lightweight tag at the commit each pin names, read from build.zig.zon at <sha>.
 for fork in curl nghttp2; do
-  pin=$(git show $SHA:build.zig.zon | sed -n "s|.*github.com/zig-whatwg/$fork#\([0-9a-f]\{40\}\).*|\1|p")
+  pin=$(git show $SHA:build.zig.zon | sed -n "s|.*github.com/crane-casa/$fork#\([0-9a-f]\{40\}\).*|\1|p")
   [ ${#pin} = 40 ] || { echo "no $fork pin in build.zig.zon"; break; }
-  gh api repos/zig-whatwg/$fork/git/refs -f ref=refs/tags/crane-$V -f sha=$pin
+  gh api repos/crane-casa/$fork/git/refs -f ref=refs/tags/crane-$V -f sha=$pin
 done
-gh api repos/zig-whatwg/wpt/git/refs -f ref=refs/tags/crane-$V -f sha=$(git ls-tree $SHA tests/wpt | awk '{print $3}')
+gh api repos/crane-casa/wpt/git/refs -f ref=refs/tags/crane-$V -f sha=$(git ls-tree $SHA tests/wpt | awk '{print $3}')
 
 # 2. The mirror: every package a build of <sha> fetches, lazy ones included, as
 #    the global cache holds it, one tarball per package named by its hash
@@ -95,19 +95,19 @@ mkdir -p deps && cp "$ZIG_GLOBAL_CACHE_DIR"/p/*.tar.gz deps/
 #    Each tarball must give back its own hash (an empty cache each time):
 for f in deps/*.tar.gz; do h=$(basename "$f" .tar.gz); got=$(ZIG_GLOBAL_CACHE_DIR=$(mktemp -d) zig fetch "$f"); [ "$got" = "$h" ] || echo "MISMATCH $f: $got"; done
 (cd deps && sha256sum *.tar.gz > SHA256SUMS)
-gh release create deps-v$V deps/*.tar.gz deps/SHA256SUMS --repo zig-whatwg/crane --target $SHA \
+gh release create deps-v$V deps/*.tar.gz deps/SHA256SUMS --repo crane-casa/crane --target $SHA \
   --title "Crane $V dependencies" --latest=false \
   --notes "The packages Crane $V's build fetches, one per content hash, for a rebuild after an upstream URL is gone: copy them unchanged into \$ZIG_GLOBAL_CACHE_DIR/p/ (never zig fetch <asset>, which stores each one directory too deep; docs/releasing.md)."
 
 # 3. The frozen releases: present, and the release hosts' V8 the published one.
-gh release view v8-prebuilt-15.7.112.43 --repo zig-whatwg/crane --json assets -q '.assets[].name'
-gh release view toolchain-zig-0.17.1-dev.77c319a0f0 --repo zig-whatwg/crane --json assets -q '.assets[].name'
+gh release view v8-prebuilt-15.7.112.43 --repo crane-casa/crane --json assets -q '.assets[].name'
+gh release view toolchain-zig-0.17.1-dev.77c319a0f0 --repo crane-casa/crane --json assets -q '.assets[].name'
 #    On each release host, per <target>-static archive: its SHA256SUMS passes, and is the one
 #    inside the published v8-15.7.112.43-<target>-static.tar.gz.
 (cd ~/crane-release-assets/v8/15.7.112.43/<target>-static && sha256sum -c SHA256SUMS >/dev/null && sha256sum SHA256SUMS)
 ```
 
-**Rebuilding from tags alone** (a patch release, after an upstream is gone): download the `deps-vX.Y.Z` assets (`gh release download deps-vX.Y.Z --repo zig-whatwg/crane`), check them (`sha256sum -c SHA256SUMS`) and copy them unchanged into the build's global cache (`mkdir -p "$ZIG_GLOBAL_CACHE_DIR/p" && cp *.tar.gz "$ZIG_GLOBAL_CACHE_DIR/p/"`). Never `zig fetch <asset>`: Zig 0.17 stores a local tarball one directory too deep, and the build then rejects every package it holds with a hash mismatch (the 0.1.0 mirror's proof, 2026-12-15: with the copied cache and the network cut by a dead proxy, every package resolved and the build configured). Then the forks resolve by their `crane-X.Y.Z` tags' commits, V8 from `v8-prebuilt-15.7.112.43` (`.github/actions/setup-v8-prebuilt`), Zig from `toolchain-zig-0.17.1-dev.77c319a0f0` (`.github/actions/setup-zig-pinned`): nothing reaches a third-party host.
+**Rebuilding from tags alone** (a patch release, after an upstream is gone): download the `deps-vX.Y.Z` assets (`gh release download deps-vX.Y.Z --repo crane-casa/crane`), check them (`sha256sum -c SHA256SUMS`) and copy them unchanged into the build's global cache (`mkdir -p "$ZIG_GLOBAL_CACHE_DIR/p" && cp *.tar.gz "$ZIG_GLOBAL_CACHE_DIR/p/"`). Never `zig fetch <asset>`: Zig 0.17 stores a local tarball one directory too deep, and the build then rejects every package it holds with a hash mismatch (the 0.1.0 mirror's proof, 2026-12-15: with the copied cache and the network cut by a dead proxy, every package resolved and the build configured). Then the forks resolve by their `crane-X.Y.Z` tags' commits, V8 from `v8-prebuilt-15.7.112.43` (`.github/actions/setup-v8-prebuilt`), Zig from `toolchain-zig-0.17.1-dev.77c319a0f0` (`.github/actions/setup-zig-pinned`): nothing reaches a third-party host.
 
 ## Branches and tags
 
@@ -174,7 +174,7 @@ From the published assets, on machines with nothing of Crane on them: no toolcha
 **macOS** (a new user account on a Mac that did not build it - System Settings, Users & Groups - Apple silicon, and an Intel Mac or Rosetta for macos-x86_64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off
+curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off
 ~/.local/bin/crane --version                                    # crane X.Y.Z (<sha9>)
 ~/.local/bin/crane 'data:text/html,<script>console.log("ran", 6*7)</script>' --remote-debugging-port=0 --mcp-port=0
                                                                 # prints [console.log] ran 42; Ctrl-C stops it
@@ -190,7 +190,7 @@ spctl -a -vv -t open --context context:primary-signature ~/.crane/release/curren
 ```bash
 docker run --rm -it ubuntu:20.04 bash -c '
   apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null &&
-  curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off &&
+  curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off &&
   ~/.local/bin/crane --version &&
   timeout -s INT 20 ~/.local/bin/crane "data:text/html,<script>console.log(\"ran\", 6*7)</script>" --remote-debugging-port=0 --mcp-port=0 | grep "ran 42"'
 ```
@@ -205,10 +205,10 @@ docker run --rm -it ubuntu:20.04 bash -c '
 ## After the release
 
 - **Main's next version** ([ruling rel01-2] R3): on main, build.zig.zon's `.version = "0.2.0-dev"` (the one edit; `zig build test` runs the lint), merged as any change.
-- **GitHub housekeeping**, with `gh` as an owner of zig-whatwg/crane:
+- **GitHub housekeeping**, with `gh` as an owner of crane-casa/crane:
 
 ```bash
-R=repos/zig-whatwg/crane
+R=repos/crane-casa/crane
 # Close the milestone and open the next patch milestone.
 N=$(gh api "$R/milestones?state=all" -q '.[] | select(.title=="X.Y") | .number')
 gh api -X PATCH "$R/milestones/$N" -f state=closed
@@ -238,7 +238,7 @@ The protection asks for no approving review (`required_approving_review_count: 0
 ## Rolling back
 
 - **Before the GitHub release is published** (a failed target, a refused signature): nothing was published; fix, and run again. Delete the tag only when the fix needs another commit: `git push origin :refs/tags/vX.Y.Z` and `git tag -d vX.Y.Z`, then tag the new commit.
-- **After publishing**, a bad release is never replaced in place: its assets and tag stay (a SHA-256 users already checked must keep naming those bytes). Mark it so on GitHub (`gh release edit vX.Y.Z --repo zig-whatwg/crane --prerelease --latest=false` takes it out of the installer's default, which then installs the previous release; say why in its notes), and publish the fix as `vX.Y.(Z+1)`. A user goes back with the installer: `--rollback`, or `--version v<previous>`.
+- **After publishing**, a bad release is never replaced in place: its assets and tag stay (a SHA-256 users already checked must keep naming those bytes). Mark it so on GitHub (`gh release edit vX.Y.Z --repo crane-casa/crane --prerelease --latest=false` takes it out of the installer's default, which then installs the previous release; say why in its notes), and publish the fix as `vX.Y.(Z+1)`. A user goes back with the installer: `--rollback`, or `--version v<previous>`.
 - A crane-www page goes back with a revert in its repository.
 
 ## Reference
@@ -270,7 +270,7 @@ A change to these asset names or layouts is a change to the installer too. On a 
 
 - **macOS (the nightly's Mac, macos-1, the signing host, macos-2, and any Mac a dry run takes):** Xcode (the system `cc`, `codesign`, `xcrun notarytool`; the library consumer links with the system's `cc`), and **Rosetta 2** (`softwareupdate --install-rosetta --agree-to-license`): the macos-x86_64 target runs its x86_64 snapshot generator and its smoke under it, and without it that target fails minutes in (`InvalidExe`; `arch -x86_64 /usr/bin/true` answers "Bad CPU type in executable"; the 0.1.0 dry run, 2026-12-15). Every dry-run Mac probe and the release's own check ask for it (`nightly_hold.macProbeScript`); the release asks the signing host for its keychain, identity and notary profile too ([Signing](#signing)).
 - **Linux (the nightly's host, linux-1, and any Linux host that takes it over):** `qemu-user` and Ubuntu's `libc6-arm64-cross` (the linux-arm64 smoke and library consumer run under `qemu-aarch64 -L`), and `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
-- **Network:** a cold build fetches its packages from GitHub only. BoringSSL's source, which boringssl.googlesource.com makes on demand (a 503 there failed a cold build on 2026-12-07), comes from a byte-for-byte mirror, the release asset https://github.com/zig-whatwg/boringssl/releases/tag/source-5b83e5d1abf0, with the same content hash (GitHub #209). A new BoringSSL pin gets its own mirrored asset the same way: download googlesource's `+archive/<commit>.tar.gz` into an empty directory, upload it unchanged to a `source-<short commit>` release of that fork, and check that `zig fetch <asset URL>` into an empty global cache prints the hash `zig fetch` gives for googlesource's URL before build.zig.zon names it.
+- **Network:** a cold build fetches its packages from GitHub only. BoringSSL's source, which boringssl.googlesource.com makes on demand (a 503 there failed a cold build on 2026-12-07), comes from a byte-for-byte mirror, the release asset https://github.com/crane-casa/boringssl/releases/tag/source-5b83e5d1abf0, with the same content hash (GitHub #209). A new BoringSSL pin gets its own mirrored asset the same way: download googlesource's `+archive/<commit>.tar.gz` into an empty directory, upload it unchanged to a `source-<short commit>` release of that fork, and check that `zig fetch <asset URL>` into an empty global cache prints the hash `zig fetch` gives for googlesource's URL before build.zig.zon names it.
 - **Both release hosts:** `~/crane-release-assets/sentry-dsn` (the DSN built into the binary); on the Linux host also `sentry-auth-token` (an organization token, owner-only) and `sentry-project` (`<org>/<project>`), which the nightly's debug-file upload reads before it publishes anything.
 
 ### Dry runs keep their assets apart
