@@ -2011,10 +2011,36 @@ pub const LayoutSource = extern struct {
     /// The document's mode (DOM: no-quirks, quirks, limited-quirks), which
     /// HTML's rendering section and CSSOM View's viewport steps read.
     quirksMode: *const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) QuirksMode,
-    /// The document's layout input revision: it moves whenever anything a
-    /// read answers may have changed - a mutation, a style change, the
-    /// viewport, a font or an image's natural size arriving (geo-design 3).
-    revision: *const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) u64,
+    /// The document's layout input revision (geo-design 3), into `out`:
+    /// what moved since a layout read it. A renderer that lays out the whole
+    /// document reads any move as "lay out again"; one that lays out
+    /// incrementally reads `document`'s move so and lays out only what the
+    /// reports since name (`invalidateLayout`) when `tree` alone moved.
+    revision: *const fn (context: ?*anyopaque, document: LayoutNode, out: *LayoutRevision) callconv(.c) void,
+    /// The flat-tree parent of `node` (DOM 4.2.2.3, CSS Scoping 3): a slotted
+    /// node's slot, a shadow root's top elements' host, a pseudo-element
+    /// box's element, the root element's document; `.none` for a node in no
+    /// flat tree (a light child of a shadow host that no slot takes, a node
+    /// of a detached tree's root) and for the document.
+    parent: *const fn (context: ?*anyopaque, node: LayoutNode) callconv(.c) LayoutNode,
+};
+
+/// A document's layout input revision, in two parts (LayoutSource.revision;
+/// geo-design 3 and 6 item 5, GitHub #547).
+pub const LayoutRevision = extern struct {
+    /// The DOM tree version: every mutation of the document moves it, and
+    /// while the document is laid out Crane reports each one as it happens
+    /// (`invalidateLayout`: the node whose children, data or attributes
+    /// changed). A move with no report since means a change went unreported:
+    /// lay out the whole document.
+    tree: u64 = 0,
+    /// Every other input that may change any box, as one number: the
+    /// document's style sheets and media, the style changes the style engine
+    /// could not narrow to elements, the slots it could not, its environment
+    /// and its viewport. A move of it lays out the whole document; nothing
+    /// reports it per node. A style change narrowed to elements moves
+    /// neither part: each element is reported (`.style`, `.inherited`).
+    document: u64 = 0,
 };
 
 pub const ScrollBehavior = enum(u8) { auto, instant, smooth };
@@ -2078,7 +2104,28 @@ pub inline fn cssEnvironmentRevision(browser: *BrowserPlatform, tab: TabId) u64 
     return impl.cssEnvironmentRevision(browser, tab);
 }
 
-pub const InvalidationReason = enum(u8) { tree, style, attribute, text };
+/// What Crane reports changed of a node while its document is laid out
+/// (`invalidateLayout`; GitHub #547). A renderer that keeps a box tree marks
+/// what the report reaches; one that does not lays out again.
+pub const InvalidationReason = enum(u8) {
+    /// The node's flat-tree children changed: one inserted, removed or
+    /// moved, a slot's assignment, a shadow root attached.
+    tree,
+    /// The element's computed style, or its pseudo-elements', may have
+    /// changed (a style invalidation reached it, or a dynamic state of its
+    /// own): read it again.
+    style,
+    /// One of the element's attributes changed, or something read of it
+    /// that is not its style: an image's natural size, what an object
+    /// represents.
+    attribute,
+    /// The Text node's data changed.
+    text,
+    /// The element's style changed in a value its children inherit or
+    /// read: read each child's style again (a child whose own style did not
+    /// change keeps it).
+    inherited,
+};
 
 /// The node's box metrics; null: no layout box (offsetWidth 0, offsetParent
 /// null, ...).

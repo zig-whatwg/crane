@@ -30,8 +30,7 @@ const platform = @import("platform");
 const crash_handler = @import("crash_handler");
 const crane_options = @import("crane_options");
 const crane_channel = @import("crane_channel");
-/// The command line the CLI and the console share (pub: tests/cli pins that
-/// both front ends read a switch the same way).
+/// crane's command line (pub: tests/cli reads it, and its first window).
 pub const browser_cli = @import("browser_cli");
 
 /// No debug log spam in user-facing output; no 256 KiB thread-local signal
@@ -65,9 +64,9 @@ pub const debug = struct {
 // Command-line options
 // ============================================================================
 
-/// The command line: one parser for the CLI and the console
-/// (tools/browser_cli.zig) - the CLI's mode adds its default listeners
-/// (CDP 9222, MCP 9223) and --version.
+/// The command line (tools/browser_cli.zig): crane's default listeners
+/// (CDP 9222, MCP 9223 - none for a Chrome launcher's command line) and
+/// every switch.
 pub const Options = browser_cli.Options;
 pub const OptionsError = browser_cli.OptionsError;
 pub const default_cdp_port = browser_cli.default_cdp_port;
@@ -76,7 +75,7 @@ pub const max_filesystem_roots = browser_cli.max_filesystem_roots;
 
 /// Parse CLI arguments (excluding argv[0]). All slices borrow from `args`.
 pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
-    return browser_cli.parse(.crane, args, bad);
+    return browser_cli.parse(args, bad);
 }
 
 pub const usage =
@@ -91,7 +90,9 @@ pub const usage =
     \\  --remote-debugging-port=<n|off>  CDP WebSocket/HTTP port (default: 9222;
     \\                                   0 = ephemeral port; off/none = disabled)
     \\  --mcp-port=<n|off>               Streamable HTTP MCP port (default: 9223;
-    \\                                   0 = ephemeral port; off/none = disabled)
+    \\                                   0 = ephemeral port; off/none = disabled;
+    \\                                   none for a Chrome launcher's command
+    \\                                   line: remote debugging, no --mcp switch)
     \\  --mcp-host=<addr>                Bind host for HTTP MCP (default: 127.0.0.1;
     \\                                   non-loopback requires TLS)
     \\  --mcp-tls                        Require TLS on loopback too (ephemeral cert)
@@ -155,9 +156,10 @@ pub const usage =
     \\  --html-markdown-negotiate        Ask each page's navigation for Markdown first
     \\                                   (Accept: text/markdown, ...); print a
     \\                                   text/markdown answer as served
-    \\  --wait-until=load|domcontentloaded
+    \\  --wait-until=load|domcontentloaded|networkidle
     \\                                   What each page waits for before its dump
-    \\                                   (default load)
+    \\                                   (default load; networkidle: none of its
+    \\                                   fetches in flight for 500 ms)
     \\  --wait-selector=<css>            And until an element matches
     \\  --timeout=<ms>                   Give up waiting and dump what is there
     \\                                   (default 30000)
@@ -751,8 +753,8 @@ pub fn stopServing(logger: *Logger, host: *BrowserHost, servers: *Servers) void 
 // The crash log (GitHub #113)
 // ============================================================================
 
-/// This channel's crash log (browser_cli.crashLogPath: the file the CLI and
-/// the console of the channel append to; macOS ~/Library/Logs/Crane or
+/// This channel's crash log (browser_cli.crashLogPath: the file every crane
+/// of the channel appends to; macOS ~/Library/Logs/Crane or
 /// Crane Nightly; elsewhere $XDG_STATE_HOME/crane or crane-nightly, else
 /// ~/.local/state/...). OWNED; null where the OS gives no log directory.
 pub fn crashLogPath(allocator: std.mem.Allocator, for_channel: crane_channel.Channel) !?[]u8 {
@@ -831,7 +833,7 @@ pub fn main(init: std.process.Init) !u8 {
         return 2;
     }
 
-    // The crash log, set up as the console sets it up (browser_cli).
+    // The crash log (browser_cli.setUpCrashLog).
     // The crash reporter's process (started by a crash, or by a start that
     // found a crash still pending): it sends and exits, before anything else
     // starts - and before the log is armed, so it never starts itself.

@@ -840,7 +840,7 @@ pub fn executeTests(
     // The process first (crane.Process): the engine and every hook, once,
     // before any Browser. It ends after the browser (defers run in reverse).
     // Its snapshot is the one built into this binary, as Crane's own browser
-    // starts from (tools/repl.zig, main; browser process.zig `own_snapshot`,
+    // starts from (tools/crane.zig, main; browser process.zig `own_snapshot`,
     // GitHub #211): a frozen or moved runner carries it, and nothing is
     // searched for beside it or in the working directory (GitHub #105).
     var process = try @import("browser").Process.init(.{});
@@ -1762,7 +1762,7 @@ fn run(init: std.process.Init) !u8 {
     // used: see `gpa_fast` above for why the runner owns its allocator.
     //
     // The PRODUCTION run (wpt_runner) allocates exactly as Crane's own
-    // browser does: libc's malloc, what tools/repl.zig passes to Browser.init
+    // browser does: libc's malloc, what tools/crane.zig passes to Browser.init
     // and src/lib_exports.zig's createBrowser gives a host - with no
     // poisoning, no leak or double-free detection and none of the diagnostic
     // switches below, which exist only in the BUG-FINDING run (the user,

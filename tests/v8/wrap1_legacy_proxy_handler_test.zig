@@ -14,7 +14,7 @@
 //! Script cannot tell: no ES operation returns a proxy's [[ProxyHandler]], and the traps are API functions, which
 //! V8 leaves out of stack traces (15.7.112.43 src/execution/isolate.cc IsNotHidden: an API function is hidden
 //! unless --experimental-stack-trace-frames, off by default and not in Crane's flags) - pinned below, with
-//! `caller`. A debugger can read [[Handler]] (the repl's inspector session), so the shared handler is frozen
+//! `caller`. A debugger can read [[Handler]] (a REPL-mode inspector session), so the shared handler is frozen
 //! and has a null prototype: nothing reached that way can change another object's traps. The null prototype
 //! also closes a hole the per-wrapper handler had: it inherited from %Object.prototype%, and a proxy looks its
 //! traps up with GetMethod, so `Object.prototype.get = f` became every legacy platform object's [[Get]] trap.

@@ -1,0 +1,14 @@
+# Crane's issues are opened by the Crane team, from discussions.
+# A bug report or a feature request starts as a discussion: search the
+# existing ones first, and start a new one only when nothing matches.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a bug or a crash
+    url: https://github.com/crane-casa/crane/discussions/categories/bugs
+    about: Search the discussions first; if nothing matches, start one in Bugs. The Crane team opens the issue and links it to your discussion.
+  - name: Request a feature
+    url: https://github.com/crane-casa/crane/discussions/categories/ideas
+    about: Search the discussions first; if nothing matches, start one in Ideas. The Crane team opens the issue and links it to your discussion.
+  - name: Report a security vulnerability
+    url: https://github.com/crane-casa/crane/security/advisories/new
+    about: Privately, never in a public discussion (SECURITY.md).

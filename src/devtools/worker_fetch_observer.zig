@@ -504,8 +504,8 @@ fn bypassCache(context: *anyopaque, request: *const InternalRequest) bool {
 /// and ids - the event's params, encoded, the page's tab id and the
 /// Browser's network context (Browser memory, alive while the Browser's
 /// loop runs) - never a pointer into the worker. When it runs, on the
-/// Browser's thread, the page's sessions are found afresh: the observer the
-/// Browser's DevTools installed there (NetworkContext.observerHere), its
+/// Browser's thread, the page's sessions are found afresh: the fetch listener
+/// the Browser's DevTools set there (browser.FetchDispatch.listenerHere), its
 /// tab's sessions with Network enabled. A page that ended, a server that
 /// stopped, an owner that is a worker (a nested worker's loop: no observer
 /// there) - it is dropped (main's condition for F3c1, after #111's lesson).
@@ -542,7 +542,9 @@ const PageExtraInfo = struct {
     fn run(data: ?*anyopaque) void {
         const self: *PageExtraInfo = @ptrCast(@alignCast(data.?));
         defer drop(data);
-        const o = self.network.observerHere() orelse return;
+        // The Browser's fetch observer here is its own dispatcher; DevTools
+        // is its listener (browser.FetchDispatch, GitHub #529).
+        const o = @import("browser").FetchDispatch.listenerHere(self.network) orelse return;
         const side = fetch_observer.sideOf(o.context) orelse return;
         const tab = if (self.tab != 0) self.tab else tabOfFrame(side, self.frame) orelse return;
         fetch_observer.emitToTab(side, tab, self.method, self.params);

@@ -7,10 +7,10 @@
 //! check fails, and a binary that links Zig's UBSan runtime defines them;
 //! code compiled at `.trap` traps in place and names none. So a binary built
 //! at `.trap` or `off` throughout - the production WPT runner and the release
-//! console, Crane as it ships - has no such symbol at all, and one with any C
+//! crane, Crane as it ships - has no such symbol at all, and one with any C
 //! at `.full` - the bug-finding runner - has them. build.zig runs this on
 //! each of the three as part of its own step (`zig build wpt-runner`,
-//! `wpt-runner-bug-finding`, `repl-exe -Dwpt-runner-release`), with the
+//! `wpt-runner-bug-finding`, `crane-release`), with the
 //! expectation the configure-time check derives from the build's modes
 //! (build_mode.zig `needsUbsanRuntime`), so a build that silently carries the
 //! other configuration's C fails its own step: generation 214's production

@@ -347,7 +347,7 @@ const OutlivingRelease = struct {
 };
 
 test "a process that exits while a release runs, and never ends the process, exits cleanly" {
-    // The hosts that end the process (the repl, the WPT runner) wait for a
+    // The hosts that end the process (crane, the WPT runner) wait for a
     // release in flight (crane.Process.deinit: Gate.settle). A host that
     // only makes Browsers does not - a test executable under the launcher,
     // an embedder through the C API (src/lib_exports.zig) - and may exit

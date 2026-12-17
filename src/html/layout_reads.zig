@@ -55,20 +55,28 @@ pub fn layoutBox(element: *runtime.Instance) ?BoxMetrics {
 /// The Browser and the document `node` is laid out in: a connected node of
 /// the document its Window shows.
 fn laidOut(node: *runtime.Instance) ?struct { *platform.BrowserPlatform, *runtime.Instance } {
-    if (!(interfaces.Node.get_isConnected(node) catch false)) return null;
-    const document = (interfaces.Node.get_ownerDocument(node) catch null) orelse return null;
+    // The node's own state, not its getters (isConnected, ownerDocument): a
+    // read pays these on every call (GitHub #547). A Document has no owner
+    // document: it is laid out by no read of its own.
+    const base = dom.instance_bridge.getNodeBase(node) orelse return null;
+    if (!base.is_connected or base.node_type == dom.NodeBase.DOCUMENT_NODE) return null;
+    const document = (base.getNodeDocument() orelse return null).registeredInstance() orelse return null;
     const browser = shownDocument(document) orelse return null;
     return .{ browser, document };
 }
 
 /// The Browser of `document` when its Window shows it (a document with no
-/// browsing context is laid out by no renderer).
+/// browsing context is laid out by no renderer). A read about it lays it
+/// out: from here on its mutations are reported to the layout as they
+/// happen (dom.refcount's layout watch; GitHub #547), so the next read lays
+/// out what they reach.
 fn shownDocument(document: *runtime.Instance) ?*platform.BrowserPlatform {
     const browser = platform_state.of(document.ctx) orelse return null;
     const window = dom.global_settings.liveGlobalOf(document.ctx) orelse return null;
     if (window.stateAs(interfaces.Window.State) == null) return null;
     const shown = interfaces.Window.get_document(window) catch return null;
     if (shown != document) return null;
+    dom.refcount.watchLayout(document);
     return browser;
 }
 

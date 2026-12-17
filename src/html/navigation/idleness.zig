@@ -1,9 +1,14 @@
-//! A frame's network idleness, as Page.lifecycleEvent reports it:
-//! "networkAlmostIdle" once no more than two of its document's fetches have
-//! been in flight for 500 ms, "networkIdle" once none have. Blink's
+//! A frame's network idleness: "network almost idle" once no more than two
+//! of its document's fetches have been in flight for 500 ms, "network idle"
+//! once none have - the navigation observer's network_almost_idle and
+//! network_idle milestones (observer.zig), which CDP reports as
+//! Page.lifecycleEvent networkAlmostIdle / networkIdle and Puppeteer's
+//! waitUntil "networkidle2" / "networkidle0" wait for. Blink's
 //! IdlenessDetector (third_party/blink/renderer/core/loader/
-//! idleness_detector.cc; reproduced, not copied), which Puppeteer's
-//! waitUntil "networkidle2" / "networkidle0" wait for:
+//! idleness_detector.cc, Chromium 157.0.8103.78, BSD-3; reproduced, not
+//! copied), which Blink keeps in the engine, one per frame
+//! (LocalFrame::GetIdlenessDetector), DevTools only reading it
+//! (InspectorPageAgent::setLifecycleEventsEnabled) - GitHub #529:
 //!
 //! - It starts when the document's DOMContentLoaded has fired
 //!   (IdlenessDetector::DomContentLoadedEventFired -> Start), with both
@@ -21,10 +26,11 @@
 //!   period closes for the document's life.
 //!
 //! Crane has no task observer: a timer for the earliest open quiet time plus
-//! the window stands for WillProcessTask's check (the page's sessions arm
-//! it, src/devtools/domains/page.zig). The counts are the fetch observer's
-//! (fetch_observer.inFlight: Blink's ResourceFetcher::ActiveRequestCount).
-//! Lane cdph.
+//! the window stands for WillProcessTask's check. The Browser keeps each
+//! navigable's detector, its count of fetches in flight (Blink's
+//! ResourceFetcher::ActiveRequestCount) and that timer
+//! (src/browser/network_idleness.zig). Lane cdph; moved out of DevTools by
+//! lane idle3, its algorithm unchanged.
 
 const std = @import("std");
 

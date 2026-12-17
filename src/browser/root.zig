@@ -54,6 +54,11 @@ pub const clear_site_data = @import("clear_site_data.zig");
 pub const RendererPool = @import("RendererPool.zig");
 /// What a Browser tells its host as it happens: tabs and frames.
 pub const host_events = @import("host_events.zig");
+/// The Browser's fetch observer: its dispatcher, and a fetch listener
+/// behind it (DevTools; GitHub #529).
+pub const FetchDispatch = @import("fetch_dispatch.zig").FetchDispatch;
+/// Each navigable's document's network idleness (GitHub #529).
+pub const network_idleness = @import("network_idleness.zig");
 /// A script value as the host API hands it out (BiDi's RemoteValue, JSON).
 pub const remote_value = @import("remote_value.zig");
 /// The host API's C ABI (include/crane.h): its `crane_*` symbols are

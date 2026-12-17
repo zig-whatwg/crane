@@ -733,7 +733,7 @@ test "the agent-host rule: every call in src/ outside the protocol and its adapt
     try testing.expectEqual(HostRule.none, hostRuleOf("src/runtime/engine_protocol.zig"));
     try testing.expectEqual(HostRule.none, hostRuleOf("src/runtime/engines/jsc/protocol.zig"));
     try testing.expectEqual(HostRule.cast, hostRuleOf("tests/html/ce_scope_agent_test.zig"));
-    try testing.expectEqual(HostRule.cast, hostRuleOf("tools/repl.zig"));
+    try testing.expectEqual(HostRule.cast, hostRuleOf("tools/crane.zig"));
 }
 
 test "in src/, every agentHost call counts - a cast, a two-step cast, a comparison - and a definition does not" {
