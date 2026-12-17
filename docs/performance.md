@@ -163,6 +163,94 @@ has to end right before the samples.)
 | `dom.query-selector-all` | `querySelectorAll` of a four-step selector | |
 | `dom.matches` | `Element.matches` of a descendant/child selector | |
 | `dom.get-elements-by-class` | a live `getElementsByClassName` collection, read | |
+| `query.get-element-by-id-hit-small` | `getElementById` of an id the document has, 1,700 or 100 in turn, on a document of about 3,000 elements | |
+| `query.get-element-by-id-miss-small` | `getElementById` of an id it has not, on a document of about 3,000 elements | |
+| `query.get-element-by-id-renamed-small` | an element's id changed, looked up under the new id (hit) and the old (miss), then changed back: the lookup table's update, on a document of about 3,000 elements | |
+| `query.get-elements-by-tag-live-small` | a live `getElementsByTagName('li')` collection held and read (length and an item) after each op appended or removed a list item: a collection reads after a mutation, on a document of about 3,000 elements | |
+| `query.get-elements-by-name-small` | `getElementsByName` of one of five names, read (length and an item), on a document of about 3,000 elements | |
+| `query.get-elements-by-name-mutated-small` | one input's `name` changed, then `getElementsByName` of the new name, then changed back, on a document of about 3,000 elements | |
+| `query.closest-hit-small` | `closest('article.card')` from 256 leaves 6 to 8 wrappers deep (8 to 15 steps up), on a document of about 3,000 elements | |
+| `query.closest-miss-small` | `closest` of a class nothing has, from the same leaves: the walk to the root, on a document of about 3,000 elements | |
+| `query.qsa-attr-presence-small` | `querySelectorAll` of `[data-x]`, on a document of about 3,000 elements | |
+| `query.qsa-attr-equals-small` | `querySelectorAll` of `[data-x="y"]`, on a document of about 3,000 elements | |
+| `query.qsa-attr-prefix-small` | `querySelectorAll` of `a[href^="/p/1"]`, on a document of about 3,000 elements | |
+| `query.qsa-attr-substring-small` | `querySelectorAll` of `a[href*="/p/12"]`, on a document of about 3,000 elements | |
+| `query.qsa-attr-case-insensitive-small` | `querySelectorAll` of `[data-x="Y" i]`, on a document of about 3,000 elements | |
+| `query.qsa-nth-child-of-small` | `querySelectorAll` of `li:nth-child(2n+1 of .hot)`, on a document of about 3,000 elements | |
+| `query.qsa-nth-of-type-small` | `querySelectorAll` of `li:nth-of-type(2n)`, on a document of about 3,000 elements | |
+| `query.qsa-first-child-small` | `querySelectorAll` of `li:first-child`, on a document of about 3,000 elements | |
+| `query.qsa-only-child-small` | `querySelectorAll` of `em:only-child`, on a document of about 3,000 elements | |
+| `query.qsa-is-small` | `querySelectorAll` of `.card :is(h3, .tag, a.link)`, on a document of about 3,000 elements | |
+| `query.qsa-where-small` | `querySelectorAll` of `:where(.card-head, .card-foot) > a`, on a document of about 3,000 elements | |
+| `query.qsa-not-list-small` | `querySelectorAll` of `li:not(.hot, .last, [data-x="Y"])`, on a document of about 3,000 elements | |
+| `query.qsa-has-small` | `querySelectorAll` of `article:has(li.hot > .leaf)`, on a document of about 3,000 elements | |
+| `query.qsa-sibling-general-small` | `querySelectorAll` of `.title ~ .link`, on a document of about 3,000 elements | |
+| `query.qsa-sibling-adjacent-small` | `querySelectorAll` of `.title + .tag`, on a document of about 3,000 elements | |
+| `query.qsa-long-compound-small` | `querySelectorAll` of a long compound, `article.card.featured.k3[data-rank="3"][role="article"][data-testid^="card-"]:not(.pinned):not(.hidden)`, on a document of about 3,000 elements | |
+| `query.qs-attr-small` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): attribute selectors (presence, equals, `^=`, `i`), on a document of about 3,000 elements | |
+| `query.matches-attr-small` | `matches` of 256 elements spread over the document against four selectors in turn: attribute selectors (presence, equals, `^=`, `i`), on a document of about 3,000 elements | |
+| `query.qs-structural-small` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): structural pseudo-classes (`:nth-child(... of .hot)`, `:first-child`, `:only-child`), on a document of about 3,000 elements | |
+| `query.matches-structural-small` | `matches` of 256 elements spread over the document against four selectors in turn: structural pseudo-classes (`:nth-child(... of .hot)`, `:first-child`, `:only-child`), on a document of about 3,000 elements | |
+| `query.qs-logical-small` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): `:is()`, `:where()` and `:not()` with lists, on a document of about 3,000 elements | |
+| `query.matches-logical-small` | `matches` of 256 elements spread over the document against four selectors in turn: `:is()`, `:where()` and `:not()` with lists, on a document of about 3,000 elements | |
+| `query.qs-relational-small` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): `:has()` and the sibling combinators `~`, on a document of about 3,000 elements | |
+| `query.matches-relational-small` | `matches` of 256 elements spread over the document against four selectors in turn: `:has()` and the sibling combinators `~`, on a document of about 3,000 elements | |
+| `query.qs-compound-small` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): a long compound selector and descendant chains, on a document of about 3,000 elements | |
+| `query.matches-compound-small` | `matches` of 256 elements spread over the document against four selectors in turn: a long compound selector and descendant chains, on a document of about 3,000 elements | |
+| `query.qsa-mix-small` | `querySelectorAll` over 32 different selectors in turn (the 16 kinds above and 16 more), so no one cached selector carries the row, on a document of about 3,000 elements | |
+| `query.qs-mix-small` | `querySelector` over the same 32 selectors in turn, on a document of about 3,000 elements | |
+| `query.matches-mix-small` | `matches` of 256 elements spread over the document against the same 32 selectors, on a document of about 3,000 elements | |
+| `query.qsa-generated-small` | `querySelectorAll` of a selector made per operation (an id and a class pair, a `data-id`, an `href`, a prefix): none is parsed twice in a row, on a document of about 3,000 elements | |
+| `query.agent-by-role-small` | a testing-library `getByRole('button', {name})`: `querySelectorAll` of the button candidates, then each one's `aria-label` or text read and compared, on a document of about 3,000 elements | |
+| `query.agent-by-text-small` | `getByText`: every element's own text nodes joined and compared with the wanted text, on a document of about 3,000 elements | |
+| `query.agent-by-label-small` | `getByLabelText`: every `label` read and compared, the match's control looked up by id, on a document of about 3,000 elements | |
+| `query.agent-by-test-id-small` | `querySelector('[data-testid=...]')` of a card's test id, in turn, on a document of about 3,000 elements | |
+| `query.agent-aria-scan-small` | every element with an ARIA attribute or a role (`querySelectorAll` of seven attribute selectors), its `role` and `aria-label` read, on a document of about 3,000 elements | |
+| `query.agent-interactive-small` | the elements an agent can act on (links, enabled buttons and inputs, tabbable and editable elements), each tested for a hidden ancestor with `closest`, on a document of about 3,000 elements | |
+| `query.get-element-by-id-hit-large` | `getElementById` of an id the document has, 1,700 or 100 in turn, on a document of about 53,000 elements | |
+| `query.get-element-by-id-miss-large` | `getElementById` of an id it has not, on a document of about 53,000 elements | |
+| `query.get-element-by-id-renamed-large` | an element's id changed, looked up under the new id (hit) and the old (miss), then changed back: the lookup table's update, on a document of about 53,000 elements | |
+| `query.get-elements-by-tag-live-large` | a live `getElementsByTagName('li')` collection held and read (length and an item) after each op appended or removed a list item: a collection reads after a mutation, on a document of about 53,000 elements | |
+| `query.get-elements-by-name-large` | `getElementsByName` of one of five names, read (length and an item), on a document of about 53,000 elements | |
+| `query.get-elements-by-name-mutated-large` | one input's `name` changed, then `getElementsByName` of the new name, then changed back, on a document of about 53,000 elements | |
+| `query.closest-hit-large` | `closest('article.card')` from 256 leaves 6 to 8 wrappers deep (8 to 15 steps up), on a document of about 53,000 elements | |
+| `query.closest-miss-large` | `closest` of a class nothing has, from the same leaves: the walk to the root, on a document of about 53,000 elements | |
+| `query.qsa-attr-presence-large` | `querySelectorAll` of `[data-x]`, on a document of about 53,000 elements | |
+| `query.qsa-attr-equals-large` | `querySelectorAll` of `[data-x="y"]`, on a document of about 53,000 elements | |
+| `query.qsa-attr-prefix-large` | `querySelectorAll` of `a[href^="/p/1"]`, on a document of about 53,000 elements | |
+| `query.qsa-attr-substring-large` | `querySelectorAll` of `a[href*="/p/12"]`, on a document of about 53,000 elements | |
+| `query.qsa-attr-case-insensitive-large` | `querySelectorAll` of `[data-x="Y" i]`, on a document of about 53,000 elements | |
+| `query.qsa-nth-child-of-large` | `querySelectorAll` of `li:nth-child(2n+1 of .hot)`, on a document of about 53,000 elements | |
+| `query.qsa-nth-of-type-large` | `querySelectorAll` of `li:nth-of-type(2n)`, on a document of about 53,000 elements | |
+| `query.qsa-first-child-large` | `querySelectorAll` of `li:first-child`, on a document of about 53,000 elements | |
+| `query.qsa-only-child-large` | `querySelectorAll` of `em:only-child`, on a document of about 53,000 elements | |
+| `query.qsa-is-large` | `querySelectorAll` of `.card :is(h3, .tag, a.link)`, on a document of about 53,000 elements | |
+| `query.qsa-where-large` | `querySelectorAll` of `:where(.card-head, .card-foot) > a`, on a document of about 53,000 elements | |
+| `query.qsa-not-list-large` | `querySelectorAll` of `li:not(.hot, .last, [data-x="Y"])`, on a document of about 53,000 elements | |
+| `query.qsa-has-large` | `querySelectorAll` of `article:has(li.hot > .leaf)`, on a document of about 53,000 elements | |
+| `query.qsa-sibling-general-large` | `querySelectorAll` of `.title ~ .link`, on a document of about 53,000 elements | |
+| `query.qsa-sibling-adjacent-large` | `querySelectorAll` of `.title + .tag`, on a document of about 53,000 elements | |
+| `query.qsa-long-compound-large` | `querySelectorAll` of a long compound, `article.card.featured.k3[data-rank="3"][role="article"][data-testid^="card-"]:not(.pinned):not(.hidden)`, on a document of about 53,000 elements | |
+| `query.qs-attr-large` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): attribute selectors (presence, equals, `^=`, `i`), on a document of about 53,000 elements | |
+| `query.matches-attr-large` | `matches` of 256 elements spread over the document against four selectors in turn: attribute selectors (presence, equals, `^=`, `i`), on a document of about 53,000 elements | |
+| `query.qs-structural-large` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): structural pseudo-classes (`:nth-child(... of .hot)`, `:first-child`, `:only-child`), on a document of about 53,000 elements | |
+| `query.matches-structural-large` | `matches` of 256 elements spread over the document against four selectors in turn: structural pseudo-classes (`:nth-child(... of .hot)`, `:first-child`, `:only-child`), on a document of about 53,000 elements | |
+| `query.qs-logical-large` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): `:is()`, `:where()` and `:not()` with lists, on a document of about 53,000 elements | |
+| `query.matches-logical-large` | `matches` of 256 elements spread over the document against four selectors in turn: `:is()`, `:where()` and `:not()` with lists, on a document of about 53,000 elements | |
+| `query.qs-relational-large` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): `:has()` and the sibling combinators `~`, on a document of about 53,000 elements | |
+| `query.matches-relational-large` | `matches` of 256 elements spread over the document against four selectors in turn: `:has()` and the sibling combinators `~`, on a document of about 53,000 elements | |
+| `query.qs-compound-large` | `querySelector` in turn of two selectors that match and two that do not (the misses scan the document): a long compound selector and descendant chains, on a document of about 53,000 elements | |
+| `query.matches-compound-large` | `matches` of 256 elements spread over the document against four selectors in turn: a long compound selector and descendant chains, on a document of about 53,000 elements | |
+| `query.qsa-mix-large` | `querySelectorAll` over 32 different selectors in turn (the 16 kinds above and 16 more), so no one cached selector carries the row, on a document of about 53,000 elements | |
+| `query.qs-mix-large` | `querySelector` over the same 32 selectors in turn, on a document of about 53,000 elements | |
+| `query.matches-mix-large` | `matches` of 256 elements spread over the document against the same 32 selectors, on a document of about 53,000 elements | |
+| `query.qsa-generated-large` | `querySelectorAll` of a selector made per operation (an id and a class pair, a `data-id`, an `href`, a prefix): none is parsed twice in a row, on a document of about 53,000 elements | |
+| `query.agent-by-role-large` | a testing-library `getByRole('button', {name})`: `querySelectorAll` of the button candidates, then each one's `aria-label` or text read and compared, on a document of about 53,000 elements | |
+| `query.agent-by-text-large` | `getByText`: every element's own text nodes joined and compared with the wanted text, on a document of about 53,000 elements | |
+| `query.agent-by-label-large` | `getByLabelText`: every `label` read and compared, the match's control looked up by id, on a document of about 53,000 elements | |
+| `query.agent-by-test-id-large` | `querySelector('[data-testid=...]')` of a card's test id, in turn, on a document of about 53,000 elements | |
+| `query.agent-aria-scan-large` | every element with an ARIA attribute or a role (`querySelectorAll` of seven attribute selectors), its `role` and `aria-label` read, on a document of about 53,000 elements | |
+| `query.agent-interactive-large` | the elements an agent can act on (links, enabled buttons and inputs, tabbable and editable elements), each tested for a hidden ancestor with `closest`, on a document of about 53,000 elements | |
 | `style.computed-read` | `getComputedStyle(el).getPropertyValue('color')` over 16 cells 8 deep in a plain div, in turn (from lane cs1, 2026-11-24) | |
 | `style.computed-read-form` | the same over the same tree inside a `<form>` with controls: in Crane every style there is volatile, resolved again on each read (the UA sheet's `:autofill`) | |
 | `style.inner-text` | `form.innerText` of that form: a computed style read per element | |
@@ -265,6 +353,17 @@ encoder-loop-cost, and the harness and pure-JS parts of subtest-cost and throw-c
 blob URL made and revoked (partition1-storage-blob-cost): its launches read 15.0-17.3 ms with each
 launch's samples within 2%, and three base-vs-base pairs of one console read 1.008, 0.954 and 1.024,
 no level a 3% bar can judge.
+
+### The query rows
+
+`query.*` (lane qbench1, GitHub #548, [ruling qbench1-1]; 88 rows on six pages, `workloads/query-<lookups|kinds|mixes>-<small|large>.html`) time what pages, frameworks and agents ask a document: lookups, the selector kinds through `querySelector`, `querySelectorAll` and `matches`, mixes of selectors, and testing-library-style role, text, label and test-id queries and an ARIA scan. The older `dom.query-selector`, `dom.query-selector-all`, `dom.matches` and `dom.get-elements-by-class` stay as they were.
+
+- **One document, two sizes.** `workloads/query-doc.js` builds the same page in every engine from the card's index alone (no random numbers): sections of cards in columns and rows, each card an article with a header, a body 1 to 8 wrapper divs deep (a list of four items with a leaf and a button each, a form with a label and an input) and a footer; about 60 classes, `data-` and ARIA attributes, ids, names and tab stops. `small` is 100 cards (about 3,100 elements), `large` 1,700 cards (about 53,000 elements). A row's name ends with its size, so the report shows how a kind's cost scales, and the row map (`tools/merge_gate_cost_rows.txt`) can send a `src/dom/**` change only the small rows.
+- **Each page declares its rows in its own text** (`perf.add("query.<name>-<size>", queryDoc.row("<name>"))`), because `perf_bench check-suite` reads a page's source for its workload names and does not follow a script it loads.
+- **The kinds**: 16 selectors, each one `querySelectorAll` row (`[data-x]`, `[data-x="y"]`, `^=`, `*=`, the `i` flag, `:nth-child(2n+1 of .hot)`, `:nth-of-type`, `:first-child`, `:only-child`, `:is()`, `:where()`, `:not()` with a list, `:has()`, `~`, `+` and a long compound), and five families of them (attribute, structural, logical, relational, compound), each a `querySelector` row (two selectors that match and two that do not: a miss scans the document) and a `matches` row (256 elements spread over the document against the family's four selectors).
+- **The mixes** (`qsa-mix`, `qs-mix`, `matches-mix`: 32 different selectors in turn; `qsa-generated`: a selector made per operation, parsed afresh each time) keep a cache of the last selector, or of a few, from carrying a row.
+- **Operations per row** are fixed in `query-doc.js`'s `OPS` table, chosen from a first run in Crane and Chrome (2026-12-16, Linux) so that a sample takes Crane about 40 ms (100 at most) and Chrome as long as that allows.
+- **The operations are the same in every engine, and so are the results**: a copy of the pages whose rows posted their sums read the same 88 sums in Crane, Chrome, Firefox, Lightpanda and Ladybird. A selector an engine has not shipped is probed in the row's setup and the row is reported unsupported there.
 
 ### One timed row per page where rows steer one another
 

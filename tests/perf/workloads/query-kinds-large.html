@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Selector kinds through querySelectorAll, querySelector and matches (large document)</title>
+<script src="../harness.js"></script>
+<script src="query-doc.js"></script>
+<body>
+<script>
+// Selector kinds through querySelectorAll, querySelector and matches, on a large document: workloads/query-doc.js makes the document and each row.
+queryDoc.mount("large");
+perf.add("query.qsa-attr-presence-large", queryDoc.row("qsa-attr-presence"));
+perf.add("query.qsa-attr-equals-large", queryDoc.row("qsa-attr-equals"));
+perf.add("query.qsa-attr-prefix-large", queryDoc.row("qsa-attr-prefix"));
+perf.add("query.qsa-attr-substring-large", queryDoc.row("qsa-attr-substring"));
+perf.add("query.qsa-attr-case-insensitive-large", queryDoc.row("qsa-attr-case-insensitive"));
+perf.add("query.qsa-nth-child-of-large", queryDoc.row("qsa-nth-child-of"));
+perf.add("query.qsa-nth-of-type-large", queryDoc.row("qsa-nth-of-type"));
+perf.add("query.qsa-first-child-large", queryDoc.row("qsa-first-child"));
+perf.add("query.qsa-only-child-large", queryDoc.row("qsa-only-child"));
+perf.add("query.qsa-is-large", queryDoc.row("qsa-is"));
+perf.add("query.qsa-where-large", queryDoc.row("qsa-where"));
+perf.add("query.qsa-not-list-large", queryDoc.row("qsa-not-list"));
+perf.add("query.qsa-has-large", queryDoc.row("qsa-has"));
+perf.add("query.qsa-sibling-general-large", queryDoc.row("qsa-sibling-general"));
+perf.add("query.qsa-sibling-adjacent-large", queryDoc.row("qsa-sibling-adjacent"));
+perf.add("query.qsa-long-compound-large", queryDoc.row("qsa-long-compound"));
+perf.add("query.qs-attr-large", queryDoc.row("qs-attr"));
+perf.add("query.matches-attr-large", queryDoc.row("matches-attr"));
+perf.add("query.qs-structural-large", queryDoc.row("qs-structural"));
+perf.add("query.matches-structural-large", queryDoc.row("matches-structural"));
+perf.add("query.qs-logical-large", queryDoc.row("qs-logical"));
+perf.add("query.matches-logical-large", queryDoc.row("matches-logical"));
+perf.add("query.qs-relational-large", queryDoc.row("qs-relational"));
+perf.add("query.matches-relational-large", queryDoc.row("matches-relational"));
+perf.add("query.qs-compound-large", queryDoc.row("qs-compound"));
+perf.add("query.matches-compound-large", queryDoc.row("matches-compound"));
+</script>
