@@ -530,6 +530,10 @@ pub fn regExpCreateCheck(_: Context, _: []const u8, _: bool) error{ InvalidPatte
 pub fn regExpBuiltinExecCaptures(_: Context, _: []const u8, _: bool, _: []const u8, _: Allocator) error{ InvalidPattern, NotSupported, OutOfMemory }!?[]?[]u8 {
     return error.NotSupported;
 }
+/// No engine: no parser.
+pub fn parseTextAsScript(_: *Agent, _: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return error.NotSupported;
+}
 
 // 4.6 WebIDL: ECMAScript to IDL
 pub fn convertToDOMString(_: Context, _: JSValue, _: Allocator) Error![]u8 {

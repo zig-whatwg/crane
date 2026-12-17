@@ -23865,6 +23865,49 @@ int v8_RegExpBuiltinExecCaptures(Isolate* isolate, PatternMatcher* matcher, cons
 
 } // extern "C"
 // ---- end lane: regexop ----
+
+// ---- lane: orb1 (Fetch's opaque-response-safelist check, whatwg/fetch#1755) ----
+
+extern "C" {
+
+/// engine.parseTextAsScript: ECMAScript ParseText(`source`, Script) for its
+/// answer, `source` being `source_len` bytes of UTF-8 (WTF-8). Compiled with
+/// ScriptCompiler::CompileUnboundScript - a full parse, context-independent,
+/// nothing run - in the agent's utility context (RegExpContext: a plain
+/// global of the adapter's own, made on first use), so that the SyntaxError
+/// a list of errors becomes is made where no page can reach it, and caught
+/// and dropped here: no message listener, inspector or page hears it, and no
+/// realm of the agent need exist. Gecko parses ORB's bodies the same way,
+/// with no realm of the page's (dom/ipc/JSValidatorChild.cpp ShouldAllowJS:
+/// JS::CompileGlobalScriptToStencil on a FrontendContext); Chromium's ORB
+/// parses none (services/network/public/cpp/orb/orb_impl.cc). The unbound
+/// script is let go with its handle scope. 1: a Parse Node; 0: a list of
+/// errors; -2: no context or string could be made (the heap is exhausted);
+/// -3: the isolate is terminating (rethrown). A native step: no kAuto
+/// microtask checkpoint.
+int v8_ParseTextAsScript(Isolate* isolate, PatternMatcher* matcher, const char* source, int source_len) {
+    if (isolate->IsExecutionTerminating()) return -3;
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    Local<Context> context = RegExpContext(isolate, matcher);
+    if (context.IsEmpty()) return -2;
+    Context::Scope context_scope(context);
+    TryCatch try_catch(isolate);
+    Local<String> text = String::Empty(isolate);
+    if (source_len > 0 && !String::NewFromUtf8(isolate, source, NewStringType::kNormal, source_len).ToLocal(&text)) return -2;
+    ScriptCompiler::Source script_source(text);
+    Local<UnboundScript> script;
+    if (ScriptCompiler::CompileUnboundScript(isolate, &script_source, ScriptCompiler::kNoCompileOptions).ToLocal(&script)) return 1;
+    if (try_catch.HasTerminated()) {
+        try_catch.ReThrow();
+        return -3;
+    }
+    try_catch.Reset();
+    return 0;
+}
+
+} // extern "C"
+// ---- end lane: orb1 ----
 // ---- lane: wasmweb1 (WebAssembly Web API 2: compileStreaming, instantiateStreaming) ----
 //
 // V8 defines WebAssembly.compileStreaming and instantiateStreaming itself, on

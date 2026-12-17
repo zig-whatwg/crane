@@ -548,6 +548,13 @@ pub fn regExpCreateCheck(_: Context, _: []const u8, _: bool) error{ InvalidPatte
 pub fn regExpBuiltinExecCaptures(_: Context, _: []const u8, _: bool, _: []const u8, _: Allocator) error{ InvalidPattern, NotSupported, OutOfMemory }!?[]?[]u8 {
     return error.NotSupported;
 }
+/// ORB's ParseText(sourceText, Script): TODO(protocol): implement (QuickJS:
+/// JS_Eval with JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY in a context
+/// of the adapter's own, the function freed unrun; an exception is a list of
+/// errors).
+pub fn parseTextAsScript(_: *Agent, _: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return error.NotSupported;
+}
 
 // 4.6 WebIDL: ECMAScript to IDL
 pub fn convertToDOMString(_: Context, _: JSValue, _: Allocator) Error![]u8 {

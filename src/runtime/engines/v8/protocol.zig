@@ -868,6 +868,7 @@ pub const serializeJsonToBytes = protocol_values.serializeJsonToBytes;
 pub const matchesPatternAttribute = protocol_values.matchesPatternAttribute;
 pub const regExpCreateCheck = protocol_values.regExpCreateCheck;
 pub const regExpBuiltinExecCaptures = protocol_values.regExpBuiltinExecCaptures;
+pub const parseTextAsScript = protocol_values.parseTextAsScript;
 
 // ============================================================================
 // 4.6 WebIDL: ECMAScript to IDL

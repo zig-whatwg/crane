@@ -4671,6 +4671,15 @@ pub extern fn v8_RegExpCreateCheck(isolate: *Isolate, matcher: ?*PatternMatcher,
 pub extern fn v8_RegExpBuiltinExecCaptures(isolate: *Isolate, matcher: ?*PatternMatcher, pattern: [*]const u16, pattern_len: c_int, ignore_case: bool, input: [*]const u16, input_len: c_int, out: *?[*]u8, out_len: *usize) c_int;
 // ---- end lane: regexop ----
 
+// ---- lane: orb1 ----
+/// engine.parseTextAsScript: ECMAScript ParseText(`source`, Script), the
+/// source `source_len` bytes of UTF-8 (WTF-8), in `matcher`'s utility context
+/// (a new context for the call when null). 1 a Parse Node; 0 a list of errors
+/// (a SyntaxError, discarded); -2 no context or string could be made; -3 the
+/// isolate is terminating. A native step.
+pub extern fn v8_ParseTextAsScript(isolate: *Isolate, matcher: ?*PatternMatcher, source: [*]const u8, source_len: c_int) c_int;
+// ---- end lane: orb1 ----
+
 // ---- lane: wasmweb1 (WebAssembly Web API 2: compileStreaming, instantiateStreaming) ----
 
 /// One compilation V8 handed the embedder (v8_wrapper.cpp

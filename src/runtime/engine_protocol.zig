@@ -3451,6 +3451,24 @@ pub inline fn regExpBuiltinExecCaptures(realm: Context, pattern: []const u8, ign
     return impl.regExpBuiltinExecCaptures(realm, pattern, ignore_case, input, allocator);
 }
 
+/// ECMAScript ParseText(`source_text`, Script), for its answer only: true
+/// when it is a Parse Node, false when it is a list of errors (an early error
+/// included). Fetch's opaque-response-safelist check, step 15 ("determine if
+/// response is JavaScript and not JSON" step 11; whatwg/fetch#1755, GitHub
+/// #569, [ruling orb1-1]). `source_text` is UTF-8 (WTF-8). Nothing is
+/// evaluated, nothing the page can reach is made or retained, no script runs,
+/// and the call is no microtask checkpoint: callable from native code with no
+/// script on the stack - the agent's event loop's network step - and it
+/// leaves nothing pending, not even a SyntaxError the page could see. Only
+/// `agent` is used; no realm of it need exist. V8: compiled unbound in the
+/// agent's utility context (the regexp operations'), the script discarded.
+/// NotSupported where the adapter cannot parse (JavaScriptCore with no engine
+/// linked, QuickJS, the test adapter) - fetch then answers as its fallback
+/// says.
+pub inline fn parseTextAsScript(agent: *Agent, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return impl.parseTextAsScript(agent, source_text);
+}
+
 // ============================================================================
 // 4.6 WebIDL: ECMAScript to IDL
 // ============================================================================
