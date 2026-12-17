@@ -1175,6 +1175,13 @@ pub const View = struct {
         return null;
     }
 
+    /// The attributes as stored - each a name id and a value id, in list
+    /// order - BORROWED until the list next changes (a reader that walks
+    /// with no script running: the query index, dom.query_index).
+    pub fn entryIds(self: View) []const Entry {
+        return self.data.stored();
+    }
+
     /// Index of the attribute whose name is `id` (one id per name in a
     /// Browser: attribute_names.find), or null: one u32 compare per entry
     /// and no name decoded, as `indexOfLocal` compares a static id.

@@ -67,6 +67,7 @@ const NodeBase = @import("node_base.zig").NodeBase;
 const element_data = @import("element_data.zig");
 const instance_bridge = @import("instance_bridge.zig");
 const live_collections = @import("live_collections.zig");
+const query_index = @import("query_index.zig");
 const Hook = @import("hook.zig").Hook;
 
 const log = std.log.scoped(.tree_ordered_map);
@@ -1072,12 +1073,16 @@ pub const QueryCaches = struct {
     lists_sweep_at: u32 = 16,
     /// The parsed selectors, by their text: Blink's SelectorQueryCache.
     selectors: @import("selector").SelectorQueryCache,
+    /// The query index at the tree version it was built at (dom.query_index;
+    /// lane qperf1): read only at that version.
+    index: query_index.Slot = .{},
 
     fn deinit(self: *QueryCaches, allocator: std.mem.Allocator) void {
         var keys = self.lists.keyIterator();
         while (keys.next()) |key| freeKeyStrings(allocator, key.*);
         self.lists.deinit(allocator);
         self.selectors.deinit();
+        self.index.deinit();
     }
 };
 
@@ -1163,6 +1168,26 @@ pub fn cachedLiveCollections(document: *runtime.Instance) usize {
 pub fn selectorCache(document: *runtime.Instance) ?*@import("selector").SelectorQueryCache {
     const caches = queryCaches(document) orelse return null;
     return &caches.selectors;
+}
+
+/// `document`'s query index at its current tree version (dom.query_index),
+/// or null: none yet at this version - the first query at a version walks,
+/// the second builds it - or no live document, no version, or no memory.
+/// Borrowed until the tree next changes; the caller runs no script while it
+/// reads it.
+pub fn queryIndex(document: *runtime.Instance) ?*query_index.Index {
+    const version = live_collections.treeVersion(document) orelse return null;
+    const caches = queryCaches(document) orelse return null;
+    const root = instance_bridge.getNodeBase(document) orelse return null;
+    const maps = documentMaps(document) orelse return null;
+    return caches.index.current(maps.allocator, root, runtime.BrowserScope.ofInstance(document), version);
+}
+
+/// Whether `document` holds a query index now, at any version (tests).
+pub fn hasQueryIndex(document: *runtime.Instance) bool {
+    const maps = documentMaps(document) orelse return false;
+    const caches = maps.query_caches orelse return false;
+    return caches.index.index != null;
 }
 
 /// How many parsed selectors `document` keeps (tests).

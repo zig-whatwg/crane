@@ -29,6 +29,7 @@ const instance_bridge = @import("instance_bridge.zig");
 const element_data = @import("element_data.zig");
 const attribute_values = @import("attribute_values.zig");
 const attribute_names = @import("attribute_names.zig");
+const query_index = @import("query_index.zig");
 /// A reader's view of an element's data: its attributes' ids decode with its
 /// Browser's tables (lane nd2 batch 2). Passed by value.
 const ElementData = element_data.View;
@@ -101,6 +102,7 @@ pub fn querySelector(scope: *runtime.Instance, selectors: []const u8) Error!?*ru
         }
     };
     if (try forEachById(&matcher, scope_node, list, fast, &first, Sink.take)) return if (first) |node| instanceOf(node) else null;
+    if (try forEachByIndex(&matcher, scope_node, list, fast, &first, Sink.take)) return if (first) |node| instanceOf(node) else null;
     var walk = Walk.init(scope_node);
     while (walk.next()) |node| {
         if (matcher.matchesForQuery(node, list, fast)) return instanceOf(node);
@@ -133,6 +135,7 @@ pub fn querySelectorAll(allocator: std.mem.Allocator, scope: *runtime.Instance, 
     };
     const sink: Sink = .{ .list = out, .allocator = allocator };
     if (try forEachById(&matcher, scope_node, list, fast, &sink, Sink.take)) return;
+    if (try forEachByIndex(&matcher, scope_node, list, fast, &sink, Sink.take)) return;
     var walk = Walk.init(scope_node);
     while (walk.next()) |node| {
         if (matcher.matchesForQuery(node, list, fast)) try out.append(allocator, node);
@@ -308,6 +311,163 @@ fn forEachById(matcher: *const Matcher, scope_node: *NodeBase, list: *const Sele
     }
     return true;
 }
+
+/// The index path of querySelector and querySelectorAll (lane qperf1,
+/// GitHub #553, [ruling qperf1-4] design B): a one-selector list whose
+/// subject compound has a class or an attribute selector in no namespace
+/// finds its candidates in the document's query index (dom.query_index) -
+/// the elements with that class, with an attribute of that name, or with
+/// that name and an exact value - instead of walking the document, and the
+/// full matcher tests each, so the answer is the general walk's
+/// (tests/dom/qperf1_query_index_test.zig compares them). The requirement
+/// with the fewest elements is read. Only the document's own tree: the
+/// scope's root is the Document (a shadow tree and a disconnected tree
+/// walk). False when the index path does not apply - no such selector, no
+/// index at this version (the first query at a version walks) - and the
+/// caller walks.
+fn forEachByIndex(matcher: *const Matcher, scope_node: *NodeBase, list: *const SelectorList, fast: FastPath, context: anytype, comptime take: anytype) error{OutOfMemory}!bool {
+    if (list.selectors.len != 1) return false;
+    const complex = &list.selectors[0];
+    if (complex.is_relative) return false;
+    const document = matcher.document orelse return false;
+    const document_node = instance_bridge.getNodeBase(document) orelse return false;
+    if (rootOf(scope_node) != document_node) return false;
+    // Something to index by, before the index is asked for (or built).
+    if (!IndexPlan.applies(&complex.compound, matcher)) return false;
+    const tree_ordered_map = @import("tree_ordered_map.zig");
+    const index = tree_ordered_map.queryIndex(document) orelse return false;
+    const scope = runtime.BrowserScope.ofInstance(document);
+    const plan = IndexPlan.of(&complex.compound, matcher, index, scope) orelse return false;
+    const whole = scope_node == document_node;
+    // An element's query tests each candidate for being inside it, a walk
+    // up the tree: past a few dozen candidates the walk of its own subtree
+    // is the cheaper answer.
+    if (!whole and plan.count() > max_scoped_candidates) return false;
+    var candidates = plan.candidates();
+    while (candidates.next()) |position| {
+        const node = index.elements.items[position];
+        if (!whole and !isDescendant(node, scope_node)) continue;
+        if (matcher.matchesForQuery(node, list, fast) and !try take(context, node)) return true;
+    }
+    return true;
+}
+
+/// The most index candidates an element's query (not the document's) tests
+/// before it walks its own subtree instead.
+const max_scoped_candidates = 64;
+
+/// The candidates `forEachByIndex` reads: the positions (tree order) of the
+/// smallest requirement of the subject compound - one list, or the union of
+/// two (an attribute name with upper case: the lowercase one an HTML element
+/// in an HTML document is compared by, and the name as written).
+const IndexPlan = struct {
+    first: []const u32,
+    second: []const u32 = &.{},
+
+    /// Whether the compound has a requirement the index can answer.
+    fn applies(compound: *const CompoundSelector, matcher: *const Matcher) bool {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .Class => if (!matcher.quirks) return true,
+            .Attribute => |*attribute| if (attribute.namespace == .none) return true,
+            else => {},
+        };
+        return false;
+    }
+
+    /// The smallest requirement's candidates; an empty list when one names
+    /// a class or a name no element has (nothing matches); null when none
+    /// applies.
+    fn of(compound: *const CompoundSelector, matcher: *const Matcher, index: *query_index.Index, scope: *runtime.BrowserScope) ?IndexPlan {
+        var best: ?IndexPlan = null;
+        for (compound.simple_selectors) |*simple| {
+            const plan: IndexPlan = switch (simple.*) {
+                .Class => |*class| blk: {
+                    if (matcher.quirks) continue;
+                    const table = attribute_values.tableOf(scope) orelse break :blk .{ .first = &.{} };
+                    // The index split every class value, so every token any
+                    // element has is a record: none is no element's.
+                    const token = table.find(class.class_name) orelse break :blk .{ .first = &.{} };
+                    if (!token.isOneToken()) break :blk .{ .first = &.{} };
+                    break :blk .{ .first = index.withClass(token) };
+                },
+                .Attribute => |*attribute| blk: {
+                    if (attribute.namespace != .none) continue;
+                    const cased = attribute.lower_name.ptr != attribute.name.ptr;
+                    const written = attribute_names.find(scope, null, null, attribute.name);
+                    const lower = if (cased) attribute_names.find(scope, null, null, attribute.lower_name) else written;
+                    if (!cased or !matcher.html_document) {
+                        // One name for every element.
+                        const name = (if (cased and matcher.html_document) lower else written) orelse break :blk .{ .first = &.{} };
+                        if (exactValue(attribute, matcher)) |value| {
+                            const id = valueIdOf(scope, value) orelse break :blk .{ .first = &.{} };
+                            if (index.withValue(name, id, scope)) |positions| break :blk .{ .first = positions };
+                        }
+                        break :blk .{ .first = index.withName(name) };
+                    }
+                    break :blk .{
+                        .first = if (lower) |id| index.withName(id) else &.{},
+                        .second = if (written) |id| index.withName(id) else &.{},
+                    };
+                },
+                else => continue,
+            };
+            if (best == null or plan.count() < best.?.count()) best = plan;
+        }
+        return best;
+    }
+
+    fn count(self: IndexPlan) usize {
+        return self.first.len + self.second.len;
+    }
+
+    fn candidates(self: IndexPlan) Merge {
+        return .{ .a = self.first, .b = self.second };
+    }
+
+    /// An exact value every element compares identically - so its value id
+    /// names exactly the elements with it: no `i`, and not one of HTML's
+    /// case-insensitive values in an HTML document.
+    fn exactValue(attribute: *const AttributeSelector, matcher: *const Matcher) ?[]const u8 {
+        const value = switch (attribute.matcher) {
+            .Exact => |m| m.value,
+            else => return null,
+        };
+        return switch (attribute.case) {
+            .insensitive => null,
+            .sensitive => value,
+            .default => if (attribute.html_case_insensitive_value and matcher.html_document) null else value,
+        };
+    }
+
+    fn valueIdOf(scope: *runtime.BrowserScope, value: []const u8) ?attribute_values.ValueId {
+        if (value.len == 0) return .empty;
+        const table = attribute_values.tableOf(scope) orelse return null;
+        return table.find(value);
+    }
+
+    /// Two ascending position lists, merged: each position once, in order.
+    const Merge = struct {
+        a: []const u32,
+        b: []const u32,
+        i: usize = 0,
+        j: usize = 0,
+
+        fn next(self: *Merge) ?u32 {
+            const has_a = self.i < self.a.len;
+            const has_b = self.j < self.b.len;
+            if (!has_a and !has_b) return null;
+            if (has_a and (!has_b or self.a[self.i] <= self.b[self.j])) {
+                const value = self.a[self.i];
+                self.i += 1;
+                if (has_b and self.b[self.j] == value) self.j += 1;
+                return value;
+            }
+            const value = self.b[self.j];
+            self.j += 1;
+            return value;
+        }
+    };
+};
 
 /// Whether `node` is a descendant of `ancestor` (not `ancestor` itself).
 fn isDescendant(node: *NodeBase, ancestor: *NodeBase) bool {
