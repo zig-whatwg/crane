@@ -8245,6 +8245,87 @@ extern "C" void v8_test_Isolate_FinishConcurrentCompiles(Isolate* isolate) {
     isolate->ClearCachesForTesting();
 }
 
+// ---- tests/v8: V8's own synchronization points (GitHub #546) ----
+//
+// TESTS ONLY [ruling gcjob1-1]: nothing in the product calls these hooks, and
+// their names keep the v8_test_ prefix. They are the adapter's only use of
+// V8-internal symbols.
+//
+// V8 15.7 compiles synchronization points into every build, release
+// included: SYNCHRONIZATION_POINT(name) (src/common/synchronization-point-
+// support.h) at the start of every TurboFan phase (PipelineImpl::Run,
+// src/compiler/pipeline.cc:853: "Turbofan" + the phase's name, e.g.
+// "TurbofanEarlyGraphTrimming"). A thread that reaches an armed point blocks
+// there until it is resumed or its timeout passes. Such a point lets a test
+// hold a background compile job deterministically while it runs. V8's own
+// tests drive them with %BlockAt / %WaitUntilBlocked / %Resume
+// (src/runtime/runtime-test.cc:2915-2965). Crane starts V8 without
+// --allow-natives-syntax, so these hooks call the same C++ entry points:
+// SynchronizationPointSupport::Get() reads `instance_`, which V8::Initialize
+// sets (src/init/v8.cc:179).
+//
+// The declarations below are written by hand, because V8's archive ships
+// only include/. They were checked against V8 15.7.112.43's
+// synchronization-point-support.h and its time.h (TimeDelta is one int64_t of
+// microseconds and trivially copyable, so it is passed in a register). `nm`
+// on the 15.7.112.43 macOS libv8_monolith.a lists them as global symbols:
+// T RequestBlockAt(std::__Cr::string, v8::base::TimeDelta), T
+// WaitUntilBlocked(std::__Cr::string_view, TimeDelta), T
+// Resume(std::__Cr::string_view), S instance_. A V8 UPDATE MUST RE-VERIFY
+// THEM: the header's signatures, TimeDelta's layout, and the symbols in the
+// new archive. A mismatch here fails at link time, or worse at run time.
+namespace v8 {
+namespace base {
+class TimeDelta final {
+ public:
+    int64_t delta_;  // microseconds (src/base/platform/time.h)
+};
+}  // namespace base
+namespace internal {
+class SynchronizationPointSupport {
+ public:
+    static SynchronizationPointSupport* instance_;
+    void RequestBlockAt(std::string synchronization_point, base::TimeDelta timeout);
+    bool Resume(std::string_view synchronization_point);
+    bool WaitUntilBlocked(std::string_view synchronization_point, base::TimeDelta timeout);
+};
+}  // namespace internal
+}  // namespace v8
+
+static v8::base::TimeDelta syncPointMilliseconds(uint32_t milliseconds) {
+    return v8::base::TimeDelta{static_cast<int64_t>(milliseconds) * 1000};
+}
+
+/// tests/v8: arm V8's synchronization point `name`, process-wide. Any thread
+/// except this one that reaches it then blocks until
+/// v8_test_CompileSyncPoint_Resume(name), or until `timeout_ms` has passed
+/// since it arrived, when it goes on by itself. V8 cannot disarm the slow
+/// path afterwards: every later synchronization point of the process takes a
+/// lock and a map lookup, and none blocks.
+extern "C" void v8_test_CompileSyncPoint_BlockAt(const char* name, uint32_t timeout_ms) {
+    auto* points = v8::internal::SynchronizationPointSupport::instance_;
+    if (!points || !name) return;
+    points->RequestBlockAt(std::string(name), syncPointMilliseconds(timeout_ms));
+}
+
+/// tests/v8: whether a thread is blocked at the armed point `name` - waiting
+/// for one up to `timeout_ms`. The calling thread's V8 heap is parked while it
+/// waits, so a collection on another thread can go on. False when the point is
+/// not armed, or when nothing arrived in time; V8 prints why to stderr.
+extern "C" bool v8_test_CompileSyncPoint_WaitUntilBlocked(const char* name, uint32_t timeout_ms) {
+    auto* points = v8::internal::SynchronizationPointSupport::instance_;
+    if (!points || !name) return false;
+    return points->WaitUntilBlocked(std::string_view(name), syncPointMilliseconds(timeout_ms));
+}
+
+/// tests/v8: disarm the point `name` and wake every thread blocked there.
+/// False when it was not armed; V8 prints that to stderr.
+extern "C" bool v8_test_CompileSyncPoint_Resume(const char* name) {
+    auto* points = v8::internal::SynchronizationPointSupport::instance_;
+    if (!points || !name) return false;
+    return points->Resume(std::string_view(name));
+}
+
 Isolate* v8_Isolate_NewWithOptions(const CraneIsolateOptions* options);
 
 Isolate* v8_Isolate_New() {

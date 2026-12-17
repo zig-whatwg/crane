@@ -3494,6 +3494,21 @@ pub extern fn v8_test_Isolate_CppHeapIsMarking(isolate: *Isolate) bool;
 /// Never called from product code. On the isolate's thread, entered.
 pub extern fn v8_test_Isolate_FinishConcurrentCompiles(isolate: *Isolate) void;
 
+/// tests/v8 only [ruling gcjob1-1]: V8's own synchronization points (15.7
+/// src/common/synchronization-point-support.h; v8_wrapper.cpp says how they
+/// are reached). Arm `name` - e.g. "TurbofanEarlyGraphTrimming", the start of
+/// a TurboFan job's first optimization phase on its worker thread - so a
+/// thread that reaches it blocks until it is resumed or `timeout_ms` passes.
+/// Never called from product code.
+pub extern fn v8_test_CompileSyncPoint_BlockAt(name: [*:0]const u8, timeout_ms: u32) void;
+/// tests/v8 only: whether a thread is blocked at the armed point `name`,
+/// waiting up to `timeout_ms` for one; the caller's V8 heap is parked while
+/// it waits.
+pub extern fn v8_test_CompileSyncPoint_WaitUntilBlocked(name: [*:0]const u8, timeout_ms: u32) bool;
+/// tests/v8 only: disarm `name` and wake the threads blocked there; false
+/// when it was not armed.
+pub extern fn v8_test_CompileSyncPoint_Resume(name: [*:0]const u8) bool;
+
 /// Clear weak reference and restore strong reference
 ///
 /// Arguments:
