@@ -118,7 +118,7 @@ Every Browser owns a reserved 4-partition heap (`src/runtime/browser_heap.zig`,
   `// direct-allocator: <why>` (or `// page-allocator: <why>`) comment directly above
   the line. Enforced by `zig build lint-direct-allocator` and `zig build lint-page-allocator`
   (part of `zig build test`).
-- **Observability:** `--memory-map` (`repl` and `gc_bench`; `src/browser/memory_map.zig`)
+- **Observability:** `--memory-map` (`gc_bench`; `src/browser/memory_map.zig`)
   prints the per-interface byte table (count, state, slot, satellite bytes) and the
   4-partition heap summary; `gc_bench` prints per-partition MB and quarantine KB columns;
   tooling builds (`Debug` / `-Dheap-alloc-log=true`) emit Darwin `malloc_logger` callouts

@@ -5,7 +5,7 @@ const std = @import("std");
 const testing = std.testing;
 const smoke = @import("release_smoke");
 
-test "the smoke page is the release console smoke's one-line page" {
+test "the smoke page is a one-line page whose script logs ran 42" {
     try testing.expectEqualStrings("data:text/html,<script>console.log(\"ran\", 6*7)</script>", smoke.page);
 }
 

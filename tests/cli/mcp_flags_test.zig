@@ -57,21 +57,17 @@ const category_flags = [_]BoolFlag{
     .{ .camel = "categoryMemory", .kebab = "category-memory", .field = "memory", .default = true },
 };
 
-fn parseBoth(args: []const []const u8) ![2]cli.Options {
+fn parseOne(args: []const []const u8) ![1]cli.Options {
     var bad: []const u8 = "";
-    const as_cli = cli.parse(.crane, args, &bad) catch |err| {
+    const as_cli = cli.parse(args, &bad) catch |err| {
         std.log.err("crane {s}: {t} at {s}", .{ args[0], err, bad });
         return err;
     };
-    const as_console = cli.parse(.repl, args, &bad) catch |err| {
-        std.log.err("repl {s}: {t} at {s}", .{ args[0], err, bad });
-        return err;
-    };
-    return .{ as_cli, as_console };
+    return .{as_cli};
 }
 
 fn expectEvery(comptime field: []const u8, comptime nested: bool, args: []const []const u8, expected: bool) !void {
-    for (try parseBoth(args)) |opts| {
+    for (try parseOne(args)) |opts| {
         const value = if (nested) @field(opts.categories, field) else @field(opts, field);
         if (value != expected) {
             std.log.err("{s} ({d} args): {s} = {}, expected {}", .{ args[0], args.len, field, value, expected });
@@ -84,7 +80,7 @@ fn expectEvery(comptime field: []const u8, comptime nested: bool, args: []const 
 
 fn expectBooleanForms(comptime flag: BoolFlag, comptime nested: bool) !void {
     // Untouched: the default.
-    for (try parseBoth(&.{})) |opts| {
+    for (try parseOne(&.{})) |opts| {
         const value = if (nested) @field(opts.categories, flag.field) else @field(opts, flag.field);
         try testing.expectEqual(flag.default, value);
     }
@@ -111,19 +107,19 @@ test "MCP category flags: --no-category-<name> for every default-on category, bo
 }
 
 test "a boolean flag followed by a URL keeps the URL (only true/false are taken as its value)" {
-    for (try parseBoth(&.{ "--slim", "https://example.com/" })) |opts| {
+    for (try parseOne(&.{ "--slim", "https://example.com/" })) |opts| {
         try testing.expect(opts.slim);
         try testing.expectEqualStrings("https://example.com/", opts.url);
     }
 }
 
 test "--maxNavigationSaved=<n> takes 1..25, both spellings, = and a separate value" {
-    for (try parseBoth(&.{})) |opts| try testing.expectEqual(@as(u32, 3), opts.max_navigation_saved);
-    for (try parseBoth(&.{"--maxNavigationSaved=2"})) |opts| try testing.expectEqual(@as(u32, 2), opts.max_navigation_saved);
-    for (try parseBoth(&.{ "--max-navigation-saved", "25" })) |opts| try testing.expectEqual(@as(u32, 25), opts.max_navigation_saved);
-    for (try parseBoth(&.{"--max-navigation-saved=1"})) |opts| try testing.expectEqual(@as(u32, 1), opts.max_navigation_saved);
+    for (try parseOne(&.{})) |opts| try testing.expectEqual(@as(u32, 3), opts.max_navigation_saved);
+    for (try parseOne(&.{"--maxNavigationSaved=2"})) |opts| try testing.expectEqual(@as(u32, 2), opts.max_navigation_saved);
+    for (try parseOne(&.{ "--max-navigation-saved", "25" })) |opts| try testing.expectEqual(@as(u32, 25), opts.max_navigation_saved);
+    for (try parseOne(&.{"--max-navigation-saved=1"})) |opts| try testing.expectEqual(@as(u32, 1), opts.max_navigation_saved);
     // yargs' number type: "2.0" is the integer 2.
-    for (try parseBoth(&.{ "--maxNavigationSaved", "2.0" })) |opts| try testing.expectEqual(@as(u32, 2), opts.max_navigation_saved);
+    for (try parseOne(&.{ "--maxNavigationSaved", "2.0" })) |opts| try testing.expectEqual(@as(u32, 2), opts.max_navigation_saved);
 }
 
 test "--maxNavigationSaved outside 1..25 is refused with chrome-devtools-mcp's text" {
@@ -135,22 +131,20 @@ test "--maxNavigationSaved outside 1..25 is refused with chrome-devtools-mcp's t
         .{ .arg = "abc", .shown = "NaN" },
     };
     for (cases) |case| {
-        inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
-            var bad: []const u8 = "";
-            try testing.expectError(error.InvalidMaxNavigationSaved, cli.parse(mode, &.{ "--maxNavigationSaved", case.arg }, &bad));
-            try testing.expectEqualStrings(case.arg, bad);
-            const joined = try std.fmt.allocPrint(testing.allocator, "--max-navigation-saved={s}", .{case.arg});
-            defer testing.allocator.free(joined);
-            try testing.expectError(error.InvalidMaxNavigationSaved, cli.parse(mode, &.{joined}, &bad));
-            try testing.expectEqualStrings(case.arg, bad);
+        var bad: []const u8 = "";
+        try testing.expectError(error.InvalidMaxNavigationSaved, cli.parse(&.{ "--maxNavigationSaved", case.arg }, &bad));
+        try testing.expectEqualStrings(case.arg, bad);
+        const joined = try std.fmt.allocPrint(testing.allocator, "--max-navigation-saved={s}", .{case.arg});
+        defer testing.allocator.free(joined);
+        try testing.expectError(error.InvalidMaxNavigationSaved, cli.parse(&.{joined}, &bad));
+        try testing.expectEqualStrings(case.arg, bad);
 
-            var out: std.Io.Writer.Allocating = .init(testing.allocator);
-            defer out.deinit();
-            try cli.writeOptionsError(&out.writer, "crane", error.InvalidMaxNavigationSaved, bad, "");
-            const expected = try std.fmt.allocPrint(testing.allocator, "crane: Invalid maxNavigationSaved {s}. Expected an integer between 1 and 25.\n", .{case.shown});
-            defer testing.allocator.free(expected);
-            try testing.expectEqualStrings(expected, out.written());
-        }
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try cli.writeOptionsError(&out.writer, "crane", error.InvalidMaxNavigationSaved, bad, "");
+        const expected = try std.fmt.allocPrint(testing.allocator, "crane: Invalid maxNavigationSaved {s}. Expected an integer between 1 and 25.\n", .{case.shown});
+        defer testing.allocator.free(expected);
+        try testing.expectEqualStrings(expected, out.written());
     }
 }
 
@@ -162,14 +156,13 @@ fn expectRefused(name: []const u8, reason_part: []const u8) !void {
     inline for (forms) |form| {
         const arg = try std.fmt.allocPrint(a, form, .{name});
         defer a.free(arg);
-        try expectRefusedIn(.crane, arg, reason_part);
-        try expectRefusedIn(.repl, arg, reason_part);
+        try expectRefusedIn(arg, reason_part);
     }
 }
 
-fn expectRefusedIn(mode: cli.Mode, arg: []const u8, reason_part: []const u8) !void {
+fn expectRefusedIn(arg: []const u8, reason_part: []const u8) !void {
     var bad: []const u8 = "";
-    if (cli.parse(mode, &.{arg}, &bad)) |_| {
+    if (cli.parse(&.{arg}, &bad)) |_| {
         std.log.err("{s} was accepted", .{arg});
         return error.TestUnexpectedResult;
     } else |err| {
@@ -177,8 +170,8 @@ fn expectRefusedIn(mode: cli.Mode, arg: []const u8, reason_part: []const u8) !vo
         try testing.expectEqualStrings(arg, bad);
         var out: std.Io.Writer.Allocating = .init(testing.allocator);
         defer out.deinit();
-        try cli.writeOptionsError(&out.writer, "repl", err, bad, "");
-        if (!std.mem.startsWith(u8, out.written(), "repl: ") or
+        try cli.writeOptionsError(&out.writer, "crane", err, bad, "");
+        if (!std.mem.startsWith(u8, out.written(), "crane: ") or
             std.mem.indexOf(u8, out.written(), arg) == null or
             std.mem.indexOf(u8, out.written(), "not supported") == null or
             std.mem.indexOf(u8, out.written(), reason_part) == null)
@@ -250,15 +243,13 @@ test "refused by name: the external-browser flags, chrome-devtools-mcp's added o
         "-w",
     };
     for (external) |arg| {
-        inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
-            var bad: []const u8 = "";
-            try testing.expectError(error.RefusedOption, cli.parse(mode, &.{arg}, &bad));
-            try testing.expectEqualStrings(arg, bad);
-            var out: std.Io.Writer.Allocating = .init(testing.allocator);
-            defer out.deinit();
-            try cli.writeOptionsError(&out.writer, "crane", error.RefusedOption, bad, "");
-            try testing.expect(std.mem.indexOf(u8, out.written(), "it does not launch or attach to an external browser") != null);
-        }
+        var bad: []const u8 = "";
+        try testing.expectError(error.RefusedOption, cli.parse(&.{arg}, &bad));
+        try testing.expectEqualStrings(arg, bad);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try cli.writeOptionsError(&out.writer, "crane", error.RefusedOption, bad, "");
+        try testing.expect(std.mem.indexOf(u8, out.written(), "it does not launch or attach to an external browser") != null);
     }
 }
 
@@ -275,26 +266,26 @@ test "--no-usage-statistics and --no-performance-crux are accepted as no-ops; th
         &.{"--performance-crux=false"},
         &.{ "--performance-crux", "false" },
     };
-    for (accepted) |args| _ = try parseBoth(args);
+    for (accepted) |args| _ = try parseOne(args);
     const refused = [_][]const u8{ "--usageStatistics", "--usage-statistics", "--usageStatistics=true", "--performanceCrux", "--performance-crux=true" };
     for (refused) |arg| {
         var bad: []const u8 = "";
-        try testing.expectError(error.RefusedOption, cli.parse(.repl, &.{arg}, &bad));
+        try testing.expectError(error.RefusedOption, cli.parse(&.{arg}, &bad));
         var out: std.Io.Writer.Allocating = .init(testing.allocator);
         defer out.deinit();
-        try cli.writeOptionsError(&out.writer, "repl", error.RefusedOption, bad, "");
+        try cli.writeOptionsError(&out.writer, "crane", error.RefusedOption, bad, "");
         try testing.expect(std.mem.indexOf(u8, out.written(), "not supported") != null);
     }
 }
 
 test "--proxyServer is Chrome's --proxy-server (chrome-devtools-mcp passes it to the browser it launches)" {
-    for (try parseBoth(&.{"--proxyServer=http://p:1"})) |opts| try testing.expectEqualStrings("http://p:1", opts.proxy_server.?);
-    for (try parseBoth(&.{ "--proxyServer", "http://p:2" })) |opts| try testing.expectEqualStrings("http://p:2", opts.proxy_server.?);
+    for (try parseOne(&.{"--proxyServer=http://p:1"})) |opts| try testing.expectEqualStrings("http://p:1", opts.proxy_server.?);
+    for (try parseOne(&.{ "--proxyServer", "http://p:2" })) |opts| try testing.expectEqualStrings("http://p:2", opts.proxy_server.?);
 }
 
 test "the MCP flags reach devtools.mcp.server.Options, the one both servers (stdio, HTTP) take" {
     if (!devtools.enabled) return error.SkipZigTest;
-    for (try parseBoth(&.{
+    for (try parseOne(&.{
         "--categoryExperimentalThirdParty",
         "--experimental-vision",
         "--no-source-maps",
@@ -332,29 +323,27 @@ test "the MCP flags reach devtools.mcp.server.Options, the one both servers (std
 // configuration copied from chrome-devtools-mcp starts.
 
 test "--screenshotFormat takes jpeg, png or webp; both spellings, = and a separate value" {
-    for (try parseBoth(&.{})) |opts| try testing.expect(opts.screenshot_format == null);
-    for (try parseBoth(&.{"--screenshotFormat=jpeg"})) |opts| try testing.expectEqualStrings("jpeg", opts.screenshot_format.?);
-    for (try parseBoth(&.{ "--screenshot-format", "webp" })) |opts| try testing.expectEqualStrings("webp", opts.screenshot_format.?);
-    for (try parseBoth(&.{"--screenshot-format=png"})) |opts| try testing.expectEqualStrings("png", opts.screenshot_format.?);
+    for (try parseOne(&.{})) |opts| try testing.expect(opts.screenshot_format == null);
+    for (try parseOne(&.{"--screenshotFormat=jpeg"})) |opts| try testing.expectEqualStrings("jpeg", opts.screenshot_format.?);
+    for (try parseOne(&.{ "--screenshot-format", "webp" })) |opts| try testing.expectEqualStrings("webp", opts.screenshot_format.?);
+    for (try parseOne(&.{"--screenshot-format=png"})) |opts| try testing.expectEqualStrings("png", opts.screenshot_format.?);
     // yargs' choices check: anything else is refused with its text.
-    inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
-        var bad: []const u8 = "";
-        try testing.expectError(error.InvalidScreenshotFormat, cli.parse(mode, &.{"--screenshotFormat=gif"}, &bad));
-        try testing.expectEqualStrings("gif", bad);
-        var out: std.Io.Writer.Allocating = .init(testing.allocator);
-        defer out.deinit();
-        try cli.writeOptionsError(&out.writer, "crane", error.InvalidScreenshotFormat, bad, "");
-        try testing.expectEqualStrings("crane: Invalid values:\n  Argument: screenshotFormat, Given: \"gif\", Choices: \"jpeg\", \"png\", \"webp\"\n", out.written());
-    }
+    var bad: []const u8 = "";
+    try testing.expectError(error.InvalidScreenshotFormat, cli.parse(&.{"--screenshotFormat=gif"}, &bad));
+    try testing.expectEqualStrings("gif", bad);
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try cli.writeOptionsError(&out.writer, "crane", error.InvalidScreenshotFormat, bad, "");
+    try testing.expectEqualStrings("crane: Invalid values:\n  Argument: screenshotFormat, Given: \"gif\", Choices: \"jpeg\", \"png\", \"webp\"\n", out.written());
 }
 
 test "--screenshotQuality takes an integer 0..100, --screenshotMaxWidth/Height a positive integer, with tool-options.ts's texts" {
-    for (try parseBoth(&.{ "--screenshotQuality=0", "--screenshot-max-width", "800", "--screenshotMaxHeight=600" })) |opts| {
+    for (try parseOne(&.{ "--screenshotQuality=0", "--screenshot-max-width", "800", "--screenshotMaxHeight=600" })) |opts| {
         try testing.expectEqual(@as(?u32, 0), opts.screenshot_quality);
         try testing.expectEqual(@as(?u32, 800), opts.screenshot_max_width);
         try testing.expectEqual(@as(?u32, 600), opts.screenshot_max_height);
     }
-    for (try parseBoth(&.{ "--screenshot-quality", "100", "--screenshot-max-height=1" })) |opts| {
+    for (try parseOne(&.{ "--screenshot-quality", "100", "--screenshot-max-height=1" })) |opts| {
         try testing.expectEqual(@as(?u32, 100), opts.screenshot_quality);
         try testing.expectEqual(@as(?u32, null), opts.screenshot_max_width);
         try testing.expectEqual(@as(?u32, 1), opts.screenshot_max_height);
@@ -371,23 +360,21 @@ test "--screenshotQuality takes an integer 0..100, --screenshotMaxWidth/Height a
         .{ .flag = "--screenshot-max-height", .value = "x", .err = error.InvalidScreenshotMaxHeight, .message = "Invalid screenshotMaxHeight NaN. Expected a positive integer." },
     };
     for (refused) |case| {
-        inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
-            var bad: []const u8 = "";
-            try testing.expectError(case.err, cli.parse(mode, &.{ case.flag, case.value }, &bad));
-            try testing.expectEqualStrings(case.value, bad);
-            var out: std.Io.Writer.Allocating = .init(testing.allocator);
-            defer out.deinit();
-            try cli.writeOptionsError(&out.writer, "repl", case.err, bad, "");
-            const expected = try std.fmt.allocPrint(testing.allocator, "repl: {s}\n", .{case.message});
-            defer testing.allocator.free(expected);
-            try testing.expectEqualStrings(expected, out.written());
-        }
+        var bad: []const u8 = "";
+        try testing.expectError(case.err, cli.parse(&.{ case.flag, case.value }, &bad));
+        try testing.expectEqualStrings(case.value, bad);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try cli.writeOptionsError(&out.writer, "crane", case.err, bad, "");
+        const expected = try std.fmt.allocPrint(testing.allocator, "crane: {s}\n", .{case.message});
+        defer testing.allocator.free(expected);
+        try testing.expectEqualStrings(expected, out.written());
     }
 }
 
 test "--categoryWebauthn and the screenshot options reach devtools.mcp.server.Options" {
     if (!devtools.enabled) return error.SkipZigTest;
-    for (try parseBoth(&.{ "--categoryWebauthn", "--screenshotFormat=webp", "--screenshotQuality=50", "--screenshotMaxWidth=800", "--screenshotMaxHeight=600", "--mcp" })) |opts| {
+    for (try parseOne(&.{ "--categoryWebauthn", "--screenshotFormat=webp", "--screenshotQuality=50", "--screenshotMaxWidth=800", "--screenshotMaxHeight=600", "--mcp" })) |opts| {
         const o: devtools.mcp.server.Options = opts.mcpOptions();
         try testing.expect(o.category_webauthn);
         try testing.expect(!o.experimental_structured_content);
@@ -400,7 +387,7 @@ test "--categoryWebauthn and the screenshot options reach devtools.mcp.server.Op
 
 test "--experimentalStructuredContent reaches devtools.mcp.server.Options (lane mcp4 batch E1)" {
     if (!devtools.enabled) return error.SkipZigTest;
-    for (try parseBoth(&.{ "--experimental-structured-content", "--mcp" })) |opts| {
+    for (try parseOne(&.{ "--experimental-structured-content", "--mcp" })) |opts| {
         const o: devtools.mcp.server.Options = opts.mcpOptions();
         try testing.expect(o.experimental_structured_content);
     }
@@ -416,7 +403,7 @@ test "--experimentalStructuredContent reaches devtools.mcp.server.Options (lane 
 
 fn urlPatternError(args: []const []const u8) ![]u8 {
     var bad: []const u8 = "";
-    const options = try cli.parse(.crane, args, &bad);
+    const options = try cli.parse(args, &bad);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     errdefer out.deinit();
     if (!try cli.writeUrlPatternError(testing.allocator, &out.writer, "crane", &options)) {
@@ -434,19 +421,19 @@ fn expectUrlPatternError(args: []const []const u8, expected: []const u8) !void {
 
 test "--blockedUrlPattern and --allowedUrlPattern: repeatable arrays in both spellings, reaching devtools.mcp.server.Options" {
     if (!devtools.enabled) return error.SkipZigTest;
-    for (try parseBoth(&.{ "--blockedUrlPattern", "https://a.test/*", "https://b.test/*", "--blocked-url-pattern=https://c.test/*", "--mcp" })) |opts| {
+    for (try parseOne(&.{ "--blockedUrlPattern", "https://a.test/*", "https://b.test/*", "--blocked-url-pattern=https://c.test/*", "--mcp" })) |opts| {
         const o: devtools.mcp.server.Options = opts.mcpOptions();
         try testing.expectEqual(@as(usize, 3), o.blocked_url_patterns.?.len);
         try testing.expectEqualStrings("https://b.test/*", o.blocked_url_patterns.?[1]);
         try testing.expectEqualStrings("https://c.test/*", o.blocked_url_patterns.?[2]);
         try testing.expect(o.allowed_url_patterns == null);
     }
-    for (try parseBoth(&.{ "--allowed-url-pattern", "https://a.test/*", "--allowedUrlPattern=https://d.test/*" })) |opts| {
+    for (try parseOne(&.{ "--allowed-url-pattern", "https://a.test/*", "--allowedUrlPattern=https://d.test/*" })) |opts| {
         const o: devtools.mcp.server.Options = opts.mcpOptions();
         try testing.expectEqual(@as(usize, 2), o.allowed_url_patterns.?.len);
     }
     // A bare --blockedUrlPattern is no list (its coerce: undefined).
-    for (try parseBoth(&.{ "--blockedUrlPattern", "--mcp" })) |opts| try testing.expect(opts.mcpOptions().blocked_url_patterns == null);
+    for (try parseOne(&.{ "--blockedUrlPattern", "--mcp" })) |opts| try testing.expect(opts.mcpOptions().blocked_url_patterns == null);
 }
 
 test "--blockedUrlPattern and --allowedUrlPattern: the reference's refusals, word for word" {

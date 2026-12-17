@@ -26,7 +26,7 @@ const Run = struct {
 
 fn runDump(args: []const []const u8) !Run {
     var bad: []const u8 = "";
-    const options = try cli.parse(.crane, args, &bad);
+    const options = try cli.parse(args, &bad);
     var run: Run = .{ .code = 0, .out = .init(testing.allocator), .err = .init(testing.allocator) };
     errdefer run.deinit();
     run.code = try cli.runDump(testing.allocator, "crane", options, &run.out.writer, &run.err.writer);
@@ -56,11 +56,11 @@ const late_page =
 
 test "--wait-until=networkidle is taken, and named in the refusal of a value it is not" {
     var bad: []const u8 = "";
-    const o = try cli.parse(.crane, &.{ "--html-dump=markdown", "--wait-until=networkidle", "https://a.test/" }, &bad);
+    const o = try cli.parse(&.{ "--html-dump=markdown", "--wait-until=networkidle", "https://a.test/" }, &bad);
     try testing.expectEqual(cli.WaitUntil.networkidle, o.wait_until);
-    const s = try cli.parse(.crane, &.{ "--dump-dom", "--wait-until", "networkidle" }, &bad);
+    const s = try cli.parse(&.{ "--dump-dom", "--wait-until", "networkidle" }, &bad);
     try testing.expectEqual(cli.WaitUntil.networkidle, s.wait_until);
-    try testing.expectError(error.InvalidWaitUntil, cli.parse(.crane, &.{ "--dump-dom", "--wait-until=networkidle2" }, &bad));
+    try testing.expectError(error.InvalidWaitUntil, cli.parse(&.{ "--dump-dom", "--wait-until=networkidle2" }, &bad));
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try cli.writeOptionsError(&out.writer, "crane", error.InvalidWaitUntil, "networkidle2", "");
