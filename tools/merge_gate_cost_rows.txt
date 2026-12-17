@@ -142,6 +142,7 @@ src/compression/**	fetch.loopback-gzip,fetch.loopback-br,streams.*	content codin
 src/platform/kit/image_*/**	images.*	image decoding
 src/platform/kit/sqlite/**	storage.*	the persistent store
 src/platform/kit/memory_store/**	storage.*	the in-memory store
+src/platform/kit/html_layout/**	layout.*,style.geometry-read*,style.hydration-*,style.custom-*,observers.*	the HTML headless renderer's layout: what geometry reads lay out (GitHub #511)
 src/platform/**	*	the rest of the platform kit: unknown reach
 src/fetch/**	fetch.*,xhr.*,images.*,streams.body-pipe-to,blob.*	fetch, bodies, blob: URLs
 src/xhr/**	xhr.*,fetch.*	XMLHttpRequest over fetch

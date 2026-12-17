@@ -81,6 +81,7 @@ const animations = struct {
 const environment_variables = @import("environment_variables.zig");
 pub const resource_loading = @import("resource_loading.zig");
 const font_hints = @import("font_hints.zig");
+const dimension_hints = @import("dimension_hints.zig");
 const svg_hints = @import("svg_hints.zig");
 const smil_animations = @import("../smil/document_animations.zig");
 pub const available_images = @import("available_images.zig");
@@ -425,6 +426,11 @@ pub const StyleEngine = struct {
         /// update: the next one walks the marked paths
         /// (`recalculateStyles`).
         pending: bool = false,
+        /// How many dynamic state changes (`stateChangeHandled`) the
+        /// invalidation handled: they move no tree version and no
+        /// generation, so the layout input revision reads this count
+        /// (`dynamicStateChanges`; dom.layout_source).
+        state_changes: u64 = 0,
         /// The names the active sheets' selectors reach other elements
         /// through; built when first asked, dropped with the active sheets.
         features: ?*invalidation.Features = null,
@@ -563,6 +569,15 @@ pub const StyleEngine = struct {
     }
 
     /// The slot version every cached style's key carries.
+    /// The dynamic state changes the invalidation handled so far (a
+    /// :hover, :focus or :checked change that moved no other input): what
+    /// a layout's input revision reads beside the tree version and the
+    /// generation (dom.layout_source; GitHub #511).
+    pub fn dynamicStateChanges(self: *const StyleEngine) u64 {
+        const rare = self.rare orelse return 0;
+        return rare.invalidation.state_changes;
+    }
+
     pub fn slotVersion(self: *const StyleEngine) u64 {
         const rare = self.rare orelse return 1;
         return rare.slot_version;
@@ -1082,6 +1097,7 @@ pub const StyleEngine = struct {
         if (self.active == null) return;
         const rare = self.ensureRare() catch return self.notifyDynamicStateChanged(document);
         rare.invalidation.pending = true;
+        rare.invalidation.state_changes +%= 1;
         if (self.declaresAnimations()) @import("../update_the_rendering.zig").requestFrame(document);
     }
 
@@ -3643,6 +3659,19 @@ pub const GeneratedPseudos = packed struct(u4) {
 /// are resolved as getComputedStyle would. CDP's DOM agents ask (lane
 /// cdpd1).
 pub fn generatedPseudos(element: *runtime.Instance) GeneratedPseudos {
+    return generatedPseudosWith(element, true);
+}
+
+/// generatedPseudos as a layout needs them: an outside ::marker takes no
+/// space in its list item's flow (CSS Lists 3 3.1; Blink places it beside
+/// the first line, outside the content box), so only an inside marker is
+/// looked at - an outside one's style is never resolved for a geometry
+/// read (the platform layout's LayoutSource.children).
+pub fn generatedPseudosForLayout(element: *runtime.Instance) GeneratedPseudos {
+    return generatedPseudosWith(element, false);
+}
+
+fn generatedPseudosWith(element: *runtime.Instance, outside_markers: bool) GeneratedPseudos {
     const style = (resolvedStyle(element, null) catch null) orelse return .{};
     const state = element_style.existingOf(element) orelse return .{};
     const cached = state.cached orelse return .{};
@@ -3650,9 +3679,15 @@ pub fn generatedPseudos(element: *runtime.Instance) GeneratedPseudos {
     const display = style.display();
     if (display.box == .none) return .{};
     var out: GeneratedPseudos = .{};
-    out.before = pseudoGenerates(element, "before", true);
-    out.after = pseudoGenerates(element, "after", true);
-    if (display.list_item) out.marker = pseudoGenerates(element, "marker", false);
+    // ::before and ::after only where a rule with content can match the
+    // element (Cached.generated, a superset): elsewhere neither has a box,
+    // and resolving their styles to find that out costs two resolutions per
+    // element on every full read (Blink's Element::CanGeneratePseudoElement
+    // asks the same bits first). A list item's ::marker always may: the
+    // user agent's list-style makes it.
+    if (cached.generated.before) out.before = pseudoGenerates(element, "before", true);
+    if (cached.generated.after) out.after = pseudoGenerates(element, "after", true);
+    if (display.list_item and (outside_markers or style.keyword(.list_style_position) == .inside)) out.marker = pseudoGenerates(element, "marker", false);
     if (inTopLayerOf(element) and style.keyword(.overlay) == .auto) out.backdrop = pseudoGenerates(element, "backdrop", false);
     return out;
 }
@@ -4020,6 +4055,29 @@ fn focusedNow(mark: StyleMark, element: *runtime.Instance, node: *const NodeBase
     return @import("../focus_matching.zig").matchesFocus(element);
 }
 
+/// The cellpadding attribute of the HTML table cell `cell`'s table: its
+/// row's parent when that is a table, else the row group's parent (HTML
+/// 4.9's table model: a cell's row is a tr child of the table or of a
+/// thead, tbody or tfoot child of it).
+fn tableCellpadding(cell: *NodeBase) ?[]const u8 {
+    const row = cell.parent_node orelse return null;
+    if (!isHtmlNamed(row, "tr")) return null;
+    var table = row.parent_node orelse return null;
+    if (isHtmlNamed(table, "thead") or isHtmlNamed(table, "tbody") or isHtmlNamed(table, "tfoot")) table = table.parent_node orelse return null;
+    if (!isHtmlNamed(table, "table")) return null;
+    const instance = table.registeredInstance() orelse return null;
+    const data = element_data.of(instance) orelse return null;
+    return data.findValue(null, "cellpadding");
+}
+
+fn isHtmlNamed(node: *NodeBase, local: []const u8) bool {
+    if (node.node_type != NodeBase.ELEMENT_NODE) return false;
+    const instance = node.registeredInstance() orelse return false;
+    const data = element_data.of(instance) orelse return false;
+    const ns = data.namespaceSlice() orelse return false;
+    return std.mem.eql(u8, ns, html_namespace) and std.mem.eql(u8, data.localName(), local);
+}
+
 /// The root of `element`'s tree (a document or a shadow root).
 fn rootOf(element: *runtime.Instance) ?*NodeBase {
     var root = instance_bridge.getNodeBase(element) orelse return null;
@@ -4060,11 +4118,16 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     // pays only the `is_html` test here.
     const svg_eligible = pseudo == null and !is_html and if (ns) |n| std.mem.eql(u8, n, svg_namespace) else false;
     var font_attributes: font_hints.Attributes = .{};
+    // HTML 15's dimension, pixel length and aspect-ratio hints
+    // (dimension_hints.zig; GitHub #522).
+    const dimension_eligible = pseudo == null and is_html and dimension_hints.eligible(local);
+    var dimension_attributes: dimension_hints.Attributes = .{};
     var has_href = false;
     var it = data.attributeIterator();
     while (it.next()) |entry| {
         if (entry.namespace_uri == null) {
             if (font_eligible) font_attributes.take(entry.local_name, entry.value);
+            if (dimension_eligible) dimension_attributes.take(entry.local_name, entry.value);
             if (background_eligible and std.mem.eql(u8, entry.local_name, "background")) background = entry.value;
             if (std.mem.eql(u8, entry.local_name, "href")) has_href = true;
         }
@@ -4151,6 +4214,16 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         res.own_blocks = true;
         if (res.inspect_collector) |ic| try ic.recordHint(hint);
     };
+    if (dimension_eligible) {
+        // 15.3.8: a td's or th's table's cellpadding (the table the cell's
+        // row is in: tr, then a row group or the table itself).
+        if (std.mem.eql(u8, local, "td") or std.mem.eql(u8, local, "th")) dimension_attributes.set(.table_cellpadding, tableCellpadding(node));
+        if (try dimension_hints.dimensionHint(state, local, dimension_attributes)) |hint| {
+            try res.matched.append(res.allocator, .{ .block = hint, .source = .{ .origin = .presentational_hint, .per_element = true, .tree_scope = .{ .serial = own_scope } } });
+            res.own_blocks = true;
+            if (res.inspect_collector) |ic| try ic.recordHint(hint);
+        }
+    }
     // At the author presentational hint origin, specificity 0, before every
     // author rule (SVG 2 §6.6; CSS Cascade 5 §6.2), as HTML's hints.
     if (svg_eligible) if (try svg_hints.svgHint(element, state, data, local, res.engine.svgHintCache(), res.document)) |hint| {
