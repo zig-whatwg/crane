@@ -258,3 +258,26 @@ test "F3: a kept document is shown again at its other entry after a location.rep
     try testing.expect(try browser.traverseHistoryByDelta(id, -1));
     try expectAShownAgain(fixture, bc, realm_a);
 }
+
+test "a Browser that keeps a page in the back/forward cache is idle: the cache's time to live holds no loop run until idle" {
+    // [ruling bfh1-16]: the time to live is an unreferenced timer (idle3's
+    // runtime.timer setUnreferencedTimeout) - an embedder that runs the loop
+    // until idle is not held for the cache's whole time to live, while a loop
+    // that waits still wakes to give the pages' memory back on time
+    // (clip1_async_clipboard_test waited out its bound on each load).
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const id = try fixture.browser.createTab(.{});
+    _ = try cacheA(fixture, id);
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    // The loop goes idle - the page's own work done - with the page still
+    // cached: waited for as an event (the give-up limit turns a hang into a
+    // failure; the time to live is far past it).
+    const loop = fixture.browser.event_loop.?;
+    const deadline = @import("give_up").Deadline.start(30_000);
+    while (loop.hasPendingWork()) {
+        try deadline.check("the event loop to go idle with a page cached");
+        _ = try fixture.browser.runEventLoopBlocking(100);
+    }
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+}
