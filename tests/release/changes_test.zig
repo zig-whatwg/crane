@@ -1208,7 +1208,7 @@ test "the real hand-written notes of 12-17 and 12-16 pass the public-text guard"
     // Every line of the notes the integrator wrote by hand reads as public text.
     for ([_][]const u8{
         "**An idle Crane sleeps:** every event loop's idle turn sleeps until its next wake-up, where it used to wake about 946 times a second (#201, #161, #196).",
-        "**Crane 0.1.0 is released**, and this is the first nightly after it: `main` now reports **0.2.0-dev** (#497). One version string in `build.zig.zon` sets every version Crane reports: the user agent (`Crane/0.2`), UA client hints, and the CDP, MCP, WebDriver and libcrane versions.",
+        "**Crane 0.1.0 is released**, and this is the first nightly after it: `main` now reports a development version (#497). One version string in `build.zig.zon` sets every version Crane reports: the user agent, UA client hints, and the CDP, MCP, WebDriver and libcrane versions.",
         "**Approximate geometry, phase 1** (#53, in progress): a harness that loads the same pages in Chrome and Crane over CDP, then scores every element's box, box presence and hit testing against Chrome's. It runs over 386 local pages (300 WPT CSS and CSSOM View pages plus 43 TodoMVC apps).",
         "**About 60 tests** now wait for events and counts instead of elapsed time, so a loaded machine no longer fails them.",
     }) |text| try testing.expectEqual(@as(?[]const u8, null), changes.leakedToken(text));
