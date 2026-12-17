@@ -408,6 +408,8 @@ const char *crane_c_event_name(uint32_t kind) {
     case CRANE_EVENT_WINDOW_OPEN: return "WINDOW_OPEN";
     case CRANE_EVENT_DOCUMENT_OPENED: return "DOCUMENT_OPENED";
     case CRANE_EVENT_CRASHED: return "CRASHED";
+    case CRANE_EVENT_NETWORK_ALMOST_IDLE: return "NETWORK_ALMOST_IDLE";
+    case CRANE_EVENT_NETWORK_IDLE: return "NETWORK_IDLE";
     }
     return "(an unknown event)";
 }

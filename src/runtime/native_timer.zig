@@ -418,6 +418,13 @@ pub const NativeTimerManager = struct {
         return self.arm(ms, callback, user_data, drop, true);
     }
 
+    /// Schedule a one-shot unreferenced timer (TimerVTable.
+    /// setUnreferencedTimeout). TODO(idle3): armed as an ordinary timer
+    /// until the kind lands - the red step of its tests.
+    pub fn setUnreferencedTimeout(self: *Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId {
+        return self.arm(ms, callback, user_data, drop, false);
+    }
+
     fn arm(self: *Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: ?TimerDrop, background: bool) TimerId {
         if (!self.initialized) return 0;
 
@@ -600,6 +607,7 @@ pub const NativeTimerManager = struct {
         .setTimeout = setTimeoutVTable,
         .setTimeoutOwned = setTimeoutOwnedVTable,
         .setBackgroundTimeout = setBackgroundTimeoutVTable,
+        .setUnreferencedTimeout = setUnreferencedTimeoutVTable,
         .clearTimeout = clearTimeoutVTable,
         .remainingMs = remainingMsVTable,
         .reserveId = reserveIdVTable,
@@ -655,6 +663,11 @@ pub const NativeTimerManager = struct {
         return self.setBackgroundTimeout(ms, callback, user_data, drop);
     }
 
+    fn setUnreferencedTimeoutVTable(ctx: *anyopaque, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId {
+        const self: *Self = @ptrCast(@alignCast(ctx));
+        return self.setUnreferencedTimeout(ms, callback, user_data, drop);
+    }
+
     fn clearTimeoutVTable(ctx: *anyopaque, id: TimerId) bool {
         const self: *Self = @ptrCast(@alignCast(ctx));
         return self.clearTimeout(id);
@@ -708,6 +721,13 @@ pub const NativeTimerManager = struct {
     pub fn getActiveTimerCount(self: *Self) usize {
         if (!self.initialized) return 0;
         return self.heap.items.len;
+    }
+
+    /// The armed unreferenced timers. TODO(idle3): none until the kind
+    /// lands.
+    pub fn getUnreferencedTimerCount(self: *Self) usize {
+        _ = self;
+        return 0;
     }
 
     /// The armed background timers.

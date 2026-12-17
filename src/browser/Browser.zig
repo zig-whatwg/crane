@@ -1246,6 +1246,24 @@ pub const Browser = struct {
     }
 
     // ========================================================================
+    // Network idleness (GitHub #529)
+    // ========================================================================
+
+    /// Navigable `navigable`'s current document's fetches in flight.
+    /// TODO(idle3): 0 until the count lands - the red step of its tests.
+    pub fn networkRequestsInFlight(self: *Browser, navigable: u64) u32 {
+        _ = .{ self, navigable };
+        return 0;
+    }
+
+    /// A host waits for navigable `navigable`'s network idleness: its
+    /// document's detector starts now if it has none. TODO(idle3): nothing
+    /// until the detector lands.
+    pub fn requestNetworkIdle(self: *Browser, navigable: u64) void {
+        _ = .{ self, navigable };
+    }
+
+    // ========================================================================
     // The host's view of its top-level traversables
     // ========================================================================
     //

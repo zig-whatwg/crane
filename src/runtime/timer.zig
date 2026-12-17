@@ -76,6 +76,19 @@ pub const TimerVTable = struct {
     /// `TimerInterface.setBackgroundTimeout` then arms nothing (returns 0).
     setBackgroundTimeout: ?*const fn (ctx: *anyopaque, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId = null,
 
+    /// Schedule a one-shot UNREFERENCED timer, which owns `user_data` as
+    /// `setTimeoutOwned`'s does: engine work a host may be waiting for - a
+    /// document's network idleness check (src/browser/network_idleness.zig)
+    /// - that must not hold a loop run until idle. An armed one is not
+    /// pending work (an event loop with nothing else to do is idle), but a
+    /// loop that waits anyway wakes for it, a virtual clock moves to it, and
+    /// it fires in firing order with every other timer: libuv's uv_unref
+    /// proper (a running loop's poll still times out at an unreferenced
+    /// timer). A background timer, above, is not even waited for. Null for
+    /// an implementation that has no such timer:
+    /// `TimerInterface.setUnreferencedTimeout` then arms nothing (returns 0).
+    setUnreferencedTimeout: ?*const fn (ctx: *anyopaque, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId = null,
+
     /// How long until the pending timer `id` is due, in whole milliseconds
     /// rounded up (0 when due already); null when it fired, was cancelled or
     /// is unknown. Null for an implementation that cannot say:
@@ -155,6 +168,17 @@ pub const TimerInterface = struct {
     pub fn setBackgroundTimeout(self: Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId {
         const background = self.vtable.setBackgroundTimeout orelse return 0;
         return background(self.ctx, ms, callback, user_data, drop);
+    }
+
+    /// Schedule a one-shot unreferenced timer that owns `user_data`
+    /// (TimerVTable.setUnreferencedTimeout): no loop is busy for it, but a
+    /// waiting loop wakes for it. 0 when no timer was armed - the
+    /// implementation has no unreferenced timers, or it failed - and the
+    /// caller still owns `user_data`. A successful clearTimeout hands it
+    /// back to the caller, as for any timer.
+    pub fn setUnreferencedTimeout(self: Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId {
+        const unreferenced = self.vtable.setUnreferencedTimeout orelse return 0;
+        return unreferenced(self.ctx, ms, callback, user_data, drop);
     }
 
     /// A new id naming no timer (TimerVTable.reserveId); null when the

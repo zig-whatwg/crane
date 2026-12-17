@@ -112,6 +112,14 @@ pub const EventKind = enum(u32) {
     /// is gone - no tab_destroyed is promised for them - and every later
     /// call on it fails. `detail` a CrashReason.
     crashed = 18,
+    /// The document's network has been almost quiet - no more than two of
+    /// its fetches in flight - for 500 ms (CDP lifecycleEvent
+    /// networkAlmostIdle; GitHub #529). Once for the document's life.
+    network_almost_idle = 19,
+    /// The document's network has been quiet - none of its fetches in
+    /// flight - for 500 ms (CDP lifecycleEvent networkIdle, Puppeteer's
+    /// networkidle0). Once for the document's life.
+    network_idle = 20,
 };
 
 /// Why a Browser crashed (`EventKind.crashed`'s `detail`).
