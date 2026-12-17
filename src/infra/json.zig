@@ -25,7 +25,7 @@
 //!    this library remains portable across V8, JavaScriptCore, SpiderMonkey, and other
 //!    engines.
 //!
-//! 4. **Consumer Libraries Handle Binding**: Consumers (like zig-whatwg/dom) integrate
+//! 4. **Consumer Libraries Handle Binding**: Consumers (like Crane's DOM, src/dom/) integrate
 //!    with their chosen JS runtime library (e.g., zig-js-runtime) to bridge Zig and
 //!    JavaScript.
 //!

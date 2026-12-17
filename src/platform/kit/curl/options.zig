@@ -41,13 +41,13 @@ pub const CURLOPT_QUICK_EXIT: c_uint = 322;
 /// them against curl.h).
 pub const CURLOPT_SSL_CTX_FUNCTION: c_uint = 20108;
 pub const CURLOPT_SSL_CTX_DATA: c_uint = 10109;
-/// CURLOPTTYPE_FUNCTIONPOINT + 340: the zig-whatwg/curl fork's per-connection
+/// CURLOPTTYPE_FUNCTIONPOINT + 340: the crane-casa/curl fork's per-connection
 /// SSL callback (Crane's curl fork, queue 276), which curl calls with the
 /// connection's SSL after its own setup of it and CURLOPT_SSL_CTX_DATA's
 /// pointer (tests/fetch/boringssl1_tls_session_test.zig checks it against
 /// curl.h). Only the bundled libcurl is the fork.
 pub const CURLOPT_SSL_FUNCTION: c_uint = 20340;
-/// CURLOPTTYPE_LONG + 329: the zig-whatwg/curl fork's CURLOPT_HTTP_LENIENT,
+/// CURLOPTTYPE_LONG + 329: the crane-casa/curl fork's CURLOPT_HTTP_LENIENT,
 /// with both of its bits, CURLHTTPLENIENT_NOCOLON (1 << 0) and
 /// CURLHTTPLENIENT_BADCLEN (1 << 1) - tests/fetch/net3_lenient_response_test
 /// checks them against curl.h. Only the bundled libcurl is the fork: a
