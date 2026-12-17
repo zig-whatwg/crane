@@ -8,10 +8,10 @@ const cli_fixtures = @import("cli_fixtures");
 /// Where the banner sends a report (the user, 2026-12-17): Crane takes bug
 /// reports in GitHub Discussions, and the Crane team opens each issue from a
 /// discussion, so the banner names the discussions, a search of the issues
-/// and the Bug reports category's new-discussion form - never issues/new.
+/// and the Bugs category's new-discussion form - never issues/new.
 const discussions = "https://github.com/crane-casa/crane/discussions";
 const issues_search = "https://github.com/crane-casa/crane/issues?q=is%3Aissue";
-const new_discussion = "https://github.com/crane-casa/crane/discussions/new?category=bug-reports";
+const new_discussion = "https://github.com/crane-casa/crane/discussions/new?category=bugs";
 
 /// `n` copies of `c`, comptime (Zig 0.17 has no `**`).
 fn rep(comptime c: u8, comptime n: usize) *const [n]u8 {
@@ -166,7 +166,7 @@ test "crash_handler: formats signal header with address and without address" {
     try testing.expect(std.mem.indexOf(u8, text2, "0x") == null);
 }
 
-test "crash_handler: the report addresses are the discussions, a search of the issues and the Bug reports form" {
+test "crash_handler: the report addresses are the discussions, a search of the issues and the Bugs form" {
     try testing.expectEqualStrings(discussions, crash_handler.discussions_url);
     try testing.expectEqualStrings(issues_search, crash_handler.issues_search_url);
     try testing.expectEqualStrings(new_discussion, crash_handler.new_discussion_url);
@@ -203,8 +203,8 @@ test "crash_handler: footer sends a report to GitHub Discussions in four steps, 
     try testing.expect(std.mem.indexOf(u8, text, "Do NOT start a new discussion") != null);
     try testing.expect(std.mem.indexOf(u8, text, "comment on that discussion") != null);
     try testing.expect(std.mem.indexOf(u8, text, "an issue links to its discussion") != null);
-    // Step 4: otherwise a new discussion in Bug reports, with the details.
-    try testing.expect(std.mem.indexOf(u8, text, "  4. Otherwise, start a new discussion in Bug reports") != null);
+    // Step 4: otherwise a new discussion in Bugs, with the details.
+    try testing.expect(std.mem.indexOf(u8, text, "  4. Otherwise, start a new discussion in Bugs:") != null);
     try testing.expect(std.mem.indexOf(u8, text, new_discussion ++ "\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "version, build, command, cause") != null);
     try testing.expect(std.mem.indexOf(u8, text, "stack trace") != null);
