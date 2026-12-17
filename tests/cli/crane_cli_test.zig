@@ -52,6 +52,20 @@ test "crane CLI: URL positional argument and port overrides (0, explicit, off, n
     try testing.expectEqual(@as(?u16, 9444), opts3.mcp_port);
 }
 
+// The retired console's command-line facts that were not yet crane's own
+// (tests/repl/terminal_test.zig until lane norepl1, GitHub #549).
+test "crane CLI: --check-leaks is an option of its own; a manual proxy serves both schemes; an unknown switch is refused" {
+    var bad: []const u8 = "";
+    try testing.expect(!(try crane.parseOptions(&.{}, &bad)).check_leaks);
+    try testing.expect((try crane.parseOptions(&.{"--check-leaks"}, &bad)).check_leaks);
+    const options = try crane.parseOptions(&.{"--proxy=http://127.0.0.1:3128"}, &bad);
+    try testing.expectEqualStrings("http://127.0.0.1:3128", options.proxy.manual.http.?);
+    try testing.expectEqualStrings("http://127.0.0.1:3128", options.proxy.manual.https.?);
+    try testing.expect((try crane.parseOptions(&.{}, &bad)).proxy == .system);
+    try testing.expectError(error.UnknownOption, crane.parseOptions(&.{"--nope"}, &bad));
+    try testing.expectEqualStrings("--nope", bad);
+}
+
 test "crane CLI: --mcp stdio mode disables default TCP ports unless explicitly requested" {
     var bad: []const u8 = "";
     const opts = try crane.parseOptions(&.{"--mcp"}, &bad);

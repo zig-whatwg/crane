@@ -392,9 +392,6 @@ const suite_configs = [_]struct { name: []const u8, config: SuiteConfig }{
     .{ .name = "tests-websocket", .config = .{ .batch = 1 } },
     .{ .name = "src-browser", .config = .{ .batch = 1 } },
     .{ .name = "tests-browser", .config = .{ .batch = 1 } },
-    // The browser console (tools/repl.zig): every test starts a Browser
-    // (lane console1).
-    .{ .name = "tests-repl", .config = .{ .batch = 1 } },
     // The shipped crane CLI (tools/crane.zig) and crash handler: starts a
     // Browser and spawns crash-handler subprocesses.
     .{ .name = "tests-cli", .config = .{ .batch = 1 } },
@@ -5752,49 +5749,20 @@ pub fn build(b: *std.Build) void {
     }) });
     test_step.dependOn(&addSuiteRun(b, launch, console_parity_tests, "tools-console_parity", null).step);
 
-    // tests/repl/: the browser console driven in-process (tools/repl.zig's
-    // Console fed lines, its output read back), part of `zig build test`.
-    // Each test starts a Browser: batch 1 (suite_configs, tests-repl).
-    // Selected with the Browser's own spec name, -Dspec=browser (tests/console/
-    // is the Console Standard's suite, without the engine).
+    // tests/cli/ (below): the shipped crane CLI. Selected with the Browser's
+    // own spec name, -Dspec=browser (tests/console/ is the Console
+    // Standard's suite, without the engine). The retired browser console's
+    // own suites went with it (lane norepl1, GitHub #549): its Browser-level
+    // tests are tests/browser's, its command line and page output tests/cli's.
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "browser")) {
         // One module each of the crash handler, the channel and the shared
-        // command line for both front ends' tests.
+        // command line for the CLI's tests.
         const crash_handler_test_mod = b.createModule(.{
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
         });
         const cli_channel = craneChannelModule(b, target, optimize);
         const browser_cli_test_mod = browserCliModule(b, target, null, testing_graph.browser, testing_graph.devtools, testing_graph.platform, crash_handler_test_mod);
-        const repl_test_mod = b.createModule(.{
-            .root_source_file = b.path("tools/repl.zig"),
-            .target = target,
-            .imports = &.{
-                .{ .name = "engine", .module = testing_graph.engine },
-                .{ .name = "browser", .module = testing_graph.browser },
-                .{ .name = "console", .module = testing_graph.console },
-                .{ .name = "platform", .module = testing_graph.platform },
-                .{ .name = "devtools", .module = testing_graph.devtools },
-                .{ .name = "browser_cli", .module = browser_cli_test_mod },
-                .{ .name = "crash_handler", .module = crash_handler_test_mod },
-                .{ .name = "crane_options", .module = crane_cli_options_mod },
-                .{ .name = "crane_channel", .module = cli_channel },
-            },
-        });
-        const console_test_imports = [_]std.Build.Module.Import{
-            .{ .name = "repl", .module = repl_test_mod },
-            .{ .name = "browser", .module = testing_graph.browser },
-            .{ .name = "engine", .module = testing_graph.engine },
-            .{ .name = "console", .module = testing_graph.console },
-            .{ .name = "clock", .module = testing_graph.clock },
-            .{ .name = "crash_handler", .module = crash_handler_test_mod },
-            .{ .name = "crane_options", .module = crane_cli_options_mod },
-        };
-        addTestFilesFromDir(b, test_step, "tests/repl", target, &console_test_imports, true, test_selection) catch |err| {
-            std.debug.print("Warning: Failed to add repl test files: {}\n", .{err});
-        };
-        const repl_unit_tests = addModuleTestWithEngine(b, repl_test_mod, target, tests_engine_link);
-        test_step.dependOn(&addSuiteRun(b, launch, repl_unit_tests, "tools-repl", null).step);
 
         // tests/cli/: the shipped crane CLI (tools/crane.zig) and custom crash
         // handler (tools/crash_handler.zig).
