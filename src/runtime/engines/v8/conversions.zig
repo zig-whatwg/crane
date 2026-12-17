@@ -1716,9 +1716,9 @@ pub fn argReadBorrows(comptime T: type) bool {
     return comptime blk: {
         const info = @typeInfo(T);
         if (info == .optional) break :blk argReadBorrows(info.optional.child);
-        if (info == .@"struct" and @hasDecl(T, "notPassed") and @hasDecl(T, "wasPassed") and @hasField(T, "value")) {
-            break :blk argReadBorrows(@FieldType(T, "value"));
-        }
+        // A struct is webidl.Opt here: argReadBorrows is asked only of a type
+        // argReadConverts admitted (interface.argBorrows), which probes it.
+        if (info == .@"struct") break :blk argReadBorrows(@FieldType(T, "value"));
         if (T == runtime.DOMString) break :blk true;
         if (T == typedefs.BufferSource or T == typedefs.ArrayBufferView or T == typedefs.AllowSharedBufferSource) break :blk false;
         if (info == .@"union" and info.@"union".tag_type != null) {
