@@ -4,7 +4,8 @@
 //! jquery-test-runner server its own CI's runner serves the pages and the 29
 //! mock actions with). The user, 2026-11-11 17:43 ET: "we can run node for the
 //! purposes of these tests" - the framework matrix only; Crane is still driven
-//! as a user drives it (tools/repl.zig), never from Node.
+//! as a browser is driven, over CDP by the harness (run.zig, crane_cdp),
+//! never from Node.
 //!
 //! The harness picks a free port and substitutes it for each "{port}" in the
 //! command; runs the command in the suite's tree in a process group of its

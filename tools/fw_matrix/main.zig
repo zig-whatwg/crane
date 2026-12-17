@@ -11,12 +11,14 @@
 //!       (`--suite=todomvc`: every TodoMVC app, here and in `run`)
 //!       every pinned file downloaded and checked by sha256 into <dir>
 //!       (~/crane-frameworks on the run host), the trees made
-//!   fw_matrix run --frameworks-dir=<dir> --console=<repl> --crane-commit=<sha>
+//!   fw_matrix run --frameworks-dir=<dir> --crane=<crane> --crane-commit=<sha>
 //!                 --label=<l> --out=<dir> [--generation=<n>] [--suite=<id>,...]
 //!                 [--pages=<id>,...] [--parallel=<n>] [--no-exclusions]
 //!                 [--stop-file=<f>]
-//!       each suite's pages in a fresh console per page; <out>/journal.jsonl
-//!       (crane-fw/1) and <out>/console/<suite>-<page>.{out,err}
+//!       each suite's pages in a fresh crane per page, driven over CDP
+//!       (run.zig); <out>/journal.jsonl (crane-fw/1) and
+//!       <out>/console/<suite>-<page>.{out,err} (the page's output, the
+//!       crane's log)
 //!   fw_matrix run --browser=<name> --console=<headless Chrome> ...
 //!       the comparison column: the same pages in headless Chrome, read from
 //!       QUnit's TAP on its console (an in-page QUnit suite with TAP on: the
@@ -137,6 +139,15 @@ const Args = struct {
     }
 };
 
+/// The executable `run` starts: the crane (`--crane=`), or for a comparison
+/// run (`--browser=`) that browser's (`--console=`). A Crane run that names
+/// `--console=` is refused: that was the console GitHub #549 retired.
+fn runExecutable(args: *const Args) []const u8 {
+    // RED: --crane= is not read yet.
+    if (args.has("browser")) return args.need("console");
+    return args.get("console") orelse "";
+}
+
 /// The readers of a project runner's per-test report (main.importRunnerReport).
 fn perTestReader(reader: []const u8) bool {
     for ([_][]const u8{ "wtr-tree", "vitest-json", "jest-json", "playwright-json" }) |r| if (std.mem.eql(u8, r, reader)) return true;
@@ -189,7 +200,7 @@ pub fn main(init: std.process.Init) !void {
         const m = try loadManifest(gpa, arena, io, args.get("manifest") orelse default_manifest);
         const excluded_dir = args.get("excluded-dir") orelse default_excluded;
         _ = try checkLists(arena, io, m, excluded_dir);
-        const console = args.need("console");
+        const console = runExecutable(&args);
         const console_bytes = Io.Dir.cwd().readFileAlloc(io, console, gpa, .limited(2 << 30)) catch |err| fail("{s}: {t}", .{ console, err });
         const console_sha = fetch.sha256Hex(console_bytes);
         gpa.free(console_bytes);
@@ -397,6 +408,16 @@ fn selectRunnable(arena: Allocator, m: manifest.Manifest, only: ?[]const []const
         }
     } else for (m.suites) |s| if (s.reader != .runner_report) try out.append(arena, s);
     return out.items;
+}
+
+test "run's executable: the crane by --crane=, a comparison browser's by --console= with --browser=" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const crane = try Args.parse(a, &.{ "--crane=/bins/crane", "--crane-commit=abc" });
+    try std.testing.expectEqualStrings("/bins/crane", runExecutable(&crane));
+    const chrome = try Args.parse(a, &.{ "--browser=chrome-157", "--console=/cft/chrome", "--crane=/bins/crane" });
+    try std.testing.expectEqualStrings("/cft/chrome", runExecutable(&chrome));
 }
 
 test "run and fetch: a suite read from its project's runner is left out, and refused by name" {

@@ -1,11 +1,14 @@
-//! Reading a test framework's result from its own page, through the console
-//! - what a person does in DevTools: wait until the framework's report says
-//! the run ended, then read the report the page shows. Nothing is injected
-//! into the page and no upstream file is edited (the integrator, 2026-11-11:
-//! "drive pages only through what it offers a user").
+//! Reading a test framework's result from its own page, through the
+//! DevTools console - what a person does in DevTools: wait until the
+//! framework's report says the run ended, then read the report the page
+//! shows. Nothing is injected into the page and no upstream file is edited
+//! (the integrator, 2026-11-11: "drive pages only through what it offers a
+//! user").
 //!
-//! Each reader is two console inputs, one line each (`waitInput`,
-//! `readInput`): the first awaits the framework's FINAL summary - QUnit's
+//! Each reader is two expressions (`expressions`), evaluated in the page one
+//! after the other as Chrome DevTools' console evaluates a typed line (CDP
+//! Runtime.evaluate in REPL mode, its promise awaited: tools/crane_cdp.zig):
+//! the first awaits the framework's FINAL summary - QUnit's
 //! "N tests completed in M milliseconds" (its progress line, "N / M tests
 //! completed.", never matches), Mocha's tests all reported against the
 //! number its own progress divides by (Runner#grepTotal) - or the page's
@@ -152,23 +155,22 @@ const mocha_read =
     \\})()
 ;
 
-/// One console input line: newlines become spaces (the JS above has no `//`
-/// comment and no string spanning lines, so this changes nothing it means).
-fn oneLine(arena: Allocator, js: []const u8) ![]const u8 {
-    const out = try arena.dupe(u8, js);
-    for (out) |*c| if (c.* == '\n') {
-        c.* = ' ';
-    };
-    return out;
-}
+/// A page's two expressions: the wait, then the read (null: the page's
+/// report is its console output, which the harness reads as it comes).
+pub const Expressions = struct {
+    wait: []const u8,
+    read: ?[]const u8,
+};
 
-/// The console's input for one page: the wait, the read, `.exit`.
-pub fn consoleInput(arena: Allocator, reader: Reader, budget_ms: u64, stall_ms: u64) ![]const u8 {
-    // Jasmine's report is its console output: the console only keeps the
-    // page open for its budget, and the harness ends it once the report is
-    // printed (jasmineEnded).
-    if (reader == .jasmine_console) return std.fmt.allocPrint(arena, "await new Promise((resolve) => setTimeout(resolve, {d}))\n.exit\n", .{budget_ms});
-    // A runner_report suite has no page of its own for the console to open.
+/// The expressions for one page, the page's budget and stall time filled
+/// in.
+pub fn expressions(arena: Allocator, reader: Reader, budget_ms: u64, stall_ms: u64) !Expressions {
+    // Jasmine's report is its console output: the wait only keeps the page
+    // open for its budget, and the harness ends the crane once the report
+    // is printed (jasmineEnded).
+    _ = .{ arena, budget_ms };
+    if (reader == .jasmine_console) return .{ .wait = "", .read = null };
+    // A runner_report suite has no page of its own for the harness to open.
     if (reader == .runner_report) return error.NoConsolePage;
     const wait_src = switch (reader) {
         .qunit => qunit_wait,
@@ -180,14 +182,12 @@ pub fn consoleInput(arena: Allocator, reader: Reader, budget_ms: u64, stall_ms: 
         .mocha => mocha_read,
         .jasmine_console, .runner_report => unreachable,
     };
-    const b = try std.fmt.allocPrint(arena, "{d}", .{budget_ms});
-    const s = try std.fmt.allocPrint(arena, "{d}", .{stall_ms});
-    const w1 = try std.mem.replaceOwned(u8, arena, wait_src, "__BUDGET__", b);
-    const w2 = try std.mem.replaceOwned(u8, arena, w1, "__STALL__", s);
-    return std.fmt.allocPrint(arena, "{s}\n{s}\n.exit\n", .{ try oneLine(arena, w2), try oneLine(arena, read_src) });
+    // RED: the expressions are not made yet.
+    _ = .{ wait_src, read_src, stall_ms };
+    return .{ .wait = "", .read = null };
 }
 
-/// The JSON after the last `marker` in the console's output, to its line's
+/// The JSON after the last `marker` in the page's output, to its line's
 /// end; null when the page never printed one.
 pub fn findResult(output: []const u8) ?[]const u8 {
     const at = std.mem.lastIndexOf(u8, output, marker) orelse return null;
@@ -444,26 +444,30 @@ pub fn countProblems(arena: Allocator, reader: Reader, r: PageResult) ![]const [
 
 const testing = std.testing;
 
-test "the console input: three lines, the budget and stall filled in, no newline inside an input" {
+test "a page's two expressions: the wait with the budget and stall filled in, then the read; Jasmine's wait alone" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    for ([_]Reader{ .qunit, .mocha, .jasmine_console }) |reader| {
-        const input = try consoleInput(a, reader, 900000, 150000);
-        if (reader == .jasmine_console) continue;
-        try testing.expectEqual(@as(usize, 3), std.mem.count(u8, input, "\n"));
-        try testing.expect(std.mem.endsWith(u8, input, "\n.exit\n"));
-        try testing.expect(std.mem.indexOf(u8, input, "__") == null);
-        try testing.expect(std.mem.indexOf(u8, input, "> 900000") != null);
-        try testing.expect(std.mem.indexOf(u8, input, "> 150000") != null);
-        try testing.expect(std.mem.indexOf(u8, input, "//") == null);
-        try testing.expect(std.mem.indexOf(u8, input, marker) != null);
+    for ([_]Reader{ .qunit, .mocha }) |reader| {
+        const e = try expressions(a, reader, 900000, 150000);
+        try testing.expect(std.mem.startsWith(u8, e.wait, "await new Promise("));
+        try testing.expect(std.mem.indexOf(u8, e.wait, "__") == null);
+        try testing.expect(std.mem.indexOf(u8, e.wait, "> 900000") != null);
+        try testing.expect(std.mem.indexOf(u8, e.wait, "> 150000") != null);
+        try testing.expect(std.mem.indexOf(u8, e.wait, marker) == null);
+        // The read logs the marker and the report, one line.
+        try testing.expect(std.mem.indexOf(u8, e.read.?, "console.log(\"CRANE-FW-RESULT \" + JSON.stringify(") != null);
+        try testing.expect(std.mem.indexOf(u8, e.read.?, ".exit") == null);
     }
     // QUnit's wait matches only the final summary, never its progress line.
-    const q = try consoleInput(a, .qunit, 1, 1);
-    try testing.expect(std.mem.indexOf(u8, q, "tests completed in \\d+ milliseconds") != null);
-    // A suite read from its project's runner has no page for the console.
-    try testing.expectError(error.NoConsolePage, consoleInput(a, .runner_report, 1, 1));
+    const q = try expressions(a, .qunit, 1, 1);
+    try testing.expect(std.mem.indexOf(u8, q.wait, "tests completed in \\d+ milliseconds") != null);
+    // Jasmine: the page is kept open for its budget; nothing is read.
+    const j = try expressions(a, .jasmine_console, 900000, 1);
+    try testing.expectEqualStrings("await new Promise((resolve) => setTimeout(resolve, 900000))", j.wait);
+    try testing.expectEqual(@as(?[]const u8, null), j.read);
+    // A suite read from its project's runner has no page for the harness.
+    try testing.expectError(error.NoConsolePage, expressions(a, .runner_report, 1, 1));
 }
 
 test "findResult: the last marker's line, or null" {
@@ -773,7 +777,7 @@ fn jasmineSummary(text: []const u8) ?JasmineSummary {
     return null;
 }
 
-/// The run has ended: its summary is in the console's output.
+/// The run has ended: its summary is in the page's output.
 pub fn jasmineEnded(arena: Allocator, output: []const u8) !bool {
     return jasmineSummary(try stripAnsi(arena, output)) != null;
 }

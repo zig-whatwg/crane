@@ -1,47 +1,53 @@
-//! WPT parity through the browser console: run WPT test files through the
-//! console binary (tools/repl.zig, `zig-out/bin/repl`) against a host's
-//! `wpt serve`, the way a person would - `repl <url>`, let testharness.js
-//! finish, read its results - and compare each file's passing subtests with
-//! a WPT runner journal of the same files. What the WPT runner says passes
-//! should pass in the console too; every difference is a console bug or a
-//! known difference of the two hosts' setup (the runner's testing platform:
-//! its media and image backends, TestUtils, testdriver's vendor actions).
+//! WPT parity through the shipped browser: run WPT test files in `crane`
+//! (tools/crane.zig, `zig-out/bin/crane`) against a host's `wpt serve`, the
+//! way a person would with DevTools open - open the page, let
+//! testharness.js finish, read its results in the console - and compare
+//! each file's passing subtests with a WPT runner journal of the same files.
+//! What the WPT runner says passes should pass in the crane too; every
+//! difference is a bug or a known difference of the two hosts' setup (the
+//! runner's testing platform: its media and image backends, TestUtils,
+//! testdriver's vendor actions).
 //!
-//!     zig build console-parity -j2
-//!     ./zig-out/bin/console_parity --repl=zig-out/bin/repl --list=<sources.txt> \
+//!     zig build crane console-parity -j2
+//!     ./zig-out/bin/console_parity --crane=zig-out/bin/crane --list=<sources.txt> \
 //!         --journal=<journal.jsonl> --wpt-root=tests/wpt --out=<dir> [--jobs=4] [--timeout=70000]
 //!
 //! A source runs once per global it declares that the runner runs, times
 //! each variant - the runner's own loop (tests/wpt_runner/main.zig), with its
 //! own parser (tests/wpt_runner/test_parser.zig) and its URLs
 //! (wpt_server.zig buildTestUrl, mirrored in `testUrl`) - and its counts are
-//! the sum, as the journal's are. Each run is one console process: its input
-//! is one line that waits for testharness's completion and logs the results
-//! as JSON (`collector`), then `.exit`. The console is given WPT's CA bundle
+//! the sum, as the journal's are. Each run is one crane process, driven over
+//! CDP (tools/crane_cdp.zig; GitHub #549 retired the console that took typed
+//! input): the page opened with Page.navigate, its load waited for, then one
+//! expression evaluated as DevTools' console evaluates a typed line, which
+//! waits for testharness's completion and logs the results as JSON
+//! (`collector`), and Browser.close. The crane is given WPT's CA bundle
 //! (`--ca-bundle`), as the runner trusts it, so https tests verify as they do
 //! there.
 //!
 //! Writes `<out>/parity.tsv` (a row per source: both sides' status and
 //! counts), `<out>/summary.txt` (totals, and every source whose passing
 //! count differs, with hints of the known host differences its source
-//! shows), and `<out>/logs/` (the console's output for each differing run).
+//! shows), and `<out>/logs/` (the page's output and the crane's log for each
+//! differing run).
 const std = @import("std");
 const test_parser = @import("wpt_test_parser");
+const crane_cdp = @import("crane_cdp");
 
 pub const usage =
-    \\usage: console_parity --repl=<repl binary> --list=<sources> --journal=<journal.jsonl>
+    \\usage: console_parity --crane=<crane binary> --list=<sources> --journal=<journal.jsonl>
     \\                      --wpt-root=<tests/wpt> --out=<dir> [--jobs=<n>] [--timeout=<ms>]
     \\
 ;
 
 const Options = struct {
-    repl: []const u8 = "zig-out/bin/repl",
+    crane: []const u8 = "zig-out/bin/crane",
     list: []const u8 = "",
     journal: []const u8 = "",
     wpt_root: []const u8 = "tests/wpt",
     out: []const u8 = "",
     jobs: usize = 4,
-    /// The console's --timeout: its load and evaluation ceilings. Above
+    /// The load and evaluation ceilings (the console's --timeout was). Above
     /// testharness's own long timeout (60 s), which reports a TIMEOUT first.
     timeout_ms: u64 = 70_000,
 };
@@ -54,7 +60,7 @@ fn valueOf(arg: []const u8, name: []const u8) ?[]const u8 {
 fn parseOptions(args: []const []const u8) !Options {
     var options: Options = .{};
     for (args) |arg| {
-        if (valueOf(arg, "--repl")) |v| options.repl = v else if (valueOf(arg, "--list")) |v| options.list = v else if (valueOf(arg, "--journal")) |v| options.journal = v else if (valueOf(arg, "--wpt-root")) |v| options.wpt_root = v else if (valueOf(arg, "--out")) |v| options.out = v else if (valueOf(arg, "--jobs")) |v| {
+        if (valueOf(arg, "--repl")) |v| options.crane = v else if (valueOf(arg, "--list")) |v| options.list = v else if (valueOf(arg, "--journal")) |v| options.journal = v else if (valueOf(arg, "--wpt-root")) |v| options.wpt_root = v else if (valueOf(arg, "--out")) |v| options.out = v else if (valueOf(arg, "--jobs")) |v| {
             options.jobs = try std.fmt.parseUnsigned(usize, v, 10);
         } else if (valueOf(arg, "--timeout")) |v| {
             options.timeout_ms = try std.fmt.parseUnsigned(u64, v, 10);
@@ -160,11 +166,19 @@ test "testUrl builds the runner's URLs" {
     }
 }
 
+test "the options: --crane names the crane; the retired --repl is refused" {
+    const options = try parseOptions(&.{ "--crane=/bins/crane", "--list=l.txt", "--journal=j.jsonl", "--out=o", "--jobs=2", "--timeout=5000" });
+    try std.testing.expectEqualStrings("/bins/crane", options.crane);
+    try std.testing.expectEqual(@as(usize, 2), options.jobs);
+    try std.testing.expectEqual(@as(u64, 5000), options.timeout_ms);
+    try std.testing.expectError(error.UnknownOption, parseOptions(&.{ "--repl=/bins/repl", "--list=l.txt", "--journal=j.jsonl", "--out=o" }));
+}
+
 // ============================================================================
-// One run: the console on one test URL
+// One run: a crane on one test URL
 // ============================================================================
 
-/// The console's input: wait for testharness to complete - its completion
+/// The expression evaluated in the page: wait for testharness to complete - its completion
 /// callback, or, when it completed before the line ran, the "getmessages"
 /// replay of its "complete" message (testharness.js WindowTestEnvironment) -
 /// then log the results, one line, and end. The line carries each failing
@@ -179,16 +193,14 @@ test "testUrl builds the runner's URLs" {
 /// ignored.
 const collector =
     \\await new Promise(resolve => { let done = false; const finish = (tests, status) => { if (done) return; done = true; console.log('@@WPT ' + JSON.stringify({status: status ? status.status : -1, message: status ? status.message : null, tests: Array.from(tests || [], t => t.status), failures: Array.from(tests || [], t => t.status ? String(t.name).slice(0, 200) + ': ' + String(t.message).slice(0, 300) : null).filter(Boolean)})); resolve(); }; if (typeof add_completion_callback !== 'function') { console.log('@@WPT {"status":-2,"tests":[]}'); return resolve(); } add_completion_callback(finish); addEventListener('message', e => { if (e.data && e.data.type === 'complete') finish(e.data.tests, e.data.status); }); const started = Date.now(); const ask = () => { if (done) return; if (document.querySelector('section#summary') || Date.now() - started > 20000) postMessage({type: 'getmessages'}, '*'); else setTimeout(ask, 250); }; ask(); }), undefined
-    \\.exit
-    \\
 ;
 
 /// A run's outcome, as the journal counts it.
 pub const Counts = struct {
     /// testharness's harness status (0 OK, 1 ERROR, 2 TIMEOUT, 3
     /// PRECONDITION_FAILED), or: -1 no status, -2 no harness on the page,
-    /// -3 no results printed (the console ended first), -4 killed at the
-    /// deadline.
+    /// -3 no results logged (the crane ended first, or the wait was
+    /// abandoned at the timeout), -4 killed at the deadline.
     status: i32 = 0,
     passed: u32 = 0,
     failed: u32 = 0,
@@ -209,7 +221,7 @@ pub const Counts = struct {
     }
 };
 
-/// The counts in the console's output: its `@@WPT` line.
+/// The counts in the page's output: its `@@WPT` line.
 pub fn parseOutput(output: []const u8) Counts {
     const marker = "@@WPT ";
     const at = std.mem.indexOf(u8, output, marker) orelse return .{ .status = -3 };
@@ -232,7 +244,8 @@ pub fn parseOutput(output: []const u8) Counts {
 }
 
 test "parseOutput reads the collector's line" {
-    const counts = parseOutput("Crane browser console\n> [tab 1] @@WPT {\"status\":0,\"tests\":[0,0,1,3,2]}\nundefined\n");
+    // As crane_cdp writes the page's output.
+    const counts = parseOutput("[frame http://web-platform.test:8000/x.html] loaded\n@@WPT {\"status\":0,\"tests\":[0,0,1,3,2]}\n");
     try std.testing.expectEqual(@as(i32, 0), counts.status);
     try std.testing.expectEqual(@as(u32, 2), counts.passed);
     try std.testing.expectEqual(@as(u32, 1), counts.failed);
@@ -245,48 +258,158 @@ const Run = struct {
     source: usize,
     url: []u8,
     counts: Counts = .{},
-    /// The console's output, kept for a run whose source differs.
+    /// The page's output and the crane's log, kept for a run whose source
+    /// differs.
     output: []u8 = &.{},
 };
 
-fn runConsole(allocator: std.mem.Allocator, io: std.Io, options: *const Options, run: *Run) void {
-    const ca_bundle = std.fmt.allocPrint(allocator, "--ca-bundle={s}/tools/certs/cacert.pem", .{options.wpt_root}) catch return;
-    defer allocator.free(ca_bundle);
-    const timeout = std.fmt.allocPrint(allocator, "--timeout={d}", .{options.timeout_ms}) catch return;
-    defer allocator.free(timeout);
-    var fds: [2]std.posix.fd_t = undefined;
-    if (std.c.pipe(&fds) != 0) return;
-    // The input fits a pipe's buffer: written whole, then the end.
-    _ = std.c.write(fds[1], collector.ptr, collector.len);
-    _ = std.c.close(fds[1]);
-    defer _ = std.c.close(fds[0]);
-    var child = std.process.spawn(io, .{
-        .argv = &.{ options.repl, run.url, ca_bundle, timeout },
-        .stdin = .{ .file = .{ .handle = fds[0], .flags = .{ .nonblocking = false } } },
-        .stdout = .pipe,
-        .stderr = .pipe,
+/// A child process's end, watched by a thread of its own (std's Child has
+/// no wait with a timeout; fw_matrix's external.Waiter).
+const Waiter = struct {
+    child: std.process.Child,
+    io: std.Io,
+    term: ?std.process.Child.Term = null,
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn wait(self: *Waiter) void {
+        self.term = self.child.wait(self.io) catch null;
+        self.done.store(true, .release);
+    }
+
+    fn waitFor(self: *Waiter, ms: u64) void {
+        var waited: u64 = 0;
+        while (!self.done.load(.acquire) and waited < ms) : (waited += 50) std.Io.sleep(self.io, .fromMilliseconds(50), .awake) catch {};
+    }
+};
+
+/// `sig` to the process group led by `pid` and to `pid` itself.
+fn signalGroup(pid: i32, sig: std.posix.SIG) void {
+    std.posix.kill(-pid, sig) catch {};
+    std.posix.kill(pid, sig) catch {};
+}
+
+/// How long a crane has to exit after its conversation ended.
+const close_grace_ms: u64 = 10_000;
+
+/// One run: a fresh crane (`crane_cdp.argv`, WPT's CA bundle) on `run.url`,
+/// its stdout and stderr to `log_path` (deleted after), the collector
+/// evaluated over CDP, the counts from the page's output.
+fn runCrane(allocator: std.mem.Allocator, io: std.Io, options: *const Options, run: *Run, log_path: []const u8) void {
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    run.counts = .{ .status = -3 };
+    const ca_bundle = std.fmt.allocPrint(arena, "--ca-bundle={s}/tools/certs/cacert.pem", .{options.wpt_root}) catch return;
+    const argv = crane_cdp.argv(arena, options.crane, &.{ca_bundle}) catch return;
+    const cwd = std.Io.Dir.cwd();
+    const log_file = cwd.createFile(io, log_path, .{}) catch return;
+    defer cwd.deleteFile(io, log_path) catch {};
+    var waiter: Waiter = .{ .io = io, .child = std.process.spawn(io, .{
+        .argv = argv,
+        .stdin = .ignore,
+        .stdout = .{ .file = log_file },
+        .stderr = .{ .file = log_file },
+        .pgid = 0,
     }) catch {
-        run.counts = .{ .status = -3 };
+        log_file.close(io);
+        return;
+    } };
+    log_file.close(io);
+    const pid: i32 = waiter.child.id.?;
+    const wait_thread = std.Thread.spawn(.{}, Waiter.wait, .{&waiter}) catch {
+        signalGroup(pid, .KILL);
+        if (waiter.child.wait(io)) |_| {} else |_| {}
         return;
     };
-    defer child.kill(io);
-    var buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
-    var reader: std.Io.File.MultiReader = undefined;
-    reader.init(allocator, io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
-    defer reader.deinit();
-    // The console's own ceilings, and a margin for its start and its end.
-    const deadline: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(@intCast(2 * options.timeout_ms + 30_000)), .clock = .awake } };
-    var killed = false;
-    while (reader.fill(4096, deadline)) |_| {} else |err| switch (err) {
-        error.EndOfStream => {},
-        else => killed = true,
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
+    var talk: crane_cdp.Conversation = .{
+        .gpa = allocator,
+        .io = io,
+        .log_path = log_path,
+        .out = &output.writer,
+        .script = .{ .url = run.url, .timeout_ms = options.timeout_ms, .expressions = &.{collector} },
+        .exited = &waiter.done,
+    };
+    const talker = std.Thread.spawn(.{}, crane_cdp.Conversation.run, .{&talk}) catch null;
+    // The load and the evaluation each within --timeout, and a margin for
+    // the crane's start and its end; a crane whose conversation is over
+    // has its grace to exit.
+    const deadline_ms = 2 * options.timeout_ms + 30_000;
+    var waited: u64 = 0;
+    var talk_ended_at: ?u64 = if (talker == null) 0 else null;
+    while (!waiter.done.load(.acquire) and waited < deadline_ms) : (waited += 100) {
+        waiter.waitFor(100);
+        if (talker == null or talk.done.load(.acquire)) {
+            if (talk_ended_at) |at| {
+                if (waited - at >= close_grace_ms) break;
+            } else talk_ended_at = waited;
+        }
     }
-    const stdout: []u8 = reader.toOwnedSlice(0) catch &.{};
-    defer allocator.free(stdout);
-    const stderr: []u8 = reader.toOwnedSlice(1) catch &.{};
-    defer allocator.free(stderr);
-    run.counts = if (killed) .{ .status = -4 } else parseOutput(stdout);
-    run.output = std.mem.concat(allocator, u8, &.{ stdout, "\n--- stderr ---\n", stderr }) catch &.{};
+    // Killed at the deadline while the page still ran (-4); a crane that
+    // would not exit after its conversation is ended too, its counts kept.
+    const killed = !waiter.done.load(.acquire) and talk_ended_at == null;
+    if (!waiter.done.load(.acquire)) {
+        signalGroup(pid, .TERM);
+        waiter.waitFor(5000);
+        if (!waiter.done.load(.acquire)) {
+            signalGroup(pid, .KILL);
+            waiter.waitFor(10000);
+        }
+    }
+    wait_thread.join();
+    if (talker) |t| t.join();
+    const log = cwd.readFileAlloc(io, log_path, arena, .limited(64 << 20)) catch "";
+    const problem = (talk.problem(arena) catch null) orelse "";
+    run.counts = if (killed) .{ .status = -4 } else parseOutput(output.written());
+    run.output = std.mem.concat(allocator, u8, &.{ output.written(), "\n--- the crane's log ---\n", log, if (problem.len > 0) "\n--- " else "", problem }) catch &.{};
+}
+
+/// Writes `path` once the fake crane has answered Browser.close: the
+/// stand-in crane exits on it, as a crane exits on Browser.close.
+fn closeWhenClosed(fake: *crane_cdp.FakeCrane, path: []const u8) void {
+    while (!fake.closed.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
+    std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "" }) catch {};
+}
+
+test "a run: a crane on the test URL, the collector evaluated over CDP, its @@WPT line counted, the crane's log kept and deleted" {
+    const testing = std.testing;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const closed = try std.fmt.allocPrint(a, "{s}/CLOSED", .{dir});
+    const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(0) };
+    var fake: crane_cdp.FakeCrane = .{ .io = io, .listener = try address.listen(io, .{ .reuse_address = true }), .result_line = "@@WPT {\"status\":0,\"tests\":[0,0,1,3]}" };
+    try fake.start();
+    const closer = try std.Thread.spawn(.{}, closeWhenClosed, .{ &fake, closed });
+    // A stand-in crane: its arguments ignored, its banner on stderr, then
+    // it runs until the browser is closed.
+    var banner_buf: [256]u8 = undefined;
+    const script = try std.fmt.allocPrint(a, "#!/bin/sh\nprintf '%s' '{s}' >&2\nwhile [ ! -e '{s}' ]; do sleep 0.05; done\n", .{ try fake.banner(&banner_buf), closed });
+    try tmp.dir.writeFile(io, .{ .sub_path = "crane", .data = script, .flags = .{ .permissions = .executable_file } });
+    const options: Options = .{ .crane = try std.fmt.allocPrint(a, "{s}/crane", .{dir}), .list = "l", .journal = "j", .out = dir, .timeout_ms = 10_000 };
+    var run: Run = .{ .source = 0, .url = try a.dupe(u8, "http://web-platform.test:8000/dom/x.html") };
+    const log_path = try std.fmt.allocPrint(a, "{s}/crane-0.log", .{dir});
+    runCrane(testing.allocator, io, &options, &run, log_path);
+    defer testing.allocator.free(run.output);
+    closer.join();
+    fake.join();
+    try testing.expectEqual(@as(i32, 0), run.counts.status);
+    try testing.expectEqual(@as(u32, 2), run.counts.passed);
+    try testing.expectEqual(@as(u32, 1), run.counts.failed);
+    try testing.expectEqual(@as(u32, 1), run.counts.notrun);
+    try testing.expectEqualStrings("http://web-platform.test:8000/dom/x.html", fake.navigated[0..fake.navigated_len]);
+    // The collector was evaluated as a typed line: REPL mode, awaited.
+    const params = fake.evaluate_params[0][0..fake.evaluate_lens[0]];
+    try testing.expect(std.mem.indexOf(u8, params, "\"expression\":\"await new Promise(resolve => {") != null);
+    try testing.expect(std.mem.indexOf(u8, params, "\"replMode\":true,\"awaitPromise\":true") != null);
+    // The output keeps the crane's log; the log file itself is gone.
+    try testing.expect(std.mem.indexOf(u8, run.output, crane_cdp.listening_line) != null);
+    try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, log_path, .{}));
 }
 
 // ============================================================================
@@ -362,6 +485,8 @@ const Work = struct {
     io: std.Io,
     options: *const Options,
     runs: []Run,
+    /// Where each run's crane log is while it runs.
+    logs_dir: []const u8,
     next: std.atomic.Value(usize) = .init(0),
     done: std.atomic.Value(usize) = .init(0),
 
@@ -369,7 +494,9 @@ const Work = struct {
         while (true) {
             const index = self.next.fetchAdd(1, .monotonic);
             if (index >= self.runs.len) return;
-            runConsole(self.allocator, self.io, self.options, &self.runs[index]);
+            const log_path = std.fmt.allocPrint(self.allocator, "{s}/crane-{d}.log", .{ self.logs_dir, index }) catch return;
+            defer self.allocator.free(log_path);
+            runCrane(self.allocator, self.io, self.options, &self.runs[index], log_path);
             const finished = self.done.fetchAdd(1, .monotonic) + 1;
             if (finished % 25 == 0) std.debug.print("console_parity: {d}/{d} runs\n", .{ finished, self.runs.len });
         }
@@ -423,13 +550,17 @@ pub fn main(init: std.process.Init) !u8 {
     _ = &journal;
     std.debug.print("console_parity: {d} sources, {d} runs, {d} at once\n", .{ sources.items.len, runs.items.len, options.jobs });
 
-    var work: Work = .{ .allocator = allocator, .io = io, .options = &options, .runs = runs.items };
+    try cwd.createDirPath(io, options.out);
+    const running_dir = try std.fs.path.join(arena, &.{ options.out, "running" });
+    try cwd.createDirPath(io, running_dir);
+    var work: Work = .{ .allocator = allocator, .io = io, .options = &options, .runs = runs.items, .logs_dir = running_dir };
     const threads = try arena.alloc(std.Thread, options.jobs);
     for (threads) |*thread| thread.* = try std.Thread.spawn(.{}, Work.worker, .{&work});
     for (threads) |thread| thread.join();
     defer for (runs.items) |run| allocator.free(run.output);
+    cwd.deleteDir(io, running_dir) catch {};
 
-    // Per source: the console's sum, the journal's.
+    // Per source: the crane's sum, the journal's.
     const console_counts = try arena.alloc(Counts, sources.items.len);
     @memset(console_counts, .{});
     for (runs.items) |run| console_counts[run.source].add(run.counts);
@@ -466,7 +597,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (diff < 0) fewer += 1 else more += 1;
         try differences.writer.print("{d:>5}  {s}  (runner {s} {d}/{d}, console status {d} {d}/{d}){s}{s}\n", .{ diff, source, entry.status, entry.counts.passed, entry.counts.total(), counts.status, counts.passed, counts.total(), if (hints.written().len > 0) "  hints: " else "", hints.written() });
-        // The console's output for each run of the source.
+        // The page's output and the crane's log for each run of the source.
         for (runs.items, 0..) |run, r| {
             if (run.source != i) continue;
             const name = try std.fmt.allocPrint(arena, "{s}/{d}.txt", .{ logs_dir, r });
@@ -477,14 +608,14 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
     try summary.writer.print(
-        \\console parity: {d} sources ({d} runs) through {s}
+        \\console parity: {d} sources ({d} runs) in {s}
         \\journal: {s}
         \\same passing count: {d}; console fewer: {d}; console more: {d}; not in the journal: {d}
         \\passing subtests: runner {d}, console {d}
         \\
         \\differences (console - runner):
         \\{s}
-    , .{ sources.items.len, runs.items.len, options.repl, options.journal, same, fewer, more, missing, runner_passed, console_passed, differences.written() });
+    , .{ sources.items.len, runs.items.len, options.crane, options.journal, same, fewer, more, missing, runner_passed, console_passed, differences.written() });
     const tsv_path = try std.fs.path.join(arena, &.{ options.out, "parity.tsv" });
     try cwd.writeFile(io, .{ .sub_path = tsv_path, .data = tsv.written() });
     const summary_path = try std.fs.path.join(arena, &.{ options.out, "summary.txt" });
