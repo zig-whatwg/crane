@@ -36,12 +36,14 @@ These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it
   control-f598cee2b) .0113, .0043 and .0029, and two real pairs measured on both hosts (lanes
   smalls3 and retain1) gave macos-1.local's verdict, every real row reproduced. A host joins the
   list only with an A/A of its own.
-- **Crane is timed in its release build**: the console (`repl <url>`, Crane's headless browser)
-  built with `zig build repl-exe -Dwpt-runner-release` - every part
-  ReleaseSafe (Crane's modules, the C libraries, the root), the C code at ReleaseSafe's `.trap`
-  sanitizer, libc's malloc, V8 linked statically (`tests/wpt_runner/build_mode.zig`,
-  `consoleModes`). Never the correctness runner, whose Crane modules are Debug. Every headline
-  compares this build (journal engine `crane`).
+- **Crane is timed in its release build**: its own binary, the browser that ships (`crane <url>`,
+  GitHub #549), built with `zig build crane-release` - every part ReleaseSafe (Crane's modules,
+  the C libraries, the root), the C code at ReleaseSafe's `.trap` sanitizer, libc's malloc, V8
+  linked statically (the production graph, `tests/wpt_runner/build_mode.zig`; `crane.modes` beside
+  the binary names them). Never the correctness runner, whose Crane modules are Debug. Every
+  headline compares this build (journal engine `crane`). Until #549's batch 3b the suite timed
+  the console (`repl <url>`, `zig build repl-exe -Dwpt-runner-release`), one source over the same
+  graph: a change of instrument the published series marks ("The change of program").
 - **Crane ReleaseFast is a column beside it, never the headline** (the user, 2026-11-05): the
   same release build with only the optimize mode changed, built with `-Dwpt-runner-release-fast`
   - Crane's modules, the C libraries and the root ReleaseFast, no C sanitizer
@@ -449,8 +451,9 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   `performance.now()` is at its finest resolution (HTML "coarsen time").
 - **A launch shows its engine nothing of its role** (lane perfmove1, GitHub #27, 2026-12-03; runner.zig
   `launchNames`). The token in the page's URL (`?perf=<token>`) and the profile directory are the pin's
-  index (`e00`, `e01`, ... - one length for every pin), and a Crane console is started through
-  `<profile root>/bin/e<NN>/repl`, a link to its own directory, so its argv[0] and working directory are
+  index (`e00`, `e01`, ... - one length for every pin), and a Crane build is started through
+  `<profile root>/bin/e<NN>/crane` (a retired console's `.../repl`), a link to its own directory - the
+  binary's file name kept - so its argv[0] and working directory are
   one length whether the console sits in `tip-<sha>` or `main-<sha>`. The engine's name stays in the
   journal, the logs (`logs/<engine>.<page>.<run>.log`) and every report. Until then the token was
   `<engine>.<page>.<run>`, so a base's document URL (`crane_base`) was 5 bytes longer than its tip's
@@ -545,15 +548,22 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   Ladybird process (`Ladybird`, `Hub`, `WebContent`, `RequestServer`, `Compositor`, `ProcessReaper`,
   and any on-demand helper such as `ImageDecoder`) is a descendant of `WebDriver`, so `proc_pid_rusage`
   (`phys_footprint`) sums the entire tree automatically (7 processes per single instance, 28 for
-  `memory.instances`), and `Delete Session` exits the browser tree cleanly; Crane: `repl <url> --proxy=direct`, its stdin held open (the
-  page stays live) and closed at the end (the console exits as on Ctrl+D) - in the pressure pass
-  of a lane's cost pair `repl <url> --proxy=direct --remote-debugging-port=<port>` instead, ended by
-  SIGTERM ("The collected reading follows the critical memory-pressure notice") - started in its build's
-  own directory: the console restores the snapshot built into it (GitHub #211; a console from
-  before read the snapshot file beside its executable), and nothing it reads by a relative path is
-  another build's (docs/lessons/testing-a-runner-finds-its-snapshot-from-its-working-directory.md);
-  `perf_bench check` refuses a console whose launch says it started without its snapshot. Every row
-  records the flags exactly (`engines.zig`).
+  `memory.instances`), and `Delete Session` exits the browser tree cleanly; Crane: `crane <url>
+  --proxy=direct --remote-debugging-port=off --mcp-port=off` (GitHub #549: neither default listener -
+  no client talks to a timed page), its stdin /dev/null, ended by SIGTERM, on which it shuts down
+  cleanly - in the pressure pass of a lane's cost pair `crane <url> --proxy=direct
+  --remote-debugging-port=<port> --mcp-port=off` ("The collected reading follows the critical
+  memory-pressure notice") - started in its build's own directory: the binary restores the snapshot
+  built into it (GitHub #211; a console from before read the snapshot file beside its executable),
+  and nothing it reads by a relative path is another build's
+  (docs/lessons/testing-a-runner-finds-its-snapshot-from-its-working-directory.md); `perf_bench
+  check` refuses a build whose launch says it started without its snapshot. A pin whose binary is
+  named `repl` - a console frozen before #549: an earlier round's drift control, the day before's
+  console in the first round after the change, an instrument step's base - keeps the command line it
+  was timed with ([ruling norepl1-1] Q4): `repl <url> --proxy=direct --timeout=900000`, its stdin
+  held open (the page stays live) and closed at the end (the console exits as on Ctrl+D), and
+  `--remote-debugging-port=<port>` appended in the pressure pass (`engines.zig` `craneBinaryOf`).
+  Every row records the flags exactly (`engines.zig`).
 - The harness's own costs are their own rows: `overhead.empty` (per sample) and
   `startup.idle-page` (launch to first load). No other row includes a launcher's time.
 
@@ -573,7 +583,8 @@ way, natively on macos-1.local. So, since round 1:
 
 - **Every Crane build a round times is built with `-Dcpu=apple_m1`**, in one build session on the
   timing host (the SDK and linker differ between hosts too).
-- **The build records its target.** A release console's `zig-out/bin/repl.modes` is its build
+- **The build records its target.** A release build's `zig-out/bin/crane.modes` (a retired
+  console's `repl.modes`) is its build
   identity in the pin's own `key=value` lines (`tests/wpt_runner/build_mode.zig`,
   `writeModesFile`): `optimize=` its modes and `target_cpu=` the CPU its code is for, as `-Dcpu`
   spells it - the model, then `+feature` / `-feature` for each feature added to or removed from
@@ -596,27 +607,27 @@ On the measuring host, from a checkout with the engines pinned:
 
 ```bash
 zig build perf-bench -j2                     # zig-out/bin/perf_bench (std only; seconds)
-zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1      # Crane's release build (+ zig-out/bin/repl.modes)
-grep -qE '^target_cpu=apple_m1([+-][a-z0-9_]+)*$' zig-out/bin/repl.modes  # the model it is for, never native
-# copy zig-out/bin/{repl,repl.modes} to <safe>/ before the next build replaces them (the snapshot
-# is inside repl; a console from before GitHub #211 also needs the snapshot file beside it)
-zig build repl-exe -j2 -Dwpt-runner-release-fast -Dcpu=apple_m1 # the ReleaseFast column; copy the same to <fast>/
+zig build crane-release -j2 -Dcpu=apple_m1      # Crane's release build (+ zig-out/bin/crane.modes)
+grep -qE '^target_cpu=apple_m1([+-][a-z0-9_]+)*$' zig-out/bin/crane.modes  # the model it is for, never native
+# copy zig-out/bin/{crane,crane.modes} to <safe>/ before the next build replaces them (the snapshot
+# is inside crane; a console from before GitHub #211 also needed the snapshot file beside it)
+zig build crane-release -j2 -Dwpt-runner-release-fast -Dcpu=apple_m1 # the ReleaseFast column; copy the same to <fast>/
 
 # Crane's pins (the browsers' pins are written by their setup scripts on the host); `optimize`
-# and `target_cpu` are the build's own repl.modes lines. For the ReleaseFast build:
+# and `target_cpu` are the build's own crane.modes lines. For the ReleaseFast build:
 # name=crane_fast, <fast>/. `v8` is the LINKED archive's version - the directory -Dv8 selects,
 # jsengines/v8/15.7.112.43-icu/include/v8-version.h (jsengines/v8/include is still 13.1.203's and is
-# linked by nothing) - checked in the console's own bytes before the pin is written:
-LC_ALL=C grep -a -q -F 15.7.112.43 <safe>/repl
+# linked by nothing) - checked in the binary's own bytes before the pin is written:
+LC_ALL=C grep -a -q -F 15.7.112.43 <safe>/crane
 cat > crane.pin <<PIN
 name=crane
 version=$(git rev-parse --short=11 HEAD)
 commit=$(git rev-parse --short=11 HEAD)
 build=release: -Dwpt-runner-release -Dcpu=apple_m1 (ReleaseSafe everywhere, C .trap, libc malloc)
-$(cat <safe>/repl.modes)
+$(cat <safe>/crane.modes)
 v8=15.7.112.43 static
-binary=<safe>/repl
-sha256=$(shasum -a 256 <safe>/repl | cut -d' ' -f1)
+binary=<safe>/crane
+sha256=$(shasum -a 256 <safe>/crane | cut -d' ' -f1)
 PIN
 
 zig-out/bin/perf_bench check --suite=tests/perf/suite.json --root=tests/perf --pin=crane.pin --pin=chrome.pin ...
@@ -843,7 +854,7 @@ when BUILD_INFO names `toolchain=`, the dir's own perf_bench runs `toolchain` th
 same fingerprint (the copy is then what a build there makes); a line `copied_to=<host> from=<host>
 copied_at=<UTC> sha256=ok toolchain_here=<fingerprint>` is appended to BUILD_INFO; the dir moves into
 place. Refused: another OS; no SHA256SUMS, sums that do not hold at the source, or sums that list
-BUILD_INFO; a native or unsaid CPU target (repl.modes, or BUILD_INFO's `target_cpu=` for a runner's
+BUILD_INFO; a native or unsaid CPU target (crane.modes or a retired console's repl.modes, or BUILD_INFO's `target_cpu=` for a runner's
 dir); a perf_bench not built for the portable model (`tools_cpu=`) to a host with another CPU; a
 destination closed for a timed window; another dir of the same name there (`--replace` overwrites it).
 Its dry self-test is a section of `crane-pool.sh selftest`.
@@ -852,11 +863,11 @@ Its dry self-test is a section of `crane-pool.sh selftest`.
 only the harness - tools/perf_bench, or how build.zig builds perf_bench - leaves the console's bytes as
 they were, and `perf_bench window` refuses such a pair ("the tip and the base are one binary: the pair
 compares nothing"). With `--same-console` a two-commit pair whose console bytes are one runs: every file
-either SHA256SUMS lists, perf_bench aside, must be listed by both with one sha256 (the repl, repl.modes,
+either SHA256SUMS lists, perf_bench aside, must be listed by both with one sha256 (the crane, crane.modes,
 a snapshot; whole files), the commits must differ (one commit is `--same-commit`'s pair), and the host
 and toolchain rules hold. The tip's perf_bench drives both sides, so the window measures the harness;
 WINDOW says `same_console=1`. A lane uses it only when its identity lines show the console bytes one:
-the tip's and the base's repl, repl.modes and snapshot built in one mirror on one host, their sha256
+the tip's and the base's crane, crane.modes and snapshot built in one mirror on one host, their sha256
 quoted - which happens only when the diff leaves build.zig alone (the tip's compile is then a cache hit of
 the base's). An edit to build.zig recompiles everything, and the two consoles are one program but never
 one file (lesson testing-two-hosts-builds-of-one-commit-match-in-loaded-bytes-not-in-sha256.md); such a
@@ -932,9 +943,12 @@ crane-pool.sh queue macos-1.local <mirror> cost --est <min> \
      --tree-head=<mirror>/tmp/<lane>.tree.head --stop-file=<bins>/STOP-macos-1.local'
 ```
 
-Each console dir is a frozen release console (repl, repl.modes - and, for a console from before
-GitHub #211, the snapshot file it reads beside itself - SHA256SUMS over them, and BUILD_INFO naming
-its commit and `v8=<version>`). Before anything is measured the
+Each console dir is a frozen release build (crane, crane.modes - a dir frozen before GitHub #549 holds
+the retired console's repl and repl.modes, and is read and launched as it was timed; and, for a console
+from before GitHub #211, the snapshot file it reads beside itself - SHA256SUMS over them, and BUILD_INFO
+naming its commit and `v8=<version>`). A pair is two builds of one program: the retired console against
+the crane is refused, except at one commit with `--same-commit`, where it is the change of program's own
+window and the log says INSTRUMENT STEP ("The change of program"). Before anything is measured the
 window refuses, with exit 2 and the reason: an `--out` that exists (an earlier run's records
 would be read as this window's; `--out-exists=move-aside` renames it with a stamp), a console
 that does not match its SHA256SUMS, is not the ReleaseSafe release build for `apple_m1`, or
@@ -1258,8 +1272,9 @@ four times on macos-2 (the daily run and three lanes); one lane queued `--share`
 on that base had started, and a third queued without `--share` a minute before the second's started.
 
 **What it is.** One main commit a day, pinned:
-- its release console is frozen ONCE per cost host, in a store - `~/crane-costbase/<sha10>/console/` (repl,
-  repl.modes, perf_bench, SHA256SUMS, BUILD_INFO naming `host=` and `commit=`) and `FROZEN` (how and when) - and
+- its release build is frozen ONCE per cost host, in a store - `~/crane-costbase/<sha10>/console/` (crane,
+  crane.modes - repl and repl.modes for a main from before GitHub #549's batch 3b -, perf_bench, SHA256SUMS,
+  BUILD_INFO naming `host=` and `commit=`) and `FROZEN` (how and when) - and
   is never rebuilt by a lane;
 - the WPT A/B base is frozen at the same commit (`abbase.sh freeze`), so a lane merges one commit for both.
 
@@ -1280,7 +1295,8 @@ by <who> ...` - and the last such line is the current pin. Nothing else records 
 **The stores.** macos-2's console is the daily run's own build (or a `costbase-c3` build). macos-1.local's is built
 when the first lane needs it, once, under a lock (`costbase.sh ensure macos-1.local`), in the mirror `costbase-c`.
 Each store mirror is pinned to its host for good. A store is built as lanes freeze consoles (`zig build
-repl-exe perf-bench -Dwpt-runner-release -Dcpu=apple_m1`), on its timing host, and refuses to freeze anywhere
+crane-release perf-bench -Dwpt-runner-release -Dcpu=apple_m1`; for a main whose perf_bench times the
+retired console, `repl-exe` in place of `crane-release`: "The change of program"), on its timing host, and refuses to freeze anywhere
 else. `costbase.sh gc --keep=3` deletes older stores, never the pin, never one a queued or running window
 names, and never on a host closed for a timed window.
 
@@ -1373,8 +1389,9 @@ main) through `tools/cost_rows.zig`, replaces the hot-path list. Each line is `<
 so a specific line comes before a general one (`src/platform/kit/curl/**` before `**/*_build.zig`).
 The pair covers the union of the matched lines' globs plus a baseline - `overhead.empty`,
 `memory.idle-page`, `memory.page-growth` and `load.*`, about 7 seconds a launch - and a `*` line means
-the whole suite. The wide lines are the instrument (`tests/perf/**`, `tools/perf_bench/**`, the
-console's `tools/repl.zig`), the build's flags, the bindings, the engine adapter, the Browser and its
+the whole suite. The wide lines are the instrument (`tests/perf/**`, `tools/perf_bench/**`, the timed
+binary's `tools/crane.zig` and `tools/browser_cli.zig` - [ruling norepl1-4] -, and the retired console's
+`tools/repl.zig` while it is built), the build's flags, the bindings, the engine adapter, the Browser and its
 event loop, the platform's core and allocators, `src/infra`, `src/base`, `src/hr_time` and the script
 side of `src/html`. A path no line matches needs no pair, as one off the hot-path list did. The map
 also requires a pair for areas the hot-path list left out (fetch, xhr, encoding, file, url, storage,
@@ -1556,9 +1573,10 @@ read exactly as before.
   session of the CDP connection it holds for the launch and answers the mark only after the reply
   (tools/perf_bench/runner.zig `PressureLink`; the endpoint is read from `GET /json/version`, as a
   CDP client finds it); the page then stays idle for the settle time (500 ms) and posts
-  `collected`. Its consoles run in their remote-debugging mode, `repl <url>
-  --remote-debugging-port=<port>` (Puppeteer's launch: the page on the command line, the Browser on
-  a thread of its own beside the DevTools server, no stdin read). Only its collected figure is read.
+  `collected`. Its Crane builds serve CDP, `crane <url> --proxy=direct --remote-debugging-port=<port>
+  --mcp-port=off` (Puppeteer's launch: the page on the command line, the Browser on a thread of its own
+  beside the DevTools server, no stdin read; a retired console, `repl <url> ... --remote-debugging-port=<port>`).
+  Only its collected figure is read.
 - **On demand**: `perf_bench window` runs D, M and C as before; before C it finds the memory
   pass's figures over the bar that rule (a) does not clear (`cost.pressureTriggers`), and when
   there are any runs P for just their pages, both sides, then judges with `cost --pressure`. A
@@ -1703,7 +1721,7 @@ or macos-2.local.
 measurement predates the arena cap (lane retain1: Crane caps glibc's arenas at 2 at process start, and
 the arenas' free tops were most of the Linux spread). A Linux pair now reads:
 - **the consoles**: both built on the server that times them, as the Macs' are, for the published
-  Linux console's CPU, `-Dcpu=baseline` (`repl.modes`: `target_cpu=x86_64`); BUILD_INFO's `host=` is
+  Linux console's CPU, `-Dcpu=baseline` (`crane.modes`: `target_cpu=x86_64`); BUILD_INFO's `host=` is
   `hostname -s`. `perf_bench window` refuses a console built for the other OS's model;
 - **the memory pass's settings**: glibc has no deferred-reclamation ring and no magazines. What it
   has in their place is a pair of thresholds it raises by itself as large blocks come and go - the mmap
@@ -1840,10 +1858,10 @@ in the code (`Options.linux_verdicts`) for the tests and for a spot check.
 
 ```bash
 # 1. the tip's console, on linux-2 (the Linux build host), in the lane's Linux mirror, frozen as a cost console:
-#    repl, repl.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) built_on=$(hostname -s)
+#    crane, crane.modes, perf_bench, SHA256SUMS (sha256sum), BUILD_INFO with host=$(hostname -s) built_on=$(hostname -s)
 #    commit=<sha40> v8=<ver> and the line `./zig-out/bin/perf_bench toolchain --v8-dir=jsengines/v8/<root>` prints;
 #    --copy-to=linux-1 copies it there when the job passes ("Built once per machine type")
-crane-remote.sh --os linux --copy=<bins>/tip-<sha> --copy-to=linux-1 <wN-l> 'zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze>'
+crane-remote.sh --os linux --copy=<bins>/tip-<sha> --copy-to=linux-1 <wN-l> 'zig build crane-release perf-bench -j2 -Dcpu=baseline --summary line && <freeze>'
 # 2. the base: the cost base of the day's Linux store (built once on linux-2, copied to linux-1)
 tmp/remote/costbase.sh ensure linux-2        # and `ensure linux-1` when the job goes there
 # 3. the server a job starts on first: a job waits only for a running window, and when both servers are free it
@@ -1981,7 +1999,8 @@ points (`report.zig` `progress`).
     round 1's apple_m1 rebuild of round 0's source changed time by 0.991x and memory by 1.010x,
     within the 5% noise limit). So does the round from which Crane's timed workloads warm up for a
     different least time (`warmupChanges`: a change of method in time, instructions and the
-    round's memory figures, named again in that round's own section). Under the charts, each round's line: its date, commit, CPU target,
+    round's memory figures, named again in that round's own section), and the round from which
+    Crane is timed as another program (`programChanges`, "The change of program"). Under the charts, each round's line: its date, commit, CPU target,
     its two figures and what it changed (`round_notes`).
   - **The gap to the browsers**: a table, one row per browser, of Crane's time and memory as
     "N.NNx the browser's" in each round - the headline's geometric means, each round against each
@@ -2035,7 +2054,8 @@ Linux rounds are a series of their own, joined to the macOS one at round 14.
   share of round 0's); from round 14L - the same commit as round 14, timed on Linux - each Linux round carries
   round 14's value by its geometric mean over round 14L's (instructions, steady memory). The charts are on a
   date scale (`chart.dateScale`), with the change marked between 14 and 14L ("method change: macOS wall time
-  -> Linux instructions", `chart.Trend.break_before`) and the line broken there;
+  -> Linux instructions", one of `chart.Trend.breaks`) and the line broken there, and each change of the
+  program Crane is timed as marked the same way ("The change of program");
 - **the tables** (round notes, the gap to the browsers) show the series' first round, every round of the
   last seven days and each Sunday's before them (`tableRounds`; the integrator, [ruling linperf1-1]);
 - **notes**: round 14L's is written by hand (`linux_round_notes`); a daily round's is the daily job's, a
@@ -2062,6 +2082,60 @@ perf_bench relabel --round=14 --drop=crane --rename=crane_base:crane \
   --build='crane_control:a byte copy of the measured console (an A/A within the run)' \
   --out=<linux rounds>/14/journal.jsonl W1-a.jsonl W1-b.jsonl
 ```
+
+### The change of program
+
+**What changed** (GitHub #549, lane norepl1 batch 3b; the user, 2026-12-16: "We need to completely get rid
+of the repl"; [rulings norepl1-1, -4]): the suite times Crane's own binary, the browser that ships -
+`crane <url> --proxy=direct --remote-debugging-port=off --mcp-port=off`, built by `zig build crane-release`
+- where it timed the console, `repl <url> --proxy=direct --timeout=900000`, built by `zig build repl-exe
+-Dwpt-runner-release`. Both are one source over one production graph; the crane links its DevTools and MCP
+servers and starts neither with both ports off, logs the page's console and navigations as it runs, and is
+ended by SIGTERM where the console was ended by the end of its stdin. That is a change of instrument, not of
+Crane, and the published series marks it where it lands:
+
+- **the progress charts break** at the first round whose Crane rows were timed as the crane
+  (`report.zig` `programChanges`: the file name of a round's `crane` rows' binary changes from one round
+  with Crane rows to the next; gc_bench rows and the controls aside), labelled "instrument change: repl ->
+  crane" (`linux_report.zig` `programBreakLabel`), each break's label on a line of its own above the plot;
+- **a note under the charts** (`report.zig` `writeProgramNotes`) says what changed and, from
+  `instrument_steps`, the step itself: measured at ONE commit, the commit's release console as the base and
+  its release crane as the tip, one Linux instruction window with the base's harness ([ruling norepl1-1]
+  Q8), its instructions and wall time as geometric means of the crane over the console;
+- **Crane against Crane**: the first daily round after the change times the day before's console as its
+  control, and its line says the control is the retired console, so its figures hold the change of
+  instrument as well as the day's merges.
+
+**What stays** ([ruling norepl1-1] Q4): every console frozen before keeps its command line. A pin whose
+binary's file name is `repl` (`engines.zig` `craneBinaryOf`) - an earlier round's drift control, the day
+before's console in that first round, the step window's base - launches as it was timed, its stdin held
+open; a console dir that lists `repl` and no `crane` (`window.zig` `retired_console_files`) is read as one.
+A cost pair is two builds of one program: `perf_bench window` refuses the console against the crane of two
+commits (it would read the step as the change's cost), and takes them at one commit with `--same-commit`,
+where its log says `INSTRUMENT STEP`.
+
+**What a commit's consoles are**: the freezes in `tmp/remote/` (costbase.sh, daily-cost.sh, daily-linux.sh,
+safari-weekly.sh, console-store.sh) build and freeze what that commit's perf_bench times. The marker is
+`tools/perf_bench/window.zig`'s line starting `pub const console_files = `: where it names `"crane.modes"`
+the commit times the crane (`zig build crane-release perf-bench`, crane and crane.modes frozen), and before,
+the console (`zig build repl-exe perf-bench -Dwpt-runner-release`, repl and repl.modes) - never build.zig's
+`repl-exe` step, which outlives the switch until the console is deleted ([ruling norepl1-4]; a test in
+window.zig pins the line). Read it with `git show <commit>:tools/perf_bench/window.zig | grep '^pub const
+console_files = ' | grep crane.modes`, never `grep -q` under pipefail (lesson
+workflow-grep-q-under-pipefail-kills-the-writer-of-a-long-input.md).
+
+**The step window** (one commit whose perf_bench launches both programs by their file names, both built in
+one mirror):
+
+```bash
+crane-remote.sh --os linux <wN-l> 'zig build repl-exe crane-release perf-bench -j2 -Dwpt-runner-release -Dcpu=baseline --summary line && <freeze step-repl-<sha> (repl, repl.modes, perf_bench) and step-crane-<sha> (crane, crane.modes, perf_bench)>'
+crane-pool.sh queue <server> <wN-l> job --est 90 --note '...' \
+  '<bins>/step-repl-<sha>/perf_bench window --verdict=instructions --same-commit --steps=D,C \
+     --base=<bins>/step-repl-<sha> --base-commit=<sha> --tip=<bins>/step-crane-<sha> --tip-commit=<sha> \
+     --out=<out> --tree-head=<mirror>/tree.head --stop-file=<stop>'
+```
+
+Its out goes into the lane's evidence; its figures into `report.zig` `instrument_steps`.
 
 ## The daily Linux report, Safari's week, and the browsers on the servers
 
