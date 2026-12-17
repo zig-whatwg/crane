@@ -67,7 +67,19 @@ pub const AbortReason = enum {
     canceled_by_beforeunload,
     /// Its navigable went (removed, closed, its Browser ended).
     navigable_gone,
-    /// Refused before its request (a policy, a file: URL from web content).
+    /// A policy refused it before its request, and nothing commits
+    /// ([ruling capi1-13], GitHub #532): the navigation rate limit (HTML
+    /// navigate step 12, "allowed to perform a navigation or history
+    /// update"), a web page's navigation to a file: URL, a frame's
+    /// self-referential navigation. The first two are refused before the
+    /// navigation started: their `aborted` comes with no `started`, and no
+    /// `stopped_loading` follows (HTML's step 12 likewise reports WebDriver
+    /// BiDi "navigation failed" for a navigation BiDi never heard started).
+    /// A policy whose answer is an error document - CSP, frame-ancestors,
+    /// X-Frame-Options, COEP and CORP, mixed content: a network error the
+    /// navigation commits ("create navigation params by fetching") - is
+    /// `ready_to_commit` network_error then `committed`, not an abort; a
+    /// navigation sandboxing refuses (navigate step 6.2) never exists.
     blocked,
 };
 
@@ -154,7 +166,9 @@ pub const Event = union(enum) {
     committed: struct { url: []const u8, document: DocumentRef, mime_type: []const u8, error_page: bool = false, restored: bool = false, kind: CommitKind = .regular },
     /// A same-document navigation updated the URL (CDP navigatedWithinDocument).
     same_document: struct { url: []const u8, kind: SameDocumentKind },
-    /// A started navigation ended without committing (CDP loadingFailed).
+    /// A started navigation ended without committing (CDP loadingFailed) -
+    /// or, `blocked` only, one refused before it started, never reported
+    /// `started` (AbortReason.blocked).
     aborted: struct { reason: AbortReason },
     /// A document's DOMContentLoaded fired (HTML "the end" step 6).
     dom_content_loaded: struct { document: DocumentRef },
@@ -166,8 +180,13 @@ pub const Event = union(enum) {
     stopped_loading,
     /// A navigable was made: a child navigable (parent_id set), or a
     /// top-level traversable (opener_id: its opener's id, null for noopener
-    /// or a host-made one; created_by).
-    navigable_created: struct { parent_id: ?u64 = null, opener_id: ?u64 = null, created_by: CreatedBy = .page },
+    /// or a host-made one; created_by). A page-made traversable's `url` is
+    /// where its first navigation goes - the window open steps' urlRecord, a
+    /// hyperlink's or form's URL - known where "the rules for choosing a
+    /// navigable" make it; "about:blank" when it stays on its initial
+    /// document, and for a host-made one, whose host knows its own (GitHub
+    /// #535). BORROWED for the call.
+    navigable_created: struct { parent_id: ?u64 = null, opener_id: ?u64 = null, created_by: CreatedBy = .page, url: []const u8 = "about:blank" },
     /// A navigable is gone - after its close steps: its documents unloaded
     /// and destroyed. Never sent while the navigable still runs.
     navigable_destroyed,

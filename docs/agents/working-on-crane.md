@@ -153,15 +153,15 @@ merge_gate never counts a run of these kinds from a train.
      ```
      crane-remote.sh --os macos <mirror> 'zig build test -j2 -Dlaunch-seed=random --summary line && zig build test-browser -j2 --summary line && zig build wpt-runner -j2 --summary line && zig build test-verify -j2 -Dverify-files=<a's files>,<b's files> --summary line'
      ```
-   - The release smoke, as one macOS job whose last command is the repl. The job's command:
+   - The release smoke, as one macOS job whose last command is the release crane's dump of the smoke page (AGENTS.md "The release crane runs before every merge"). The job's command:
      ```
-     zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log("ran", 6*7)</script>'
+     zig build crane-release -j2 -Dcpu=apple_m1 --summary line && ./zig-out/bin/crane --dump-dom 'data:text/html,<body><script>document.body.textContent=6*7</script>'
      ```
-     Or, when a Mac's store already holds the train tree's console (`tmp/remote/console-store.sh find <T>` prints a HIT; lane gate3, [rulings gate3-1, gate3-2]), the smoke builds nothing. Its job's whole command is the store's verb, with the train's git tree written out (`git rev-parse <T>^{tree}`; the host has no git):
+     It must print exactly `<html><head></head><body>42</body></html>` after the build. Or, when a Mac's store already holds the train tree's release crane (`tmp/remote/console-store.sh find <T>` prints a HIT whose path ends in `/crane`; lane gate3, [rulings gate3-1, gate3-2]), the smoke builds nothing. Its job's whole command is the store's verb, with the train's git tree written out (`git rev-parse <T>^{tree}`; the host has no git):
      ```
      crane-remote.sh --os macos --wall=15 <mirror> 'bash $HOME/crane-console-store.sh smoke <tree40>'
      ```
-     The verb checks the entry (BUILD_INFO's tree= and zig=, SHA256SUMS, repl.modes ReleaseSafe + apple_m1), runs a clone on the smoke page, and exits with the repl's status. merge_gate counts it only when tree= is exactly the train's git tree. If the job lands on a Mac without the console, it prints `MISS` and exits 1, and that log is no gate. Then `tmp/remote/console-store.sh get <T> <that host> <abs dir>` copies the console into that Mac's store (a Mac with the same toolchain only), and the verb runs again. Or build the smoke as above.
+     The verb checks the entry (BUILD_INFO's tree= and zig=, SHA256SUMS, crane.modes ReleaseSafe + apple_m1), runs a clone's dump of the smoke page, and exits with the crane's status. merge_gate counts it only when tree= is exactly the train's git tree. If the job lands on a Mac without the release crane, it prints `MISS` and exits 1, and that log is no gate. Then `tmp/remote/console-store.sh get <T> <that host> <abs dir> --crane` copies it into that Mac's store (a Mac with the same toolchain only), and the verb runs again. Or build the smoke as above.
    - Merge nothing into main while they run. If main moves past the train, the train stands for nobody: rebuild it on main and run its jobs again.
 5. Copy the train's directory into each member's evidence, for example `cp -R wpt-results/lanes/train-<T10>/evidence wpt-results/lanes/<a>/evidence/train-<T10>`, and the same for b.
 6. Run merge_gate for each member: `merge_gate --lane=<a> --tip=<tipA>`, then b. Each must PASS. Its NOTE line says how the train stands, and the OK lines of the macOS gate, macOS plain verify and the smoke name "the train <T10> (members ...): the tree that merges".

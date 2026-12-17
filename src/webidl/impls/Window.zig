@@ -4102,7 +4102,9 @@ pub fn call_open(this: *runtime.Instance, url: webidl.Opt(runtime.USVString), ta
     const new_noopener = noopener or coop_noopener;
     const new_target = if (coop_noopener) "_blank" else target_str;
     const is_popup = window_features.popup and !new_noopener;
-    const created = try newTopLevelTraversable(instance, new_target, new_noopener, is_popup, this) orelse return null;
+    // Its first navigation goes to urlRecord (step 15.3: about:blank when
+    // null), which the host hears with the traversable made (GitHub #535).
+    const created = try newTopLevelTraversable(instance, new_target, new_noopener, is_popup, this, url_record orelse "about:blank") orelse return null;
     const integration = created.integration;
     // Step 15.2: "Set up browsing context features for targetNavigable's
     // active browsing context given tokenizedFeatures" - the window's
@@ -4197,8 +4199,9 @@ fn popupByName(window: *runtime.Instance, name: []const u8) ?NamedPopup {
 /// about:blank document. The popup is its Browser's (dom.auxiliary_navigables
 /// .Popups), never `window`'s: nothing about the opener's lifetime ends it.
 /// The machinery is HTMLIFrameElement's (dom.auxiliary_navigables).
-/// Null when none can be made.
-fn newTopLevelTraversable(window: *runtime.Instance, target: []const u8, noopener: bool, is_popup: bool, current_window: *runtime.Instance) error{OutOfMemory}!?struct { integration: *html_core.IFrameIntegration, window: *runtime.Instance } {
+/// `first_url` is where its first navigation goes, for the navigation
+/// observer (dom.auxiliary_navigables.create). Null when none can be made.
+fn newTopLevelTraversable(window: *runtime.Instance, target: []const u8, noopener: bool, is_popup: bool, current_window: *runtime.Instance, first_url: []const u8) error{OutOfMemory}!?struct { integration: *html_core.IFrameIntegration, window: *runtime.Instance } {
     const internal = getInternal(window) orelse return null;
     const allocator = internal.allocator;
     const auxiliary_navigables = @import("dom").auxiliary_navigables;
@@ -4223,7 +4226,7 @@ fn newTopLevelTraversable(window: *runtime.Instance, target: []const u8, noopene
     // creator (step 8.7: "given null"): a new policy container - but its
     // opener's origin still (HTMLIFrameElement.createAuxiliaryNavigable says
     // why).
-    const created = auxiliary_navigables.create(allocator, @ptrCast(internal.browsing_context), is_popup, popup_flags, noopener) orelse return null;
+    const created = auxiliary_navigables.create(allocator, @ptrCast(internal.browsing_context), is_popup, popup_flags, noopener, first_url) orelse return null;
     const integration: *html_core.IFrameIntegration = @ptrCast(@alignCast(created.integration));
     const scope = window.ctx.browserScope() orelse {
         integration.deinit();
@@ -4350,7 +4353,7 @@ fn chooseTopLevelTraversable(current_window: *runtime.Instance, target: []const 
     // no features; its user gesture is the window's transient activation.
     notifyWindowOpen(current_window, url, if (coop_noopener) "_blank" else target, .{}, false, noopener or coop_noopener, @import("html").user_activation.hasTransientActivation(current_window));
     if (sandboxingFlagsOfWindow(current_window).auxiliary_navigation) return null;
-    const created = (newTopLevelTraversable(current_window, if (coop_noopener) "_blank" else target, noopener or coop_noopener, false, current_window) catch null) orelse return null;
+    const created = (newTopLevelTraversable(current_window, if (coop_noopener) "_blank" else target, noopener or coop_noopener, false, current_window, url) catch null) orelse return null;
     return .{ .integration = @ptrCast(created.integration), .window = created.window };
 }
 
