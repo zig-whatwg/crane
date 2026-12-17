@@ -4,8 +4,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a bug or a crash
-    url: https://github.com/crane-casa/crane/discussions/categories/bug-reports
-    about: Search the discussions first; if nothing matches, start one in Bug reports. The Crane team opens the issue and links it to your discussion.
+    url: https://github.com/crane-casa/crane/discussions/categories/bugs
+    about: Search the discussions first; if nothing matches, start one in Bugs. The Crane team opens the issue and links it to your discussion.
   - name: Request a feature
     url: https://github.com/crane-casa/crane/discussions/categories/ideas
     about: Search the discussions first; if nothing matches, start one in Ideas. The Crane team opens the issue and links it to your discussion.

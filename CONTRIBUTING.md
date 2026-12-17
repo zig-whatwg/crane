@@ -19,7 +19,7 @@ Crane team opens the issues, and Crane does not accept pull requests.
      on the issue, or in the [nightlies](README.md#install) when no release
      has it yet: upgrade, or try a nightly.
 2. **Nothing matches: start a discussion** in
-   [Bug reports](https://github.com/crane-casa/crane/discussions/categories/bug-reports).
+   [Bugs](https://github.com/crane-casa/crane/discussions/categories/bugs).
    Its form asks for:
    - what `crane --version` prints;
    - your operating system and architecture;
