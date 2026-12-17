@@ -6179,6 +6179,7 @@ fn commitInRealm(integration: *IFrameIntegration, record: *Navigation, response:
         return;
     };
     attachDocument(integration, document_state, response.is_network_error);
+    recordUnkeepableResponse(integration, record, response, final_url);
     restorePersistedState(integration);
     // A push cleared the traversable's forward session history, other
     // navigables' entries with it: their navigation APIs dispose of them.
@@ -9599,17 +9600,64 @@ const KeptDocument = struct {
 /// events.html "unload": PASS in Chrome 155 and Safari 27, PRECONDITION_FAILED
 /// in Firefox 158 and Edge 155, wpt.fyi 23b0b89b1a) - its unload event never
 /// fires (step 12: salvageable).
+///
+/// A top-level page the cache does not keep says why (HTML "make document
+/// unsalvageable": its not restored reasons, which the document a traversal
+/// back makes reports): "non-trivial-browsing-context-group" for an opener
+/// or another top-level page in its group, "masked" for a cache turned off
+/// or an internal refusal - Chrome masks kBackForwardCacheDisabled - and its
+/// response's own reasons, recorded at its commit (`recordUnkeepableResponse`).
+/// Every exit said nothing before ([ruling bfh1-11]).
 fn mayKeepInBfcache(integration: *IFrameIntegration, document: *runtime.Instance) bool {
     if (integration.iframe_element != null) return false;
     const bc = integration.browsing_context orelse return false;
     if (bc.parent != null or bc.is_closed or bc.orphaned) return false;
-    if (bc.opener != null and !bc.disowned) return false;
-    if (!aloneInGroup(bc)) return false;
-    const realm = navigableContext(integration) orelse return false;
-    if (!dom_module.bfcache.cacheEnabled(realm)) return false;
-    const history = bc.joint_history orelse return false;
-    const state = history.documentStateOf(@ptrCast(document)) orelse return false;
-    return history.keepableResponse(state);
+    if ((bc.opener != null and !bc.disowned) or !aloneInGroup(bc)) return refuse(document, .non_trivial_browsing_context_group);
+    const realm = navigableContext(integration) orelse return refuse(document, .masked);
+    if (!dom_module.bfcache.cacheEnabled(realm)) return refuse(document, .masked);
+    const history = bc.joint_history orelse return refuse(document, .masked);
+    const state = history.documentStateOf(@ptrCast(document)) orelse return refuse(document, .masked);
+    if (history.keepableResponse(state)) return true;
+    // Its response's reason was recorded at its commit; a document no
+    // commit recorded one for (the embedder's own) says "masked".
+    if (dom_module.bfcache.blockingDetails(document).len == 0) dom_module.bfcache.makeUnsalvageable(document, .masked);
+    return false;
+}
+
+/// `document` is not kept, for `reason` (HTML "make document unsalvageable"):
+/// false.
+fn refuse(document: *runtime.Instance, reason: dom_module.bfcache.Reason) bool {
+    dom_module.bfcache.makeUnsalvageable(document, reason);
+    return false;
+}
+
+/// The reason the back/forward cache can never keep the top-level document
+/// `response` made for `record` - HTML's reasons for a response
+/// (specs/whatwg/html.md, "nrr-details-reason"): a network error's error
+/// page ("navigation-failure"), a request that was not a GET
+/// ("request-method-not-get"), a response whose URL is not HTTP(S)
+/// ("response-scheme-not-http-or-https"); a srcdoc or javascript: URL
+/// document "masked". Null: keepable (`keepableResponse`). A non-OK status
+/// is no reason: such a page is kept (the integrator's ruling of
+/// 2026-11-18), so "response-status-not-ok" is never reported.
+fn unkeepableResponseReason(record: *const Navigation, response: *const navigation_fetch.NavigationFetchResult, final_url: []const u8) ?dom_module.bfcache.Reason {
+    if (response.is_network_error) return .navigation_failure;
+    if (record.post_body != null) return .request_method_not_get;
+    if (record.srcdoc != null or record.javascript_url != null) return .masked;
+    const scheme = navigate_steps.schemeOf(final_url);
+    if (!std.mem.eql(u8, scheme, "http") and !std.mem.eql(u8, scheme, "https")) return .response_scheme_not_http_or_https;
+    return null;
+}
+
+/// The committed top-level document's reason never to be kept, recorded now
+/// that it exists (its not restored reasons), when its response gives one.
+fn recordUnkeepableResponse(integration: *IFrameIntegration, record: *const Navigation, response: *const navigation_fetch.NavigationFetchResult, final_url: []const u8) void {
+    if (integration.iframe_element != null) return;
+    const bc = integration.browsing_context orelse return;
+    if (bc.parent != null) return;
+    const reason = unkeepableResponseReason(record, response, final_url) orelse return;
+    const document: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveDocument() orelse return));
+    dom_module.bfcache.makeUnsalvageable(document, reason);
 }
 
 /// Whether `bc`, a top-level browsing context, is the only top-level one
