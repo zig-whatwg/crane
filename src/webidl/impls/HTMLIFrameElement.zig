@@ -10217,6 +10217,17 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
     // Step 9: "reactivate" - its tasks and timers resume, then pageshow.
     dom_module.bfcache.reactivate(&page);
     record.destroy();
+    // The navigable is done loading - the restored document's load ran when
+    // it first loaded - unless a navigation its pageshow listeners started
+    // is under way: the navigation observer's stopped_loading (CDP
+    // frameStoppedLoading, the C API's STOPPED_LOADING), as a document's
+    // load end reports it (Document "completely finish loading"). A restore
+    // reported none: a host waiting for its tab to stop loading after a
+    // traversal back waited for ever once host pages were restored too
+    // (tests/c_abi tabs_traverse_history; lane bfh1).
+    if (integration.state != .discarded and integration.ongoing_navigation == .none) {
+        if (bc.navigables) |list| observer.notify(list, .{ .navigable_id = bc.id, .event = .stopped_loading });
+    }
     return true;
 }
 
