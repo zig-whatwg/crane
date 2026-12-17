@@ -698,6 +698,7 @@ fn createNavigationDocument(
     // Step 17, once the document is its window's - its URL, which the
     // header's URL is parsed against, is the navigation's from then on.
     giveRefresh(document_instance, browsing_ctx_ptr);
+    giveRobotsTag(document_instance, browsing_ctx_ptr);
     // The navigable already owns this document.
     wrapInOwnRealm(document_instance);
     return document_instance;
@@ -992,7 +993,46 @@ pub const NavigateOptions = struct {
     /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
     /// Null: typed for a "browser UI" navigation, as the address bar's.
     page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
+    /// A host's own navigation (user involvement "browser UI") may add
+    /// headers to its request alone (dom.top_level_traversables
+    /// .NavigateOptions.request_headers; GitHub #465). BORROWED for the call:
+    /// the record keeps its own copy.
+    request_headers: []const RequestHeader = &.{},
 };
+
+/// One header a host adds to its navigation's request: fetch's name/value
+/// pair.
+const RequestHeader = fetch_mod.algorithms.http_fetch.ExtraHeader;
+
+/// `headers`, names and values copied: OWNED by `allocator`
+/// (`freeRequestHeaders`).
+fn copyRequestHeaders(allocator: std.mem.Allocator, headers: []const RequestHeader) std.mem.Allocator.Error![]RequestHeader {
+    const copy = try allocator.alloc(RequestHeader, headers.len);
+    var made: usize = 0;
+    errdefer {
+        freeRequestHeaderStrings(allocator, copy[0..made]);
+        allocator.free(copy);
+    }
+    for (headers, copy) |header, *to| {
+        const name = try allocator.dupe(u8, header.name);
+        errdefer allocator.free(name);
+        to.* = .{ .name = name, .value = try allocator.dupe(u8, header.value) };
+        made += 1;
+    }
+    return copy;
+}
+
+fn freeRequestHeaderStrings(allocator: std.mem.Allocator, headers: []const RequestHeader) void {
+    for (headers) |header| {
+        allocator.free(header.name);
+        allocator.free(header.value);
+    }
+}
+
+fn freeRequestHeaders(allocator: std.mem.Allocator, headers: []RequestHeader) void {
+    freeRequestHeaderStrings(allocator, headers);
+    allocator.free(headers);
+}
 
 /// Where a traversal's population reports its end: the traversable's
 /// Browser's list (it outlives every browsing context on it, and so every
@@ -1101,6 +1141,11 @@ const Navigation = struct {
     /// referrer" for the source document): its URL, or null for no
     /// referrer. Owned.
     referrer: ?[]u8 = null,
+    /// A host's own request headers for this navigation alone
+    /// (NavigateOptions.request_headers): set on its request and kept
+    /// through its redirects. Owned (`copyRequestHeaders`), freed with the
+    /// record on every way the navigation ends.
+    request_headers: ?[]RequestHeader = null,
     /// The user navigated from the browser's UI (userInvolvement "browser
     /// UI"), which no self-referential URL bound applies to.
     browser_initiated: bool = false,
@@ -1289,6 +1334,7 @@ const Navigation = struct {
         if (self.initiator_origin) |record| record.release();
         if (self.request_origin) |o| self.allocator.free(o);
         if (self.referrer) |r| self.allocator.free(r);
+        if (self.request_headers) |headers| freeRequestHeaders(self.allocator, headers);
         if (self.initiator_policy_container) |*container| container.deinit();
         if (self.javascript_policy_container) |*container| container.deinit();
         if (self.traversal_policy_container) |*container| container.deinit();
@@ -1511,6 +1557,19 @@ fn endNavigation(list: ?*Navigables, id: u64) void {
     record.destroy();
 }
 
+/// End navigation `id` for `reason`, which its observer hears if it ends
+/// uncommitted - unless a step before named one (a canceled beforeunload).
+/// The step that replaces a navigation knows why; the record's end can no
+/// longer tell (GitHub #531: "set the ongoing navigation" ends the replaced
+/// record before its step 3 sets the new value, so a record ending there
+/// found itself still ongoing and was reported stopped, superseded or not).
+fn endNavigationFor(list: ?*Navigables, id: u64, reason: observer.AbortReason) void {
+    const navigations = list orelse return;
+    const record: *Navigation = @ptrCast(@alignCast(navigations.takeNavigation(id) orelse return));
+    if (record.abort_reason == null) record.abort_reason = reason;
+    record.destroy();
+}
+
 /// A navigation's handle for a holder that keeps only its ID - an event-loop
 /// task, the navigation fetch's client, a streamed body's holder: the
 /// Browser's navigations and the ID, looked up there each time, so a
@@ -1605,6 +1664,16 @@ fn clientTicketOf(f: *const fetch_mod.algorithms.AsyncFetch) ?*Ticket {
 /// ends here - the spec lets it notice at its next step; ending it now also
 /// cancels its fetch.
 fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.OngoingNavigation) void {
+    // The navigation in flight ends because `value` replaces it: a
+    // navigation or a traversal supersedes it, null stops it ("stop
+    // loading"; a canceled beforeunload names its own reason first).
+    replaceOngoingNavigation(integration, value, if (value == .none) .stopped else .superseded);
+}
+
+/// HTML "set the ongoing navigation" for `navigable` to `value`, the
+/// navigation in flight ending for `reason` (html_core.navigation.observer's
+/// AbortReason: why the replacing step runs).
+fn replaceOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.OngoingNavigation, reason: observer.AbortReason) void {
     // Step 1: "If navigable's ongoing navigation is equal to newValue, then return."
     if (integration.ongoing_navigation.eql(value)) return;
     // Step 2: "Inform the navigation API about aborting navigation given
@@ -1634,11 +1703,11 @@ fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.O
             // (The kept javascript: URL ends with its task - run, or dropped
             // unrun (Ticket.dropJavascriptTask) - or with its navigable
             // (endNavigationsOf).)
-            if (!queued_javascript and !committing) endNavigation(integration.navigables, old);
+            if (!queued_javascript and !committing) endNavigationFor(integration.navigables, old, reason);
         },
         // A traversal's population (its navigable going, or "stop" - which
         // only a navigation ID's reaches).
-        .traversal => if (integration.traversal_navigation != 0) endNavigation(integration.navigables, integration.traversal_navigation),
+        .traversal => if (integration.traversal_navigation != 0) endNavigationFor(integration.navigables, integration.traversal_navigation, reason),
         .none => {},
     }
     integration.traversal_navigation = 0;
@@ -1646,12 +1715,21 @@ fn setOngoingNavigation(integration: *IFrameIntegration, value: navigate_steps.O
     integration.ongoing_navigation = value;
 }
 
-/// IFrameIntegration's abandon hook: the navigable is going (or, for a
-/// traversal restored from the back/forward cache, its active document is),
-/// and so is every navigation of it (`endNavigationsOf`).
+/// IFrameIntegration's abandon hook: the navigable is going, and so is
+/// every navigation of it (`endNavigationsOf`) - each one its observer
+/// hears of ends navigable_gone.
 fn abandonNavigationsOf(integration: *IFrameIntegration) void {
-    setOngoingNavigation(integration, .none);
-    endNavigationsOf(integration);
+    endAllNavigationsOf(integration, .navigable_gone);
+}
+
+/// Every navigation of `integration` ends for `reason`: the one in flight,
+/// through "set the ongoing navigation" to null, then the kinds recorded
+/// past it (`endNavigationsOf`). Its navigable going (`abandonNavigationsOf`),
+/// or its active document, for a traversal restored from the back/forward
+/// cache, which supersedes them (`restoreFromBfcache`).
+fn endAllNavigationsOf(integration: *IFrameIntegration, reason: observer.AbortReason) void {
+    replaceOngoingNavigation(integration, .none, reason);
+    endNavigationsOf(integration, reason);
 }
 
 /// Every navigation of `integration` still recorded ends with its navigable:
@@ -1682,7 +1760,7 @@ fn abandonNavigationsOf(integration: *IFrameIntegration) void {
 /// (nsJSChannel::AsyncOpen -> loadGroup->AddRequest,
 /// dom/jsurl/nsJSProtocolHandler.cpp), cancelled with the docshell's loads.
 /// (Read, not copied: LGPL and MPL.)
-fn endNavigationsOf(integration: *IFrameIntegration) void {
+fn endNavigationsOf(integration: *IFrameIntegration, reason: observer.AbortReason) void {
     const list = integration.navigables orelse return;
     var ids: [8]u64 = undefined;
     while (true) {
@@ -1696,7 +1774,7 @@ fn endNavigationsOf(integration: *IFrameIntegration) void {
             if (count == ids.len) break;
         }
         if (count == 0) return;
-        for (ids[0..count]) |id| endNavigation(list, id);
+        for (ids[0..count]) |id| endNavigationFor(list, id, reason);
     }
 }
 
@@ -1704,11 +1782,13 @@ fn endNavigationsOf(integration: *IFrameIntegration) void {
 /// flight - an ID's, or a traversal's population - ends, and the navigation
 /// API is not informed ("apply the history step" 8.3 replaces it directly;
 /// a traversal's population replacing another's, as a coalesced delta
-/// traversal does, the same).
+/// traversal does, the same). A navigation ID's is superseded: a traversal
+/// replaces it (step 8.3.4), or a traversal's or reload's population
+/// (navigate step 19).
 fn endOngoingNavigationOf(integration: *IFrameIntegration) void {
     switch (integration.ongoing_navigation) {
         // A queued commit is mature (see setOngoingNavigation).
-        .id => |old| if (if (navigationById(integration.navigables, old)) |record| !record.committing else true) endNavigation(integration.navigables, old),
+        .id => |old| if (if (navigationById(integration.navigables, old)) |record| !record.committing else true) endNavigationFor(integration.navigables, old, .superseded),
         .traversal => if (integration.traversal_navigation != 0) endNavigation(integration.navigables, integration.traversal_navigation),
         .none => {},
     }
@@ -2032,6 +2112,11 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     if (options.traversal_entry == 0 and options.user_involvement != .browser_ui and
         source != null and source.?.sandbox_blocked) return;
 
+    // Step 7: "Let navigationId be the result of generating a random UUID" -
+    // here a number - before the steps that may refuse the navigation
+    // (step 12 reports it refused, by this id).
+    const id = next_navigation_id.fetchAdd(1, .monotonic);
+
     // Step 9: "If navigable's active document's unload counter is greater
     // than 0, then ... return."
     if (active) |doc| {
@@ -2057,8 +2142,12 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // update returns blocked, then ... return." Not for the navigations the
     // engine starts itself - an element's insertion, a traversal, the
     // browser's UI - which Blink's limiter does not count either.
+    // The step invokes WebDriver BiDi navigation failed (status
+    // "canceled") with navigationId before any navigation started (step
+    // 18): the observer hears it aborted, blocked, with no `started`
+    // ([ruling capi1-13], GitHub #532).
     if (!options.initial_insertion and options.traversal_entry == 0 and options.user_involvement != .browser_ui) {
-        if (!browsing_context.allowedToNavigateOrUpdateHistory()) return;
+        if (!browsing_context.allowedToNavigateOrUpdateHistory()) return reportBlockedBeforeStart(integration, id);
     }
 
     // The navigable's session history has its current entry before anything
@@ -2132,9 +2221,8 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     const first_navigation = integration.first_navigation_pending and !navigate_steps.isJavascript(url);
     if (!navigate_steps.isJavascript(url)) integration.first_navigation_pending = false;
 
-    // Step 7's navigation ID, and step 19: set the ongoing navigation - which
-    // ends any earlier one.
-    const id = next_navigation_id.fetchAdd(1, .monotonic);
+    // Step 19: set the ongoing navigation - which ends any earlier one - to
+    // step 7's navigation ID.
     if (options.traversal_entry != 0) {
         // A traversal's (or reload's) navigation: "apply the history step"
         // sets the navigable's ongoing navigation itself - not through "set
@@ -2240,6 +2328,11 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     if (source == null and options.referrer_document == null) if (options.referrer_url) |referrer| {
         record.referrer = allocator.dupe(u8, referrer) catch null;
     };
+    // A host's own request headers, for this navigation's request alone
+    // ([rulings md1-9 G5, md1-12]): the record's copy, freed with it.
+    if (options.user_involvement == .browser_ui and options.request_headers.len > 0) {
+        record.request_headers = copyRequestHeaders(allocator, options.request_headers) catch null;
+    }
     // Step 2's source snapshot params, as the record keeps them: its source
     // policy container a clone of sourceDocument's policy container.
     if (source) |snapshot| {
@@ -2467,6 +2560,10 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
                 if (isOngoing(integration, id)) integration.ongoing_navigation = .none;
                 endNavigation(list, id);
                 endLoadDelay(integration);
+                // Refused before it started: the observer hears it blocked
+                // ([ruling capi1-13], GitHub #532), before the navigation API
+                // runs script.
+                reportBlockedBeforeStart(integration, id);
                 if (integration.browsing_context.?.getActiveWindow()) |window| dom_module.navigation_api.informAboutAbortingNavigation(@ptrCast(@alignCast(window)));
                 return;
             }
@@ -3291,6 +3388,7 @@ fn startFetch(record: *Navigation) void {
             .user_activation = record.has_transient_activation,
             // The tab's user agent override, which the request copies.
             .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+            .request_headers = record.request_headers orelse &.{},
             // Step 3: redirect mode "manual" - the navigation follows each
             // redirect itself (step 21, `followManualRedirect`), so every
             // hop's request goes through main fetch and Handle Fetch.
@@ -3455,6 +3553,7 @@ fn startFetch(record: *Navigation) void {
             .blob_url_store = blobURLStoreOf(record.integration),
             .blob_storage_key = blob_storage_key,
             .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+            .request_headers = record.request_headers orelse &.{},
             .referrer = record.referrer,
             .referrer_policy = record.referrer_policy,
             .policy_container = if (record.initiator_policy_container) |*container| container else null,
@@ -3533,6 +3632,7 @@ fn fetchResourceWithoutNetwork(record: *Navigation) void {
         .redirect = .follow,
         .network = if (observed) networkOf(record.integration) else null,
         .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+        .request_headers = record.request_headers orelse &.{},
         .referrer = record.referrer,
         .referrer_policy = record.referrer_policy,
         .policy_container = if (record.initiator_policy_container) |*container| container else null,
@@ -3589,8 +3689,23 @@ fn cancelSelfReferential(record: *Navigation) void {
     const integration = record.integration;
     log.debug("[navigation] canceled a self-referential frame navigation to {s}", .{record.url});
     if (isOngoing(integration, record.id)) integration.ongoing_navigation = .none;
-    endNavigation(record.navigables, record.id);
+    // A policy refused it before its request: blocked ([ruling capi1-13],
+    // GitHub #532), after its `started`.
+    endNavigationFor(record.navigables, record.id, .blocked);
     endLoadDelay(integration);
+}
+
+/// html_core.navigation.observer: navigation `id` of `integration` was
+/// refused before it started - by navigate step 12's "allowed to perform a
+/// navigation or history update", or as a web page's navigation to a file:
+/// URL - so the observer, which never heard it started, hears it aborted,
+/// blocked, and nothing more: its navigable never started loading, so no
+/// `stopped_loading` follows. HTML's own precedent: step 12 invokes
+/// WebDriver BiDi navigation failed for a navigation BiDi never heard
+/// started (step 18) ([ruling capi1-13], GitHub #532).
+fn reportBlockedBeforeStart(integration: *IFrameIntegration, id: u64) void {
+    const bc = integration.browsing_context orelse return;
+    observer.notify(integration.navigables, .{ .navigable_id = bc.id, .navigation_id = id, .event = .{ .aborted = .{ .reason = .blocked } } });
 }
 
 /// A response made of `html`, as a fetch would have answered it.
@@ -4420,6 +4535,10 @@ fn reportReadyToCommit(record: *const Navigation, response: *const navigation_fe
                     .download => "net::ERR_ABORTED",
                     else => "",
                 },
+                // The external software's hand-off: a download's whole body
+                // (committed whole, so arrived), for a host that is that
+                // software ([ruling md1-11]).
+                .body = if (outcome == .download) response.body orelse "" else "",
             },
         },
     });
@@ -4714,6 +4833,9 @@ fn commitAfterFinalize(integration: *IFrameIntegration, record: *Navigation, wai
     // Step 17: the response's Refresh header.
     integration.setNextRefresh(if (response.headers) |h| h.get("refresh") else null);
     defer integration.setNextRefresh(null);
+    // And its X-Robots-Tag, a crawl signal the document keeps (#465).
+    integration.setNextRobotsTag(if (response.headers) |h| h.get("x-robots-tag") else null);
+    defer integration.setNextRobotsTag(null);
     integration.next_last_modified = response.last_modified;
     defer integration.next_last_modified = null;
     commitNavigation(integration, record, response);
@@ -5793,6 +5915,16 @@ fn giveRefresh(document: *runtime.Instance, browsing_context: *html_core.Browsin
     const integration = integrationOfBrowsingContext(browsing_context) orelse return;
     const value = integration.next_refresh orelse return;
     document_lifecycle.declarativeRefresh(document, value, null);
+}
+
+/// The response's `X-Robots-Tag`, which the document keeps for its host
+/// (dom.document_rare_data.robots_tag): not the HTML standard's, a crawl
+/// signal of GitHub #465's page record, taken where step 17 takes the
+/// Refresh header.
+fn giveRobotsTag(document: *runtime.Instance, browsing_context: *html_core.BrowsingContext) void {
+    const integration = integrationOfBrowsingContext(browsing_context) orelse return;
+    const value = integration.next_robots_tag orelse return;
+    dom_module.document_rare_data.setRobotsTag(document, value) catch {};
 }
 
 /// `document`'s document base URL, serialized, owned by `allocator`; null
@@ -8083,6 +8215,7 @@ fn navigateFromIntegration(integration: *IFrameIntegration, url: []const u8, req
         .referrer_url = request.referrer_url,
         .started_navigation_id = request.started_navigation_id,
         .page_transition = request.page_transition,
+        .request_headers = request.request_headers,
     });
 }
 
@@ -9895,8 +10028,8 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
     // Script runs below (pageswap, pagehide): the integration stays.
     integration.busy += 1;
     defer finishBusy(integration);
-    // The traversal replaces any navigation in flight.
-    abandonNavigationsOf(integration);
+    // The traversal replaces any navigation in flight: superseded.
+    endAllNavigationsOf(integration, .superseded);
     integration.ongoing_navigation = .none;
 
     // "Deactivate a document for a cross-document navigation": pageswap,
@@ -10188,6 +10321,7 @@ fn createAuxiliaryNavigable(
     is_popup: bool,
     popup_sandboxing_flags: SandboxingFlagSet,
     noopener: bool,
+    first_url: []const u8,
 ) ?dom_module.auxiliary_navigables.Created {
     const opener_bc: *html_core.BrowsingContext = @ptrCast(@alignCast(opener_bc_ptr));
     // The entry global's realm, whose script called open(), is the new
@@ -10251,10 +10385,12 @@ fn createAuxiliaryNavigable(
     // for its tab (HTML 6.2).
     initialSystemVisibility(opener_realm, browsing_context);
     // The Browser's navigation observer: a top-level traversable the page
-    // made, with its opener unless noopener.
+    // made, with its opener unless noopener, and where its first navigation
+    // goes.
     observer.notify(browsing_context.navigables, .{ .navigable_id = browsing_context.id, .event = .{ .navigable_created = .{
         .opener_id = if (noopener) null else opener_bc.id,
         .created_by = .page,
+        .url = first_url,
     } } });
     // A noopener popup is "created given null" opener: "create a new
     // top-level browsing context and document" step 1 makes it in a new
@@ -10412,6 +10548,7 @@ fn navigateHostTraversable(record: *anyopaque, url: []const u8, options: dom_mod
         .referrer_policy = options.referrer_policy,
         .started_navigation_id = options.started_navigation_id,
         .page_transition = options.transition,
+        .request_headers = options.request_headers,
     });
 }
 

@@ -110,7 +110,13 @@ typedef enum {
     CRANE_EVENT_NAVIGATION_COMMITTED = 7,     /* url; extra: MIME type;
                                                  detail: CRANE_COMMITTED_* bits */
     CRANE_EVENT_NAVIGATION_SAME_DOCUMENT = 8, /* url; detail: crane_same_document_kind */
-    CRANE_EVENT_NAVIGATION_ABORTED = 9,       /* detail: crane_abort_reason */
+    CRANE_EVENT_NAVIGATION_ABORTED = 9,       /* ended without committing; detail:
+                                                 crane_abort_reason. Follows the
+                                                 navigation's STARTED, except
+                                                 CRANE_ABORT_BLOCKED, which may come
+                                                 with no STARTED (and no
+                                                 STOPPED_LOADING) for a navigation
+                                                 refused before it started */
     CRANE_EVENT_DOM_CONTENT_LOADED = 10,
     CRANE_EVENT_LOAD = 11,
     CRANE_EVENT_STOPPED_LOADING = 12,
@@ -151,11 +157,18 @@ typedef enum {
     CRANE_SAME_DOCUMENT_INTERCEPT = 4
 } crane_same_document_kind;
 typedef enum {
-    CRANE_ABORT_SUPERSEDED = 0,
-    CRANE_ABORT_STOPPED = 1,
+    CRANE_ABORT_SUPERSEDED = 0,              /* a later navigation or a traversal replaced it */
+    CRANE_ABORT_STOPPED = 1,                 /* stopped (window.stop(), the embedder) */
     CRANE_ABORT_CANCELED_BY_BEFOREUNLOAD = 2,
-    CRANE_ABORT_NAVIGABLE_GONE = 3,
-    CRANE_ABORT_BLOCKED = 4
+    CRANE_ABORT_NAVIGABLE_GONE = 3,          /* its tab or frame went */
+    CRANE_ABORT_BLOCKED = 4                  /* a policy refused it before its request,
+                                                and nothing commits: the navigation
+                                                rate limit, a web page's file: URL
+                                                (both before STARTED), a frame's
+                                                self-referential navigation. A
+                                                policy that answers with an error
+                                                page (CSP, frame-ancestors) is
+                                                READY network error + COMMITTED */
 } crane_abort_reason;
 typedef enum {
     CRANE_DIALOG_ALERT = 0,

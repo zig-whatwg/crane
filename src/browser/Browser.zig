@@ -310,6 +310,11 @@ pub const Browser = struct {
     /// The open tabs the host has been told of (`tab_created`), so that
     /// each is told gone (`tab_destroyed`) exactly once.
     known_tabs: std.ArrayListUnmanaged(TabId) = .empty,
+    /// The URL `createTab` is about to navigate the tab it is making to,
+    /// for the call that makes it: the host hears its `tab_created` as the
+    /// traversable is made, at about:blank, before that navigation starts
+    /// (GitHub #535). BORROWED from `createTab`; null outside it.
+    creating_tab_url: ?[]const u8 = null,
     /// Every tab a page opens from now on starts paused
     /// (`holdTabsOpenedByPages`; CDP Target.setAutoAttach
     /// {waitForDebuggerOnStart}).
@@ -1474,7 +1479,19 @@ pub const Browser = struct {
         /// "Subframe navigations get their transition type from the
         /// renderer", PageHandler::Navigate).
         transition: ?PageTransition = null,
+        /// Headers the host adds to this navigation's request alone - kept
+        /// through its redirects, never on its document's later requests -
+        /// each replacing a same-name header before main fetch adds its
+        /// defaults: Chrome's LoadURLParams.extra_headers, Gecko's
+        /// LoadURIOptions.headers, WebKit's loadRequest with an
+        /// NSURLRequest's headers (GitHub #465's --html-markdown-negotiate;
+        /// [rulings md1-9 G5, md1-12]). BORROWED for the call.
+        request_headers: []const RequestHeader = &.{},
     };
+
+    /// One header of a navigation's own (`request_headers`): fetch's
+    /// name/value pair.
+    pub const RequestHeader = @import("dom").top_level_traversables.RequestHeader;
 
     /// Chrome's page transition of a history step, as the browser records
     /// it (joint_history.NavigationEntryRecord.Transition: user agent data,
@@ -1497,7 +1514,7 @@ pub const Browser = struct {
         const serialized = serializedUrl(self.allocator, url) orelse return error.InvalidUrl;
         defer self.allocator.free(serialized);
         if (bc.parent == null) if (self.hostContextOf(bc)) |ctx| {
-            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition });
+            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition, .request_headers = options.request_headers });
         };
         const integration = integrationOf(bc) orelse return error.NoSuchTab;
         var started: u64 = 0;
@@ -1507,6 +1524,7 @@ pub const Browser = struct {
             .referrer_policy = options.referrer_policy,
             .started_navigation_id = &started,
             .page_transition = if (bc.parent == null) options.transition else null,
+            .request_headers = options.request_headers,
         });
         return started;
     }
@@ -1786,6 +1804,10 @@ pub const Browser = struct {
         /// CreateNewTarget, NavigateParams(..., PAGE_TRANSITION_AUTO_TOPLEVEL)).
         /// Null: typed, as the address bar's.
         transition: ?PageTransition = null,
+        /// Headers for its first navigation's request alone
+        /// (`NavigateNavigableOptions.request_headers`). BORROWED for the
+        /// call.
+        request_headers: []const RequestHeader = &.{},
     };
 
     pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
@@ -1810,6 +1832,12 @@ pub const Browser = struct {
         // background starts without it.
         const foreground = !options.background or self.active_tab == null;
         self.newTabsFocused(foreground);
+        // Its tab_created names where its first navigation goes: the URL
+        // navigated to below, or about:blank for a tab that stays on its
+        // initial document - a restored one waits on the host's own
+        // reload, navigation or traversal.
+        self.creating_tab_url = if (options.restore != null) "about:blank" else serialized;
+        defer self.creating_tab_url = null;
         // A reserved id goes to the first browsing context made here: the
         // tab's top-level one, which its first Window makes.
         const navigables = if (options.reserved_id != null) try self.scope.table(.navigables, html_mod.Navigables) else null;
@@ -1853,7 +1881,7 @@ pub const Browser = struct {
             return id;
         }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
-        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition });
+        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition, .request_headers = options.request_headers });
         return id;
     }
 
@@ -2423,6 +2451,13 @@ pub const Browser = struct {
                 if (created.created_by == .page and self.hold_page_tabs and self.pausedIndex(id) == null) {
                     self.paused_tabs.append(self.allocator, id) catch {};
                 }
+                // Where its first navigation goes: a page's popup's is the
+                // milestone's (the open steps know it), the host's own tab's
+                // createTab's.
+                const first_url = switch (created.created_by) {
+                    .host => self.creating_tab_url orelse created.url,
+                    .page => created.url,
+                };
                 self.listeners.emit(.{ .tab_created = .{
                     .tab = id,
                     .opener = created.opener_id,
@@ -2430,6 +2465,7 @@ pub const Browser = struct {
                         .host => .host,
                         .page => .page,
                     },
+                    .url = first_url,
                 } });
             },
             .navigable_destroyed => if (self.forgetKnownTab(id)) {

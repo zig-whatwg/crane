@@ -182,7 +182,7 @@ pub const usage =
     \\  --smoke-crash            crash on purpose: the crash banner, and an entry in the
     \\                           crash log (README "Crash reports")
     \\
-    \\Dump the page and exit (the HTML engine's dumps; waits for load, at most --timeout):
+    \\Dump the page and exit (the HTML engine's dumps; several URLs each in a tab of their own):
     \\  --html-dump=<formats>         html, markdown and/or links (JSON lines), comma-separated,
     \\                                in that order, from one page load
     \\  --dump-dom                    Chrome's spelling of --html-dump=html
@@ -193,6 +193,18 @@ pub const usage =
     \\  --html-markdown-images=keep|alt|none
     \\  --html-markdown-front-matter  a YAML header: title, url, canonical, lang, description
     \\  --html-with-frames            frames' documents too: inline in the Markdown, their links
+    \\  --html-markdown-alternate     the page's own Markdown version (<link rel=alternate
+    \\                                type=text/markdown>) as served, when it loads as
+    \\                                text/markdown or text/plain
+    \\  --html-markdown-negotiate     ask each page's navigation for Markdown first (Accept:
+    \\                                text/markdown, ...); a text/markdown answer as served
+    \\  --wait-until=load|domcontentloaded
+    \\                                what each page waits for before its dump (default load);
+    \\                                at most --timeout, then what is there is dumped
+    \\  --wait-selector=<css>         and until an element matches
+    \\  --json                        one JSON object per URL: url, status, error, timed_out,
+    \\                                the page's crawl signals and each dump
+    \\  --fail-on-http-error          exit 1 when a page's status is 400 or above (still dumped)
     \\
     \\Remote debugging (Chrome's switches; the console then reads no input and runs
     \\until Browser.close, the pipe's end, or a signal):

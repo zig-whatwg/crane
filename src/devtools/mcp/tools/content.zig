@@ -133,7 +133,7 @@ fn listPageLinks(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response
         const kind = record.object.get("kind") orelse continue;
         if (kind != .string) continue;
         if (std.mem.eql(u8, kind.string, "page")) {
-            for ([_][]const u8{ "url", "status", "canonical", "robots", "lang" }) |key| {
+            for ([_][]const u8{ "url", "status", "canonical", "robots", "x_robots_tag", "lang" }) |key| {
                 if (record.object.get(key)) |v| try structured.put(a, key, v);
             }
         } else if (std.mem.eql(u8, kind.string, "link")) {

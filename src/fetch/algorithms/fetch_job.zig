@@ -217,6 +217,14 @@ pub const FetchJob = struct {
     /// The client takes the response with its whole body (AsyncFetch.start):
     /// only such a response is kept for the document.
     keeps_whole_body: bool = false,
+    /// The driver can wait for a preloaded response candidate still pending
+    /// (the `.document_resource` step): AsyncFetch's can, on the event loop
+    /// that brings the candidate's response; the blocking driver (fetch.zig:
+    /// a synchronous XHR) cannot, since nothing on its thread runs until it
+    /// returns. Fetch step 11 tells the document's route (`Route.consume`).
+    /// False unless the driver says it can: a driver that cannot wait is the
+    /// answer that never hangs.
+    can_wait_for_document_resource: bool = false,
     /// The entry this fetch filled was upgraded to render-blocking before it
     /// was let go (`upgradesRenderBlocking`).
     render_blocking_upgraded: bool = false,
@@ -470,6 +478,16 @@ pub const FetchJob = struct {
             self.params.process_response = callback;
         }
 
+        // Step 11: a preloaded response candidate from the Window client's
+        // document - or, the document keeping nothing that answers it, the
+        // entry this fetch fills for the document. Before steps 12 and 14
+        // add Accept and Accept-Language, as the spec orders them: step 11's
+        // "the unsafe-request flag is not set or request's header list is
+        // empty" reads the headers the caller set, so an XMLHttpRequest with
+        // no author request headers consumes a preload (GH #395:
+        // preload/preload-xhr.html fetched the resource twice).
+        self.consumeDocumentResource();
+
         // Step 12: a request whose header list does not contain `Accept`
         // gets one, before main fetch - and so before a service worker sees
         // the request (fetch-event.https.html "Service Worker headers in the
@@ -531,11 +549,6 @@ pub const FetchJob = struct {
             }
             self.request.header_list.set(header.name, header.value) catch return FetchError.OutOfMemory;
         }
-
-        // Step 11: a preloaded response candidate from the Window client's
-        // document - or, the document keeping nothing that answers it, the
-        // entry this fetch fills for the document.
-        self.consumeDocumentResource();
 
         // The Browser's fetch observer hears the fetch begin (Blink's
         // probe::WillSendRequest), and names it.
@@ -1025,7 +1038,7 @@ pub const FetchJob = struct {
         const route = self.request.document_resources orelse return;
         self.request.document_resources = null;
         if (!document_resources.step11Applies(self.request)) return;
-        if (route.consume(route.context, self.request)) |entry| {
+        if (route.consume(route.context, self.request, self.can_wait_for_document_resource)) |entry| {
             self.document_entry = entry;
             return;
         }
@@ -1061,6 +1074,9 @@ pub const FetchJob = struct {
 
     /// The `.document_resource` step, for a driver that cannot wait (the
     /// blocking fetch): the candidate is let go, and the request is fetched.
+    /// Fetch step 11 told the route it cannot wait, so a route answers it no
+    /// pending candidate (dom.document_resources `consume`); this is the
+    /// fallback for one that would.
     pub fn abandonDocumentResource(self: *FetchJob) FetchError!Step {
         if (self.document_entry) |entry| {
             if (entry.state != .pending) return self.serveDocumentResource();
@@ -2210,14 +2226,23 @@ fn testAnswer(status: u16) NetworkResponse {
 const TestDocument = struct {
     entry: ?*document_resources.Entry = null,
     preload: bool = false,
+    /// What the last consumer said of waiting (`Route.consume`).
+    offered_can_wait: ?bool = null,
+    /// Answer a pending entry to a consumer that cannot wait, as no route of
+    /// Crane's does: the blocking driver's fallback for one that would.
+    answers_pending_anyway: bool = false,
 
     fn route(self: *TestDocument) internal_request.DocumentResourcesRoute {
         return .{ .context = self, .consume = consume, .register = register };
     }
 
-    fn consume(context: *anyopaque, request: *const InternalRequest) ?*document_resources.Entry {
+    fn consume(context: *anyopaque, request: *const InternalRequest, can_wait: bool) ?*document_resources.Entry {
         const self: *TestDocument = @ptrCast(@alignCast(context));
+        self.offered_can_wait = can_wait;
         const entry = self.entry orelse return null;
+        // A consumer that cannot wait leaves a pending entry where it is
+        // (dom.document_resources `consume`).
+        if (!can_wait and entry.state == .pending and !self.answers_pending_anyway) return null;
         if (request.render_blocking and entry.state == .pending) entry.upgrade_render_blocking = true;
         return entry.retain();
     }
@@ -2266,6 +2291,7 @@ test "Fetch step 11: a preload's response answers a later request of its key, wi
     sheet.render_blocking = true;
     const consumer = try FetchJob.create(allocator, sheet, false, .{});
     defer consumer.destroy();
+    consumer.can_wait_for_document_resource = true;
     try std.testing.expect(try consumer.start() == .document_resource);
     try std.testing.expect(!consumer.documentResourceReady());
 
@@ -2302,6 +2328,7 @@ test "a request whose candidate's fetch went with no response fetches the resour
     defer second.deinit();
     const consumer = try FetchJob.create(allocator, second, false, .{});
     defer consumer.destroy();
+    consumer.can_wait_for_document_resource = true;
     try std.testing.expect(try consumer.start() == .document_resource);
     // The first fetch is terminated (its element removed): no response.
     producer.destroy();
@@ -2314,9 +2341,66 @@ test "a request whose candidate's fetch went with no response fetches the resour
     try std.testing.expectEqual(@as(usize, 1), reports.count);
 }
 
-test "the blocking driver does not wait for a pending candidate: it fetches" {
+test "a job that cannot wait tells Fetch step 11 so, leaves a pending candidate to its document and fetches (GH #395)" {
     const allocator = std.testing.allocator;
     var document: TestDocument = .{};
+    defer document.deinit();
+    var reports: TestTimingReports = .{};
+    document.entry = try document_resources.Entry.create(allocator, true);
+    const request = try documentRequest(&document, &reports);
+    defer request.deinit();
+    // The blocking driver's job (fetch.zig): it has not said it can wait.
+    const job = try FetchJob.create(allocator, request, false, .{});
+    defer job.destroy();
+    try std.testing.expect(try job.start() == .network);
+    try std.testing.expectEqual(@as(?bool, false), document.offered_can_wait);
+    // The candidate is still its document's, for a consumer that can wait.
+    try std.testing.expectEqual(@as(u32, 1), document.entry.?.refs);
+}
+
+test "Fetch step 11 reads the header list before steps 12 and 14 add Accept and Accept-Language: an XHR's request consumes a preload (GH #395)" {
+    const allocator = std.testing.allocator;
+    var document: TestDocument = .{};
+    defer document.deinit();
+    var reports: TestTimingReports = .{};
+    document.entry = try document_resources.Entry.create(allocator, true);
+    {
+        // An XMLHttpRequest's request: the unsafe-request flag set, mode
+        // "cors", no author request headers - step 11 applies to it.
+        const xhr = try documentRequest(&document, &reports);
+        defer xhr.deinit();
+        xhr.unsafe_request = true;
+        xhr.mode = .cors;
+        xhr.destination = .empty;
+        xhr.initiator_type = .xmlhttprequest;
+        const job = try FetchJob.create(allocator, xhr, false, .{});
+        defer job.destroy();
+        job.can_wait_for_document_resource = true;
+        try std.testing.expect(try job.start() == .document_resource);
+        try std.testing.expectEqual(@as(?bool, true), document.offered_can_wait);
+    }
+    document.offered_can_wait = null;
+    {
+        // One with an author request header does not ("the unsafe-request
+        // flag is not set or request's header list is empty").
+        const xhr = try documentRequest(&document, &reports);
+        defer xhr.deinit();
+        xhr.unsafe_request = true;
+        xhr.mode = .cors;
+        xhr.destination = .empty;
+        xhr.initiator_type = .xmlhttprequest;
+        try xhr.header_list.append("X-Test", "1");
+        const job = try FetchJob.create(allocator, xhr, false, .{});
+        defer job.destroy();
+        job.can_wait_for_document_resource = true;
+        try std.testing.expect(try job.start() != .document_resource);
+        try std.testing.expectEqual(@as(?bool, null), document.offered_can_wait);
+    }
+}
+
+test "the blocking driver does not wait for a pending candidate a route answers anyway: it fetches" {
+    const allocator = std.testing.allocator;
+    var document: TestDocument = .{ .answers_pending_anyway = true };
     defer document.deinit();
     var reports: TestTimingReports = .{};
     document.entry = try document_resources.Entry.create(allocator, false);
