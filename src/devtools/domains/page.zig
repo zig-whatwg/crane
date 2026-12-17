@@ -36,8 +36,6 @@ const Reply = @import("../dispatch.zig").Reply;
 const host_bridge = @import("../host_bridge.zig");
 const frames = @import("../frames.zig");
 const contexts = @import("../contexts.zig");
-const idleness = @import("html").navigation.idleness;
-const fetch_observer = @import("../fetch_observer.zig");
 const P = protocol.Page;
 
 const log = std.log.scoped(.devtools);
@@ -70,45 +68,6 @@ const Deferred = struct {
     /// OWNED.
     url: []u8,
     kind: @import("html").navigation.observer.SameDocumentKind,
-};
-
-/// Every frame's network idleness detector for its current document, for
-/// the Browser (BrowserSide.idle): Blink keeps one per frame
-/// (LocalFrame::GetIdlenessDetector) that starts at the document's
-/// DOMContentLoaded whether or not DevTools listens
-/// (third_party/blink/renderer/core/loader/idleness_detector.cc, BSD;
-/// idleness.zig), so a session that comes later replays what it reached.
-/// On the Browser's thread.
-pub const IdleFrames = struct {
-    entries: std.ArrayListUnmanaged(Idle) = .empty,
-
-    /// The side's end: every armed check cancelled.
-    pub fn deinit(self: *IdleFrames, side: *BrowserSide) void {
-        for (self.entries.items) |*entry| disarm(side, entry);
-        self.entries.deinit(side.allocator);
-        self.* = .{};
-    }
-};
-
-/// One frame's detector, for its current document, and the timer that
-/// stands for Blink's next-task check.
-const Idle = struct {
-    navigable: u64,
-    /// The document it started for (by identity and slab generation).
-    document: *anyopaque,
-    generation: u64,
-    detector: idleness.Detector,
-    /// The armed check's timer and its ticket (OWNED by the timer while
-    /// armed), or 0.
-    timer: runtime.TimerId = 0,
-    ticket: ?*IdleTicket = null,
-};
-
-/// What an idleness timer carries: which Browser's which frame.
-const IdleTicket = struct {
-    allocator: Allocator,
-    side: *BrowserSide,
-    navigable: u64,
 };
 
 const Script = struct {
@@ -321,14 +280,16 @@ fn replayLifecycle(session: *PageSession, bc: *frames.BrowsingContext) void {
         // The idleness reached so far: Blink's replay reads the frame's
         // IdlenessDetector - GetNetworkAlmostIdleTime / GetNetworkIdleTime,
         // the quiet periods' start times, set as each quiet begins (before
-        // its event fires). A document past its DOMContentLoaded with no
-        // detector (the remote end came after it) starts one now
-        // (IdlenessDetector::StartIfNeeded).
-        if (ready != ._loading_) if (session.side) |side| {
-            const entry = idleOf(side, bc.id, document) orelse startIdleness(side, bc.id, document);
-            if (entry) |e| {
-                if (e.detector.quiet_2_start) |at| emitLifecycleAt(session, bc, "networkAlmostIdle", at);
-                if (e.detector.quiet_0_start) |at| emitLifecycleAt(session, bc, "networkIdle", at);
+        // its event fires) - here the engine's (Browser.networkQuietStarts;
+        // GitHub #529). A document past its DOMContentLoaded whose detector
+        // never started - one that fires no DOMContentLoaded, a frame's
+        // initial about:blank - starts one now (IdlenessDetector::
+        // StartIfNeeded, as Crane's DevTools always did).
+        if (ready != ._loading_) if (session.browser) |b| {
+            b.requestNetworkIdle(bc.id);
+            if (b.networkQuietStarts(bc.id)) |starts| {
+                if (starts.almost_idle) |at| emitLifecycleAt(session, bc, "networkAlmostIdle", at);
+                if (starts.idle) |at| emitLifecycleAt(session, bc, "networkIdle", at);
             }
         };
     }
@@ -359,70 +320,16 @@ fn emitLifecycleTimed(session: *PageSession, bc: *frames.BrowsingContext, name: 
     });
 }
 
-// ============================================================================
-// Network idleness (idleness.zig, Blink's IdlenessDetector)
-// ============================================================================
-
-fn monotonicNs() i64 {
-    return @intCast(@import("platform").monotonicNow().ns);
-}
-
-fn idleOf(side: *BrowserSide, navigable: u64, document: *runtime.Instance) ?*Idle {
-    for (side.idle.entries.items) |*entry| {
-        if (entry.navigable != navigable) continue;
-        if (entry.document != @as(*anyopaque, @ptrCast(document)) or entry.generation != runtime.SlabAllocator.generationOf(document)) return null;
-        return entry;
-    }
-    return null;
-}
-
-/// IdlenessDetector::DomContentLoadedEventFired -> Start: the frame's
-/// document has fired DOMContentLoaded; what is in flight now is counted
-/// from here (fetch_observer.inFlight: ResourceFetcher::ActiveRequestCount).
-fn startIdleness(side: *BrowserSide, navigable: u64, document: *runtime.Instance) ?*Idle {
-    stopIdleness(side, navigable);
-    const count = fetch_observer.inFlight(side, navigable);
-    side.idle.entries.append(side.allocator, .{
-        .navigable = navigable,
-        .document = document,
-        .generation = runtime.SlabAllocator.generationOf(document),
-        .detector = idleness.Detector.start(count, monotonicNs()),
-    }) catch return null;
-    const entry = &side.idle.entries.items[side.idle.entries.items.len - 1];
-    schedule(side, entry);
-    return entry;
-}
-
-/// The frame's detector goes: a new document (IdlenessDetector::
-/// WillCommitLoad clears its periods and start times), the frame's end.
-fn stopIdleness(side: *BrowserSide, navigable: u64) void {
-    for (side.idle.entries.items, 0..) |*entry, i| {
-        if (entry.navigable != navigable) continue;
-        disarm(side, entry);
-        _ = side.idle.entries.swapRemove(i);
-        return;
-    }
-}
-
 /// A milestone of the Browser's navigables, whether or not a session
-/// listens (BrowserSide.fanOutNavigation, before the sessions' handlers):
-/// each frame's detector starts at its document's DOMContentLoaded and goes
-/// with the document (a commit) or the frame.
+/// listens (BrowserSide.fanOutNavigation, before the sessions' handlers).
+/// A frame's network idleness is the engine's: its detector runs whether or
+/// not DevTools listens (src/browser/network_idleness.zig; GitHub #529),
+/// and its milestones reach the sessions as any other (`onMilestone`).
 pub fn onBrowserMilestone(side: *BrowserSide, milestone: *const frames.Milestone) void {
     // A served tab with no session keeps its contexts known, as Chrome's
     // inspector does (contexts.zig onServedCommit).
     contexts.onServedCommit(side, milestone);
-    const navigable = milestone.navigable_id;
     noteNavigationInFlight(side, milestone);
-    switch (milestone.event) {
-        .committed, .navigable_destroyed => stopIdleness(side, navigable),
-        .dom_content_loaded => |loaded| {
-            const document: *runtime.Instance = @ptrCast(@alignCast(loaded.document.document));
-            if (runtime.SlabAllocator.generationOf(document) != loaded.document.generation) return;
-            _ = startIdleness(side, navigable, document);
-        },
-        else => {},
-    }
 }
 
 /// The Browser's record of the tabs' cross-document navigations in flight
@@ -464,86 +371,6 @@ fn isTab(side: *BrowserSide, navigable: u64) bool {
     const navigables = @import("dom").browser_state.existingNavigablesIn(b.scope) orelse return false;
     const bc = navigables.byId(navigable) orelse return false;
     return bc.parent == null;
-}
-
-/// fetch_observer: `navigable`'s count of fetches in flight is `in_flight`
-/// (OnWillSendRequest when it rose, OnDidLoadResource when it fell),
-/// whether or not a session listens.
-pub fn onBrowserNetworkActivity(side: *BrowserSide, navigable: u64, in_flight: u32) void {
-    for (side.idle.entries.items) |*entry| {
-        if (entry.navigable != navigable) continue;
-        entry.detector.moved(in_flight, monotonicNs());
-        schedule(side, entry);
-        return;
-    }
-}
-
-/// Arm the check for the detector's next due moment, or none.
-fn schedule(side: *BrowserSide, entry: *Idle) void {
-    disarm(side, entry);
-    const next = entry.detector.nextCheck() orelse return;
-    const browser = side.browser orelse return;
-    const loop = browser.event_loop orelse return;
-    const timers = loop.timerInterface() orelse return;
-    const ticket = side.allocator.create(IdleTicket) catch return;
-    ticket.* = .{ .allocator = side.allocator, .side = side, .navigable = entry.navigable };
-    const wait_ns = @max(next - monotonicNs(), 0);
-    const wait_ms: u64 = @intCast(@divFloor(wait_ns + std.time.ns_per_ms - 1, std.time.ns_per_ms));
-    const id = timers.setTimeoutOwned(wait_ms, idleCheck, ticket, dropTicket);
-    if (id == 0) {
-        side.allocator.destroy(ticket);
-        return;
-    }
-    entry.timer = id;
-    entry.ticket = ticket;
-}
-
-/// Cancel the detector's armed check. The Browser's thread is the timer's:
-/// a check cannot be running while this runs.
-fn disarm(side: *BrowserSide, entry: *Idle) void {
-    if (entry.timer == 0) return;
-    const ticket = entry.ticket;
-    const cancelled = blk: {
-        const browser = side.browser orelse break :blk false;
-        const loop = browser.event_loop orelse break :blk false;
-        const timers = loop.timerInterface() orelse break :blk false;
-        break :blk timers.clearTimeout(entry.timer);
-    };
-    if (cancelled) if (ticket) |t| t.allocator.destroy(t);
-    entry.timer = 0;
-    entry.ticket = null;
-}
-
-fn dropTicket(data: ?*anyopaque) void {
-    const ticket: *IdleTicket = @ptrCast(@alignCast(data orelse return));
-    ticket.allocator.destroy(ticket);
-}
-
-/// The check (Blink's WillProcessTask): what is due fires, stamped with its
-/// quiet period's start, to every session on the frame's tab with lifecycle
-/// events on (LocalFrame::NetworkBecameAlmostIdle -> the page agents).
-fn idleCheck(data: ?*anyopaque) void {
-    const ticket: *IdleTicket = @ptrCast(@alignCast(data orelse return));
-    const side = ticket.side;
-    const navigable = ticket.navigable;
-    ticket.allocator.destroy(ticket);
-    for (side.idle.entries.items) |*entry| {
-        if (entry.navigable != navigable) continue;
-        entry.timer = 0;
-        entry.ticket = null;
-        const due = entry.detector.check(monotonicNs());
-        if (due.almost_idle != null or due.idle != null) {
-            // A session's emit cannot detach it: walk the list as it is.
-            for (side.sessions.items) |session| {
-                if (!state(session).lifecycle_events or !frames.inTab(session, navigable)) continue;
-                const bc = frames.navigable(session, navigable) orelse continue;
-                if (due.almost_idle) |at| emitLifecycleAt(session, bc, "networkAlmostIdle", at);
-                if (due.idle) |at| emitLifecycleAt(session, bc, "networkIdle", at);
-            }
-        }
-        schedule(side, entry);
-        return;
-    }
 }
 
 /// A script to run in every new document of the tab, in its main world or
@@ -1006,14 +833,22 @@ pub fn onNavigation(session: *PageSession, milestone: *const frames.Milestone) v
             const bc = frames.navigable(session, navigable) orelse return;
             if (s.enabled and navigable == session.tab) session.emit(P.domContentEventFired, .{ .timestamp = frames.monotonicSeconds() });
             if (s.lifecycle_events) emitLifecycle(session, bc, "DOMContentLoaded");
-            // (IdlenessDetector::DomContentLoadedEventFired: the frame's
-            // detector started before the sessions heard it,
-            // onBrowserMilestone.)
         },
         .load => {
             const bc = frames.navigable(session, navigable) orelse return;
             if (s.enabled and navigable == session.tab) session.emit(P.loadEventFired, .{ .timestamp = frames.monotonicSeconds() });
             if (s.lifecycle_events) emitLifecycle(session, bc, "load");
+        },
+        // The engine's detector (LocalFrame::NetworkBecameAlmostIdle /
+        // NetworkBecameIdle -> InspectorPageAgent::LifecycleEvent), stamped
+        // with when the quiet began.
+        .network_almost_idle => |quiet| if (s.lifecycle_events) {
+            const bc = frames.navigable(session, navigable) orelse return;
+            emitLifecycleAt(session, bc, "networkAlmostIdle", quiet.at_ns);
+        },
+        .network_idle => |quiet| if (s.lifecycle_events) {
+            const bc = frames.navigable(session, navigable) orelse return;
+            emitLifecycleAt(session, bc, "networkIdle", quiet.at_ns);
         },
         .stopped_loading => if (s.enabled) session.emit(P.frameStoppedLoading, .{ .frameId = frame_id.slice() }),
         // document.open(): InspectorPageAgent::DidOpenDocument -

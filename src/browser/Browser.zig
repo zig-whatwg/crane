@@ -64,6 +64,8 @@ const clock = @import("clock");
 const host = @import("host");
 /// The page agent's event loop - the host's (HTML 8.1.7).
 const EventLoop = @import("event_loop.zig").EventLoop;
+const NetworkIdleness = @import("network_idleness.zig").NetworkIdleness;
+const FetchDispatch = @import("fetch_dispatch.zig").FetchDispatch;
 const Process = @import("process.zig").Process;
 const platform = @import("platform");
 /// What the Browser tells its host as it happens: tabs and frames.
@@ -300,6 +302,14 @@ pub const Browser = struct {
     /// The host's listeners: what the Browser tells its host as it happens
     /// (host_events).
     listeners: host_events.Listeners = .{},
+    /// Each navigable's document's fetches in flight and its network
+    /// idleness detector, whose milestones the listeners hear
+    /// (network_idleness.zig; GitHub #529).
+    network_idleness: NetworkIdleness,
+    /// The Browser's fetch observer: what this thread's slot of its network
+    /// context holds - the count's calls, then a fetch listener's
+    /// (fetch_dispatch.zig, `setFetchListener`).
+    fetch_dispatch: FetchDispatch,
     /// `announceCrash` has told the listeners (once).
     crash_announced: bool = false,
     /// Tabs whose navigations wait before their fetch until the host
@@ -757,6 +767,8 @@ pub const Browser = struct {
             .used_snapshot = used_snapshot,
             .cookie_jar = cookie_jar,
             .scope = scope,
+            .network_idleness = .init(allocator),
+            .fetch_dispatch = undefined,
         };
 
         // The Browser's navigation observer (html.navigation.observer): its
@@ -777,6 +789,14 @@ pub const Browser = struct {
         navigables.file_chooser = .{ .context = browser, .opening = fileChooserOpening };
         // And its first-touch hook for frames on their initial about:blank.
         navigables.frame_touched = .{ .context = browser, .touched = frameTouched };
+        // And its fetch observer (fetch.network.observer: this thread's slot
+        // of its network context), set once to its own dispatcher: each
+        // fetch's start and end counted for its document's network
+        // idleness, and every call passed on to its fetch listener
+        // (DevTools) while it has one (fetch_dispatch.zig; GitHub #529).
+        browser.fetch_dispatch = .{ .idleness = &browser.network_idleness };
+        try network.setObserver(browser.fetch_dispatch.observer());
+        errdefer network.clearObserver();
         // The agent's inspector client (the engine protocol's
         // inspector_protocol): Runtime.runIfWaitingForDebugger releases the
         // tab's start hold, a debugger pause runs the Browser's nested
@@ -871,6 +891,13 @@ pub const Browser = struct {
         // the event loop and the platform state live; nothing without a
         // profile directory.
         @import("profile_stores.zig").flush(self.scope);
+
+        // Its fetch observer goes, then its network idleness - its checks
+        // cancelled while the loop lives: a fetch that ends from here on (a
+        // keepalive request kept until its agent's end) reaches nobody
+        // (GitHub #529).
+        if (self.scope.existing(@import("fetch").network.NetworkContext)) |network| network.clearObserver();
+        self.network_idleness.deinit();
 
         // Cleanup event loop. Platform events stop becoming its tasks first:
         // the platform's observers post until the platform state ends,
@@ -1249,18 +1276,45 @@ pub const Browser = struct {
     // Network idleness (GitHub #529)
     // ========================================================================
 
+    //
+    // Each navigable's current document has a count of its fetches in flight
+    // and, from its DOMContentLoaded, an idleness detector, whose
+    // network_almost_idle and network_idle milestones every listener hears
+    // (network_idleness.zig: Blink's IdlenessDetector). On the Browser's
+    // thread.
+
     /// Navigable `navigable`'s current document's fetches in flight.
-    /// TODO(idle3): 0 until the count lands - the red step of its tests.
     pub fn networkRequestsInFlight(self: *Browser, navigable: u64) u32 {
-        _ = .{ self, navigable };
-        return 0;
+        return self.network_idleness.inFlight(navigable);
     }
 
     /// A host waits for navigable `navigable`'s network idleness: its
-    /// document's detector starts now if it has none. TODO(idle3): nothing
-    /// until the detector lands.
+    /// document's detector starts now if it has none - a document past its
+    /// DOMContentLoaded, or one that fires none, as a navigable's initial
+    /// about:blank (Blink's LocalFrame::RequestNetworkIdleCallback ->
+    /// IdlenessDetector::StartIfNeeded). Its milestones come as any
+    /// document's.
     pub fn requestNetworkIdle(self: *Browser, navigable: u64) void {
-        _ = .{ self, navigable };
+        self.network_idleness.startIfNeeded(navigable);
+    }
+
+    /// When navigable `navigable`'s current document's network went almost
+    /// idle and idle, as far as it has (each set as its quiet began, whether
+    /// or not its milestone has come: Blink's GetNetworkAlmostIdleTime /
+    /// GetNetworkIdleTime) - what a host that came later replays. Null
+    /// before the document's detector started.
+    pub fn networkQuietStarts(self: *Browser, navigable: u64) ?@import("network_idleness.zig").QuietStarts {
+        return self.network_idleness.quietStarts(navigable);
+    }
+
+    /// Every call of the Browser's fetch observer is passed on to `listener`
+    /// from now on - DevTools' Network events and Fetch interception - or to
+    /// nobody (null). The Browser keeps its thread's slot of its network
+    /// context (fetch_dispatch.zig); a listener never sets the slot itself.
+    pub fn setFetchListener(self: *Browser, listener: ?@import("fetch").network.observer.Observer) !void {
+        self.fetch_dispatch.listener = listener;
+        const network = try self.scope.of(@import("fetch").network.NetworkContext);
+        try network.setObserver(self.fetch_dispatch.observer());
     }
 
     // ========================================================================
@@ -2459,6 +2513,10 @@ pub const Browser = struct {
     /// on as it is. Records and fans out only: no script runs here.
     fn notifyMilestone(context: *anyopaque, milestone: *const html_mod.navigation.observer.Milestone) void {
         const self: *Browser = @ptrCast(@alignCast(context));
+        // The navigables' network idleness first: a commit starts a count
+        // over, DOMContentLoaded starts its detector, a navigable's end
+        // takes them.
+        self.network_idleness.onMilestone(milestone);
         const id = milestone.navigable_id;
         switch (milestone.event) {
             .navigable_created => |created| if (created.parent_id) |parent| {
