@@ -93,7 +93,10 @@ pub const BlockingDetails = struct {
     reasons: std.EnumSet(Reason) = .empty,
     /// The order of first recording ("append to a set").
     order: [std.meta.fieldNames(Reason).len]Reason = undefined,
-    len: usize = 0,
+    /// A byte: every Document holds this struct inline (document_state), and
+    /// a usize here grew it by 8 bytes once the reasons outnumbered 16
+    /// (tests/dom/nav2b7_document_state_size_test.zig pins the size).
+    len: u8 = 0,
 
     /// "Append details to document's bfcache blocking details": a reason
     /// already in the set is not appended again.
