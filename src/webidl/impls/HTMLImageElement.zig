@@ -1184,10 +1184,13 @@ fn startLoad(instance: *runtime.Instance, selection: Selection, url_str: []const
         .location = queuingLocation(instance, internal, allocator),
     };
 
-    // Queue microtask
+    // Queue microtask, on the element's window agent's queue (Microtask.realm):
+    // the update can start outside any script - the parser's insertion, the
+    // host's DOM edit - where no realm is current (lane bfh1).
     event_loop.queueMicrotask(.{
         .callback = &loadMicrotaskCallback,
         .context = ctx,
+        .realm = instance.ctx,
     });
 }
 
