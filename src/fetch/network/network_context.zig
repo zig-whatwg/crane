@@ -906,18 +906,18 @@ pub const ConnectionSlots = struct {
         /// `urgent_spare_connections_per_host` more for an urgent one.
         used: usize = 0,
         /// Its waiters, a queue per class (`queue`).
-        queues: [@typeInfo(SlotClass).@"enum".fields.len]Queue = @splat(.{}),
+        queues: std.enums.EnumArray(SlotClass, Queue) = .initFill(.{}),
         /// It answered over HTTP/2: its requests take no slots.
         multiplexed: bool = false,
 
         fn queue(self: *Group, class: SlotClass) *Queue {
-            return &self.queues[@backingInt(class)];
+            return self.queues.getPtr(class);
         }
 
         /// How many of its transfers wait, of either class.
         fn waiting(self: *const Group) usize {
             var n: usize = 0;
-            for (self.queues) |q| n += q.waiting;
+            for (self.queues.values) |q| n += q.waiting;
             return n;
         }
     };
@@ -1078,7 +1078,7 @@ pub const ConnectionSlots = struct {
         if (group.multiplexed) return;
         group.multiplexed = true;
         // Its waiters wait for nothing now: each starts when it next asks.
-        for (&group.queues) |*q| {
+        for (&group.queues.values) |*q| {
             for (q.entries.items[q.head..]) |waiter| {
                 self.probe();
                 const member = self.members.get(waiter.holder) orelse continue;
@@ -1138,7 +1138,7 @@ pub const ConnectionSlots = struct {
     }
 
     fn destroyGroup(allocator: Allocator, group: *Group) void {
-        for (&group.queues) |*q| q.entries.deinit(allocator);
+        for (&group.queues.values) |*q| q.entries.deinit(allocator);
         allocator.free(group.key);
         allocator.destroy(group);
     }
