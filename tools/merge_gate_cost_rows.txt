@@ -100,8 +100,8 @@ src/webidl/impls/HTMLInputElement.zig	style.*	forms
 src/webidl/impls/Attr.zig	dom.*	attributes
 src/webidl/impls/NamedNodeMap.zig	dom.*	attributes
 src/webidl/impls/DOMTokenList.zig	dom.*,style.*	classList
-src/webidl/impls/HTMLCollection.zig	dom.*	live collections
-src/webidl/impls/NodeList.zig	dom.*	node lists
+src/webidl/impls/HTMLCollection.zig	dom.*,query.*	live collections
+src/webidl/impls/NodeList.zig	dom.*,query.*	node lists
 src/webidl/impls/DocumentFragment.zig	dom.*,parser.*	fragments
 src/webidl/impls/DOMParser.zig	parser.*	DOMParser
 src/webidl/impls/CustomEvent.zig	events.*	events
@@ -154,10 +154,10 @@ src/service_worker/**	fetch.*,xhr.*	fetch dispatch checks a controller
 src/storage/**	storage.*	localStorage, the stores
 src/cookiestore/**	storage.*	document.cookie, the jar
 src/dom/style/**	style.*,dom.*	the cascade, computed style, invalidation
-src/css/**	style.*,dom.*	parsing and the cascade
-src/selector/**	style.*,dom.*	selector matching: querySelector, matches, the cascade
-src/quirks/**	style.*,dom.*	quirks-mode selector and style rules
-src/dom/**	dom.*,style.*,events.*,observers.*,parser.*,frames.*,url.*,timers.*,memory.*	nodes, trees, attributes, events, observers
+src/css/**	style.*,dom.*,query.*	parsing and the cascade
+src/selector/**	style.*,dom.*,query.*	selector matching: querySelector, matches, the cascade
+src/quirks/**	style.*,dom.*,query.*	quirks-mode selector and style rules
+src/dom/**	dom.*,query.*-small,style.*,events.*,observers.*,parser.*,frames.*,url.*,timers.*,memory.*	nodes, trees, attributes, events, observers
 src/html/parser/**	parser.*,dom.*,frames.*	the tokenizer and tree builder
 src/html/parser_*.zig	parser.*,dom.*,frames.*	the parser's DOM steps
 src/html/scripted_parser.zig	parser.*,dom.*	document.write

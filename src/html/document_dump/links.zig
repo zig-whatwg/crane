@@ -9,9 +9,12 @@
 //!   {"kind":"page","url":<the document's URL, after redirects>,
 //!    "status":<its navigation's response status, 0 when none>,
 //!    "canonical":<link rel=canonical>,"robots":[<meta name=robots directives>],
-//!    "robots_headers_read":false,"lang":<html lang>}
-//! X-Robots-Tag is not read yet: Crane keeps no navigation response header
-//! on the Document ([ruling md1-6] Q1), and `robots_headers_read` says so.
+//!    "x_robots_tag":<the response's X-Robots-Tag>,"lang":<html lang>}
+//! (a field with no value is left out). x_robots_tag is the header as the
+//! document's response carried it - its values ", "-joined, as Fetch "get"s
+//! a header - which the document keeps for its host
+//! (dom.document_rare_data.robots_tag): its directives may be scoped to a
+//! crawler ("googlebot: noindex"), so the crawler, not the dump, parses it.
 //! Then one line per link, in flat-tree order:
 //!   {"kind":"link","url","text","tag","rel":[...],"hreflang","type","region",
 //!    "same_origin","same_site","hidden","frame"}
@@ -67,6 +70,33 @@ pub fn write(allocator: Allocator, document: *runtime.Instance, root: *runtime.I
     return out.toOwnedSlice();
 }
 
+/// The URL of the Markdown version the page links to (#465
+/// `--html-markdown-alternate`): the first `link` element of the document's
+/// tree whose rel has `alternate` and whose type's essence is text/markdown
+/// (ASCII case-insensitive, parameters ignored), with an href - its href
+/// getter's URL, resolved against the document's base URL. Null when there
+/// is none. OWNED by `allocator`.
+pub fn markdownAlternate(allocator: Allocator, document: *runtime.Instance) !?[]u8 {
+    const doc_node = dom.instance_bridge.getNodeBase(document) orelse return null;
+    var walk = flat_tree.Walk.init(allocator, doc_node);
+    defer walk.deinit();
+    while (try walk.next()) |event| {
+        const node = switch (event) {
+            .enter => |n| n,
+            else => continue,
+        };
+        const name = htmlName(node) orelse continue;
+        if (!eql(name, "link")) continue;
+        const element = instanceOf(node) orelse continue;
+        if (!hasToken(attribute(element, "rel"), "alternate") or !hasAttribute(element, "href")) continue;
+        const link_type = attribute(element, "type");
+        const essence = std.mem.trim(u8, link_type[0 .. std.mem.indexOfScalar(u8, link_type, ';') orelse link_type.len], " \t\n\r\x0c");
+        if (!std.ascii.eqlIgnoreCase(essence, "text/markdown")) continue;
+        return try ownString(allocator, element, try interfaces.HTMLLinkElement.get_href(element));
+    }
+    return null;
+}
+
 const html_namespace = "http://www.w3.org/1999/xhtml";
 
 fn instanceOf(node: *NodeBase) ?*runtime.Instance {
@@ -120,9 +150,21 @@ const PageRecord = struct {
     status: u16,
     canonical: ?[]const u8 = null,
     robots: []const []const u8,
-    robots_headers_read: bool = false,
+    x_robots_tag: ?[]const u8 = null,
     lang: ?[]const u8 = null,
 };
+
+/// The page record alone - the first line `write` writes, its newline
+/// included: the page's crawl signals, which `--json` puts on each URL's
+/// object whatever the formats. OWNED by `allocator`.
+pub fn pageRecord(allocator: Allocator, document: *runtime.Instance) ![]u8 {
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    try writePage(arena_state.allocator(), &out.writer, document);
+    return out.toOwnedSlice();
+}
 
 fn writePage(arena: Allocator, w: *std.Io.Writer, document: *runtime.Instance) !void {
     var record: PageRecord = .{
@@ -132,6 +174,7 @@ fn writePage(arena: Allocator, w: *std.Io.Writer, document: *runtime.Instance) !
             break :status interfaces.PerformanceResourceTiming.get_responseStatus(entry) catch 0;
         },
         .robots = &.{},
+        .x_robots_tag = dom.document_rare_data.robotsTagOf(document),
     };
     var robots: std.ArrayList([]const u8) = .empty;
     const doc_node = dom.instance_bridge.getNodeBase(document) orelse return error.NoDocument;

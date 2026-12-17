@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Selector mixes and agent queries (small document)</title>
+<script src="../harness.js"></script>
+<script src="query-doc.js"></script>
+<body>
+<script>
+// Selector mixes and agent queries, on a small document: workloads/query-doc.js makes the document and each row.
+queryDoc.mount("small");
+perf.add("query.qsa-mix-small", queryDoc.row("qsa-mix"));
+perf.add("query.qs-mix-small", queryDoc.row("qs-mix"));
+perf.add("query.matches-mix-small", queryDoc.row("matches-mix"));
+perf.add("query.qsa-generated-small", queryDoc.row("qsa-generated"));
+perf.add("query.agent-by-role-small", queryDoc.row("agent-by-role"));
+perf.add("query.agent-by-text-small", queryDoc.row("agent-by-text"));
+perf.add("query.agent-by-label-small", queryDoc.row("agent-by-label"));
+perf.add("query.agent-by-test-id-small", queryDoc.row("agent-by-test-id"));
+perf.add("query.agent-aria-scan-small", queryDoc.row("agent-aria-scan"));
+perf.add("query.agent-interactive-small", queryDoc.row("agent-interactive"));
+</script>
