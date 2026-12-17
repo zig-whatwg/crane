@@ -50,8 +50,11 @@
 //!     read load.docs, load.app and memory.page-growth 10 to 32% higher at
 //!     the chain's end). The table below was measured without it.
 //!   - WHAT: one critical memory-pressure notice (protocol_agents.zig
-//!     `notifyMemoryPressure`): V8 collects everything, the finalizers of
-//!     what it found dead run, the trees they queued are torn down.
+//!     `notifyMemoryPressure`): the agent's background compiles end first -
+//!     a compile job still running holds the page it compiles, and the
+//!     collection would take none of it (GitHub #546) - then V8 collects
+//!     everything, the finalizers of what it found dead run, the trees they
+//!     queued are torn down.
 //!   - WHERE: the agent's next engine-task step (worker_realm.zig
 //!     `runEngineTasks`), not inside the realm's end as Blink's
 //!     DisposeContext sends it: Crane's finalizers and queued teardowns may

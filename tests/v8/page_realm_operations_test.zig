@@ -3194,16 +3194,13 @@ test "protocol: this build's threshold - a page that leaves more than it behind 
         std.testing.allocator.free(made);
     }
     try std.testing.expect(heapHeld() >= threshold + 4 * megabyte);
-    // V8 has compiled that loop in the background (TurboFan, Maglev): a
+    // V8 has compiled that loop in the background (TurboFan, Maglev). A
     // compile job still running when the page is left holds its function, its
     // context and so the whole page, through its persistent handles, until it
-    // ends - and the navigation's collection takes nothing (GitHub #542: once
-    // in a loaded run, "V8 still holds 23228 KB"; with V8's
-    // --concurrent-recompilation-delay=1500 in every run, and none with
-    // --no-concurrent-recompilation). The claim here is what the collection
-    // takes of a page nothing holds, so no job is left in flight. Whether the
-    // navigation's collection itself should wait for such jobs is GitHub #546.
-    ffi.v8_test_Isolate_FinishConcurrentCompiles(test_isolate.?);
+    // ends (GitHub #542: once in a loaded run, "V8 still holds 23228 KB").
+    // The navigation's collection ends the agent's compiles before it
+    // collects (GitHub #546), so the test leaves them to it; the tests below
+    // hold such a job on purpose.
 
     var host_c: WindowHost = .{};
     const c = try navigate(b, &host_c);
@@ -3229,11 +3226,15 @@ const turbofan_phase = "TurbofanEarlyGraphTrimming";
 const maglev_phase = "MaglevExecuteJob";
 
 /// A compile job held at `point`: `arm` before the code that sends it,
-/// `release` (deferred) lets it go on and waits until the isolate's compiles
-/// have ended, once.
+/// `release` (deferred, on the agent's thread) lets it go on and waits until
+/// the isolate's compiles have ended, once. `resumeOnce` lets it go on from
+/// any thread.
 const HeldCompileJob = struct {
     point: [*:0]const u8,
     armed: bool = false,
+    /// Whichever thread lets the job go first sets it: V8 resumes a point
+    /// once.
+    resumed: std.atomic.Value(bool) = .init(false),
 
     fn arm(self: *HeldCompileJob) void {
         // A minute at most: a job nobody lets go goes on by itself.
@@ -3241,11 +3242,38 @@ const HeldCompileJob = struct {
         self.armed = true;
     }
 
+    fn resumeOnce(self: *HeldCompileJob) void {
+        if (self.resumed.cmpxchgStrong(false, true, .acq_rel, .acquire) == null) _ = ffi.v8_test_CompileSyncPoint_Resume(self.point);
+    }
+
     fn release(self: *HeldCompileJob) void {
         if (!self.armed) return;
         self.armed = false;
-        _ = ffi.v8_test_CompileSyncPoint_Resume(self.point);
+        self.resumeOnce();
         ffi.v8_test_Isolate_FinishConcurrentCompiles(test_isolate.?);
+    }
+};
+
+/// The thread that lets a held job go once the agent's thread has begun to
+/// wait for the isolate's compiles - when the adapter's count of such waits
+/// (v8_Debug_ConcurrentCompileEnds) moves past `ends_before` - or never, when
+/// the agent's thread says `stop` first. An event, not a clock: a collection
+/// that does not wait for the job runs while the job is still held, however
+/// slow the host.
+const ResumeOnWait = struct {
+    job: *HeldCompileJob,
+    isolate: *ffi.Isolate,
+    ends_before: u64,
+    stop: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *ResumeOnWait) void {
+        while (!self.stop.load(.acquire)) {
+            if (ffi.v8_Debug_ConcurrentCompileEnds(self.isolate) != self.ends_before) {
+                self.job.resumeOnce();
+                return;
+            }
+            std.Thread.yield() catch {};
+        }
     }
 };
 
@@ -3312,7 +3340,15 @@ fn expectLeftPageTaken(point: [*:0]const u8) !void {
     }
 
     // The page is left while the job runs, and the agent's next engine-task
-    // step sends the navigation's collection.
+    // step sends the navigation's collection. A collection that waits for the
+    // isolate's compiles would wait for the held job for a minute: the
+    // helper lets the job go once the wait has begun.
+    var resumer: ResumeOnWait = .{ .job = &held_job, .isolate = test_isolate.?, .ends_before = ffi.v8_Debug_ConcurrentCompileEnds(test_isolate.?) };
+    const resumer_thread = try std.Thread.spawn(.{}, ResumeOnWait.run, .{&resumer});
+    defer {
+        resumer.stop.store(true, .release);
+        resumer_thread.join();
+    }
     const sent_before = navigationCollections();
     var host_c: WindowHost = .{};
     const c = try navigate(b, &host_c);

@@ -1244,7 +1244,15 @@ pub const MemoryPressureLevel = enum(c_int) { none = 0, moderate = 1, critical =
 /// system is short of memory (BlinkIsolatesPressureListener::OnReleaseMemory):
 /// on the isolate's thread, moderate starts an incremental collection that
 /// reduces the footprint, and critical collects everything before it returns.
+/// Before a critical notice the isolate's background optimizing compiles are
+/// ended, waiting for the running ones, so that no compile job keeps a page
+/// alive through the collection (v8_wrapper.cpp endConcurrentCompiles, GitHub
+/// #546).
 pub extern fn v8_Isolate_MemoryPressureNotification(isolate: *Isolate, level: MemoryPressureLevel) void;
+/// How many times a critical notice began to end `isolate`'s background
+/// compiles; it is counted before the wait. Any thread. A diagnostic for
+/// tests: one that holds a compile job lets it go once the count moves.
+pub extern fn v8_Debug_ConcurrentCompileEnds(isolate: *Isolate) u64;
 
 pub extern fn v8_Context_Global(context: *Context) ?*Object;
 /// The context's registry key: a never-reused id kept in its embedder data,
@@ -3491,7 +3499,9 @@ pub extern fn v8_test_Isolate_CppHeapIsMarking(isolate: *Isolate) bool;
 /// tests/v8: `isolate`'s concurrent optimizing compiles have ended and are
 /// disposed (Isolate::ClearCachesForTesting): no compile job in flight holds a
 /// function, or its context, through its persistent handles (GitHub #542).
-/// Never called from product code. On the isolate's thread, entered.
+/// A critical memory-pressure notice does the same before it collects
+/// (GitHub #546). Never called from product code. On the isolate's thread,
+/// entered.
 pub extern fn v8_test_Isolate_FinishConcurrentCompiles(isolate: *Isolate) void;
 
 /// tests/v8 only [ruling gcjob1-1]: V8's own synchronization points (15.7
