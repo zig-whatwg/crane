@@ -1,8 +1,8 @@
 //! Driving a crane over the Chrome DevTools Protocol as a test harness
 //! drives a browser: the harness side tools/fw_matrix and
 //! tools/console_parity share (GitHub #549: the console that read typed
-//! input is retired, [ruling norepl1-1] Q1 - the user, 2026-12-04: "CDP has
-//! replaced the need for the repl"; this file, [ruling norepl1-6]).
+//! input is retired, [ruling norepl1-1] Q1 - the user, 2026-12-04: CDP
+//! replaced the need for it; this file, [ruling norepl1-6]).
 //! Puppeteer's shape - launch, page.goto, page.evaluate - on perf_bench's
 //! WebSocket client (tools/perf_bench/cdp.zig, `cdp_ws`):
 //!
@@ -1089,8 +1089,8 @@ fn expectCall(event_json: []const u8, want: []const u8) !void {
 }
 
 // The console's own output for the same calls (src/console/printer.zig:
-// formatLogged, formatter, Printer.value; tests/repl/console_test.zig and
-// page_output_test.zig), each from the arguments V8 sends for them.
+// formatLogged, formatter, Printer.value; the retired console's own tests
+// of it), each from the arguments V8 sends for them.
 test "console.log's arguments print as the console printed them: strings as they are, numbers, -0, NaN, 1n, undefined, null, booleans" {
     // console.log('logged')
     try expectCall("{\"type\":\"log\",\"args\":[{\"type\":\"string\",\"value\":\"logged\"}]}", "logged\n");

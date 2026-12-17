@@ -1,10 +1,10 @@
-//! The browser's own reload of a page - its reload button, the console's
-//! `.reload` (Browser.reloadTraversable) - is HTML "reload" with user
+//! The browser's own reload of a page - its reload button, CDP's
+//! Page.reload (Browser.reloadTraversable) - is HTML "reload" with user
 //! involvement "browser UI": step 1, firing the navigation API's navigate
 //! event, is skipped ("If userInvolvement is not 'browser UI'"), so the page
 //! cannot intercept or cancel the user's reload. location.reload() is the
 //! page's own, with user involvement "none", and the page hears it (lane
-//! loadpath1: the console reloaded through the script's path).
+//! loadpath1: the retired console reloaded through the script's path).
 const std = @import("std");
 const testing = std.testing;
 const Browser = @import("browser").Browser;

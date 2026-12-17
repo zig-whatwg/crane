@@ -982,7 +982,7 @@ test "zig build: bare, without -j, or with a /tmp cache is refused" {
     try expectDenied("timeout 600 zig build test --cache-dir=/private/tmp/z", null);
     try expectAllowed("zig build test -j2 --cache-dir ~/Library/Caches/crane-z16-cache", null);
     try expectAllowed("zig build wpt-runner -j2 -Doptimize=ReleaseSafe", null);
-    try expectAllowed("ZIG_GLOBAL_CACHE_DIR=x zig build repl-exe -j2", null);
+    try expectAllowed("ZIG_GLOBAL_CACHE_DIR=x zig build crane-release -j2", null);
 }
 
 test "zig build: mentions in text, help and other zig commands are not builds" {
@@ -1005,7 +1005,7 @@ test "zig build: mentions in text, help and other zig commands are not builds" {
 test "zig build: a lane builds in the pool, never on the Mac; the main conversation may build locally" {
     try expectDenied("zig build test -Dspec=dom -j2", "lane-xhigh");
     try expectDenied("cd /x && zig build wpt-runner -j2", "lane");
-    try expectAllowed("tmp/remote/crane-remote.sh console1 'zig build test -Dspec=repl -j2'", "lane-xhigh");
+    try expectAllowed("tmp/remote/crane-remote.sh console1 'zig build test -Dspec=browser -j2'", "lane-xhigh");
     try expectAllowed("ssh macos-1.local 'cd ~/crane-work/m && zig build test -j2'", "lane-xhigh");
     try expectAllowed("zig build test -Dspec=dom -j2", null);
     try expectAllowed("zig build test -Dspec=dom -j2", "Explore");

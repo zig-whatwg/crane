@@ -1,6 +1,6 @@
 //! A Browser's page load over the network is HTML "navigate" of its
 //! top-level traversable with user involvement "browser UI" - the one path a
-//! browser has, which the console and the WPT runner both take now - and a
+//! browser has, which crane and the WPT runner both take - and a
 //! Window's origin is its associated Document's (lane loadpath1).
 const std = @import("std");
 const testing = std.testing;
@@ -64,8 +64,8 @@ test "a page loaded by navigating its traversable opens a same-origin popup that
 
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
-    // The address bar's navigation of the page the Browser shows (the
-    // console's .open), whose commit gives the page a new Window.
+    // The address bar's navigation of the page the Browser shows, whose
+    // commit gives the page a new Window.
     try browser.navigateInPlace(url);
 
     // HTML "create a new auxiliary browsing context and document" step 4

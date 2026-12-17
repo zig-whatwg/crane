@@ -106,8 +106,6 @@ tests/html/walk2_rendering_pacing_test.zig js-clock 3
 tests/infra/give_up_test.zig host-clock 1
 tests/platform/detplat1_browser_clock_test.zig host-clock 4
 tests/platform/protocol_conformance_test.zig host-clock 8
-tests/repl/busynav1_console_open_test.zig host-clock 4
-tests/repl/busynav1_site.zig js-clock 2
 tests/runtime/console_state_test.zig host-clock 2
 tests/v8/bf1_engine_tasks_test.zig host-clock 2
 tests/v8/detplat1_agent_clock_seed_test.zig host-clock 2

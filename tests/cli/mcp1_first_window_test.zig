@@ -1,13 +1,16 @@
-//! The console's remote debugging starts with ONE page, as headless Chrome
-//! does: the browser's first page is its first window, navigated to the
-//! command line's URL - never a second tab opened beside it (lane mcp1's
-//! differential pass found `repl --mcp` listing two blank pages where Chrome
-//! lists one; serveDevtools had the same shape, main 2:44 PM ET).
-//! --no-startup-window keeps Chrome's "no window" start untouched.
+//! crane's remote debugging starts with ONE page, as headless Chrome does:
+//! the browser's first page is its first window, navigated to the command
+//! line's URL - never a second tab opened beside it (lane mcp1's
+//! differential pass found the console's `--mcp` listing two blank pages
+//! where Chrome lists one; serveDevtools had the same shape, main 2:44 PM
+//! ET). --no-startup-window keeps Chrome's "no window" start untouched.
+//! The console and crane shared the first window (tools/browser_cli.zig
+//! openFirstWindow); these moved to crane's when the console was retired
+//! (lane norepl1, GitHub #549).
 
 const std = @import("std");
 const testing = std.testing;
-const repl = @import("repl");
+const crane = @import("crane");
 const browser = @import("browser");
 
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
@@ -37,10 +40,10 @@ test "remote debugging: the browser's first window is its one page, as headless 
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     var bad: []const u8 = "";
-    const options = try repl.parseOptions(&.{"--remote-debugging-port=0"}, &bad);
+    const options = try crane.parseOptions(&.{"--remote-debugging-port=0"}, &bad);
     const host = try browser.BrowserHost.start(gpa.allocator(), .{});
     defer host.stop();
-    try repl.openFirstWindow(host, options);
+    try crane.browser_cli.openFirstWindow(host, options);
     try testing.expectEqual(@as(usize, 1), try tabCount(host));
 }
 
@@ -48,9 +51,9 @@ test "remote debugging with a URL: still one page, the first, navigated to it" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     var bad: []const u8 = "";
-    const options = try repl.parseOptions(&.{ "--remote-debugging-port=0", "data:text/html,<title>first</title>" }, &bad);
+    const options = try crane.parseOptions(&.{ "--remote-debugging-port=0", "data:text/html,<title>first</title>" }, &bad);
     const host = try browser.BrowserHost.start(gpa.allocator(), .{});
     defer host.stop();
-    try repl.openFirstWindow(host, options);
+    try crane.browser_cli.openFirstWindow(host, options);
     try testing.expectEqual(@as(usize, 1), try tabCount(host));
 }
