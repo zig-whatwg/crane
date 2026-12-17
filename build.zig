@@ -8224,12 +8224,25 @@ pub fn build(b: *std.Build) void {
         .{ "engine_adapter", engine_impl_mod },
     }) |case| addImplsBoundaryCase(b, impls_boundary_step, target, case[0], case[1], "@import(\"impls\")", no_impls_module);
     addImplsBoundaryCase(b, impls_boundary_step, target, "mixin_impl", browser_mod, "@import(\"mixins\").ParentNode.impl", "'impl' is not marked 'pub'");
+    // The HTML headless renderer's layout is the platform's (GitHub #511;
+    // tmp/plans/geo-design.md 1): only the platform adapters import
+    // kit_html_layout, so no consumer can read geometry around the layout
+    // protocol - a file in any of these modules that tries cannot compile.
+    for ([_]struct { []const u8, *std.Build.Module }{
+        .{ "dom", dom_mod },
+        .{ "html", html_mod },
+        .{ "browser", browser_mod },
+        .{ "crane_specs", crane_specs_mod },
+        .{ "crane", crane_mod },
+        .{ "engine_adapter", engine_impl_mod },
+    }) |case| addImplsBoundaryCase(b, impls_boundary_step, target, b.fmt("{s}_to_html_layout", .{case[0]}), case[1], "@import(\"kit_html_layout\")", "no module named 'kit_html_layout' available within module 'root'");
     // Then the walk; then two cases in a copy of an impl's own import table
     // (Text's): it cannot import the impls module, nor another impl by name.
     const impl_sample = checkImplsBoundary(b, impls_boundary_step, "Text") orelse
         std.debug.panic("build.zig: no compile reaches the impl Text's module (addImplModules)", .{});
     addImplsBoundaryCase(b, impls_boundary_step, target, "impl_to_impls", impl_sample, "@import(\"impls\")", no_impls_module);
     addImplsBoundaryCase(b, impls_boundary_step, target, "impl_to_impl", impl_sample, "@import(\"Node\")", "no module named 'Node' available within module 'root'");
+    addImplsBoundaryCase(b, impls_boundary_step, target, "impl_to_html_layout", impl_sample, "@import(\"kit_html_layout\")", "no module named 'kit_html_layout' available within module 'root'");
     // Every tests/<dir>/ with test files is a suite: known here, once every
     // suite has been added - when no -Dspec or -Dtest-file skipped some.
     if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) {

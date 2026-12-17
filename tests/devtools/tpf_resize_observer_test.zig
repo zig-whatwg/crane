@@ -7,11 +7,15 @@
 //! Resize Observer 1 (specs/w3c/resize-observer-1.md) section 3.4 with HTML
 //! "update the rendering" step 16.2.5-16.3: an observation starts with
 //! last reported size -1 x -1, so it is delivered at the next rendering
-//! update; with no platform renderer every box is 0x0 (Crane lays nothing
-//! out), so it is delivered once and never again until a size changes.
+//! update, and never again until a size changes. The sizes are the
+//! platform renderer's boxes (the HTML headless renderer's layout, #511):
+//! the fixture's tab is about:blank, a quirks-mode document, so the body
+//! fills the 1024x768 viewport less its 8px margins (Quirks Mode 3.6, 3.7).
+//! Built without layout every box is 0x0.
 
 const std = @import("std");
 const testing = std.testing;
+const platform = @import("platform");
 const cdp = @import("cdp_client.zig");
 const replay = @import("cdpr_replay.zig");
 
@@ -47,7 +51,7 @@ fn evaluate(rec: *replay.Recorder, session: []const u8, expression: []const u8, 
     return cdp.stringAt(r, "result.value") orelse "(not a string)";
 }
 
-test "ResizeObserver: an observation is delivered at the next rendering update - its target, 0x0 boxes with no renderer, the observer as this and as the second argument, each size array the same frozen array" {
+test "ResizeObserver: an observation is delivered at the next rendering update - its target, the renderer's content and border boxes, the observer as this and as the second argument, each size array the same frozen array" {
     var gpa: replay.LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
@@ -60,7 +64,10 @@ test "ResizeObserver: an observation is delivered at the next rendering update -
     const delivered = try evaluate(rec, session,
         \\new Promise((resolve) => { const p = document.createElement('p'); document.body.append(p); const ro = new ResizeObserver(function (entries, observer) { const e = entries[0]; resolve([entries.length, e.target === document.body, entries[1].target === p, this === ro, observer === ro, e.contentRect.width, e.contentRect.height, e.borderBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize, e.devicePixelContentBoxSize.length, e.borderBoxSize === e.borderBoxSize, Object.isFrozen(e.contentBoxSize)].join()); }); ro.observe(document.body); ro.observe(p, { box: 'border-box' }); })
     , true);
-    try testing.expectEqualStrings("2,true,true,true,true,0,0,0,0,1,true,true", delivered);
+    // The body's content rect 1008x752, its border box inline size 1008 and
+    // content box block size 752.
+    const expected = if (platform.capabilities.layout == .unsupported) "2,true,true,true,true,0,0,0,0,1,true,true" else "2,true,true,true,true,1008,752,1008,752,1,true,true";
+    try testing.expectEqualStrings(expected, delivered);
 }
 
 test "ResizeObserver: delivered once while the size does not change; observing a target twice is one observation; unobserve and disconnect before the update deliver nothing" {

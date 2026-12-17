@@ -354,6 +354,8 @@ pub const focus_matching = @import("focus_matching.zig");
 /// A FileList's contents, set natively by its owners (an input's selected
 /// files, a DataTransfer's files): the hook FileList installs.
 pub const file_lists = @import("file_lists.zig");
+pub const rect_lists = @import("rect_lists.zig");
+pub const embedded_rendering = @import("embedded_rendering.zig");
 /// A Touch's unadjusted target and its place in a TouchEvent's touch target
 /// list (DOM 2.2, Touch Events "Retargeting"): the hook Touch installs.
 pub const touch_points = @import("touch_points.zig");
@@ -444,6 +446,10 @@ pub const indexeddb_keys = @import("indexeddb_keys.zig");
 /// HTML media owner algorithms without an IDL member.
 pub const media_elements = @import("media_elements.zig");
 pub const image_sources = @import("image_sources.zig");
+/// Crane's side of the platform's layout input (protocol 6.9 LayoutSource):
+/// the flat tree and computed values a renderer reads, and node ids that
+/// cannot outlive their node.
+pub const layout_source = @import("layout_source.zig");
 /// A Browser's image decodes: the pixel decodes of its image resources and
 /// the thread that runs them ([ruling imgdecode1-1]).
 pub const image_decodes = @import("image_decodes.zig");

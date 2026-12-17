@@ -1,13 +1,15 @@
 //! D3 (the user, 2026-11-09 22:21 UTC): geometry is a read on the rendering
 //! engine the compiled-in platform plugs in (docs/platform-protocol.md 6.9);
-//! Crane never computes a box itself. With no renderer plugged in - the
-//! testing platform answers layout as kit/headless does - an img has no
-//! layout box even when its image is available and it has width and height
-//! attributes, so CSSOM View's no-box answers hold:
+//! Crane never computes a box itself. The built-in platforms plug in the
+//! HTML headless renderer's layout (kit html_layout, #511): an img with an
+//! available image and width and height attributes is an atomic inline box
+//! of the attributes' size (HTML 15.4.3's dimension hints), whose offsetParent
+//! is the body. Built without layout (-Dplatform-without=layout) it has no
+//! layout box, so CSSOM View's no-box answers hold:
 //!
 //! - clientWidth, clientHeight: "1. If the element has no associated CSS
 //!   layout box or if the CSS layout box is inline, return zero." (CSSOM View
-//!   3.1);
+//!   3.1; an img's box is atomic inline-level, not an inline box);
 //! - offsetParent: "1. If any of the following holds true return null ...:
 //!   The element does not have an associated CSS layout box." (CSSOM View 7);
 //! - width, height: not being rendered, HTML's "determine the dimensions"
@@ -15,11 +17,12 @@
 
 const std = @import("std");
 const Browser = @import("browser").Browser;
+const platform = @import("platform");
 
 /// A 1x1 GIF: the image's natural size is 1x1.
 const gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
-test "with no renderer an img with a natural size and width and height attributes has no layout box" {
+test "an img with a natural size and width and height attributes has a box of the attributes' size with a renderer, and none without one" {
     const allocator = std.testing.allocator;
     const browser = try Browser.init(allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
@@ -44,5 +47,6 @@ test "with no renderer an img with a natural size and width and height attribute
         allocator,
     );
     defer allocator.free(geometry);
-    try std.testing.expectEqualStrings("[1,1,0,0,null,40,30]", geometry);
+    const expected = if (platform.capabilities.layout == .unsupported) "[1,1,0,0,null,40,30]" else "[1,1,40,30,{},40,30]";
+    try std.testing.expectEqualStrings(expected, geometry);
 }

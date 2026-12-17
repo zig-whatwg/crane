@@ -15,7 +15,9 @@
 # The instrument and the build's flags.
 tests/perf/**	the pages and harness every memory figure reads
 tools/perf_bench/**	the runner, the collector, the verdict
-tools/repl.zig	the console the window times
+tools/repl.zig	the retired console, an instrument-step window's base (GitHub #549)
+tools/crane.zig	the binary the window times (GitHub #549)
+tools/browser_cli.zig	the binary the window times: its Browser config and first window (GitHub #549)
 build.zig	optimisation modes and flags
 build.zig.zon	dependencies
 **/*_build.zig	an adapter's or kit's build flags (V8's young generation, page pool, ...)

@@ -315,11 +315,14 @@ fn buttonIndex(button: I.MouseButton) ?u3 {
 /// What the platform's hit test puts at (x, y) in the tab's viewport.
 fn hitAt(document: *runtime.Instance, x: f64, y: f64) ?*runtime.Instance {
     if (comptime platform.capabilities.layout != .unsupported) {
-        // TODO(cdpt): a renderer's hit test (platform.hitTest) maps its
-        // LayoutNode back to the node through the DOM domain's node ids
-        // (design 3.6); no platform has layout yet.
-        _ = .{ x, y };
-        return null;
+        // The renderer's hit test (html.layout_reads.hitTest: the topmost
+        // element at the point, its LayoutNode resolved back to the node by
+        // dom.layout_source) - the HTML headless renderer's estimated boxes
+        // (the D7 reversal, tmp/plans/geo-design.md 0; GitHub #511).
+        const allocator = document.ctx.allocator;
+        const hits = html.layout_reads.hitTest(document, x, y, allocator) catch return null;
+        defer allocator.free(hits);
+        return if (hits.len > 0) hits[0] else null;
     }
     // Decision D7: no renderer, nothing at any point - except on the
     // testing platform, whose stand-in is the root element.

@@ -58,6 +58,14 @@ const Own = runtime.OwnState(State, InternalState);
 
 /// `instance`'s state, or null when it is no HTMLObjectElement - the DOM's
 /// steps reach this with any element named "object".
+/// dom.embedded_rendering: whether the object represents its nested
+/// content - its fallback (html.embedded_content's `represents`), not an
+/// image or its content navigable.
+fn representsNestedContent(instance: *runtime.Instance) bool {
+    const internal = getInternal(instance) orelse return false;
+    return internal.content.represents == .fallback;
+}
+
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
     return Own.get(instance);
 }
@@ -85,6 +93,9 @@ fn constraintFlags(instance: *runtime.Instance) forms.ValidityFlags {
 /// by crane.Process through the generated interface (docs/instances.md).
 pub fn installHooks() void {
     dom.form_controls.install(.{ .is = &isValidationControl, .validity_flags = &constraintFlags });
+    // Its layout box: replaced, or (fallback) an ordinary element (HTML
+    // 15.4.1; dom.embedded_rendering).
+    dom.embedded_rendering.install(.{ .represents_nested_content = &representsNestedContent });
     embedded_content.installDocumentAbort();
     // "The element is popped off the stack of open elements of an HTML
     // parser": its children - the fallback content - are parsed.
