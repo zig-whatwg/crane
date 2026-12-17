@@ -294,6 +294,9 @@ pub const AsyncFetch = struct {
         // A client that takes the whole body: its response may be kept for
         // its document (FetchJob.keepForDocument).
         job.keeps_whole_body = collect;
+        // It runs on the event loop that brings a pending preloaded
+        // response candidate's response (`.document_resource`): it can wait.
+        job.can_wait_for_document_resource = true;
         self.advance(job.start());
         return self;
     }

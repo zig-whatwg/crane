@@ -321,6 +321,33 @@ test "createRequest - same-origin credentials by default, and no body arm for an
     try std.testing.expect(request.body == null);
 }
 
+fn testRoute(_: *anyopaque, _: *const InternalRequest) ?*fetch_mod.internal.document_resources.Entry {
+    return null;
+}
+fn testConsume(_: *anyopaque, _: *const InternalRequest, _: bool) ?*fetch_mod.internal.document_resources.Entry {
+    return null;
+}
+
+test "createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395)" {
+    const allocator = std.testing.allocator;
+
+    var state = XMLHttpRequestState.init(allocator);
+    defer state.deinit();
+
+    state.request_method = try allocator.dupe(u8, "GET");
+    state.request_url = try allocator.dupe(u8, "http://example.com/preload/resources/dummy.xml");
+    var document: u8 = 0;
+    try state.setClient(.{ .origin = "http://example.com", .document_resources = .{ .context = &document, .consume = &testConsume, .register = &testRoute } });
+
+    const request = try createRequest(allocator, &state, null);
+    defer request.deinit();
+
+    // "client: this's relevant settings object": a Window's, whose document's
+    // map of preloaded resources Fetch step 11 consumes a preload from.
+    const route = request.document_resources orelse return error.TestExpectedRoute;
+    try std.testing.expect(route.context == @as(*anyopaque, &document));
+}
+
 test "createRequest - no request URL is an InvalidStateError, not a crash" {
     const allocator = std.testing.allocator;
 
