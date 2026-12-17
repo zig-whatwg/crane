@@ -370,6 +370,25 @@ const Until = enum { exit, tap_on_stderr, jasmine_in_output };
 /// or a conversation that could not go on) before the harness ends it.
 const close_grace_ms: u64 = 10_000;
 
+/// How much of a crane's log (`.err`) a page's run keeps: its head - the
+/// banner, the endpoint, the start - and its tail - the end, a crash's
+/// banner. A crane logs every console message of its page there, which
+/// `.out` already holds from CDP, so a chatty page's log ran to megabytes
+/// (htmx's 9.7 MB, GitHub #549 batch 3c's proof run).
+const log_keep_head: usize = 64 * 1024;
+const log_keep_tail: usize = 192 * 1024;
+
+/// Cut the log at `path` to its first `head` and last `tail` bytes, each at
+/// a line's end, with one line between them naming how much was cut. A log
+/// within `head + tail` bytes is left as it is.
+fn capLog(gpa: Allocator, io: Io, path: []const u8, head: usize, tail: usize) !void {
+    _ = gpa;
+    _ = io;
+    _ = path;
+    _ = head;
+    _ = tail;
+}
+
 /// One browser on one page: `argv`, ended by the harness at `deadline_ms`,
 /// or as `until` says. With a `script` it is a crane driven over CDP: its
 /// stdout and stderr go to `err_path` (its own log, where its endpoint is
@@ -805,6 +824,35 @@ test "uncaughtLines: the page's uncaught reports, capped" {
     try uncaughtLines(arena_state.allocator(), "log\nUncaught TypeError: x is not a function\n  at y\n[frame http://a/] Uncaught ReferenceError: z\nsaid Uncaught later\n[x] said Uncaught\n", &into);
     try testing.expectEqual(@as(usize, 2), into.items.len);
     try testing.expectEqualStrings("Uncaught TypeError: x is not a function", into.items[0]);
+}
+
+test "a crane's log over the cap keeps its head and its tail at line ends, and names what it cut; a short one is left as it is" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(dir);
+    const path = try std.fmt.allocPrint(testing.allocator, "{s}/k.err", .{dir});
+    defer testing.allocator.free(path);
+
+    // 1,000 lines of 10 bytes: "line 0000\n" ... "line 0999\n".
+    var log: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer log.deinit();
+    for (0..1000) |i| try log.writer.print("line {d:0>4}\n", .{i});
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "k.err", .data = log.written() });
+    // A head of 25 bytes keeps two whole lines; a tail of 25, the last two.
+    try capLog(testing.allocator, testing.io, path, 25, 25);
+    const got = try tmp.dir.readFileAlloc(testing.io, "k.err", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(got);
+    try testing.expectEqualStrings("line 0000\nline 0001\n[fw_matrix: 9960 bytes of the crane's log cut here; the page's output is in .out]\nline 0998\nline 0999\n", got);
+
+    // Within the cap: untouched.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "short.err", .data = "banner\nend\n" });
+    const short = try std.fmt.allocPrint(testing.allocator, "{s}/short.err", .{dir});
+    defer testing.allocator.free(short);
+    try capLog(testing.allocator, testing.io, short, 25, 25);
+    const kept = try tmp.dir.readFileAlloc(testing.io, "short.err", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(kept);
+    try testing.expectEqualStrings("banner\nend\n", kept);
 }
 
 test "a browser run: its output to its file, its end; a deadline ends a hung one; a stop file ends one within a second" {
