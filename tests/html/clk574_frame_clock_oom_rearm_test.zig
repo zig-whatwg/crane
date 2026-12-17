@@ -150,7 +150,8 @@ const Fixture = struct {
         try context.loadHTML("<!doctype html><body><script>globalThis.ran = 0;</script>", .{ .base_url = page_url });
         try loop_settle.settle(self.browser);
         try self.settleDetachedRealms();
-        _ = try self.evaluate("requestAnimationFrame(() => { ran++; }); 'ok'");
+        const text = try self.evaluate("requestAnimationFrame(() => { ran++; }); 'ok'");
+        testing.allocator.free(text);
         try loop_settle.settle(self.browser);
         if (try self.ran() != 1) return error.FirstFrameNeverRan;
     }
