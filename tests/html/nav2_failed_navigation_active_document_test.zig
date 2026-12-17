@@ -229,7 +229,7 @@ fn sweep(rounds: usize) !void {
         const was_generation: u64 = if (was) |d| runtime.SlabAllocator.generationOf(d) else 0;
         oom_round.arm(failing, round);
         page.runScript(script) catch {};
-        oom_round.run(browser, &failing);
+        oom_round.run(browser, failing);
         const induced = oom_round.disarm(failing);
         // A round that failed nothing ends the sweep only if it ran its work:
         // the navigation committed a new document.

@@ -188,7 +188,7 @@ fn sweep(navigation: Navigation, rounds: usize) !void {
         try resetRateLimit(page, realm, navigation);
         oom_round.arm(failing, round);
         page.runScript(failing_script) catch {};
-        oom_round.run(browser, &failing);
+        oom_round.run(browser, failing);
         const induced = oom_round.disarm(failing);
         // A round that failed nothing ends the sweep only if it ran its
         // work: the navigation committed the round's document.
