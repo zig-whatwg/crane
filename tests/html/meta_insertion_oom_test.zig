@@ -16,7 +16,9 @@
 //! Each round fails the i-th allocation of `document.head.appendChild(meta)`
 //! for a meta element made beforehand, checks the document's list, then
 //! takes the element out again and clears the flag for the next round.
-//! The Browser's allocator is a FailingAllocator over c_allocator (an
+//! The Browser's allocator is a FailingAllocator over c_allocator on its
+//! agent's thread (AgentThreadFailures; another thread's goes to c_allocator
+//! alone, GitHub #524) (an
 //! out-of-memory path elsewhere may leak; that is not this test's).
 
 const std = @import("std");
@@ -26,6 +28,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
+const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
 
 const page_html =
     \\<!doctype html>
@@ -57,8 +60,9 @@ fn documentContainer(page: anytype, realm: runtime.Context) !*dom.policy_contain
 }
 
 fn sweep(rounds: usize) !void {
-    var failing = std.testing.FailingAllocator.init(std.heap.c_allocator, .{});
-    const browser = try browser_mod.Browser.init(failing.allocator(), .{ .snapshot_path = "" });
+    var memory: AgentThreadFailures = .init(std.heap.c_allocator, .{});
+    const failing = &memory.failing;
+    const browser = try browser_mod.Browser.init(memory.allocator(), .{ .snapshot_path = "" });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
