@@ -27,7 +27,9 @@
 # ---- WIDE: the whole suite ----
 tests/perf/**	*	the instrument: the pages and harness every row reads
 tools/perf_bench/**	*	the instrument: the runner, the collector, the verdict (the window runs the tip's own)
-tools/repl.zig	*	the console the window times
+tools/repl.zig	*	the retired console, which an instrument-step window times as its base (GitHub #549)
+tools/crane.zig	*	the binary the window times (GitHub #549): its daemon, its listeners, its log
+tools/browser_cli.zig	*	the binary the window times (GitHub #549): its command line and first window
 tools/window_common.zig	*	the window's checks
 # (curl's own line comes before the build-file lines: its build flags reach the network only)
 src/platform/kit/curl/**	fetch.*,xhr.*,images.*,streams.body-pipe-to	the network: loopback fetch, XHR, image loads
