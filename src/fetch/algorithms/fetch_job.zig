@@ -2353,6 +2353,46 @@ test "a job that cannot wait tells Fetch step 11 so, leaves a pending candidate 
     try std.testing.expectEqual(@as(u32, 1), document.entry.?.refs);
 }
 
+test "Fetch step 11 reads the header list before steps 12 and 14 add Accept and Accept-Language: an XHR's request consumes a preload (GH #395)" {
+    const allocator = std.testing.allocator;
+    var document: TestDocument = .{};
+    defer document.deinit();
+    var reports: TestTimingReports = .{};
+    document.entry = try document_resources.Entry.create(allocator, true);
+    {
+        // An XMLHttpRequest's request: the unsafe-request flag set, mode
+        // "cors", no author request headers - step 11 applies to it.
+        const xhr = try documentRequest(&document, &reports);
+        defer xhr.deinit();
+        xhr.unsafe_request = true;
+        xhr.mode = .cors;
+        xhr.destination = .empty;
+        xhr.initiator_type = .xmlhttprequest;
+        const job = try FetchJob.create(allocator, xhr, false, .{});
+        defer job.destroy();
+        job.can_wait_for_document_resource = true;
+        try std.testing.expect(try job.start() == .document_resource);
+        try std.testing.expectEqual(@as(?bool, true), document.offered_can_wait);
+    }
+    document.offered_can_wait = null;
+    {
+        // One with an author request header does not ("the unsafe-request
+        // flag is not set or request's header list is empty").
+        const xhr = try documentRequest(&document, &reports);
+        defer xhr.deinit();
+        xhr.unsafe_request = true;
+        xhr.mode = .cors;
+        xhr.destination = .empty;
+        xhr.initiator_type = .xmlhttprequest;
+        try xhr.header_list.append("X-Test", "1");
+        const job = try FetchJob.create(allocator, xhr, false, .{});
+        defer job.destroy();
+        job.can_wait_for_document_resource = true;
+        try std.testing.expect(try job.start() != .document_resource);
+        try std.testing.expectEqual(@as(?bool, null), document.offered_can_wait);
+    }
+}
+
 test "the blocking driver does not wait for a pending candidate a route answers anyway: it fetches" {
     const allocator = std.testing.allocator;
     var document: TestDocument = .{ .answers_pending_anyway = true };
