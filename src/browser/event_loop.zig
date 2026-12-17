@@ -328,6 +328,14 @@ pub const EventLoop = struct {
     /// turn). Its own record, read by tests: an idle loop's count says
     /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
     turns: u64 = 0,
+    /// How many spins for a goal (Browser.spinEventLoopUntil) are turning
+    /// this loop now: a host waiting for something - a milestone, a page's
+    /// work - rather than running the page until it is idle. Only their
+    /// turns move a virtual clock to an unreferenced timer (step 3a): a run
+    /// until idle quits when idle instead, as Chromium's MOCK_TIME never
+    /// fast-forwards a quit-when-idle run (base/test/task_environment.cc,
+    /// MockTimeDomain::MaybeFastForwardToWakeUp).
+    goal_spins: u32 = 0,
 
     /// A test's seam between the turn's look and step 4's wait: called with
     /// the wait the turn is about to make, on the loop's thread, where a
@@ -963,15 +971,17 @@ pub const EventLoop = struct {
         // flk444-3]).
         //
         // An unreferenced timer (runtime.native_timer: a document's network
-        // idleness check) is a wake-up only for a turn that found nothing to
-        // do: a real clock's turn that worked waits a millisecond at most
-        // (step 4's cap), never for it, so a loop run until idle ends before
-        // it is due - and on a virtual clock too, rather than finding the
-        // clock moved to it (tests/html/timeline1_frame_at_its_moment_test:
-        // a settled page whose clock had moved 500 ms past its last frame).
+        // idleness check) is no pending work, so a run until idle quits
+        // before it is due, and its clock stays where its work left it
+        // (tests/html/timeline1_frame_at_its_moment_test, nd2's attribute
+        // cache test: a settled page's clock moved 500 ms, to the check,
+        // past its last frame). It is a wake-up only for a host spinning for
+        // a goal (`goal_spins`), in a turn that found nothing to do - a real
+        // clock's turn that worked waits a millisecond at most (step 4's
+        // cap), never for it.
         if (!self.browser_clock.isReal() and max_wait_ms > 0 and
             !(self.runnableQueued() or self.sink.hasPosted() or self.deferredPending()) and
-            self.fastForwardToNextWakeUp(now, !did_work))
+            self.fastForwardToNextWakeUp(now, !did_work and self.goal_spins > 0))
         {
             wait_time = 0;
             timer_within_ms = false;

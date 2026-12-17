@@ -608,8 +608,9 @@ test "a waiting loop wakes for an unreferenced timer: a virtual clock moves to i
 
 /// A page loaded on a virtual clock arms its network idleness check (its
 /// DOMContentLoaded starts the detector): a loop run until idle ends with
-/// the clock where its work left it, never moved to the check; a host
-/// waiting for the milestone moves it there.
+/// the clock where its work left it, never moved to the check - not in the
+/// turn that ran the last work, nor in an idle one; a host spinning for the
+/// milestone moves it there (EventLoop.goal_spins).
 fn settledVirtualClockStays() !void {
     const b = try Browser.init(testing.allocator, .{ .snapshot_path = "", .platform = .{ .virtual_clock = true } });
     defer b.deinit();
@@ -627,6 +628,13 @@ fn settledVirtualClockStays() !void {
     try testing.expect(heard.dcl != null);
     try testing.expect(heard.idle == null);
     try testing.expect(loop.nowNs() - started < 500 * std.time.ns_per_ms);
+    // Run until idle again, on a loop with nothing to do: a turn that finds
+    // nothing quits, and the clock does not move - not by a nanosecond.
+    const settled = loop.nowNs();
+    _ = try b.runEventLoopBlocking(give_up.default_ms);
+    try testing.expect(!loop.hasPendingWork());
+    try testing.expectEqual(settled, loop.nowNs());
+    try testing.expect(heard.idle == null);
     // A host waiting for it: the clock moves to the check, which reports the
     // quiet that began at DOMContentLoaded.
     const Idle = struct {

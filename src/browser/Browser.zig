@@ -1269,6 +1269,10 @@ pub const Browser = struct {
     /// which runOnceBlocking refuses.
     pub fn spinEventLoopUntil(self: *Browser, goal: SpinGoal, timeout_ms: u64) !SpinOutcome {
         const event_loop = self.event_loop orelse return error.NotInitialized;
+        // A host waiting for a goal: a virtual clock may move to an
+        // unreferenced timer for it (EventLoop.goal_spins; GitHub #529).
+        event_loop.goal_spins += 1;
+        defer event_loop.goal_spins -= 1;
         return context_mod.spinEventLoopUntil(event_loop, goal, timeout_ms);
     }
 
