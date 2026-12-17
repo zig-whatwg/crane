@@ -34,7 +34,7 @@ fn runDump(args: []const []const u8) !Run {
 }
 
 /// The run's one JSON line, parsed. OWNED: deinit.
-fn jsonLine(run: *const Run) !std.json.Parsed(std.json.Value) {
+fn jsonLine(run: *Run) !std.json.Parsed(std.json.Value) {
     return std.json.parseFromSlice(std.json.Value, testing.allocator, std.mem.trimEnd(u8, run.out.written(), "\n"), .{});
 }
 
