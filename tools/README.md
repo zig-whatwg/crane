@@ -54,7 +54,10 @@ zig test tools/url/tests/test_simple.zig
 Scores a layout against a reference browser's (GitHub #53): a corpus of local pages (`corpus.zon`: WPT css/
 pages and the TodoMVC apps) read over CDP in Chrome and in Crane, compared element by element (all four edges of
 getBoundingClientRect within 1, 4 and 16 CSS px) and at each clickable's centre (elementFromPoint), per feature
-and per group. `main.zig` documents the commands.
+and per group. `main.zig` documents the commands. A state's input steps are paced as a person types: after each
+key the page settles, on the document the key leaves it on (a key that submits a form is waited for), so a case reads
+each engine's answer to the same input, never its speed (GitHub #575); a reference collected before that pacing is
+not comparable.
 
 ```bash
 zig build geo-compare -j2
