@@ -20,11 +20,11 @@ shasum -a 256 chrome-mac-arm64.zip                     # must match the table
 unzip -q chrome-mac-arm64.zip && xattr -dr com.apple.quarantine chrome-mac-arm64 && rm chrome-mac-arm64.zip
 ```
 
-Then, from the mirror (after `zig build repl-exe mcp-diff -j2`):
+Then, from the mirror (after `zig build crane mcp-diff -j2`):
 
 ```bash
 zig-out/bin/mcp_diff run --cases tools/mcp_diff/cases.json --fixtures tools/mcp_diff/fixtures \
-  --crane zig-out/bin/repl --node "$(command -v node)" \
+  --crane zig-out/bin/crane --node "$(command -v node)" \
   --chrome-mcp tmp/ref/server/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js \
   --chrome "tmp/ref/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
   --out tmp/mcp-diff
