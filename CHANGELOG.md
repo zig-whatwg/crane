@@ -136,8 +136,9 @@ installer.
 
 [Milestone 0.2](https://github.com/zig-whatwg/crane/milestones) and
 [`docs/roadmap.toml`](docs/roadmap.toml): layout and canvas pixels, HTTP/3,
-WebMCP, and the rest of what 0.1 left out. Patch releases `0.1.N` come from
-the `0.1` branch ([docs/releasing.md](docs/releasing.md)); security fixes are
+WebMCP, and the rest of what 0.1 left out. There are no patch releases for
+now: a fix for a bug found in 0.1.0 lands on `main` and ships in 0.2
+([docs/releasing.md](docs/releasing.md), "Patch releases"); security fixes are
 described in [SECURITY.md](SECURITY.md).
 
 ### Development history

@@ -25,6 +25,8 @@ Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade
 
 **Crane 0.1.0 is the first release** (2026-12-15): [release notes](https://github.com/zig-whatwg/crane/releases/tag/v0.1.0), [changelog](CHANGELOG.md), [install](#install). Nightlies of `main` continue beside it.
 
+> **This README describes `main`, which runs ahead of 0.1.0.** Some features below arrived after the release and are in the [nightlies](#install) only - among them the page dump (`--dump-dom`, `--html-dump=markdown|html|links`, several URLs with `--json`), the MCP tools `get_page_markdown` and `list_page_links`, and approximate geometry. For exactly what 0.1.0 does, read [the README as released](https://github.com/zig-whatwg/crane/blob/v0.1.0/README.md); everything since is in the [changelog's Unreleased section](CHANGELOG.md).
+
 **No layout or pixel rendering in 0.1, by design.** Everything non-visual follows the same specifications and algorithms as Chrome, Firefox and Safari; geometry belongs to a renderer behind the platform's layout backend ([`src/platform/layout_backend.zig`](src/platform/layout_backend.zig)).
 
 ---
