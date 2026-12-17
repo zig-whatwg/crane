@@ -5685,10 +5685,10 @@ pub fn build(b: *std.Build) void {
     const repl_step = b.step("repl", "Run the browser console (use -- to pass args)");
     repl_step.dependOn(&run_repl.step);
 
-    // The console-parity step: WPT parity through the console
-    // (tools/console_parity.zig) - each test file of a list opened by the
-    // console binary against `wpt serve`, its results compared with a WPT
-    // runner journal. It expands a source into the runner's own runs with
+    // The console-parity step: WPT parity through the shipped browser
+    // (tools/console_parity.zig) - each test file of a list opened in a
+    // crane, driven over CDP, against `wpt serve`, its results compared with
+    // a WPT runner journal. It expands a source into the runner's own runs with
     // the runner's own parser (tests/wpt_runner/test_parser.zig, with the
     // imports the harness tests give it below), and is built for the
     // console's target: it runs where the console does.
@@ -5725,7 +5725,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const install_console_parity = b.addInstallArtifact(console_parity_exe, .{});
-    const console_parity_step = b.step("console-parity", "Build the console's WPT parity tool alone (zig-out/bin/console_parity)");
+    const console_parity_step = b.step("console-parity", "Build the WPT parity tool (a crane against wpt serve) alone (zig-out/bin/console_parity)");
     console_parity_step.dependOn(&install_console_parity.step);
     const console_parity_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/console_parity.zig"),
