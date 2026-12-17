@@ -1,5 +1,5 @@
-//! Lane norepl1 ([ruling norepl1-1]): the release smoke's page. The repl is
-//! retired, and the merge smoke proves the binary that ships: the release
+//! Lane norepl1 ([ruling norepl1-1]): the release smoke's page. The browser
+//! console is retired, and the merge smoke proves the binary that ships: the release
 //! crane, built as published, runs `crane --dump-dom` on this page, and
 //! merge_gate (tools/merge_gate.zig `smoke_url`, `isSmokeLine`) passes the
 //! smoke only on exactly the line pinned here. The page's script writes 6*7
