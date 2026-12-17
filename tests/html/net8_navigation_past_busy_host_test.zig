@@ -82,7 +82,10 @@ const Fixture = struct {
         errdefer self.browser.deinit();
         try self.browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
         const context = self.browser.current_context orelse return error.NoPage;
-        try context.loadHTML("<!doctype html><title>page</title><body>", .{ .base_url = page_url });
+        // A data: icon, as the holder's: the page's default /favicon.ico
+        // would otherwise wait for one of the six, and be counted among the
+        // waiters a test reads.
+        try context.loadHTML("<!doctype html><title>page</title><link rel=icon href=\"data:,\"><body>", .{ .base_url = page_url });
         self.page = self.browser.hostTraversableId() orelse return error.NoPage;
         return self;
     }
