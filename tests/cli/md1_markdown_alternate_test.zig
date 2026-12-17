@@ -57,6 +57,10 @@ test "--html-markdown-alternate prints the linked Markdown as served - text/mark
         .{ .path = "/broken", .body = pageLinking("/missing.md", "Text/Markdown") },
         .{ .path = "/missing.md", .status = 404, .body = "<!doctype html><p>Missing" },
         .{ .path = "/html-only", .body = pageLinking("/fr", "text/html") },
+        // A route of its own: Site.count of a path with no route counts every
+        // unrouted request (a favicon's among them), which made this check
+        // flaky on macOS (1 batched run in 10).
+        .{ .path = "/fr", .body = "<!doctype html><p>Fr" },
     });
     defer site.stop();
     const doc = try site.url(testing.allocator, "/doc");
