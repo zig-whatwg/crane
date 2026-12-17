@@ -419,6 +419,7 @@ fn history(ctx: *Context, page: *Page, back: bool, timeout: u32) !void {
     const deadline = Deadline.after(timeout);
     page.load_fired = false;
     page.same_document_navigated = false;
+    page.new_document = .none;
     const params = try std.fmt.allocPrint(ctx.arena, "{{\"entryId\":{d}}}", .{entry_id});
     var r = ctx.session.client.call("Page.navigateToHistoryEntry", params, page.session_id, deadline.leftMs()) catch |err| switch (err) {
         error.Timeout => return navigationTimeout(ctx, timeout),
@@ -435,12 +436,14 @@ fn navigationTimeout(ctx: *Context, timeout: u32) error{ToolFailed} {
 }
 
 /// Puppeteer's waitForNavigation (LifecycleWatcher, waitUntil "load"): a
-/// same-document navigation of the main frame, or a new document's load.
+/// same-document navigation of the main frame, or a new document that has
+/// reached "load" - its load event, or the frame's stopping, which is all a
+/// page the back/forward cache shows again sends (Page.new_document).
 fn waitForNavigation(ctx: *Context, page: *Page, deadline: Deadline, timeout: u32) !void {
     const Navigated = struct {
         page: *Page,
         fn done(self: @This()) bool {
-            return self.page.same_document_navigated or self.page.load_fired or self.page.closed;
+            return self.page.same_document_navigated or self.page.new_document == .loaded or self.page.closed;
         }
     };
     if (!try ctx.session.waitUntil(deadline.leftMs(), Navigated{ .page = page }, Navigated.done)) return navigationTimeout(ctx, timeout);

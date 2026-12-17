@@ -203,6 +203,9 @@ pub const NetworkMocks = struct {
     }
 };
 
+/// `Page.new_document`: how far the main frame's newest document has come.
+pub const NewDocument = enum { none, committed, loaded };
+
 pub const Page = struct {
     /// The MCP page id (McpPage.id).
     id: u32,
@@ -223,6 +226,23 @@ pub const Page = struct {
     /// cleared: what ends Puppeteer's waitForNavigation for a same-document
     /// navigation (LifecycleWatcher's sameDocumentNavigation).
     same_document_navigated: bool = false,
+    /// How far the main frame's newest document has come since this was
+    /// last cleared: what ends Puppeteer's waitForNavigation for a
+    /// cross-document navigation - goBack/goForward's, which may show a
+    /// page the back/forward cache kept instead of loading one. Its
+    /// LifecycleWatcher (waitUntil "load") ends once the frame has a new
+    /// loaderId - the lifecycle "init" Crane sends before each
+    /// Page.frameNavigated of a new document, `committed` here - and its
+    /// lifecycle has reached "load" since: at the load event
+    /// (Page.loadEventFired), or when the frame stops loading
+    /// (Page.frameStoppedLoading, to which Frame._onLoadingStopped adds
+    /// "load"), `loaded` here. A page the cache shows again fires no load
+    /// event - its load ran when it first loaded - and the frame stops
+    /// loading after its pageshow (puppeteer aee14430ade2,
+    /// packages/puppeteer-core/src/cdp/LifecycleWatcher.ts
+    /// #checkLifecycleComplete, Frame.ts _onLifecycleEvent and
+    /// _onLoadingStopped; lane bfh1, GitHub #534).
+    new_document: NewDocument = .none,
     /// McpPage.init's focus emulation was asked for.
     focus_emulated: bool = false,
     /// The emulate tool's state Puppeteer keeps per page: a user agent
@@ -840,6 +860,19 @@ pub const Session = struct {
         }
         if (std.mem.eql(u8, method, "Page.loadEventFired")) {
             page.load_fired = true;
+            if (page.new_document == .committed) page.new_document = .loaded;
+            if (self.watch) |w| if (w.page == page and w.loaded_new_document) {
+                w.navigation_finished = true;
+            };
+            return;
+        }
+        if (std.mem.eql(u8, method, "Page.frameStoppedLoading")) {
+            // Puppeteer's Frame._onLoadingStopped: the main frame's
+            // lifecycle has "load" - which ends a wait for a new document's
+            // load, a page the back/forward cache showed again included
+            // (`new_document`).
+            if (!std.mem.eql(u8, str(p.get("frameId")), page.mainFrameId())) return;
+            if (page.new_document == .committed) page.new_document = .loaded;
             if (self.watch) |w| if (w.page == page and w.loaded_new_document) {
                 w.navigation_finished = true;
             };
@@ -879,6 +912,8 @@ pub const Session = struct {
             try page.console.split(self.allocator, null);
             try page.network.split(self.allocator, page.mainFrameId());
             page.clearCssSheets(self.allocator);
+            // A new document: its "load" is still to come (`new_document`).
+            page.new_document = .committed;
             if (self.watch) |w| if (w.page == page) {
                 w.loaded_new_document = true;
                 w.navigation_started = true;
