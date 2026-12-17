@@ -117,8 +117,8 @@ pub const WptBrowser = struct {
         defer if (ca) |path| allocator.free(path);
 
         // Create the underlying browser (manages V8 isolate)
-        // The Browser Crane's own browser makes (tools/repl.zig, main): its
-        // BrowserConfig's defaults, and nothing the console does not set - no
+        // The Browser Crane's own browser makes (tools/crane.zig, main): its
+        // BrowserConfig's defaults, and nothing crane does not set - no
         // `log_performance`, which the runner used to turn on (the user,
         // 2026-11-09: "We should never special case something"). What the
         // runner adds is what WPT needs and a browser gets the same way: WPT's

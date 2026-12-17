@@ -688,8 +688,9 @@ pub fn craneBuildId(images: []const Image, buffer: *[2 * max_build_id_len]u8) []
 
 /// How the process was started (the Context line's `entry`): set once by
 /// the front end. "embedder" never occurs: a C embedder's libcrane installs
-/// no crash handler.
-pub const EntryMode = enum { repl, cli, mcp, cdp };
+/// no crash handler. (The retired browser console's entry is gone with it;
+/// crash_report.zig still reads it in the crash logs older builds wrote.)
+pub const EntryMode = enum { cli, mcp, cdp };
 
 /// The Context line's facts (queue 270, [ruling infra1-8]).
 const ContextState = struct {
