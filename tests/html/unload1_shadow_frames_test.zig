@@ -162,19 +162,25 @@ const Fixture = struct {
     proxy_buf: [64]u8 = undefined,
 
     fn start() !*Fixture {
+        return startWith(.keeps_pages);
+    }
+
+    /// `start` with the back/forward cache on (`.keeps_pages`) or off
+    /// (`.destroys_pages`): a test whose premise is a host page destroyed
+    /// when it is navigated away from turns it off - since GitHub #534 a
+    /// host page is kept as a popup's is ([ruling bfh1-16]).
+    fn startWith(cache: enum { keeps_pages, destroys_pages }) !*Fixture {
         const self = try testing.allocator.create(Fixture);
         errdefer testing.allocator.destroy(self);
         self.server = try http.Server.start(testing.allocator, &routes);
         errdefer self.server.stop();
         const proxy = try self.server.proxyUrl(&self.proxy_buf);
-        // No back/forward cache: this test's premise is a host page that is
-        // destroyed when it is navigated away from (since GitHub #534 a host
-        // page is kept as a popup's is - [ruling bfh1-16]).
-        self.browser = try Browser.init(testing.allocator, .{
+        var config: browser_mod.BrowserConfig = .{
             .snapshot_path = "",
-            .back_forward_cache_size = 0,
             .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
-        });
+        };
+        if (cache == .destroys_pages) config.back_forward_cache_size = 0;
+        self.browser = try Browser.init(testing.allocator, config);
         errdefer self.browser.deinit();
         try self.browser.navigateWithOptions(host_url, .window, .{ .skip_load = true });
         const context = self.browser.current_context orelse return error.NoPage;
@@ -426,7 +432,7 @@ test "removing an iframe unloads the frames in its shadow tree and destroys thei
 }
 
 test "a navigation fires beforeunload in the frames in shadow trees, and destroys their documents" {
-    const fixture = try Fixture.start();
+    const fixture = try Fixture.startWith(.destroys_pages);
     defer fixture.stop();
     const bc = hostBrowsingContext(fixture.browser) orelse return error.NoPage;
     try fixture.browser.navigateTraversable(bc.id, "http://unload1s.test/hd-top.html");
