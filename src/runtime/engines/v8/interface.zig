@@ -1217,7 +1217,9 @@ pub fn convertArgAtBorrowing(
 /// Whether an operation argument of type `T` converted by `mode` borrows a
 /// String that fits the caller's buffer (`convertArgAtBorrowing`).
 fn argBorrows(comptime T: type, comptime mode: ArgMode) bool {
-    return comptime conv.argReadBorrows(T) and argHandleIsCopied(T) and conv.argReadConverts(T, mode.interface) and !mode.byte_string;
+    // argReadBorrows last: it reads a union's arms table, which only the
+    // types argReadConverts admits have.
+    return comptime !mode.byte_string and argHandleIsCopied(T) and conv.argReadConverts(T, mode.interface) and conv.argReadBorrows(T);
 }
 
 /// The bytes the caller of `convertArgAtBorrowing` keeps for the operation
