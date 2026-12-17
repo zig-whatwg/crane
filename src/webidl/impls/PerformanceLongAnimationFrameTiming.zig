@@ -123,10 +123,14 @@ fn create(realm: runtime.Context, opaque_frame: *const anyopaque) anyerror!*runt
 
     const scripts = try allocator.alloc(frame_timing.ScriptTimingInfo, frame.scripts.len);
     var copied: usize = 0;
-    errdefer {
+    // The copies are this function's to free until the entry's internal
+    // state owns them; from then on the instance's deinit frees them, once
+    // (a failed initializeEntry freed them twice: GH #555).
+    var owned_by_entry = false;
+    errdefer if (!owned_by_entry) {
         for (scripts[0..copied]) |*script| script.deinit(allocator);
         allocator.free(scripts);
-    }
+    };
     for (frame.scripts, 0..) |*script, i| {
         scripts[i] = try copyScript(allocator, script);
         copied += 1;
@@ -148,6 +152,7 @@ fn create(realm: runtime.Context, opaque_frame: *const anyopaque) anyerror!*runt
         .scripts = scripts,
     };
     instance.getState(State).own._internal = internal;
+    owned_by_entry = true;
     // Its PerformanceEntry part: name and entryType "long-animation-frame".
     try performance_timeline.initializeEntry(instance, start_time, .@"long-animation-frame", "long-animation-frame", start_time + internal.duration);
     return instance;

@@ -2648,7 +2648,7 @@ pub fn writeMcpPage(w: W, site: *const Site) Error!void {
     try w.writeAll("</dl>\n</div>\n");
     try w.writeAll("<p class=\"subtitle\">Same MCP tool calls sent over stdio to Google&rsquo;s <code>chrome-devtools-mcp</code> v");
     try html.text(w, m.chrome_mcp_version);
-    try w.writeAll(" (Chrome for Testing) and Crane&rsquo;s built-in <code>repl --mcp</code>, compared after origin normalisation.</p>\n</header>\n");
+    try w.writeAll(" (Chrome for Testing) and Crane&rsquo;s built-in <code>crane --mcp</code>, compared after origin normalisation.</p>\n</header>\n");
 
     try w.writeAll("<section id=\"tools\" aria-labelledby=\"tools-h\">\n<h2 id=\"tools-h\">Tools by classification</h2>\n");
     try w.writeAll("<p>");

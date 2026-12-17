@@ -4,13 +4,18 @@
 //!
 //! Launched as each is used headless, in the background, never taking focus
 //! (the user's rule):
-//!   crane       the console, `repl <url>`: Crane's headless browser
-//!               (docs/console.md), its stdin a pipe held open so the page
-//!               stays live until the runner closes it; crane_fast is the
-//!               same console from the ReleaseFast release build. In the
-//!               pressure pass of a lane's cost pair (`--pressure`) it runs
-//!               in its remote-debugging mode instead (`LaunchOptions.
-//!               remote_debugging`: [ruling perf-2], [ruling mempress1-3]);
+//!   crane       the browser's own binary, `crane <url>` (GitHub #549: the
+//!               binary that ships is the one timed), with neither of its
+//!               default listeners (`crane_flags`): it opens its first window
+//!               on the page and runs until the runner's SIGTERM; crane_fast
+//!               is the same binary from the ReleaseFast release build. In
+//!               the pressure pass of a lane's cost pair (`--pressure`) its
+//!               CDP port is on (`LaunchOptions.remote_debugging`: [ruling
+//!               perf-2], [ruling mempress1-3]). A pin whose binary is named
+//!               `repl` - the retired console an earlier round timed, a drift
+//!               control - keeps the console's own command line, `repl <url>`
+//!               with its stdin a pipe held open (`craneBinaryOf`, [ruling
+//!               norepl1-1] Q4);
 //!   chrome      `--headless=new <url>` with a fresh --user-data-dir;
 //!   firefox     `--headless --profile <dir> <url>`, the profile's user.js
 //!               turning off first-run pages, telemetry and updates;
@@ -45,19 +50,20 @@ pub const Pin = struct {
     sha256: []const u8,
     commit: ?[]const u8 = null,
     optimize: ?[]const u8 = null,
-    /// The CPU the build's code is for (repl.modes `target_cpu`,
-    /// build_mode.zig `writeCpu`): "apple_m1".
+    /// The CPU the build's code is for (crane.modes `target_cpu`, repl.modes
+    /// in a console from before GitHub #549; build_mode.zig `writeCpu`):
+    /// "apple_m1".
     target_cpu: ?[]const u8 = null,
     v8: ?[]const u8 = null,
     /// safaridriver (Safari) or Ladybird's bundled WebDriver (Ladybird).
     webdriver: ?[]const u8 = null,
     /// When the setup script installed or checked it.
     installed: ?[]const u8 = null,
-    /// A Crane console's flags beyond the suite's, space-separated,
+    /// A Crane build's flags beyond the suite's, space-separated,
     /// appended after them (`launchWith`): a cost window's Profile row runs
-    /// the tip's console again with `--renderer-process-limit=2`, which
+    /// the tip's build again with `--renderer-process-limit=2`, which
     /// gives its Browser a Profile (lane conc1 B6a-1, [ruling conc1-48]).
-    /// Such a pin runs a byte copy of the console from a dir of its own: a
+    /// Such a pin runs a byte copy of the build from a dir of its own: a
     /// record names its pin by its binary's path (runner.pinOf), so two
     /// pins of one binary are one engine twice (`checkPinSet`).
     args: ?[]const u8 = null,
@@ -107,7 +113,7 @@ pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
                 // A shared window's tips: one engine, each its own console.
                 // One binary twice is one engine twice whatever its args: a
                 // record names its pin by its binary (runner.pinOf), so
-                // another configuration runs a byte copy of the console.
+                // another configuration runs a byte copy of the build.
                 if (!opts.shared or p.name != .crane or std.mem.eql(u8, p.binary, q.binary)) return error.PinDuplicateEngine;
             }
             if (p.name == .crane_control or q.name == .crane_control) continue;
@@ -192,7 +198,7 @@ pub fn parsePin(arena: Allocator, text: []const u8) (PinError || Allocator.Error
     if (pin.args != null and !pin.name.isCrane()) return error.PinArgsNotCrane;
     if (pin.name.isCrane()) {
         if (pin.commit == null or pin.optimize == null or pin.v8 == null) return error.PinMissingBuildIdentity;
-        // The CPU the build's code is for (repl.modes `target_cpu`): a build
+        // The CPU the build's code is for (crane.modes `target_cpu`): a build
         // identity without it does not say which code was timed - two
         // builds of one source for two CPUs are two layouts (docs/lessons/
         // testing-a-frozen-console-is-one-builds-layout.md). The drift
@@ -202,7 +208,7 @@ pub fn parsePin(arena: Allocator, text: []const u8) (PinError || Allocator.Error
         // The comparison rule: Crane is timed in its release build, never the
         // correctness runner, and each Crane engine in its own mode - the
         // modes as build_mode.zig `describe` names them (zig-out/bin/
-        // repl.modes), so a pin cannot put one build under the other's name.
+        // crane.modes), so a pin cannot put one build under the other's name.
         if (!std.mem.eql(u8, pin.optimize.?, craneModes(pin.name))) return error.PinWrongBuild;
     }
     if ((pin.name == .safari or pin.name == .ladybird) and pin.webdriver == null) return error.PinMissingWebDriver;
@@ -210,8 +216,9 @@ pub fn parsePin(arena: Allocator, text: []const u8) (PinError || Allocator.Error
 }
 
 /// The modes a Crane engine's build has, as build_mode.zig `describe`
-/// writes them into zig-out/bin/repl.modes (`releaseRunner(.safe)` and
-/// `releaseRunner(.fast)`; tests/wpt_runner/build_mode.zig pins both).
+/// writes them into zig-out/bin/crane.modes (the production graph's,
+/// ReleaseSafe or under -Dwpt-runner-release-fast ReleaseFast; a console
+/// from before GitHub #549 wrote the same lines into repl.modes).
 pub fn craneModes(name: Name) []const u8 {
     return switch (name) {
         // The base is an earlier build of the same release build.
@@ -310,9 +317,38 @@ pub fn chromeOsFlags(os: std.Target.Os.Tag) []const []const u8 {
     };
 }
 
-/// Crane's console: no proxy (the pages are on loopback), and evaluation and
-/// load ceilings above any page's own timeout (the runner's decide).
-pub const crane_flags = [_][]const u8{ "--proxy=direct", "--timeout=900000" };
+/// Crane's own binary (GitHub #549): no proxy (the pages are on loopback),
+/// and neither default listener - CDP on 9222 and MCP on 9223 are a
+/// client's way in, and no client talks to a timed page (tools/crane.zig
+/// serveDaemon starts no DevTools server when both are off). It reads no
+/// input, waits on no load of its own (its `--timeout` is a dump's) and
+/// shuts down cleanly on SIGTERM, which is how the runner ends it.
+pub const crane_flags = [_][]const u8{ "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off" };
+
+/// The retired console's (`repl`, [ruling norepl1-1] Q4: an earlier round's
+/// binary keeps the command line it was timed with): no proxy, and evaluation
+/// and load ceilings above any page's own timeout (the runner's decide).
+pub const repl_flags = [_][]const u8{ "--proxy=direct", "--timeout=900000" };
+
+/// Which program a Crane pin's binary is, by its file's name: the retired
+/// console when it is named `repl` (every console frozen before GitHub #549:
+/// a drift control, the day before's console in the first round after the
+/// change, an instrument-step window's base), else the browser's own binary
+/// (`crane`, or a channel's, `crane-nightly`). A console is started through a
+/// link that keeps its file's name (runner.zig `consoleLink`).
+pub const CraneBinary = enum {
+    crane,
+    repl,
+
+    /// The binary's file name as a journal row's `engine.binary` ends in it.
+    pub fn fileName(b: CraneBinary) []const u8 {
+        return @tagName(b);
+    }
+};
+
+pub fn craneBinaryOf(binary: []const u8) CraneBinary {
+    return if (std.mem.eql(u8, std.fs.path.basename(binary), "repl")) .repl else .crane;
+}
 
 pub const firefox_flags = [_][]const u8{ "--headless", "--no-remote" };
 
@@ -394,12 +430,13 @@ pub const Launch = struct {
     app_names: []const []const u8 = &.{},
     /// Environment additions.
     env: []const [2][]const u8 = &.{},
-    /// Its stdin a pipe the runner holds open: the console reads its input
-    /// there and exits when it closes (as on Ctrl+D), so the page stays live
-    /// until the launch ends. Every other engine's stdin is /dev/null.
+    /// Its stdin a pipe the runner holds open: the retired console (`repl`)
+    /// reads its input there and exits when it closes (as on Ctrl+D), so the
+    /// page stays live until the launch ends. Every other engine's stdin,
+    /// `crane`'s too, is /dev/null.
     stdin_pipe: bool = false,
     /// The directory it runs in, when not the runner's: a Crane build's own
-    /// (its binary's). The console restores the snapshot built into it
+    /// (its binary's). The binary restores the snapshot built into it
     /// (GitHub #211; one from before read the file beside its executable)
     /// and searches nowhere else (src/browser/process.zig, GitHub #105); it
     /// runs in its own build's directory all the same, so nothing it reads by
@@ -413,22 +450,23 @@ pub const LaunchOptions = struct {
     /// per element"): its readings come after a full collection where the
     /// page can ask for one, and beside the JS heap where the engine tells
     /// a page. Only Chrome has launch switches for them
-    /// (`chrome_collect_flags`); Crane's console has TestUtils.gc() (the
+    /// (`chrome_collect_flags`); a Crane build has TestUtils.gc() (the
     /// TestUtils Standard, in every build: -Denable-test-utils defaults to
     /// true), and Firefox, Safari and Lightpanda have no switch that gives a
     /// page either.
     collect: bool = false,
     /// The pressure pass of a lane's cost pair (`perf_bench run --pressure`;
-    /// [ruling perf-2] and [ruling mempress1-3], 2026-11-30): a Crane console runs in its
-    /// remote-debugging mode, `--remote-debugging-port=<port>` beside the
-    /// page's URL - the headless browser a CDP client drives - so that after
-    /// each workload's collection the runner can send it the critical
+    /// [ruling perf-2] and [ruling mempress1-3], 2026-11-30): a Crane build
+    /// serves CDP, `--remote-debugging-port=<port>` beside the page's URL -
+    /// the headless browser a CDP client drives - so that after each
+    /// workload's collection the runner can send it the critical
     /// memory-pressure notice over CDP (Memory.simulatePressureNotification,
-    /// runner.zig `PressureLink`). The page is still the one on the command
-    /// line (the console opens its first window on it: tools/browser_cli.zig
-    /// openFirstWindow), and the mode reads no input, so there is no stdin to
-    /// hold: the runner ends it as it ends a browser, SIGTERM to its group.
-    /// Crane's engines only; no other engine's launch changes.
+    /// runner.zig `PressureLink`); `crane`'s MCP listener stays off. The page
+    /// is still the one on the command line (the first window opens on it:
+    /// tools/browser_cli.zig openFirstWindow), and nothing reads input, so
+    /// there is no stdin to hold: the runner ends it as it ends a browser,
+    /// SIGTERM to its group. Crane's engines only; no other engine's launch
+    /// changes.
     remote_debugging: bool = false,
 };
 
@@ -448,11 +486,22 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
     var flags: std.ArrayList([]const u8) = .empty;
     switch (pin.name) {
         .crane, .crane_fast, .crane_base, .crane_control => {
+            const program = craneBinaryOf(pin.binary);
             try argv.append(arena, pin.binary);
             try argv.append(arena, url);
-            for (crane_flags) |f| {
-                try argv.append(arena, f);
-                try flags.append(arena, f);
+            const port_flag = try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port});
+            switch (program) {
+                // The pressure pass turns its CDP port on in place of `off`;
+                // MCP's stays off.
+                .crane => for (crane_flags) |f| {
+                    const debugging = options.remote_debugging and std.mem.eql(u8, f, "--remote-debugging-port=off");
+                    try argv.append(arena, if (debugging) port_flag else f);
+                    try flags.append(arena, if (debugging) "--remote-debugging-port=<port>" else f);
+                },
+                .repl => for (repl_flags) |f| {
+                    try argv.append(arena, f);
+                    try flags.append(arena, f);
+                },
             }
             if (pin.args) |args| {
                 var each = std.mem.tokenizeScalar(u8, args, ' ');
@@ -461,11 +510,15 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
                     try flags.append(arena, f);
                 }
             }
-            if (options.remote_debugging) {
-                try argv.append(arena, try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port}));
+            // The retired console took the port last, as it was timed.
+            if (options.remote_debugging and program == .repl) {
+                try argv.append(arena, port_flag);
                 try flags.append(arena, "--remote-debugging-port=<port>");
             }
-            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = !options.remote_debugging, .cwd = std.fs.path.dirname(pin.binary) };
+            // Only the retired console reads input: its stdin is held open in
+            // the plain passes, so the page stays live until the launch ends.
+            const stdin_pipe = program == .repl and !options.remote_debugging;
+            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = stdin_pipe, .cwd = std.fs.path.dirname(pin.binary) };
         },
         .chrome => {
             try argv.append(arena, pin.binary);
@@ -546,7 +599,7 @@ const crane_pin_text =
     \\optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc
     \\target_cpu=apple_m1
     \\v8=13.1.203 static
-    \\binary=/x/repl
+    \\binary=/x/crane
     \\sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ;
 
@@ -557,7 +610,7 @@ test "a pin file: keys, comments, and Crane's build identity" {
     const pin = try parsePin(a, crane_pin_text);
     try testing.expectEqual(Name.crane, pin.name);
     try testing.expectEqualStrings("13.1.203 static", pin.v8.?);
-    try testing.expectEqualStrings("/x/repl", pin.binary);
+    try testing.expectEqualStrings("/x/crane", pin.binary);
     // Crane without its V8 is not a pin: the release build names its parts.
     const no_v8 = try std.mem.replaceOwned(u8, a, crane_pin_text, "v8=13.1.203 static\n", "");
     try testing.expectError(error.PinMissingBuildIdentity, parsePin(a, no_v8));
@@ -581,21 +634,21 @@ test "a Crane pin's args: its console's flags after the suite's; another engine'
     try testing.expectError(error.PinArgsNotCrane, parsePin(a, "name=chrome\nversion=1\nbuild=b\nbinary=/c\nargs=--x\nsha256=" ++ "abababababababababababababababababababababababababababababababab" ++ "\n"));
     const url = "http://127.0.0.1:8000/workloads/timers.html?perf=t";
     const run = try launch(a, pin, url, "/p", 0);
-    try expectStrings(&.{ "/x/repl", url, "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--foo" }, run.argv);
-    try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--foo" }, run.flags);
+    try expectStrings(&.{ "/x/crane", url, "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off", "--renderer-process-limit=2", "--foo" }, run.argv);
+    try expectStrings(&.{ "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off", "--renderer-process-limit=2", "--foo" }, run.flags);
     // A shared window runs the tip's console plainly and, from a byte copy
     // of it, with args; one binary twice is one engine twice whatever its
     // args - a record names its pin by its binary (runner.pinOf).
     var base = pin;
     base.name = .crane_base;
-    base.binary = "/b/repl";
+    base.binary = "/b/crane";
     base.commit = "9b0f1b1f382";
     base.args = null;
     var plain = pin;
     plain.args = null;
     try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, plain, pin }, .{ .shared = true }));
     var copy = pin;
-    copy.binary = "/x-profile/repl";
+    copy.binary = "/x-profile/crane";
     try checkPinSet(&.{ base, plain, copy }, .{ .shared = true });
 }
 
@@ -621,28 +674,29 @@ test "Crane ReleaseFast's pin: Crane's build identity, in its own mode" {
     try testing.expectError(error.PinWrongBuild, parsePin(a, try std.mem.replaceOwned(u8, a, crane_pin_text, safe_modes, "optimize=root ReleaseSafe, Crane modules Debug, C libraries ReleaseSafe, sanitize_c full")));
 }
 
-test "Crane ReleaseFast launches as Crane does: the console, its stdin held open" {
+test "Crane ReleaseFast launches as Crane does: the browser's own binary, no listener, no stdin" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
     const url = "http://127.0.0.1:8000/workloads/dom.html?perf=t";
-    const fast = try launch(a, .{ .name = .crane_fast, .version = "v", .build = "b", .binary = "/f/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
-    try expectStrings(&.{ "/f/repl", url, "--proxy=direct", "--timeout=900000" }, fast.argv);
+    const fast = try launch(a, .{ .name = .crane_fast, .version = "v", .build = "b", .binary = "/f/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    try expectStrings(&.{ "/f/crane", url, "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off" }, fast.argv);
     try expectStrings(&crane_flags, fast.flags);
     try testing.expectEqual(Drive.argv, fast.drive);
     try testing.expectEqual(Drive.argv, driveOf(.crane_fast));
-    try testing.expect(fast.stdin_pipe);
-    const crane = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
-    try testing.expect(crane.stdin_pipe);
+    // It reads no input: the runner ends it with SIGTERM to its group.
+    try testing.expect(!fast.stdin_pipe);
+    const crane = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    try testing.expect(!crane.stdin_pipe);
     // The browsers' stdin is not the page's: nothing to hold open.
     const chrome = try launch(a, .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha }, url, "/p/1", 0);
     try testing.expect(!chrome.stdin_pipe);
 }
 
 test "each Crane build runs in its own directory, so it restores its own snapshot" {
-    // The console restores only the snapshot beside its executable
-    // (tools/repl.zig; src/browser/process.zig searches no working directory
+    // A Crane build restores only the snapshot built into it (GitHub #211;
+    // src/browser/process.zig searches no working directory
     // since GitHub #105). Before that it fell back to zig-out/bin/ from its
     // working directory: started from the runner's directory, that was
     // whatever snapshot the directory's last build left (docs/lessons/
@@ -653,9 +707,9 @@ test "each Crane build runs in its own directory, so it restores its own snapsho
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
     const url = "http://127.0.0.1:8000/x.html";
-    const safe = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/bins/crane-abc/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    const safe = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/bins/crane-abc/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
     try testing.expectEqualStrings("/bins/crane-abc", safe.cwd.?);
-    const fast = try launch(a, .{ .name = .crane_fast, .version = "v", .build = "b", .binary = "/bins/crane-fast-abc/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    const fast = try launch(a, .{ .name = .crane_fast, .version = "v", .build = "b", .binary = "/bins/crane-fast-abc/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
     try testing.expectEqualStrings("/bins/crane-fast-abc", fast.cwd.?);
     // The flags the journal records are unchanged by it.
     try expectStrings(&crane_flags, fast.flags);
@@ -671,8 +725,8 @@ test "each engine's command line, and the flags the journal records" {
     const sha = "abababababababababababababababababababababababababababababababab";
     const url = "http://127.0.0.1:8000/workloads/dom.html?perf=t";
 
-    const crane = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
-    try testing.expectEqualStrings("/b/repl", crane.argv[0]);
+    const crane = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    try testing.expectEqualStrings("/b/crane", crane.argv[0]);
     try testing.expectEqualStrings(url, crane.argv[1]);
     try expectStrings(&crane_flags, crane.flags);
 
@@ -718,7 +772,7 @@ test "a retained page: Chrome's page may ask for a collection and read its JS he
     for (plain.flags) |f| try testing.expect(!std.mem.startsWith(u8, f, "--js-flags") and !std.mem.eql(u8, f, "--enable-precise-memory-info"));
     // The other engines have no such switch: their launch is the same.
     inline for (.{
-        Pin{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" },
+        Pin{ .name = .crane, .version = "v", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" },
         Pin{ .name = .firefox, .version = "159", .build = "b", .binary = "/f/firefox", .sha256 = sha },
         Pin{ .name = .lightpanda, .version = "n", .build = "b", .binary = "/l/lightpanda", .sha256 = sha },
         Pin{ .name = .safari, .version = "27.2", .build = "b", .binary = "/s", .sha256 = sha, .webdriver = "/usr/bin/safaridriver" },
@@ -731,29 +785,30 @@ test "a retained page: Chrome's page may ask for a collection and read its JS he
     }
 }
 
-test "a Crane console in a collected pass: its remote-debugging mode on the port given, no stdin to hold, every other engine as it was" {
+test "a Crane build in a collected pass: its CDP port on the port given, MCP still off, no stdin to hold, every other engine as it was" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
     const url = "http://127.0.0.1:8000/workloads/timers.html?perf=t&collect=1";
     inline for (.{ Name.crane, Name.crane_base, Name.crane_fast, Name.crane_control }) |name| {
-        const pin: Pin = .{ .name = name, .version = "v", .build = "b", .binary = "/bins/tip/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" };
+        const pin: Pin = .{ .name = name, .version = "v", .build = "b", .binary = "/bins/tip/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" };
         const l = try launchWith(a, pin, url, "/p", 9333, .{ .collect = true, .remote_debugging = true });
         // The page on the command line, as always, and the debugging port:
-        // Puppeteer's launch of a headless browser (tools/repl.zig serveDevtools).
-        try expectStrings(&.{ "/bins/tip/repl", url, "--proxy=direct", "--timeout=900000", "--remote-debugging-port=9333" }, l.argv);
+        // Puppeteer's launch of a headless browser (tools/crane.zig
+        // serveDaemon); MCP's listener stays off.
+        try expectStrings(&.{ "/bins/tip/crane", url, "--proxy=direct", "--remote-debugging-port=9333", "--mcp-port=off" }, l.argv);
         // The journal records the mode, not the port of one launch.
-        try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--remote-debugging-port=<port>" }, l.flags);
-        // That mode reads no input: nothing to hold open, and the runner ends
-        // it with SIGTERM to its group.
+        try expectStrings(&.{ "--proxy=direct", "--remote-debugging-port=<port>", "--mcp-port=off" }, l.flags);
+        // It reads no input: nothing to hold open, and the runner ends it
+        // with SIGTERM to its group.
         try testing.expect(!l.stdin_pipe);
         try testing.expectEqual(Drive.argv, l.drive);
         try testing.expectEqualStrings("/bins/tip", l.cwd.?);
-        // Without it, the console as it always was.
+        // Without it, no listener at all.
         const plain = try launchWith(a, pin, url, "/p", 0, .{ .collect = true });
-        try expectStrings(&.{ "/bins/tip/repl", url, "--proxy=direct", "--timeout=900000" }, plain.argv);
-        try testing.expect(plain.stdin_pipe);
+        try expectStrings(&.{ "/bins/tip/crane", url, "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off" }, plain.argv);
+        try testing.expect(!plain.stdin_pipe);
     }
     // No other engine has the mode in this runner: their launch is the same.
     inline for (.{
@@ -766,6 +821,37 @@ test "a Crane console in a collected pass: its remote-debugging mode on the port
         try expectStrings(x.argv, y.argv);
         try expectStrings(x.flags, y.flags);
     }
+}
+
+test "a pin whose binary is named repl keeps the retired console's command line: its stdin held open, its own flags, the CDP port appended in a collected pass ([ruling norepl1-1] Q4)" {
+    // GitHub #549 retired the console; the performance suite times `crane`.
+    // An earlier round's console - a drift control, the day before's console
+    // in the first round after the change, an instrument step's base - is
+    // launched as it was timed, so its rows compare with that round's.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const url = "http://127.0.0.1:8000/workloads/dom.html?perf=t";
+    try testing.expectEqual(CraneBinary.repl, craneBinaryOf("/bins/main-9b0f1b1f382/repl"));
+    try testing.expectEqual(CraneBinary.crane, craneBinaryOf("/bins/main-9b0f1b1f382/crane"));
+    // A channel's binary is crane's too (tools/crane_channel.zig binaryName).
+    try testing.expectEqual(CraneBinary.crane, craneBinaryOf("/bins/nightly/crane-nightly"));
+    // Only the file's name says: a directory named repl is no console.
+    try testing.expectEqual(CraneBinary.crane, craneBinaryOf("/w/repl/crane"));
+    inline for (.{ Name.crane, Name.crane_base, Name.crane_fast, Name.crane_control }) |name| {
+        const pin: Pin = .{ .name = name, .version = "v", .build = "b", .binary = "/bins/old/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8", .args = "--renderer-process-limit=2" };
+        const l = try launch(a, pin, url, "/p", 0);
+        try expectStrings(&.{ "/bins/old/repl", url, "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2" }, l.argv);
+        try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2" }, l.flags);
+        try testing.expect(l.stdin_pipe);
+        try testing.expectEqualStrings("/bins/old", l.cwd.?);
+        const p = try launchWith(a, pin, url, "/p", 9333, .{ .collect = true, .remote_debugging = true });
+        try expectStrings(&.{ "/bins/old/repl", url, "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--remote-debugging-port=9333" }, p.argv);
+        try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--renderer-process-limit=2", "--remote-debugging-port=<port>" }, p.flags);
+        try testing.expect(!p.stdin_pipe);
+    }
+    try expectStrings(&.{ "--proxy=direct", "--timeout=900000" }, &repl_flags);
 }
 
 test "Safari's app is its launch's own: none running before it, and ended after it" {
@@ -789,7 +875,7 @@ test "Safari's app is its launch's own: none running before it, and ended after 
     // Every other engine's processes are its launched tree.
     const chrome = try launch(a, .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha }, url, "/p/1", 0);
     try testing.expectEqual(@as(usize, 0), chrome.app_names.len);
-    const crane = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    const crane = try launch(a, .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
     try testing.expectEqual(@as(usize, 0), crane.app_names.len);
 }
 
@@ -804,7 +890,7 @@ test "a file's SHA-256" {
     try testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &hex);
 }
 
-test "a Crane base pin: the ReleaseSafe build's modes, launched as the console from its own directory" {
+test "a Crane base pin: the ReleaseSafe build's modes, launched as its own binary from its own directory" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -816,8 +902,8 @@ test "a Crane base pin: the ReleaseSafe build's modes, launched as the console f
     try testing.expectError(error.PinWrongBuild, parsePin(a, fast_modes));
     const sha = "abababababababababababababababababababababababababababababababab";
     const url = "http://127.0.0.1:8000/p.html";
-    const base = try launch(a, .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/bins/crane-9b0f1b1f382/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
-    try testing.expect(base.stdin_pipe);
+    const base = try launch(a, .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/bins/crane-9b0f1b1f382/crane", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" }, url, "/p", 0);
+    try testing.expect(!base.stdin_pipe);
     try testing.expectEqualStrings("/bins/crane-9b0f1b1f382", base.cwd.?);
     try testing.expectEqual(Drive.argv, driveOf(.crane_base));
     try expectStrings(&crane_flags, base.flags);
@@ -825,8 +911,8 @@ test "a Crane base pin: the ReleaseSafe build's modes, launched as the console f
 
 test "a pin set: one pin per engine, and no two Crane pins of one commit" {
     const sha = "abababababababababababababababababababababababababababababababab";
-    const tip: Pin = .{ .name = .crane, .version = "d0d8be54612", .build = "b", .binary = "/t/repl", .sha256 = sha, .commit = "d0d8be54612", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
-    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const tip: Pin = .{ .name = .crane, .version = "d0d8be54612", .build = "b", .binary = "/t/crane", .sha256 = sha, .commit = "d0d8be54612", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
     const chrome: Pin = .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c", .sha256 = sha };
     try checkPinSet(&.{ tip, base, chrome }, .{});
     try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, base, tip }, .{}));
@@ -852,10 +938,10 @@ test "a pin set: one pin per engine, and no two Crane pins of one commit" {
 
 test "a shared pin set: one base and several tips, each its own binary, each held to the pair's rules against the base ([ruling tools3-1])" {
     const sha = "abababababababababababababababababababababababababababababababab";
-    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
-    const tip1: Pin = .{ .name = .crane, .version = "d0d8be54612", .build = "b", .binary = "/lane1-bins/tip/repl", .sha256 = sha, .commit = "d0d8be54612", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const tip1: Pin = .{ .name = .crane, .version = "d0d8be54612", .build = "b", .binary = "/lane1-bins/tip/crane", .sha256 = sha, .commit = "d0d8be54612", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
     var tip2 = tip1;
-    tip2.binary = "/lane2-bins/tip/repl";
+    tip2.binary = "/lane2-bins/tip/crane";
     tip2.commit = "a5a5a5a5a5a";
     tip2.version = "a5a5a5a5a5a";
     // Without --shared, two tips are two pins for one engine.
@@ -867,7 +953,7 @@ test "a shared pin set: one base and several tips, each its own binary, each hel
     try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, tip1, twin }, .{ .shared = true }));
     // Only tips repeat: two bases are still two pins for one engine.
     var base2 = base;
-    base2.binary = "/b2/repl";
+    base2.binary = "/b2/crane";
     try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, base2, tip1 }, .{ .shared = true }));
     // Each tip against the base, as a pair: one of the base's commit
     // compares nothing; another CPU target is another layout.
@@ -880,9 +966,9 @@ test "a shared pin set: one base and several tips, each its own binary, each hel
     // The proof window: three copies of one console, base-vs-base-vs-base.
     var copy1 = base;
     copy1.name = .crane;
-    copy1.binary = "/copy1/repl";
+    copy1.binary = "/copy1/crane";
     var copy2 = copy1;
-    copy2.binary = "/copy2/repl";
+    copy2.binary = "/copy2/crane";
     try checkPinSet(&.{ base, copy1, copy2 }, .{ .shared = true, .same_commit = true });
     try testing.expectError(error.PinsTwoCommits, checkPinSet(&.{ base, copy1, tip1 }, .{ .shared = true, .same_commit = true }));
 }
@@ -892,10 +978,10 @@ test "a pin's label: its engine's name, and an ordinal where a shared set repeat
     defer arena.deinit();
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
-    const base: Pin = .{ .name = .crane_base, .version = "b", .build = "b", .binary = "/b/repl", .sha256 = sha };
-    const tip: Pin = .{ .name = .crane, .version = "t", .build = "b", .binary = "/t1/repl", .sha256 = sha };
+    const base: Pin = .{ .name = .crane_base, .version = "b", .build = "b", .binary = "/b/crane", .sha256 = sha };
+    const tip: Pin = .{ .name = .crane, .version = "t", .build = "b", .binary = "/t1/crane", .sha256 = sha };
     var tip2 = tip;
-    tip2.binary = "/t2/repl";
+    tip2.binary = "/t2/crane";
     const pair = [_]Pin{ tip, base };
     // A pair's labels are its engines' names, as its logs have always been.
     try testing.expectEqualStrings("crane", try pinLabel(a, &pair, 0));
@@ -906,9 +992,9 @@ test "a pin's label: its engine's name, and an ordinal where a shared set repeat
     try testing.expectEqualStrings("crane-2", try pinLabel(a, &shared, 2));
 }
 
-test "a Crane pin names the CPU its build's code is for, as repl.modes records it" {
+test "a Crane pin names the CPU its build's code is for, as crane.modes records it" {
     // The user, 2026-11-06: published Crane numbers use one fixed CPU target
-    // (-Dcpu=apple_m1). The build writes it into repl.modes (build_mode.zig
+    // (-Dcpu=apple_m1). The build writes it into crane.modes (build_mode.zig
     // writeModesFile), the pin copies it, and every journal row carries it.
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -940,20 +1026,20 @@ test "a Crane control pin: an earlier round's binary, as that round pinned it" {
     try testing.expectEqual(@as(?[]const u8, null), pin.target_cpu);
     try testing.expectEqualStrings("apple_m4 (native)", (try parsePin(a, try std.mem.concat(a, u8, &.{ control_text, "\ntarget_cpu=apple_m4 (native)\n" }))).target_cpu.?);
     try testing.expectError(error.PinWrongBuild, parsePin(a, try std.mem.replaceOwned(u8, a, control_text, craneModes(.crane), craneModes(.crane_fast))));
-    // Launched as every Crane build is: the console, from its own directory.
+    // Launched as every Crane build is: its own binary, from its own directory.
     const sha = "abababababababababababababababababababababababababababababababab";
-    const control = try launch(a, .{ .name = .crane_control, .version = "9b0f1b1f382", .build = "b", .binary = "/bins/crane-9b0f1b1f382/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" }, "http://127.0.0.1:8000/p.html", "/p", 0);
-    try testing.expect(control.stdin_pipe);
+    const control = try launch(a, .{ .name = .crane_control, .version = "9b0f1b1f382", .build = "b", .binary = "/bins/crane-9b0f1b1f382/crane", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" }, "http://127.0.0.1:8000/p.html", "/p", 0);
+    try testing.expect(!control.stdin_pipe);
     try testing.expectEqualStrings("/bins/crane-9b0f1b1f382", control.cwd.?);
     try testing.expectEqual(Drive.argv, driveOf(.crane_control));
 }
 
 test "a pin set's Crane builds share one CPU target; the drift control keeps its own" {
     const sha = "abababababababababababababababababababababababababababababababab";
-    const tip: Pin = .{ .name = .crane, .version = "1111111", .build = "b", .binary = "/t/repl", .sha256 = sha, .commit = "1111111", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const tip: Pin = .{ .name = .crane, .version = "1111111", .build = "b", .binary = "/t/crane", .sha256 = sha, .commit = "1111111", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
     var fast = tip;
     fast.name = .crane_fast;
-    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
     try checkPinSet(&.{ tip, fast, base }, .{});
     // A base built for another CPU: the comparison would be the target's,
     // not the code's (lane perf2's getter-loop: a chat2-built tip against a
@@ -967,7 +1053,7 @@ test "a pin set's Crane builds share one CPU target; the drift control keeps its
     // The control is the earlier round's binary: whatever it was built for,
     // and of the base's commit too (round 0's source rebuilt for the fixed
     // target, beside the round-0 binary, is what isolates the target).
-    const control: Pin = .{ .name = .crane_control, .version = "9b0f1b1f382", .build = "b", .binary = "/c/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" };
+    const control: Pin = .{ .name = .crane_control, .version = "9b0f1b1f382", .build = "b", .binary = "/c/crane", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" };
     try checkPinSet(&.{ tip, fast, base, control }, .{});
     var native_control = control;
     native_control.target_cpu = "apple_m4 (native)";

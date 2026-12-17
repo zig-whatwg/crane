@@ -549,7 +549,11 @@ pub const MemoryPressure = enum {
     moderate,
     /// Collect everything that can be collected, before returning: the
     /// system is short of memory (a browser's critical memory pressure) -
-    /// or, from Crane's Browser today, a page was let go.
+    /// or, from Crane's Browser today, a page was let go. The engine first
+    /// ends the compiles it runs in the background, waiting for the running
+    /// ones, so that no compile of a page that went keeps that page through
+    /// the collection (on V8: v8_wrapper.cpp endConcurrentCompiles, GitHub
+    /// #546).
     critical,
 };
 

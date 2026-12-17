@@ -17,17 +17,20 @@
 //! - `/favicon.ico`: 204, the default icon a page asks for after its load.
 //!
 //! WHY TWO ORIGINS (GH #507): a held `/hang` keeps one of its origin's six
-//! HTTP/1.1 connection slots (network_context.max_connections_per_host;
-//! Chromium's six per socket group, and a navigation request takes one of
-//! them like any other: navigation_url_loader_impl.cc never sets
-//! LOAD_IGNORE_LIMITS). On one origin the pages' requests and the images
-//! shared the six: Crane aborts the old document's fetches when the
+//! HTTP/1.1 connection slots (network_context.max_connections_per_host). On
+//! one origin the pages' requests and the images shared the six, and B's
+//! request waited for one like any other, as Chromium's does (its six per
+//! socket group; navigation_url_loader_impl.cc never sets
+//! LOAD_IGNORE_LIMITS): Crane aborts the old document's fetches when the
 //! navigation starts (navigate step 25.3, "abort a document and its
 //! descendants"), but the old document's timer goes on, and every image it
 //! started before B's request reached the site left one slot fewer for the
-//! five B waited for - one was enough to hold B forever. Now B's request
-//! never waits for an image's slot, and the `w` images have six of their
-//! own, more than the five B waits for, however late B's request comes.
+//! five B waited for - one was enough to hold B forever. Since GH #523 a
+//! top-level navigation's request takes one of three spare connections past
+//! the six (network_context.urgent_spare_connections_per_host), so B's no
+//! longer waits for an image's; the images keep an origin of their own all
+//! the same, so that the `w` images have six of their own, more than the
+//! five B waits for, however late B's request comes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

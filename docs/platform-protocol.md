@@ -596,10 +596,24 @@ worklist files) on that platform before its constant can say `.native`.
 ### 6.9 Layout (decision 14) [layout]
 
 Crane does not lay out (the deliberate exclusion stands). A rendering host plugs in here; the
-headless answer is today's: no layout box anywhere. Nodes are named by `LayoutNode`, a stable
-per-Browser node id Crane assigns (no Instance pointer crosses). The operations are defined now; how a
-layout implementation reads the DOM and computed style is designed when the first real rendering host
-plugs in (section 13).
+headless answer is no layout box anywhere. Nodes are named by `LayoutNode`, a per-Browser node id Crane
+assigns (no Instance pointer crosses): the node's slot in the Browser's heap and its slab generation,
+packed, so an id kept past its node's end names nothing - never a node a reissued slot holds
+(src/dom/layout_source.zig; GitHub #511). A pseudo-element's box has an id of its own.
+
+**How a layout reads Crane** (section 13 item 5's question, answered by GitHub #511 and
+tmp/plans/geo-design.md 2.1): `LayoutSource`, a pull interface Crane hands the platform once per
+Browser (`setLayoutSource`), valid on the agent thread during any 6.9 call. Its reads - the flat tree's
+children with the pseudo-elements' boxes, a node's kind, text, name and attributes, CSS's computed
+values typed (`LayoutStyle`, versioned and sized so it can grow), a replaced element's natural size,
+the document's viewport and quirks mode, and a per-document input revision that moves with every
+mutation, style change and viewport change - run no script and change nothing. Crane's side
+(src/dom/layout_source.zig) answers what the DOM holds and CSS computed, never a size or a position: a
+SwiftUI or Compose renderer reads the same. `discardLayout` ends a document's layout at the document's
+end. The HTML headless renderer's approximate layout (src/platform/kit/html_layout, imported only by
+the adapters; `check-impls-boundary` rejects any other import) implements every read, and every
+built-in platform aliases it (the user, 2026-12-15: on in every build; `-Dplatform-without=layout` compiles
+its consumers out).
 
 **Crane never computes a box itself** (D3, the user 2026-11-09 22:21 UTC): geometry is a READ on
 whatever rendering engine the compiled-in platform plugs in - layoutBox, clientRects, hitTest,
@@ -609,7 +623,7 @@ answers. Decision 19b's stopgap, which sized an img's box from facts Crane hande
 
 | Operation | Signature | Thread | Notes |
 |---|---|---|---|
-| `layoutBox` | `(browser, document: LayoutNode, node: LayoutNode) ?BoxMetrics` | agent, sync | offset{Top,Left,Width,Height}, offsetParent, client{Top,Left,Width,Height}, scroll{Width,Height}; null: no layout box (CSSOM View: offsetWidth 0, offsetParent null, ...). |
+| `layoutBox` | `(browser, document: LayoutNode, node: LayoutNode) ?BoxMetrics` | agent, sync | offset{Top,Left,Width,Height}, offsetParent, client{Top,Left,Width,Height}, scroll{Width,Height}, flags (scroll container, fixed, transformed, non-replaced inline box) and the scroll range; null: no layout box (CSSOM View: offsetWidth 0, offsetParent null, ...). |
 | `clientRects` | `(browser, document, node, allocator) Error![]Rect` | agent | getClientRects / getBoundingClientRect (union); empty with no box. |
 | `scrollPosition`, `setScrollPosition` | `(browser, document, node) Point`, `(browser, document, node, point, behavior) void` | agent | scrollTop/Left, scrollTo; the viewport when node is the document. |
 | `hitTest` | `(browser, document, point, allocator) Error![]LayoutNode` | agent | elementFromPoint / elementsFromPoint (CSSOM View); empty with no layout. |
@@ -618,6 +632,8 @@ answers. Decision 19b's stopgap, which sized an img's box from facts Crane hande
 | `viewport` | `(browser, tab) Viewport` | agent | width, height, devicePixelRatio, visual viewport - CSSOM View, media queries. Default: today's constants. |
 | `invalidateLayout` | `(browser, document, node, reason: .tree / .style / .attribute / .text) void` | agent | Crane reports changes; the implementation lays out lazily. |
 | `forceLayout` | `(browser, document) void` | agent | Before a layout-dependent query that must be current. |
+| `setLayoutSource` | `(browser, source: LayoutSource) void` | agent | Once, as the Browser starts, before any other 6.9 call; the source's context outlives every 6.9 call. |
+| `discardLayout` | `(browser, document) void` | agent | The document is gone (its unloading cleanup): the implementation frees what it keeps for it. |
 
 CSS environment values are host facts available **without** the `layout` capability. They do not
 require boxes or a renderer. The pure CSS layer validates names and index counts; the DOM provider

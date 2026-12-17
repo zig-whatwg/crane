@@ -20,6 +20,12 @@
 //! >
 //! > Otherwise, proceed onward.
 //!
+//! Crane departs from that list in one place (GH #527, whatwg/html#13464,
+//! docs/deviations.md):
+//! every other text/* type is a text document too, except the data types
+//! Chrome and Firefox hand off (`handed_off_text_types`) - see
+//! `classifyWith`.
+//!
 //! Spec: https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document
 //!
 //! ## Why the MIME predicates are restated here
@@ -215,8 +221,74 @@ pub fn classifyWith(mime_essence: []const u8, options: Options) DocumentClass {
     // content that doesn't have a DOM [...]. Otherwise, proceed onward."
     if (std.mem.eql(u8, mime_essence, "application/pdf") or std.mem.eql(u8, mime_essence, "text/pdf")) {
         if (options.pdf_viewer_supported) return .pdf_viewer;
+        return .external;
     }
+
+    // DEPARTURE FROM THE SPEC (GH #527, whatwg/html#13464, [ruling text1-1],
+    // docs/deviations.md).
+    // Step 2 lists only JavaScript, JSON, text/css, text/plain and text/vtt
+    // for "loading a text document"; every other text/* type proceeds onward
+    // to step 4, a hand-off to external software (a download). Crane makes a
+    // text document of every text/* type no earlier branch took, except the
+    // data types in `handed_off_text_types`:
+    // - Chrome: blink IsSupportedNonImageMimeType
+    //   (third_party/blink/common/mime_util/mime_util.cc, chromium
+    //   7a2c083dd): text/* minus kUnsupportedTextTypes (23 types);
+    // - Firefox: nsContentUtils::IsPlainTextType (dom/base/nsContentUtils.cpp,
+    //   gecko c137d449b): text/* minus IsNonPlainTextType - the same 23 plus
+    //   html, xml and xsl;
+    // - Safari: MIMETypeRegistry::canShowMIMEType
+    //   (Source/WebCore/platform/MIMETypeRegistry.cpp, WebKit e29a329bd):
+    //   text/* minus a narrower list (csv, tsv, ofx and x-ms-* shown inline).
+    // Probed 2026-12-16 (Chrome 159, Firefox 161, Safari 27.3): text/markdown,
+    // text/x-python, text/x-foo commit a `pre` text document in all three.
+    // Better for Crane: agents and crawlers navigate to Markdown (llms.txt,
+    // .md alternates) and source files, and get their text through the
+    // document APIs; the blocklisted data types (calendar, vCard, CSV, ...)
+    // stay downloads as in Chrome, which CDP clients' download flows rely on;
+    // and nothing new runs - this is text/plain's path, no script, no markup.
+    if (hasType(mime_essence, "text") and mime_essence.len > "text/".len and !isHandedOffTextType(mime_essence)) return .text;
     return .external;
+}
+
+/// The text/* types handed off to external software rather than shown as a
+/// text document (see `classifyWith`): Chrome's kUnsupportedTextTypes, which
+/// Firefox's IsNonPlainTextType repeats, and Firefox's text/xsl (the spec
+/// does not list it either; Chrome and Safari parse it as XML, which is not
+/// Crane's choice here). text/html and text/xml never reach this list: an
+/// earlier branch takes them.
+const handed_off_text_types = [_][]const u8{
+    "text/calendar",
+    "text/x-calendar",
+    "text/x-vcalendar",
+    "text/vcalendar",
+    "text/vcard",
+    "text/x-vcard",
+    "text/directory",
+    "text/ldif",
+    "text/qif",
+    "text/x-qif",
+    "text/x-csv",
+    "text/x-vcf",
+    "text/rtf",
+    "text/comma-separated-values",
+    "text/csv",
+    "text/tab-separated-values",
+    "text/tsv",
+    "text/ofx",
+    "text/vnd.sun.j2me.app-descriptor",
+    "text/x-ms-iqy",
+    "text/x-ms-odc",
+    "text/x-ms-rqy",
+    "text/x-ms-contact",
+    "text/xsl",
+};
+
+fn isHandedOffTextType(mime_essence: []const u8) bool {
+    for (handed_off_text_types) |candidate| {
+        if (std.mem.eql(u8, mime_essence, candidate)) return true;
+    }
+    return false;
 }
 
 /// The host element for a media document of this type.
@@ -346,6 +418,51 @@ test "a PDF is the inline PDF viewer's when PDF viewer supported is true, else e
     try std.testing.expectEqual(DocumentClass.external, classifyWith("application/x-pdf", .{ .pdf_viewer_supported = true }));
     // The default platforms support it (their pdf_viewer capability).
     try std.testing.expectEqual(DocumentClass.pdf_viewer, classify("application/pdf"));
+}
+
+test "classify makes a text document of every other text/* type (GH #527, docs/deviations.md)" {
+    // Markdown, source files, an unknown text type: shown as text, as
+    // Chrome, Firefox and Safari do, not handed off as a download.
+    try std.testing.expectEqual(DocumentClass.text, classify("text/markdown"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-markdown"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-python"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-rust"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-c"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/yaml"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-foo"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/xml-external-parsed-entity"));
+    // The earlier branches still win: text/html and text/xml are not text
+    // documents, and text/pdf stays the PDF viewer's.
+    try std.testing.expectEqual(DocumentClass.html, classify("text/html"));
+    try std.testing.expectEqual(DocumentClass.xml, classify("text/xml"));
+    try std.testing.expectEqual(DocumentClass.pdf_viewer, classifyWith("text/pdf", .{ .pdf_viewer_supported = true }));
+    // With no PDF viewer, text/pdf is handed off as before, not shown as text.
+    try std.testing.expectEqual(DocumentClass.external, classifyWith("text/pdf", .{ .pdf_viewer_supported = false }));
+    // Not a text type: unchanged.
+    try std.testing.expectEqual(DocumentClass.external, classify("application/yaml"));
+    try std.testing.expectEqual(DocumentClass.external, classify("application/toml"));
+    // A type with nothing after the slash is no MIME type at all.
+    try std.testing.expectEqual(DocumentClass.external, classify("text/"));
+}
+
+test "classify still hands the data types Chrome and Firefox download to external software" {
+    // blink mime_util.cc kUnsupportedTextTypes = Gecko nsContentUtils.cpp
+    // IsNonPlainTextType, plus text/xsl (Gecko's list).
+    const blocked = [_][]const u8{
+        "text/calendar", "text/x-calendar",             "text/x-vcalendar",                 "text/vcalendar",
+        "text/vcard",    "text/x-vcard",                "text/directory",                   "text/ldif",
+        "text/qif",      "text/x-qif",                  "text/x-csv",                       "text/x-vcf",
+        "text/rtf",      "text/comma-separated-values", "text/csv",                         "text/tab-separated-values",
+        "text/tsv",      "text/ofx",                    "text/vnd.sun.j2me.app-descriptor", "text/x-ms-iqy",
+        "text/x-ms-odc", "text/x-ms-rqy",               "text/x-ms-contact",                "text/xsl",
+    };
+    try std.testing.expectEqual(@as(usize, 24), blocked.len);
+    for (blocked) |type_essence| {
+        std.testing.expectEqual(DocumentClass.external, classify(type_essence)) catch |err| {
+            std.debug.print("{s} was not handed off\n", .{type_essence});
+            return err;
+        };
+    }
 }
 
 test "classify leaves everything else to external software" {

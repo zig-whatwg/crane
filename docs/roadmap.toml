@@ -993,14 +993,22 @@ done_when = """The emulated layout answers protocol 6.9 for block, inline (appro
 positioned and replaced boxes with hit-testing and scrolling; measured against Chrome 157 on a page corpus \
 (element boxes within N px, hit agreement at click targets) with the numbers published; the user's rulings on \
 production inclusion, needs-renderer and CDP D7 recorded; WPT A/B shows no unruled loss."""
-progress = []
+progress = [
+  "geo1 phase 1 (29c2b30a5, GH #53): the geo_compare harness (tools/geo_compare) drives Chrome and Crane alike over CDP over a 386-case local corpus (300 WPT css/ and cssom-view/ pages, 43 TodoMVC apps as loaded and after typed input) and scores every element's box within 1/4/16 px, box presence and hit-test agreement; baseline: Chrome A/A 99.7% within 1 px, Crane 0.0% (no layout)",
+  "geo2 phase 2 (lane tip c5b59d8d8, GH #511, #522, #541): the HTML headless renderer's layout is one platform `layout` implementation (src/platform/kit/html_layout: block and inline formatting, floats, margin collapsing, positioned and replaced boxes, quirks, margin-trim, size containment, vertical-align, hit-testing), on for every consumer, the legacy layout files deleted. geo_compare against Chrome 160 on the full corpus: block boxes 84.4% within 4 px and 86.2% within 16 px, inline 56.4% / 62.7%, box presence 98.9%, no-box 99.8%, hit agreement 70.3%, self-hit 95.1% - every #511 bar passes. Full WPT A/B against main b3d999203c, upstream WPT only: 15,158 files, passing subtests 1,908,695 -> 1,909,960 (+1,265), blocking files 401 -> 266 (the base side as the A/B compares it, after three in-window reruns of its changed files); the only lost subtests are span-limits.html's 2 rowspan cases (tables are phase 3, [ruling geo2-13]). Departures recorded in docs/deviations.md: offsetTop/offsetLeft of a static body ([ruling geo2-6]) and a sandboxed PDF object's fallback ([rulings geo2-16, geo2-17])",
+  "phase 3 residue (GH #512): flex, grid, tables (rowspan), multicol, vertical writing modes, non-Latin text widths, and the static position of a blockified box in an inline run",
+]
 
   [[infra.items]]
   name = "Design + Chrome-comparison harness"
-  status = "todo"
+  status = "done"
 
   [[infra.items]]
   name = "Emulated layout behind protocol 6.9, measured"
+  status = "done"
+
+  [[infra.items]]
+  name = "Phase 3: flex, grid, tables, multicol and vertical writing modes in the emulated layout (GH #512)"
   status = "todo"
 
 [[infra]]

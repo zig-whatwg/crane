@@ -529,15 +529,25 @@ pub fn call_elementFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerr
 
 /// elementsFromPoint(x, y) on a ShadowRoot (see `call_elementFromPoint`):
 /// the hit-tested elements of the node document, each retargeted against
-/// this shadow root - none while no renderer gives a box (CSSOM View: an
-/// empty sequence for a point no box covers).
+/// this shadow root and kept once (Blink TreeScope::ElementsFromPoint) -
+/// none while no renderer gives a box (CSSOM View: an empty sequence for a
+/// point no box covers).
 pub fn call_elementsFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
     _ = getInternal(instance) orelse return error.InvalidStateError;
-    _ = x;
-    _ = y;
+    const document = (try interfaces.Node.get_ownerDocument(instance)) orelse return (try engine.createSequenceOfValues(engine.currentRealm() orelse instance.ctx, &.{})).take();
+    const allocator = instance.ctx.allocator;
+    const hits = try @import("html").layout_reads.hitTest(document, x, y, allocator);
+    defer allocator.free(hits);
+    var count: usize = 0;
+    for (hits) |hit| {
+        const element = @import("dom").retarget.retargetAgainst(hit, instance) orelse continue;
+        if (std.mem.indexOfScalar(*runtime.Instance, hits[0..count], element) != null) continue;
+        hits[count] = element;
+        count += 1;
+    }
     // OWNED, handed to the binding.
-    const array = try engine.createSequenceOfValues(engine.currentRealm() orelse instance.ctx, &.{});
-    return array.take();
+    const sequence = try engine.createSequenceOfPlatformObjects(engine.currentRealm() orelse instance.ctx, hits[0..count]);
+    return sequence.take();
 }
 
 // ============================================================================
