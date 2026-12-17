@@ -1,0 +1,12 @@
+# Architecture: Engine work a host waits for needs an unreferenced timer, not a background one
+
+**Date**: 2026-12-17
+**Lesson**: A timer that must never hold a loop run "until idle" but must still fire on time for a host that waits belongs in the heap the loop's wait reads, with only its count left out of "pending work" - libuv's uv_unref proper; a background timer is not even waited for.
+
+**Why**: An event loop asks its timer manager three different questions: whether it is idle (`getActiveTimerCount`, behind `EventLoop.hasPendingWork`), how long a turn may wait (`getNextTimerDeadline`), and where a virtual clock moves (`nextDeadlineNs`). Crane's background timer (the attribute block cache's 10 s drop) answers "no" to all three, which is right for housekeeping nobody waits for - and wrong for work a host does wait for: a loop blocked in its wait never wakes for it, so the work happens only when something else turns the loop.
+
+**What Happened**: GitHub #529 moved the network idleness detector (Blink's IdlenessDetector) from DevTools into the engine, so every document's check is armed whoever listens. As a regular timer it would hold every "run until idle" loop - the WPT runner's turn and settle, hundreds of tests - up to 500 ms a page. The first plan armed it only while the Browser had a host listener; main ruled that out (idle3-1): engine behaviour must not depend on which host is attached. A background timer looked like the fit, but a BrowserHost or the CLI blocked in `spinEventLoopUntil` would then sleep past the check, and CDP's `networkIdle` would come whenever something else woke the loop.
+
+**Fix**: A third kind in `runtime.native_timer` ([ruling idle3-2]): `setUnreferencedTimeout` arms the timer in the ordinary heap - waited for, fired in firing order with the page's timers, a virtual clock moves to it - and counts it in `unreferenced`, which `getActiveTimerCount` subtracts. tests/runtime/idle3_unreferenced_timer_test.zig pins all three answers; tests/html/idle3_network_idleness_test.zig shows a waiter waking, an until-idle loop ending, and a virtual clock moving, on a Browser.
+
+**Takeaway**: **Before choosing a timer kind, ask the three questions separately - is the loop busy for it, does a waiting loop wake for it, does a virtual clock move to it.** "Keeps nothing alive" and "nobody waits for it" are different properties; engine work a host may wait for needs the first without the second.
