@@ -25,7 +25,7 @@ Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade
 
 > **Found a bug, or want a feature? Start in [Discussions](https://github.com/crane-casa/crane/discussions), not Issues.**
 > 1. **Search** the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue), open and closed. If your bug or feature is already there, add what you know to that discussion.
-> 2. **If nothing matches, start a discussion:** a bug or a crash in [Bug reports](https://github.com/crane-casa/crane/discussions/categories/bug-reports), a feature in [Ideas](https://github.com/crane-casa/crane/discussions/categories/ideas).
+> 2. **If nothing matches, start a discussion:** a bug or a crash in [Bugs](https://github.com/crane-casa/crane/discussions/categories/bugs), a feature in [Ideas](https://github.com/crane-casa/crane/discussions/categories/ideas).
 > 3. **The Crane team reads every discussion,** opens the issue itself and links it to your discussion.
 >
 > Crane does not accept pull requests. A security vulnerability goes to a [private security advisory](https://github.com/crane-casa/crane/security/advisories/new) ([`SECURITY.md`](SECURITY.md)), never to a discussion.
@@ -524,7 +524,7 @@ WPT judges two builds of one tree: the **production** runner (`wpt_runner`, Cran
 
 Bug reports and feature requests start as [discussions](https://github.com/crane-casa/crane/discussions); the Crane team opens the issues. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the whole workflow.
 
-- **A bug or a crash?** Search the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue), open and closed. If it is there, add what you know to that discussion; if not, start one in [Bug reports](https://github.com/crane-casa/crane/discussions/categories/bug-reports). A crash's banner already holds what a report needs - paste it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), paste the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
+- **A bug or a crash?** Search the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue), open and closed. If it is there, add what you know to that discussion; if not, start one in [Bugs](https://github.com/crane-casa/crane/discussions/categories/bugs). A crash's banner already holds what a report needs - paste it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), paste the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
 - **A feature?** Search the same way, then start one in [Ideas](https://github.com/crane-casa/crane/discussions/categories/ideas): what you want Crane to do, and the page, framework or workflow that needs it.
 - **Issues and pull requests:** the Crane team opens every issue from a discussion and links the two. Crane does not accept pull requests.
 - **A security vulnerability?** Privately, through a [security advisory](https://github.com/crane-casa/crane/security/advisories/new) ([`SECURITY.md`](SECURITY.md)).
