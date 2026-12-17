@@ -55,3 +55,5 @@ magick marks-tall.png -crop 1280x472+0+0 +repage -strip -define png:color-type=2
 ```
 
 Open both images before committing them. A capture taken before the fonts load shows a fallback face, and a face whose last row is missing fails the sheet test.
+
+Remade 2026-12-17 (org rename): `base.png` only (`marks.png` holds no address) with Google Chrome for Testing 157.0.8103.78 on the pool host macos-2 (headless, device scale factor 1), the footer's address changed from zig-whatwg.github.io to crane-casa.github.io when the GitHub organization was renamed: captured in a 1200x720 window and cropped to 1200x630 on the Mac (`magick ... -crop 1200x630+0+0 +repage -strip -define png:color-type=2`) as above; rows 0-559 are pixel for pixel the image it replaced.

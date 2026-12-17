@@ -34,7 +34,7 @@ test {
 pub const Revision = pages_mod.Revision;
 const Generation = pages_mod.Generation;
 
-pub const default_site_url = "https://zig-whatwg.github.io/crane/";
+pub const default_site_url = "https://crane-casa.github.io/crane/";
 
 pub const Inputs = struct {
     state_json: []const u8,
@@ -1149,7 +1149,7 @@ fn usage() noreturn {
         \\
         \\Defaults are the repository's: tmp/wpt-progress-state.json, wpt-results/progress-history.json,
         \\tests/wpt_0_1_worklist.txt, wpt-results/, tools/wpt_site/assets/, wpt-results/site/, tests/wpt/,
-        \\https://zig-whatwg.github.io/crane/ (the absolute URL the social tags name),
+        \\https://crane-casa.github.io/crane/ (the absolute URL the social tags name),
         \\tools/wpt_gate_exemptions.txt, tools/wpt_generation_hosts.txt, and the newest Chrome run under
         \\wpt-results/reference/.
         \\When --out is a git worktree on the gh-pages branch and anything changed, the output is committed
@@ -1797,7 +1797,7 @@ test "site: a test file's section lists its subtests, failures opening in place,
     // The two that passed: counted, and named in the harness's order under the count.
     try expectHas(a, "<details class=\"passing\"><summary>2 passing subtests</summary><ol class=\"pass-list\"><li>one</li><li>three</li></ol></details>");
     try testing.expect(std.mem.indexOf(u8, a, "s-pass") == null);
-    try expectHas(a, "https://github.com/zig-whatwg/wpt/blob/50d8c16fa8219824aad90ef0ec02328e7ecbc8e5/dom/a.html");
+    try expectHas(a, "https://github.com/crane-casa/wpt/blob/50d8c16fa8219824aad90ef0ec02328e7ecbc8e5/dom/a.html");
     // Its run is the generation's main one, which the index names: not here.
     try testing.expect(std.mem.indexOf(u8, dom, "sweep-abc1234") == null);
     try testing.expect(std.mem.indexOf(u8, dom, "<dt>Run</dt>") == null);
@@ -1818,7 +1818,7 @@ test "site: a test file's section lists its subtests, failures opening in place,
     try expectHas(url, "<div><dt>Run</dt><dd><code>other/journal.shard0</code>");
     const index = try readOut(gpa, &f, "out/index.html");
     defer gpa.free(index);
-    try expectHas(index, "<code>sweep-abc1234</code> (3 files, <a href=\"https://github.com/zig-whatwg/crane/commit/abc1234\"><code>abc1234</code></a>");
+    try expectHas(index, "<code>sweep-abc1234</code> (3 files, <a href=\"https://github.com/crane-casa/crane/commit/abc1234\"><code>abc1234</code></a>");
 }
 
 test "site: a file past the detail limit keeps every non-passing subtest and counts the rest" {
@@ -2146,8 +2146,8 @@ test "site: index.html carries the social card's tags, and the card is a 1200x63
     const index = try readOut(gpa, &f, "out/index.html");
     defer gpa.free(index);
     try expectHas(index, "<meta property=\"og:title\" content=\"Crane WPT results: 5 / 8 WPT subtests passing\">");
-    try expectHas(index, "<meta property=\"og:url\" content=\"https://zig-whatwg.github.io/crane/\">");
-    try expectHas(index, "<meta property=\"og:image\" content=\"https://zig-whatwg.github.io/crane/card.png?v=");
+    try expectHas(index, "<meta property=\"og:url\" content=\"https://crane-casa.github.io/crane/\">");
+    try expectHas(index, "<meta property=\"og:image\" content=\"https://crane-casa.github.io/crane/card.png?v=");
     try expectHas(index, "<meta name=\"twitter:card\" content=\"summary_large_image\">");
     try expectHas(index, "<meta property=\"og:description\" content=\"3 failed, 0 timed out, 0 not run; 5 test files, 2 blocking.");
     // The tags sit in the head, where crawlers read them.
@@ -2354,10 +2354,10 @@ test "site: a generation names the commits since the previous one, and the merge
     const index = try readOut(gpa, &f, "ranged/index.html");
     defer gpa.free(index);
     // The headline's version: the range, linked to its comparison, and what merged in it.
-    try expectHas(index, "Generation 3, recorded at Crane <a href=\"https://github.com/zig-whatwg/crane/compare/5c8dd64da...6d9ee75eb\"><code>5c8dd64da</code>&hellip;<code>6d9ee75eb</code></a>: 3 commits since generation 2, merging <code>lane/a</code> and <code>lane/b</code>");
+    try expectHas(index, "Generation 3, recorded at Crane <a href=\"https://github.com/crane-casa/crane/compare/5c8dd64da...6d9ee75eb\"><code>5c8dd64da</code>&hellip;<code>6d9ee75eb</code></a>: 3 commits since generation 2, merging <code>lane/a</code> and <code>lane/b</code>");
     // Its row carries the range for the chart, and says it in words.
     try expectHas(index, "data-head=\"6d9ee75eb\" data-since=\"5c8dd64da\" data-commits=\"3\" data-landed=\"lane/a lane/b\"");
-    try expectHas(index, "<td><a href=\"https://github.com/zig-whatwg/crane/compare/5c8dd64da...6d9ee75eb\"><code>5c8dd64da</code>&hellip;<code>6d9ee75eb</code></a><span class=\"landed\">merged <code>lane/a</code>, <code>lane/b</code></span></td>");
+    try expectHas(index, "<td><a href=\"https://github.com/crane-casa/crane/compare/5c8dd64da...6d9ee75eb\"><code>5c8dd64da</code>&hellip;<code>6d9ee75eb</code></a><span class=\"landed\">merged <code>lane/a</code>, <code>lane/b</code></span></td>");
     // A generation with no range keeps its single commit.
     try expectHas(index, "<td><code>5c8dd64da</code></td>");
 }
@@ -3070,7 +3070,7 @@ test "site: a reference run is shown beside Crane's on the same files, never in 
     try expectHas(index, "Not compared: <a href=\"chrome.html#only-one\">1 file</a> with a result from Chrome alone, 0 from Crane alone.");
     try expectHas(index, "ran the worklist&rsquo;s 5 test files");
     // The Crane runner the window timed beside it, by its frozen commit.
-    try expectHas(index, "In the same window Crane&rsquo;s frozen runner, main <a href=\"https://github.com/zig-whatwg/crane/commit/0c228a97aa\"><code>0c228a97aa</code></a>, ran the same files with the same runners.");
+    try expectHas(index, "In the same window Crane&rsquo;s frozen runner, main <a href=\"https://github.com/crane-casa/crane/commit/0c228a97aa\"><code>0c228a97aa</code></a>, ran the same files with the same runners.");
     // Where they differ, both directions, on the comparison page.
     try expectHas(index, "<a href=\"chrome.html#ahead-ref\">3 files</a> where Chrome passes subtests Crane does not (4 subtests)");
     try expectHas(index, "<a href=\"chrome.html#ahead-crane\">1 file</a> where Crane passes subtests Chrome does not (2 subtests)");

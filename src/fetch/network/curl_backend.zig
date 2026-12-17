@@ -1259,7 +1259,7 @@ fn codingsOfBlock(block: []const u8) content_coding.Plan {
 /// code does not say and its message does. `err` is the code's mapping
 /// (curl_error.mapCurlError), `message` what curl wrote for the failure
 /// (CURLOPT_ERRORBUFFER keeps the first). lib/ at the vendored curl
-/// (zig-whatwg/curl 8300fa889e5e, curl 8.18.0):
+/// (crane-casa/curl 8300fa889e5e, curl 8.18.0):
 /// - a chunked body whose framing does not parse: http_chunks.c fails it
 ///   with CURLE_RECV_ERROR, a reset's code, and one of its messages
 ///   (`isChunkFramingMessage`): ERR_INVALID_CHUNKED_ENCODING;

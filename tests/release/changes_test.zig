@@ -383,7 +383,7 @@ test "the section's exact text" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const text = try changes.section(a, "zig-whatwg/crane", try sampleFacts(a));
+    const text = try changes.section(a, "crane-casa/crane", try sampleFacts(a));
     try testing.expectEqualStrings(
         \\## Changes since nightly-2026-12-12
         \\
@@ -399,7 +399,7 @@ test "the section's exact text" {
         \\
         \\</details>
         \\
-        \\**Full diff:** https://github.com/zig-whatwg/crane/compare/fabb7ae6e...83955295f
+        \\**Full diff:** https://github.com/crane-casa/crane/compare/fabb7ae6e...83955295f
         \\
         \\
     , text);
@@ -413,7 +413,7 @@ test "no issues and no commits say None" {
     var facts = try sampleFacts(a);
     facts.commits = &.{};
     facts.issues_closed = &.{};
-    const text = try changes.section(a, "zig-whatwg/crane", facts);
+    const text = try changes.section(a, "crane-casa/crane", facts);
     try testing.expect(std.mem.indexOf(u8, text, "### Issues closed\nNone.\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "<details>") == null);
 }
@@ -424,7 +424,7 @@ test "a written summary goes above Issues closed" {
     const a = arena.allocator();
     var facts = try sampleFacts(a);
     facts.prose = "### New\n- **Tabs load side by side** (#208): text.\n";
-    const text = try changes.section(a, "zig-whatwg/crane", facts);
+    const text = try changes.section(a, "crane-casa/crane", facts);
     const at_prose = std.mem.indexOf(u8, text, "### New").?;
     const at_closed = std.mem.indexOf(u8, text, "### Issues closed").?;
     try testing.expect(at_prose < at_closed);
@@ -447,11 +447,11 @@ test "the old body follows the new section byte for byte" {
 
     const lib_old = try notes.libraryNotes(a, "libcrane-nightly-2026-12-13", "83955295f", "83955295f679e811843b948e69b0ab5399cea964", &entries, "2:54 AM ET 2026-12-13");
     defer a.free(lib_old);
-    const pointer = try changes.libraryPointer(a, "zig-whatwg/crane", "nightly-2026-12-12", "nightly-2026-12-13");
+    const pointer = try changes.libraryPointer(a, "crane-casa/crane", "nightly-2026-12-12", "nightly-2026-12-13");
     defer a.free(pointer);
     const lib_with = try notes.libraryNotesWith(a, "libcrane-nightly-2026-12-13", "83955295f", "83955295f679e811843b948e69b0ab5399cea964", &entries, "2:54 AM ET 2026-12-13", pointer);
     defer a.free(lib_with);
-    try testing.expect(std.mem.startsWith(u8, lib_with, "**Changes since nightly-2026-12-12:** see the [program's release notes](https://github.com/zig-whatwg/crane/releases/tag/nightly-2026-12-13).\n\n"));
+    try testing.expect(std.mem.startsWith(u8, lib_with, "**Changes since nightly-2026-12-12:** see the [program's release notes](https://github.com/crane-casa/crane/releases/tag/nightly-2026-12-13).\n\n"));
     try testing.expectEqualStrings(lib_old, lib_with[pointer.len..]);
 }
 
@@ -733,9 +733,9 @@ test "a release's previous release: the highest vX.Y.Z below it, pre-releases an
 
 test "the first release's notes point at its changelog in place of a Changes since section" {
     const a = testing.allocator;
-    const text = try changes.firstRelease(a, "zig-whatwg/crane", "v9.8.7");
+    const text = try changes.firstRelease(a, "crane-casa/crane", "v9.8.7");
     defer a.free(text);
-    try testing.expectEqualStrings("## What Crane 9.8.7 delivers\n\nCrane's first release. What it delivers and its known limits are in [CHANGELOG.md](https://github.com/zig-whatwg/crane/blob/v9.8.7/CHANGELOG.md).\n\n", text);
+    try testing.expectEqualStrings("## What Crane 9.8.7 delivers\n\nCrane's first release. What it delivers and its known limits are in [CHANGELOG.md](https://github.com/crane-casa/crane/blob/v9.8.7/CHANGELOG.md).\n\n", text);
 }
 
 test "the pool's hosts by their names since the 2026-12-15 rename are internal; the release targets' OS names are not" {
