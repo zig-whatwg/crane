@@ -491,14 +491,19 @@ pub fn main(init: std.process.Init) !void {
 
 const testing = std.testing;
 
-test "the old name in any case is found; the standards body's addresses and the organization are not" {
+test "the old name in any case is found, the old organization's too; the standards body's addresses are not" {
     try testing.expectEqual(@as(?usize, 0), productName("whatwg_platform_create"));
     try testing.expectEqual(@as(?usize, 7), productName("import WhatWG"));
     try testing.expectEqual(@as(?usize, 1), productName("CWhatWG.xcframework"));
     try testing.expectEqual(@as(?usize, 0), productName("WHATWG_CAP_TIMER"));
     try testing.expectEqual(@as(?usize, null), productName("https://html.spec.whatwg.org/multipage/"));
-    try testing.expectEqual(@as(?usize, null), productName("https://github.com/zig-whatwg/crane"));
-    try testing.expectEqual(@as(?usize, null), productName("zig-whatwg.github.io/crane"));
+    // The organization is crane-casa since 2026-12-17: zig-whatwg in code or
+    // a string is a stale address (GitHub redirects it only until another
+    // account takes the name), so it fails like any other spelling.
+    try testing.expectEqual(@as(?usize, 23), productName("https://github.com/zig-whatwg/crane"));
+    try testing.expectEqual(@as(?usize, 4), productName("zig-whatwg.github.io/crane"));
+    try testing.expectEqual(@as(?usize, null), productName("https://github.com/crane-casa/crane"));
+    try testing.expectEqual(@as(?usize, null), productName("crane-casa.github.io/crane"));
     try testing.expectEqual(@as(?usize, null), productName("crane_platform_create"));
     // An address first, then a name on the same line: the name is found.
     try testing.expectEqual(@as(?usize, 30), productName("\"https://dom.spec.whatwg.org\" whatwg"));
@@ -678,7 +683,9 @@ test "check reports each kind with its place, and nothing for a tree that says c
     var clean = testing.tmpDir(.{});
     defer clean.cleanup();
     try clean.dir.createDirPath(io, "include");
-    try clean.dir.writeFile(io, .{ .sub_path = "include/crane_platform.h", .data = "/* WHATWG */\nint crane_platform_create(void); /* https://zig-whatwg.github.io/crane/ */\n" });
+    // Prose keeps history readable: a comment may still name the old
+    // organization; the code names the new one.
+    try clean.dir.writeFile(io, .{ .sub_path = "include/crane_platform.h", .data = "/* WHATWG */\nint crane_platform_create(void); /* was https://zig-whatwg.github.io/crane/ */\nstatic const char *crane_home = \"https://github.com/crane-casa/crane\";\n" });
     var w2: std.Io.Writer = .fixed(&buf);
     try testing.expectEqual(@as(usize, 0), try check(io, testing.allocator, clean.dir, &w2));
 }

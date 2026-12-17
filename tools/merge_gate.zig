@@ -8296,6 +8296,11 @@ test "gh's issue state: open, closed, and nothing else (#210)" {
     try testing.expect(parseIssueState("{\"message\":\"Not Found\"}") == null);
 }
 
+test "gh's issue state is read from crane-casa/crane, the organization's name since 2026-12-17" {
+    const gh: GhIssues = .{ .io = testing.io };
+    try testing.expectEqualStrings("crane-casa/crane", gh.repo);
+}
+
 const fixture_flaky = @embedFile("merge_gate_fixtures/tabclose1-gate-linux-flaky-0ac5c9936.log");
 
 const fixture_order = @embedFile("merge_gate_fixtures/load119-gate-macos-order-dependent-95e9fad59.log");

@@ -113,7 +113,7 @@ test "crash_handler: real SIGTRAP subprocess prints the SIGTRAP banner and GitHu
     try testing.expect(res.term == .signal);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGTRAP") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
 }
 
 test "crash_handler: real SIGILL subprocess prints the SIGILL banner and GitHub issue URL" {
@@ -127,7 +127,7 @@ test "crash_handler: real SIGILL subprocess prints the SIGILL banner and GitHub 
     try testing.expect(res.term == .signal);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGILL") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
 }
 
 test "crash_handler: formats signal header with address and without address" {
@@ -168,7 +168,7 @@ test "crash_handler: footer contains agent/human triage workflow, both GitHub UR
     // Step 1: Search open and closed issues first.
     try testing.expect(std.mem.indexOf(u8, text, "1.") != null);
     try testing.expect(std.mem.indexOf(u8, text, "open and closed") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "https://github.com/zig-whatwg/crane/issues\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "https://github.com/crane-casa/crane/issues\n") != null);
     // Step 2: Closed matching issue rules (wontfix, released -> upgrade, unreleased -> nightly).
     try testing.expect(std.mem.indexOf(u8, text, "2.") != null);
     try testing.expect(std.mem.indexOf(u8, text, "wontfix") != null);
@@ -181,7 +181,7 @@ test "crash_handler: footer contains agent/human triage workflow, both GitHub UR
     try testing.expect(std.mem.indexOf(u8, text, "comment") != null);
     // Step 4: New issue URL and required details.
     try testing.expect(std.mem.indexOf(u8, text, "4.") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "https://github.com/zig-whatwg/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "https://github.com/crane-casa/crane/issues/new") != null);
     try testing.expect(std.mem.indexOf(u8, text, "version, build, command, cause") != null);
     try testing.expect(std.mem.indexOf(u8, text, "URL/HTML") != null);
     try testing.expect(std.mem.indexOf(u8, text, "stack trace") != null);
@@ -208,8 +208,8 @@ test "crash_handler: real panic subprocess prints banner, version, command, stac
     try testing.expect(std.mem.indexOf(u8, res.stderr, "ReleaseSafe") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Command:    cli_crash_fixture panic --mcp-port=9223") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "intentional crash fixture panic") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues\n") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues\n") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "wontfix") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "nightly release channel") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "1.") != null);
@@ -237,7 +237,7 @@ test "crash_handler: real SIGABRT subprocess prints signal banner, command, stac
     try testing.expect(std.mem.indexOf(u8, res.stderr, "9.8.7-test") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Command:    cli_crash_fixture abort --viewport=1280x720") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGABRT") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "1.") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "4.") != null);
 }

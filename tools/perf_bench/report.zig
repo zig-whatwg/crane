@@ -3148,7 +3148,7 @@ test "the page: headline in the HTML, social metadata, the card, every engine na
     const page = out.index_html;
     try testing.expect(std.mem.indexOf(u8, page, "<title>Crane performance: round 0</title>") != null);
     try testing.expect(std.mem.indexOf(u8, page, "<meta name=\"twitter:card\" content=\"summary_large_image\">") != null);
-    try testing.expect(std.mem.indexOf(u8, page, "<meta property=\"og:image\" content=\"https://zig-whatwg.github.io/crane/performance/card.png?v=") != null);
+    try testing.expect(std.mem.indexOf(u8, page, "<meta property=\"og:image\" content=\"https://crane-casa.github.io/crane/performance/card.png?v=") != null);
     try testing.expect(std.mem.indexOf(u8, page, "200% of Chrome's time and 25% of its memory") != null);
     try testing.expect(std.mem.indexOf(u8, page, "unsupported") != null);
     try testing.expect(std.mem.indexOf(u8, page, "no TextDecoderStream") != null);

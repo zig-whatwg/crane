@@ -1762,13 +1762,13 @@ test "the social card's tags: every one present, in the head, the numbers from t
     const description = "Crane passes Angular 99.7%, htmx 50.0%, jQuery 99.5% of the frameworks&#39; own tests (Chrome: Angular 99.9%, jQuery 99.7%); 44.4% of TodoMVC&#39;s apps&#39; tests (Chrome 55.6%); React, Svelte and Vue can&#39;t run yet: they wait for CDP. Crane is a headless web platform engine in Zig.";
     const tags = [_][]const u8{
         "<meta name=\"description\" content=\"" ++ description ++ "\">",
-        "<link rel=\"canonical\" href=\"https://zig-whatwg.github.io/crane/frameworks/\">",
+        "<link rel=\"canonical\" href=\"https://crane-casa.github.io/crane/frameworks/\">",
         "<meta property=\"og:type\" content=\"website\">",
         "<meta property=\"og:site_name\" content=\"Crane\">",
         "<meta property=\"og:title\" content=\"Crane: JavaScript frameworks\">",
         "<meta property=\"og:description\" content=\"" ++ description ++ "\">",
-        "<meta property=\"og:url\" content=\"https://zig-whatwg.github.io/crane/frameworks/\">",
-        "<meta property=\"og:image\" content=\"https://zig-whatwg.github.io/crane/frameworks/card.png?v=",
+        "<meta property=\"og:url\" content=\"https://crane-casa.github.io/crane/frameworks/\">",
+        "<meta property=\"og:image\" content=\"https://crane-casa.github.io/crane/frameworks/card.png?v=",
         "<meta property=\"og:image:type\" content=\"image/png\">",
         "<meta property=\"og:image:width\" content=\"1200\">",
         "<meta property=\"og:image:height\" content=\"630\">",
@@ -1776,7 +1776,7 @@ test "the social card's tags: every one present, in the head, the numbers from t
         "<meta name=\"twitter:card\" content=\"summary_large_image\">",
         "<meta name=\"twitter:title\" content=\"Crane: JavaScript frameworks\">",
         "<meta name=\"twitter:description\" content=\"" ++ description ++ "\">",
-        "<meta name=\"twitter:image\" content=\"https://zig-whatwg.github.io/crane/frameworks/card.png?v=",
+        "<meta name=\"twitter:image\" content=\"https://crane-casa.github.io/crane/frameworks/card.png?v=",
     };
     for (tags) |t| {
         const i = std.mem.indexOf(u8, h, t) orelse {
