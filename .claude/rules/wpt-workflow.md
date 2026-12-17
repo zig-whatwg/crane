@@ -125,7 +125,7 @@ After every feature commit:
    counts alone (generations 83-111 did). Delete the previous sweep's stream when the next lands.
 2. **Regenerate:** `zig build wpt-progress -j2 --cache-dir ~/Library/Caches/crane-z16-cache`.
    `wpt-progress` also regenerates Crane's public results site
-   (tools/wpt_site/generate.zig, published at https://zig-whatwg.github.io/crane/) into
+   (tools/wpt_site/generate.zig, published at https://crane-casa.github.io/crane/) into
    `wpt-results/site/`, and when that is the `gh-pages` worktree it commits there as
    "results: generation <n>, Crane <sha>". Push `gh-pages` with main
    (`git push origin main gh-pages`). `zig build wpt-site -- --out=<dir> --no-commit` writes

@@ -234,7 +234,8 @@ pub const Options = struct {
     /// `--fail-on-http-error`: a page whose status is 400 or above fails the
     /// run; it is still dumped.
     fail_on_http_error: bool = false,
-    /// `--wait-until=load|domcontentloaded`: what a page's dump waits for.
+    /// `--wait-until=load|domcontentloaded|networkidle`: what a page's dump
+    /// waits for.
     wait_until: WaitUntil = .load,
     /// `--wait-selector=<css>`: and until an element matches.
     wait_selector: ?[]const u8 = null,
@@ -324,11 +325,12 @@ pub const negotiate_accept = "text/markdown, text/html;q=0.9, application/xhtml+
 
 /// What a dump waits for before it reads a page (#465 "When the dump
 /// happens"; Puppeteer's page.goto waitUntil names them): its document's
-/// load event, as Chrome's --dump-dom waits - HTML "the end" step 9 - or its
-/// DOMContentLoaded (step 6). Puppeteer's networkidle waits for the engine's
-/// network idleness, which is devtools' alone today: GitHub #529
-/// ([ruling md1-10]).
-pub const WaitUntil = enum { load, domcontentloaded };
+/// load event, as Chrome's --dump-dom waits - HTML "the end" step 9 - its
+/// DOMContentLoaded (step 6), or its network idleness: none of the
+/// document's fetches in flight for 500 ms, the engine's network_idle
+/// milestone (html.navigation.idleness, Blink's IdlenessDetector; GitHub
+/// #529), Puppeteer's networkidle0 - content a page fetches after its load.
+pub const WaitUntil = enum { load, domcontentloaded, networkidle };
 
 /// devtools.mcp.server's options, as both servers (stdio, HTTP) take them.
 const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct {
@@ -384,10 +386,9 @@ pub const OptionsError = error{
     /// A flag of the dump's run (`--json`, `--wait-until`, ...) without
     /// `--html-dump`; `bad` is the flag.
     NeedsHtmlDump,
-    /// `--wait-until` is not load or domcontentloaded; `bad` is its value.
+    /// `--wait-until` is not load, domcontentloaded or networkidle; `bad`
+    /// is its value.
     InvalidWaitUntil,
-    /// `--wait-until=networkidle`, which waits for GitHub #529.
-    NetworkIdleUnavailable,
 };
 
 /// What a front end prints for a command line `parse` refused, then the
@@ -485,9 +486,6 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
             try writeJsNumber(w, jsNumber(bad));
             return w.writeAll(". Expected a positive integer.\n");
         },
-        // [ruling md1-10]: Crane's network idleness is devtools' alone until
-        // GitHub #529 moves it into the engine.
-        error.NetworkIdleUnavailable => return w.print("{s}: --wait-until=networkidle: not available yet (GitHub #529); wait for an element with --wait-selector=<css> and --timeout=<ms>\n", .{program}),
         else => {},
     }
     try w.print("{s}: {s}: {s}\n{s}", .{
@@ -506,8 +504,8 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
             error.InvalidMarkdownLinks => "expected inline, references or none",
             error.InvalidMarkdownImages => "expected keep, alt or none",
             error.NeedsHtmlDump => "needs --html-dump (or --dump-dom)",
-            error.InvalidWaitUntil => "expected load or domcontentloaded",
-            error.RefusedOption, error.InvalidMaxNavigationSaved, error.InvalidScreenshotFormat, error.InvalidScreenshotQuality, error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight, error.NetworkIdleUnavailable => unreachable,
+            error.InvalidWaitUntil => "expected load, domcontentloaded or networkidle",
+            error.RefusedOption, error.InvalidMaxNavigationSaved, error.InvalidScreenshotFormat, error.InvalidScreenshotQuality, error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight => unreachable,
         },
         usage,
     });
@@ -1146,7 +1144,6 @@ fn takeDumpRunFlag(args: []const []const u8, index: *usize, options: *Options, b
         }
         if (try takeFlagValue(args, index, "--wait-until")) |value| {
             bad.* = value;
-            if (std.mem.eql(u8, value, "networkidle")) return error.NetworkIdleUnavailable;
             options.wait_until = std.meta.stringToEnum(WaitUntil, value) orelse return error.InvalidWaitUntil;
             break :taken true;
         }
@@ -1696,6 +1693,9 @@ const DumpPage = struct {
     /// The tab's document fired DOMContentLoaded since its navigation
     /// committed.
     dom_content_loaded: bool = false,
+    /// The tab's document's network went idle since its navigation
+    /// committed (the network_idle milestone).
+    network_idle: bool = false,
     /// LoadGoal's: the document its navigation leaves, and whether the
     /// navigation has been seen under way.
     generation: u64 = 0,
@@ -1807,9 +1807,11 @@ const DumpRun = struct {
             },
             .committed => if (milestone.navigation_id != 0) {
                 page.dom_content_loaded = false;
+                page.network_idle = false;
                 page.aborted = false;
             },
             .dom_content_loaded => page.dom_content_loaded = true,
+            .network_idle => page.network_idle = true,
             .aborted => page.aborted = true,
             else => {},
         }
@@ -1831,6 +1833,17 @@ const DumpRun = struct {
         const reached = switch (self.options.wait_until) {
             .load => state.loaded,
             .domcontentloaded => page.dom_content_loaded or state.loaded,
+            // The tab's document's network_idle (Puppeteer's networkidle0
+            // waits for its frame's "networkidle" lifecycle event). A
+            // document's detector starts at its DOMContentLoaded; one that
+            // had none - the tab's about:blank - starts it now that it has
+            // loaded, as a page's wait for network idleness does in Blink
+            // (LocalFrame::RequestNetworkIdleCallback ->
+            // IdlenessDetector::StartIfNeeded).
+            .networkidle => page.network_idle or idle: {
+                if (state.loaded) self.browser.requestNetworkIdle(tab);
+                break :idle false;
+            },
         };
         if (!reached) return false;
         const selector = self.options.wait_selector orelse return true;
@@ -1857,7 +1870,8 @@ const DumpRun = struct {
 /// each other in a tab the host opens (Browser.createTab, the path CDP's
 /// Target.createTarget takes), all at once. The run waits until every page
 /// is ready (`--wait-until`: its load event, as Chrome's --dump-dom waits,
-/// or its DOMContentLoaded; then `--wait-selector`), at most `--timeout`
+/// its DOMContentLoaded, or its network idleness; then `--wait-selector`),
+/// at most `--timeout`
 /// (30 s by default) - after which it dumps what is there and says so -
 /// then writes each page's document in each format asked for, in order:
 /// the HTML engine's dump (browser.page_dump), never a front end's.

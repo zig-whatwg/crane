@@ -23,7 +23,9 @@
 
 Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade and computed style, Fetch with HTTP/1.1 and HTTP/2, WebSockets, Service Workers, IndexedDB, Web Storage, WebCrypto, Streams, the accessibility tree and HTML's event loop - on V8 15.7 (Chrome 157's, with ICU and Temporal), with the Chrome DevTools Protocol (CDP) and a built-in Model Context Protocol (MCP) server.
 
-**Crane 0.1.0 is the first release** (2026-12-15): [release notes](https://github.com/zig-whatwg/crane/releases/tag/v0.1.0), [changelog](CHANGELOG.md), [install](#install). Nightlies of `main` continue beside it.
+**Crane 0.1.0 is the first release** (2026-12-15): [release notes](https://github.com/crane-casa/crane/releases/tag/v0.1.0), [changelog](CHANGELOG.md), [install](#install). Nightlies of `main` continue beside it.
+
+> **This README describes `main`, which runs ahead of 0.1.0.** Some features below arrived after the release and are in the [nightlies](#install) only - among them the page dump (`--dump-dom`, `--html-dump=markdown|html|links`, several URLs with `--json`), the MCP tools `get_page_markdown` and `list_page_links`, and approximate geometry. For exactly what 0.1.0 does, read [the README as released](https://github.com/crane-casa/crane/blob/v0.1.0/README.md); everything since is in the [changelog's Unreleased section](CHANGELOG.md).
 
 **No layout or pixel rendering in 0.1, by design.** Everything non-visual follows the same specifications and algorithms as Chrome, Firefox and Safari; geometry belongs to a renderer behind the platform's layout backend ([`src/platform/layout_backend.zig`](src/platform/layout_backend.zig)).
 
@@ -33,10 +35,10 @@ Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade
 
 Measured continuously and published as static pages on GitHub Pages - the numbers live there, because they change with every run. Crane 0.1.0 was released on these:
 
-- **[Web Platform Tests](https://zig-whatwg.github.io/crane/)** - Crane's 0.1 worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt)) and its crashtests ([`tests/wpt_0_1_crashtests.txt`](tests/wpt_0_1_crashtests.txt)), run by the production build of the WPT runner (Crane exactly as `crane-release` builds it), per generation: passing subtests, blocking files, and every exempt file with its evidence ([`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt)). Generation 247, measured at the release commit (2026-12-15): **1,908,694 of 1,916,839 WPT subtests pass (99.58%)** across 15,158 WPT files - 98.9% outside `encoding/`, a mean per-file rate of 96.1% - and **0 files block the 0.1 gate**; 408 files are exempt, each with its evidence. Crane's own tests (2,545 files) are in the gate too, reported apart and never counted as WPT subtests, with 0 blocking. Beside Lightpanda's nightly of the same day, on the 18,539 test URLs both run, Crane is ahead in 148 of 155 areas.
-- **[JavaScript frameworks](https://zig-whatwg.github.io/crane/frameworks/)** - each framework's own test suite run in Crane beside Chrome.
-- **[Performance and memory](https://zig-whatwg.github.io/crane/performance/)** - Crane beside Chrome, Firefox, Safari, Lightpanda and Ladybird, per round. Round 19L, measured at the release commit (2026-12-15): on Linux, Crane uses 6% of Chrome's steady memory, 4% of Firefox's, 32% of Lightpanda's and 14% of Ladybird's, and 165%, 175%, 618% and 130% of their instructions (geometric means over the workloads every engine ran).
-- **[MCP parity](https://zig-whatwg.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-12-14 run: 107 of 121 cases equal and 14 differing only where expected, each expected difference naming the lines it hides and why - 60 of its 61 cases run a second time with `--experimentalStructuredContent`, comparing each answer's `structuredContent` too, the heap snapshot tools' `heapSnapshot*` members included; `--blockedUrlPattern` and `--allowedUrlPattern` restrict pages' and their workers' requests as Puppeteer does; `navigate_page` and `new_page` keep their timeout; 2 of its 66 tools not implemented yet (`list_webmcp_tools`, `execute_webmcp_tool`: WebMCP, planned for 0.2).
+- **[Web Platform Tests](https://crane-casa.github.io/crane/)** - Crane's 0.1 worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt)) and its crashtests ([`tests/wpt_0_1_crashtests.txt`](tests/wpt_0_1_crashtests.txt)), run by the production build of the WPT runner (Crane exactly as `crane-release` builds it), per generation: passing subtests, blocking files, and every exempt file with its evidence ([`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt)). Generation 247, measured at the release commit (2026-12-15): **1,908,694 of 1,916,839 WPT subtests pass (99.58%)** across 15,158 WPT files - 98.9% outside `encoding/`, a mean per-file rate of 96.1% - and **0 files block the 0.1 gate**; 408 files are exempt, each with its evidence. Crane's own tests (2,545 files) are in the gate too, reported apart and never counted as WPT subtests, with 0 blocking. Beside Lightpanda's nightly of the same day, on the 18,539 test URLs both run, Crane is ahead in 148 of 155 areas.
+- **[JavaScript frameworks](https://crane-casa.github.io/crane/frameworks/)** - each framework's own test suite run in Crane beside Chrome.
+- **[Performance and memory](https://crane-casa.github.io/crane/performance/)** - Crane beside Chrome, Firefox, Safari, Lightpanda and Ladybird, per round. Round 19L, measured at the release commit (2026-12-15): on Linux, Crane uses 6% of Chrome's steady memory, 4% of Firefox's, 32% of Lightpanda's and 14% of Ladybird's, and 165%, 175%, 618% and 130% of their instructions (geometric means over the workloads every engine ran).
+- **[MCP parity](https://crane-casa.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-12-14 run: 107 of 121 cases equal and 14 differing only where expected, each expected difference naming the lines it hides and why - 60 of its 61 cases run a second time with `--experimentalStructuredContent`, comparing each answer's `structuredContent` too, the heap snapshot tools' `heapSnapshot*` members included; `--blockedUrlPattern` and `--allowedUrlPattern` restrict pages' and their workers' requests as Puppeteer does; `navigate_page` and `new_page` keep their timeout; 2 of its 66 tools not implemented yet (`list_webmcp_tools`, `execute_webmcp_tool`: WebMCP, planned for 0.2).
 
 **The 0.1 gate.** 0.1 is released when no file in the worklist blocks: a file blocks when it times out, errors or crashes, or finishes with none of its subtests passing. The only exemptions are six kinds - all three browsers intentionally differ from the spec, a test bug filed upstream, `needs-renderer`, `needs-decoder`, `follows-majority` and `single-shipper` - each listed with its evidence in [`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt).
 
@@ -60,11 +62,11 @@ Measured continuously and published as static pages on GitHub Pages - the number
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
+curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash
 crane --version                                   # crane 0.1.0 (<commit>)
 ```
 
-The one line installs the newest **release** - [github.com/zig-whatwg/crane/releases](https://github.com/zig-whatwg/crane/releases), tags `vX.Y.Z`, published as GitHub releases by the same pipeline as the nightlies ([`tools/release/main.zig`](tools/release/main.zig), [`docs/releasing.md`](docs/releasing.md)): built on Crane's own build hosts, one per target, each binary run on its target before it ships. **Nightlies** of `main` (tags `nightly-YYYY-MM-DD`, the last three kept) install with `--channel nightly`.
+The one line installs the newest **release** - [github.com/crane-casa/crane/releases](https://github.com/crane-casa/crane/releases), tags `vX.Y.Z`, published as GitHub releases by the same pipeline as the nightlies ([`tools/release/main.zig`](tools/release/main.zig), [`docs/releasing.md`](docs/releasing.md)): built on Crane's own build hosts, one per target, each binary run on its target before it ships. **Nightlies** of `main` (tags `nightly-YYYY-MM-DD`, the last three kept) install with `--channel nightly`.
 
 The two channels install side by side, as Chrome and Chrome Canary do: a release is `crane`, a nightly is `crane-nightly`. They never share a binary name, a `share/` directory or a profile directory, so a nightly on your PATH never shadows or replaces a release's `crane`.
 
@@ -90,10 +92,10 @@ When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-pat
 Flags choose instead of the menu, for CI, Docker and plain terminals; options go after `bash -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --cli
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version v0.1.0 --cli
-curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --channel nightly --cli
+curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --cli
+curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off
+curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --version v0.1.0 --cli
+curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --channel nightly --cli
 ```
 
 `--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`, which combine) and `--crash-reports=on|off` skip the menu. With no option and no terminal that can draw the menu (no `/dev/tty`, `TERM` unset or `dumb`, `CI` set, or a window under 60x20) the installer installs nothing and prints these flags (exit status 2). `--channel release|nightly` chooses the channel (the release by default; until a release is published, the newest nightly), `--version <tag>` installs that release (`vX.Y.Z`) or nightly (`nightly-YYYY-MM-DD`), and `--bin-dir <dir>` links somewhere else (on a terminal the menu still opens; without one, these install the program). `--list` shows what is installed and what each holds, `--rollback` returns to the one before the current one (kept until the next install), and `--uninstall` removes a channel's installs, every part, and its link; without `--channel`, the last two act on the release when one is installed, else on the nightlies. Parts add to their install: `--lib` for the release you have installs the library beside its program. `CRANE_INSTALL_DIR` moves `~/.crane/release` (or `~/.crane/nightly`).
@@ -102,8 +104,8 @@ By hand:
 
 ```bash
 tag=v0.1.0 target=linux-x86_64                    # or linux-arm64, macos-arm64, macos-x86_64
-curl -fLO https://github.com/zig-whatwg/crane/releases/download/$tag/crane-$tag-$target.tar.gz
-curl -fLO https://github.com/zig-whatwg/crane/releases/download/$tag/SHA256SUMS.txt
+curl -fLO https://github.com/crane-casa/crane/releases/download/$tag/crane-$tag-$target.tar.gz
+curl -fLO https://github.com/crane-casa/crane/releases/download/$tag/SHA256SUMS.txt
 sha256sum -c --ignore-missing SHA256SUMS.txt      # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 tar -xzf crane-$tag-$target.tar.gz
 mkdir -p ~/.local/bin
@@ -164,7 +166,7 @@ With `--html-dump=<formats>` (`html`, `markdown` and/or `links`, comma-separated
 
 | When and how | |
 |---|---|
-| `--wait-until=load\|domcontentloaded` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`) or its DOMContentLoaded. Puppeteer's `networkidle` waits for GitHub #529 |
+| `--wait-until=load\|domcontentloaded\|networkidle` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`), its DOMContentLoaded, or its network idleness - none of its document's fetches in flight for 500 ms, so content it fetches after its load is in the dump (Puppeteer's `networkidle0`) |
 | `--wait-selector=<css>` | and until an element matches, for content scripts add after load |
 | `--timeout=<ms>` | give up waiting after this long (default 30000) and dump what is there; stderr names the page |
 | `--json` | one JSON object per URL, a line each: `url` (after redirects), `requested_url`, `status`, `error` (null, or a name: the network error's text such as `net::ERR_CONNECTION_REFUSED`, `net::ERR_ABORTED`, `net::ERR_INVALID_URL`), `timed_out`, the page's crawl signals (`canonical`, `robots`, `x_robots_tag`, `lang`), then `html`, `markdown` and `links` (an array of the link records) as asked, `markdown_source` (with `markdown`) and `truncated` |
@@ -284,7 +286,7 @@ bearer_token_env_var = "CRANE_MCP_TOKEN"
 
 `click`, `hover`, `drag`, `fill` and `fill_form` act on the element a snapshot uid names, through Crane's own trusted input pipeline (WebDriver's element origin): the same events, order, `isTrusted`, focus and `:hover`/`:active` as Chrome. What Puppeteer's locator waits for, Crane waits for the same way: an element with no box (`display: none`) is acted on once it has one, a form control with a `disabled` attribute once it loses it, and a fill that cannot be made yet (a read-only field, a value the field does not take, no such option) is tried again every 100 ms; after the locator's timeout (5 s, times the CPU throttling rate) the answer is Chrome's "The element did not become interactive within the configured timeout."
 
-Crane has no layout, so where Chrome works from geometry the results differ, as listed in the [MCP differential](https://zig-whatwg.github.io/crane/mcp/): `clientX`/`clientY` are 0, nothing is scrolled into view first, an overlay never takes the click (the element is the target), and an element that hit testing would pass over (`pointer-events: none`, `visibility: hidden`, `inert`) is refused with the reason, where Chrome clicks whatever lies under the element's centre. Geometry arrives with a renderer (roadmap `approx-layout`, 0.2).
+Crane has no layout, so where Chrome works from geometry the results differ, as listed in the [MCP differential](https://crane-casa.github.io/crane/mcp/): `clientX`/`clientY` are 0, nothing is scrolled into view first, an overlay never takes the click (the element is the target), and an element that hit testing would pass over (`pointer-events: none`, `visibility: hidden`, `inert`) is refused with the reason, where Chrome clicks whatever lies under the element's centre. Geometry arrives with a renderer (roadmap `approx-layout`, 0.2).
 
 ### Crash reports
 
@@ -342,7 +344,7 @@ const browser = await puppeteer.launch({ executablePath: "/Users/<you>/.local/bi
 Crane is a Zig package. V8 is not in it - point `-Dv8-dir` at an unpacked V8 archive (see [Getting V8](#getting-v8)):
 
 ```bash
-zig fetch --save git+https://github.com/zig-whatwg/crane#v0.1.0     # or #main for the newest
+zig fetch --save git+https://github.com/crane-casa/crane#v0.1.0     # or #main for the newest
 ```
 
 ```zig
@@ -384,7 +386,7 @@ Targets: macOS (arm64, x86_64) and Linux (x86_64, arm64).
 Paste this prompt into a coding agent (Claude Code, Codex, Cursor, ...) running on the machine that will build Crane. It clones the repository, installs the pinned Zig and the prebuilt V8, builds the release CLI and checks it runs.
 
 ```text
-Set up a local build of Crane (https://github.com/zig-whatwg/crane) on this machine. Follow these steps in order, run every command yourself, and stop at the first failure.
+Set up a local build of Crane (https://github.com/crane-casa/crane) on this machine. Follow these steps in order, run every command yourself, and stop at the first failure.
 
 1. Detect the platform. Map it to two names:
    - macOS arm64: ZIG_TARGET=aarch64-macos, V8_TARGET=macos-arm64
@@ -396,11 +398,11 @@ Set up a local build of Crane (https://github.com/zig-whatwg/crane) on this mach
 2. Check the prerequisites: git, curl, tar, xz, python3, and about 20 GB of free disk. On macOS, also the Xcode Command Line Tools (`xcode-select -p`; if missing, run `xcode-select --install` and wait for it). Ask me before installing anything that is missing.
 
 3. Clone the repository and work inside it:
-   git clone https://github.com/zig-whatwg/crane.git && cd crane
+   git clone https://github.com/crane-casa/crane.git && cd crane
    Do not fetch the tests/wpt submodule; the build does not need it.
 
 4. Install the pinned Zig, 0.17.1-dev+77c319a0f0. No other Zig works: build.zig refuses it by name.
-   - From the GitHub release `toolchain-zig-0.17.1-dev.77c319a0f0` of zig-whatwg/crane, download `zig-$ZIG_TARGET-0.17.1-dev.77c319a0f0.tar.xz` and `SHA256SUMS`.
+   - From the GitHub release `toolchain-zig-0.17.1-dev.77c319a0f0` of crane-casa/crane, download `zig-$ZIG_TARGET-0.17.1-dev.77c319a0f0.tar.xz` and `SHA256SUMS`.
    - Verify the checksum (`shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS, `sha256sum -c --ignore-missing SHA256SUMS` on Linux).
    - Unpack it under ~/.local/share/crane/toolchains/. Call the binary by its absolute path, `<that dir>/zig-$ZIG_TARGET-0.17.1-dev.77c319a0f0/bin/zig`, for every command below; it is ZIG from here on.
    - Check that `$ZIG version` prints exactly `0.17.1-dev+77c319a0f0`.
@@ -432,7 +434,7 @@ To build V8 yourself instead of using the prebuilt archive, see [Getting V8](#ge
 
 | Requirement | |
 | :--- | :--- |
-| **Zig `0.17.1-dev+77c319a0f0`** | The 0.17.x branch at `77c319a0f00a`; `build.zig` refuses any other Zig by name ([`tools/zig_toolchain.zig`](tools/zig_toolchain.zig)), 0.17.0 included (ziglang/zig#37061, #37142). Builds for all four targets are on the [`toolchain-zig-0.17.1-dev.77c319a0f0`](https://github.com/zig-whatwg/crane/releases/tag/toolchain-zig-0.17.1-dev.77c319a0f0) pre-release. |
+| **Zig `0.17.1-dev+77c319a0f0`** | The 0.17.x branch at `77c319a0f00a`; `build.zig` refuses any other Zig by name ([`tools/zig_toolchain.zig`](tools/zig_toolchain.zig)), 0.17.0 included (ziglang/zig#37061, #37142). Builds for all four targets are on the [`toolchain-zig-0.17.1-dev.77c319a0f0`](https://github.com/crane-casa/crane/releases/tag/toolchain-zig-0.17.1-dev.77c319a0f0) pre-release. |
 | **V8 15.7.112.43 with ICU** | Built against Chromium's hardened `libc++`; a system or Homebrew V8 will not link. See below. |
 | **Python 3** | For the WPT server and for building V8 from source. |
 
@@ -443,7 +445,7 @@ To build V8 yourself instead of using the prebuilt archive, see [Getting V8](#ge
 
 Crane links V8 15.7.112.43 (commit `307108153d1e`). [`docs/building-v8.md`](docs/building-v8.md) has the details: Chromium's `libc++`, ICU's data, Temporal's Rust, Chromium's Linux sysroot and the glibc floor, and the ELF `SHT_CREL` relocations Zig's linker needs stripped.
 
-**A. Prebuilt archives** - the [`v8-prebuilt-15.7.112.43`](https://github.com/zig-whatwg/crane/releases/tag/v8-prebuilt-15.7.112.43) pre-release has `v8-15.7.112.43-<target>-<static|dynamic>.tar.gz` for the four targets:
+**A. Prebuilt archives** - the [`v8-prebuilt-15.7.112.43`](https://github.com/crane-casa/crane/releases/tag/v8-prebuilt-15.7.112.43) pre-release has `v8-15.7.112.43-<target>-<static|dynamic>.tar.gz` for the four targets:
 
 ```bash
 tar -xzf v8-15.7.112.43-<target>-static.tar.gz -C ~/v8
@@ -499,7 +501,7 @@ zig build wpt-runner -j2             # the production WPT runner (the same build
 
 ## Running the Web Platform Tests
 
-WPT is the submodule `tests/wpt` ([zig-whatwg/wpt](https://github.com/zig-whatwg/wpt)); its upstream files are never edited, and Crane's own testharness tests are in `tests/wpt/crane/`.
+WPT is the submodule `tests/wpt` ([crane-casa/wpt](https://github.com/crane-casa/wpt)); its upstream files are never edited, and Crane's own testharness tests are in `tests/wpt/crane/`.
 
 ```bash
 git submodule update --init tests/wpt
@@ -513,7 +515,7 @@ WPT judges two builds of one tree: the **production** runner (`wpt_runner`, Cran
 
 ## Contributing and reporting bugs
 
-- **A bug or a crash?** Search the [open and closed issues](https://github.com/zig-whatwg/crane/issues?q=is%3Aissue) first, then [open one](https://github.com/zig-whatwg/crane/issues/new). A crash's banner already holds what an issue needs - copy it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), attach the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
+- **A bug or a crash?** Search the [open and closed issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue) first, then [open one](https://github.com/crane-casa/crane/issues/new). A crash's banner already holds what an issue needs - copy it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), attach the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
 - **Contributing code:** read [`AGENTS.md`](AGENTS.md), the rulebook for people and agents alike: spec algorithms step by step, a failing test first, no leaks, no hand-edited generated files, every `zig build test` lint green.
 - **More:** [`docs/building-v8.md`](docs/building-v8.md) &middot; [`docs/console.md`](docs/console.md) &middot; [`docs/instances.md`](docs/instances.md) &middot; [`docs/engine-protocol.md`](docs/engine-protocol.md) &middot; [`docs/platform-protocol.md`](docs/platform-protocol.md) &middot; [`docs/roadmap.toml`](docs/roadmap.toml) &middot; [`docs/lessons/README.md`](docs/lessons/README.md) &middot; [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 

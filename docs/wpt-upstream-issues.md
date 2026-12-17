@@ -5,7 +5,7 @@ times out in every shipping engine - and the upstream issue filed for each. The
 exclusions live in `tools/wpt_subset.py`'s EXCLUDE table, which cites the issue.
 
 **When an issue closes:** check that the fix is in the WPT snapshot
-(`tests/wpt`, the zig-whatwg/wpt fork; the upstream commit it is built on is
+(`tests/wpt`, the crane-casa/wpt fork; the upstream commit it is built on is
 in its `.crane-upstream-revision`, and `CRANE-UPSTREAM.md` there says how to
 move it), delete the file's EXCLUDE entry,
 re-run `python3 tools/wpt_subset.py`, run the file, and move the row below to

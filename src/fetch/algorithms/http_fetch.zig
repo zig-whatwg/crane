@@ -83,6 +83,10 @@ pub const HttpFetchOptions = struct {
     /// proxy-authentication entry, use it as appropriate"): sent as
     /// `Proxy-Authorization`. Borrowed from the FetchJob.
     proxy_credentials: ?Credentials = null,
+    /// Step 26 may wait for a response of the request's cache key that
+    /// another fetch is bringing (HttpNetworkStart.wait; GitHub #570): the
+    /// driver asks again every turn of its loop. A blocking fetch cannot.
+    may_wait_for_cache: bool = false,
 };
 
 /// A username and password (borrowed).
@@ -831,6 +835,11 @@ pub const HttpNetworkStart = union(enum) {
     /// HTTP-network fetch has built this request; it is the network's to
     /// answer.
     network: Network,
+    /// Step 26.1, collapsed (RFC 9111 4; fetch/cache/transaction.zig): the
+    /// HTTP cache has no response to answer with, but another fetch's
+    /// response for the key is on its way. Run this again once the record
+    /// settled (or its bounds passed). OWNED: one reference to the record.
+    wait: *http_cache.InFlight,
 
     pub const Network = struct {
         /// Its header list is owned - `freeNetworkRequest` releases it - and
@@ -889,10 +898,10 @@ pub fn httpNetworkOrCacheFetchStart(
 
     // 24-26: the HTTP cache partition, and in it a stored response - the
     // response, or the validators the request carries to the network.
-    const begun = try http_cache.Transaction.begin(allocator, request, .{
+    const begun = try http_cache.Transaction.beginWith(allocator, request, .{
         .author = request.header_list.iterator(),
         .added = added.items,
-    }, http_cache.clockNow());
+    }, http_cache.clockNow(), .{ .may_wait = options.may_wait_for_cache });
     var validators: struct { etag: ?[]const u8 = null, date: ?[]const u8 = null } = .{};
     var transaction: ?http_cache.Transaction = switch (begun) {
         .bypass => null,
@@ -921,6 +930,12 @@ pub fn httpNetworkOrCacheFetchStart(
             params.timing_info.final_network_request_start_time = answered;
             params.timing_info.final_network_response_start_time = answered;
             return .{ .response = stored };
+        },
+        // 26.1: another fetch's response for the key is on its way - none
+        // of this run's headers are sent; the next run makes them again.
+        .wait => |in_flight| {
+            for (added.items) |header| allocator.free(header.value);
+            return .{ .wait = in_flight };
         },
         // 11.1: "If httpRequest's cache mode is "only-if-cached", then
         // return a network error."
