@@ -285,6 +285,13 @@ fn stats(f: *Fixture) dom.query_index.Stats {
     return dom.tree_ordered_map.queryIndexStats(f.document);
 }
 
+/// One querySelectorAll from the document: a requirement's first ask.
+fn firstAsk(f: *Fixture, selector: []const u8) !void {
+    var items: std.ArrayList(*runtime.Instance) = .empty;
+    defer items.deinit(testing.allocator);
+    try queryAll(f.document, selector, &items);
+}
+
 fn twice(f: *Fixture, selector: []const u8) !void {
     for (0..2) |_| try expectAgree(f.document, selector);
 }
@@ -297,10 +304,11 @@ test "the index holds only the lists queries asked for: a token's or a name's el
     try f.init();
     defer f.deinit();
     try testing.expectEqual(dom.query_index.Stats{}, stats(&f));
-    // The first query of a requirement at a version walks and builds
-    // nothing; the second builds its list: the three light-tree cards with
-    // k1 (the shadow tree's is never the document's).
-    try expectAgree(f.document, ".k1");
+    // The first query of a requirement at a version walks and makes
+    // nothing; the second makes its list: the three light-tree cards with
+    // k1 (the shadow tree's is never the document's). (expectAgree is two
+    // queries, querySelectorAll's and querySelector's.)
+    try firstAsk(&f, ".k1");
     try testing.expectEqual(@as(usize, 0), stats(&f).lists);
     try expectAgree(f.document, ".k1");
     try testing.expectEqual(dom.query_index.Stats{ .lists = 1, .nodes = 3 }, stats(&f));
@@ -315,8 +323,9 @@ test "the index holds only the lists queries asked for: a token's or a name's el
     // second query: .card (12 cards and the svg) and [role] (12 cards).
     try twice(&f, "article.card[role]");
     try testing.expectEqual(dom.query_index.Stats{ .lists = 4, .nodes = 15 + 13 + 12, .values = 12 }, stats(&f));
-    // A change to the tree drops it all.
+    // A change to the tree drops it all: the first query at the new
+    // version finds nothing made.
     try set(f.get("card4"), "data-extra", "x");
-    try expectAgree(f.document, ".k1");
+    try firstAsk(&f, ".k1");
     try testing.expectEqual(dom.query_index.Stats{}, stats(&f));
 }
