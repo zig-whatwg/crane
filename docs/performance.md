@@ -2141,6 +2141,13 @@ crane-pool.sh queue <server> <wN-l> job --est 90 --note '...' \
 
 Its out goes into the lane's evidence; its figures into `report.zig` `instrument_steps`.
 
+**The step, measured** (lane norepl1, 1:46-2:53 AM ET 2026-12-17, `wpt-results/lanes/norepl1/evidence/step/`): at
+b8c825f5e, both built in one mirror on linux-2, the whole suite at seven launches a side beside the builds - the crane
+over the console, geometric means: instructions **1.0009** (197 workloads), wall time 1.0059 (200, reported, not
+judged), and on the default pass, for information, steady 0.9927 and peak 1.0016; no instruction row above the bar,
+and the instructions' mean / median |tip / base - 1| .0031 / .0001, an A/A's spread. The two programs retire the same
+work: the series moves by the step's noise, and the break marks where the instrument changed.
+
 ## The daily Linux report, Safari's week, and the browsers on the servers
 
 **The user's approval** (2026-12-10 8:26 PM ET, "yes"; [ruling linperf1-1]: linux-1 only, after the nightly releases

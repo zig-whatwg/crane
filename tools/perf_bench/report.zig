@@ -1958,11 +1958,23 @@ pub const InstrumentStep = struct {
     /// Geometric means over `n` workloads, the later program over the earlier.
     instr_ratio: f64,
     time_ratio: ?f64 = null,
+    /// The workloads the instruction mean is over, and the time mean's where
+    /// it differs (0: the same).
     n: u32,
+    time_n: u32 = 0,
 };
 
 /// The measured instrument steps, each written beside its change.
-pub const instrument_steps = [_]InstrumentStep{};
+pub const instrument_steps = [_]InstrumentStep{
+    // Lane norepl1's batch 3b ([ruling norepl1-1] Q8): b8c825f5e's release
+    // repl as the base, its release crane as the tip (-Dcpu=baseline, both
+    // built in one mirror on linux-2), the base's perf_bench window
+    // --verdict=instructions --same-commit --steps=D,C, seven launches a
+    // side, the whole suite, on linux-2 beside the builds, 1:46-2:53 AM ET
+    // 2026-12-17: within the bar on instructions, no row over; SPREAD
+    // instructions 0.0031 / 0.0001 (wpt-results/lanes/norepl1/evidence/step/).
+    .{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0009, .time_ratio = 1.0059, .n = 197, .time_n = 200 },
+};
 
 /// The file name of the binary Crane's (`crane`) rows of `round` were timed
 /// as; null where the round has none. A gc_bench row's binary is gc_bench.
@@ -2017,7 +2029,10 @@ pub fn writeProgramNotes(w: W, changes: []const ProgramChange, suffix: []const u
             try html.text(w, if (retired) "crane" else st.to);
             try w.print(" retired {d:.3}&times; the {s}&rsquo;s instructions", .{ st.instr_ratio, if (retired) "console" else st.from });
             if (st.time_ratio) |t| try w.print(" and took {d:.3}&times; its wall time", .{t});
-            try w.print(" (geometric means over {d} workloads, one Linux window).", .{st.n});
+            if (st.time_n != 0 and st.time_n != st.n and st.time_ratio != null)
+                try w.print(" (geometric means over {d} workloads for the instructions and {d} for the time, one Linux window).", .{ st.n, st.time_n })
+            else
+                try w.print(" (geometric means over {d} workloads, one Linux window).", .{st.n});
             break;
         }
         try w.writeAll("</p>\n");
@@ -3635,6 +3650,10 @@ test "the change of program: the round whose Crane rows were timed as another bi
     out.clearRetainingCapacity();
     try writeProgramNotes(&out.writer, changes, "L", &.{.{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0123, .time_ratio = 0.998, .n = 103 }});
     try testing.expect(std.mem.indexOf(u8, out.written(), "At one commit, <code>b8c825f5e</code> (2026-12-17), the crane retired 1.012&times; the console&rsquo;s instructions and took 0.998&times; its wall time (geometric means over 103 workloads, one Linux window).") != null);
+    // The two means over different workloads say so.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, changes, "L", &.{.{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0009, .time_ratio = 1.0059, .n = 197, .time_n = 200 }});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "the crane retired 1.001&times; the console&rsquo;s instructions and took 1.006&times; its wall time (geometric means over 197 workloads for the instructions and 200 for the time, one Linux window).") != null);
     // A step of another change is not this one's.
     out.clearRetainingCapacity();
     try writeProgramNotes(&out.writer, changes, "", &.{.{ .from = "crane", .to = "crane2", .commit = "x", .date = "y", .instr_ratio = 2, .n = 1 }});
@@ -3656,7 +3675,7 @@ test "the instrument step of GitHub #549 is recorded: the repl as the base and t
     const st = found orelse return error.TestUnexpectedResult;
     // The middle commit of lane norepl1's batch 3b: its perf_bench launches both programs by their names.
     try testing.expectEqualStrings("b8c825f5e", st.commit);
-    try testing.expectEqual(@as(?i64, null), if (chart.dayOf(st.date) == null) @as(?i64, 0) else null);
+    try testing.expect(chart.dayOf(st.date) != null);
     // The whole suite's headline rows, and a ratio a change of program can make (not a unit slip).
     try testing.expect(st.n >= 100);
     try testing.expect(st.instr_ratio > 0.5 and st.instr_ratio < 2.0);
