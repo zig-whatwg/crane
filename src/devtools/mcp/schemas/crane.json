@@ -85,7 +85,7 @@
     },
     {
       "name": "list_page_links",
-      "description": "List every link on the page, navigation, headers, footers and hidden menus included (get_page_markdown's content mode leaves those out): a[href], area[href], link elements for next, prev, canonical, alternate and sitemap, and iframe/frame sources. One JSON object per line: first the page's crawl signals ({\"kind\":\"page\",\"url\",\"status\",\"canonical\",\"robots\",\"lang\"}), then each link ({\"kind\":\"link\",\"url\",\"text\",\"tag\",\"rel\",\"hreflang\",\"type\",\"region\",\"same_origin\",\"same_site\",\"hidden\"}), its URL absolute, its text the accessible name, its region the nearest landmark (nav, header, footer, aside, main or other). Robots directives come from meta tags only. The same lines as Crane's --html-dump=links.",
+      "description": "List every link on the page, navigation, headers, footers and hidden menus included (get_page_markdown's content mode leaves those out): a[href], area[href], link elements for next, prev, canonical, alternate and sitemap, and iframe/frame sources. One JSON object per line: first the page's crawl signals ({\"kind\":\"page\",\"url\",\"status\",\"canonical\",\"robots\",\"x_robots_tag\",\"lang\"}), then each link ({\"kind\":\"link\",\"url\",\"text\",\"tag\",\"rel\",\"hreflang\",\"type\",\"region\",\"same_origin\",\"same_site\",\"hidden\"}), its URL absolute, its text the accessible name, its region the nearest landmark (nav, header, footer, aside, main or other). robots lists the meta robots directives; x_robots_tag is the response's X-Robots-Tag header as sent (its directives may name a crawler). The same lines as Crane's --html-dump=links.",
       "inputSchema": {
         "type": "object",
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -129,6 +129,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "x_robots_tag": {
+            "type": "string"
           },
           "lang": {
             "type": "string"
