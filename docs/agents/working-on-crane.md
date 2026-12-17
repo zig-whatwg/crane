@@ -179,6 +179,22 @@ merge_gate never counts a run of these kinds from a train.
 
 **Measure it.** Count macOS gate jobs per merge and red trains. If red trains pass 15%, stay at pairs and fix the flakes first (the research's rule).
 
+### The release note on every merge (the user, 2026-12-17, GH #589)
+
+The nightly's notes read in categories ("### New", "### Breaking", "### Performance", "### Correctness", "### Fixes", "### Issues closed"), and nobody rewrites them by hand: they are the merge commits' own trailers, which the integrator writes at merge time, in the commit's body, as public text (the format and the rules: [docs/releasing.md](../releasing.md), "The release notes").
+
+```
+Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal
+Release-note: **Short bold lead** (#123): one plain sentence a user can read.
+ - or sub-bullets, each on a line that starts with a space
+```
+
+- **Every merge commit to main carries them**: one `Release-note-category:` line, then its `Release-note:` line(s); a merge that adds a feature and fixes a bug writes both categories, each followed by its notes. `Internal` (tooling, tests only, docs, process; nothing a user sees) takes no note and leaves the merge out of the notes.
+- **A lane's batches share one entry** by giving their notes the same first line (the lead): their sub-bullets join in merge order.
+- **Public text only**: no lane, ruling, host, queue, path or process word, never "the user" for the person (the same filter that cleans commit subjects; `merge_gate --check-message` and the publish step both apply it).
+- **Check the drafted message before committing the merge**: write the message to a file and run `merge_gate --check-message=<file>`. It prints PASS, or REFUSE with what is wrong and the exact line to add. merge_gate's lane check (`--lane --tip`) cannot refuse a message, because it reads a lane tip and the merge commit does not exist yet; its PASS block ends with a reminder of the two trailers.
+- A merge without a usable trailer is not lost: the publish step prints `WARNING release notes: commit <sha> ...` for each one in the nightly's log and lists its cleaned subject under "### Other changes". That warning is the gap made visible: fix the habit, not the notes.
+
 ### The real-site survey before merge (the user, GH #306, 2026-12-10)
 
 WPT does not see what a real page does with a member it calls without feature detection. On 2026-12-10

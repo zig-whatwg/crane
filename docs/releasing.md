@@ -266,6 +266,24 @@ The one-line installer at the repository's root ([`install`](../install)) instal
 
 A change to these asset names or layouts is a change to the installer too. On a terminal the installer's menu chooses the parts; `--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`) chooses them for CI and Docker; with neither, and no terminal for the menu, it installs nothing and prints the flags.
 
+### The release notes
+
+The "## Changes since <previous>" section is built at publish time ([`tools/release/changes.zig`](../tools/release/changes.zig), `render`) from the first-parent commits of the window, and the notes are the merge commits' own trailers, written by the integrator at merge time ([docs/agents/working-on-crane.md](agents/working-on-crane.md), "The release note on every merge"):
+
+```
+Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal
+Release-note: **Short bold lead** (#123): one plain sentence a user can read.
+ - or sub-bullets, each on a line that starts with a space
+```
+
+- Keys are read in any case, at the start of a line; a note's continuation lines start with a space or tab, and a blank line or any other line ends it. The first line is the entry's bullet (a leading `- ` is dropped); the other lines are de-indented by their common indent and printed under it. A `Release-note` belongs to the `Release-note-category` line before it, and a message may carry several of each.
+- The section prints a heading per category that has an entry, in the order New, Breaking, Performance, Correctness, Fixes; then "### Other changes" (below); then "### Issues closed" and the Full diff line, as before. Entries run in merge order, oldest first. Entries of one category whose first lines are identical are one entry, their other lines in merge order: a lane that merges in batches gives each the same lead and each its own sub-bullets.
+- `Internal` leaves a merge out and takes no note. A category with no `Release-note`, a `Release-note` before any category, an unknown category, an empty note or an `Internal` with a note makes the trailers unusable.
+- **The public-text guard** is the one that cleans commit subjects (`changes.leaks`): no lane name, ruling id, host, local path, queue number, warm slot or process word, and no note line that starts with `#`. A note that fails it is **refused at publish**: it is never printed, and its merge falls back as an untrailered one.
+- **A merge with no usable trailer** (every merge before 2026-12-17, and any the integrator forgets) falls back to its cleaned subject under "### Other changes", and the publish step prints `WARNING release notes: commit <sha> (<subject>): <why>` for each one in the nightly's log, so a gap is never silently flat. A direct commit that cleans to tooling (docs, tests, merge-gate and the like) is left out without a warning.
+- A window with no trailer at all still asks the written-summary seam (`prose.zig`, the model on OpenRouter) for the summary above the lines, as before; one trailered merge turns the seam off for that nightly. The seam stays only for those old windows.
+- **The check before a merge**: `merge_gate --check-message=<file>` on the drafted merge message (tools/merge_gate.zig). It uses `changes.checkMessage`, the code the publish step runs.
+
 ### Release host prerequisites
 
 - **macOS (the nightly's Mac, macos-1, the signing host, macos-2, and any Mac a dry run takes):** Xcode (the system `cc`, `codesign`, `xcrun notarytool`; the library consumer links with the system's `cc`), and **Rosetta 2** (`softwareupdate --install-rosetta --agree-to-license`): the macos-x86_64 target runs its x86_64 snapshot generator and its smoke under it, and without it that target fails minutes in (`InvalidExe`; `arch -x86_64 /usr/bin/true` answers "Bad CPU type in executable"; the 0.1.0 dry run, 2026-12-15). Every dry-run Mac probe and the release's own check ask for it (`nightly_hold.macProbeScript`); the release asks the signing host for its keychain, identity and notary profile too ([Signing](#signing)).

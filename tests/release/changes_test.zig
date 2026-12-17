@@ -875,31 +875,31 @@ test "the public-text guard on a note: each internal name is refused with the wo
 /// shortened after the colon, each with the trailers its integrator would
 /// have written at merge time.
 const window_1217 = [_]changes.Commit{
-    .{ .sha = "7bb944b7f1", .subject = "Merge lane/flk510 ad9a5c176 (Fixes #510, Refs #102): a finalizer test expected one safe point to finalize two collections", .body = 
+    .{ .sha = "7bb944b7f1", .subject = "Merge lane/flk510 ad9a5c176 (Fixes #510, Refs #102): a finalizer test expected one safe point to finalize two collections", .body =
     \\Fixes #510
     \\Release-note-category: Fixes
     \\Release-note: **Flaky tests fixed:**
     \\ - a finalizer test's clock read (#510)
     },
-    .{ .sha = "5fa376492a", .subject = "Merge lane/cdp2a 963625676 (Fixes #503, Refs #504): the Chrome DevTools Protocol gains DOMSnapshot", .body = 
+    .{ .sha = "5fa376492a", .subject = "Merge lane/cdp2a 963625676 (Fixes #503, Refs #504): the Chrome DevTools Protocol gains DOMSnapshot", .body =
     \\Fixes #503
     \\Release-note-category: New
     \\Release-note: **Chrome DevTools Protocol:** the DOMSnapshot domain (`captureSnapshot` and `getSnapshot`, equal to Chrome 157 on 12 of 12 differential steps) and the CSS domain (68 of 69 steps equal) (#503).
     },
-    .{ .sha = "f79726a4c0", .subject = "Merge lane/md1 11b093c08 (Refs #465, batch 2 of 3): the page dump gains a link list", .body = 
+    .{ .sha = "f79726a4c0", .subject = "Merge lane/md1 11b093c08 (Refs #465, batch 2 of 3): the page dump gains a link list", .body =
     \\Refs #465
     \\Release-note-category: New
     \\Release-note: **Pages as Markdown, finished** (#465, batches 2 and 3 of 3):
     \\ - `--html-dump=links` prints one record for the page (URL, status, canonical, meta robots, language), then one per link: its resolved URL, accessible name, element, `rel`, page region, same-origin and same-site, and whether it is hidden.
     \\ - Several formats come from one load. `--html-with-frames` includes iframe and frame documents up to four levels deep, and a fit mode drops page furniture.
     },
-    .{ .sha = "9554326320", .subject = "Merge lane/flk502 d971cd3e1 (Fixes #507, Fixes #508, Fixes #509): three flaky tests fixed, all test-only", .body = 
+    .{ .sha = "9554326320", .subject = "Merge lane/flk502 d971cd3e1 (Fixes #507, Fixes #508, Fixes #509): three flaky tests fixed, all test-only", .body =
     \\Fixes #507
     \\Release-note-category: Fixes
     \\Release-note: **Flaky tests fixed:**
     \\ - three that shared a host's six connections with their own page's images (#507, #508, #509)
     },
-    .{ .sha = "b3d999203a", .subject = "Merge lane/rename3 b6dee3558 (Fixes #519): no public header, library, export, binding or build module says whatwg any more", .body = 
+    .{ .sha = "b3d999203a", .subject = "Merge lane/rename3 b6dee3558 (Fixes #519): no public header, library, export, binding or build module says whatwg any more", .body =
     \\Fixes #519
     \\Release-note-category: Breaking
     \\Release-note: **No `whatwg` names in the public API** (#519):
@@ -908,7 +908,7 @@ const window_1217 = [_]changes.Commit{
     \\ - The public Zig module is now `crane-specs`.
     \\ - CHANGELOG lists every 0.1.0 name that changed.
     },
-    .{ .sha = "c254d46470", .subject = "Merge lane/flk510 8edd3dbe8 (Fixes #520): a weak-callback test that failed an assertion crashed the whole test process", .body = 
+    .{ .sha = "c254d46470", .subject = "Merge lane/flk510 8edd3dbe8 (Fixes #520): a weak-callback test that failed an assertion crashed the whole test process", .body =
     \\Fixes #520
     \\Release-note-category: Fixes
     \\Release-note: **Flaky tests fixed:**
@@ -916,14 +916,14 @@ const window_1217 = [_]changes.Commit{
     },
     .{ .sha = "328f42ff9a", .subject = "Remove the last Swift binding file, its SwiftPM Xcode workspace (Refs #519)", .body = "Release-note-category: Internal\n" },
     .{ .sha = "c46a958b4b", .subject = "crane_guard: a user prompt that names an Xcode removal approves it for that turn", .body = "Release-note-category: Internal\n" },
-    .{ .sha = "5cf5cbdd4c", .subject = "Merge lane/flk502 c54b54d74 (Fixes #526): an agent ended in two steps skipped removing V8's memory-limit callbacks", .body = 
+    .{ .sha = "5cf5cbdd4c", .subject = "Merge lane/flk502 c54b54d74 (Fixes #526): an agent ended in two steps skipped removing V8's memory-limit callbacks", .body =
     \\Fixes #526
     \\Release-note-category: Fixes
     \\Release-note: **Engine teardown:**
     \\ - an agent ended in two steps now removes V8's memory-limit callbacks (#526)
     \\ - a killed agent's long animation frame is no longer queued, which could abort the process
     },
-    .{ .sha = "3e37d1a9ce", .subject = "Merge lane/conf2 b93c2e83b (Fixes #501, Refs #483): conformance fixes Chrome, Firefox and Safari all pass", .body = 
+    .{ .sha = "3e37d1a9ce", .subject = "Merge lane/conf2 b93c2e83b (Fixes #501, Refs #483): conformance fixes Chrome, Firefox and Safari all pass", .body =
     \\Fixes #501
     \\Release-note-category: Correctness
     \\Release-note: **Conformance fixes Chrome, Firefox and Safari all pass** (#501):
@@ -935,7 +935,7 @@ const window_1217 = [_]changes.Commit{
     \\ - The client hints metadata #501 asked for is added.
     },
     .{ .sha = "e538fb1961", .subject = "Merge lane/mgfix2 7e887f73d: merge_gate tells main's deleted test files from a branch's", .body = "Release-note-category: Internal\n" },
-    .{ .sha = "d9aea30819", .subject = "Merge lane/capi1 432ac1741 (Fixes #521, Fixes #530, Fixes #537, Fixes #538, Fixes #539, Fixes #540): libcrane's C API is tested from C", .body = 
+    .{ .sha = "d9aea30819", .subject = "Merge lane/capi1 432ac1741 (Fixes #521, Fixes #530, Fixes #537, Fixes #538, Fixes #539, Fixes #540): libcrane's C API is tested from C", .body =
     \\Fixes #521
     \\Fixes #530
     \\Release-note-category: New
@@ -951,7 +951,7 @@ const window_1217 = [_]changes.Commit{
     },
     .{ .sha = "9185d21822", .subject = "docs(release): no patch releases for now", .body = "Release-note-category: Internal\n" },
     .{ .sha = "b95e4ec7bd", .subject = "docs(release): semantic versioning is for now only", .body = "Release-note-category: Internal\n" },
-    .{ .sha = "f49f145ee1", .subject = "Merge lane/idle2 db1ca670d (Fixes #201, Fixes #161, Fixes #196, Fixes #543, Fixes #517; Refs #524): an idle Crane sleeps instead of waking", .body = 
+    .{ .sha = "f49f145ee1", .subject = "Merge lane/idle2 db1ca670d (Fixes #201, Fixes #161, Fixes #196, Fixes #543, Fixes #517; Refs #524): an idle Crane sleeps instead of waking", .body =
     \\Fixes #201
     \\Release-note-category: Performance
     \\Release-note: **An idle Crane sleeps:** every event loop's idle turn sleeps until its next wake-up, where it used to wake about 946 times a second (#201, #161, #196).
@@ -959,30 +959,30 @@ const window_1217 = [_]changes.Commit{
     \\Release-note-category: Fixes
     \\Release-note: **A DevTools browser context's renderer** ends with its last target, and its next tab revives it, with an in-memory profile keeping cookies and storage (#517).
     },
-    .{ .sha = "24c941493a", .subject = "Merge lane/capi1 160af482f (Fixes #545): a C caller sets how long crane_tab_evaluate waits for an awaited promise", .body = 
+    .{ .sha = "24c941493a", .subject = "Merge lane/capi1 160af482f (Fixes #545): a C caller sets how long crane_tab_evaluate waits for an awaited promise", .body =
     \\Fixes #545
     \\Release-note-category: New
     \\Release-note: **libcrane's C API:**
     \\ - `crane_tab_evaluate_with_options` sets how long an evaluate waits for an awaited promise. `0` keeps the 30-second default and `CRANE_EVAL_TIMEOUT_NONE` waits without limit (#545).
     },
-    .{ .sha = "bf6451e254", .subject = "Merge lane/flk510 fb5bb4406 (Fixes #542, Refs #546): a V8 memory test sometimes saw a left page still held", .body = 
+    .{ .sha = "bf6451e254", .subject = "Merge lane/flk510 fb5bb4406 (Fixes #542, Refs #546): a V8 memory test sometimes saw a left page still held", .body =
     \\Fixes #542
     \\Release-note-category: Fixes
     \\Release-note: **Flaky tests fixed:**
     \\ - a V8 memory test racing a background compile (#542)
     },
     .{ .sha = "a40e1c32ac", .subject = "Merge lane/mgfix2 b04245dc9: the WPT A/B's compare headline counts upstream WPT first", .body = "Release-note-category: Internal\n" },
-    .{ .sha = "9da0f4a51e", .subject = "Merge lane/qbench1 23bafd4e2 (Fixes #548; Refs #551, #552, #553): the performance suite measures DOM queries", .body = 
+    .{ .sha = "9da0f4a51e", .subject = "Merge lane/qbench1 23bafd4e2 (Fixes #548; Refs #551, #552, #553): the performance suite measures DOM queries", .body =
     \\Fixes #548
     \\Release-note-category: New
     \\Release-note: **Performance suite:** 88 new rows measure DOM queries (`getElementById`, `getElementsByName`, `querySelector` and `querySelectorAll` with every kind of selector, `closest()`, `matches()`, and agent-style lookups by role, text, label and test id), on a 3,100-element and a 53,000-element page, in Crane, Chrome, Firefox, Lightpanda and Ladybird (#548).
     },
-    .{ .sha = "f89f8aa4f4", .subject = "Merge lane/rv1 bc5e20515 (Fixes #536, Fixes #533): evaluate results carry every value WebDriver BiDi names", .body = 
+    .{ .sha = "f89f8aa4f4", .subject = "Merge lane/rv1 bc5e20515 (Fixes #536, Fixes #533): evaluate results carry every value WebDriver BiDi names", .body =
     \\Fixes #536
     \\Release-note-category: New
     \\Release-note: **WebDriver BiDi remote values:** evaluate results carry every value "serialize as a remote value" names: promises, errors (DOMException included), regular expressions, dates, maps and sets with their entries, weak collections, generators, proxies, typed arrays and array buffers, nodes with their attributes and children, windows, node lists and HTML collections. An object met twice gets one `internalId` (#536, #533).
     },
-    .{ .sha = "89f95226d5", .subject = "Merge lane/md1 13d20a239 (Fixes #465, batch 3 of 3): the page dump takes several URLs at once", .body = 
+    .{ .sha = "89f95226d5", .subject = "Merge lane/md1 13d20a239 (Fixes #465, batch 3 of 3): the page dump takes several URLs at once", .body =
     \\Fixes #465
     \\Release-note-category: New
     \\Release-note: **Pages as Markdown, finished** (#465, batches 2 and 3 of 3):
@@ -992,13 +992,13 @@ const window_1217 = [_]changes.Commit{
     \\ - `--html-markdown-alternate` prints a page's own linked Markdown version, and `--html-markdown-negotiate` asks the server for Markdown.
     \\ - The built-in MCP server gains `list_page_links` and `includeFrames`.
     },
-    .{ .sha = "e20821daf3", .subject = "Merge lane/flk502 be5eca7ec (Fixes #395): preload/preload-xhr.html passes both subtests 40 of 40 runs", .body = 
+    .{ .sha = "e20821daf3", .subject = "Merge lane/flk502 be5eca7ec (Fixes #395): preload/preload-xhr.html passes both subtests 40 of 40 runs", .body =
     \\Fixes #395
     \\Release-note-category: Correctness
     \\Release-note: **Preloads are reused:** `XMLHttpRequest` and `fetch()` now take a matching `<link rel=preload>` response instead of fetching again (#395).
     },
     .{ .sha = "7636f14a2c", .subject = "Merge lane/norepl1 0aba5c557 (Refs #549, batch 2): the release smoke is the published crane", .body = "Release-note-category: Internal\n" },
-    .{ .sha = "245235240a", .subject = "Merge lane/capi1 1f7ad7757 (Fixes #531, Fixes #535, Fixes #532): the C API's navigation events say why and where", .body = 
+    .{ .sha = "245235240a", .subject = "Merge lane/capi1 1f7ad7757 (Fixes #531, Fixes #535, Fixes #532): the C API's navigation events say why and where", .body =
     \\Fixes #531
     \\Release-note-category: New
     \\Release-note: **libcrane's C API:**
