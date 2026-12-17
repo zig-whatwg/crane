@@ -327,7 +327,9 @@ pub const Transaction = struct {
                     const updated = try stored.freshened(self.cache.allocator, response.header_list.iterator(), self.request_time, now);
                     defer updated.release();
                     updated.retain();
-                    self.cache.replace(stored, updated);
+                    // Not if an unsafe request's invalidation doomed this
+                    // revalidation meanwhile (GitHub #571).
+                    self.cache.replaceWrite(stored, updated, self.in_flight);
                     self.outcome = if (needsValidation(updated, .{}, .default, now)) .not_reusable else .reusable;
                     const validated = try responseOf(allocator, updated, request, .validated);
                     // The 304's body is nobody's: its pipe goes with it.
@@ -375,18 +377,14 @@ pub const Transaction = struct {
         self.in_flight = self.cache.beginWrite(self.partition, self.url, self.credentialed, self.owner);
     }
 
-    /// Its registration, if any, settles, with how its write ended
-    /// (`outcome`) - which the cache also hears when there was none (a key
-    /// it remembers registers nothing, and a reusable response forgets it).
+    /// Its registration, if any, ends, with how its write ended
+    /// (`outcome`: the cache's `ReuseMemo` hears it).
     fn endWrite(self: *Transaction) void {
         const outcome = self.outcome;
         self.outcome = .unknown;
-        if (self.in_flight) |f| {
-            self.in_flight = null;
-            self.cache.endWriteAs(f, outcome);
-        } else if (outcome != .unknown) {
-            self.cache.noteOutcome(self.partition, self.url, self.credentialed, outcome);
-        }
+        const f = self.in_flight orelse return;
+        self.in_flight = null;
+        self.cache.endWriteAs(f, outcome);
     }
 
     fn dropStored(self: *Transaction) void {
@@ -453,17 +451,20 @@ pub const Transaction = struct {
         const usable = entry.varyMatches(sent) and !needsValidation(entry, .{}, .default, now);
         if (!arriving) {
             self.outcome = if (usable) .reusable else .not_reusable;
-            return cache.publish(entry);
+            // Not if an unsafe request's invalidation doomed the write.
+            return cache.publishWrite(entry, self.in_flight);
         }
-        Writer.attach(cache, entry, pipe.?.source, limit, coding, if (usable) self.in_flight else null, usable) catch {
+        Writer.attach(cache, entry, pipe.?.source, limit, coding, self.in_flight, usable) catch {
             self.outcome = .unknown;
             return entry.release();
         };
-        // The Writer settles it at the body's end, and says how it ended.
-        if (usable) {
-            self.in_flight = null;
-            self.outcome = .unknown;
-        }
+        // Unusable: its waiters go now. Either way the Writer keeps the
+        // registration to the body's end - an invalidation meanwhile dooms
+        // what it would store (GitHub #571) - and, usable, says how it
+        // ended.
+        if (self.in_flight) |f| if (!usable) cache.settleWrite(f, .not_reusable);
+        self.in_flight = null;
+        self.outcome = .unknown;
     }
 };
 
@@ -485,12 +486,13 @@ pub const Writer = struct {
     /// The body grew past the entry cap, or a copy failed: nothing is
     /// stored.
     abandoned: bool = false,
-    /// The registration its waiters wait on (the writer's reference), until
-    /// the body ends - or is abandoned, when nothing will be stored.
+    /// Its write's registration (the writer's reference), until the body
+    /// ends - or is abandoned, when nothing will be stored: what its
+    /// waiters wait on, and what an invalidation dooms.
     in_flight: ?*InFlight,
     /// The response is one a request could use (`Transaction.store`): the
-    /// Writer tells the cache how its write ended (`WriteOutcome`) - with
-    /// no registration too, so a key it remembered is forgotten.
+    /// Writer settles its waiters and tells the cache how its write ended
+    /// (`WriteOutcome`). Otherwise the transaction did at the headers.
     reports: bool,
 
     /// Observe `source` for `entry` (its reference taken on success), and
@@ -520,17 +522,12 @@ pub const Writer = struct {
         self.endWrite(.not_reusable);
     }
 
-    /// Its registration, if any, settles with `outcome`; with none, the
-    /// cache still hears a reusable one (the key's tag goes). Once.
+    /// Its registration, if any, ends - with `outcome` when the Writer
+    /// `reports`. Once.
     fn endWrite(self: *Writer, outcome: WriteOutcome) void {
-        const reports = self.reports;
-        self.reports = false;
-        if (self.in_flight) |f| {
-            self.in_flight = null;
-            self.cache.endWriteAs(f, if (reports) outcome else .unknown);
-        } else if (reports and outcome != .unknown) {
-            self.cache.noteOutcome(self.entry.partition, self.entry.url, self.entry.credentialed, outcome);
-        }
+        const f = self.in_flight orelse return;
+        self.in_flight = null;
+        self.cache.endWriteAs(f, if (self.reports) outcome else .unknown);
     }
 
     fn end(context: *anyopaque, complete: bool) void {
@@ -555,12 +552,10 @@ pub const Writer = struct {
         self.entry.setBody(owned, .{ .encoded_size = length, .decoded_size = length, .content_encoding = self.content_encoding }) catch {
             return self.entry.release();
         };
-        // Reusable. With no registration, the key's tag goes now: the
-        // entry's strings are only safe to read until the publish hands it
-        // over (an eviction may free it then). A registration settles after
-        // the publish, so its waiters find the response stored.
-        if (self.in_flight == null) self.endWrite(.reusable);
-        cache.publish(self.entry);
+        // Not if an unsafe request's invalidation doomed the write (GitHub
+        // #571). The registration ends after the publish, so its waiters
+        // find the response stored.
+        cache.publishWrite(self.entry, self.in_flight);
         self.endWrite(.reusable);
     }
 };

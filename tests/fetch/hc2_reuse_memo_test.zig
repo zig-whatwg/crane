@@ -182,7 +182,7 @@ test "hc2 reuse memo: once a waited-for response could not be reused, a later pa
     defer fx.deinit();
     try testing.expectEqualStrings("http_cache", try pair(&fx, "http://a.test/poll", &bare));
     // The key's last response could not answer the request that waited for
-    // it: the next writer registers nothing to wait on (before #583: the
+    // it: the next writer is registered as one nobody waits on (before #583: the
     // second request waited again, every round).
     try testing.expectEqualStrings("network", try pair(&fx, "http://a.test/poll", &bare));
     try testing.expectEqualStrings("network", try pair(&fx, "http://a.test/poll", &bare));
@@ -226,8 +226,8 @@ fn forgetsOnReusable() !void {
     try testing.expectEqualStrings("http_cache", try pair(&fx, url, &bare));
     try testing.expect(fx.cache().remembersNotReusable("http://a.test", url, true));
     {
-        // The key's next response can be reused (its writer is registered
-        // nowhere: nobody waits for it), and its body arrives whole.
+        // The key's next response can be reused (nobody waits for its
+        // writer), and its body arrives whole.
         var w = try Writer.start(&fx, url);
         defer w.deinit();
         try w.headers(&cacheable);
@@ -236,10 +236,11 @@ fn forgetsOnReusable() !void {
         w.source.?.finish();
     }
     try testing.expect(!fx.cache().remembersNotReusable("http://a.test", url, true));
-    // Stored fresh: the next request is a hit; a writer of the key
-    // registers again.
+    // Stored fresh: the next request is a hit; a writer of the key is
+    // waited on again.
     const record = fx.cache().beginWrite("http://a.test", url, true, 0xbeef) orelse return error.TestExpectedARegistration;
-    fx.cache().endWrite(record);
+    defer fx.cache().endWrite(record);
+    try testing.expect(record.waitable);
 }
 
 test "hc2 reuse memo: a reusable response stored whole at its headers forgets the key too" {
@@ -281,12 +282,15 @@ fn abortedLeavesMemo() !void {
     marked.noteWaiter();
     store.endWriteAs(marked, .not_reusable);
     try testing.expect(store.remembersNotReusable("http://a.test", "http://a.test/cut", true));
-    try testing.expect(store.beginWrite("http://a.test", "http://a.test/cut", true, 0x3) == null);
-    store.noteOutcome("http://a.test", "http://a.test/cut", true, .unknown);
+    // A remembered key's next writer is registered, but not waited on; it
+    // too ending with no response changes nothing.
+    const next = store.beginWrite("http://a.test", "http://a.test/cut", true, 0x3).?;
+    try testing.expect(!next.waitable);
+    store.endWriteAs(next, .unknown);
     try testing.expect(store.remembersNotReusable("http://a.test", "http://a.test/cut", true));
 }
 
-test "hc2 reuse memo: a collision costs one collapse - the other key's writes go unregistered until it is reused" {
+test "hc2 reuse memo: a collision costs one collapse - the other key's writes are not waited on until it is reused" {
     return if (comptime @hasDecl(HttpCache, "ReuseMemo")) collision() else error.TestExpectedTheReuseMemo;
 }
 
@@ -298,7 +302,7 @@ fn collision() !void {
     // forged here, since no two test URLs collide in 64 bits.
     store.reuse_memo.remember(HttpCache.ReuseMemo.tagOf("http://a.test", "http://a.test/innocent", true));
     try testing.expect(store.remembersNotReusable("http://a.test", "http://a.test/innocent", true));
-    // Its writer registers nothing - a request meanwhile asks the network
+    // Nobody waits on its writer - a request meanwhile asks the network
     // (one request more than a collapse; the answer is the same).
     try testing.expectEqualStrings("network", try pair(&fx, "http://a.test/innocent", &cacheable));
     // That writer's response was reusable: the tag is gone.
@@ -328,8 +332,10 @@ fn turnover() !void {
         const url = try std.fmt.bufPrint(&buffer, "http://a.test/k{d}", .{i});
         try testing.expect(store.remembersNotReusable("http://a.test", url, true));
     }
-    // A remembered key's writer registers nothing.
-    try testing.expect(store.beginWrite("http://a.test", "http://a.test/k9", true, 0x9a) == null);
+    // A remembered key's writer is not waited on.
+    const unwaited = store.beginWrite("http://a.test", "http://a.test/k9", true, 0x9a).?;
+    try testing.expect(!unwaited.waitable);
+    store.endWrite(unwaited);
     // The slots turn in order: k0 again takes the oldest, k1's.
     const again = store.beginWrite("http://a.test", "http://a.test/k0", true, 0x99).?;
     again.noteWaiter();
