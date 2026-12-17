@@ -7,6 +7,7 @@
 //! events that come (client.EventSink).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const client_mod = @import("client.zig");
 const Client = client_mod.Client;
@@ -415,6 +416,12 @@ pub const Session = struct {
     next_isolated_context: u32 = 1,
     /// The wait a tool's action runs under (wait.zig), if any.
     watch: ?*Watch = null,
+    /// Test builds only: how many `waitUntil` calls reached their deadline
+    /// with their event still to come - what a test reads to assert that a
+    /// wait ended at its event, not at its timeout (an order, counted:
+    /// tests/AGENTS.md "Tests check instruction counts and events, never
+    /// elapsed time").
+    given_up_waits: if (builtin.is_test) u32 else void = if (builtin.is_test) 0 else {},
     /// Active heap snapshot capture (tools/memory.zig), if any.
     heap_capture: ?*HeapCapture = null,
     /// Active file-chooser interception wait (tools/input.zig), if any.
@@ -995,7 +1002,10 @@ pub const Session = struct {
     pub fn waitUntil(self: *Session, timeout_ms: u32, context: anytype, comptime done: fn (@TypeOf(context)) bool) !bool {
         const deadline = client_mod.Deadline.after(timeout_ms);
         while (!done(context)) {
-            const left_ns = deadline.leftNs() orelse return false;
+            const left_ns = deadline.leftNs() orelse {
+                if (builtin.is_test) self.given_up_waits += 1;
+                return false;
+            };
             _ = try self.client.pump(@min(left_ns, 10 * std.time.ns_per_ms));
         }
         return true;
