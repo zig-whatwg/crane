@@ -60,7 +60,7 @@ fn valueOf(arg: []const u8, name: []const u8) ?[]const u8 {
 fn parseOptions(args: []const []const u8) !Options {
     var options: Options = .{};
     for (args) |arg| {
-        if (valueOf(arg, "--repl")) |v| options.crane = v else if (valueOf(arg, "--list")) |v| options.list = v else if (valueOf(arg, "--journal")) |v| options.journal = v else if (valueOf(arg, "--wpt-root")) |v| options.wpt_root = v else if (valueOf(arg, "--out")) |v| options.out = v else if (valueOf(arg, "--jobs")) |v| {
+        if (valueOf(arg, "--crane")) |v| options.crane = v else if (valueOf(arg, "--list")) |v| options.list = v else if (valueOf(arg, "--journal")) |v| options.journal = v else if (valueOf(arg, "--wpt-root")) |v| options.wpt_root = v else if (valueOf(arg, "--out")) |v| options.out = v else if (valueOf(arg, "--jobs")) |v| {
             options.jobs = try std.fmt.parseUnsigned(usize, v, 10);
         } else if (valueOf(arg, "--timeout")) |v| {
             options.timeout_ms = try std.fmt.parseUnsigned(u64, v, 10);

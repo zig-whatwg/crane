@@ -143,9 +143,9 @@ const Args = struct {
 /// run (`--browser=`) that browser's (`--console=`). A Crane run that names
 /// `--console=` is refused: that was the console GitHub #549 retired.
 fn runExecutable(args: *const Args) []const u8 {
-    // RED: --crane= is not read yet.
     if (args.has("browser")) return args.need("console");
-    return args.get("console") orelse "";
+    if (args.has("console")) fail("run: --console= is a comparison browser's executable (with --browser=); Crane is --crane=<crane binary>, driven over CDP (the console that took typed input is retired: GitHub #549)", .{});
+    return args.need("crane");
 }
 
 /// The readers of a project runner's per-test report (main.importRunnerReport).

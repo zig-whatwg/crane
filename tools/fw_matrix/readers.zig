@@ -168,8 +168,7 @@ pub fn expressions(arena: Allocator, reader: Reader, budget_ms: u64, stall_ms: u
     // Jasmine's report is its console output: the wait only keeps the page
     // open for its budget, and the harness ends the crane once the report
     // is printed (jasmineEnded).
-    _ = .{ arena, budget_ms };
-    if (reader == .jasmine_console) return .{ .wait = "", .read = null };
+    if (reader == .jasmine_console) return .{ .wait = try std.fmt.allocPrint(arena, "await new Promise((resolve) => setTimeout(resolve, {d}))", .{budget_ms}), .read = null };
     // A runner_report suite has no page of its own for the harness to open.
     if (reader == .runner_report) return error.NoConsolePage;
     const wait_src = switch (reader) {
@@ -182,9 +181,10 @@ pub fn expressions(arena: Allocator, reader: Reader, budget_ms: u64, stall_ms: u
         .mocha => mocha_read,
         .jasmine_console, .runner_report => unreachable,
     };
-    // RED: the expressions are not made yet.
-    _ = .{ wait_src, read_src, stall_ms };
-    return .{ .wait = "", .read = null };
+    const b = try std.fmt.allocPrint(arena, "{d}", .{budget_ms});
+    const s = try std.fmt.allocPrint(arena, "{d}", .{stall_ms});
+    const w1 = try std.mem.replaceOwned(u8, arena, wait_src, "__BUDGET__", b);
+    return .{ .wait = try std.mem.replaceOwned(u8, arena, w1, "__STALL__", s), .read = read_src };
 }
 
 /// The JSON after the last `marker` in the page's output, to its line's

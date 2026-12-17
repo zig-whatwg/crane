@@ -53,10 +53,10 @@ pub const listener_switches = [_][]const u8{ "--remote-debugging-port=0", "--mcp
 /// A crane's command line: the binary, `listener_switches`, then `extra`
 /// (in `arena`). No URL: the harness navigates the first window itself.
 pub fn argv(arena: Allocator, crane: []const u8, extra: []const []const u8) ![]const []const u8 {
-    // RED: no switches yet.
-    _ = extra;
-    const out = try arena.alloc([]const u8, 1);
+    const out = try arena.alloc([]const u8, 1 + listener_switches.len + extra.len);
     out[0] = crane;
+    @memcpy(out[1..][0..listener_switches.len], &listener_switches);
+    @memcpy(out[1 + listener_switches.len ..], extra);
     return out;
 }
 
@@ -146,8 +146,6 @@ pub fn writeConsoleCall(out: *Io.Writer, scratch: Allocator, params: json.Value,
 /// the text the engine gives), then the value as the console printed it,
 /// an Error as its stack, a string quoted.
 pub fn writeException(out: *Io.Writer, scratch: Allocator, details: json.Value, mark: []const u8) !void {
-    // RED: nothing printed yet.
-    if (true) return;
     const text = str(get(details, "text")) orelse "Uncaught";
     var line: Io.Writer.Allocating = .init(scratch);
     defer line.deinit();
@@ -181,8 +179,6 @@ fn writeLines(out: *Io.Writer, mark: []const u8, text: []const u8, depth: usize)
 /// argument that is a string and has others after it is the Formatter's
 /// target; the arguments no specifier took follow, each after a space.
 fn formatArgs(w: *Io.Writer, args: []const json.Value) !void {
-    // RED: nothing printed yet.
-    if (true) return;
     if (args.len > 1) if (stringValue(args[0])) |target| {
         const rest = try formatter(w, target, args[1..]);
         for (rest) |arg| {
