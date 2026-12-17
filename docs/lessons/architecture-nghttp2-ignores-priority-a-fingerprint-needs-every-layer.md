@@ -10,7 +10,7 @@
 
 **What Happened**: The plan's first draft put everything in the curl fork. Reading nghttp2 1.70 (`lib/nghttp2_submit.c`) showed `(void)pri_spec;` in `nghttp2_submit_request`, `nghttp2_submit_request2` and `nghttp2_submit_headers`, and a no-op `nghttp2_submit_priority`. The RFC 7540 tree was removed, and the sending of the fields went with it. The frame packer still writes the PRIORITY flag; nothing passed it a spec. Mutating the frame in `on_before_frame_send` does not work either, because nghttp2 packs HEADERS before that callback runs.
 
-The user approved a fork, zig-whatwg/nghttp2 (`crane/1.70.0`). Its patch adds `nghttp2_option_set_send_rfc7540_priorities()`, which is send-only: no tree, weight clamped, a self-dependency rejected. It comes with an upstream-style munit test, and all 195 of nghttp2's tests pass.
+The user approved a fork, crane-casa/nghttp2 (`crane/1.70.0`). Its patch adds `nghttp2_option_set_send_rfc7540_priorities()`, which is send-only: no tree, weight clamped, a self-dependency rejected. It comes with an upstream-style munit test, and all 195 of nghttp2's tests pass.
 
 The curl fork (`crane/8.18.0`, options 330-334) supplies the rest:
 - the SETTINGS ids, values and order;

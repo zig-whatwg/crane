@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report a vulnerability privately, through GitHub's private vulnerability
-reporting: [open a draft security advisory](https://github.com/zig-whatwg/crane/security/advisories/new)
+reporting: [open a draft security advisory](https://github.com/crane-casa/crane/security/advisories/new)
 on this repository. Do not open a public issue or pull request for it.
 
 Say what is affected (a release's version and target, or a commit of
