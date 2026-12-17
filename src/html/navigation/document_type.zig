@@ -348,6 +348,51 @@ test "a PDF is the inline PDF viewer's when PDF viewer supported is true, else e
     try std.testing.expectEqual(DocumentClass.pdf_viewer, classify("application/pdf"));
 }
 
+test "classify makes a text document of every other text/* type (GH #527, docs/deviations.md)" {
+    // Markdown, source files, an unknown text type: shown as text, as
+    // Chrome, Firefox and Safari do, not handed off as a download.
+    try std.testing.expectEqual(DocumentClass.text, classify("text/markdown"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-markdown"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-python"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-rust"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-c"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/yaml"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/x-foo"));
+    try std.testing.expectEqual(DocumentClass.text, classify("text/xml-external-parsed-entity"));
+    // The earlier branches still win: text/html and text/xml are not text
+    // documents, and text/pdf stays the PDF viewer's.
+    try std.testing.expectEqual(DocumentClass.html, classify("text/html"));
+    try std.testing.expectEqual(DocumentClass.xml, classify("text/xml"));
+    try std.testing.expectEqual(DocumentClass.pdf_viewer, classifyWith("text/pdf", .{ .pdf_viewer_supported = true }));
+    // With no PDF viewer, text/pdf is handed off as before, not shown as text.
+    try std.testing.expectEqual(DocumentClass.external, classifyWith("text/pdf", .{ .pdf_viewer_supported = false }));
+    // Not a text type: unchanged.
+    try std.testing.expectEqual(DocumentClass.external, classify("application/yaml"));
+    try std.testing.expectEqual(DocumentClass.external, classify("application/toml"));
+    // A type with nothing after the slash is no MIME type at all.
+    try std.testing.expectEqual(DocumentClass.external, classify("text/"));
+}
+
+test "classify still hands the data types Chrome and Firefox download to external software" {
+    // blink mime_util.cc kUnsupportedTextTypes = Gecko nsContentUtils.cpp
+    // IsNonPlainTextType, plus text/xsl (Gecko's list).
+    const blocked = [_][]const u8{
+        "text/calendar", "text/x-calendar",             "text/x-vcalendar",                 "text/vcalendar",
+        "text/vcard",    "text/x-vcard",                "text/directory",                   "text/ldif",
+        "text/qif",      "text/x-qif",                  "text/x-csv",                       "text/x-vcf",
+        "text/rtf",      "text/comma-separated-values", "text/csv",                         "text/tab-separated-values",
+        "text/tsv",      "text/ofx",                    "text/vnd.sun.j2me.app-descriptor", "text/x-ms-iqy",
+        "text/x-ms-odc", "text/x-ms-rqy",               "text/x-ms-contact",                "text/xsl",
+    };
+    try std.testing.expectEqual(@as(usize, 24), blocked.len);
+    for (blocked) |type_essence| {
+        std.testing.expectEqual(DocumentClass.external, classify(type_essence)) catch |err| {
+            std.debug.print("{s} was not handed off\n", .{type_essence});
+            return err;
+        };
+    }
+}
+
 test "classify leaves everything else to external software" {
     try std.testing.expectEqual(DocumentClass.external, classify("application/octet-stream"));
     try std.testing.expectEqual(DocumentClass.external, classify("application/zip"));
