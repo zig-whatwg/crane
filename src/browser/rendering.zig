@@ -608,13 +608,19 @@ fn ownersPending(document: *runtime.Instance) bool {
 fn retireRequests(frames: *Frames) void {
     var index: usize = 0;
     while (index < frames.requests.items.len) {
-        const request = frames.requests.items[index];
-        // A spent Event Timing request has nothing an owner keeps waiting:
-        // its entries were dispatched (`dispatchEventTimingOnly`).
-        if (!request.document.current() or (!request.fresh and (request.event_timing_only or !ownersPending(request.document.document)))) {
+        if (!requestStands(frames.requests.items[index])) {
             _ = frames.requests.orderedRemove(index);
         } else index += 1;
     }
+}
+
+/// Whether `request` still asks for a frame: its document is current, and
+/// it is fresh or its owners have work left (`ownersPending`). A spent
+/// Event Timing request has nothing an owner keeps waiting: its entries
+/// were dispatched (`dispatchEventTimingOnly`).
+fn requestStands(request: FrameRequest) bool {
+    if (!request.document.current()) return false;
+    return request.fresh or (!request.event_timing_only and ownersPending(request.document.document));
 }
 
 /// Terminal owners cannot be invoked by any future rendering opportunity.
@@ -639,19 +645,14 @@ fn retireAnimationFrameCallbacks(frames: *Frames) void {
 }
 
 /// Arm the clock for the next rendering opportunity, if anything may use
-/// one. Documents that cannot have one - kept by the back/forward cache, or
-/// hidden - wait without a timer: their restore, or their becoming visible,
-/// asks again.
+/// one (`waitsToArm`). Documents that cannot have one - kept by the
+/// back/forward cache, or hidden - wait without a timer: their restore, or
+/// their becoming visible, asks again. Out of memory the clock stays
+/// unarmed and waits to arm: the loop counts that as pending work and the
+/// next turn tries again (`clockWaitsToArm`, `deliverPassedOpportunities`).
 fn schedule(frames: *Frames) void {
     retireRequests(frames);
-    if (frames.timer_id != null) return;
-    // The rendering task is queued: it asks again when it has run.
-    if (frames.rendering_task != null) return;
-    // A document turn may add callbacks to a later document this frame, but
-    // nested loop pumping must never start another rendering turn.
-    if (frames.dispatch_token != null) return;
-    if (frames.pending.items.len == 0 and frames.requests.items.len == 0) return;
-    if (!anyMayRender(frames)) return;
+    if (!waitsToArm(frames)) return;
     const loop = frames.event_loop orelse return;
     const timers = loop.timerInterface() orelse return;
     refreshIntervalFromPlatform(frames);
@@ -664,17 +665,112 @@ fn schedule(frames: *Frames) void {
     const wait_ns = due - now;
     const wait_ms: u64 = if (wait_ns <= 0) 0 else @intCast(std.math.divCeil(i64, wait_ns, std.time.ns_per_ms) catch |err| invariant.unexpected(err, @src()));
     const id = timers.setTimeout(wait_ms, frameTimerFired, frames);
-    // 0 is the failure sentinel; leaving timer_id null lets a later request
-    // retry.
+    // 0 is the failure sentinel (out of memory): the clock waits to arm,
+    // and the loop's next turn tries again (GitHub #574).
     if (id == 0) return;
     frames.timer_id = id;
     frames.timer_due_ns = due;
+}
+
+// ============================================================================
+// A clock that could not arm (GitHub #574, [ruling clk574-1])
+// ============================================================================
+//
+// Arming the clock allocates: the frame timer (`schedule`, and
+// `frameTimerFired`'s re-arm of a timer that ran early), then the rendering
+// task the fired timer queues (`queueRenderingTask`, and the loop's queue
+// that takes it). Out of memory any of them fails, and the clock is left
+// with work and nothing coming for it. Nothing else would ask again: an
+// animation frame callback already in the map, or an observation waiting
+// for a rendering update, waited for some unrelated request, the loop
+// reported no pending work and went idle, and a page whose only work was a
+// requestAnimationFrame loop stopped for good, even once memory was back.
+//
+// None of the three engines has this path, because none survives out of
+// memory: each makes a frame request a flag on a long-lived source and
+// aborts the process when an allocation fails. Blink sets
+// needs_begin_main_frame_ (cc/scheduler/scheduler_state_machine.cc,
+// SchedulerStateMachine::SetNeedsBeginMainFrame) and observes a
+// BeginFrameSource whose viz DelayBasedTimeSource re-arms a member timer
+// with a closure bound once, in its constructor
+// (components/viz/common/frame_sinks/delay_based_time_source.cc,
+// PostNextTickTask; Chromium 461c62b66d). Gecko's RefreshDriverTimer::
+// AddRefreshDriver appends the driver (an infallible array) and starts the
+// timer, which nsRefreshDriver::Tick keeps while it has reasons to tick
+// (layout/base/nsRefreshDriver.cpp; firefox 2df59a304f13). WebKit's
+// DisplayRefreshMonitor::requestRefreshCallback can fail (its display link
+// does not start), and RenderingUpdateScheduler::scheduleRenderingUpdate then
+// falls back to a timer of its own: the scheduler owns the retry
+// (Source/WebCore/page/RenderingUpdateScheduler.cpp; WebKit 5b16a19d6f72).
+//
+// Crane fails an allocation and goes on, so arming that "cannot fail" would
+// have to be built: an entry reserved in the shared timer manager, a slot
+// in the loop's task queue no other task may take, and the same for the
+// early timer's re-arm. Instead the loop owns the retry, as WebKit's
+// scheduler does, with Gecko's rule that a clock with work keeps a tick
+// coming: a clock that waits to arm (`waitsToArm` - the very condition
+// `schedule` arms on, so the two cannot drift) is pending work
+// (`clockWaitsToArm`, EventLoop.hasPendingWork), each turn arms it again
+// (`deliverPassedOpportunities`), and a turn waits no longer than the
+// clock's next refresh moment for it (`rearmWaitMs`): while memory stays
+// out, one try per refresh interval - a vsync's cadence, never a spin. A
+// hidden or back/forward-cached page's callbacks wait without a timer by
+// design (`anyMayRender`): they are no pending work.
+
+/// Whether `frames` has work for a frame that may render and nothing
+/// coming for it: no timer, no rendering task queued (it asks again when it
+/// has run), and no rendering turn in progress (a document turn may add
+/// callbacks to a later document this frame, but nested loop pumping must
+/// never start another rendering turn; the turn's end asks again). What
+/// `schedule` arms on - and, unarmed, what waits to arm.
+fn waitsToArm(frames: *const Frames) bool {
+    if (frames.timer_id != null) return false;
+    if (frames.rendering_task != null) return false;
+    if (frames.dispatch_token != null) return false;
+    const loop = frames.event_loop orelse return false;
+    if (loop.timer_manager == null) return false;
+    if (frames.pending.items.len == 0 and !anyRequestStands(frames)) return false;
+    return anyMayRender(frames);
+}
+
+fn anyRequestStands(frames: *const Frames) bool {
+    for (frames.requests.items) |request| {
+        if (requestStands(request)) return true;
+    }
+    return false;
+}
+
+/// Whether one of `loop`'s frame clocks waits to arm (`waitsToArm`): it
+/// failed to, out of memory, and the next turn tries again - pending work
+/// (EventLoop.hasPendingWork), so the loop never idles while a callback
+/// waits for a frame nothing would bring.
+pub fn clockWaitsToArm(loop: *const EventLoop) bool {
+    for (loop.frame_clocks.items) |frames| {
+        if (waitsToArm(frames)) return true;
+    }
+    return false;
+}
+
+/// How long a turn that starts at `now_ns` may wait before it tries again
+/// to arm a clock that waits to arm (`clockWaitsToArm`): until that clock's
+/// next refresh moment, a millisecond at least - the moment its frame would
+/// have come. Null when no clock waits.
+pub fn rearmWaitMs(loop: *const EventLoop, now_ns: i64) ?u64 {
+    var wait: ?u64 = null;
+    for (loop.frame_clocks.items) |frames| {
+        if (!waitsToArm(frames)) continue;
+        const next = frames.nextRefreshAtOrAfter(now_ns + 1);
+        const ms: u64 = @max(1, @as(u64, @intCast(std.math.divCeil(i64, next - now_ns, std.time.ns_per_ms) catch |err| invariant.unexpected(err, @src()))));
+        wait = if (wait) |w| @min(w, ms) else ms;
+    }
+    return wait;
 }
 
 /// Whether a document with callbacks or a request may have a rendering
 /// opportunity: not a page the back/forward cache keeps, and not hidden.
 fn anyMayRender(frames: *const Frames) bool {
     for (frames.requests.items) |request| {
+        if (!requestStands(request)) continue;
         if (realmMayRender(request.document.realm)) return true;
     }
     for (frames.pending.items) |entry| {
@@ -811,10 +907,14 @@ fn refreshIntervalFromPlatform(frames: *Frames) void {
 /// runs - the iframe's load ran ahead of a frame stamped before the
 /// iframe's time origin, and the test's requestAnimationFrame after that
 /// load ran in it).
+///
+/// A clock that waits to arm - it could not, out of memory - arms here
+/// first, once a turn (GitHub #574, `waitsToArm`).
 pub fn deliverPassedOpportunities(loop: *EventLoop) void {
     var index: usize = 0;
     while (index < loop.frame_clocks.items.len) : (index += 1) {
         const frames = loop.frame_clocks.items[index];
+        if (frames.timer_id == null and waitsToArm(frames)) schedule(frames);
         const id = frames.timer_id orelse continue;
         if (frames.nowNs() < frames.timer_due_ns) continue;
         if (loop.timerInterface()) |timers| _ = timers.clearTimeout(id);
@@ -899,8 +999,10 @@ fn queueRenderingTask(frames: *Frames, due_ns: i64) void {
     // The loop's allocator, not the tab's: the task may outlive the tab
     // (its close detaches it), never the loop, whose end drops it.
     const task = loop.allocator.create(RenderingTask) catch {
-        // No memory for the task: the frame is missed, and the next request
-        // asks again.
+        // No memory for the task: the frame is missed, and the clock waits
+        // to arm - the loop's next turn arms it for the next refresh moment
+        // (`waitsToArm`, GitHub #574). So does the loop's queue refusing it
+        // (its drop clears `rendering_task`).
         return;
     };
     task.* = .{ .frames = frames, .allocator = loop.allocator };
