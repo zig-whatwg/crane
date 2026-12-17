@@ -29,7 +29,7 @@ This project follows the Zig Community Code of Conduct. Please be respectful and
 
 ```bash
 # Clone the repository
-git clone https://github.com/zig-whatwg/url.git
+git clone https://github.com/crane-casa/url.git
 cd url
 
 # No external dependencies needed

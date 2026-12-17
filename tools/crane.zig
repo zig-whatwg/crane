@@ -155,9 +155,10 @@ pub const usage =
     \\  --html-markdown-negotiate        Ask each page's navigation for Markdown first
     \\                                   (Accept: text/markdown, ...); print a
     \\                                   text/markdown answer as served
-    \\  --wait-until=load|domcontentloaded
+    \\  --wait-until=load|domcontentloaded|networkidle
     \\                                   What each page waits for before its dump
-    \\                                   (default load)
+    \\                                   (default load; networkidle: none of its
+    \\                                   fetches in flight for 500 ms)
     \\  --wait-selector=<css>            And until an element matches
     \\  --timeout=<ms>                   Give up waiting and dump what is there
     \\                                   (default 30000)

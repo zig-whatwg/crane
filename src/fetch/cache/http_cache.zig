@@ -43,6 +43,16 @@
 //! EntryIsTooBig derives the same eighth). Least recently used responses go
 //! first, down to 90% of the cap (MemBackendImpl::EvictIfNeeded: "Evict 10%
 //! more than necessary to avoid evicting on every insertion").
+//!
+//! Responses on their way (GitHub #570, [ruling hc1-1]): a GET the network
+//! is answering registers an `InFlight` record for its key while its request
+//! is out, until its response is stored or never will be. A later request
+//! for that key waits for it rather than asking the network again, and then
+//! looks again (transaction.zig `Begin.wait`): RFC 9111 4 lets a cache
+//! "collapse requests" - "use a response that is stored or storable to
+//! satisfy multiple requests". The records are in a map of their own beside
+//! the stored responses, under the same mutex; each is counted, its waiters
+//! and its writer each holding a reference, and read without the lock.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -50,12 +60,128 @@ const StoredResponse = @import("stored_response.zig").StoredResponse;
 const platform = @import("platform");
 const storage = @import("storage");
 const Persistence = @import("persistence.zig").Persistence;
+const invariant = @import("invariant");
 
 pub const Config = struct {
     /// The cap on everything stored, in bytes. 0: no HTTP cache at all.
     max_bytes: usize = 50 * 1024 * 1024,
     /// The cap on one stored response; null: max_bytes / 8.
     max_entry_bytes: ?usize = null,
+    /// How long, in all, a request may wait for a response of its key that
+    /// another fetch is bringing (`InFlight`) before it asks the network
+    /// itself, in milliseconds; 0: requests never wait (each asks the
+    /// network, as WebKit's cache has them). 20 s is Chromium's cache lock
+    /// (net/http/http_cache_transaction.cc AddCacheLockTimeoutHandler,
+    /// timeout_milliseconds) and Gecko's backstop
+    /// (network.cache.entry_wait_timeout_ms, nsHttpChannel::
+    /// OnCacheWaitTimeout).
+    in_flight_wait_ms: u32 = 20 * std.time.ms_per_s,
+    /// Once that response's headers are in, how long its body may go without
+    /// a byte before its waiters stop waiting, in milliseconds. A body whose
+    /// own reader stopped reading pauses its transfer (body_pipe.zig's
+    /// high-water mark) and would hold them the whole `in_flight_wait_ms`.
+    /// 5 s is Gecko's suspended writer (network.cache.suspended_writer_
+    /// delay_ms, nsHttpChannel::OnSuspendTimeout -> SetBypassWriterLock).
+    in_flight_stall_ms: u32 = 5 * std.time.ms_per_s,
+};
+
+/// A response on its way from the network for one cache key (GitHub #570,
+/// [ruling hc1-1]): registered by the fetch whose request is out (its
+/// writer: transaction.zig `Transaction.requestSent`), and settled once its
+/// response is stored or never will be. A request for that key that the
+/// cache cannot answer waits for it to settle and then looks again.
+///
+/// Counted: the cache's map holds a reference while the record is
+/// registered, its writer one until it settles it, and each waiter one.
+/// Read on any thread without the cache's lock - every field the waiters
+/// read is atomic or fixed at creation - and never points back at the cache,
+/// so a waiter outlives it safely. Freed by its last holder, with the
+/// allocator it was made with (the cache's).
+pub const InFlight = struct {
+    allocator: Allocator,
+    refs: std.atomic.Value(u32) = .init(1),
+    /// Its response was stored, or will not be: its waiters look again.
+    settled: std.atomic.Value(bool) = .init(false),
+    /// Its response's headers are in: its body is arriving.
+    headed: std.atomic.Value(bool) = .init(false),
+    /// Bumped with its headers and with each chunk of its body (relaxed): a
+    /// waiter that sees it unchanged for `stall_ms` stops waiting.
+    progress: std.atomic.Value(u32) = .init(0),
+    /// Who registered it (its request's address): a fetch never waits for
+    /// its own response - a 401's or a 421's retry runs the cache step
+    /// again with the same request.
+    owner: usize,
+    /// The cache's `Config.in_flight_wait_ms` and `in_flight_stall_ms` when
+    /// it was registered.
+    wait_ms: u32,
+    stall_ms: u32,
+    /// The key. OWNED: the record outlives its writer's request.
+    partition: []u8,
+    url: []u8,
+    credentialed: bool,
+
+    fn create(allocator: Allocator, partition: []const u8, url: []const u8, credentialed: bool, owner: usize, config: Config) Allocator.Error!*InFlight {
+        const self = try allocator.create(InFlight);
+        errdefer allocator.destroy(self);
+        const own_partition = try allocator.dupe(u8, partition);
+        errdefer allocator.free(own_partition);
+        self.* = .{
+            .allocator = allocator,
+            .owner = owner,
+            .wait_ms = config.in_flight_wait_ms,
+            .stall_ms = config.in_flight_stall_ms,
+            .partition = own_partition,
+            .url = try allocator.dupe(u8, url),
+            .credentialed = credentialed,
+        };
+        return self;
+    }
+
+    pub fn retain(self: *InFlight) void {
+        _ = self.refs.fetchAdd(1, .monotonic);
+    }
+
+    pub fn release(self: *InFlight) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        const allocator = self.allocator;
+        allocator.free(self.partition);
+        allocator.free(self.url);
+        allocator.destroy(self);
+    }
+
+    /// Whether its response was stored or never will be. Its writer
+    /// published a stored response before settling, so a look after this
+    /// finds it.
+    pub fn isSettled(self: *const InFlight) bool {
+        return self.settled.load(.acquire);
+    }
+
+    pub fn hasHead(self: *const InFlight) bool {
+        return self.headed.load(.acquire);
+    }
+
+    pub fn progressCount(self: *const InFlight) u32 {
+        return self.progress.load(.monotonic);
+    }
+
+    /// The writer: the response's headers are in, its body arriving.
+    pub fn noteHead(self: *InFlight) void {
+        _ = self.progress.fetchAdd(1, .monotonic);
+        self.headed.store(true, .release);
+    }
+
+    /// The writer: more of the body arrived.
+    pub fn noteData(self: *InFlight) void {
+        _ = self.progress.fetchAdd(1, .monotonic);
+    }
+
+    fn settle(self: *InFlight) void {
+        self.settled.store(true, .release);
+    }
+
+    fn key(self: *const InFlight) HttpCache.Key {
+        return .{ .partition = self.partition, .url = self.url, .credentialed = self.credentialed };
+    }
 };
 
 /// The cache key's URL: the URL with its fragment removed (a fragment is
@@ -88,6 +214,16 @@ pub const HttpCache = struct {
     /// How many responses are stored: read without the lock, so a lookup in
     /// an empty cache takes none.
     count: std.atomic.Value(usize) = .init(0),
+    /// Under `mutex`: the responses on their way, one registered per key -
+    /// the newest writer's (`beginWrite`). Each value holds a reference; the
+    /// keys are the records' own strings.
+    in_flight: std.HashMapUnmanaged(Key, *InFlight, KeyContext, 80) = .empty,
+    /// Under `mutex`: `in_flight`'s tombstones (`guard`'s reason: every
+    /// write that settles is a removal).
+    in_flight_guard: @import("infra").tombstones.TombstoneGuard = .{},
+    /// How many are registered: read without the lock, so a lookup while
+    /// nothing is on its way probes nothing more.
+    in_flight_count: std.atomic.Value(usize) = .init(0),
     /// The second level under this one in the Browser's profile directory,
     /// when it has one (`attachProfile`; persistence.zig). Set once at
     /// Browser.init, before any request; called after `mutex` is released,
@@ -140,7 +276,9 @@ pub const HttpCache = struct {
     pub fn release(self: *HttpCache) void {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
         std.debug.assert(self.map.count() == 0);
+        invariant.assert(self.in_flight.count() == 0, @src());
         self.map.deinit(self.allocator);
+        self.in_flight.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -168,6 +306,7 @@ pub const HttpCache = struct {
     /// it wrote (the Browser flushed it first) and writes nothing here.
     pub fn close(self: *HttpCache) void {
         var gone: ?*Node = null;
+        var flights: @FieldType(HttpCache, "in_flight") = .empty;
         {
             lock(self);
             defer unlock(self);
@@ -179,8 +318,21 @@ pub const HttpCache = struct {
             self.guard.reset();
             self.bytes = 0;
             self.count.store(0, .release);
+            // The responses on their way: nothing is stored from here, so
+            // each settles (below, after the lock) - a waiter looks again and
+            // finds no cache to wait on.
+            flights = self.in_flight;
+            self.in_flight = .empty;
+            self.in_flight_guard.reset();
+            self.in_flight_count.store(0, .release);
         }
         freeNodes(self.allocator, gone);
+        var records = flights.valueIterator();
+        while (records.next()) |record| {
+            record.*.settle();
+            record.*.release();
+        }
+        flights.deinit(self.allocator);
         if (self.persistence) |persistence| persistence.destroy();
         self.persistence = null;
         self.release();
@@ -205,27 +357,121 @@ pub const HttpCache = struct {
     /// includeCredentials - with a reference the caller releases; null when
     /// there is none. Marks it most recently used. Allocates nothing.
     pub fn lookup(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool) ?*StoredResponse {
-        if (self.lookupMemory(partition, url, credentialed)) |entry| {
+        return self.select(partition, url, credentialed, false).stored;
+    }
+
+    /// What the cache has for a key (`lookup`'s arguments): the stored
+    /// response, if any, and - `with_in_flight` - the response on its way
+    /// for it, if one is registered (`beginWrite`). Each with a reference the
+    /// caller releases. Both are read under one lock, so a writer that
+    /// publishes and then settles (`endWrite`) is seen with one or the other,
+    /// never with neither. Allocates nothing (a disk level's load aside).
+    pub fn select(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool, with_in_flight: bool) Selected {
+        var found = self.selectMemory(partition, url, credentialed, with_in_flight);
+        if (found.stored != null) {
             if (self.persistence) |persistence| persistence.recordUse(partition, url, credentialed);
-            return entry;
+            return found;
         }
         // A miss here: the disk level's, if the Browser has a profile - the
         // response read from it is kept in memory from now on.
-        const persistence = self.persistence orelse return null;
-        const loaded = persistence.load(self.allocator, partition, url, credentialed) orelse return null;
+        const persistence = self.persistence orelse return found;
+        const loaded = persistence.load(self.allocator, partition, url, credentialed) orelse return found;
         loaded.retain();
         _ = self.insert(loaded, null);
-        return loaded;
+        found.stored = loaded;
+        return found;
     }
 
-    fn lookupMemory(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool) ?*StoredResponse {
-        if (self.entryCount() == 0) return null;
+    /// `select`'s answer. Each reference is the caller's.
+    pub const Selected = struct {
+        stored: ?*StoredResponse = null,
+        in_flight: ?*InFlight = null,
+    };
+
+    fn selectMemory(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool, with_in_flight: bool) Selected {
+        // The records first: a writer publishes before it settles, so a
+        // count of none here and a stored count read after cannot both miss
+        // a response that was stored in between.
+        const flying = with_in_flight and self.in_flight_count.load(.acquire) != 0;
+        const stored = self.entryCount() != 0;
+        if (!flying and !stored) return .{};
         lock(self);
         defer unlock(self);
-        const node = self.map.get(.{ .partition = partition, .url = url, .credentialed = credentialed }) orelse return null;
-        self.moveToFront(node);
-        node.entry.retain();
-        return node.entry;
+        const key: Key = .{ .partition = partition, .url = url, .credentialed = credentialed };
+        var found: Selected = .{};
+        if (stored) if (self.map.get(key)) |node| {
+            self.moveToFront(node);
+            node.entry.retain();
+            found.stored = node.entry;
+        };
+        // The waiter's reference is taken under the lock that removes the
+        // map's (`endWrite`), and the map's is let go only after the removal
+        // (docs/lessons/architecture-a-hold-is-put-under-the-lock-that-
+        // removes-its-holder-and-let-go-after-the-removal.md).
+        if (flying) if (self.in_flight.get(key)) |record| {
+            record.retain();
+            found.in_flight = record;
+        };
+        return found;
+    }
+
+    /// The request of `owner` (its address) for the key is out to the
+    /// network, and its response may be stored: register it, so that a
+    /// request for the key meanwhile waits for it (transaction.zig
+    /// `Begin.wait`). The newest registration is the one later requests
+    /// wait for; one it replaces stays with its writer and its waiters until
+    /// its writer settles it. Returns the writer's reference, which
+    /// `endWrite` settles - or null, when no one is to wait: waits are off
+    /// (`Config.in_flight_wait_ms` 0), the cache is closed, or there is no
+    /// memory for the record.
+    pub fn beginWrite(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool, owner: usize) ?*InFlight {
+        if (self.config.in_flight_wait_ms == 0) return null;
+        const record = InFlight.create(self.allocator, partition, url, credentialed, owner, self.config) catch return null;
+        var replaced: ?*InFlight = null;
+        defer if (replaced) |old| old.release();
+        lock(self);
+        defer unlock(self);
+        if (self.closed) {
+            record.release();
+            return null;
+        }
+        self.in_flight_guard.beforeInsert(&self.in_flight);
+        const slot = self.in_flight.getOrPut(self.allocator, record.key()) catch {
+            record.release();
+            return null;
+        };
+        if (slot.found_existing) {
+            replaced = slot.value_ptr.*;
+        } else {
+            _ = self.in_flight_count.fetchAdd(1, .release);
+        }
+        // The key's strings are the record's own, whichever was there.
+        slot.key_ptr.* = record.key();
+        slot.value_ptr.* = record;
+        // The map's reference; the one it was made with is the writer's.
+        record.retain();
+        return record;
+    }
+
+    /// The writer of `record` is done with it: its response was stored -
+    /// published before this - or never will be. Its registration goes, if
+    /// it is still its key's, then it settles (its waiters look again), and
+    /// the writer's reference goes with it.
+    pub fn endWrite(self: *HttpCache, record: *InFlight) void {
+        var removed = false;
+        {
+            lock(self);
+            defer unlock(self);
+            if (self.in_flight.get(record.key())) |current| if (current == record) {
+                _ = self.in_flight.remove(record.key());
+                self.in_flight_guard.noteRemoval(&self.in_flight);
+                _ = self.in_flight_count.fetchSub(1, .release);
+                removed = true;
+            };
+        }
+        record.settle();
+        if (removed) record.release();
+        record.release();
     }
 
     /// Store `entry` (its one reference taken), replacing what its key has,
@@ -314,6 +560,11 @@ pub const HttpCache = struct {
     /// RFC 9111 4.4: remove what the partition stores for `url` - "the
     /// target URI", so the responses of credentialed and uncredentialed
     /// requests both.
+    ///
+    /// A response on its way for the URL (`in_flight`) is not doomed here:
+    /// it is still stored when its body ends, as before the records came
+    /// (Chromium dooms the active entry, HttpCache::DoomActiveEntry: GitHub
+    /// #571).
     pub fn invalidate(self: *HttpCache, partition: []const u8, url: []const u8) void {
         // The disk level's copies go too (after the lock, as every call to it).
         defer if (self.persistence) |persistence| {

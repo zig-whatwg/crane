@@ -101,6 +101,10 @@ pub const AsyncFetch = struct {
     /// The `.document_resource` step: main fetch step 12 waits for its
     /// preloaded response candidate (`pump` asks each turn).
     awaiting_document_resource: bool = false,
+    /// The `.http_cache` step: HTTP-network-or-cache fetch waits for a
+    /// response of its cache key that another fetch is bringing (`pump`
+    /// asks each turn; GitHub #570).
+    awaiting_http_cache: bool = false,
     /// Handle Fetch 13.3.4's race, while the call races the network (and,
     /// when the network's response won, until its body has arrived).
     race: Race = .{},
@@ -297,6 +301,11 @@ pub const AsyncFetch = struct {
         // It runs on the event loop that brings a pending preloaded
         // response candidate's response (`.document_resource`): it can wait.
         job.can_wait_for_document_resource = true;
+        // And it asks every turn whether a response of its cache key that
+        // another fetch - of any agent of the Browser - is bringing was
+        // stored (`.http_cache`): it can wait for that too, on no wake-up of
+        // its own.
+        job.can_wait_for_http_cache = true;
         self.advance(job.start());
         return self;
     }
@@ -569,6 +578,15 @@ pub const AsyncFetch = struct {
                         continue;
                     }
                     self.awaiting_document_resource = true;
+                    return;
+                },
+                .http_cache => {
+                    // Asked again at every turn of the loop (`pump`).
+                    if (self.askHttpCache(platform.monotonicMillis())) {
+                        next = self.job.resumeHttpCache();
+                        continue;
+                    }
+                    self.awaiting_http_cache = true;
                     return;
                 },
                 .request_body => {
@@ -1083,6 +1101,22 @@ pub const AsyncFetch = struct {
         return true;
     }
 
+    /// `pump`: the `.http_cache` step's wait, over once the response it
+    /// waits for was stored or never will be, or a bound passed
+    /// (FetchJob.httpCacheReady). `now_ms` is the agent's monotonic clock.
+    fn awaitHttpCache(self: *AsyncFetch, now_ms: i64) bool {
+        if (!self.awaiting_http_cache or !self.askHttpCache(now_ms)) return false;
+        self.awaiting_http_cache = false;
+        self.advance(self.job.resumeHttpCache());
+        return true;
+    }
+
+    /// FetchJob.httpCacheReady, counted (`AgentFetches.http_cache_polls`).
+    fn askHttpCache(self: *AsyncFetch, now_ms: i64) bool {
+        self.fetches.http_cache_polls += 1;
+        return self.job.httpCacheReady(now_ms);
+    }
+
     /// `pump`: the `.request_body` step's wait, over once the body has
     /// arrived whole or failed.
     fn awaitRequestBody(self: *AsyncFetch) bool {
@@ -1408,6 +1442,11 @@ pub const AgentFetches = struct {
     /// fetch asks it first, then the Browser's (network.observer.of), which
     /// answers only on the Browser's thread. Null for a window agent's.
     observer: ?network.observer.Observer = null,
+    /// How many times this agent's fetches asked whether the HTTP cache
+    /// response they wait for (`.http_cache`) was stored: once as each
+    /// begins to wait, then once a turn until it ends. Read by tests, which
+    /// count that a waiter stops being asked once it settled.
+    http_cache_polls: u64 = 0,
 
     /// A body arriving through a relay another thread writes: what this
     /// agent's loop drains into its source each turn. The source's producer:
@@ -1569,6 +1608,9 @@ pub const AgentFetches = struct {
         // pumped: the loop slices its waits at 1 ms while a fetch is in
         // flight (browser/event_loop.zig step 2c, worker_event_loop.zig), so
         // an answer waits at most that long, with no wake-up of its own.
+        // The clock the `.http_cache` step's bounds run on: read once a
+        // turn, and only while a fetch waits there.
+        var now_ms: ?i64 = null;
         var i: usize = 0;
         while (i < self.live.items.len) : (i += 1) {
             const f = self.live.items[i];
@@ -1577,6 +1619,11 @@ pub const AgentFetches = struct {
             if (f.pumpUpload()) progressed = true;
             if (f.awaitRequestBody()) progressed = true;
             if (f.awaitDocumentResource()) progressed = true;
+            if (f.awaiting_http_cache) {
+                const now = now_ms orelse platform.monotonicMillis();
+                now_ms = now;
+                if (f.awaitHttpCache(now)) progressed = true;
+            }
         }
         // Request bodies other threads write for this agent's service
         // worker realms (`readRelay`).

@@ -338,3 +338,10 @@ pub fn addListener(b: *Browser, listener: Listener) !void {
 pub fn removeListener(b: *Browser, listener: Listener) void {
     if (comptime have_host_events) return b.removeListener(listener);
 }
+
+/// Browser thread. Every call of the Browser's fetch observer reaches
+/// `listener` from now on (null: nobody's) - the Browser keeps its thread's
+/// slot of its network context (browser.FetchDispatch; GitHub #529).
+pub fn setFetchListener(b: *Browser, listener: ?@import("fetch").network.observer.Observer) !void {
+    return b.setFetchListener(listener);
+}

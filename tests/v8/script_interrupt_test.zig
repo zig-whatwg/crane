@@ -33,7 +33,8 @@ fn newAgent() !*protocol.Agent {
     return protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
 }
 
-/// A host tab's realm: entered only for the calls that run in it.
+/// A host tab's realm: entered only for the calls that run in it, as every
+/// Window realm is (engine.createWindowRealm).
 fn tabRealm(agent: *protocol.Agent) !runtime.Context {
     return protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = false,
@@ -43,7 +44,6 @@ fn tabRealm(agent: *protocol.Agent) !runtime.Context {
         .timer = null,
         .origin = "https://example.test",
         .create_global_object = WindowHost.createGlobalObject,
-        .entered_for_life = false,
     });
 }
 

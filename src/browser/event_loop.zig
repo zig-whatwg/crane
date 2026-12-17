@@ -328,6 +328,14 @@ pub const EventLoop = struct {
     /// turn). Its own record, read by tests: an idle loop's count says
     /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
     turns: u64 = 0,
+    /// How many spins for a goal (Browser.spinEventLoopUntil) are turning
+    /// this loop now: a host waiting for something - a milestone, a page's
+    /// work - rather than running the page until it is idle. Only their
+    /// turns move a virtual clock to an unreferenced timer (step 3a): a run
+    /// until idle quits when idle instead, as Chromium's MOCK_TIME never
+    /// fast-forwards a quit-when-idle run (base/test/task_environment.cc,
+    /// MockTimeDomain::MaybeFastForwardToWakeUp).
+    goal_spins: u32 = 0,
 
     /// A test's seam between the turn's look and step 4's wait: called with
     /// the wait the turn is about to make, on the loop's thread, where a
@@ -961,9 +969,19 @@ pub const EventLoop = struct {
         // MockTimeDomain::MaybeFastForwardToWakeUp: "if
         // (quit_when_idle_requested) { return false; }"; GH #444, [ruling
         // flk444-3]).
+        //
+        // An unreferenced timer (runtime.native_timer: a document's network
+        // idleness check) is no pending work, so a run until idle quits
+        // before it is due, and its clock stays where its work left it
+        // (tests/html/timeline1_frame_at_its_moment_test, nd2's attribute
+        // cache test: a settled page's clock moved 500 ms, to the check,
+        // past its last frame). It is a wake-up only for a host spinning for
+        // a goal (`goal_spins`), in a turn that found nothing to do - a real
+        // clock's turn that worked waits a millisecond at most (step 4's
+        // cap), never for it.
         if (!self.browser_clock.isReal() and max_wait_ms > 0 and
             !(self.runnableQueued() or self.sink.hasPosted() or self.deferredPending()) and
-            self.fastForwardToNextWakeUp(now))
+            self.fastForwardToNextWakeUp(now, !did_work and self.goal_spins > 0))
         {
             wait_time = 0;
             timer_within_ms = false;
@@ -1988,6 +2006,10 @@ pub const EventLoop = struct {
         if (self.idleRequestsRunnable()) return true;
         // A fetch in flight will queue a task when it ends.
         if (self.fetches) |fetches| if (fetches.inFlight() > 0) return true;
+        // An armed timer - not a background or an unreferenced one, which
+        // keep no loop busy (runtime.native_timer: a document's network
+        // idleness check is unreferenced, so a loop run until idle is never
+        // held by it, and one that waits anyway wakes for it).
         if (self.timer_manager) |mgr| {
             if (mgr.getActiveTimerCount() > 0) return true;
         }
@@ -2258,18 +2280,19 @@ pub const EventLoop = struct {
     /// a virtual clock moves to it (platform.BrowserClock.
     /// maybeFastForwardToWakeUp) and the turn need not wait. A real clock
     /// answers false. Whether the clock moved.
-    fn fastForwardToNextWakeUp(self: *Self, now: i64) bool {
+    fn fastForwardToNextWakeUp(self: *Self, now: i64, with_unreferenced: bool) bool {
         if (self.browser_clock.isReal()) return false;
         if (self.sink.sourceCount() > 0) return false;
         if (self.fetches) |fetches| if (fetches.inFlight() > 0) return false;
-        const wake = self.nextWakeUpNs(now) orelse return false;
+        const wake = self.nextWakeUpNs(now, with_unreferenced) orelse return false;
         return self.browser_clock.maybeFastForwardToWakeUp(.{ .ns = @intCast(@max(wake, 0)) });
     }
 
     /// The loop's next wake-up (ns), exactly: the earliest timer's deadline
-    /// (the frame clock's timer is one of them) and, for a window waiting
-    /// for an idle period, the moment one may start (`idleWaitMs`, in ns).
-    fn nextWakeUpNs(self: *Self, now: i64) ?i64 {
+    /// (the frame clock's timer is one of them; an unreferenced timer's only
+    /// `with_unreferenced`) and, for a window waiting for an idle period,
+    /// the moment one may start (`idleWaitMs`, in ns).
+    fn nextWakeUpNs(self: *Self, now: i64, with_unreferenced: bool) ?i64 {
         var wake: ?i64 = null;
         if (self.timer_manager) |mgr| {
             // The manager's deadline is i128: one past i64 (GitHub #175: up
@@ -2277,7 +2300,8 @@ pub const EventLoop = struct {
             // of the clock, as `nextTimerDueNs`'s does - a wake-up no clock
             // reaches (the virtual clock refuses one past its range:
             // platform.BrowserClock.maybeFastForwardToWakeUp answers false).
-            if (mgr.nextDeadlineNs()) |deadline| wake = std.math.cast(i64, deadline) orelse std.math.maxInt(i64);
+            const next = if (with_unreferenced) mgr.nextDeadlineNs() else mgr.nextReferencedDeadlineNs();
+            if (next) |deadline| wake = std.math.cast(i64, deadline) orelse std.math.maxInt(i64);
         }
         if (self.idleRequestsRunnable() and self.idleRequestsMayStart(now)) {
             const at = @max(self.idle_blocked_until_ns, self.idle_period_end_ns);
@@ -2316,7 +2340,16 @@ pub const EventLoop = struct {
         };
         queued.* = .{ .task = task, .allocator = self.allocator, .list = &self.microtasks };
         queued.link();
-        engine.queueMicrotask(self.agent, QueuedMicrotask.run, queued) catch |err| {
+        // [window_agent_microtask_queues] A native step's microtask joins its
+        // relevant realm's window agent's queue (Microtask.realm), which no
+        // realm need be current to name - outside script none is, since every
+        // realm is entered per call (lane bfh1, [ruling bfh1-6]); one script
+        // queues joins the current realm's.
+        const queued_in: engine.Error!void = if (task.realm) |realm|
+            engine.queueAgentMicrotask(@ptrCast(@alignCast(realm)), QueuedMicrotask.run, queued)
+        else
+            engine.queueMicrotask(self.agent, QueuedMicrotask.run, queued);
+        queued_in catch |err| {
             queued.unlink();
             self.allocator.destroy(queued);
             std.log.err("event loop: a microtask was not queued: {}", .{err});
