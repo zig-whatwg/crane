@@ -3648,6 +3648,21 @@ test "the change of program: the round whose Crane rows were timed as another bi
     try testing.expectEqual(@as(usize, 0), (try programChanges(a, &same)).len);
 }
 
+test "the instrument step of GitHub #549 is recorded: the repl as the base and the crane as the tip, at one commit, in one Linux instruction window ([ruling norepl1-1] Q8)" {
+    var found: ?InstrumentStep = null;
+    for (instrument_steps) |st| if (std.mem.eql(u8, st.from, "repl") and std.mem.eql(u8, st.to, "crane")) {
+        found = st;
+    };
+    const st = found orelse return error.TestUnexpectedResult;
+    // The middle commit of lane norepl1's batch 3b: its perf_bench launches both programs by their names.
+    try testing.expectEqualStrings("b8c825f5e", st.commit);
+    try testing.expectEqual(@as(?i64, null), if (chart.dayOf(st.date) == null) @as(?i64, 0) else null);
+    // The whole suite's headline rows, and a ratio a change of program can make (not a unit slip).
+    try testing.expect(st.n >= 100);
+    try testing.expect(st.instr_ratio > 0.5 and st.instr_ratio < 2.0);
+    if (st.time_ratio) |t| try testing.expect(t > 0.5 and t < 2.0);
+}
+
 test "every round has its note, in order" {
     for (round_notes, 0..) |n, i| {
         try testing.expectEqual(@as(u32, @intCast(i)), n.round);
