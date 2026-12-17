@@ -10460,7 +10460,7 @@ fn createAuxiliaryNavigable(
 /// the top-level browsing context it shows. From here the record owns that
 /// context, its session history and its WindowProxy record, across every
 /// Window the page's navigations make; the host keeps making and ending the
-/// realms (`HostRealms`), parentless and entered for their life.
+/// realms (`HostRealms`), parentless and with the host's window operations.
 fn createHostTraversable(allocator: std.mem.Allocator, window: *runtime.Instance, browsing_context_ptr: *anyopaque, host: dom_module.top_level_traversables.Host) ?*anyopaque {
     const integration = allocator.create(IFrameIntegration) catch return null;
     integration.* = IFrameIntegration.init(allocator);
@@ -10482,7 +10482,7 @@ fn createHostTraversable(allocator: std.mem.Allocator, window: *runtime.Instance
     integration.end_ongoing_navigation_callback = &endOngoingNavigationOf;
     // HTML "create and initialize a Document object" steps 6-7: step 6 as
     // for every navigable; step 7's realm is the host's to make - its
-    // realms are parentless and entered for their life.
+    // realms are parentless and take the host's window operations.
     integration.realm_for_document_callback = &realmForHostDocument;
     integration.state = .ready;
     // One of the Browser's navigables: Location, hyperlinks and forms that
