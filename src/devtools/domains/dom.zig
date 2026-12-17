@@ -2328,17 +2328,12 @@ pub fn getFrameOwner(session: *PageSession, params: D.getFrameOwner.Params) !D.g
     return .{ .backendNodeId = try ids.idOf(element) };
 }
 
-/// The node's layout box from the platform (docs/platform-protocol.md 6.9);
-/// null with none - always, without a renderer.
+/// The node's layout box from the platform (docs/platform-protocol.md 6.9),
+/// read as every geometry consumer reads it (html.layout_reads: style
+/// updated first, the node's LayoutNode id with its slab generation); empty
+/// with none - always, without a renderer.
 fn clientRectsOf(node: *runtime.Instance, arena: Allocator) ![]const platform.Rect {
-    if (platform.capabilities.layout == .unsupported) {
-        return &.{};
-    } else {
-        const browser = @import("html").platform_state.of(node.ctx) orelse return &.{};
-        const document = interfaces.Node.get_ownerDocument(node) catch null;
-        const document_node: platform.LayoutNode = .{ .id = if (document) |d| @intFromPtr(d) else 0 };
-        return platform.clientRects(browser, document_node, .{ .id = @intFromPtr(node) }, arena);
-    }
+    return @import("html").layout_reads.clientRects(node, arena);
 }
 
 /// The node's border-box quads from the platform's layout; with no layout

@@ -1,7 +1,8 @@
 //! Lane mcp-tools1: Batch 6 & remaining MCP tools completeness tests:
 //! - needs-renderer tools (`take_screenshot`, `screencast_start`, `screencast_stop`,
-//!   `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight`,
-//!   `click_at`) + Chrome-only `lighthouse_audit` returning `"disabled"`
+//!   `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight`)
+//!   + Chrome-only `lighthouse_audit` returning `"disabled"`; `click_at` hits the HTML
+//!   headless renderer's estimated boxes (#511)
 //! - slim mode (`navigate`, `evaluate`, `screenshot`)
 //! - network mocks (`mock_network`, `remove_network_mock`)
 //! - third-party developer tools (`list_3p_developer_tools`, `execute_3p_developer_tool`)
@@ -78,7 +79,7 @@ test "default tools/list returns all 32 tools (33 minus Chrome-only lighthouse_a
     try testing.expectEqualStrings("Tool click_at disabled", ca_msg);
 }
 
-test "needs-renderer tools and click_at return a clear missing-renderer MCP tool error" {
+test "needs-renderer tools return a clear missing-renderer MCP tool error" {
     var h: Harness = .{};
     try h.start();
     defer h.stop();
@@ -98,16 +99,40 @@ test "needs-renderer tools and click_at return a clear missing-renderer MCP tool
         try testing.expect(std.mem.indexOf(u8, r.text, "renderer") != null);
         try testing.expect(std.mem.indexOf(u8, r.text, c.name) != null);
     }
+}
+
+test "click_at with --experimentalVision clicks what the renderer's estimated boxes put at the point, as Chrome's click_at does" {
+    var h: Harness = .{};
+    try h.start();
+    defer h.stop();
 
     // Enable --experimentalVision: click_at appears in tools/list (Chrome's 33 tools, then Crane's
-    // get_page_markdown and list_page_links) and returns missing-renderer error.
+    // get_page_markdown and list_page_links).
     try configureOptions(&h, .{ .experimental_vision = true }, null);
     const list_resp = try h.send("tools/list", "{}");
     try testing.expectEqual(@as(usize, 33 + 2), list_resp.object.get("result").?.object.get("tools").?.array.items.len);
-    const click_at = try h.tool("click_at", "{\"pageId\":1,\"x\":10,\"y\":20}");
-    try testing.expect(click_at.is_error);
-    try testing.expect(std.mem.indexOf(u8, click_at.text, "renderer") != null);
-    try testing.expect(std.mem.indexOf(u8, click_at.text, "click_at") != null);
+    const setup = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => { document.body.innerHTML = '<button id=b style=\\\"display:block;width:100px;height:40px\\\">go</button>'; window.hits = []; document.getElementById('b').addEventListener('click', (e) => hits.push(e.detail + '@' + e.target.id)); return 1; }\"}");
+    try testing.expect(!setup.is_error);
+    const click_at = try h.tool("click_at", "{\"pageId\":1,\"x\":20,\"y\":20}");
+    if (platform.capabilities.layout == .unsupported) {
+        // Built without layout nothing is at any point: the click lands on no element.
+        try testing.expect(!click_at.is_error);
+        return;
+    }
+    try testing.expect(!click_at.is_error);
+    try testing.expect(std.mem.indexOf(u8, click_at.text, "Successfully clicked at the coordinates") != null);
+    // A double click is two clicks, the second with detail 2 (puppeteer-core CdpMouse.click).
+    const dbl = try h.tool("click_at", "{\"pageId\":1,\"x\":30,\"y\":25,\"dblClick\":true}");
+    try testing.expect(!dbl.is_error);
+    try testing.expect(std.mem.indexOf(u8, dbl.text, "Successfully double clicked at the coordinates") != null);
+    // A click at a point outside the button reaches no listener of it.
+    const outside = try h.tool("click_at", "{\"pageId\":1,\"x\":300,\"y\":300}");
+    try testing.expect(!outside.is_error);
+    // GH #525: the clicks' coordinates (clientX/clientY) are not checked
+    // yet - point-targeted pointer events carry 0; extend this when fixed.
+    const read = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => hits.join(';')\"}");
+    if (std.mem.indexOf(u8, read.text, "1@b;1@b;2@b\"") == null) std.debug.print("the button's clicks: {s}\n", .{read.text});
+    try testing.expect(std.mem.indexOf(u8, read.text, "1@b;1@b;2@b\"") != null);
 }
 
 test "slim mode lists only navigate, evaluate, screenshot and runs without pageId" {

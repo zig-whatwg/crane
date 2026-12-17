@@ -1683,12 +1683,12 @@ fn clientRectsOf(internal: *const InternalState) []const dom.client_rects.Rect {
     // computes a box itself. With no `layout` capability - every platform
     // Crane builds - no element and no Text node has a box, so the list is
     // empty, the answer Element.getClientRects gives for every element.
-    const platform = @import("platform");
-    if (platform.capabilities.layout == .unsupported) {
-        return &.{};
-    } else {
-        @compileError("Range.getClientRects with a renderer: the 6.9 layout capability has no read for a Text node's rects between two offsets (Blink's Range::GetBorderAndTextQuads asks LayoutText::AbsoluteQuadsForRange), and DOMRectList holds no DOMRects yet (traced entries): both are GH #309, which a rendering host adds before it enables `layout`");
-    }
+    // With the HTML headless renderer's layout (GitHub #511) the list stays
+    // empty too: 6.9 has no read for a Text node's rects between two
+    // offsets (Blink's Range::GetBorderAndTextQuads asks
+    // LayoutText::AbsoluteQuadsForRange) until approximate geometry's
+    // phase 5 adds rangeRects (tmp/plans/geo-design.md 2.5).
+    return &.{};
 }
 
 /// HTML 8.5.7 - Range.createContextualFragment(string): `string` parsed as a

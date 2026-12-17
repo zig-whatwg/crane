@@ -1055,6 +1055,14 @@ test "protocol: a realm whose Window the host could not make is undone" {
     try std.testing.expectEqual(before, liveContexts());
 }
 
+/// Outside script the entered realm is the test's own - test_agent's
+/// context, entered for the test's life: no Window realm is left entered,
+/// every one is entered per call (lane bfh1, [ruling bfh1-2]; until then the
+/// first top-level one stayed entered for its life).
+fn expectOnlyTestRealmEntered() !void {
+    try std.testing.expectEqual(test_realm.?, protocol.entryRealm().?);
+}
+
 test "protocol: a realm made around another's WindowProxy is what that WindowProxy reaches" {
     defer test_agent.close();
     var host_a: WindowHost = .{};
@@ -1068,7 +1076,7 @@ test "protocol: a realm made around another's WindowProxy is what that WindowPro
     defer protocol.destroyWindowRealm(b, .global_detached);
     // The old realm ends first, as a navigation's does.
     protocol.destroyWindowRealm(a, .global_detached);
-    try std.testing.expectEqual(b, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 
     // What script held of A's WindowProxy is B's global now; A's own
     // properties went with A's global object.
@@ -1266,9 +1274,9 @@ test "protocol: a frame's realm is made inside its parent's script and not left 
     defer protocol.destroyWindowRealm(frame, .global_detached);
 
     // The parent's steps went on in the parent's realm: the frame's context
-    // was entered only while it was made.
+    // was entered only while it was made - and after them neither is.
     try std.testing.expectEqual(parent, frame_realm.entry_after.?);
-    try std.testing.expectEqual(parent, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     try std.testing.expectEqual(@as(usize, 1), frame_realm.host.made);
     try expectEval(frame, "globalThis instanceof Window && self === globalThis", "true");
 }
@@ -1477,11 +1485,11 @@ test "protocol: a top-level realm whose WindowProxy went on lives while script r
         try setGlobal(base, "topReader", reader.value);
     }
 
-    // The navigation's new Window, behind the same WindowProxy: entered in
-    // the old realm's place.
+    // The navigation's new Window, behind the same WindowProxy - entered,
+    // as every realm, only for the calls that run in it.
     var host_new: WindowHost = .{};
     const new = try windowRealm(&host_new, false, .{ .window_proxy_of = old });
-    try std.testing.expectEqual(new, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     protocol.destroyWindowRealm(old, .global_detached);
     collectTwice();
     // Detached, not ended: its Window lives while script reaches the realm.
@@ -1490,7 +1498,7 @@ test "protocol: a top-level realm whose WindowProxy went on lives while script r
     try expectEval(base, "topReader()", "string");
     // Its tasks are not run (HTML "destroy a document" step 5).
     try std.testing.expectError(error.OperationFailed, protocol.runTaskInRealm(old, NoSteps.steps, null));
-    try std.testing.expectEqual(new, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 
     // Its page ends - the realm that took its proxy: the old realm ends with
     // it, severed from its Window.
@@ -1541,31 +1549,33 @@ fn windowRealmIn(agent: *protocol.Agent, host: *WindowHost, global_this: protoco
     });
 }
 
-test "protocol: a top-level realm's successor takes over its isolate entry" {
+test "protocol: a top-level realm of another agent, and its successor, leave the thread's current isolate as they found it" {
     defer test_agent.close();
     _ = try realm();
     const file_isolate = test_isolate.?;
-    // An agent of its own, not entered: its first top-level realm enters its
-    // isolate for the realm's life.
+    // An agent of its own, made while the file's is current: entered per
+    // call, its realms too - none keeps it entered for its life, so between
+    // calls the file's isolate stays the current one (lane bfh1; until then
+    // its first top-level realm entered it for the realm's life, and a
+    // successor took that entry over).
     const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &window_agent_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
-    const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     var host_old: WindowHost = .{};
     const old = try windowRealmIn(agent, &host_old, .new_window_proxy);
-    try std.testing.expectEqual(isolate, ffi.v8_Isolate_GetCurrent().?);
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
 
     var host_new: WindowHost = .{};
     const new = try windowRealmIn(agent, &host_new, .{ .window_proxy_of = old });
-    try std.testing.expectEqual(isolate, ffi.v8_Isolate_GetCurrent().?);
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
     // The old realm detached, then ended on its own (as its collection
-    // would): the isolate stays entered for the realm that lives on.
+    // would): its end entered its agent for itself, and left it.
     protocol.destroyWindowRealm(old, .global_detached);
     protocol.destroyWindowRealm(old, .navigable_destroyed);
     try std.testing.expect(old.engine_ctx == null);
-    try std.testing.expectEqual(isolate, ffi.v8_Isolate_GetCurrent().?);
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
     try expectEval(new, "self === globalThis", "true");
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
 
-    // The successor's end leaves the isolate as it found it: the file's.
     protocol.destroyWindowRealm(new, .global_detached);
     try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
 }
@@ -1585,24 +1595,24 @@ test "protocol: a popup's realm is made inside its creator's script and is not l
     var popup_realm: FrameRealm = .{ .parent = page, .auxiliary = true };
     const popup = try popup_realm.make();
     // Inside the creator's steps the creator was still the entry realm, and
-    // after them the page is: the popup's context was entered only while it
-    // was made (a frame's rule), never for its life.
+    // after them no Window realm is: the popup's context was entered only
+    // while it was made, never for its life - as every realm's.
     try std.testing.expectEqual(page, popup_realm.entry_after.?);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     try expectEval(popup, "self === globalThis", "true");
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // A popup opened by a popup: the same.
     var second_realm: FrameRealm = .{ .parent = popup, .auxiliary = true };
     const second = try second_realm.make();
     try std.testing.expectEqual(popup, second_realm.entry_after.?);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // Destroyed navigables detach their realms; the host ends them (here,
     // as its Browser's end would).
     for ([_]runtime.Context{ second, popup }) |r| {
         protocol.destroyWindowRealm(r, .navigable_destroyed);
         protocol.destroyWindowRealm(r, .global_detached);
     }
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 }
 
 test "protocol: a popup's realm outlives its creator's: the creator ends, then the popup runs a task and a timer, navigates and ends" {
@@ -1632,14 +1642,14 @@ test "protocol: a popup's realm outlives its creator's: the creator ends, then t
     protocol.destroyWindowRealm(popup, .global_detached);
     collectTwice();
     try protocol.runTaskInRealm(next, NoSteps.steps, null);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // Its own navigable destroyed: it ends, and nothing of it is left - its
     // replaced realm included, which is no realm's child either: the host
     // (the popup's record) ends it.
     protocol.destroyWindowRealm(next, .navigable_destroyed);
     protocol.destroyWindowRealm(next, .global_detached);
     protocol.destroyWindowRealm(popup, .global_detached);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 }
 
 const EndInCreator = struct {
@@ -1666,13 +1676,13 @@ test "protocol: a popup's realm ends while its creator is entered, and while it 
     var end_in: EndInCreator = .{ .victim = first };
     try protocol.runInRealm(opener, EndInCreator.steps, &end_in);
     try std.testing.expectEqual(opener, end_in.entry_inside.?);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // Ended from a task, no script running.
     var second_realm: FrameRealm = .{ .parent = opener, .auxiliary = true };
     const second = try second_realm.make();
     protocol.destroyWindowRealm(second, .navigable_destroyed);
     protocol.destroyWindowRealm(second, .global_detached);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     try protocol.runTaskInRealm(opener, NoSteps.steps, null);
     protocol.destroyWindowRealm(opener, .navigable_destroyed);
     protocol.destroyWindowRealm(opener, .global_detached);
@@ -3194,16 +3204,13 @@ test "protocol: this build's threshold - a page that leaves more than it behind 
         std.testing.allocator.free(made);
     }
     try std.testing.expect(heapHeld() >= threshold + 4 * megabyte);
-    // V8 has compiled that loop in the background (TurboFan, Maglev): a
+    // V8 has compiled that loop in the background (TurboFan, Maglev). A
     // compile job still running when the page is left holds its function, its
     // context and so the whole page, through its persistent handles, until it
-    // ends - and the navigation's collection takes nothing (GitHub #542: once
-    // in a loaded run, "V8 still holds 23228 KB"; with V8's
-    // --concurrent-recompilation-delay=1500 in every run, and none with
-    // --no-concurrent-recompilation). The claim here is what the collection
-    // takes of a page nothing holds, so no job is left in flight. Whether the
-    // navigation's collection itself should wait for such jobs is GitHub #546.
-    ffi.v8_test_Isolate_FinishConcurrentCompiles(test_isolate.?);
+    // ends (GitHub #542: once in a loaded run, "V8 still holds 23228 KB").
+    // The navigation's collection ends the agent's compiles before it
+    // collects (GitHub #546), so the test leaves them to it; the tests below
+    // hold such a job on purpose.
 
     var host_c: WindowHost = .{};
     const c = try navigate(b, &host_c);
@@ -3215,6 +3222,170 @@ test "protocol: this build's threshold - a page that leaves more than it behind 
     // The page that was left is gone from the heap: what the notice is for.
     if (heapHeld() >= threshold) std.debug.print("V8 still holds {d} KB after the navigation's collection (threshold {d} KB)\n", .{ heapHeld() / 1024, threshold / 1024 });
     try std.testing.expect(heapHeld() < threshold);
+}
+
+/// Where a test holds a background compile job of V8's: a synchronization
+/// point (v8_test_CompileSyncPoint_*) on the job's worker thread, reached
+/// with the worker's heap parked, so collections on the agent's thread go on
+/// while the job is held. V8 15.7:
+/// - TurboFan: the first phase of OptimizeTurbofanGraph, once the graph is
+///   built (src/compiler/pipeline.cc PipelineImpl::Run).
+/// - Maglev: the start of MaglevCompilationJob::ExecuteJobImpl
+///   (src/maglev/maglev-concurrent-dispatcher.cc).
+const turbofan_phase = "TurbofanEarlyGraphTrimming";
+const maglev_phase = "MaglevExecuteJob";
+
+/// A compile job held at `point`: `arm` before the code that sends it,
+/// `release` (deferred, on the agent's thread) lets it go on and waits until
+/// the isolate's compiles have ended, once. `resumeOnce` lets it go on from
+/// any thread.
+const HeldCompileJob = struct {
+    point: [*:0]const u8,
+    armed: bool = false,
+    /// Whichever thread lets the job go first sets it: V8 resumes a point
+    /// once.
+    resumed: std.atomic.Value(bool) = .init(false),
+
+    fn arm(self: *HeldCompileJob) void {
+        // A minute at most: a job nobody lets go goes on by itself.
+        ffi.v8_test_CompileSyncPoint_BlockAt(self.point, 60_000);
+        self.armed = true;
+    }
+
+    fn resumeOnce(self: *HeldCompileJob) void {
+        if (self.resumed.cmpxchgStrong(false, true, .acq_rel, .acquire) == null) _ = ffi.v8_test_CompileSyncPoint_Resume(self.point);
+    }
+
+    fn release(self: *HeldCompileJob) void {
+        if (!self.armed) return;
+        self.armed = false;
+        self.resumeOnce();
+        ffi.v8_test_Isolate_FinishConcurrentCompiles(test_isolate.?);
+    }
+};
+
+/// The thread that lets a held job go once the agent's thread has begun to
+/// wait for the isolate's compiles - when the adapter's count of such waits
+/// (v8_Debug_ConcurrentCompileEnds) moves past `ends_before` - or never, when
+/// the agent's thread says `stop` first. An event, not a clock: a collection
+/// that does not wait for the job runs while the job is still held, however
+/// slow the host.
+const ResumeOnWait = struct {
+    job: *HeldCompileJob,
+    isolate: *ffi.Isolate,
+    ends_before: u64,
+    stop: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *ResumeOnWait) void {
+        while (!self.stop.load(.acquire)) {
+            if (ffi.v8_Debug_ConcurrentCompileEnds(self.isolate) != self.ends_before) {
+                self.job.resumeOnce();
+                return;
+            }
+            std.Thread.yield() catch {};
+        }
+    }
+};
+
+/// Native contexts alive in V8's heap, and how many of them V8 counts as
+/// detached.
+fn contextCounts() struct { native: usize, detached: usize } {
+    var native: usize = 0;
+    var detached: usize = 0;
+    ffi.v8_Isolate_GetContextCounts(test_isolate.?, &native, &detached);
+    return .{ .native = native, .detached = detached };
+}
+
+/// GitHub #546. V8 compiles a page's hot code on worker threads (TurboFan,
+/// Maglev), and a job holds the function it compiles through its persistent
+/// handles - with it the function's context, the global and all the page
+/// holds. When the page is left, V8 is told (ContextDisposedNotification) and
+/// the navigation's collection drops its caches (FreeCachesOnMemoryPressure):
+/// both abort the isolate's compiles WITHOUT waiting
+/// (AbortConcurrentOptimization(kDontBlock)), so a job that is running keeps
+/// its page through that collection, which takes none of it. #542 saw it
+/// once in a loaded run (23 MB held), and in every run with V8's
+/// --concurrent-recompilation-delay. Here a job of the page's code is held
+/// at `point` - deterministically, at a synchronization point V8 compiles
+/// into every build - while the page is left and the collection runs.
+fn expectLeftPageTaken(point: [*:0]const u8) !void {
+    const flags = v8.snapshot_loader.RUNTIME_V8_FLAGS;
+    // No background compile to hold: a build without a JIT, or one that
+    // compiles on the agent's thread (a measurement build's flag).
+    if (std.mem.indexOf(u8, flags, "--jitless") != null or std.mem.indexOf(u8, flags, "--no-concurrent-recompilation") != null) return error.SkipZigTest;
+    defer test_agent.close();
+    var host_a: WindowHost = .{};
+    const a = try windowRealm(&host_a, false, .new_window_proxy);
+    const agent: *protocol.Agent = @ptrCast(test_isolate.?);
+    const threshold: usize = 16 * megabyte;
+    v8.protocol_agents.setNavigationCollectionThreshold(test_isolate.?, threshold);
+    var host_b: WindowHost = .{};
+    const b = try navigate(a, &host_b);
+    _ = protocol.runEngineTasks(agent);
+
+    // Every job that reaches the point from now on waits there, for a minute
+    // at most. At the end, before the agent goes: the job goes on, and the
+    // isolate's compiles finish, so nothing of this test is still compiling,
+    // or holds a page, in the tests after it.
+    var held_job: HeldCompileJob = .{ .point = point };
+    held_job.arm();
+    defer held_job.release();
+
+    // Page b holds 4 MB more than the threshold (the threshold test's
+    // strings and closures), and runs hot code: V8 sends the fill loop and
+    // `hot` to Maglev and TurboFan on worker threads.
+    var pieces: usize = 0;
+    while (heapHeld() < threshold + 4 * megabyte and pieces < 64) : (pieces += 1) {
+        const made = try evalString(b, "globalThis.heavy ??= []; for (let i = 0; i < 100000; i++) { const n = heavy.length; heavy.push('k' + n, () => n); } String(heavy.length)");
+        std.testing.allocator.free(made);
+    }
+    try std.testing.expect(heapHeld() >= threshold + 4 * megabyte);
+    try expectEval(b, "globalThis.hot = (n) => { let s = 0; for (let i = 0; i < n; i++) s = (s + i * 3) | 0; return s; }; for (let k = 0; k < 20000; k++) hot(1000); 'ran'", "ran");
+    // A job is held at the point now: V8's synchronization points are live
+    // in this build (they are not compiled out of a release V8). Bounded: a
+    // build where no job ever arrives fails here, it does not hang.
+    if (!ffi.v8_test_CompileSyncPoint_WaitUntilBlocked(point, 30_000)) {
+        std.debug.print("no compile job reached {s} within 30 s\n", .{std.mem.span(point)});
+        return error.NoCompileJobHeld;
+    }
+
+    // The page is left while the job runs, and the agent's next engine-task
+    // step sends the navigation's collection. A collection that waits for the
+    // isolate's compiles would wait for the held job for a minute: the
+    // helper lets the job go once the wait has begun.
+    var resumer: ResumeOnWait = .{ .job = &held_job, .isolate = test_isolate.?, .ends_before = ffi.v8_Debug_ConcurrentCompileEnds(test_isolate.?) };
+    const resumer_thread = try std.Thread.spawn(.{}, ResumeOnWait.run, .{&resumer});
+    defer {
+        resumer.stop.store(true, .release);
+        resumer_thread.join();
+    }
+    const sent_before = navigationCollections();
+    var host_c: WindowHost = .{};
+    const c = try navigate(b, &host_c);
+    defer protocol.destroyWindowRealm(c, .global_detached);
+    _ = protocol.runEngineTasks(agent);
+    try std.testing.expectEqual(sent_before + 1, navigationCollections());
+
+    // What the collection left: the page that was left must be gone.
+    const held = heapHeld();
+    const contexts = contextCounts();
+    if (held >= threshold) {
+        std.debug.print("a running compile job ({s}) kept the left page: V8 holds {d} KB after the navigation's collection (threshold {d} KB); native contexts {d}, detached {d}; context globals {d}, object globals {d}\n", .{ std.mem.span(point), held / 1024, threshold / 1024, contexts.native, contexts.detached, ffi.v8_Debug_LiveContextGlobals(), ffi.v8_Debug_LiveObjectGlobals() });
+        // And once the job has ended, the next collection takes the page.
+        held_job.release();
+        protocol.notifyMemoryPressure(agent, .critical);
+        const after = contextCounts();
+        std.debug.print("once the job ended, the next collection left {d} KB; native contexts {d}, detached {d}\n", .{ heapHeld() / 1024, after.native, after.detached });
+    }
+    try std.testing.expect(held < threshold);
+}
+
+test "protocol: a page left while a background TurboFan job of its code runs is taken by the navigation's collection" {
+    try expectLeftPageTaken(turbofan_phase);
+}
+
+test "protocol: a page left while a background Maglev job of its code runs is taken by the navigation's collection" {
+    try expectLeftPageTaken(maglev_phase);
 }
 
 test "protocol: a realm that goes for good owes no collection - a removed frame's, a frame's navigation, a closed page's" {

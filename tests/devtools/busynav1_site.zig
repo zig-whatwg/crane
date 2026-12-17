@@ -77,6 +77,13 @@ const fanout_js =
     \\setInterval(() => { for (let i = 0; i < 4; i++) fetch('/slow?' + (window.started++)).then(() => { window.n = (window.n || 0) + 1; }, () => {}); }, 0);
 ;
 
+/// An infinite scroll: each time its sentinel is in view, 25 more articles
+/// and a new sentinel. The articles are positioned out of flow so the
+/// sentinel stays in the viewport and the feed keeps growing without a
+/// scroll - with boxes laid out (#511) an in-flow page of articles pushes
+/// the sentinel below the viewport, as in Chrome, and the page would stop
+/// being busy; the test is about navigating away from a busy page, not
+/// about scrolling (which is approximate geometry's phase 4).
 const feed_js =
     \\(() => {
     \\  const feed = document.getElementById('feed');
@@ -89,6 +96,7 @@ const feed_js =
     \\    try { text = await (await fetch('/data?page' + page)).text(); } catch (x) {}
     \\    for (let i = 0; i < 25; i++) {
     \\      const a = document.createElement('article');
+    \\      a.style.position = 'absolute';
     \\      a.innerHTML = '<h3>post ' + (page * 25 + i) + '</h3><p>' + text + '</p><img src="/img?' + (page * 25 + i) + '">';
     \\      feed.appendChild(a);
     \\    }

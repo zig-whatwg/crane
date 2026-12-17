@@ -117,8 +117,8 @@ blob URLs) are each a BrowserScope supplement; tests/html/inst2_tabs_sharing_tes
 tabs of one Browser sharing them, and inst2_instances_registries_test.zig two Browsers sharing none.
 The host API (2026-11-21, lane cdph; roadmap item "Host API"): a host opens tabs of its own
 beside its Browser's first page (`Browser.createTab`: a top-level traversable in a new browsing
-context group, its realms entered per call - `engine.WindowRealmOptions.entered_for_life` - so
-tabs close in any order), closes them with HTML "close a top-level traversable" (pagehide and
+context group, its realms entered per call - as every Window realm is, the first page's too
+(`engine.createWindowRealm`) - so tabs close in any order), closes them with HTML "close a top-level traversable" (pagehide and
 unload; beforeunload only when prompting - `closeTab`), lists them (`listTabs`, `navigableTree`),
 activates, navigates, reloads, traverses and evaluates in them (`evaluateInTab`: BiDi's
 RemoteValue as JSON), holds a tab's first navigation until `releaseTab` (CDP's

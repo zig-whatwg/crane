@@ -50,8 +50,9 @@ pub const EngineName = enum {
     lightpanda,
     ladybird,
 
-    /// One of Crane's builds: launched as the console, with Crane's build
-    /// identity (commit, modes, V8) in every row.
+    /// One of Crane's builds: launched as its own binary, `crane` (a
+    /// console frozen before GitHub #549 as the retired `repl`), with
+    /// Crane's build identity (commit, modes, V8) in every row.
     pub fn isCrane(e: EngineName) bool {
         return switch (e) {
             .crane, .crane_fast, .crane_base, .crane_control => true,
@@ -147,7 +148,8 @@ pub const Engine = struct {
     /// Crane: the CPU its code was generated for, as `-Dcpu` spells it
     /// ("apple_m1"; "apple_m4 (native)" for a build that took its build
     /// host's CPU) - tests/wpt_runner/build_mode.zig `writeCpu`, read from
-    /// the build's repl.modes into its pin. Absent from rows written before
+    /// the build's crane.modes (repl.modes before GitHub #549) into its
+    /// pin. Absent from rows written before
     /// it was recorded (round 0).
     target_cpu: ?[]const u8 = null,
     /// Crane: the V8 it links ("13.1.203 static").
@@ -463,9 +465,9 @@ const sample_crane: Engine = .{
     .commit = "e7101e588f1",
     .optimize = "root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap",
     .v8 = "13.1.203 static",
-    .binary = "zig-out/bin/repl",
+    .binary = "zig-out/bin/crane",
     .binary_sha256 = "6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f",
-    .flags = &.{"--proxy=direct"},
+    .flags = &.{ "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off" },
 };
 
 fn sampleTimed() Record {
@@ -490,7 +492,7 @@ fn sampleTimed() Record {
 
 /// The line `sampleTimed` writes: the format, byte for byte.
 const golden_timed =
-    \\{"format":"crane-perf/1","round":0,"time":"2026-11-05T18:00:00Z","host":{"name":"chat","os":"macOS 26.1 (25B78)","arch":"aarch64","cpu":"Apple M4 Pro","cores":14,"memory_bytes":68719476736},"engine":{"name":"crane","version":"e7101e588f1","build":"release: ReleaseSafe everywhere, C .trap, libc malloc","commit":"e7101e588f1","optimize":"root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap","v8":"13.1.203 static","binary":"zig-out/bin/repl","binary_sha256":"6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f","flags":["--proxy=direct"]},"page":"workloads/attributes.html","workload":"dom.getter-loop","kind":"timed","run":2,"status":"ok","ops":100000,"wall_ms":[12.5,12.25],"cpu_ms":25,"memory":{"footprint_start":1000,"footprint_end":1200,"footprint_peak":1300,"resident_end":5000,"processes":1},"series":[],"counters":[],"launch_ms":310.5}
+    \\{"format":"crane-perf/1","round":0,"time":"2026-11-05T18:00:00Z","host":{"name":"chat","os":"macOS 26.1 (25B78)","arch":"aarch64","cpu":"Apple M4 Pro","cores":14,"memory_bytes":68719476736},"engine":{"name":"crane","version":"e7101e588f1","build":"release: ReleaseSafe everywhere, C .trap, libc malloc","commit":"e7101e588f1","optimize":"root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap","v8":"13.1.203 static","binary":"zig-out/bin/crane","binary_sha256":"6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f","flags":["--proxy=direct","--remote-debugging-port=off","--mcp-port=off"]},"page":"workloads/attributes.html","workload":"dom.getter-loop","kind":"timed","run":2,"status":"ok","ops":100000,"wall_ms":[12.5,12.25],"cpu_ms":25,"memory":{"footprint_start":1000,"footprint_end":1200,"footprint_peak":1300,"resident_end":5000,"processes":1},"series":[],"counters":[],"launch_ms":310.5}
     \\
 ;
 
@@ -727,7 +729,7 @@ fn sampleRetained() Record {
 
 /// The line `sampleRetained` writes: a retained row, byte for byte.
 const golden_retained =
-    \\{"format":"crane-perf/1","round":0,"time":"2026-11-05T18:00:00Z","host":{"name":"chat","os":"macOS 26.1 (25B78)","arch":"aarch64","cpu":"Apple M4 Pro","cores":14,"memory_bytes":68719476736},"engine":{"name":"crane","version":"e7101e588f1","build":"release: ReleaseSafe everywhere, C .trap, libc malloc","commit":"e7101e588f1","optimize":"root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap","v8":"13.1.203 static","binary":"zig-out/bin/repl","binary_sha256":"6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f","flags":["--proxy=direct"]},"page":"memory/elements-detached-div.html","workload":"elements.detached-div","kind":"retained","run":0,"status":"ok","ops":100000,"wall_ms":[41.5],"memory":{"footprint_start":50000000,"footprint_end":324000000,"footprint_peak":330000000,"resident_end":400000000,"processes":1},"series":[],"counters":[{"name":"forced_gc","value":1}]}
+    \\{"format":"crane-perf/1","round":0,"time":"2026-11-05T18:00:00Z","host":{"name":"chat","os":"macOS 26.1 (25B78)","arch":"aarch64","cpu":"Apple M4 Pro","cores":14,"memory_bytes":68719476736},"engine":{"name":"crane","version":"e7101e588f1","build":"release: ReleaseSafe everywhere, C .trap, libc malloc","commit":"e7101e588f1","optimize":"root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap","v8":"13.1.203 static","binary":"zig-out/bin/crane","binary_sha256":"6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f6472fd2f","flags":["--proxy=direct","--remote-debugging-port=off","--mcp-port=off"]},"page":"memory/elements-detached-div.html","workload":"elements.detached-div","kind":"retained","run":0,"status":"ok","ops":100000,"wall_ms":[41.5],"memory":{"footprint_start":50000000,"footprint_end":324000000,"footprint_peak":330000000,"resident_end":400000000,"processes":1},"series":[],"counters":[{"name":"forced_gc","value":1}]}
     \\
 ;
 

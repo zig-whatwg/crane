@@ -5685,10 +5685,10 @@ pub fn build(b: *std.Build) void {
     const repl_step = b.step("repl", "Run the browser console (use -- to pass args)");
     repl_step.dependOn(&run_repl.step);
 
-    // The console-parity step: WPT parity through the console
-    // (tools/console_parity.zig) - each test file of a list opened by the
-    // console binary against `wpt serve`, its results compared with a WPT
-    // runner journal. It expands a source into the runner's own runs with
+    // The console-parity step: WPT parity through the shipped browser
+    // (tools/console_parity.zig) - each test file of a list opened in a
+    // crane, driven over CDP, against `wpt serve`, its results compared with
+    // a WPT runner journal. It expands a source into the runner's own runs with
     // the runner's own parser (tests/wpt_runner/test_parser.zig, with the
     // imports the harness tests give it below), and is built for the
     // console's target: it runs where the console does.
@@ -5703,6 +5703,14 @@ pub fn build(b: *std.Build) void {
             .{ .name = "xml_document_encoding", .module = crane_graph.xml_document_encoding },
         },
     });
+    // It drives a crane over CDP (tools/crane_cdp.zig on perf_bench's
+    // WebSocket client, GitHub #549), as fw_matrix does.
+    const parity_crane_cdp_mod = b.createModule(.{
+        .root_source_file = b.path("tools/crane_cdp.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "cdp_ws", .module = b.createModule(.{ .root_source_file = b.path("tools/perf_bench/cdp.zig"), .target = target, .optimize = optimize }) }},
+    });
     const console_parity_exe = b.addExecutable(.{
         .name = "console_parity",
         .root_module = b.createModule(.{
@@ -5710,27 +5718,37 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "wpt_test_parser", .module = parity_test_parser_mod }},
+            .imports = &.{
+                .{ .name = "wpt_test_parser", .module = parity_test_parser_mod },
+                .{ .name = "crane_cdp", .module = parity_crane_cdp_mod },
+            },
         }),
     });
     const install_console_parity = b.addInstallArtifact(console_parity_exe, .{});
-    const console_parity_step = b.step("console-parity", "Build the console's WPT parity tool alone (zig-out/bin/console_parity)");
+    const console_parity_step = b.step("console-parity", "Build the WPT parity tool (a crane against wpt serve) alone (zig-out/bin/console_parity)");
     console_parity_step.dependOn(&install_console_parity.step);
     const console_parity_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/console_parity.zig"),
         .target = target,
         .optimize = .Debug,
         .link_libc = true,
-        .imports = &.{.{ .name = "wpt_test_parser", .module = b.createModule(.{
-            .root_source_file = b.path("tests/wpt_runner/test_parser.zig"),
-            .target = target,
-            .imports = &.{
-                .{ .name = "clock", .module = testing_graph.clock },
-                .{ .name = "host", .module = testing_graph.host },
-                .{ .name = "xml", .module = testing_graph.xml },
-                .{ .name = "xml_document_encoding", .module = testing_graph.xml_document_encoding },
-            },
-        }) }},
+        .imports = &.{
+            .{ .name = "wpt_test_parser", .module = b.createModule(.{
+                .root_source_file = b.path("tests/wpt_runner/test_parser.zig"),
+                .target = target,
+                .imports = &.{
+                    .{ .name = "clock", .module = testing_graph.clock },
+                    .{ .name = "host", .module = testing_graph.host },
+                    .{ .name = "xml", .module = testing_graph.xml },
+                    .{ .name = "xml_document_encoding", .module = testing_graph.xml_document_encoding },
+                },
+            }) },
+            .{ .name = "crane_cdp", .module = b.createModule(.{
+                .root_source_file = b.path("tools/crane_cdp.zig"),
+                .target = target,
+                .imports = &.{.{ .name = "cdp_ws", .module = b.createModule(.{ .root_source_file = b.path("tools/perf_bench/cdp.zig"), .target = target }) }},
+            }) },
+        },
     }) });
     test_step.dependOn(&addSuiteRun(b, launch, console_parity_tests, "tools-console_parity", null).step);
 
@@ -6463,9 +6481,20 @@ pub fn build(b: *std.Build) void {
     // serves each suite's tree on 127.0.0.1, or starts the project's own test
     // server under the pinned Node when the manifest names one (jQuery's jtr
     // serve; the user, 2026-11-11: Node only for the framework tests), opens
-    // its pages in Crane's console (`repl <url>`, a fresh one per page), reads
-    // the framework's own report and writes the journal
-    // (tmp/plans/framework-matrix-plan.md). A tool: std only, on the host.
+    // its pages in a crane driven over CDP (a fresh one per page; GitHub
+    // #549 retired the console), reads the framework's own report and writes
+    // the journal (tmp/plans/framework-matrix-plan.md). A tool: std only, on
+    // the host.
+    // The harness side of driving a crane over CDP (tools/crane_cdp.zig, on
+    // perf_bench's WebSocket client), with its own tests.
+    const fw_crane_cdp_module = b.createModule(.{
+        .root_source_file = b.path("tools/crane_cdp.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "cdp_ws", .module = b.createModule(.{ .root_source_file = b.path("tools/perf_bench/cdp.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) }},
+    });
+    const run_crane_cdp_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = fw_crane_cdp_module }), "tools-crane_cdp", null);
+    test_step.dependOn(&run_crane_cdp_tests.step);
     const fw_matrix_module = b.createModule(.{
         .root_source_file = b.path("tools/fw_matrix/main.zig"),
         .target = b.graph.host,
@@ -6476,6 +6505,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "site_html", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/html.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             .{ .name = "site_card", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/card.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            .{ .name = "crane_cdp", .module = fw_crane_cdp_module },
         },
     });
     const fw_matrix_exe = b.addExecutable(.{ .name = "fw_matrix", .root_module = fw_matrix_module });
@@ -6494,13 +6524,14 @@ pub fn build(b: *std.Build) void {
     fw_matrix_check.addArgs(&.{"check"});
     fw_matrix_check.has_side_effects = true;
     test_step.dependOn(&fw_matrix_check.step);
-    const fw_matrix_test_step = b.step("fw-matrix-test", "Run tools/fw_matrix's tests and its manifest check alone");
+    const fw_matrix_test_step = b.step("fw-matrix-test", "Run tools/fw_matrix's and tools/crane_cdp's tests and the manifest check alone");
     fw_matrix_test_step.dependOn(&run_fw_matrix_tests.step);
+    fw_matrix_test_step.dependOn(&run_crane_cdp_tests.step);
     fw_matrix_test_step.dependOn(&fw_matrix_check.step);
 
     // The MCP differential suite's harness (tools/mcp_diff/, lane mcp1;
     // tmp/plans/mcp1-design.md 8): Google's chrome-devtools-mcp under Node
-    // and Crane's `repl --mcp` given the same calls, their answers compared.
+    // and Crane's `crane --mcp` given the same calls, their answers compared.
     // A tool: std only (and fw_matrix's static server for the fixtures).
     const mcp_diff_module = b.createModule(.{
         .root_source_file = b.path("tools/mcp_diff/main.zig"),
@@ -8224,12 +8255,25 @@ pub fn build(b: *std.Build) void {
         .{ "engine_adapter", engine_impl_mod },
     }) |case| addImplsBoundaryCase(b, impls_boundary_step, target, case[0], case[1], "@import(\"impls\")", no_impls_module);
     addImplsBoundaryCase(b, impls_boundary_step, target, "mixin_impl", browser_mod, "@import(\"mixins\").ParentNode.impl", "'impl' is not marked 'pub'");
+    // The HTML headless renderer's layout is the platform's (GitHub #511;
+    // tmp/plans/geo-design.md 1): only the platform adapters import
+    // kit_html_layout, so no consumer can read geometry around the layout
+    // protocol - a file in any of these modules that tries cannot compile.
+    for ([_]struct { []const u8, *std.Build.Module }{
+        .{ "dom", dom_mod },
+        .{ "html", html_mod },
+        .{ "browser", browser_mod },
+        .{ "crane_specs", crane_specs_mod },
+        .{ "crane", crane_mod },
+        .{ "engine_adapter", engine_impl_mod },
+    }) |case| addImplsBoundaryCase(b, impls_boundary_step, target, b.fmt("{s}_to_html_layout", .{case[0]}), case[1], "@import(\"kit_html_layout\")", "no module named 'kit_html_layout' available within module 'root'");
     // Then the walk; then two cases in a copy of an impl's own import table
     // (Text's): it cannot import the impls module, nor another impl by name.
     const impl_sample = checkImplsBoundary(b, impls_boundary_step, "Text") orelse
         std.debug.panic("build.zig: no compile reaches the impl Text's module (addImplModules)", .{});
     addImplsBoundaryCase(b, impls_boundary_step, target, "impl_to_impls", impl_sample, "@import(\"impls\")", no_impls_module);
     addImplsBoundaryCase(b, impls_boundary_step, target, "impl_to_impl", impl_sample, "@import(\"Node\")", "no module named 'Node' available within module 'root'");
+    addImplsBoundaryCase(b, impls_boundary_step, target, "impl_to_html_layout", impl_sample, "@import(\"kit_html_layout\")", "no module named 'kit_html_layout' available within module 'root'");
     // Every tests/<dir>/ with test files is a suite: known here, once every
     // suite has been added - when no -Dspec or -Dtest-file skipped some.
     if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) {

@@ -64,6 +64,17 @@ pub const Microtask = struct {
 
     /// KEEP: anyopaque required - Type-erased context for callback
     context: ?*anyopaque,
+
+    /// The realm (a runtime.Context, type-erased: this module is below the
+    /// runtime) whose window agent's microtask queue the microtask joins -
+    /// a native step's relevant realm, an element's: HTML "queue a
+    /// microtask" on its surrounding agent's event loop, as Blink's
+    /// ImageLoader enqueues on its element's document's agent. A step can
+    /// run outside any script (the parser, the host's DOM edits), where no
+    /// realm is current. Null: the queue of the realm current when it is
+    /// queued - the script that queues it. A loop with one queue ignores it.
+    /// BORROWED for the call (lane bfh1, [ruling bfh1-6]).
+    realm: ?*anyopaque = null,
 };
 
 /// HTML 8.1.7.1: every task comes from a specific task source, "used within

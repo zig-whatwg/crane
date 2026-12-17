@@ -1,7 +1,7 @@
 //! The MCP differential suite (lane mcp1; design tmp/plans/mcp1-design.md
 //! 8): the same tool calls to two MCP servers - Google's chrome-devtools-mcp
 //! (pinned v1.13.0, under Node, driving Chrome for Testing) and Crane's own
-//! (`repl --mcp`) - over stdio, each case on fresh servers, and their answers
+//! (`crane --mcp`) - over stdio, each case on fresh servers, and their answers
 //! compared after one normalisation (the fixture server's origin). The
 //! measure of roadmap cdp-mcp: a tool is done when its cases are equal. Node
 //! runs only Google's server, on the test side (main's answer Q2, 12:52 PM
@@ -9,7 +9,7 @@
 //!
 //!   mcp_diff check --cases tools/mcp_diff/cases.json
 //!   mcp_diff run --cases tools/mcp_diff/cases.json --fixtures tools/mcp_diff/fixtures
-//!       --crane zig-out/bin/repl --node <node> --chrome-mcp <its bin .js> --chrome <Chrome for Testing>
+//!       --crane zig-out/bin/crane --node <node> --chrome-mcp <its bin .js> --chrome <Chrome for Testing>
 //!       --out tmp/mcp-diff [--only <case name prefix>]
 //!
 //! Chrome's snapshots are compared with its user-agent shadow nodes set
@@ -35,7 +35,7 @@ const fw_server = @import("fw_server");
 
 const usage =
     \\usage: mcp_diff check --cases <cases.json>
-    \\       mcp_diff run --cases <cases.json> --fixtures <dir> --crane <repl> --node <node>
+    \\       mcp_diff run --cases <cases.json> --fixtures <dir> --crane <crane> --node <node>
     \\                    --chrome-mcp <chrome-devtools-mcp bin .js> --chrome <chrome> --out <dir> [--only <prefix>]
     \\
 ;
@@ -153,7 +153,8 @@ pub const tool_catalog = [_]CatalogEntry{
     .{ .name = "press_key", .category = "input" },
     .{ .name = "type_text", .category = "input" },
     .{ .name = "upload_file", .category = "input" },
-    .{ .name = "click_at", .category = "input", .fixed = .needs_renderer, .reason = "Coordinate-based clicks require a renderer/layout engine to hit-test screen coordinates." },
+    // Judged by its cases since the HTML headless renderer's layout hit-tests points (#511).
+    .{ .name = "click_at", .category = "input" },
     // Navigation (6)
     .{ .name = "close_page", .category = "navigation" },
     .{ .name = "list_pages", .category = "navigation" },
@@ -1038,7 +1039,7 @@ pub fn main(init: std.process.Init) !void {
     const classified = try classifyTools(arena, cases, records.items);
     var results: Io.Writer.Allocating = .init(arena);
     try writeResultsJson(&results.writer, classified.summary, classified.tools, records.items);
-    try w.print("# MCP differential suite\n\nchrome-devtools-mcp v1.13.0 (Chrome for Testing) against Crane's `repl --mcp`, the same calls on fresh servers per case; answers compared with the fixture origin as `{{fixture}}`.\n\n**{d} of {d} cases equal; {d} more differ only where expected.**\n\n", .{ equal_cases, ran, expected_cases });
+    try w.print("# MCP differential suite\n\nchrome-devtools-mcp v1.13.0 (Chrome for Testing) against Crane's `crane --mcp`, the same calls on fresh servers per case; answers compared with the fixture origin as `{{fixture}}`.\n\n**{d} of {d} cases equal; {d} more differ only where expected.**\n\n", .{ equal_cases, ran, expected_cases });
     if (cases.expected.len > 0) {
         try w.writeAll("## Expected differences\n\n");
         for (cases.expected) |e| try w.print("- {s}, call {d}: {s}\n", .{ e.case, e.call, e.reason });
@@ -1241,7 +1242,7 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     try std.testing.expectEqual(@as(usize, 1), res.summary.tools_equal);
     try std.testing.expectEqual(@as(usize, 1), res.summary.tools_expected_diff);
     try std.testing.expectEqual(@as(usize, 0), res.summary.tools_differs);
-    try std.testing.expectEqual(@as(usize, 8), res.summary.tools_needs_renderer);
+    try std.testing.expectEqual(@as(usize, 7), res.summary.tools_needs_renderer);
     try std.testing.expectEqual(@as(usize, 10), res.summary.tools_chrome_only);
     // The two WebMCP tools: WebMCP is milestone 0.2 (zig-whatwg/crane#55).
     try std.testing.expectEqual(@as(usize, 2), res.summary.tools_not_implemented);

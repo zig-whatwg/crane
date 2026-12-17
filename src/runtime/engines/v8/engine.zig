@@ -336,8 +336,10 @@ pub fn v8RejectPromiseWithValue(promise_handle: *anyopaque, value: runtime.JSVal
     const handle: *V8PromiseHandle = @ptrCast(@alignCast(promise_handle));
     // Its realm was collected: the promise with it - nothing to settle.
     if (promiseCollected(handle)) return;
-    const scope = js_scope.JsScope.initFromV8Context(handle.context) orelse return EngineError.OperationFailed;
-    defer scope.deinit();
+    // The promise's own agent, then its context: never the current isolate
+    // in its place ([ruling bfh1-4]; realm_entry.enterContext).
+    const entered = try @import("realm_entry.zig").enterContext(handle.isolate, handle.context);
+    defer entered.leave();
     const reason = v8_conversions.toV8Value(runtime.JSValue, handle.isolate, handle.context, value) catch
         return EngineError.OperationFailed;
     // toV8Value hands back a handle or an instance's wrapper as it is, and
