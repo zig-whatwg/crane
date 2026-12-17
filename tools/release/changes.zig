@@ -353,16 +353,17 @@ fn isWarmSlot(word: []const u8) bool {
     return word.len == 2 or (word.len == 4 and word[2] == '-' and std.ascii.isAlphabetic(word[3]));
 }
 
-/// True when `text` names something internal: a lane, a ruling, a host, a
-/// local path, a queue number, a warm slot, or the process words.
-pub fn leaks(text: []const u8) bool {
+/// The first thing in `text` that names something internal - a lane, a
+/// ruling, a host, a local path, a queue number, a warm slot, or a process
+/// word - as the text itself; null when there is none.
+pub fn leakedToken(text: []const u8) ?[]const u8 {
     const substrings = [_][]const u8{ "/users/", "~/", "tmp/", "/tmp", ".claude", ".local", "crane-remote", "crane-pool", "main:", "post-audit", "author kept", "perf_bench", "merge_gate", "wpt_ab", "lane/", "ssh " };
-    for (substrings) |s| if (containsIgnoreCase(text, s)) return true;
+    for (substrings) |s| if (std.ascii.findIgnoreCase(text, s)) |at| return text[at .. at + s.len];
     // "queue 321": the queue's numbers.
     var from: usize = 0;
     while (std.ascii.findIgnoreCasePos(text, from, "queue ")) |at| {
         const after = at + 6;
-        if (after < text.len and std.ascii.isDigit(text[after])) return true;
+        if (after < text.len and std.ascii.isDigit(text[after])) return text[at .. after + 1];
         from = after;
     }
     var i: usize = 0;
@@ -376,8 +377,8 @@ pub fn leaks(text: []const u8) bool {
         if (word.len > lower_buffer.len) continue;
         const lower = std.ascii.lowerString(&lower_buffer, word);
         const names = [_][]const u8{ "lane", "lanes", "ruling", "rulings", "integrator", "chat", "chat2", "chat3", "server1", "server2", "server3", "linux-1", "linux-2", "macos-1", "macos-3", "macos-2", "wq", "pool-lane", "ruled" };
-        for (names) |n| if (std.mem.eql(u8, lower, n)) return true;
-        if (isWarmSlot(lower)) return true;
+        for (names) |n| if (std.mem.eql(u8, lower, n)) return word;
+        if (isWarmSlot(lower)) return word;
         if (std.mem.eql(u8, lower, "user") or std.mem.eql(u8, lower, "users")) {
             // "the user's", "(user, ..." name the person; "user activation", "user agent" are the platform's.
             var j = i;
@@ -390,11 +391,16 @@ pub fn leaks(text: []const u8) bool {
             for (platform) |p| if (std.ascii.eqlIgnoreCase(next, p)) {
                 ok = true;
             };
-            if (!ok) return true;
+            if (!ok) return word;
         }
-        if (isLaneShaped(lower) and !isTechWord(lower)) return true;
+        if (isLaneShaped(lower) and !isTechWord(lower)) return word;
     }
-    return false;
+    return null;
+}
+
+/// True when `text` names something internal (`leakedToken`).
+pub fn leaks(text: []const u8) bool {
+    return leakedToken(text) != null;
 }
 
 fn isWordChar(ch: u8) bool {
