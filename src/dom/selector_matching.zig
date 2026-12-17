@@ -147,13 +147,14 @@ pub fn querySelectorAll(allocator: std.mem.Allocator, scope: *runtime.Instance, 
 /// document's cache.
 pub fn matches(element: *runtime.Instance, selectors: []const u8) Error!bool {
     const node = instance_bridge.getNodeBase(element) orelse return matchesGeneral(element, selectors);
-    var matcher = Matcher.initForQuery(node, element);
+    const matcher = Matcher.initForQuery(node, element);
     // Steps 1-2: parse, or throw a SyntaxError.
     var parsed = try Selectors.get(matcher.document, element.ctx.getAllocator(), selectors);
     defer parsed.deinit();
     if (node.node_type != ELEMENT_NODE) return false;
-    var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(element) };
-    matcher.attribute_operands = &operands;
+    // No attribute operands: for one element, looking each name and value
+    // up costs more than reading the element's few attributes as bytes
+    // (query.matches-attr read 6% more instructions with them).
     // Step 3: match against this, with scoping root this.
     return matcher.matchesList(.{ .node = node }, parsed.list());
 }
@@ -1519,8 +1520,11 @@ const Matcher = struct {
         return self.matchesCompoundData(subject, compound, data);
     }
 
-    /// `matchesCompound` for an element whose data the caller read.
-    fn matchesCompoundData(self: *const Matcher, subject: Subject, compound: *const CompoundSelector, data: ElementData) bool {
+    /// `matchesCompound` for an element whose data the caller read. Inline:
+    /// every compound of every complex selector comes through here, :has()'s
+    /// and :is()'s included, and the call cost them 1-4% of their
+    /// instructions.
+    inline fn matchesCompoundData(self: *const Matcher, subject: Subject, compound: *const CompoundSelector, data: ElementData) bool {
         for (compound.simple_selectors) |*simple| {
             if (!self.matchesSimple(subject.node, data, simple)) return false;
         }
