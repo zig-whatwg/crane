@@ -1,0 +1,162 @@
+//! A tab the host made keeps its pages in the back/forward cache as a page's
+//! popup does (GitHub #534, lane bfh1 batch 2): the host navigates its tab to
+//! /a then /b and traverses back, and /a is shown again from the cache - its
+//! own realm and Window, unfetched, pageshow persisted - exactly as a noopener
+//! popup's page is (tests/html/nav4_bfcache_frames_test.zig). Its pages were
+//! never kept: HTMLIFrameElement.mayKeepInBfcache refused every host page,
+//! a phase-B limit whose premise ("the host's own page is never unloaded by
+//! a navigation") stopped holding when the host page got a traversable of
+//! its own (createTab, Context.navigate, crane_tab_navigate).
+//!
+//! The Browser's first page - the WPT runner's and the console's - is a host
+//! page as well, navigated in place (Browser.navigateInPlace).
+//!
+//! Pages come from a loopback HTTP server through the Browser's proxy, so
+//! their URLs are HTTP and their responses 200 - what a kept page needs.
+
+const std = @import("std");
+const testing = std.testing;
+const runtime = @import("runtime");
+const engine = @import("engine");
+const html = @import("html");
+const browser_mod = @import("browser");
+const http = @import("module1_http_server.zig");
+
+const Browser = browser_mod.Browser;
+const BackForwardCache = browser_mod.back_forward_cache.BackForwardCache;
+
+/// A page that logs its page transition events and counts its loads.
+fn page(comptime title: []const u8) []const u8 {
+    return "<!doctype html><title>" ++ title ++ "</title><script>" ++
+        "var log = []; var loads = (globalThis.loads || 0) + 1;" ++
+        "addEventListener('pageshow', e => log.push('pageshow:' + e.persisted));" ++
+        "addEventListener('pagehide', e => log.push('pagehide:' + e.persisted));" ++
+        "</script>";
+}
+
+const routes = [_]http.Route{
+    .{ .path = "/a.html", .content_type = "text/html", .body = page("a") },
+    .{ .path = "/b.html", .content_type = "text/html", .body = page("b") },
+};
+
+const Fixture = struct {
+    server: *http.Server,
+    browser: *Browser,
+    proxy_buf: [64]u8 = undefined,
+
+    fn start() !*Fixture {
+        const self = try testing.allocator.create(Fixture);
+        errdefer testing.allocator.destroy(self);
+        self.server = try http.Server.start(testing.allocator, &routes);
+        errdefer self.server.stop();
+        const proxy = try self.server.proxyUrl(&self.proxy_buf);
+        self.browser = try Browser.init(testing.allocator, .{ .snapshot_path = "", .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } } });
+        return self;
+    }
+
+    fn stop(self: *Fixture) void {
+        self.browser.deinit();
+        self.server.stop();
+        testing.allocator.destroy(self);
+    }
+
+    fn cached(self: *Fixture) usize {
+        const c = self.browser.scope.existing(BackForwardCache) orelse return 0;
+        return c.count();
+    }
+
+    /// Turn the loop until `bc` shows `path`, loaded.
+    fn waitFor(self: *Fixture, bc: *html.BrowsingContext, comptime path: []const u8) !void {
+        var turns: usize = 0;
+        while (turns < 500) : (turns += 1) {
+            if (try shows(bc, path)) {
+                _ = try self.browser.runEventLoopBlocking(20);
+                return;
+            }
+            _ = try self.browser.runEventLoopBlocking(10);
+        }
+        return error.TimedOut;
+    }
+};
+
+/// The top-level browsing context of the host page `id` names: a tab the
+/// host made, or the Browser's first page.
+fn hostBrowsingContext(browser: *Browser, id: u64) ?*html.BrowsingContext {
+    for (browser.tabs.items) |tab| {
+        const bc = tab.browsing_context orelse continue;
+        if (bc.id == id) return bc;
+    }
+    const first = browser.current_context orelse return null;
+    const bc = first.browsing_context orelse return null;
+    return if (bc.id == id) bc else null;
+}
+
+fn activeRealm(bc: *html.BrowsingContext) ?runtime.Context {
+    const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
+    return window.ctx;
+}
+
+fn shows(bc: *html.BrowsingContext, comptime path: []const u8) !bool {
+    const realm = activeRealm(bc) orelse return false;
+    return isTrue(realm, "document.readyState === 'complete' && location.pathname === '" ++ path ++ "'");
+}
+
+fn logReporter(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
+
+fn evaluateIn(realm: runtime.Context, source: []const u8) ![]u8 {
+    return engine.evaluateClassicScriptToString(realm, .{ .utf8 = source }, "", null, testing.allocator, .{ .report = logReporter });
+}
+
+fn isTrue(realm: runtime.Context, source: []const u8) !bool {
+    const answer = try evaluateIn(realm, source);
+    defer testing.allocator.free(answer);
+    return std.mem.eql(u8, answer, "true");
+}
+
+fn expectIn(realm: runtime.Context, source: []const u8, expected: []const u8) !void {
+    const answer = try evaluateIn(realm, source);
+    defer testing.allocator.free(answer);
+    if (!std.mem.eql(u8, answer, expected)) std.debug.print("{s}\n  expected {s}, got {s}\n", .{ source, expected, answer });
+    try testing.expectEqualStrings(expected, answer);
+}
+
+/// Navigate the traversable `id` to /a then /b, then back: /a is shown
+/// again from the cache - the realm it had, its load not run again, and
+/// pageshow persisted - and /b is kept in its turn.
+fn keepsAndRestores(fixture: *Fixture, id: u64) !void {
+    const browser = fixture.browser;
+    const bc = hostBrowsingContext(browser, id) orelse return error.NoSuchTraversable;
+    try browser.navigateTraversable(id, "http://bfh1.test/a.html");
+    try fixture.waitFor(bc, "/a.html");
+    const realm_a = activeRealm(bc) orelse return error.NoRealm;
+    try browser.navigateTraversable(id, "http://bfh1.test/b.html");
+    try fixture.waitFor(bc, "/b.html");
+    // /a is kept, not destroyed.
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true");
+
+    try testing.expect(try browser.traverseHistoryByDelta(id, -1));
+    try fixture.waitFor(bc, "/a.html");
+    // The same realm, shown again: nothing fetched or run anew.
+    try testing.expectEqual(realm_a, activeRealm(bc).?);
+    try expectIn(realm_a, "String(loads)", "1");
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
+    // /b went to the cache in its turn.
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+}
+
+test "a tab the host made keeps its page in the back/forward cache and shows it again on a traversal back" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const id = try fixture.browser.createTab(.{});
+    try keepsAndRestores(fixture, id);
+}
+
+test "the Browser's first page, navigated in place, keeps its page in the back/forward cache too" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    try fixture.browser.navigate("about:blank", .window);
+    const first = fixture.browser.current_context orelse return error.NoPage;
+    const bc = first.browsing_context orelse return error.NoBrowsingContext;
+    try keepsAndRestores(fixture, bc.id);
+}
