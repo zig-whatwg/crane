@@ -9709,8 +9709,8 @@ const KeptRecord = struct {
     frames: std.ArrayListUnmanaged(dom_module.bfcache.KeptFrame) = .empty,
     parked: std.ArrayListUnmanaged(*html_core.BrowsingContext) = .empty,
     /// The page's latest entry (HTML "latest entry"): the session history
-    /// entry it was left from - its navigable's listed current entry as it is
-    /// kept (`storeKeptPage`), or the entry a traversal away from it left
+    /// entry it was left from - its navigable's entry at the current step as
+    /// it is kept (`storeKeptPage`), or the entry a traversal away from it left
     /// (`restoreFromBfcache`). 0 when not known. Shown again at another entry
     /// of its document state, it takes that entry's URL and state.
     latest_entry_id: u64 = 0,
@@ -9789,12 +9789,15 @@ fn storeKeptPage(integration: *IFrameIntegration, kept_in: KeptDocument, realm: 
     kept.parked = .empty;
     const history = bc.joint_history;
     const state = if (history) |h| h.documentStateOf(@ptrCast(kept.document)) else null;
-    // Left by a navigation, the page's latest entry is its navigable's
-    // listed current entry still - not its active one, which is the
-    // navigation's new pending entry by now (JointHistory.activeEntry).
+    // Left by a navigation, the page's latest entry is its navigable's entry
+    // at the current step still: the navigation's own step is being applied
+    // ("apply the push/replace history step" runs as the new document
+    // commits), so its new entry is already listed, and the active and
+    // listed current entries are that one (JointHistory.activeEntry,
+    // listedCurrentEntry); the current step moves only once it is applied.
     if (record.latest_entry_id == 0) {
-        if (history) |h| if (h.listedCurrentEntry(bc.id)) |current| {
-            record.latest_entry_id = current.id;
+        if (history) |h| if (h.entryAt(bc.id, h.current_step)) |left| {
+            record.latest_entry_id = left.id;
         };
     }
     const page: dom_module.bfcache.KeptPage = .{
