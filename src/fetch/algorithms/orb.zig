@@ -31,9 +31,10 @@
 //! - WebKit ships no ORB.
 //! Crane does what the PR says, as Gecko does: Chromium's fail-open lets a
 //! mislabeled HTML, JSON or text response through ([ruling orb1-2]). Two
-//! departures, each stated at its step: step 15 reads at most
-//! `whole_body_cap` bytes, and a driver with no parser (an engine adapter
-//! without parseTextAsScript) answers step 15 "allowed".
+//! departures, each stated at its step: step 9 recognises AVIF and JPEG XL
+//! as images, as Gecko does; step 15 reads at most `whole_body_cap` bytes;
+//! and a driver with no parser (an engine adapter without
+//! parseTextAsScript) answers step 15 "allowed".
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -178,7 +179,17 @@ pub fn checkFirstBytes(allocator: Allocator, request: *const InternalRequest, re
     }
     // 9. If the image type pattern matching algorithm given bytes does not
     //    return undefined, then return true.
-    if (mimesniff.pattern_matching.matchImageTypePattern(first) != null) return .allowed;
+    //    STATED DEVIATION ([ruling orb1-8], docs/deviations.md): AVIF and
+    //    JPEG XL are images here too (`isAvifOrJxl`). MIME Sniffing's image
+    //    patterns know neither, so the PR as written blocks every
+    //    cross-origin AVIF or JPEG XL image at step 14 - the PR lists it open
+    //    (annevk/orb#3, "future image types"). Gecko's image sniffer, which is
+    //    its ORB's step 9, recognises both (image/imgLoader.cpp at
+    //    804a1eeec5, imgLoader::GetMimeTypeFromContent, through
+    //    nsHttpChannel::DisableIsOpaqueResponseAllowedAfterSniffCheck);
+    //    Chromium drops step 14 and allows every image/* (orb_impl.cc); WebKit
+    //    has no ORB. Image CDNs serve AVIF across origins on real pages.
+    if (mimesniff.pattern_matching.matchImageTypePattern(first) != null or isAvifOrJxl(first)) return .allowed;
     // 10. If request's no-cors media request state is not "none", then return
     //     false.
     if (request.no_cors_media_request_state != .none) return .blocked;
@@ -257,6 +268,31 @@ pub fn checkWhole(allocator: Allocator, request: *const InternalRequest, respons
     }
     // Step 15, its steps 1-5: a null body is the empty byte sequence.
     return checkWholeBody(allocator, request, response, if (bytes.len > whole_body_cap) null else bytes, parser);
+}
+
+/// Gecko's AVIF and JPEG XL image signatures (image/imgLoader.cpp
+/// GetMimeTypeFromContent, reproduced): an ISO BMFF `ftyp` box whose major
+/// brand or one of its compatible brands is "avif" or "avis" (its
+/// nsMediaSniffer MatchesMP4 answering image/avif); a JPEG XL codestream (FF
+/// 0A) or the JPEG XL container's 12-byte signature box.
+fn isAvifOrJxl(bytes: []const u8) bool {
+    if (std.mem.startsWith(u8, bytes, "\xff\x0a")) return true;
+    if (std.mem.startsWith(u8, bytes, "\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a")) return true;
+    // The ftyp box: its size (big-endian), "ftyp", the major brand, the minor
+    // version, then compatible brands to the box's end.
+    if (bytes.len < 16 or !std.mem.eql(u8, bytes[4..8], "ftyp")) return false;
+    const box_size = std.mem.readInt(u32, bytes[0..4], .big);
+    if (box_size < 16 or box_size > bytes.len or box_size % 4 != 0) return false;
+    if (isAvifBrand(bytes[8..12])) return true;
+    var at: usize = 16;
+    while (at + 4 <= box_size) : (at += 4) {
+        if (isAvifBrand(bytes[at..][0..4])) return true;
+    }
+    return false;
+}
+
+fn isAvifBrand(brand: []const u8) bool {
+    return std.mem.eql(u8, brand, "avif") or std.mem.eql(u8, brand, "avis");
 }
 
 // =============================================================================

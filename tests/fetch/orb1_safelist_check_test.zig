@@ -156,6 +156,28 @@ test "orb1 safelist steps 8-9: sniffed audio, video and images are allowed whate
     try expectWhole(404, &.{.{ "Content-Type", "text/html" }}, png, false, true, 0);
 }
 
+test "orb1 safelist step 9 (stated deviation): AVIF and JPEG XL images sniff as images, as Gecko's image sniffer has them" {
+    // An ftyp box whose major or a compatible brand is avif or avis.
+    const avif_major = "\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf";
+    const avif_compatible = "\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00mif1avismiaf";
+    // JPEG XL: a bare codestream, and the container.
+    const jxl_codestream = "\xff\x0a\xfa\x7f";
+    const jxl_container = "\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a\x00\x00\x00\x14ftypjxl ";
+    for ([_][]const u8{ avif_major, avif_compatible, jxl_codestream, jxl_container }) |bytes| {
+        try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, bytes, false, true, 0);
+        try expectWhole(200, &.{.{ "Content-Type", "text/html" }}, bytes, false, true, 0);
+    }
+    // An HTML or JSON body labeled image/avif is still blocked.
+    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, html, false, false, 0);
+    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "{\"a\": 1}", false, false, 0);
+    // An MP4 that is not AVIF is no image (and labeled image/*, blocked).
+    const mp4_not_avif = "\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isomiso2";
+    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, mp4_not_avif ++ "", false, false, 0);
+    // A box size past the bytes, or one too small, is no AVIF.
+    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "\x00\x00\x01\x00ftypavif", false, false, 0);
+    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "\x00\x00\x00\x04ftypavif", false, false, 0);
+}
+
 test "orb1 safelist step 8.1: a media element's first request must answer 200 or 206 to be allowed as media" {
     var case = try Case.init(404, &.{.{ "Content-Type", "application/octet-stream" }});
     defer case.deinit();
