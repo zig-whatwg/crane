@@ -10308,6 +10308,12 @@ fn popupWindowEnded(scope: *runtime.BrowserScope, browsing_context_ptr: *anyopaq
     }
 }
 
+/// The realm of `bc`'s active window: its active document's.
+fn activeWindowRealm(bc: *html_core.BrowsingContext) ?runtime.Context {
+    const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
+    return window.ctx;
+}
+
 /// dom.auxiliary_navigables: window.open()'s new navigable - an auxiliary
 /// browsing context opened by `opener_bc_ptr`, whose context, Window and
 /// initial about:blank document are made exactly as an iframe's are, minus
@@ -10324,11 +10330,20 @@ fn createAuxiliaryNavigable(
     first_url: []const u8,
 ) ?dom_module.auxiliary_navigables.Created {
     const opener_bc: *html_core.BrowsingContext = @ptrCast(@alignCast(opener_bc_ptr));
-    // The entry global's realm, whose script called open(), is the new
-    // realm's creator - its window operations, agent and Browser - and no
-    // more: the popup is its Browser's (dom.auxiliary_navigables.Popups),
-    // and no realm's end ends its realm (WindowRealmOptions.auxiliary).
-    const opener_realm = engine.entryRealm() orelse return null;
+    // The new realm's creator - its window operations, agent and Browser -
+    // and no more: the popup is its Browser's (dom.auxiliary_navigables.
+    // Popups), and no realm's end ends its realm (WindowRealmOptions.
+    // auxiliary). The entry global's realm, whose script called open() or
+    // activated the link; with no script running - a link or a form the user
+    // activated (WebDriver's and CDP's input), "the rules for choosing a
+    // navigable" step 8 run for the link's own navigable - the opener
+    // browsing context's active window's realm: the creator is that
+    // context's active document ("create a new auxiliary browsing context
+    // and document" step 4). It read the entry realm alone, which outside
+    // script was the Browser's first page only while that stayed entered
+    // for its life; a user's click in a host tab or a popup opened nothing
+    // (lane bfh1, tests/html/bfh1_host_click_popup_test.zig).
+    const opener_realm = engine.entryRealm() orelse activeWindowRealm(opener_bc) orelse return null;
     // "Create a new auxiliary browsing context and document" step 4: its
     // creator is the opener's active document, and "create a new browsing
     // context and document" step 5.1 sets creatorOrigin to that DOCUMENT's
