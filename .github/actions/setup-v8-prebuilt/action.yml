@@ -19,7 +19,7 @@ inputs:
   repo:
     description: 'GitHub repository hosting the prebuilt V8 release'
     required: false
-    default: 'zig-whatwg/crane'
+    default: 'crane-casa/crane'
 
 outputs:
   v8-dir:

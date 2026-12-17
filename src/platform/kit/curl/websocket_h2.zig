@@ -1,7 +1,7 @@
 //! A WebSocket over HTTP/2 (RFC 8441), the client side, for kit/curl's
 //! WebSocket transport: an nghttp2 client session on a connection curl made
 //! and handed over raw (CURLOPT_CONNECT_ONLY with ALPN "h2" - the
-//! zig-whatwg/curl fork leaves such a connection without curl's own HTTP/2
+//! crane-casa/curl fork leaves such a connection without curl's own HTTP/2
 //! layer), with one extended CONNECT stream whose DATA frames carry the
 //! WebSocket Protocol's bytes (websocket_frames.zig) "as if it were the TCP
 //! connection" (RFC 8441 section 5).
@@ -86,7 +86,7 @@ pub const Session = struct {
         const self = try allocator.create(Session);
         errdefer allocator.destroy(self);
         // The CONNECT's HEADERS frame carries its priority, as Chrome's does
-        // (the zig-whatwg/nghttp2 fork's option; `connect`).
+        // (the crane-casa/nghttp2 fork's option; `connect`).
         var option: ?*ng.Option = null;
         if (ng.nghttp2_option_new(&option) != 0) return error.OutOfMemory;
         defer ng.nghttp2_option_del(option.?);

@@ -694,9 +694,13 @@ pub fn percent(ratio: f64) u64 {
 // Writing
 // ============================================================================
 
+/// The published site's URL, ending in '/' (the WPT site's, which this page
+/// joins): `--site-url` replaces it.
+pub const default_site_url = "https://crane-casa.github.io/crane/";
+
 pub const Options = struct {
     /// The site's URL, ending in '/': og:url and og:image are absolute.
-    site_url: []const u8 = "https://zig-whatwg.github.io/crane/",
+    site_url: []const u8 = default_site_url,
     /// How the page reaches the WPT site's stylesheet and fonts.
     assets: []const u8 = "../",
     /// The page's own path below `site_url` (canonical, og:url, og:image):
@@ -3148,7 +3152,7 @@ test "the page: headline in the HTML, social metadata, the card, every engine na
     const page = out.index_html;
     try testing.expect(std.mem.indexOf(u8, page, "<title>Crane performance: round 0</title>") != null);
     try testing.expect(std.mem.indexOf(u8, page, "<meta name=\"twitter:card\" content=\"summary_large_image\">") != null);
-    try testing.expect(std.mem.indexOf(u8, page, "<meta property=\"og:image\" content=\"https://zig-whatwg.github.io/crane/performance/card.png?v=") != null);
+    try testing.expect(std.mem.indexOf(u8, page, "<meta property=\"og:image\" content=\"https://crane-casa.github.io/crane/performance/card.png?v=") != null);
     try testing.expect(std.mem.indexOf(u8, page, "200% of Chrome's time and 25% of its memory") != null);
     try testing.expect(std.mem.indexOf(u8, page, "unsupported") != null);
     try testing.expect(std.mem.indexOf(u8, page, "no TextDecoderStream") != null);

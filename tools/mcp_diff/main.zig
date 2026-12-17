@@ -205,8 +205,8 @@ pub const tool_catalog = [_]CatalogEntry{
     .{ .name = "list_3p_developer_tools", .category = "thirdParty" },
     .{ .name = "execute_3p_developer_tool", .category = "thirdParty" },
     // WebMCP (2)
-    .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - WebMCP is milestone 0.2 (zig-whatwg/crane#55)." },
-    .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - WebMCP is milestone 0.2 (zig-whatwg/crane#55)." },
+    .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - WebMCP is milestone 0.2 (crane-casa/crane#55)." },
+    .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - WebMCP is milestone 0.2 (crane-casa/crane#55)." },
     // WebAuthn (1)
     .{ .name = "configure_webauthn", .category = "webauthn" },
     // Extensions (5) - Chrome product
@@ -1209,12 +1209,12 @@ test "the repository's cases file is well formed" {
 
 test "a tool not implemented names the public issue that tracks it, never a lane" {
     // The reason is published (results.json, the results site's MCP page):
-    // WebMCP is milestone 0.2, zig-whatwg/crane#55 (moved 2026-12-01).
+    // WebMCP is milestone 0.2, crane-casa/crane#55 (moved 2026-12-01).
     var not_implemented: usize = 0;
     for (tool_catalog) |entry| {
         if ((entry.fixed orelse continue) != .not_implemented) continue;
         not_implemented += 1;
-        try std.testing.expect(std.mem.indexOf(u8, entry.reason, "zig-whatwg/crane#55") != null);
+        try std.testing.expect(std.mem.indexOf(u8, entry.reason, "crane-casa/crane#55") != null);
         try std.testing.expect(std.mem.indexOf(u8, entry.reason, "lane ") == null);
     }
     try std.testing.expectEqual(@as(usize, 2), not_implemented);
@@ -1244,7 +1244,7 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     try std.testing.expectEqual(@as(usize, 0), res.summary.tools_differs);
     try std.testing.expectEqual(@as(usize, 7), res.summary.tools_needs_renderer);
     try std.testing.expectEqual(@as(usize, 10), res.summary.tools_chrome_only);
-    // The two WebMCP tools: WebMCP is milestone 0.2 (zig-whatwg/crane#55).
+    // The two WebMCP tools: WebMCP is milestone 0.2 (crane-casa/crane#55).
     try std.testing.expectEqual(@as(usize, 2), res.summary.tools_not_implemented);
 
     var out: Io.Writer.Allocating = .init(arena);

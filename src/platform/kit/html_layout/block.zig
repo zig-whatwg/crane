@@ -2,10 +2,15 @@
 //! (CSS 2 8.3.1, 9.4.1, 10.3.3, 10.4, 10.6.3, 10.7; CSS Sizing 3 3.1-3.3,
 //! 5; CSS Box 4), and shrink-to-fit widths (CSS 2 10.3.5, 10.3.7, 10.3.9).
 //!
-//! Positions are relative while laying out: a box's x and y are its border
-//! box's offsets from the content box of the box it is laid out in (its
-//! block container, or for a box in line boxes the block container of the
-//! inline formatting context). `place` makes them absolute afterwards.
+//! Positions are relative: a box's x and y are its border box's offsets from
+//! the content box of the box it is laid out in (its block container, or for
+//! a box in line boxes the block container of the inline formatting
+//! context), and stay so (box_tree.Tree.absolute resolves them on read).
+//!
+//! A box keeps what it was last laid out in (box_tree.Cache): laid out again
+//! in the same, with nothing in its subtree changed, it answers what it
+//! answered (`cacheHit`; GitHub #547), so a relayout of a parent walks its
+//! children, not their subtrees.
 //!
 //! Margin collapsing (8.3.1) is carried as margin struts - the largest
 //! positive and the most negative adjoining margins (8.3.1's final rule) -
@@ -25,6 +30,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const box_tree = @import("box_tree.zig");
+const source_mod = @import("source.zig");
 const style_mod = @import("style.zig");
 const replaced = @import("replaced.zig");
 const inline_layout = @import("inline.zig");
@@ -41,27 +47,14 @@ const right = style_mod.right;
 const bottom = style_mod.bottom;
 const left = style_mod.left;
 
-pub const Strut = struct {
-    positive: f64 = 0,
-    negative: f64 = 0,
-
-    pub fn of(margin: f64) Strut {
-        return if (margin >= 0) .{ .positive = margin } else .{ .negative = margin };
-    }
-
-    pub fn join(self: Strut, other: Strut) Strut {
-        return .{ .positive = @max(self.positive, other.positive), .negative = @min(self.negative, other.negative) };
-    }
-
-    /// The collapsed margin (8.3.1): the largest positive less the most
-    /// negative's absolute value.
-    pub fn sum(self: Strut) f64 {
-        return self.positive + self.negative;
-    }
-};
+pub const Strut = box_tree.Strut;
+pub const Result = box_tree.Result;
+pub const WidthMode = box_tree.WidthMode;
 
 pub const Context = struct {
     tree: *Tree,
+    /// What text boxes are read through (box_tree.textOf).
+    reader: source_mod.Reader,
     /// The Browser's general allocator: what outlives one formatting
     /// context - the tree's lists (box_tree.Tree), a block formatting
     /// context's floats, the positioned queue.
@@ -71,9 +64,6 @@ pub const Context = struct {
     scratch: *Scratch,
     viewport: platform.Size,
     quirks: platform.QuirksMode,
-    /// Absolutely positioned boxes, laid out once their containing blocks
-    /// are placed.
-    positioned: std.ArrayList(Positioned) = .empty,
 };
 
 /// The working memory of a layout pass's formatting contexts: one arena per
@@ -109,6 +99,13 @@ pub const Scratch = struct {
         self.* = .init(self.allocator);
     }
 
+    /// Between passes (DocumentLayout keeps its Scratch): each depth's
+    /// arena keeps at most `limit` bytes - enough for the next pass's small
+    /// contexts, little for a document that waits.
+    pub fn trim(self: *Scratch, limit: usize) void {
+        for (self.levels.items) |arena| _ = arena.reset(.{ .retain_with_limit = limit });
+    }
+
     /// The arena of the next depth, for one formatting context or
     /// measurement: `leave` it when that is done (LIFO, as the contexts
     /// nest).
@@ -137,16 +134,6 @@ pub const Scratch = struct {
             self.scratch.depth -= 1;
         }
     };
-};
-
-/// An absolutely positioned box and its static position (CSS 2 10.3.7):
-/// where its top-left margin edge would have been in the flow, relative to
-/// `origin_box`'s content box (laid out, not yet placed).
-pub const Positioned = struct {
-    box: Index,
-    origin_box: Index,
-    static_x: f64,
-    static_y: f64,
 };
 
 /// What a containing block offers a box laid out in it.
@@ -249,14 +236,6 @@ pub const FloatContext = struct {
     }
 };
 
-pub const Result = struct {
-    /// Margins collapsing at the box's top and bottom edges.
-    top: Strut = .{},
-    bottom: Strut = .{},
-    /// Top and bottom adjoin: the box collapses through (8.3.1).
-    collapses_through: bool = false,
-};
-
 /// The direction of `box`'s containing block (its parent box's; the root's
 /// is ltr).
 fn containerDirection(tree: *const Tree, box: *const Box) LayoutStyle.Direction {
@@ -300,48 +279,95 @@ pub fn establishesBfc(tree: *const Tree, box: *const Box) bool {
 }
 
 /// Lay out the document from its root box (the initial containing block is
-/// the viewport: CSS 2 10.1), then place every box.
+/// the viewport: CSS 2 10.1), then its positioned boxes.
 pub fn layoutDocument(ctx: *Context) Allocator.Error!void {
+    if (ctx.tree.root == box_tree.none) return;
+    try layoutRoot(ctx);
+    try layoutPositioned(ctx);
+}
+
+/// Lay out the root box in the initial containing block.
+pub fn layoutRoot(ctx: *Context) Allocator.Error!void {
     const tree = ctx.tree;
     const root = tree.root;
-    if (root == box_tree.none) return;
     const available: Available = .{ .width = ctx.viewport.width, .height = ctx.viewport.height, .quirk_height = ctx.viewport.height };
     _ = try layoutBlockLevel(ctx, root, available, .normal);
     const box = tree.get(root);
     // The root's margins do not collapse (8.3.1).
     box.x = box.margin[left];
     box.y = box.margin[top];
-    place(tree, root, 0, 0);
-    try layoutPositioned(ctx);
 }
 
-pub const WidthMode = enum {
-    /// In-flow block-level: auto fills the containing block (10.3.3).
-    normal,
-    /// Floats, atomic inlines and absolutely positioned boxes: auto is
-    /// shrink-to-fit (10.3.5, 10.3.7, 10.3.9).
-    shrink,
-};
+/// Whether box `index`, laid out before, may answer what it answered: its
+/// subtree unchanged (no `needs_layout` in it reached it: incremental.zig
+/// marks the changed box and lays out from there up), offered the same, and
+/// not reading what a parent's floats or a quirk would change.
+fn cacheHit(ctx: *const Context, index: Index, available: Available, mode: WidthMode) bool {
+    const box = ctx.tree.get(index);
+    if (!box.flags.laid_out or box.flags.needs_layout) return false;
+    if (box.flags.mode_shrink != (mode == .shrink)) return false;
+    const cache = &box.cache;
+    if (cache.width != available.width) return false;
+    if (!sameOptional(cache.height, available.height)) return false;
+    if (ctx.quirks == .quirks) {
+        if (!sameOptional(cache.quirk_height, available.quirk_height)) return false;
+        // Quirks Mode 3.7: the body's fill reads its parent's frame.
+        if (box.html_role == .body) return false;
+    }
+    // A box in its parent's formatting context, beside floats or placing
+    // some: where they are moves it.
+    if (available.floats) |floats| if (!establishesBfc(ctx.tree, box)) {
+        if (floats.items.items.len > 0 or box.flags.placed_floats or box.flags.beside_floats) return false;
+    };
+    return true;
+}
+
+/// `cacheHit` for an in-flow block child offered its parent's room in a
+/// context with no floats (the caller checked): the same answer, with no
+/// formatting-context test - a box that met no floats and placed none reads
+/// none.
+inline fn quickHit(ctx: *const Context, box: *const Box, available: Available) bool {
+    const flags = box.flags;
+    if (!flags.laid_out or flags.needs_layout or flags.mode_shrink or flags.placed_floats or flags.beside_floats) return false;
+    if (ctx.quirks == .quirks) return false;
+    return box.cache.width == available.width and sameOptional(box.cache.height, available.height);
+}
+
+fn sameOptional(stored: f64, offered: ?f64) bool {
+    const value = offered orelse return std.math.isNan(stored);
+    return !std.math.isNan(stored) and stored == value;
+}
+
+fn optional(value: ?f64) f64 {
+    return value orelse std.math.nan(f64);
+}
 
 /// Lay out block-level (or atomic) box `index` in `available`: its used
 /// width, margins, borders, paddings, its contents and its height.
 pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode: WidthMode) Allocator.Error!Result {
     const tree = ctx.tree;
+    if (cacheHit(ctx, index, available, mode)) return tree.get(index).result();
+    tree.layouts += 1;
     const box = tree.get(index);
+    // A block-level or atomic box has no fragments: an inline box an
+    // earlier layout gave some is a block now (block-in-inline).
+    tree.fragment_garbage += box.fragment_count;
+    box.fragment_count = 0;
     const style = box.style;
     const cb_width = available.width;
-    box.border = style.border;
+    const border = box.border();
     box.padding = style_mod.paddings(style, cb_width);
     const margins = style_mod.margins(style, cb_width);
-    const extra_h = style_mod.sizingExtra(style, box.padding, box.border, true);
-    const extra_v = style_mod.sizingExtra(style, box.padding, box.border, false);
-    const frame_h = box.padding[left] + box.padding[right] + box.border[left] + box.border[right];
-    const frame_v = box.padding[top] + box.padding[bottom] + box.border[top] + box.border[bottom];
+    const extra_h = style_mod.sizingExtra(style, box.padding, border, true);
+    const extra_v = style_mod.sizingExtra(style, box.padding, border, false);
+    const frame_h = box.padding[left] + box.padding[right] + border[left] + border[right];
+    const frame_v = box.padding[top] + box.padding[bottom] + border[top] + border[bottom];
+    box.flags.shrink = false;
 
     var content_width: f64 = undefined;
     var replaced_height: ?f64 = null;
     if (box.replaced != .no) {
-        const size = replaced.contentSize(box, cb_width, available.height, extra_h, extra_v, mode == .normal);
+        const size = replaced.contentSize(box, tree.naturals.get(index), cb_width, available.height, extra_h, extra_v, mode == .normal);
         content_width = size[0];
         replaced_height = size[1];
     } else if (style_mod.contentSize(style, style.width, cb_width, extra_h)) |w| {
@@ -362,6 +388,12 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
                 else => fill,
             },
             .shrink => try shrinkToFit(ctx, index, fill, .fit_content),
+        };
+        // From its content: a change inside it may change its width
+        // (incremental.zig lays it out again).
+        box.flags.shrink = width_mode == .shrink or switch (style.width.kind) {
+            .min_content, .max_content, .fit_content => true,
+            else => false,
         };
         content_width = style_mod.clamp(content_width, style.min_width, style.max_width, cb_width, extra_h);
     }
@@ -400,13 +432,14 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     var own_floats: FloatContext = .{};
     defer own_floats.deinit(ctx.allocator);
     const shares = !bfc and available.floats != null;
+    const floats_before = if (shares) available.floats.?.items.items.len else 0;
     const definite_height = if (specified_height orelse ratio_height) |h| style_mod.clamp(h, style.min_height, style.max_height, height_basis, extra_v) else null;
     const child_available: Available = .{
         .width = content_width,
         .height = definite_height,
         .floats = if (shares) available.floats else &own_floats,
-        .bfc_x = if (shares) available.bfc_x + box.margin[left] + box.border[left] + box.padding[left] else 0,
-        .bfc_y = if (shares) available.bfc_y + box.border[top] + box.padding[top] else 0,
+        .bfc_x = if (shares) available.bfc_x + box.margin[left] + border[left] + box.padding[left] else 0,
+        .bfc_y = if (shares) available.bfc_y + border[top] + box.padding[top] else 0,
         // Quirks Mode 3.5 steps 3-5: a height that is not auto ends the
         // walk here; an auto-height block container passes its own
         // ancestor's on; anything else (absolutely positioned, not a block
@@ -416,8 +449,8 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
 
     var result: Result = .{ .top = Strut.of(box.margin[top]), .bottom = Strut.of(box.margin[bottom]) };
     var content_height: f64 = 0;
-    const top_separated = bfc or box.border[top] > 0 or box.padding[top] > 0 or box.replaced != .no;
-    const bottom_separated = bfc or box.border[bottom] > 0 or box.padding[bottom] > 0 or specified_height != null or box.replaced != .no or style_mod.resolveOr(style.min_height, available.height, 0) > 0;
+    const top_separated = bfc or border[top] > 0 or box.padding[top] > 0 or box.replaced != .no;
+    const bottom_separated = bfc or border[bottom] > 0 or box.padding[bottom] > 0 or specified_height != null or box.replaced != .no or style_mod.resolveOr(style.min_height, available.height, 0) > 0;
     // CSS 2 8.3.1: a box collapses through - its own top and bottom margins
     // adjoin - when it establishes no formatting context, has zero
     // min-height, a zero or auto height, no border or padding and no in-flow
@@ -425,14 +458,14 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     // last child's bottom margin adjoining the box's (bottom_separated).
     const zero_height = (specified_height orelse 0) == 0 and style_mod.resolveOr(style.min_height, available.height, 0) <= 0;
     const may_collapse_through = !top_separated and zero_height and frame_v == 0;
-    box.baseline = null;
+    box.baseline = std.math.nan(f64);
 
     if (box.replaced != .no) {
         content_height = replaced_height.?;
     } else if (hasOnlyInlineChildren(tree, index)) {
         const lines = try inline_layout.layout(ctx, index, content_width, child_available);
         content_height = lines.height;
-        if (lines.first_baseline) |b| box.baseline = box.border[top] + box.padding[top] + b;
+        if (lines.first_baseline) |b| box.baseline = border[top] + box.padding[top] + b;
         if (!lines.has_lines and style.line_if_empty) {
             // An empty editing host keeps one line, the strut's (its
             // out-of-flow children are no content): Blink's
@@ -442,7 +475,7 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
             const line_height = style_mod.lineHeight(style, font);
             content_height = line_height;
             const half_leading = (line_height - (font.ascent() + font.descent())) / 2;
-            box.baseline = box.border[top] + box.padding[top] + half_leading + font.ascent();
+            box.baseline = border[top] + box.padding[top] + half_leading + font.ascent();
         } else if (lines.height <= 0 and !lines.has_lines and may_collapse_through) {
             // Line boxes separate the top margin from the bottom one; with
             // none (or only zero-height ones: CSS 2 9.4.2) the box may
@@ -463,8 +496,7 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
             result.collapses_through = true;
             result.bottom = result.bottom.join(result.top);
         }
-        box.baseline = flow.first_baseline;
-        if (box.baseline) |b| box.baseline = b + box.border[top] + box.padding[top];
+        box.baseline = if (flow.first_baseline) |b| b + border[top] + box.padding[top] else std.math.nan(f64);
     }
     // CSS 2 10.6.7: a formatting context root's auto height contains its
     // floats.
@@ -476,7 +508,7 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     // height (CSS Sizing 4 5.1), else 0.
     if (style.size_containment == .size and box.replaced == .no) {
         content_height = @max(0, style.contain_intrinsic_height);
-        box.baseline = null;
+        box.baseline = std.math.nan(f64);
     }
     if (specified_height) |h| content_height = h;
     if (ratio_height) |h| content_height = @max(content_height, h);
@@ -486,7 +518,15 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     if (quirkFill(ctx, index, available)) |fill| content_height = @max(content_height, fill - frame_v);
     box.height = content_height + frame_v;
     if (box.height > 0 or frame_v > 0) result.collapses_through = false;
-    box.laid_out = true;
+    box.flags.placed_floats = shares and available.floats.?.items.items.len > floats_before;
+    box.flags.beside_floats = shares and floats_before > 0;
+    box.flags.bfc_floats = bfc and own_floats.items.items.len > 0;
+    box.flags.laid_out = true;
+    box.flags.needs_layout = false;
+    box.flags.overflow_valid = false;
+    box.flags.mode_shrink = mode == .shrink;
+    box.flags.collapses_through = result.collapses_through;
+    box.cache = .{ .width = available.width, .height = optional(available.height), .quirk_height = optional(available.quirk_height), .top = result.top, .bottom = result.bottom };
     return result;
 }
 
@@ -539,7 +579,8 @@ fn quirkFill(ctx: *const Context, index: Index, available: Available) ?f64 {
             // them - the root's, which is its own quirk's fill, else its
             // definite height; 3. the caller's max.
             const parent = tree.get(box.parent);
-            const parent_frame = parent.padding[top] + parent.padding[bottom] + parent.border[top] + parent.border[bottom];
+            const parent_border = parent.border();
+            const parent_frame = parent.padding[top] + parent.padding[bottom] + parent_border[top] + parent_border[bottom];
             const parent_content = if (rootFill(ctx, parent)) |fill| fill - parent_frame else available.height orelse return null;
             return parent_content - box.margin[top] - box.margin[bottom];
         },
@@ -590,21 +631,45 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
             try layoutOutOfFlow(ctx, child, index, available, cursor + pending.sum());
             continue;
         }
-        // The child's border-box top as its margins would put it, for the
-        // floats beside it (its own collapse may move it later).
-        const estimated = cursor + pending.join(Strut.of(style_mod.resolveOr(c.style.margin[top], available.width, 0))).sum();
-        var child_available = available;
-        child_available.bfc_y = available.bfc_y + estimated;
-        // CSS 2 9.5: a box that establishes a formatting context does not
-        // overlap the floats beside it: its room shrinks to the band.
         var shift: f64 = 0;
-        if (available.floats) |floats| if (floats.items.items.len > 0 and establishesBfc(tree, c)) {
-            const l, const r = floats.band(child_available.bfc_y, child_available.bfc_y + 1, available.bfc_x, available.bfc_x + available.width);
-            shift = l - available.bfc_x;
-            child_available.width = @max(0, r - l);
-            child_available.bfc_x = l;
+        // A child that did not change, offered what it was offered, with no
+        // float in its context: what it answered (cacheHit's test, the
+        // common case of a parent laid out again around one changed child -
+        // a thousand siblings' worth per read in layout.thrash-1000).
+        const no_floats = if (available.floats) |floats| floats.items.items.len == 0 else true;
+        const hit = no_floats and quickHit(ctx, c, available);
+        // Its place alone when nothing collapses or trims around it: below
+        // the content so far and the margins pending, as the general steps
+        // below would put it.
+        if (hit and !at_top and !trimming_start and !c.flags.collapses_through and c.style.clear == .none) {
+            const own_top = c.cache.top;
+            c.x = c.margin[left];
+            c.y = cursor + pending.join(own_top).sum();
+            trailing_through.clearRetainingCapacity();
+            if (first_baseline == null) {
+                if (c.baselineOrNull()) |b| first_baseline = c.y + b;
+            }
+            collapses_through = false;
+            cursor = c.y + c.height;
+            pending = c.cache.bottom;
+            continue;
+        }
+        var r = if (hit) c.result() else blk: {
+            // The child's border-box top as its margins would put it, for
+            // the floats beside it (its own collapse may move it later).
+            const estimated = cursor + pending.join(Strut.of(style_mod.resolveOr(c.style.margin[top], available.width, 0))).sum();
+            var child_available = available;
+            child_available.bfc_y = available.bfc_y + estimated;
+            // CSS 2 9.5: a box that establishes a formatting context does
+            // not overlap the floats beside it: its room shrinks to the band.
+            if (available.floats) |floats| if (floats.items.items.len > 0 and establishesBfc(tree, c)) {
+                const l, const r = floats.band(child_available.bfc_y, child_available.bfc_y + 1, available.bfc_x, available.bfc_x + available.width);
+                shift = l - available.bfc_x;
+                child_available.width = @max(0, r - l);
+                child_available.bfc_x = l;
+            };
+            break :blk try layoutBlockLevel(ctx, child, child_available, .normal);
         };
-        var r = try layoutBlockLevel(ctx, child, child_available, .normal);
         // CSS Box 4 3.3.1 margin-trim: block-start discards the first
         // block-level child's block-start margin and every margin collapsed
         // with it - its strut; a self-collapsing child's bottom collapses
@@ -652,7 +717,7 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
             cb.y = cursor + pending.join(r.top).sum();
         }
         if (first_baseline == null) {
-            if (cb.baseline) |b| first_baseline = cb.y + b;
+            if (cb.baselineOrNull()) |b| first_baseline = cb.y + b;
         }
         at_top = false;
         collapses_through = false;
@@ -683,7 +748,7 @@ pub fn layoutOutOfFlow(ctx: *Context, child: Index, parent: Index, available: Av
     switch (c.out_of_flow) {
         .no => {},
         .float_left, .float_right => try placeFloat(ctx, child, available, static_y),
-        .absolute, .fixed => try ctx.positioned.append(ctx.allocator, .{ .box = child, .origin_box = parent, .static_x = 0, .static_y = static_y }),
+        .absolute, .fixed => try recordStatic(ctx, child, .{ .origin_box = parent, .x = 0, .y = static_y }),
     }
 }
 
@@ -743,7 +808,7 @@ pub fn intrinsicContent(ctx: *Context, index: Index) Allocator.Error!Intrinsic {
     const tree = ctx.tree;
     const box = tree.get(index);
     if (box.replaced != .no) {
-        const size = replaced.contentSize(box, 0, null, 0, 0, false);
+        const size = replaced.contentSize(box, tree.naturals.get(index), 0, null, 0, 0, false);
         return .{ .min = size[0], .max = size[0] };
     }
     // CSS Contain 2 3.2, 3.3: under size or inline-size containment the
@@ -784,88 +849,129 @@ pub fn intrinsicOuter(ctx: *Context, index: Index) Allocator.Error!Intrinsic {
     return .{ .min = inner.min + frame + outer_margins, .max = inner.max + frame + outer_margins };
 }
 
-/// Make every position absolute: `index`'s relative x, y are offsets from
-/// the content box at (origin_x, origin_y).
-pub fn place(tree: *Tree, index: Index, origin_x: f64, origin_y: f64) void {
-    const box = tree.get(index);
-    box.x += origin_x;
-    box.y += origin_y;
-    for (tree.fragmentsOf(box)) |*rect| {
-        rect.x += origin_x;
-        rect.y += origin_y;
-    }
-    // A block container's or an atomic inline's children are laid out in
-    // its content box; an inline box's in its container's.
-    const inner_x, const inner_y = switch (box.kind) {
-        .inline_box, .text, .line_break => .{ origin_x, origin_y },
-        else => .{ box.x + box.border[left] + box.padding[left], box.y + box.border[top] + box.padding[top] },
-    };
-    var it = tree.children(index);
-    while (it.next()) |child| {
-        const c = tree.get(child);
-        // Absolutely positioned boxes are placed by layoutPositioned.
-        if (c.out_of_flow == .absolute or c.out_of_flow == .fixed) continue;
-        place(tree, child, inner_x, inner_y);
-    }
+/// Where positioned box `box` was met in its flow this pass (CSS 2 10.3.7's
+/// static position): its record (Tree.positioned) takes it.
+pub fn recordStatic(ctx: *Context, box: Index, static: box_tree.Static) Allocator.Error!void {
+    try ctx.tree.positioned.put(ctx.allocator, box, static);
 }
 
 /// CSS 2 10.3.7 and 10.6.4, simplified: each absolutely positioned box,
-/// after the flow is placed, in the padding box of its containing block -
+/// after the flow is laid out, in the padding box of its containing block -
 /// the nearest positioned ancestor, else the initial containing block
 /// (fixed: the viewport, which is the initial containing block until
-/// scrolling, phase 4).
-fn layoutPositioned(ctx: *Context) Allocator.Error!void {
+/// scrolling, phase 4) - at its static position where its insets are auto.
+/// Every positioned box of the document, each pass (a box whose containing
+/// block and content did not change answers from its cache and stays where
+/// it was), in rounds: a box once every positioned box it is in has been
+/// placed in an earlier round - whose layout may move the boxes it is placed
+/// from, or meet it for the first time - and by depth within a round. A box
+/// a pass placed before kept its static position, so a round never takes
+/// it before its positioned ancestors' layouts (the order a whole layout,
+/// which meets it only in their layouts, has).
+pub fn layoutPositioned(ctx: *Context) Allocator.Error!void {
     const tree = ctx.tree;
-    var i: usize = 0;
-    // Laying one out may queue more (its own positioned descendants).
-    while (i < ctx.positioned.items.len) : (i += 1) {
-        const entry = ctx.positioned.items[i];
-        const box = tree.get(entry.box);
-        var cb_x: f64 = 0;
-        var cb_y: f64 = 0;
-        var cb_w: f64 = ctx.viewport.width;
-        var cb_h: f64 = ctx.viewport.height;
-        if (box.out_of_flow == .absolute) {
-            var at = box.parent;
+    if (tree.positioned.count() == 0) return;
+    const Order = struct { depth: u32, box: Index };
+    var order: std.ArrayList(Order) = .empty;
+    defer order.deinit(ctx.allocator);
+    var placed: std.AutoHashMapUnmanaged(Index, void) = .empty;
+    defer placed.deinit(ctx.allocator);
+    while (true) {
+        order.clearRetainingCapacity();
+        var waiting = false;
+        for (tree.positioned.keys()) |box| {
+            if (placed.contains(box)) continue;
+            var depth: u32 = 0;
+            var ready = true;
+            var at = tree.get(box).parent;
             while (at != box_tree.none) : (at = tree.get(at).parent) {
+                depth += 1;
                 const a = tree.get(at);
-                if (a.style.position != .static and (a.kind != .inline_box)) {
-                    cb_x = a.x + a.border[left];
-                    cb_y = a.y + a.border[top];
-                    cb_w = a.width - a.border[left] - a.border[right];
-                    cb_h = a.height - a.border[top] - a.border[bottom];
-                    break;
-                }
+                if ((a.out_of_flow == .absolute or a.out_of_flow == .fixed) and !placed.contains(at)) ready = false;
+            }
+            if (!ready) {
+                waiting = true;
+                continue;
+            }
+            try order.append(ctx.allocator, .{ .depth = depth, .box = box });
+        }
+        // A box under a positioned one no layout met (none: every positioned
+        // box is recorded when its parent lays out) is placed as it is.
+        if (order.items.len == 0 and waiting) for (tree.positioned.keys()) |box| {
+            if (placed.contains(box)) continue;
+            var depth: u32 = 0;
+            var at = tree.get(box).parent;
+            while (at != box_tree.none) : (at = tree.get(at).parent) depth += 1;
+            try order.append(ctx.allocator, .{ .depth = depth, .box = box });
+        };
+        if (order.items.len == 0) return;
+        std.mem.sort(Order, order.items, {}, struct {
+            fn lessThan(_: void, a: Order, b: Order) bool {
+                if (a.depth != b.depth) return a.depth < b.depth;
+                return a.box < b.box;
+            }
+        }.lessThan);
+        for (order.items) |entry| {
+            try placed.put(ctx.allocator, entry.box, {});
+            try placePositioned(ctx, entry.box);
+        }
+    }
+}
+
+fn placePositioned(ctx: *Context, index: Index) Allocator.Error!void {
+    const tree = ctx.tree;
+    var cb_x: f64 = 0;
+    var cb_y: f64 = 0;
+    var cb_w: f64 = ctx.viewport.width;
+    var cb_h: f64 = ctx.viewport.height;
+    if (tree.get(index).out_of_flow == .absolute) {
+        var at = tree.get(index).parent;
+        while (at != box_tree.none) : (at = tree.get(at).parent) {
+            const a = tree.get(at);
+            if (a.style.position != .static and (a.kind != .inline_box)) {
+                const ax, const ay = tree.absolute(at);
+                const a_border = a.border();
+                cb_x = ax + a_border[left];
+                cb_y = ay + a_border[top];
+                cb_w = a.width - a_border[left] - a_border[right];
+                cb_h = a.height - a_border[top] - a_border[bottom];
+                break;
             }
         }
-        const style = box.style;
-        const inset_left = style_mod.resolve(style.inset[left], cb_w);
-        const inset_right = style_mod.resolve(style.inset[right], cb_w);
-        const inset_top = style_mod.resolve(style.inset[top], cb_h);
-        const inset_bottom = style_mod.resolve(style.inset[bottom], cb_h);
-        var available_width = cb_w;
-        if (inset_left != null and inset_right != null and style.width.kind == .auto) available_width = @max(0, cb_w - inset_left.? - inset_right.?);
-        _ = try layoutBlockLevel(ctx, entry.box, .{ .width = available_width, .height = cb_h }, .shrink);
-        if (inset_left != null and inset_right != null and style.width.kind == .auto) {
-            // Stretched between its insets.
-            const frame = box.margin[left] + box.margin[right];
-            const fill = @max(0, cb_w - inset_left.? - inset_right.? - frame);
-            if (fill > box.width) box.width = fill;
-        }
-        if (inset_top != null and inset_bottom != null and style.height.kind == .auto) {
-            const fill = @max(0, cb_h - inset_top.? - inset_bottom.? - box.margin[top] - box.margin[bottom]);
-            box.height = fill;
-        }
-        // The static position: where it was met in its parent's flow.
-        const origin = tree.get(entry.origin_box);
-        const static_x = origin.x + origin.border[left] + origin.padding[left] + entry.static_x;
-        const static_y = origin.y + origin.border[top] + origin.padding[top] + entry.static_y;
-        const x = if (inset_left) |l| cb_x + l + box.margin[left] else if (inset_right) |r| cb_x + cb_w - r - box.width - box.margin[right] else static_x + box.margin[left];
-        const y = if (inset_top) |t| cb_y + t + box.margin[top] else if (inset_bottom) |b| cb_y + cb_h - b - box.height - box.margin[bottom] else static_y + box.margin[top];
-        box.x = 0;
-        box.y = 0;
-        place(tree, entry.box, x, y);
     }
+    const box = tree.get(index);
+    const old = .{ box.x, box.y, box.width, box.height };
+    const style = box.style;
+    const inset_left = style_mod.resolve(style.inset[left], cb_w);
+    const inset_right = style_mod.resolve(style.inset[right], cb_w);
+    const inset_top = style_mod.resolve(style.inset[top], cb_h);
+    const inset_bottom = style_mod.resolve(style.inset[bottom], cb_h);
+    var available_width = cb_w;
+    if (inset_left != null and inset_right != null and style.width.kind == .auto) available_width = @max(0, cb_w - inset_left.? - inset_right.?);
+    _ = try layoutBlockLevel(ctx, index, .{ .width = available_width, .height = cb_h }, .shrink);
+    if (inset_left != null and inset_right != null and style.width.kind == .auto) {
+        // Stretched between its insets.
+        const frame = box.margin[left] + box.margin[right];
+        const fill = @max(0, cb_w - inset_left.? - inset_right.? - frame);
+        if (fill > box.width) box.width = fill;
+    }
+    if (inset_top != null and inset_bottom != null and style.height.kind == .auto) {
+        const fill = @max(0, cb_h - inset_top.? - inset_bottom.? - box.margin[top] - box.margin[bottom]);
+        box.height = fill;
+    }
+    // The static position: where it was met in its parent's flow.
+    const static = tree.positioned.get(index).?;
+    const origin_x, const origin_y = tree.contentOrigin(static.origin_box);
+    const static_x = origin_x + static.x;
+    const static_y = origin_y + static.y;
+    const x = if (inset_left) |l| cb_x + l + box.margin[left] else if (inset_right) |r| cb_x + cb_w - r - box.width - box.margin[right] else static_x + box.margin[left];
+    const y = if (inset_top) |t| cb_y + t + box.margin[top] else if (inset_bottom) |b| cb_y + cb_h - b - box.height - box.margin[bottom] else static_y + box.margin[top];
+    // Kept relative to its frame, as every box.
+    const frame_x, const frame_y = tree.contentOrigin(tree.frameOf(index));
+    box.x = x - frame_x;
+    box.y = y - frame_y;
+    const moved = old[0] != box.x or old[1] != box.y or old[2] != box.width or old[3] != box.height;
+    if (moved or !box.flags.overflow_valid) if (box.parent != box_tree.none) tree.invalidateOverflow(box.parent);
 }
 
 /// The font of a box's text: text_metrics' face for its style.

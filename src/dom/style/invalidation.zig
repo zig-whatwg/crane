@@ -112,6 +112,7 @@ const element_style = @import("element_style.zig");
 const hooks = @import("hooks.zig");
 const sheet_mod = @import("sheet.zig");
 const engine_mod = @import("engine.zig");
+const layout_source = @import("../layout_source.zig");
 
 /// Which elements besides the changed one a name's selectors can reach.
 pub const Relation = packed struct(u8) {
@@ -1259,6 +1260,10 @@ fn hasToken(list: []const u8, token: []const u8) bool {
 /// state to mark: the caller leaves the document's styles stale instead.
 fn invalidate(node: *NodeBase, subject_only: bool) bool {
     const element = node.registeredInstance() orelse return false;
+    // A laid-out document's layout reads the element's style again at its
+    // next read; what reaches no box (a colour) changes nothing there
+    // (GitHub #547). One bit test on a document never laid out.
+    layout_source.changedNode(node, .style);
     const state = element_style.existingOf(element) orelse return true;
     // Nothing cached: the next read resolves it anyway, and no update since
     // the last one that resolved everything has (see engine.recalculateStyles).
@@ -1965,6 +1970,9 @@ const DocumentWide = enum {
 /// False when the change cannot be handled here: every cached style is
 /// keyed again (StyleEngine.moveSlotVersion).
 pub fn slotAssignmentChanged(slot: *NodeBase, old: []const slot_helpers.NodeRef, new: []const slot_helpers.NodeRef) bool {
+    // The slot's flat-tree children changed: a laid-out document's layout
+    // generates its boxes again (GitHub #547).
+    layout_source.changedNode(slot, .tree);
     _ = styledDocument(slot) orelse return false;
     if (!invalidate(slot, !slot.is_shadow_host)) return false;
     for ([_][]const slot_helpers.NodeRef{ old, new }, [_][]const slot_helpers.NodeRef{ new, old }) |list, other| {
@@ -2235,6 +2243,9 @@ fn invalidatePositional(features: *Features, element: *NodeBase, relation: Relat
 /// animation on it starts there. False when its ancestors cannot be marked.
 fn markInserted(node: *NodeBase) bool {
     const element = node.registeredInstance() orelse return false;
+    // A laid-out document's layout reads its style again: an element moved
+    // keeps its boxes, which its new place may restyle (GitHub #547).
+    layout_source.changedNode(node, .style);
     // An element never styled carries no mark and gets no style state here
     // ([ruling stylerecalc1-18]): a control's first ElementStyle is its first
     // style (its style-state-created hook, read by
