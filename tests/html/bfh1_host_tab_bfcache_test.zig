@@ -198,3 +198,60 @@ test "closing one tab, or replacing the first page, leaves another tab's cached 
     try testing.expectEqual(realm_a, activeRealm(bc).?);
     try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
 }
+
+/// The document of /a, kept, is shown again at `entry`'s URL: the realm it
+/// had, pageshow persisted, and its location and URL the entry's (HTML
+/// "update document for history step application": the document's URL is
+/// the target entry's) - not the URL it was left at ([ruling bfh1-15]:
+/// Firefox 162 keeps that one; lane bfh1's probe,
+/// wpt-results/lanes/bfh1/evidence/cdp-restore-probe/result-entries-webdriver-3.txt).
+fn expectAShownAgain(fixture: *Fixture, bc: *html.BrowsingContext, realm_a: runtime.Context) !void {
+    try fixture.waitFor(bc, "/a.html");
+    try testing.expectEqual(realm_a, activeRealm(bc).?);
+    try expectIn(realm_a, "String(loads)", "1");
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
+    try expectIn(realm_a, "location.pathname + location.search + ' ' + new URL(document.URL).pathname + new URL(document.URL).search", "/a.html /a.html");
+}
+
+test "F1: a kept document is shown again at another entry of its document, with that entry's URL - history.go(-2) past the entry it was left from" {
+    // [ruling bfh1-14]: HTML's "apply the history step" reactivates the
+    // target entry's document - any entry of its document state - as Firefox
+    // 162 does; Chrome 157 ("ConflictingBrowsingInstance") and Safari 27.3
+    // load a new document there (lane bfh1's probes,
+    // wpt-results/lanes/bfh1/evidence/cdp-restore-probe/).
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const browser = fixture.browser;
+    const id = try browser.createTab(.{});
+    const bc = hostBrowsingContext(browser, id) orelse return error.NoSuchTraversable;
+    try browser.navigateTraversable(id, "http://bfh1.test/a.html");
+    try fixture.waitFor(bc, "/a.html");
+    const realm_a = activeRealm(bc) orelse return error.NoRealm;
+    try expectIn(realm_a, "history.pushState(null, '', '/a.html?p'), location.search", "?p");
+    try browser.navigateTraversable(id, "http://bfh1.test/b.html");
+    try fixture.waitFor(bc, "/b.html");
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+
+    try testing.expect(try browser.traverseHistoryByDelta(id, -2));
+    try expectAShownAgain(fixture, bc, realm_a);
+}
+
+test "F3: a kept document is shown again at its other entry after a location.replace replaced the entry it was left from, with that entry's URL" {
+    // [ruling bfh1-14]: as F1; Chrome 157 ("BrowsingInstanceNotSwapped") and
+    // Safari 27.3 load a new document there, Firefox 162 restores it.
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const browser = fixture.browser;
+    const id = try browser.createTab(.{});
+    const bc = hostBrowsingContext(browser, id) orelse return error.NoSuchTraversable;
+    try browser.navigateTraversable(id, "http://bfh1.test/a.html");
+    try fixture.waitFor(bc, "/a.html");
+    const realm_a = activeRealm(bc) orelse return error.NoRealm;
+    try expectIn(realm_a, "history.pushState(null, '', '/a.html?p'), location.search", "?p");
+    try expectIn(realm_a, "location.replace('/b.html'), 'replacing'", "replacing");
+    try fixture.waitFor(bc, "/b.html");
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+
+    try testing.expect(try browser.traverseHistoryByDelta(id, -1));
+    try expectAShownAgain(fixture, bc, realm_a);
+}

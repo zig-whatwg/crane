@@ -24,7 +24,12 @@ pub const FilePage = struct {
     /// The tab on `/echo` with the input, and an empty directory for files.
     /// `self` stays where it is until `close`.
     pub fn open(self: *FilePage) !void {
-        try self.h.init(testing.allocator);
+        return self.openWith(.{});
+    }
+
+    /// `open` in a Browser configured with `config`.
+    pub fn openWith(self: *FilePage, config: @import("browser").BrowserConfig) !void {
+        try self.h.initWith(testing.allocator, config);
         errdefer self.h.deinit();
         self.site = try site_mod.Site.start(testing.allocator);
         errdefer self.site.stop();

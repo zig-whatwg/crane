@@ -32,8 +32,14 @@ pub const Harness = struct {
     const session_names = [2][]const u8{ "SESSION1", "SESSION2" };
 
     pub fn init(self: *Harness, allocator: std.mem.Allocator) !void {
+        return self.initWith(allocator, .{});
+    }
+
+    /// `init` with the Browser's configuration `config` (lane bfh1: a test
+    /// whose premise is a page the back/forward cache does not keep).
+    pub fn initWith(self: *Harness, allocator: std.mem.Allocator, config: browser_mod.BrowserConfig) !void {
         self.* = .{ .allocator = allocator, .host = undefined, .queue = undefined, .side = undefined, .tab = 0, .scratch = .init(allocator) };
-        self.host = try BrowserHost.start(allocator, .{});
+        self.host = try BrowserHost.start(allocator, config);
         self.queue = try outbound.Outbound.create(allocator);
         var context_id: [32]u8 = undefined;
         @memset(&context_id, 'C');

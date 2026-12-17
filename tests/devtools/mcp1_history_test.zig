@@ -65,6 +65,8 @@ const Probe = struct {
     rec: replay.Recorder,
     origin: []const u8,
     session: []const u8 = "",
+    /// The page's main frame (Page.getFrameTree).
+    main_frame: []const u8 = "",
     /// Entry ids in the order first seen: an id prints as "e<index>".
     seen: std.ArrayList(i64) = .empty,
     /// How long a step waits for late work: a second for Chrome, less for
@@ -82,6 +84,15 @@ const Probe = struct {
         const attached = try self.rec.result(try self.rec.send("Target.attachToTarget", params, ""));
         self.session = try self.arena.dupe(u8, attached.object.get("sessionId").?.string);
         _ = try self.rec.awaitResponse(try self.rec.send("Page.enable", "{}", self.session));
+        const tree = try self.rec.result(try self.rec.send("Page.getFrameTree", "{}", self.session));
+        self.main_frame = try self.arena.dupe(u8, cdp.stringAt(tree, "frameTree.frame.id") orelse return error.NoMainFrame);
+    }
+
+    /// `expression`'s value in the page, as a string.
+    fn value(self: *Probe, expression: []const u8) ![]const u8 {
+        const params = try std.fmt.allocPrint(self.arena, "{{\"expression\":{f},\"returnByValue\":true}}", .{std.json.fmt(expression, .{})});
+        const answer = try self.rec.result(try self.rec.send("Runtime.evaluate", params, self.session));
+        return self.arena.dupe(u8, cdp.stringAt(answer, "result.value") orelse return error.NotAString);
     }
 
     fn settle(self: *Probe) !void {
@@ -161,12 +172,24 @@ const Probe = struct {
     }
 
     /// Page.navigateToHistoryEntry to entry `index`; `load`: a
-    /// cross-document traversal, waited for.
+    /// cross-document traversal, waited for as Puppeteer's goBack waits
+    /// (LifecycleWatcher, puppeteer aee14430ade2): the main frame's new
+    /// document - Page.frameNavigated - then its lifecycle's "load", which
+    /// its load event or the frame's stopping adds (Frame._onLoadingStopped);
+    /// or a frameNavigated of type BackForwardCacheRestore, a swap. A page the
+    /// back/forward cache shows again fires no load event (lane bfh1, GitHub
+    /// #534; Crane sends frameStoppedLoading after its pageshow, Chrome before
+    /// its frameNavigated).
     fn go(self: *Probe, index: usize, load: bool) !void {
         const start = self.rec.log.items.len;
         const params = try std.fmt.allocPrint(self.arena, "{{\"entryId\":{d}}}", .{try self.entryId(index)});
         _ = try self.rec.result(try self.rec.send("Page.navigateToHistoryEntry", params, self.session));
-        if (load) _ = try self.rec.awaitEvent("Page.loadEventFired", self.session, start, &.{});
+        if (load) {
+            const main: []const replay.Check = &.{.{ .path = "params.frame.id", .equals = self.main_frame }};
+            const navigated = try self.rec.awaitEvent("Page.frameNavigated", self.session, start, main);
+            const swapped = std.mem.eql(u8, cdp.stringAt(self.rec.at(navigated), "params.type") orelse "", "BackForwardCacheRestore");
+            if (!swapped) _ = try self.rec.awaitEvent("Page.frameStoppedLoading", self.session, navigated, &.{.{ .path = "params.frameId", .equals = self.main_frame }});
+        }
         try self.settle();
     }
 
@@ -210,6 +233,14 @@ fn check(allocator: Allocator, arena: Allocator, client: *cdp.Client, s: *replay
     try probe.reload();
     const reloaded = try probe.history("reloaded");
     try probe.go(0, true);
+    // F1 ([ruling bfh1-14]): the root's document, kept when /streamed.html
+    // was navigated to from its entry e4 (/pushed#x), is shown again at e1 -
+    // its location and URL are e1's (HTML "update document for history step
+    // application"), not the URL it was left at ([ruling bfh1-15]; Firefox
+    // 162 keeps the left URL there). Chrome 157 loads a new document at e1
+    // ("ConflictingBrowsingInstance"; lane bfh1's probe,
+    // wpt-results/lanes/bfh1/evidence/cdp-restore-probe/result-entries-chrome-1.txt).
+    try testing.expectEqualStrings("/ /", try probe.value("location.pathname + location.hash + ' ' + new URL(document.URL).pathname + new URL(document.URL).hash"));
     const back_far = try probe.history("navigateToHistoryEntry 0");
     try probe.go(3, false);
     const forward_same = try probe.history("navigateToHistoryEntry 3");

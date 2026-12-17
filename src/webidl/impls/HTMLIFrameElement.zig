@@ -10122,6 +10122,23 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
     const entry = history.entryById(entry_id) orelse return false;
     const target_document = entry.document orelse return false;
     if (target_document == bc.getActiveDocument()) return false;
+    // The kept document is shown again at ANY entry of its document state:
+    // the entry it was left from, or another its pushState, its fragment
+    // navigations or a later replace left it (HTML "apply the history step":
+    // the target entry's document is not null, so nothing is fetched and the
+    // document is reactivated; "update document for history step
+    // application" gives it the entry's URL and state). [ruling bfh1-14],
+    // with Firefox 162, which restores it in both cases below. Chrome 157 and
+    // Safari 27.3 restore a kept page only at the entry it was left from and
+    // load a new document at the others - Chrome's limit is its
+    // BrowsingInstance architecture: F1, history.go(-2) to another entry of
+    // the kept document ("ConflictingBrowsingInstance"); F3, back after a
+    // location.replace replaced the entry it was left from
+    // ("BrowsingInstanceNotSwapped"). A restore saves the load and keeps a
+    // pushState-routed page's live state, which then hears popstate. Lane
+    // bfh1's probes: wpt-results/lanes/bfh1/evidence/cdp-restore-probe/
+    // (probe-entries.mjs, result-entries-chrome-1.txt; probe-entries-
+    // webdriver.sh, result-entries-webdriver-3.txt).
     const page = dom_module.bfcache.take(@ptrCast(bc), target_document) orelse return false;
     const record: *KeptRecord = @ptrCast(@alignCast(page.data));
 
