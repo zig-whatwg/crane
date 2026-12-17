@@ -1072,12 +1072,43 @@ test "the change of program on the Linux page: a second break in the progress, i
     // The round's Crane against Crane: the control is the retired console.
     try testing.expect(has(page, "id=\"self-check\""));
     try testing.expect(has(page, "the retired console, <code>repl</code>"));
+    // The method names the program the latest round timed.
+    try testing.expect(has(page, "Crane is its own binary, the release <code>crane</code> (ReleaseSafe)"));
     // One program throughout: no second break, no note.
     const before = try report.build(a, recs.items[0 .. recs.items.len / 3 * 2]);
     const plain = (try render(a, .{ .linux = &before, .archive = &archive }, .{})).index_html;
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, plain, "<line class=\"break\""));
     try testing.expect(!has(plain, "instrument change"));
     try testing.expect(!has(plain, "Crane is timed as <code>"));
+}
+
+test "the change of program on Safari's week and in the method: the Mac's Crane rows carry it too (GitHub #549, [ruling norepl1-5])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const linux = try report.build(a, try round14L(a));
+    var srecs: std.ArrayList(journal.Record) = .empty;
+    // Week 1 timed the retired console beside Safari; week 2 the crane.
+    for ([_]u32{ 1, 2 }) |week| {
+        const time = if (week == 1) "2026-12-13T10:00:00Z" else "2026-12-20T10:00:00Z";
+        var crane = try rec(a, .{ .round = week, .name = .crane, .version = if (week == 1) "bbbbbbbbbbb" else "ccccccccccc", .ms = 30, .host = mac_host, .time = time });
+        crane.engine.binary = if (week == 1) "/w/week-1/console/repl" else "/w/week-2/console/crane";
+        try srecs.append(a, crane);
+        try srecs.append(a, try rec(a, .{ .round = week, .name = .safari, .version = "27.2", .ms = 10, .host = mac_host, .time = time }));
+    }
+    const safari = try report.build(a, srecs.items);
+    const page = (try render(a, .{ .linux = &linux, .safari = &safari }, .{})).index_html;
+    const at = std.mem.indexOf(u8, page, "id=\"safari\"").?;
+    const end = std.mem.indexOfPos(u8, page, at, "</section>").?;
+    const section = page[at..end];
+    try testing.expect(std.mem.indexOf(u8, section, "From the week of 2026-12-20 Crane is timed on the Mac as <code>crane</code>, where the weeks before it timed <code>repl</code>") != null);
+    try testing.expect(std.mem.indexOf(u8, section, "GitHub #549") != null);
+    // One program throughout: no note.
+    const one = try report.build(a, srecs.items[0..2]);
+    const plain = (try render(a, .{ .linux = &linux, .safari = &one }, .{})).index_html;
+    try testing.expect(!has(plain, "Crane is timed on the Mac as"));
+    // The method names the program the latest round timed: round 14L's was the retired console.
+    try testing.expect(has(plain, "Crane is its release console (ReleaseSafe)"));
 }
 
 test "the archive's page: the macOS series under its banner, the site's assets two levels up" {

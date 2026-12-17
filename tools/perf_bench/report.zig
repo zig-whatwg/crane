@@ -2918,6 +2918,31 @@ test "a round without Crane ReleaseFast has no column for it" {
     try testing.expect(std.mem.indexOf(u8, page, "id=\"release-fast\"") == null);
 }
 
+test "the macOS page carries the change of program too: a break on each progress chart and the note under them ([ruling norepl1-5])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var records: std.ArrayList(journal.Record) = .empty;
+    for ([_]u32{ 0, 1, 2 }) |round| {
+        var r = try timed(a, round, .crane, if (round == 0) "aaa" else if (round == 1) "bbb" else "ccc", "dom.a", 0, 20, 100);
+        r.engine.binary = if (round < 2) "/bins/x/repl" else "/bins/x/crane";
+        try records.append(a, r);
+        try records.append(a, try timed(a, round, .chrome, "157", "dom.a", 0, 10, 400));
+    }
+    const m = try build(a, records.items);
+    const page = (try render(a, &m, .{})).index_html;
+    const at = std.mem.indexOf(u8, page, "id=\"progress\"").?;
+    const progress_html = page[at..std.mem.indexOfPos(u8, page, at, "</section>").?];
+    // Two charts (time, memory), each broken once, before round 2.
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, progress_html, "<line class=\"break\""));
+    try testing.expect(std.mem.indexOf(u8, progress_html, "instrument change: repl -&gt; crane</text>") != null);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, progress_html, "From round 2 Crane is timed as <code>crane</code>"));
+    // One program throughout: no break.
+    const before = try build(a, records.items[0..4]);
+    const plain = (try render(a, &before, .{})).index_html;
+    try testing.expect(std.mem.indexOf(u8, plain, "<line class=\"break\"") == null);
+}
+
 test "a re-measured engine: Crane's drift control against the first window, within noise or not" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
