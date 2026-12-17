@@ -75,10 +75,6 @@ pub fn onNavigation(session: *PageSession, milestone: *const host_bridge.Milesto
                                                        // compare its navigable with session.tab
 pub fn dispatchRaw(session: *PageSession, method: []const u8, raw: []const u8) bool {}
                                                        // methods with no function (V8's inspector)
-pub fn onNetworkActivity(session: *PageSession, navigable_id: u64, in_flight: u32) void {}
-                                                       // a frame's subresource fetches in flight moved
-                                                       // (fetch_observer.zig; Page's networkAlmostIdle /
-                                                       // networkIdle after their quiet period)
 ```
 
 Page-session messages reach the Browser thread through `host_bridge.postSessionMessage`: inside the

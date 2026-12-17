@@ -44,7 +44,6 @@ const held_commands = @import("held_commands.zig");
 const protocol = @import("protocol/root.zig");
 const dispatch = @import("dispatch.zig");
 const dom_events = @import("dom_events.zig");
-const fetch = @import("fetch");
 const cookiestore = @import("cookiestore");
 const worker_relay = @import("worker_relay.zig");
 const worker_inspection = @import("html").worker_inspection;
@@ -258,9 +257,6 @@ pub const BrowserSide = struct {
     fetch_state: fetch_observer.State = .{},
     /// Browser thread only: each tab's kept Log entries (domains/log.zig).
     log_storage: log_domain.Storage = .{},
-    /// Browser thread only: every frame's network idleness detector
-    /// (domains/page.zig IdleFrames: Blink's per-frame IdlenessDetector).
-    idle: page_domain.IdleFrames = .{},
     /// Any thread (locked): the requests a session holds
     /// (fetch_interception.zig) - the devtools thread answers them.
     interceptions: fetch_interception.Table = .{},
@@ -351,9 +347,9 @@ pub const BrowserSide = struct {
         self.browser = browser;
         try host_bridge.addListener(browser, self.listener());
         self.listening = true;
-        // The Browser's fetch observer: Network events, Fetch interception.
-        const network = try browser.scope.of(fetch.network.NetworkContext);
-        try network.setObserver(fetch_observer.observerFor(self));
+        // The Browser's fetch listener: Network events, Fetch interception
+        // (the Browser's fetch observer passes each call on; GitHub #529).
+        try host_bridge.setFetchListener(browser, fetch_observer.observerFor(self));
         // The DOM's probes reach this Browser's DOM-enabled sessions.
         try dom_events.install(self, browser.scope);
         // Its workers that start from now on are targets (GH #87).
@@ -393,9 +389,7 @@ pub const BrowserSide = struct {
         if (self.listening) {
             if (self.browser) |b| {
                 host_bridge.removeListener(b, self.listener());
-                if (b.scope.of(fetch.network.NetworkContext)) |network| {
-                    network.clearObserver();
-                } else |_| {}
+                host_bridge.setFetchListener(b, null) catch {};
                 dom_events.uninstall(b.scope);
                 if (b.scope.existing(worker_inspection.Slot)) |slot| slot.uninstall();
             }
@@ -409,9 +403,6 @@ pub const BrowserSide = struct {
         // run, and a fetch task this uninstall overtook still looks in it.
         fetch_interception.release(self, null, .any);
         self.log_storage.deinit(self.allocator);
-        // The detectors' armed checks are cancelled on this, the timers'
-        // thread, while the Browser's loop still runs.
-        self.idle.deinit(self);
         // No session is left to hold for a navigation still in flight.
         self.navigations.deinit(self.allocator);
     }
