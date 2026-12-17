@@ -160,6 +160,28 @@ test "one poll fires unreferenced, ordinary and background timers in one firing 
     try testing.expectEqual(@as(usize, 0), mgr.getActiveTimerCount() + mgr.getUnreferencedTimerCount() + mgr.getBackgroundTimerCount());
 }
 
+test "an unreferenced timer due before a referenced one fires first when one poll finds both due: the heaps merge by deadline" {
+    var log: Log = .{};
+    var manual: ManualClock = .{};
+    var mgr = try NativeTimerManager.initWithClock(testing.allocator, manual.timerClock());
+    defer mgr.deinit();
+    const timers = mgr.timerInterface();
+
+    var page: Mark = .{ .log = &log, .tag = 'p' };
+    var check: Mark = .{ .log = &log, .tag = 'u' };
+    // The referenced timer armed first, due later; the unreferenced one
+    // armed second, due sooner.
+    _ = timers.setTimeout(450, Mark.fire, &page);
+    _ = timers.setUnreferencedTimeout(400, Mark.fire, &check, Mark.drop);
+    // The clock reaches 500 with both due (a virtual clock moved past both,
+    // a turn that slept long): one poll fires them by deadline.
+    manual.advance(500);
+    try testing.expect(mgr.poll());
+    try testing.expectEqualSlices(u8, "up", log.fired());
+    try testing.expectEqual(@as(usize, 0), mgr.getActiveTimerCount() + mgr.getUnreferencedTimerCount());
+    try testing.expect(mgr.isConsistent());
+}
+
 test "a cleared unreferenced timer never fires and hands its data back; the manager's end drops one still armed" {
     var log: Log = .{};
     var manual: ManualClock = .{};
