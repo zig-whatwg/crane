@@ -44,6 +44,7 @@ const template_registry = @import("template_registry.zig");
 const window_properties = @import("window_properties.zig");
 const value_operations = @import("value_operations.zig");
 const binding_plumbing = @import("binding_plumbing.zig");
+const protocol_agents = @import("protocol_agents.zig");
 /// What the binding does with a fresh result whose wrap failed - for
 /// tests/v8/leak2_fresh_result_wrap_failure_test.zig to pin its guards.
 pub const releaseFailedFreshResult = binding_plumbing.releaseFailedFreshResult;
@@ -4152,6 +4153,17 @@ pub fn V8Interface(comptime Interface: type) type {
         /// other `this`, which the generic path brand-checks.
         const answerWindowGetter = binding_plumbing.answerWindowGetter;
 
+        /// The Window attributes whose value each realm keeps on its global
+        /// (lane docfast1, GitHub #556): `document` - the Window's associated
+        /// Document - and `window`, `self` and `frames` - its WindowProxy.
+        /// Blink's [CachedAccessor=kWindowDocument] and [CachedAccessor=
+        /// kWindowProxy] (core/frame/window.idl), Gecko's [StoreInSlot]
+        /// (dom/webidl/Window.webidl).
+        fn isWindowCachedAttribute(comptime name: []const u8) bool {
+            return comptime std.mem.eql(u8, name, "document") or std.mem.eql(u8, name, "window") or
+                std.mem.eql(u8, name, "self") or std.mem.eql(u8, name, "frames");
+        }
+
         /// WebIDL 3.7.6 attribute getter and setter step 1: "If O is not a
         /// platform object that implements the interface, throw a TypeError"
         /// ([LegacyLenientThis]: return undefined). The accessor callbacks
@@ -4181,6 +4193,10 @@ pub fn V8Interface(comptime Interface: type) type {
         fn PropertyGetterCallback(comptime iface_name: []const u8, comptime getter_name: []const u8) type {
             return struct {
                 pub fn callback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
+                    // Debug builds count the cached Window attributes' getters
+                    // (lane docfast1: a property read never runs them -
+                    // tests/html/docfast1_read_paths_test).
+                    if (comptime is_global_interface and std.mem.eql(u8, iface_name, "Window") and isWindowCachedAttribute(prop_name)) protocol_agents.countReadPath(info.getIsolate(), "window_cached_getter_calls");
                     // WebIDL 3.7.6 "attribute getter": a promise-typed
                     // attribute's exception - its receiver check's included -
                     // rejects the promise it returns. Chosen here, at
@@ -6861,6 +6877,9 @@ pub fn V8Interface(comptime Interface: type) type {
         // step above.
 
         fn namedPropertyGetter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // Debug builds count Document's (lane docfast1: no built-in read
+            // of a document reaches it - tests/html/docfast1_read_paths_test).
+            if (comptime std.mem.eql(u8, interface_name, "Document")) protocol_agents.countReadPath(info.getIsolate(), "document_named_interceptor_gets");
             var key: PropertyName = .{};
             defer key.deinit();
             return namedGet(info, key.read(property, info) orelse return .kNo, false);

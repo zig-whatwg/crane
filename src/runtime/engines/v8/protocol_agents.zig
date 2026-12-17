@@ -175,6 +175,35 @@ pub fn deinitializeEngine() void {
 // Agents
 // ============================================================================
 
+/// AgentRecord.read_path_counts: Debug builds' counts of the calls the
+/// global's and a Document's read paths make into the binding.
+pub const ReadPathCounts = struct {
+    /// Document's named interceptor getter, run by V8 (WebIDL 3.9.1
+    /// [[Get]] of a legacy platform object): a name neither the document
+    /// nor its prototype chain has.
+    document_named_interceptor_gets: u64 = 0,
+    /// The getters of the Window attributes whose value the realm keeps on
+    /// its global (`document`, `window`, `self`, `frames`): run only for a
+    /// call of the getter itself, never for a property read.
+    window_cached_getter_calls: u64 = 0,
+};
+
+/// Count one call on the current agent's `read_path_counts` - in Debug
+/// builds; nothing at all in the others.
+pub inline fn countReadPath(isolate: *ffi.Isolate, comptime field: []const u8) void {
+    if (comptime @import("builtin").mode != .Debug) return;
+    const record = callbackRecordOf(isolate) orelse return;
+    @field(record.read_path_counts, field) += 1;
+}
+
+/// The current isolate's agent's read path counts (diagnostics); zeros
+/// with none.
+pub fn readPathCountsOfCurrent() ReadPathCounts {
+    const isolate = ffi.v8_Isolate_GetCurrent() orelse return .{};
+    const record = callbackRecordOf(isolate) orelse return .{};
+    return record.read_path_counts;
+}
+
 /// What the adapter keeps for an agent it made: the host's hooks.
 pub const AgentRecord = struct {
     isolate: *ffi.Isolate,
@@ -202,6 +231,12 @@ pub const AgentRecord = struct {
     navigation_collection_threshold: ?usize = navigation_collection.threshold,
     /// How many of those collections the agent was sent (tests).
     navigation_collections: u64 = 0,
+    /// What the read paths of the global and of a Document called back
+    /// into the binding for (lane docfast1, GitHub #556 and #559; the
+    /// diagnostics counters of the same names). Counted in Debug builds only,
+    /// where a test asks that an ordinary read made no such call and that the
+    /// call still happens where it must.
+    read_path_counts: ReadPathCounts = .{},
     /// The agent's ShadowRealms (shadow_realm.zig): made with the agent,
     /// freed by its end. Null when ShadowRealm support was not installed.
     shadow_realms: ?*shadow_realm.ShadowRealmCallbackData = null,
