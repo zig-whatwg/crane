@@ -455,6 +455,17 @@ pub const NavigationFetchOptions = struct {
     /// navigation once, at its start. BORROWED for the call. Empty: none.
     user_agent_override: fetch.algorithms.http_fetch.UserAgentOverride = .{},
 
+    /// Headers a host adds to this navigation's request alone
+    /// (dom.top_level_traversables.NavigateOptions.request_headers): each
+    /// set on the request's header list, replacing a same-name header,
+    /// before main fetch adds its defaults - so an `Accept` here is the
+    /// request's - and kept through its redirects with that list. Not its
+    /// document's later requests. Chrome's LoadURLParams.extra_headers,
+    /// Gecko's LoadURIOptions.headers, WebKit's loadRequest with an
+    /// NSURLRequest's headers (GitHub #465 --html-markdown-negotiate;
+    /// [rulings md1-9 G5, md1-12]). BORROWED; the request copies them.
+    request_headers: []const fetch.algorithms.http_fetch.ExtraHeader = &.{},
+
     pub const Destination = enum {
         document,
         iframe,
@@ -676,6 +687,10 @@ pub fn navigationRequest(
     // user agent metadata to the navigation's Sec-CH-UA headers
     // (client_hints.cc UpdateNavigationRequestClientUaHeadersImpl).
     internal_request.setOverrideSnapshotUserAgentMetadata(tab_override.user_agent_metadata) catch return NavigationFetchError.OutOfMemory;
+    // The host's own headers for this navigation.
+    for (options.request_headers) |header| {
+        internal_request.header_list.set(header.name, header.value) catch return NavigationFetchError.OutOfMemory;
+    }
     return internal_request;
 }
 
@@ -791,6 +806,10 @@ pub fn resultFromResponse(
         // HTML "attempt to populate the history entry's document": an
         // attachment response is handled as a download, with no Document.
         "content-disposition",
+        // Not HTML's: a crawl signal the new document keeps for its host
+        // (dom.document_rare_data.robots_tag; GitHub #465's page record,
+        // [ruling md1-9] G2).
+        "x-robots-tag",
     };
     for (security_headers) |header_name| {
         // Each header's values combined (Fetch "get" a header list value), as

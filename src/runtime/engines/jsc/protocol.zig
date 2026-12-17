@@ -577,6 +577,17 @@ pub fn thisTimeValue(_: Context, _: JSValue) ?f64 {
 pub fn isArrayExoticObject(_: Context, _: JSValue) bool {
     return false;
 }
+/// JSC: JSValueIsArray (IsArray), JSValueIsDate and JSValueGetTypedArrayType
+/// answer some kinds; the C API has no Map, Set, Promise, Proxy or Error
+/// test, so a linked JSC needs the intrinsics' brand checks for the rest.
+pub fn objectKind(_: Context, _: JSValue) engine.ObjectKind {
+    return .other;
+}
+/// JSC: the C API cannot read [[MapData]] or [[SetData]] without running
+/// %MapIteratorPrototype%.next.
+pub fn collectionEntries(_: Context, _: JSValue) Error!Owned {
+    return error.NotSupported;
+}
 /// JSC: JSObjectMakeDate(ctx, 1, &number, &exception).
 pub fn createDate(_: Context, _: f64) Error!Owned {
     return error.NotSupported;

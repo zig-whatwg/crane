@@ -212,9 +212,9 @@ pub const XMLHttpRequestState = struct {
 
     /// This XHR's relevant settings object as send()'s request's client,
     /// recorded when send() runs: what "populate request from client"
-    /// applies once the request exists. Its origin and referrer source are
-    /// owned copies, and so is its policy container (a clone, allocated);
-    /// its traversable and cookie jar are borrowed.
+    /// applies once the request exists. Its strings are owned copies, and so
+    /// is its policy container (a clone, allocated); every other field is
+    /// the client's, borrowed (`setClient`).
     client: fetch.internal.RequestClient,
 
     /// A blocking send's fetch: its agent's own fetch observer slot
@@ -265,8 +265,34 @@ pub const XMLHttpRequestState = struct {
         };
     }
 
-    /// Record `client` (see `client`), copying its origin and referrer
-    /// source.
+    /// The client's fields `setClient` keeps its own copy of: its strings,
+    /// which a RequestClient lends only for the call that applies it, and
+    /// its policy container, which may be gone by the time the request is
+    /// made. Every other field is taken as the client has it.
+    const owned_client_fields = [_][]const u8{ "origin", "referrer_source", "top_level_site", "storage_key", "top_level_creation_url", "policy_container" };
+
+    comptime {
+        // A string RequestClient gains is lent for the call: setClient must
+        // copy it, or the whole-client copy would keep a borrowed slice.
+        const info = @typeInfo(fetch.internal.RequestClient).@"struct";
+        for (info.field_names, info.field_types) |field_name, field_type| {
+            const T = if (@typeInfo(field_type) == .optional) @typeInfo(field_type).optional.child else field_type;
+            const is_slice = @typeInfo(T) == .pointer and @typeInfo(T).pointer.size == .slice;
+            if (!is_slice) continue;
+            for (owned_client_fields) |name| {
+                if (std.mem.eql(u8, name, field_name)) break;
+            } else @compileError("XMLHttpRequestState.setClient: RequestClient." ++ field_name ++ " is a slice the client lends only for the call: copy it in setClient and free it in freeClient");
+        }
+    }
+
+    /// Record `client` (see `client`): the whole client, so that no field
+    /// is dropped - a field-by-field copy here dropped every field added to
+    /// RequestClient after it was written: the document's map of preloaded
+    /// resources (Fetch step 11, GH #395: an XHR never consumed a preload),
+    /// the cross-site ancestor bit and the SRI and COEP violation reporters -
+    /// with its own copies of `owned_client_fields`. The borrowed routes are
+    /// read only while send() makes its request, right after this call: the
+    /// document's preloads at the fetch's start, as fetch()'s are.
     pub fn setClient(self: *XMLHttpRequestState, client: fetch.internal.RequestClient) !void {
         const origin: ?[]const u8 = if (client.origin) |o| try self.allocator.dupe(u8, o) else null;
         errdefer if (origin) |o| self.allocator.free(o);
@@ -290,34 +316,19 @@ pub const XMLHttpRequestState = struct {
             break :blk copy;
         } else null;
         self.freeClient();
-        self.client = .{
-            .origin = origin,
-            .origin_nonce = client.origin_nonce,
-            .referrer_source = referrer_source,
-            .top_level_site = top_level_site,
-            .traversable = client.traversable,
-            .user_agent_client = client.user_agent_client,
-            .cookie_jar = client.cookie_jar,
-            // Borrowed, as the jar: the client's Browser's blob URL store.
-            .blob_url_store = client.blob_url_store,
-            .capture_blob = client.capture_blob,
-            .storage_key = storage_key,
-            .top_level_creation_url = top_level_creation_url,
-            // Borrowed, as the jar: the client's Browser's network.
-            .network = client.network,
-            .policy_container = policy_container,
-            // Mixed Content 4.3: preserve the client's settings answer.
-            .prohibits_mixed_security_contexts = client.prohibits_mixed_security_contexts,
-            // Borrowed, as the client's: the global the request's CSP
-            // violations go to (CSP 2.4.2).
-            .csp_violation_reporter = client.csp_violation_reporter,
-            // Borrowed, as the client's: the global the request's resource
-            // timing is marked for (Fetch "report timing").
-            .timing_reporter = client.timing_reporter,
-            // Borrowed, as the jar: the route to the service worker that
-            // controls the client when open() ran (Handle Fetch step 10).
-            .service_worker = client.service_worker,
-        };
+        // Every other field as the client has it: borrowed with the client's
+        // lifetime (the cookie jar, the Browser's blob URL store and network,
+        // the CSP, timing, SRI and COEP reporters, the service worker and
+        // document routes) or a value (Mixed Content 4.3's answer, the
+        // cross-site ancestor bit).
+        var copy = client;
+        copy.origin = origin;
+        copy.referrer_source = referrer_source;
+        copy.top_level_site = top_level_site;
+        copy.storage_key = storage_key;
+        copy.top_level_creation_url = top_level_creation_url;
+        copy.policy_container = policy_container;
+        self.client = copy;
     }
 
     pub fn clearCapturedBlob(self: *XMLHttpRequestState) void {
@@ -618,6 +629,45 @@ test "State - setClient keeps its own clone of the client's policy container" {
 }
 
 fn testReport(_: *anyopaque, _: *const fetch.internal.CspViolation) void {}
+
+fn testRoute(_: *anyopaque, _: *const fetch.internal.InternalRequest) ?*fetch.internal.document_resources.Entry {
+    return null;
+}
+fn testConsume(_: *anyopaque, _: *const fetch.internal.InternalRequest, _: bool) ?*fetch.internal.document_resources.Entry {
+    return null;
+}
+fn testIntegrityReport(_: *anyopaque, _: *const fetch.internal.request.IntegrityViolation) void {}
+fn testCoepReport(_: *anyopaque, _: *const fetch.internal.request.CoepViolation) void {}
+
+test "State - setClient keeps every field of the client it does not copy: the document's preloads, the cross-site ancestor bit and the SRI and COEP reporters (GH #395)" {
+    const allocator = std.testing.allocator;
+    var state = XMLHttpRequestState.init(allocator);
+    defer state.deinit();
+    var document: u8 = 0;
+    var global: u8 = 0;
+    try state.setClient(.{
+        .has_cross_site_ancestor = true,
+        .document_resources = .{ .context = &document, .consume = &testConsume, .register = &testRoute },
+        .integrity_violation_reporter = .{ .context = &global, .report = &testIntegrityReport },
+        .coep_violation_reporter = .{ .context = &global, .report = &testCoepReport },
+    });
+    // Fetch step 11 reaches the client's document's map of preloaded
+    // resources through it: an XHR that follows a link rel=preload of its
+    // key is answered by the preload (preload/preload-xhr.html).
+    const route = state.client.document_resources orelse return error.TestExpectedRoute;
+    try std.testing.expect(route.context == @as(*anyopaque, &document));
+    try std.testing.expect(state.client.has_cross_site_ancestor);
+    const integrity = state.client.integrity_violation_reporter orelse return error.TestExpectedIntegrityReporter;
+    try std.testing.expect(integrity.context == @as(*anyopaque, &global));
+    const coep = state.client.coep_violation_reporter orelse return error.TestExpectedCoepReporter;
+    try std.testing.expect(coep.context == @as(*anyopaque, &global));
+    // A client with none leaves none.
+    try state.setClient(.{});
+    try std.testing.expect(state.client.document_resources == null);
+    try std.testing.expect(!state.client.has_cross_site_ancestor);
+    try std.testing.expect(state.client.integrity_violation_reporter == null);
+    try std.testing.expect(state.client.coep_violation_reporter == null);
+}
 
 test "State - setClient keeps the client's CSP violation reporter" {
     const allocator = std.testing.allocator;

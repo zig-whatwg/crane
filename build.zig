@@ -5430,17 +5430,25 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&crane_cli_check.step);
     }
 
+    // The release crane's modes are the production graph's (build_mode.zig
+    // `runnerBuild(.production, ...)`): ReleaseSafe throughout, the C code at
+    // ReleaseSafe's .trap, libc's malloc - and its root follows them, so
+    // `-Dwpt-runner-release-fast` builds the ReleaseFast column whole (the
+    // performance suite's crane_fast) and the modes file below names what was
+    // built (lane norepl1: the release crane is what the merge smoke proves
+    // and what the performance suite times, [ruling norepl1-1]).
+    const crane_release_modes = production_build.modes;
     const crash_handler_release_mod = b.createModule(.{
         .root_source_file = b.path("tools/crash_handler.zig"),
         .target = target,
-        .optimize = .ReleaseSafe,
+        .optimize = crane_release_modes.root,
     });
     const crane_release_exe = b.addExecutable(.{
         .name = channel.binaryName(),
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
-            .optimize = .ReleaseSafe,
+            .optimize = crane_release_modes.root,
             .strip = false,
             .imports = &.{
                 .{ .name = "engine", .module = production_graph.engine },
@@ -5450,20 +5458,36 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = production_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_release_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
-                .{ .name = "crane_channel", .module = craneChannelModule(b, target, .ReleaseSafe) },
-                .{ .name = "browser_cli", .module = browserCliModule(b, target, .ReleaseSafe, production_graph.browser, production_graph.devtools, production_graph.platform, crash_handler_release_mod) },
+                .{ .name = "crane_channel", .module = craneChannelModule(b, target, crane_release_modes.root) },
+                .{ .name = "browser_cli", .module = browserCliModule(b, target, crane_release_modes.root, production_graph.browser, production_graph.devtools, production_graph.platform, crash_handler_release_mod) },
             },
         }),
     });
-    if (production_build.modes.sanitize_c) |sanitizer| crane_release_exe.root_module.sanitize_c = sanitizer;
+    if (crane_release_modes.sanitize_c) |sanitizer| crane_release_exe.root_module.sanitize_c = sanitizer;
     if (production_c.compilesFull()) crane_release_exe.bundle_ubsan_rt = true;
     engine.link(b, crane_release_exe.root_module, .{});
     platform_build.linkArtifact(crane_release_exe.root_module, target);
 
     const install_crane_release = b.addInstallArtifact(crane_release_exe, .{});
     platform_build.installDebugInfo(b, crane_release_exe, install_crane_release);
+    // The release crane names its build beside itself, zig-out/bin/
+    // <binary>.modes (build_mode.zig `writeModesFile`): its modes and the CPU
+    // its code is for (-Dcpu, or the build host's when none is given), in a
+    // pin's own key=value lines. The console store keeps it with the binary
+    // and checks it (ReleaseSafe, apple_m1) before a store smoke runs, and the
+    // performance suite's pins record the build's identity from it. The
+    // user, 2026-11-06: published Crane numbers use a FIXED CPU target,
+    // -Dcpu=apple_m1 (docs/performance.md). The release packages list their
+    // files by name (tools/release/package.zig), so it never ships.
+    {
+        var modes_text: std.Io.Writer.Allocating = .init(b.allocator);
+        runner_build_mode.writeModesFile(&modes_text.writer, crane_release_modes, target.result.cpu, runner_build_mode.cpuIsNative(target.query)) catch @panic("OOM");
+        const modes_name = b.fmt("{s}.modes", .{channel.binaryName()});
+        const modes_file = b.addWriteFiles().add(modes_name, modes_text.written());
+        install_crane_release.step.dependOn(&b.addInstallBinFile(modes_file, modes_name).step);
+    }
 
-    const crane_release_step = b.step("crane-release", "Build Crane release CLI (ReleaseSafe, debug symbols preserved, static libs, CDP+MCP enabled)");
+    const crane_release_step = b.step("crane-release", "Build Crane release CLI (ReleaseSafe, debug symbols preserved, static libs, CDP+MCP enabled; zig-out/bin/crane and crane.modes)");
     crane_release_step.dependOn(&install_crane_release.step);
 
     // What the release binary loads at run time, read from the file itself
@@ -8246,6 +8270,9 @@ pub fn build(b: *std.Build) void {
         .{ .exe = wpt_runner_exe.exe, .root = .root(production_build.modes), .c = production_c, .step = wpt_runner_step },
         .{ .exe = bug_finding_runner.exe, .root = .root(bug_finding_build.modes), .c = bug_finding_c, .step = bug_finding_step },
         .{ .exe = repl_exe, .root = .root(repl_modes), .c = repl_c, .step = if (runner_release != null) repl_exe_step else null },
+        // The release crane, Crane as it ships, on the production graph in
+        // its modes (lane norepl1: the binary the merge smoke proves).
+        .{ .exe = crane_release_exe, .root = .root(crane_release_modes), .c = production_c, .step = crane_release_step },
         .{ .exe = gc_bench_exe, .root = .root(gc_bench_modes), .c = shared_c, .step = null },
     };
     checkLinkedC(b, &checked_builds);

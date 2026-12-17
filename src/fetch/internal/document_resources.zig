@@ -191,8 +191,11 @@ pub const Route = struct {
     /// Fetch step 11 (and the document's reuse): the entry whose response
     /// answers `request` - a preload of its preload key, which leaves the
     /// preload map, or a resource the loading document loaded - retained for
-    /// the caller. Null: the request is fetched.
-    consume: *const fn (context: *anyopaque, request: *const InternalRequest) ?*Entry,
+    /// the caller. Null: the request is fetched. `can_wait`: whether the
+    /// caller can wait for an entry still pending - a blocking fetch (a
+    /// synchronous XHR) cannot, and a pending entry is left where it is
+    /// (dom.document_resources `consume`).
+    consume: *const fn (context: *anyopaque, request: *const InternalRequest, can_wait: bool) ?*Entry,
     /// A new pending entry for `request`'s response, which the document
     /// keeps - a preload's in its preload map (HTML "preload" step 12's
     /// commit), another subresource's while the document loads - retained

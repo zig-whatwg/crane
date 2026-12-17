@@ -1,0 +1,19 @@
+crane-remote: norepl1-m placed on macos-1.local (build slot 1; waited 0s; est 4 min from steps history)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 23502 on macos-1.local; its output: /Users/bcardarella/crane-work/norepl1-m/tmp/crane-remote-23428.log (printed when it ends)
+crane-remote: tree 69ece51fd6d1c62ae6b265bbca2efabec6234fb8 clean
+crane-remote: host macos-1.local os macos mirror norepl1-m job 20261217T030703-43365-24448 at 10:07 PM ET 2026-12-16
+crane-remote: command: bash $HOME/crane-console-store.sh smoke ddf82cc363259ab18f6ddff1df17790f78ab5932
+console-store: smoke: tree ddf82cc363259ab18f6ddff1df17790f78ab5932 on macos-1: ~/crane-consoles/ddf82cc363259ab18f6ddff1df17790f78ab5932/crane (kept by mirror norepl1-m's job on macos-1 at 10:06 PM ET 2026-12-16, commit 69ece51fd6d1c62ae6b265bbca2efabec6234fb8)
+console-store: smoke: BUILD_INFO host=macos-1 built_on=macos-1 v8=15.7.112.43 commit=69ece51fd6d1c62ae6b265bbca2efabec6234fb8 tree=ddf82cc363259ab18f6ddff1df17790f78ab5932 recipe=crane-release-apple_m1 zig=0.17.1-dev+77c319a0f0 built=2026-12-17T03:06:51Z
+console-store: smoke: SHA256SUMS ed869b2aea2816f51f5bb58d3729c73a0945f4683d30b6c009c5ad98f08f01ee  crane
+console-store: smoke: SHA256SUMS fe789ced3c813b55f27f2c3d1fe40173ec0a4f40e5b39509b106194bd9f9e4e6  crane.modes
+console-store: smoke: check crane: OK
+console-store: smoke: check crane.modes: OK
+console-store: smoke: crane.modes optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc
+console-store: smoke: crane.modes target_cpu=apple_m1-fuse_aes
+console-store: smoke: run /Users/bcardarella/crane-consoles/.smoke-ddf82cc36325-23504/crane --dump-dom 'data:text/html,<body><script>document.body.textContent=6*7</script>'
+<html><head></head><body>42</body></html>
+console-store: smoke: the crane exited 0
+crane-remote: memory: peak 6 MB resident in the job's processes, the largest 2 MB, no build through the zig shim's memory ledger
+crane-remote: exit 0 at 10:07 PM ET 2026-12-16
