@@ -2043,10 +2043,41 @@ fn defaultKeyDownAction(keyboard: *Keyboard, target: *Instance, key: Key, modifi
         focus.navigateSequentially(document, if (modifiers.shift) .backward else .forward);
         return;
     }
-    // HTML 4.10.21.2 implicit submission: Enter in a field that blocks
-    // implicit submission submits its form - the platform convention every
-    // browser follows (the spec leaves the trigger to the user agent).
-    if (isKey(key, "Enter") and !modifiers.ctrl and !modifiers.alt and !modifiers.meta and implicitSubmission(target, modifiers)) return;
+    if (isKey(key, "Enter") and !modifiers.ctrl and !modifiers.alt and !modifiers.meta) {
+        // Enter commits the user's edit of an input: change fires - when
+        // the user changed the value since the last change - in the
+        // keypress's default action, before the implicit submission, and
+        // with no form too (GitHub #516). HTML 4.10.5.5 leaves which
+        // actions commit to the user agent ("any time the user commits the
+        // change"), and says to queue an element task on the user
+        // interaction task source that fires change; all three engines fire
+        // it synchronously here instead, ahead of the submission, so a page
+        // that takes the value from change has it when submit comes:
+        // - Blink HTMLInputElement::DefaultEventHandler: ShouldSubmitImplicitly
+        //   -> DispatchFormControlChangeEvent, then SubmitImplicitly
+        //   ("Form submission finishes editing, just as loss of focus does")
+        //   (chromium 143fb619b5, html_input_element.cc);
+        // - Gecko HTMLInputElement::PostHandleEvent, eKeyPress NS_VK_RETURN
+        //   in a single-line text control: FireChangeEventIfNeeded, then
+        //   MaybeSubmitForm (firefox 2df59a304f, HTMLInputElement.cpp);
+        // - WebKit HTMLInputElement::defaultEventHandler: shouldSubmitImplicitly
+        //   -> dispatchFormControlChangeEvent, then submitImplicitly
+        //   (WebKit 6644b0afb7, HTMLInputElement.cpp).
+        // A queued task would fire change after submit, with the form's
+        // navigation already planned (TodoMVC AngularDart's ng-model read
+        // nothing; javascript-es5/-es6 added no todo). docs/deviations.md,
+        // [ruling flk575-4]. The commit is the focus update's own
+        // (focus.commitUserEdit), so the blur after it finds nothing pending.
+        if (form_associated.isInput(target)) focus.commitUserEdit(target);
+        // HTML 4.10.21.2 implicit submission: Enter in a field that blocks
+        // implicit submission submits its form - the platform convention
+        // every browser follows (the spec leaves the trigger to the user
+        // agent). The form owner is read after the change: a listener may
+        // have taken the field out of its form (Blink and WebKit: "Form may
+        // never have been present, or may have been destroyed by code
+        // responding to the change event").
+        if (implicitSubmission(target, modifiers)) return;
+    }
     const kind = textControlKind(target);
     // The clipboard shortcuts, in a text control or anywhere else: the
     // Clipboard API's copy, cut and paste actions as the user's own
@@ -2083,10 +2114,15 @@ fn defaultKeyDownAction(keyboard: *Keyboard, target: *Instance, key: Key, modifi
             return;
         }
         if (!isMutable(target)) return;
-        if (key.text) |text| {
-            if (!modifiers.ctrl and !modifiers.meta) insertText(target, kind, text, "insertText");
-        } else if (isKey(key, "Enter")) {
+        if (isKey(key, "Enter")) {
+            // Enter is a line break whatever text the key carries - CDP's
+            // Input.dispatchKeyEvent, Puppeteer and Playwright send it with
+            // "\r" - never the character "\r" typed: a textarea gets its
+            // line break, an input nothing (Blink: the key binding's
+            // InsertNewline command, never InsertText of the key's text).
             if (form_associated.isTextArea(target)) insertText(target, kind, "\n", "insertLineBreak");
+        } else if (key.text) |text| {
+            if (!modifiers.ctrl and !modifiers.meta) insertText(target, kind, text, "insertText");
         } else if (isKey(key, "Backspace")) {
             deleteContent(target, kind, .backward);
         } else if (isKey(key, "Delete")) {
