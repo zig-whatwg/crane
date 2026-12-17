@@ -2122,8 +2122,8 @@ safari-weekly.sh, console-store.sh) build and freeze what that commit's perf_ben
 `tools/perf_bench/window.zig`'s line starting `pub const console_files = `: where it names `"crane.modes"`
 the commit times the crane (`zig build crane-release perf-bench`, crane and crane.modes frozen), and before,
 the console (`zig build repl-exe perf-bench -Dwpt-runner-release`, repl and repl.modes) - never build.zig's
-`repl-exe` step, which outlives the switch until the console is deleted ([ruling norepl1-4]; a test in
-window.zig pins the line). Read it with `git show <commit>:tools/perf_bench/window.zig | grep '^pub const
+`repl-exe` step, which outlived the switch until #549's batch 3a deleted the console ([ruling norepl1-4]; a
+test in window.zig pins the line). Read it with `git show <commit>:tools/perf_bench/window.zig | grep '^pub const
 console_files = ' | grep crane.modes`, never `grep -q` under pipefail (lesson
 workflow-grep-q-under-pipefail-kills-the-writer-of-a-long-input.md).
 
