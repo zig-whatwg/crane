@@ -486,11 +486,22 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
     var flags: std.ArrayList([]const u8) = .empty;
     switch (pin.name) {
         .crane, .crane_fast, .crane_base, .crane_control => {
+            const program = craneBinaryOf(pin.binary);
             try argv.append(arena, pin.binary);
             try argv.append(arena, url);
-            for (crane_flags) |f| {
-                try argv.append(arena, f);
-                try flags.append(arena, f);
+            const port_flag = try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port});
+            switch (program) {
+                // The pressure pass turns its CDP port on in place of `off`;
+                // MCP's stays off.
+                .crane => for (crane_flags) |f| {
+                    const debugging = options.remote_debugging and std.mem.eql(u8, f, "--remote-debugging-port=off");
+                    try argv.append(arena, if (debugging) port_flag else f);
+                    try flags.append(arena, if (debugging) "--remote-debugging-port=<port>" else f);
+                },
+                .repl => for (repl_flags) |f| {
+                    try argv.append(arena, f);
+                    try flags.append(arena, f);
+                },
             }
             if (pin.args) |args| {
                 var each = std.mem.tokenizeScalar(u8, args, ' ');
@@ -499,11 +510,15 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
                     try flags.append(arena, f);
                 }
             }
-            if (options.remote_debugging) {
-                try argv.append(arena, try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port}));
+            // The retired console took the port last, as it was timed.
+            if (options.remote_debugging and program == .repl) {
+                try argv.append(arena, port_flag);
                 try flags.append(arena, "--remote-debugging-port=<port>");
             }
-            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = !options.remote_debugging, .cwd = std.fs.path.dirname(pin.binary) };
+            // Only the retired console reads input: its stdin is held open in
+            // the plain passes, so the page stays live until the launch ends.
+            const stdin_pipe = program == .repl and !options.remote_debugging;
+            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = stdin_pipe, .cwd = std.fs.path.dirname(pin.binary) };
         },
         .chrome => {
             try argv.append(arena, pin.binary);

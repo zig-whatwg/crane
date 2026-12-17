@@ -181,7 +181,7 @@ fn record(a: Allocator, name: journal.EngineName, version: []const u8, workload:
         .round = 0,
         .time = "2026-12-11T10:00:00Z",
         .host = .{ .name = "h", .os = "x", .arch = "x", .cpu = "c", .cores = 8, .memory_bytes = 1 },
-        .engine = .{ .name = name, .version = version, .build = "release", .commit = version, .optimize = "o", .v8 = "v8", .binary = "/b/repl", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
+        .engine = .{ .name = name, .version = version, .build = "release", .commit = version, .optimize = "o", .v8 = "v8", .binary = "/b/crane", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
         .page = "workloads/a.html",
         .workload = workload,
         .kind = .timed,
