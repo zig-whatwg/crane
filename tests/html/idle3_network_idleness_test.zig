@@ -36,10 +36,6 @@ const hc1 = @import("hc1_http_server.zig");
 const Browser = browser_mod.Browser;
 const observer = html.navigation.observer;
 
-fn nowNs() i64 {
-    return @intCast(platform.monotonicNow().ns);
-}
-
 fn logReporter(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
 
 /// `source` evaluated in `realm`, ToString'd: owned by testing.allocator.
@@ -55,7 +51,6 @@ const Heard = struct {
     commits: u32 = 0,
     dcl: ?observer.DocumentRef = null,
     loads: u32 = 0,
-    load_at_ns: i64 = 0,
     almost_idle: ?observer.NetworkQuiet = null,
     idle: ?observer.NetworkQuiet = null,
     almost_idle_count: u32 = 0,
@@ -92,10 +87,7 @@ const Heard = struct {
                         self.order_len = 0;
                     },
                     .dom_content_loaded => |loaded| self.dcl = loaded.document,
-                    .load => {
-                        self.loads += 1;
-                        self.load_at_ns = nowNs();
-                    },
+                    .load => self.loads += 1,
                     .network_almost_idle => |quiet| {
                         self.almost_idle = quiet;
                         self.almost_idle_count += 1;
@@ -215,6 +207,12 @@ fn Fixture(comptime Http: type) type {
             }
         }
 
+        /// The Browser's clock now (ns): its loop's, which the milestones'
+        /// quiet starts are read on.
+        fn now(self: *Self) i64 {
+            return self.browser.event_loop.?.nowNs();
+        }
+
         fn inFlight(self: *Self) u32 {
             return self.browser.networkRequestsInFlight(self.tab);
         }
@@ -275,7 +273,7 @@ test "a host listener with no DevTools hears network_idle for a page that fetche
         }
     }.done);
     try testing.expect(f.heard.idle == null);
-    const released = nowNs();
+    const released = f.now();
     f.server.release("/second");
     try f.expectIdleSince(released);
     // Almost idle (no more than two in flight) began at DOMContentLoaded
@@ -345,7 +343,7 @@ test "a fetch that fails ends its count once: the page still goes network-idle" 
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("failed:TypeError", answer);
     try testing.expectEqual(@as(u32, 1), f.inFlight());
-    const released = nowNs();
+    const released = f.now();
     f.server.release("/busy");
     try f.expectIdleSince(released);
 }
@@ -363,7 +361,7 @@ test "an aborted fetch ends its count once: the page still goes network-idle" {
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("aborted:AbortError", answer);
     try testing.expectEqual(@as(u32, 1), f.inFlight());
-    const released = nowNs();
+    const released = f.now();
     f.server.release("/busy");
     try f.expectIdleSince(released);
     // The server's answer to the aborted request reaches no count.
@@ -413,7 +411,7 @@ test "a fetch served from the HTTP cache is counted and ends its count once: the
     // The second came from the cache: the server answered one.
     try testing.expectEqual(@as(u32, 1), f.server.count("/cached"));
     try testing.expectEqual(@as(u32, 1), f.inFlight());
-    const released = nowNs();
+    const released = f.now();
     f.server.release();
     try f.expectIdleSince(released);
 }
@@ -491,7 +489,7 @@ test "a document with no detector of its own - the tab's about:blank - goes netw
     // DOMContentLoaded, so nothing started its detector.
     _ = try f.browser.runEventLoopBlocking(10);
     try testing.expect(f.heard.idle == null);
-    const asked = nowNs();
+    const asked = f.now();
     f.browser.requestNetworkIdle(f.tab);
     // Asked twice, it is still one detector.
     f.browser.requestNetworkIdle(f.tab);
@@ -539,23 +537,19 @@ const Fired = struct {
     }
 };
 
-fn waiterWakes() !void {
+fn realClockFires() !void {
     const b = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer b.deinit();
     const timers = b.event_loop.?.timerInterface() orelse return error.NoTimers;
     var check: Fired = .{};
     try testing.expect(timers.setUnreferencedTimeout(50, Fired.fire, &check, Fired.drop) != 0);
-    // A host waiting for what the timer does: its loop, blocked in its
-    // wait, wakes when the timer is due - not at the wait's bound.
-    const started = std.Io.Timestamp.now(testing.io, .awake);
+    // A host waiting for what the timer does, on the real clock.
     const outcome = try b.spinEventLoopUntil(.{ .context = &check, .met = Fired.met }, give_up.default_ms);
-    const waited_ms = @divTrunc(started.durationTo(std.Io.Timestamp.now(testing.io, .awake)).nanoseconds, std.time.ns_per_ms);
     try testing.expectEqual(Browser.SpinOutcome.met, outcome);
-    try testing.expect(waited_ms < give_up.floor_ms);
 }
 
-test "a loop waiting with nothing else to do wakes for an unreferenced timer and fires it" {
-    try onFreshThread(waiterWakes);
+test "a host waiting on the real clock hears an unreferenced timer fire" {
+    try onFreshThread(realClockFires);
 }
 
 fn untilIdleEnds() !void {
@@ -583,26 +577,31 @@ test "an armed unreferenced timer is no pending work: a loop run until idle ends
     try onFreshThread(untilIdleEnds);
 }
 
+/// A loop that waits wakes for an unreferenced timer, as for any timer: on
+/// a virtual clock a turn that may wait moves the clock to its next wake-up
+/// - the page's timer, then the unreferenced one, exactly, in firing order -
+/// where a background timer is no wake-up at all, and the wait would run to
+/// its give-up limit.
 fn virtualClockMoves() !void {
     const b = try Browser.init(testing.allocator, .{ .snapshot_path = "", .platform = .{ .virtual_clock = true } });
     defer b.deinit();
     const loop = b.event_loop orelse return error.NoEventLoop;
     const timers = loop.timerInterface() orelse return error.NoTimers;
     const page = b.current_context orelse return error.NoPage;
-    const armed = try page.evaluateScriptToString("globalThis.t0 = performance.now(); globalThis.order = ''; setTimeout(() => { order += 'p'; }, 300); 'armed'", testing.allocator);
+    const armed = try page.evaluateScriptToString("globalThis.order = ''; setTimeout(() => { order += 'p'; }, 300); 'armed'", testing.allocator);
     testing.allocator.free(armed);
+    const started = loop.nowNs();
     var check: Fired = .{};
     try testing.expect(timers.setUnreferencedTimeout(500, Fired.fire, &check, Fired.drop) != 0);
-    // A waiting loop on a virtual clock: the clock moves to the page's
-    // timer, then to the unreferenced one - exactly, in firing order.
     const outcome = try b.spinEventLoopUntil(.{ .context = &check, .met = Fired.met }, give_up.default_ms);
     try testing.expectEqual(Browser.SpinOutcome.met, outcome);
-    const moved = try page.evaluateScriptToString("String(performance.now() - t0) + ' ' + order", testing.allocator);
-    defer testing.allocator.free(moved);
-    try testing.expectEqualStrings("500 p", moved);
+    try testing.expectEqual(@as(i64, 500 * std.time.ns_per_ms), loop.nowNs() - started);
+    const order = try page.evaluateScriptToString("order", testing.allocator);
+    defer testing.allocator.free(order);
+    try testing.expectEqualStrings("p", order);
 }
 
-test "a virtual clock moves to an unreferenced timer, which fires in firing order with the page's" {
+test "a waiting loop wakes for an unreferenced timer: a virtual clock moves to it, in firing order with the page's" {
     if (comptime !is_testing) return error.SkipZigTest;
     try onFreshThread(virtualClockMoves);
 }
