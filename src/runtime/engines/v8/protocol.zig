@@ -1077,8 +1077,10 @@ pub fn resolvePromise(capability: *engine.PromiseCapability, value: JSValue) Err
         // Its wrapper in its relevant realm, not the promise's.
         .instance => |instance| blk: {
             const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
-            const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return error.OperationFailed;
-            defer scope.deinit();
+            // The promise's own agent, then its context: never the current
+            // isolate in its place ([ruling bfh1-4]; realm_entry.enterContext).
+            const entered = realm_entry.enterContext(handle.isolate, handle.context) catch return error.OperationFailed;
+            defer entered.leave();
             const wrapper = try support.relevantWrapper(handle.isolate, instance);
             defer ffi.v8_Global_Dispose(wrapper);
             break :blk v8_engine.v8ResolvePromise(capability.state, capability.state, wrapper);
@@ -1094,8 +1096,9 @@ pub fn resolvePromise(capability: *engine.PromiseCapability, value: JSValue) Err
 /// v8RejectPromiseWithValue converts a reason.
 fn resolveWithConverted(state: *anyopaque, value: JSValue) EngineError!void {
     const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(state));
-    const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return EngineError.OperationFailed;
-    defer scope.deinit();
+    // The promise's own agent, then its context ([ruling bfh1-4]).
+    const entered = try realm_entry.enterContext(handle.isolate, handle.context);
+    defer entered.leave();
     const converted = try realm_entry.EngineValue.of(handle.isolate, handle.context, value);
     defer converted.release();
     if (!ffi.v8_PromiseResolver_Resolve(handle.resolver, handle.context, converted.ptr)) return EngineError.PromiseError;
@@ -1109,8 +1112,9 @@ pub fn rejectPromise(capability: *engine.PromiseCapability, reason: JSValue) Err
     // LoAF 4.1, prepended to WebIDL "reject a promise": record timing info
     // for promise resolver given p and "reject-promise".
     recordPromiseResolver(capability, .reject);
-    const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return error.OperationFailed;
-    defer scope.deinit();
+    // The promise's own agent, then its context ([ruling bfh1-4]).
+    const entered = realm_entry.enterContext(handle.isolate, handle.context) catch return error.OperationFailed;
+    defer entered.leave();
     const relevant = try support.Relevant.of(handle.isolate, reason);
     defer relevant.release();
     return v8_engine.v8RejectPromiseWithValue(capability.state, relevant.value) catch |err| protocolError(err);

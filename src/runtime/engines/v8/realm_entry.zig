@@ -49,6 +49,17 @@ pub fn enter(realm: runtime.Context) EngineError!Entered {
     const engine_ctx = realm.engine_ctx orelse return EngineError.OperationFailed;
     const context: *ffi.Context = @ptrCast(@alignCast(engine_ctx));
     const isolate = agentOf(realm) orelse return EngineError.OperationFailed;
+    return enterContext(isolate, context);
+}
+
+/// Enter `context`, a context of `isolate`'s: the isolate first when it is
+/// not the current one, then a HandleScope with the context entered - for a
+/// holder that records an isolate and a context but no realm (a promise
+/// capability). Never the current isolate in its place: no realm keeps its
+/// agent entered between calls (every Window realm is entered per call, lane
+/// bfh1), so on a thread with a second agent the current isolate may be the
+/// other one ([ruling bfh1-4]).
+pub fn enterContext(isolate: *ffi.Isolate, context: *ffi.Context) EngineError!Entered {
     const entered_isolate = ffi.v8_Isolate_GetCurrent() != isolate;
     if (entered_isolate) ffi.v8_Isolate_Enter(isolate);
     const scope = js_scope.JsScope.initFromV8Context(context) orelse {
