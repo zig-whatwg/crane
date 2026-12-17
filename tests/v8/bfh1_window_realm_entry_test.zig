@@ -169,3 +169,149 @@ test "a page's next document's realm, made around its WindowProxy, is entered pe
     try noRealmEntered();
     try evaluates(second.?, "6 * 7", "42");
 }
+
+// ============================================================================
+// A second agent on the thread: every operation enters the realm's own agent
+// ============================================================================
+//
+// The thread's agent is current for its life (protocol_agents createAgent);
+// an agent made while it is current is not the thread's, and is entered per
+// call. While a page was entered for its life, the second agent's first page
+// kept the second agent's isolate entered too, so an operation that entered
+// a realm with whatever isolate was current found the right one. With every
+// realm entered per call it must enter the realm's own agent ([ruling
+// bfh1-4]): these call each converted site in the second agent's realm while
+// the thread's own agent is current.
+
+const v8 = @import("v8");
+const ffi = v8.ffi;
+
+/// `body` on a thread of its own (tests/v8 is one process: an earlier file
+/// may have left an isolate entered on the main one), where the first agent
+/// made is the thread's.
+fn runOnThread(comptime body: fn () anyerror!void) !void {
+    test_process.start();
+    var failure: ?anyerror = null;
+    const Run = struct {
+        fn main(out: *?anyerror) void {
+            body() catch |err| {
+                out.* = err;
+            };
+        }
+    };
+    const thread = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, Run.main, .{&failure});
+    thread.join();
+    if (failure) |err| return err;
+}
+
+/// The thread's own agent, a second agent made beside it, and a page realm of
+/// the second: outside every call the thread's agent is the current isolate.
+const TwoAgents = struct {
+    own: *protocol.Agent,
+    second: *protocol.Agent,
+    page: runtime.Context,
+
+    fn open() !TwoAgents {
+        const own = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &two_agent_hooks, .allocator = std.heap.c_allocator });
+        errdefer protocol.destroyAgent(own);
+        const second = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &two_agent_hooks, .allocator = std.heap.c_allocator });
+        errdefer protocol.destroyAgent(second);
+        const page = try pageRealm(second, .new_window_proxy);
+        return .{ .own = own, .second = second, .page = page };
+    }
+
+    /// Agents of one thread end in the reverse order of making.
+    fn close(self: TwoAgents) void {
+        protocol.destroyWindowRealm(self.page, .global_detached);
+        protocol.destroyAgent(self.second);
+        protocol.destroyAgent(self.own);
+    }
+
+    fn ownIsCurrent(self: TwoAgents) !void {
+        const own: *ffi.Isolate = @ptrCast(@alignCast(self.own));
+        try testing.expectEqual(own, ffi.v8_Isolate_GetCurrent() orelse return error.NoCurrentIsolate);
+    }
+};
+
+const two_agent_hooks: protocol.HostHooks = .{};
+
+const Reports = struct {
+    count: usize = 0,
+
+    /// page_realm's report: runtime.ReportExceptionFn.
+    fn report(host: ?*anyopaque, info: *const runtime.ErrorInfo) void {
+        _ = info;
+        const self: *Reports = @ptrCast(@alignCast(host.?));
+        self.count += 1;
+    }
+};
+
+fn callbackInSecondAgent() !void {
+    const agents = try TwoAgents.open();
+    defer agents.close();
+    try agents.ownIsCurrent();
+    const callback = try protocol.evaluateClassicScript(agents.page, .{ .utf8 = "globalThis.calls = 0; (function (n) { globalThis.calls += n; })" }, "", null, .{ .report = ignoreReport });
+    defer callback.release();
+    try agents.ownIsCurrent();
+    // WebIDL "invoke a callback function" in the second agent's realm, from
+    // outside any call (as the event loop invokes one).
+    var reports: Reports = .{};
+    try v8.page_realm.invokeCallbackFunction(agents.page, callback.value, .undefined, &.{.{ .number = 2 }}, Reports.report, &reports);
+    try testing.expectEqual(@as(usize, 0), reports.count);
+    try agents.ownIsCurrent();
+    try evaluates(agents.page, "calls", "2");
+}
+
+test "a callback is invoked in a second agent's realm while the thread's own agent is current" {
+    try runOnThread(callbackInSecondAgent);
+}
+
+/// `capability`'s promise as `name` on the page's global, and what it
+/// settles to once its reactions run: "fulfilled:<v>" or "rejected:<r>".
+fn watch(page: runtime.Context, capability: *const protocol.PromiseCapability, name: []const u8) !void {
+    const global = try protocol.evaluateClassicScript(page, .{ .utf8 = "globalThis" }, "", null, .{ .report = ignoreReport });
+    defer global.release();
+    try protocol.setProperty(page, global.value, name, protocol.capabilityPromise(capability) orelse return error.NoPromise);
+}
+
+fn promisesInSecondAgent() !void {
+    const agents = try TwoAgents.open();
+    defer agents.close();
+
+    var resolved = try protocol.createPromise(agents.page);
+    defer protocol.releasePromiseCapability(&resolved);
+    var rejected = try protocol.createPromise(agents.page);
+    defer protocol.releasePromiseCapability(&rejected);
+    var with_window = try protocol.createPromise(agents.page);
+    defer protocol.releasePromiseCapability(&with_window);
+    try watch(agents.page, &resolved, "resolved");
+    try watch(agents.page, &rejected, "rejected");
+    try watch(agents.page, &with_window, "withWindow");
+    // The page's Window: the platform object its realm's global is bound to.
+    const record = agents.page.getRealm() orelse return error.NoWindow;
+    const window_instance: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return error.NoWindow));
+    try agents.ownIsCurrent();
+
+    // WebIDL "resolve a promise" (a converted value, and a platform object's
+    // wrapper in its relevant realm) and "reject a promise", from outside
+    // any call.
+    try protocol.resolvePromise(&resolved, .{ .number = 42 });
+    try agents.ownIsCurrent();
+    try protocol.rejectPromise(&rejected, .{ .number = 7 });
+    try agents.ownIsCurrent();
+    try protocol.resolvePromise(&with_window, .{ .instance = window_instance });
+    try agents.ownIsCurrent();
+
+    try evaluates(agents.page,
+        \\globalThis.seen = [];
+        \\resolved.then((v) => seen.push('fulfilled:' + v));
+        \\rejected.catch((r) => seen.push('rejected:' + r));
+        \\withWindow.then((w) => seen.push('window:' + (w instanceof Window)));
+        \\'watching'
+    , "watching");
+    try evaluates(agents.page, "seen.join()", "fulfilled:42,rejected:7,window:true");
+}
+
+test "a promise of a second agent's realm is resolved and rejected while the thread's own agent is current" {
+    try runOnThread(promisesInSecondAgent);
+}
