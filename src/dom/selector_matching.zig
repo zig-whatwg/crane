@@ -325,7 +325,9 @@ fn forEachById(matcher: *const Matcher, scope_node: *NodeBase, list: *const Sele
 /// scope's root is the Document (a shadow tree and a disconnected tree
 /// walk). False when the index path does not apply - no such selector, no
 /// index at this version (the first query at a version walks) - and the
-/// caller walks.
+/// caller walks. Not yet: a subject with only a tag name (no tag-name
+/// postings, GitHub #565), and a query after a mutation, which drops the
+/// index instead of updating it (GitHub #566).
 fn forEachByIndex(matcher: *const Matcher, scope_node: *NodeBase, list: *const SelectorList, fast: FastPath, context: anytype, comptime take: anytype) error{OutOfMemory}!bool {
     if (list.selectors.len != 1) return false;
     const complex = &list.selectors[0];

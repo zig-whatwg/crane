@@ -20,6 +20,18 @@
 //! replaces; the first query at a version walks as before, and the second
 //! builds the index the rest read.
 //!
+//! WHAT IT DOES NOT COVER YET. A selector whose subject names no class, no
+//! attribute name and no exact value (`li:first-child`, `:where(...)`,
+//! `article:has(...)`) walks as before: the index has no tag-name postings
+//! (GitHub #565). And a script that changes the tree between queries never
+//! reads an index, because a mutation drops it instead of updating it
+//! (GitHub #566). Design A of the ruling, per-element bloom filters kept by
+//! the insertion and attribute-change steps, covered both. But it cost
+//! 1.5-8.5% on the DOM mutation rows, four of them over the 3% bar, and it
+//! stayed 2.5-13x behind Chrome on the attribute rows this index brings to
+//! parity ([ruling qperf1-10]; the three-arm round in
+//! wpt-results/lanes/qperf1/evidence/measure/three-arms-noB-B-A.txt).
+//!
 //! What it holds, all in tree order (an element's index is its position in
 //! the walk): `elements`, every element; `classes`, a class token's record
 //! id (attribute_values: one record per token, the class matcher's own
