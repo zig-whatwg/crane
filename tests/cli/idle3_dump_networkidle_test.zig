@@ -104,5 +104,5 @@ test "crane --dump-dom --wait-until=networkidle with no URL: the first window's 
     const line = try jsonLine(&run);
     defer line.deinit();
     try testing.expect(!field(line.value, "timed_out").bool);
-    try testing.expectEqualStrings("<html><head></head><body></body></html>", field(line.value, "html").string);
+    try testing.expectEqualStrings("<html><head></head><body></body></html>\n", field(line.value, "html").string);
 }
