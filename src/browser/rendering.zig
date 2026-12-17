@@ -524,7 +524,16 @@ pub const loop_hooks: update_the_rendering.Loop = .{
     .animation_registry = animationRegistryOf,
     .latest_refresh = latestRefreshOf,
     .rendering_expected = renderingExpectedOf,
+    .clock = clockOf,
 };
+
+/// The clock of `realm`'s event loop - its Browser's, which the window
+/// realm's HR-Time and the frame clock read (update_the_rendering's
+/// Loop.clock): Long Animation Frames times its moments on it (GH #573).
+fn clockOf(realm: runtime.Context) ?platform.BrowserClock {
+    const loop = EventLoop.of(realm) orelse return null;
+    return loop.browser_clock;
+}
 
 /// Whether `document`'s event loop has a frame armed or its rendering task
 /// queued (update_the_rendering's Loop.rendering_expected): what the window
@@ -1064,11 +1073,14 @@ fn updateTheRendering(frames: *Frames) void {
     // window (HTML 8.1.7.3, the in-parallel steps, step 3), so its start is
     // "record task start time" for each document it renders (step 2.4) -
     // the start Long Animation Frames' step 20 takes as the update the
-    // rendering start time. One task serves the tab's documents here.
-    const task_start: i64 = @intCast(platform.monotonicNow().ns);
+    // rendering start time. One task serves the tab's documents here. On the
+    // loop's clock, the Browser's, as every Long Animation Frames moment
+    // (GH #573: it was the process clock, while the window realm's HR-Time
+    // reads the Browser's).
+    const task_start = frames.nowNs();
     // The update's cost for the load's pacing, on the loop's clock (a
     // virtual clock gives an update no cost: `recordUpdate`).
-    const update_start = frames.nowNs();
+    const update_start = task_start;
     for (documents.items) |document| {
         if (!document.current()) continue;
         dom_mod.frame_timing.recordTaskStartTime(document.document, task_start);
