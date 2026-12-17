@@ -317,7 +317,9 @@ fn allocationFailures() !void {
     for (0..1024) |offset| {
         // Recreate the set outside the failing interval, so earlier rounds
         // cannot hide the new pending-list allocation through retained capacity.
-        const set = try interfaces.FontFaceSet.initWith(failing.allocator(), realm, .{ .font_document = document });
+        // The Browser's own allocator (an EventTarget must be made with it):
+        // on this, the agent's thread, it is the FailingAllocator's.
+        const set = try interfaces.FontFaceSet.initWith(memory.allocator(), realm, .{ .font_document = document });
         const set_generation = runtime.SlabAllocator.generationOf(set);
         defer set.releaseIfUnwrapped(set_generation);
         const set_root = try engine.retainValue(realm, .{ .instance = set });
