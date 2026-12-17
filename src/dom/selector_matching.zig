@@ -862,8 +862,9 @@ const AttributeOperands = struct {
     entries: [capacity]Entry = undefined,
 
     /// A selector with more attribute selectors than this matches the rest
-    /// by bytes.
-    const capacity = 16;
+    /// by bytes. Small: in ReleaseSafe the table is filled on every query,
+    /// matches() and closest() included.
+    const capacity = 8;
 
     const Entry = struct {
         selector: *const AttributeSelector,
@@ -1178,7 +1179,10 @@ const Matcher = struct {
     fn matchesForQuery(self: *const Matcher, node: *NodeBase, list: *const SelectorList, fast: FastPath) bool {
         return switch (fast) {
             .none => self.matchesList(.{ .node = node }, list),
-            .filtered => |filter| self.matchesFiltered(node, &list.selectors[0], filter),
+            // The subject filter rejects most elements: inline, with the
+            // element's data read once for it and the subject compound.
+            .filtered => |filter| if (dataOf(node)) |data| self.passesFilter(data, filter) and
+                self.matchesFiltered(node, &list.selectors[0], data) else false,
             .all => true,
             .tag => |tag| if (dataOf(node)) |data| self.matchesType(data, tag.name, tag.lower_name, .any) else false,
             .class => |name| if (dataOf(node)) |data| self.hasClass(data, name) else false,
@@ -1191,7 +1195,7 @@ const Matcher = struct {
     /// ID selector: an element failing it fails the selector, so it is
     /// rejected without the full matcher (WebKit's SelectorDataList does the
     /// same with the rightmost compound).
-    fn passesFilter(self: *const Matcher, data: ElementData, filter: SubjectFilter) bool {
+    inline fn passesFilter(self: *const Matcher, data: ElementData, filter: SubjectFilter) bool {
         return switch (filter) {
             .tag => |tag| self.matchesType(data, tag.name, tag.lower_name, .any),
             .class => |name| self.hasClass(data, name),
@@ -1199,11 +1203,10 @@ const Matcher = struct {
         };
     }
 
-    /// `.filtered`: the one complex selector behind its subject filter, the
-    /// element's data read once for both (`matchesComplex` read it again).
-    fn matchesFiltered(self: *const Matcher, node: *NodeBase, complex: *const ComplexSelector, filter: SubjectFilter) bool {
-        const data = dataOf(node) orelse return false;
-        if (!self.passesFilter(data, filter)) return false;
+    /// `.filtered`, once the subject filter passed: the one complex selector,
+    /// with the element's data the filter read (`matchesComplex` read it
+    /// again).
+    fn matchesFiltered(self: *const Matcher, node: *NodeBase, complex: *const ComplexSelector, data: ElementData) bool {
         const subject: Subject = .{ .node = node };
         if (!self.matchesCompoundData(subject, &complex.compound, data)) return false;
         if (complex.combinators.len == 0 and !complex.is_relative) return true;
