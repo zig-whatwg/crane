@@ -327,6 +327,7 @@ pub const NetworkScheduler = struct {
             .port = port.retain(),
             .streamed = client == .stream,
             .navigation = request.navigation,
+            .slot_class = if (request.urgent_start) .urgent else .normal,
             .transfer = transfer,
         };
         // From here the exchange's end frees the transfer.
@@ -869,6 +870,10 @@ pub const Exchange = struct {
     /// waitingForSlot`).
     slot_waiting: std.atomic.Value(bool) = .init(false),
     slot_wait_since_ns: u64 = 0,
+    /// Which of its destination's limits it is held to: a top-level
+    /// navigation's (NetworkRequest.urgent_start) may take a spare
+    /// connection past the six and waits ahead of the others (GH #523).
+    slot_class: network_context.SlotClass = .normal,
     network: ?*NetworkContext = null,
     destination_buf: [network_context.max_host_key]u8 = undefined,
     destination_len: usize = 0,
@@ -963,7 +968,7 @@ pub const Exchange = struct {
     /// many, never a transfer that cannot start.
     pub fn takeSlot(self: *Exchange) bool {
         const context = self.network orelse return true;
-        return context.tryTakeConnectionSlot(self.destination(), self) catch true;
+        return context.tryTakeConnectionSlot(self.destination(), self, self.slot_class) catch true;
     }
 
     pub fn releaseSlot(self: *Exchange) void {

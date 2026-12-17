@@ -681,10 +681,10 @@ pub const NetworkContext = struct {
     /// transfer): true when it may start now - it got a slot, or the
     /// destination multiplexes and needs none - false when it must wait for
     /// one. `destination` is `destinationOf` a request URL.
-    pub fn tryTakeConnectionSlot(self: *NetworkContext, destination: []const u8, holder: *const anyopaque) Allocator.Error!bool {
+    pub fn tryTakeConnectionSlot(self: *NetworkContext, destination: []const u8, holder: *const anyopaque, class: SlotClass) Allocator.Error!bool {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        return self.slots.tryTake(self.allocator, destination, holder);
+        return self.slots.tryTake(self.allocator, destination, holder, class);
     }
 
     /// Give back the slot `holder` took, if it took one.
@@ -782,6 +782,18 @@ pub const NetworkContext = struct {
 ///   that would finish the agent's other transfers and free their slots -
 ///   waiting for a slot there would wait forever.
 pub const max_connections_per_host = 6;
+
+/// Which of its destination's limits a transfer is held to.
+pub const SlotClass = enum {
+    /// The destination's six (`max_connections_per_host`).
+    normal,
+    /// A top-level navigation's (NetworkRequest.urgent_start).
+    urgent,
+};
+
+/// How many connections past the six a destination opens for its urgent
+/// transfers.
+pub const urgent_spare_connections_per_host = 3;
 
 /// The destination a connection is for - "scheme://host:port", the port
 /// explicit - from a request URL (with no userinfo: buildNetworkRequest
@@ -881,7 +893,8 @@ pub const ConnectionSlots = struct {
     /// it has no waiters at all; and a waiter is never owed one before a
     /// release hands it one, so a waiter that asks again only hears whether
     /// it holds one.
-    pub fn tryTake(self: *ConnectionSlots, allocator: Allocator, destination: []const u8, holder: *const anyopaque) Allocator.Error!bool {
+    pub fn tryTake(self: *ConnectionSlots, allocator: Allocator, destination: []const u8, holder: *const anyopaque, class: SlotClass) Allocator.Error!bool {
+        _ = class;
         self.probe();
         if (self.members.get(holder)) |member| {
             if (member.ticket == 0) return true;
@@ -1102,18 +1115,18 @@ test "six connection slots per destination; the seventh waits for a release" {
     var context = NetworkContext.init(std.testing.allocator);
     defer context.deinit();
     var holders: [8]u8 = undefined;
-    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot("http://a.test:80", &holders[i]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot("http://a.test:80", &holders[6]));
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot("http://a.test:80", &holders[i], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot("http://a.test:80", &holders[6], .normal));
     // A holder asking again keeps its slot; another destination has its own.
-    try std.testing.expect(try context.tryTakeConnectionSlot("http://a.test:80", &holders[0]));
-    try std.testing.expect(try context.tryTakeConnectionSlot("https://a.test:443", &holders[7]));
+    try std.testing.expect(try context.tryTakeConnectionSlot("http://a.test:80", &holders[0], .normal));
+    try std.testing.expect(try context.tryTakeConnectionSlot("https://a.test:443", &holders[7], .normal));
     context.releaseConnectionSlot(&holders[2]);
-    try std.testing.expect(try context.tryTakeConnectionSlot("http://a.test:80", &holders[6]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot("http://a.test:80", &holders[2]));
+    try std.testing.expect(try context.tryTakeConnectionSlot("http://a.test:80", &holders[6], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot("http://a.test:80", &holders[2], .normal));
     // Releasing what holds no slot changes nothing.
     var stranger: u8 = 0;
     context.releaseConnectionSlot(&stranger);
-    try std.testing.expect(!try context.tryTakeConnectionSlot("http://a.test:80", &holders[2]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot("http://a.test:80", &holders[2], .normal));
 }
 
 test "a freed connection slot goes to the destination's oldest waiter, not to a newcomer" {
@@ -1121,20 +1134,20 @@ test "a freed connection slot goes to the destination's oldest waiter, not to a 
     defer context.deinit();
     var holders: [10]u8 = undefined;
     const a = "http://a.test:80";
-    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i]));
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i], .normal));
     // The seventh waits.
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[6]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[6], .normal));
     context.releaseConnectionSlot(&holders[0]);
     // A newcomer does not take the slot the waiter is owed...
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7], .normal));
     // ...and another destination's waiters are not this one's.
-    try std.testing.expect(try context.tryTakeConnectionSlot("http://b.test:80", &holders[9]));
+    try std.testing.expect(try context.tryTakeConnectionSlot("http://b.test:80", &holders[9], .normal));
     // The waiter takes it; the newcomer, now the oldest waiter, the next.
-    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[6]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7]));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[6], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7], .normal));
     context.releaseConnectionSlot(&holders[1]);
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[8]));
-    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[7]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[8], .normal));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[7], .normal));
 }
 
 test "a release hands its slot to the oldest waiter at once: the waiter holds it before it asks again" {
@@ -1142,10 +1155,10 @@ test "a release hands its slot to the oldest waiter at once: the waiter holds it
     defer context.deinit();
     var holders: [10]u8 = undefined;
     const a = "http://a.test:80";
-    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i]));
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i], .normal));
     // Two waiters, oldest first, and one of another destination.
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[6]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[6], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7], .normal));
     try std.testing.expect(!context.slots.holds(&holders[6]));
     // The release itself makes the oldest waiter the slot's holder (Chromium:
     // ReleaseSocket -> OnAvailableSocketSlot -> ProcessPendingRequest) -
@@ -1161,12 +1174,12 @@ test "a release hands its slot to the oldest waiter at once: the waiter holds it
     try std.testing.expect(context.slots.holds(&holders[7]));
     try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
     // Each hears of it when it asks, in whichever order.
-    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[7]));
-    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[6]));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[7], .normal));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[6], .normal));
     // With nobody waiting, a release frees the slot.
     context.releaseConnectionSlot(&holders[2]);
     try std.testing.expectEqual(@as(usize, max_connections_per_host - 1), context.slots.takenCount());
-    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[8]));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[8], .normal));
 }
 
 test "a cancelled waiter is handed nothing; a waiter cancelled after it was handed a slot gives it to the next" {
@@ -1174,11 +1187,11 @@ test "a cancelled waiter is handed nothing; a waiter cancelled after it was hand
     defer context.deinit();
     var holders: [10]u8 = undefined;
     const a = "http://a.test:80";
-    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i]));
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i], .normal));
     // A waiter cancelled while it waits (its transfer releases whatever it
     // has of the gate) is not handed the next slot: the one behind it is.
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[6]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[6], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[7], .normal));
     context.releaseConnectionSlot(&holders[6]);
     context.releaseConnectionSlot(&holders[0]);
     try std.testing.expect(!context.slots.holds(&holders[6]));
@@ -1186,8 +1199,8 @@ test "a cancelled waiter is handed nothing; a waiter cancelled after it was hand
     // A waiter that was handed a slot and is cancelled before it ever
     // started gives the slot back as any holder does: to the next waiter,
     // at once.
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[8]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[9]));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[8], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[9], .normal));
     context.releaseConnectionSlot(&holders[1]);
     try std.testing.expect(context.slots.holds(&holders[8]));
     context.releaseConnectionSlot(&holders[8]);
@@ -1197,8 +1210,8 @@ test "a cancelled waiter is handed nothing; a waiter cancelled after it was hand
     // Another destination's waiter is not handed this destination's slot.
     const b = "http://b.test:80";
     var others: [7]u8 = undefined;
-    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(b, &others[i]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot(b, &others[6]));
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(b, &others[i], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(b, &others[6], .normal));
     context.releaseConnectionSlot(&holders[2]);
     try std.testing.expect(!context.slots.holds(&others[6]));
     context.releaseConnectionSlot(&others[0]);
@@ -1215,20 +1228,20 @@ test "a slot's bookkeeping costs the same with thousands of transfers waiting: a
     const a = "http://a.test:80";
     const b = "http://b.test:80";
     // A page's burst to one destination, a few transfers to another.
-    for (0..n) |i| try std.testing.expectEqual(i < max_connections_per_host, try context.tryTakeConnectionSlot(a, &holders[i]));
-    for (&others, 0..) |*other, i| try std.testing.expectEqual(i < max_connections_per_host, try context.tryTakeConnectionSlot(b, other));
+    for (0..n) |i| try std.testing.expectEqual(i < max_connections_per_host, try context.tryTakeConnectionSlot(a, &holders[i], .normal));
+    for (&others, 0..) |*other, i| try std.testing.expectEqual(i < max_connections_per_host, try context.tryTakeConnectionSlot(b, other, .normal));
     // One pump: every waiting transfer asks again (NetworkScheduler.pump).
     // A constant number of entries looked at per ask, not one per waiter
     // ahead of it.
     context.slots.probes = 0;
-    for (max_connections_per_host..n) |i| try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[i]));
+    for (max_connections_per_host..n) |i| try std.testing.expect(!try context.tryTakeConnectionSlot(a, &holders[i], .normal));
     try std.testing.expect(context.slots.probes <= 8 * n);
     // Every transfer ends, oldest first: each release hands its slot to the
     // oldest waiter at a constant cost, and each waiter, asking after its
     // hand-off, holds the slot.
     context.slots.probes = 0;
     for (0..n) |i| {
-        try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i]));
+        try std.testing.expect(try context.tryTakeConnectionSlot(a, &holders[i], .normal));
         context.releaseConnectionSlot(&holders[i]);
     }
     try std.testing.expect(context.slots.probes <= 16 * n);
@@ -1237,15 +1250,101 @@ test "a slot's bookkeeping costs the same with thousands of transfers waiting: a
     try std.testing.expect(context.slots.holds(&others[0]));
 }
 
+test "a top-level navigation opens one of three spare connections past its destination's six; the destination never has more than nine (GH #523)" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    var images: [7]u8 = undefined;
+    var navigations: [4]u8 = undefined;
+    // A page's six hanging images hold the six.
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[i], .normal));
+    // Another image waits for one of them...
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[6], .normal));
+    // ...a navigation does not: three of them start past the six.
+    for (0..urgent_spare_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &navigations[i], .urgent));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &navigations[0], .urgent));
+    // Nine: a fourth navigation waits too, and nothing has a tenth.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[3], .urgent));
+    try std.testing.expectEqual(@as(usize, max_connections_per_host + urgent_spare_connections_per_host), context.slots.takenCount());
+    try std.testing.expectEqual(@as(usize, 2), context.slots.waitingCount());
+    // The spares are each destination's own.
+    const b = "http://b.test:80";
+    var others: [8]u8 = undefined;
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(b, &others[i], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(b, &others[6], .normal));
+    try std.testing.expect(try context.tryTakeConnectionSlot(b, &others[7], .urgent));
+}
+
+test "a navigation waiting for a spare is handed the next freed slot before the destination's older waiters; a slot freed past the six goes to no ordinary waiter (GH #523)" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    var images: [7]u8 = undefined;
+    var navigations: [4]u8 = undefined;
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[i], .normal));
+    for (0..urgent_spare_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &navigations[i], .urgent));
+    // An image waits, then a navigation behind it.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[6], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[3], .urgent));
+    // An image ends: its slot goes to the navigation, the younger waiter
+    // (Gecko's ProcessPendingQForEntry dispatches the urgent-start queue
+    // first; Chromium's group queue puts a HIGHEST request ahead).
+    context.releaseConnectionSlot(&images[0]);
+    try std.testing.expect(context.slots.holds(&navigations[3]));
+    try std.testing.expect(!context.slots.holds(&images[6]));
+    // Navigations end: each frees a slot past the six, which the image may
+    // not use - the destination's transfers come down to six first.
+    for (0..urgent_spare_connections_per_host) |i| {
+        context.releaseConnectionSlot(&navigations[i]);
+        try std.testing.expect(!context.slots.holds(&images[6]));
+    }
+    try std.testing.expectEqual(@as(usize, max_connections_per_host), context.slots.takenCount());
+    // A slot within the six: the image's.
+    context.releaseConnectionSlot(&navigations[3]);
+    try std.testing.expect(context.slots.holds(&images[6]));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[6], .normal));
+    try std.testing.expectEqual(@as(usize, max_connections_per_host), context.slots.takenCount());
+    try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
+    // An ordinary newcomer never takes a spare, though three are free.
+    var late: u8 = 0;
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &late, .normal));
+}
+
+test "a cancelled navigation waiter is handed nothing; a destination that multiplexes lets its waiting navigations go (GH #523)" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "https://a.test:443";
+    var images: [7]u8 = undefined;
+    var navigations: [6]u8 = undefined;
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[i], .normal));
+    for (0..urgent_spare_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot(a, &navigations[i], .urgent));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[3], .urgent));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[4], .urgent));
+    // The first waiting navigation is cancelled: the freed slot goes to the
+    // one behind it.
+    context.releaseConnectionSlot(&navigations[3]);
+    context.releaseConnectionSlot(&images[0]);
+    try std.testing.expect(!context.slots.holds(&navigations[3]));
+    try std.testing.expect(context.slots.holds(&navigations[4]));
+    // The destination answers over HTTP/2: its waiters, of either class,
+    // wait for nothing.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[5], .urgent));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[6], .normal));
+    try context.noteMultiplexed(a);
+    try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &navigations[5], .urgent));
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[6], .normal));
+}
+
 test "a destination that multiplexes takes no connection slots" {
     var context = NetworkContext.init(std.testing.allocator);
     defer context.deinit();
     var holders: [8]u8 = undefined;
-    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[i]));
-    try std.testing.expect(!try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[6]));
+    for (0..max_connections_per_host) |i| try std.testing.expect(try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[i], .normal));
+    try std.testing.expect(!try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[6], .normal));
     try context.noteMultiplexed("https://h2.test:9000");
-    try std.testing.expect(try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[6]));
-    try std.testing.expect(try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[7]));
+    try std.testing.expect(try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[6], .normal));
+    try std.testing.expect(try context.tryTakeConnectionSlot("https://h2.test:9000", &holders[7], .normal));
 }
 
 test "a request URL's destination is its scheme, host and port" {

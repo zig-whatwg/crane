@@ -2168,6 +2168,14 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = p.incremental } else null,
         // A navigation's: its news is handled between tasks (GH #220).
         .navigation = request.mode == .navigate,
+        // A top-level navigation's: Firefox's urgent start, past its
+        // destination's six connections (GH #523). HTML "create navigation
+        // params by fetching" step 3 makes every navigation's request
+        // destination "document", and step 10.2 a child navigable's its
+        // container's local name ("iframe", "frame", "object", "embed"):
+        // those stay within the six, as Gecko's IsUrgentStart counts only
+        // TYPE_DOCUMENT loads of a top-level browsing context.
+        .urgent_start = request.mode == .navigate and request.destination == .document,
         // The browsers' connect limit (network.backend.connect_cap_ms): the
         // operating system's own TCP timeout under Chrome's 4 minutes.
         .connect_timeout_ms = network.backend.connect_cap_ms,

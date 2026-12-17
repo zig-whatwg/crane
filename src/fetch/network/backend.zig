@@ -173,6 +173,14 @@ pub const NetworkRequest = struct {
     /// a browser handles a navigation's response the moment it arrives, in
     /// its browser process (Chromium's NavigationURLLoader).
     navigation: bool = false,
+    /// A top-level navigation's request (mode "navigate", destination
+    /// "document": a tab's or a popup's, each hop of its redirects; never a
+    /// child navigable's): Firefox's urgent start (nsIClassOfService::
+    /// UrgentStart, which nsDocShell's IsUrgentStart gives a top-level
+    /// document load). Its transfer may open one of the spare connections
+    /// past its destination's six and waits ahead of the destination's
+    /// other transfers (network_context.SlotClass.urgent; GH #523).
+    urgent_start: bool = false,
     /// HTTP-network fetch step 5's forceNewConnection: "obtain a connection"
     /// with new = "yes" - a new connection, never one from the pool - for
     /// HTTP-network-or-cache fetch step 17's retry of a 421 (Misdirected
