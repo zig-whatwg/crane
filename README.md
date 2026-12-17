@@ -164,7 +164,7 @@ With `--html-dump=<formats>` (`html`, `markdown` and/or `links`, comma-separated
 
 | When and how | |
 |---|---|
-| `--wait-until=load\|domcontentloaded` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`) or its DOMContentLoaded. Puppeteer's `networkidle` waits for GitHub #529 |
+| `--wait-until=load\|domcontentloaded\|networkidle` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`), its DOMContentLoaded, or its network idleness - none of its document's fetches in flight for 500 ms, so content it fetches after its load is in the dump (Puppeteer's `networkidle0`) |
 | `--wait-selector=<css>` | and until an element matches, for content scripts add after load |
 | `--timeout=<ms>` | give up waiting after this long (default 30000) and dump what is there; stderr names the page |
 | `--json` | one JSON object per URL, a line each: `url` (after redirects), `requested_url`, `status`, `error` (null, or a name: the network error's text such as `net::ERR_CONNECTION_REFUSED`, `net::ERR_ABORTED`, `net::ERR_INVALID_URL`), `timed_out`, the page's crawl signals (`canonical`, `robots`, `x_robots_tag`, `lang`), then `html`, `markdown` and `links` (an array of the link records) as asked, `markdown_source` (with `markdown`) and `truncated` |
