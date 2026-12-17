@@ -5,6 +5,14 @@ const crash_handler = @import("crash_handler");
 const give_up = @import("give_up");
 const cli_fixtures = @import("cli_fixtures");
 
+/// Where the banner sends a report (the user, 2026-12-17): Crane takes bug
+/// reports in GitHub Discussions, and the Crane team opens each issue from a
+/// discussion, so the banner names the discussions, a search of the issues
+/// and the Bug reports category's new-discussion form - never issues/new.
+const discussions = "https://github.com/crane-casa/crane/discussions";
+const issues_search = "https://github.com/crane-casa/crane/issues?q=is%3Aissue";
+const new_discussion = "https://github.com/crane-casa/crane/discussions/new?category=bug-reports";
+
 /// `n` copies of `c`, comptime (Zig 0.17 has no `**`).
 fn rep(comptime c: u8, comptime n: usize) *const [n]u8 {
     const a: [n]u8 = comptime @splat(c);
@@ -113,7 +121,8 @@ test "crash_handler: real SIGTRAP subprocess prints the SIGTRAP banner and GitHu
     try testing.expect(res.term == .signal);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGTRAP") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, new_discussion) != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "issues/new") == null);
 }
 
 test "crash_handler: real SIGILL subprocess prints the SIGILL banner and GitHub issue URL" {
@@ -127,7 +136,8 @@ test "crash_handler: real SIGILL subprocess prints the SIGILL banner and GitHub 
     try testing.expect(res.term == .signal);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGILL") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, new_discussion) != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "issues/new") == null);
 }
 
 test "crash_handler: formats signal header with address and without address" {
@@ -156,7 +166,13 @@ test "crash_handler: formats signal header with address and without address" {
     try testing.expect(std.mem.indexOf(u8, text2, "0x") == null);
 }
 
-test "crash_handler: footer contains agent/human triage workflow, both GitHub URLs, and 4-step checklist" {
+test "crash_handler: the report addresses are the discussions, a search of the issues and the Bug reports form" {
+    try testing.expectEqualStrings(discussions, crash_handler.discussions_url);
+    try testing.expectEqualStrings(issues_search, crash_handler.issues_search_url);
+    try testing.expectEqualStrings(new_discussion, crash_handler.new_discussion_url);
+}
+
+test "crash_handler: footer sends a report to GitHub Discussions in four steps, never to a new issue or a pull request" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
 
@@ -165,26 +181,44 @@ test "crash_handler: footer contains agent/human triage workflow, both GitHub UR
 
     try testing.expect(std.mem.indexOf(u8, text, "copy/paste") != null);
     try testing.expect(std.mem.indexOf(u8, text, "AI agent") != null);
-    // Step 1: Search open and closed issues first.
-    try testing.expect(std.mem.indexOf(u8, text, "1.") != null);
+    // First: where reports go, who opens issues, and what never to open.
+    try testing.expect(std.mem.indexOf(u8, text, "bug reports in GitHub Discussions") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "opens each issue from a discussion") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "Do NOT open an issue or a pull request") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "Do NOT open an issue or a pull request").? < std.mem.indexOf(u8, text, "  1. ").?);
+    // Step 1: search the discussions AND the issues, open and closed.
+    try testing.expect(std.mem.indexOf(u8, text, "  1. Search the discussions AND the issues") != null);
     try testing.expect(std.mem.indexOf(u8, text, "open and closed") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "https://github.com/crane-casa/crane/issues\n") != null);
-    // Step 2: Closed matching issue rules (wontfix, released -> upgrade, unreleased -> nightly).
-    try testing.expect(std.mem.indexOf(u8, text, "2.") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "cause line") != null);
+    try testing.expect(std.mem.indexOf(u8, text, discussions ++ "\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, issues_search ++ "\n") != null);
+    // Step 2: a matching closed issue (not planned, released -> upgrade, unreleased -> nightly).
+    try testing.expect(std.mem.indexOf(u8, text, "  2. If a matching CLOSED issue") != null);
     try testing.expect(std.mem.indexOf(u8, text, "wontfix") != null);
     try testing.expect(std.mem.indexOf(u8, text, "not planned") != null);
     try testing.expect(std.mem.indexOf(u8, text, "upgrade Crane") != null);
     try testing.expect(std.mem.indexOf(u8, text, "nightly release channel") != null);
-    // Step 3: Open matching issue rule (no duplicate, comment if helpful).
-    try testing.expect(std.mem.indexOf(u8, text, "3.") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "duplicate") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "comment") != null);
-    // Step 4: New issue URL and required details.
-    try testing.expect(std.mem.indexOf(u8, text, "4.") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "https://github.com/crane-casa/crane/issues/new") != null);
+    // Step 3: a matching discussion or open issue gets a comment, not a new discussion.
+    try testing.expect(std.mem.indexOf(u8, text, "  3. If a matching discussion or OPEN issue") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "Do NOT start a new discussion") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "comment on that discussion") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "an issue links to its discussion") != null);
+    // Step 4: otherwise a new discussion in Bug reports, with the details.
+    try testing.expect(std.mem.indexOf(u8, text, "  4. Otherwise, start a new discussion in Bug reports") != null);
+    try testing.expect(std.mem.indexOf(u8, text, new_discussion ++ "\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "version, build, command, cause") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "URL/HTML") != null);
     try testing.expect(std.mem.indexOf(u8, text, "stack trace") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "URL/HTML") != null);
+    // Never a new issue: no issues/new address, no "open a new issue".
+    try testing.expect(std.mem.indexOf(u8, text, "issues/new") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "open a new issue") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "file a new issue") == null);
+    // The banner's width: no line wider than its 72-column rules.
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        errdefer std.debug.print("line over 72 columns ({d}): '{s}'\n", .{ line.len, line });
+        try testing.expect(line.len <= 72);
+    }
 }
 
 test "crash_handler: real panic subprocess prints banner, version, command, stack trace, and GitHub issue URL" {
@@ -208,8 +242,10 @@ test "crash_handler: real panic subprocess prints banner, version, command, stac
     try testing.expect(std.mem.indexOf(u8, res.stderr, "ReleaseSafe") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Command:    cli_crash_fixture panic --mcp-port=9223") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "intentional crash fixture panic") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues\n") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, discussions ++ "\n") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, issues_search ++ "\n") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, new_discussion) != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "issues/new") == null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "wontfix") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "nightly release channel") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "1.") != null);
@@ -237,7 +273,8 @@ test "crash_handler: real SIGABRT subprocess prints signal banner, command, stac
     try testing.expect(std.mem.indexOf(u8, res.stderr, "9.8.7-test") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "Command:    cli_crash_fixture abort --viewport=1280x720") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGABRT") != null);
-    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/crane-casa/crane/issues/new") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, new_discussion) != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "issues/new") == null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "1.") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "4.") != null);
 }
