@@ -876,6 +876,12 @@ pub const SlotAsk = struct {
 /// Chrome's would show it stalled until a socket freed; no field changes.
 pub const urgent_spare_connections_per_host = 3;
 
+/// How many times a destination's oldest ordinary waiter may be passed over
+/// by younger, more urgent waiters before it is handed the next slot
+/// (GH #561, [ruling net9-1]). Not read yet: the tests that pin it come
+/// first.
+pub const max_waiter_passes = 6;
+
 /// The destination a connection is for - "scheme://host:port", the port
 /// explicit - from a request URL (with no userinfo: buildNetworkRequest
 /// strips it). Chromium groups its sockets by scheme, host and port the same
@@ -1634,6 +1640,124 @@ test "a cancelled waiter - the head of its urgency, the only one of it, the last
     try std.testing.expect(context.slots.holds(&late_image));
     try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
     try std.testing.expectEqual(@as(usize, max_connections_per_host), context.slots.takenCount());
+}
+
+test "the destination's oldest waiter is passed over by younger, more urgent waiters at most six times, then handed the next slot; a pass by an older waiter does not count (GH #561, [ruling net9-1])" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    // dispatcher.js's shape: a page's polls (fetch(), MEDIUM, u=1) keep the
+    // six busy and start a new one as each ends, and an image (u=3) waits.
+    var polls: [32]u8 = undefined;
+    var image: u8 = 0;
+    for (polls[0..max_connections_per_host]) |*poll| try std.testing.expect(try context.tryTakeConnectionSlot(a, poll, .at(1)));
+    // Two polls queued before the image: served first, in order - the image
+    // is not passed over by them.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[6], .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[7], .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &image, .at(3)));
+    context.releaseConnectionSlot(&polls[0]);
+    try std.testing.expect(context.slots.holds(&polls[6]));
+    context.releaseConnectionSlot(&polls[1]);
+    try std.testing.expect(context.slots.holds(&polls[7]));
+    // The image is the oldest waiter now. A younger poll is queued before
+    // each release, so a more urgent waiter is always there: six of them
+    // pass it...
+    var next_poll: usize = 8;
+    var next_release: usize = 2;
+    for (0..max_waiter_passes) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        try std.testing.expect(!context.slots.holds(&image));
+        next_poll += 1;
+        next_release += 1;
+    }
+    // ...and the next slot is the image's, though a poll waits.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&image));
+    try std.testing.expect(!context.slots.holds(&polls[next_poll]));
+    // The waiting poll is the oldest now, and the next release its.
+    var second_image: u8 = 0;
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &second_image, .at(3)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&polls[next_poll]));
+    next_poll += 1;
+    // A new oldest counts its own passes, from none: the second image too
+    // is passed over six times.
+    for (0..max_waiter_passes) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        try std.testing.expect(!context.slots.holds(&second_image));
+        next_poll += 1;
+        next_release += 1;
+    }
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    try std.testing.expect(context.slots.holds(&second_image));
+    try std.testing.expect(!context.slots.holds(&polls[next_poll]));
+    try std.testing.expectEqual(@as(usize, 1), context.slots.waitingCount());
+}
+
+test "an oldest waiter that is cancelled leaves no passes to the next: it counts its own; an urgent start's hand-off passes nobody (GH #561, [ruling net9-1])" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    var polls: [32]u8 = undefined;
+    var images: [2]u8 = undefined;
+    var navigations: [urgent_spare_connections_per_host + 1]u8 = undefined;
+    for (polls[0..max_connections_per_host]) |*poll| try std.testing.expect(try context.tryTakeConnectionSlot(a, poll, .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[0], .at(3)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[1], .at(3)));
+    var next_poll: usize = max_connections_per_host;
+    var next_release: usize = 0;
+    // The first image is passed over five times.
+    for (0..max_waiter_passes - 1) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        next_poll += 1;
+        next_release += 1;
+    }
+    // Three navigations take the spares; a fourth waits and is handed the
+    // next slot. A navigation's hand-off is no pass: urgent start is a class
+    // of its own, served first (#523).
+    for (navigations[0..urgent_spare_connections_per_host]) |*navigation| try std.testing.expect(try context.tryTakeConnectionSlot(a, navigation, .urgent));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[urgent_spare_connections_per_host], .urgent));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&navigations[urgent_spare_connections_per_host]));
+    for (navigations[0..urgent_spare_connections_per_host]) |*navigation| {
+        context.releaseConnectionSlot(navigation);
+        try std.testing.expect(!context.slots.holds(&images[0]));
+    }
+    // One more poll passes it: the sixth.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&polls[next_poll]));
+    try std.testing.expect(!context.slots.holds(&images[0]));
+    next_poll += 1;
+    // It is cancelled. The second image, the oldest now, was passed over as
+    // often, but counts only its own passes, from none: it is never handed
+    // a slot by the bound before it was passed over six times itself.
+    context.releaseConnectionSlot(&images[0]);
+    for (0..max_waiter_passes) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        try std.testing.expect(!context.slots.holds(&images[1]));
+        next_poll += 1;
+        next_release += 1;
+    }
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    try std.testing.expect(context.slots.holds(&images[1]));
+    try std.testing.expect(!context.slots.holds(&polls[next_poll]));
 }
 
 test "a destination that multiplexes takes no connection slots" {
