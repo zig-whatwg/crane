@@ -130,8 +130,6 @@ test "a popup's page shown again from the back/forward cache commits with CRANE_
 }
 
 test "an embedder tab's page shown again from the back/forward cache commits with CRANE_COMMITTED_RESTORED" {
-    // Waits for GitHub #534: an embedder tab's page is never restored from the back/forward cache.
-    // When it is fixed: try run(&crane_c_case_events_restored_in_an_embedder_tab);
-    _ = &crane_c_case_events_restored_in_an_embedder_tab;
-    return error.SkipZigTest;
+    // GitHub #534: a tab the host made is as eligible for the back/forward cache as a popup.
+    try run(&crane_c_case_events_restored_in_an_embedder_tab);
 }
