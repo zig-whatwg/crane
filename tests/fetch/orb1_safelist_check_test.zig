@@ -173,8 +173,9 @@ test "orb1 safelist step 9 (stated deviation): AVIF and JPEG XL images sniff as 
     // An MP4 that is not AVIF is no image (and labeled image/*, blocked).
     const mp4_not_avif = "\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isomiso2";
     try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, mp4_not_avif ++ "", false, false, 0);
-    // A box size past the bytes, or one too small, is no AVIF.
-    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "\x00\x00\x01\x00ftypavif", false, false, 0);
+    // A box size past the bytes, or one too small, is no AVIF. (Not 0x100 or
+    // 0x200: 00 00 01 00 and 00 00 02 00 are ICO's and CUR's signatures.)
+    try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "\x00\x00\x03\x00ftypavif", false, false, 0);
     try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "\x00\x00\x00\x04ftypavif", false, false, 0);
 }
 
