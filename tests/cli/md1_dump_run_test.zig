@@ -40,9 +40,9 @@ test "batch 3 flags: several URLs, --json, --fail-on-http-error, --wait-until, -
         const s = try cli.parse(mode, &.{ "--dump-dom", "--wait-until", "load", "--wait-selector", "#x" }, &bad);
         try testing.expectEqual(cli.WaitUntil.load, s.wait_until);
         try testing.expectEqualStrings("#x", s.wait_selector.?);
-        // Puppeteer's networkidle waits for the engine's network idleness
-        // ([ruling md1-10]): refused, saying why and what to use instead.
-        try testing.expectError(error.NetworkIdleUnavailable, cli.parse(mode, &.{ "--dump-dom", "--wait-until=networkidle" }, &bad));
+        // Puppeteer's networkidle0: the engine's network_idle milestone
+        // (GitHub #529; refused until then, [ruling md1-10]).
+        try testing.expectEqual(cli.WaitUntil.networkidle, (try cli.parse(mode, &.{ "--dump-dom", "--wait-until=networkidle" }, &bad)).wait_until);
 
         // Each is about a dump: alone it is refused, naming itself.
         for ([_][]const u8{ "--json", "--fail-on-http-error", "--wait-until=load", "--wait-selector=main" }) |flag| {
@@ -65,11 +65,9 @@ test "batch 3 flags: several URLs, --json, --fail-on-http-error, --wait-until, -
     defer out.deinit();
     try cli.writeOptionsError(&out.writer, "crane", error.NeedsHtmlDump, "--json", "");
     try cli.writeOptionsError(&out.writer, "crane", error.InvalidWaitUntil, "idle", "");
-    try cli.writeOptionsError(&out.writer, "crane", error.NetworkIdleUnavailable, "networkidle", "");
     try testing.expectEqualStrings(
         \\crane: --json: needs --html-dump (or --dump-dom)
-        \\crane: idle: expected load or domcontentloaded
-        \\crane: --wait-until=networkidle: not available yet (GitHub #529); wait for an element with --wait-selector=<css> and --timeout=<ms>
+        \\crane: idle: expected load, domcontentloaded or networkidle
         \\
     , out.written());
 }

@@ -139,6 +139,12 @@ CRANE_C_CASE(events_navigation_milestones_in_order) {
     size_t load = 0;
     WAIT_AT(load, events, CRANE_EVENT_LOAD, tab, dcl);
     WAIT_ANY(events, CRANE_EVENT_STOPPED_LOADING, tab, load);
+    /* Its network idleness (GitHub #529): almost idle, then idle, 500 ms
+     * after its DOMContentLoaded - heard on the Browser's own thread, whose
+     * loop wakes for the engine's check. */
+    size_t almost_idle = 0;
+    WAIT_AT(almost_idle, events, CRANE_EVENT_NETWORK_ALMOST_IDLE, tab, dcl);
+    WAIT_ANY(events, CRANE_EVENT_NETWORK_IDLE, tab, almost_idle);
     /* The new document's start: after its commit, before its load. */
     size_t start = 0;
     WAIT_AT(start, events, CRANE_EVENT_DOCUMENT_START, tab, committed);

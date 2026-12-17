@@ -25,6 +25,8 @@ Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade
 
 **Crane 0.1.0 is the first release** (2026-12-15): [release notes](https://github.com/zig-whatwg/crane/releases/tag/v0.1.0), [changelog](CHANGELOG.md), [install](#install). Nightlies of `main` continue beside it.
 
+> **This README describes `main`, which runs ahead of 0.1.0.** Some features below arrived after the release and are in the [nightlies](#install) only - among them the page dump (`--dump-dom`, `--html-dump=markdown|html|links`, several URLs with `--json`), the MCP tools `get_page_markdown` and `list_page_links`, and approximate geometry. For exactly what 0.1.0 does, read [the README as released](https://github.com/zig-whatwg/crane/blob/v0.1.0/README.md); everything since is in the [changelog's Unreleased section](CHANGELOG.md).
+
 **No layout or pixel rendering in 0.1, by design.** Everything non-visual follows the same specifications and algorithms as Chrome, Firefox and Safari; geometry belongs to a renderer behind the platform's layout backend ([`src/platform/layout_backend.zig`](src/platform/layout_backend.zig)).
 
 ---
@@ -164,7 +166,7 @@ With `--html-dump=<formats>` (`html`, `markdown` and/or `links`, comma-separated
 
 | When and how | |
 |---|---|
-| `--wait-until=load\|domcontentloaded` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`) or its DOMContentLoaded. Puppeteer's `networkidle` waits for GitHub #529 |
+| `--wait-until=load\|domcontentloaded\|networkidle` | what each page waits for before it is dumped: its load event (default, as Chrome's `--dump-dom`), its DOMContentLoaded, or its network idleness - none of its document's fetches in flight for 500 ms, so content it fetches after its load is in the dump (Puppeteer's `networkidle0`) |
 | `--wait-selector=<css>` | and until an element matches, for content scripts add after load |
 | `--timeout=<ms>` | give up waiting after this long (default 30000) and dump what is there; stderr names the page |
 | `--json` | one JSON object per URL, a line each: `url` (after redirects), `requested_url`, `status`, `error` (null, or a name: the network error's text such as `net::ERR_CONNECTION_REFUSED`, `net::ERR_ABORTED`, `net::ERR_INVALID_URL`), `timed_out`, the page's crawl signals (`canonical`, `robots`, `x_robots_tag`, `lang`), then `html`, `markdown` and `links` (an array of the link records) as asked, `markdown_source` (with `markdown`) and `truncated` |

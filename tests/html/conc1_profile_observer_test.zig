@@ -185,21 +185,18 @@ const Counting = struct {
     }
 };
 
-/// Install (or, with null, clear) `counting` as the fetch observer of the
-/// Browser's thread, as its DevTools does.
+/// Set (or, with null, clear) `counting` as the Browser's fetch listener,
+/// as its DevTools does: the Browser's own fetch observer, on its thread's
+/// slot, passes every call on to it (browser.FetchDispatch; GitHub #529).
 const Observe = struct {
     counting: ?*Counting,
     failure: ?anyerror = null,
 
     fn run(ctx: ?*anyopaque, b: *Browser) void {
         const self: *Observe = @ptrCast(@alignCast(ctx.?));
-        const network = b.scope.of(fetch.network.NetworkContext) catch |err| {
+        b.setFetchListener(if (self.counting) |counting| counting.observer() else null) catch |err| {
             self.failure = err;
-            return;
         };
-        if (self.counting) |counting| network.setObserver(counting.observer()) catch |err| {
-            self.failure = err;
-        } else network.clearObserver();
     }
 };
 
