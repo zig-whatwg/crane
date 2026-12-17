@@ -110,8 +110,8 @@ test "computedStyleUpdated follows both styleSheetChanged events when a starved 
         \\p.style.color = 'navy';
         \\getComputedStyle(p).color;
         \\requestAnimationFrame(() => {});
-        \\const start = performance.now();
-        \\while (performance.now() - start < 150) {}
+        \\// wall-clock: lower bound: 100 ms since the last frame must pass inside this task, which load only lengthens
+        \\const start = performance.now(); while (performance.now() - start < 150) {}
     );
     try expectChromeOrder(&h, from, tracked);
 }
@@ -133,8 +133,8 @@ test "computedStyleUpdated follows both styleSheetChanged events when far more t
         \\const p = document.getElementById('t');
         \\requestAnimationFrame(() => { p.style.color = 'navy'; });
         \\new ResizeObserver(() => {
-        \\  const start = performance.now();
-        \\  while (performance.now() - start < 150) {}
+        \\  // wall-clock: lower bound: the notice's 50 ms must pass inside the rendering task, which load only lengthens
+        \\  const start = performance.now(); while (performance.now() - start < 150) {}
         \\}).observe(p);
     );
     try expectChromeOrder(&h, from, tracked);
