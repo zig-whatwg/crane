@@ -21,5 +21,26 @@ pub const AgentFetches = fetch.algorithms.AgentFetches;
 /// fetch the caller fails as a network error.
 pub fn of(realm: runtime.Context) ?*AgentFetches {
     const host: *AgentHost = @import("agent_hosts.zig").of(realm) orelse return null;
+    // The agent's engine is the parser of Fetch's opaque-response-safelist
+    // check (fetch.algorithms.orb, its step 15; engine.parseTextAsScript),
+    // which fetch cannot import: given the first time a realm reaches its
+    // agent's fetches, on the agent's thread, and read by each fetch as it
+    // starts. Every fetch of the agent runs while the agent does.
+    if (host.fetches.script_parser == null) if (agentOf(realm)) |agent| {
+        host.fetches.script_parser = .{ .context = agent, .parse = parseTextAsScript };
+    };
     return &host.fetches;
+}
+
+/// The agent of `realm` - a ShadowRealm's, its principal realm's agent's.
+fn agentOf(realm: runtime.Context) ?*engine.Agent {
+    var current: ?runtime.Context = realm;
+    while (current) |r| : (current = r.principal_realm) {
+        if (r.agent) |agent| return agent;
+    }
+    return null;
+}
+
+fn parseTextAsScript(context: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return engine.parseTextAsScript(@ptrCast(context), source_text);
 }

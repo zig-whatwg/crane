@@ -3708,6 +3708,11 @@ fn fetchClassicScript(allocator: std.mem.Allocator, element: *runtime.Instance, 
     if (document) |doc| script_request.populateRequestFromClient(request, doc.ctx) catch return result;
     // Step 3: "Set request's initiator type to "script"."
     request.initiator_type = .script;
+    // whatwg/html#12914 (with whatwg/fetch#1755): "set request's no-cors
+    // JavaScript fallback encoding to encoding" - what the
+    // opaque-response-safelist check decodes a body with that names none
+    // (fetch.algorithms.orb, step 15), as the script itself is decoded.
+    request.no_cors_javascript_fallback_encoding = encoding;
     script_request.setClassicScriptPriority(request, hasAsyncAttribute(element) or hasDeferAttribute(element));
 
     // Step 5: "Fetch request". A network error - a transport failure, a CORS
@@ -3912,6 +3917,8 @@ fn startScriptFetch(element: *runtime.Instance, document: *runtime.Instance, url
         return abandonStart(self);
     };
     request.initiator_type = .script;
+    // whatwg/html#12914: the check's fallback encoding (`fetchClassicScript`).
+    request.no_cors_javascript_fallback_encoding = encoding;
     script_request.setClassicScriptPriority(request, hasAsyncAttribute(element) or hasDeferAttribute(element));
     // The fetch owns the request from here, even when it fails to start.
     self.fetch = AsyncFetch.start(allocator, request, .{}, dom.agent_fetches.of(document.ctx), self.client()) catch
