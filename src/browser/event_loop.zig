@@ -941,6 +941,10 @@ pub const EventLoop = struct {
             if (engine.nextEngineTaskDelay(self.agent)) |ns| wait = @min(wait, ceilMs(ns));
             // Step 6's idle memory release and heap decommit, coming due.
             if (self.idleStepsWaitMs()) |idle_steps| wait = @min(wait, idle_steps);
+            // A frame clock that could not arm, out of memory: the next turn
+            // tries again, at its next refresh moment (GitHub #574; null for
+            // every other loop, whose wait this leaves as it was).
+            if (rendering.rearmWaitMs(self, now)) |rearm| wait = @min(wait, rearm);
             if (wait > 0) {
                 if (self.timer_manager) |mgr| {
                     if (mgr.getNextTimerDeadline()) |deadline| {
@@ -2013,6 +2017,9 @@ pub const EventLoop = struct {
         if (self.timer_manager) |mgr| {
             if (mgr.getActiveTimerCount() > 0) return true;
         }
+        // A frame clock with work that could not arm, out of memory: the
+        // next turn arms it (rendering.clockWaitsToArm, GitHub #574).
+        if (rendering.clockWaitsToArm(self)) return true;
         return false;
     }
 
