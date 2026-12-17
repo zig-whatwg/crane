@@ -57,6 +57,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const TombstoneGuard = @import("infra").tombstones.TombstoneGuard;
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.network_context);
 const backend = @import("backend.zig");
@@ -877,9 +878,49 @@ pub const SlotAsk = struct {
 pub const urgent_spare_connections_per_host = 3;
 
 /// How many times a destination's oldest ordinary waiter may be passed over
-/// by younger, more urgent waiters before it is handed the next slot
-/// (GH #561, [ruling net9-1]). Not read yet: the tests that pin it come
-/// first.
+/// - a younger, more urgent waiter handed a freed slot before it - before
+/// it is handed the next slot itself (GH #561, [rulings net9-1, net9-2]).
+///
+/// Served by urgency alone (Chromium's socket pool, Gecko's pending queue:
+/// `ConnectionSlots.handOnOrdinary`), a waiter waits for as long as a more
+/// urgent one is queued at every release, and that can be forever:
+/// - Chromium's TransportClientSocketPool group queue has no aging
+///   (Group::InsertUnboundRequest; Group::SetPriority only moves a request
+///   whose own priority changed). Above the pool, its ResourceScheduler
+///   holds requests of priority LOW or less at most max_queuing_time - 30
+///   times the HTTP RTT, 15 to 120 s (services/network/resource_scheduler/
+///   resource_scheduler_params_manager.cc) - and then only releases them
+///   into the pool, which is still strict.
+/// - Gecko's PendingTransactionQueue::InsertTransactionSorted has none
+///   either (ReschedTransaction, again, follows the transaction's own
+///   priority).
+/// - WebKit's NetworkLoadScheduler::HostContext throttle serves the loads it
+///   holds in arrival order and starts every load above Low at once,
+///   leaving the order to CFNetwork, which is not readable; the legacy
+///   WebResourceLoadScheduler::servePendingRequests served Highest first
+///   with no aging.
+/// The browsers rarely meet the case: one page's requests to one host seldom
+/// keep six more urgent ones queued. Crane meets it whenever several pages
+/// poll one host at once - an agent's tabs, a crawl, a test runner's windows
+/// (dispatcher.js's limiter(6) per page). A model of the six slots
+/// (wpt-results/lanes/net9/evidence/model/slot_model.py, 200 seeds): two
+/// pages with 24 receive() loops each and 100 ms polls starve a same-host
+/// image for the whole 60 s in 200 of 200 runs under strict priority, none
+/// in arrival order (median 100 ms) or with this bound (median 200 ms); two
+/// pages of 6 loops: strict's median wait 3.0 s, p90 10.5 s, the bound's
+/// 200 ms. One page alone never starves it: its limiter's replacement poll
+/// asks after the release that freed the slot.
+///
+/// So a count, never a clock (a timeout at the symptom is not a design:
+/// docs/lessons/architecture-a-freed-slot-given-to-whoever-asks-next-
+/// starves-its-waiters.md): the Linux deadline I/O scheduler bounds the
+/// reads it prefers over a waiting write the same way (block/mq-deadline.c,
+/// writes_starved). Six, one more turn of the destination's six
+/// connections: a critical request waits at most one extra hand-off in
+/// seven for an old low-priority one, and every waiter is served within
+/// (waiters ahead of it when it queued + 1) x 7 hand-offs, whatever arrives
+/// after it. Fetch's "obtain a connection" sets no order, so this departs
+/// from no spec; it is an order none of the three browsers keeps.
 pub const max_waiter_passes = 6;
 
 /// The destination a connection is for - "scheme://host:port", the port
@@ -957,6 +998,11 @@ pub const ConnectionSlots = struct {
         ordinary: [levels]Queue = @splat(.{}),
         /// It answered over HTTP/2: its requests take no slots.
         multiplexed: bool = false,
+        /// The oldest ordinary waiter whose passes are counted (its ticket;
+        /// 0: none yet), and how many younger waiters were handed a slot
+        /// before it since it became the oldest (`max_waiter_passes`).
+        passed_ticket: u64 = 0,
+        passes: u32 = 0,
 
         const levels = std.math.maxInt(Urgency) + 1;
 
@@ -1117,36 +1163,76 @@ pub const ConnectionSlots = struct {
     /// 1600 fetches). So a render-blocking stylesheet (u=0) or a script
     /// (u=1) no longer waits behind every image (u=3) its page queued
     /// before it for the same destination (GH #561).
+    ///
+    /// But for the bound none of them keeps (`max_waiter_passes`): once the
+    /// destination's oldest ordinary waiter has been passed over six times,
+    /// the slot is its. Only an ordinary hand-off to a younger waiter is a
+    /// pass - an urgent start's is not (its own class, #523), nor one to an
+    /// older waiter - and a waiter that becomes the oldest counts only its
+    /// own passes, so the bound never hands one a slot early.
     fn handOnOrdinary(self: *ConnectionSlots, group: *Group) bool {
+        // Each urgency's oldest waiter: the most urgent one's, and the
+        // oldest of all of them, the destination's oldest ordinary waiter.
+        var most_urgent: ?*Queue = null;
+        var oldest: ?*Queue = null;
+        var oldest_ticket: u64 = 0;
         for (&group.ordinary) |*q| {
-            if (self.handOn(group, q)) return true;
+            const front = self.liveFront(group, q) orelse continue;
+            if (most_urgent == null) most_urgent = q;
+            if (oldest == null or front.ticket < oldest_ticket) {
+                oldest = q;
+                oldest_ticket = front.ticket;
+            }
         }
-        return false;
+        const next = most_urgent orelse return false;
+        if (group.passed_ticket != oldest_ticket) {
+            group.passed_ticket = oldest_ticket;
+            group.passes = 0;
+        }
+        const q = if (group.passes >= max_waiter_passes) oldest.? else next;
+        if (q != oldest.?) group.passes += 1;
+        self.serveFront(q);
+        return true;
     }
 
     /// The oldest of `q`'s waiters, if one waits, holds the slot a release
     /// gave back (Chromium's ProcessPendingRequest: the group's next request
     /// gets the socket). Whether one did.
     fn handOn(self: *ConnectionSlots, group: *Group, q: *Queue) bool {
+        _ = self.liveFront(group, q) orelse return false;
+        self.serveFront(q);
+        return true;
+    }
+
+    /// `q`'s oldest waiter that still waits - the waiters ahead of it that
+    /// let go are dropped from its front - or null when none waits.
+    fn liveFront(self: *ConnectionSlots, group: *const Group, q: *Queue) ?Waiter {
         if (q.waiting == 0) {
             // Only waiters that let go are left in it, if any.
             q.entries.clearRetainingCapacity();
             q.head = 0;
-            return false;
+            return null;
         }
-        defer trimQueue(q);
-        while (q.head < q.entries.items.len) {
+        while (q.head < q.entries.items.len) : (q.head += 1) {
             self.probe();
             const waiter = q.entries.items[q.head];
-            q.head += 1;
-            const next = self.members.getPtr(waiter.holder) orelse continue;
+            const member = self.members.get(waiter.holder) orelse continue;
             // Let go since it queued, or its holder queued again later.
-            if (next.group != group or next.ticket != waiter.ticket) continue;
-            next.ticket = 0;
-            q.waiting -= 1;
-            return true;
+            if (member.group != group or member.ticket != waiter.ticket) continue;
+            trimQueue(q);
+            return q.entries.items[q.head];
         }
-        return false;
+        // `waiting` counts a waiter in it.
+        invariant.fail(@src(), "a queue counts a waiter it does not hold");
+    }
+
+    /// `q`'s front (`liveFront`) holds the slot from now on.
+    fn serveFront(self: *ConnectionSlots, q: *Queue) void {
+        const waiter = q.entries.items[q.head];
+        q.head += 1;
+        q.waiting -= 1;
+        self.members.getPtr(waiter.holder).?.ticket = 0;
+        trimQueue(q);
     }
 
     /// Whether `holder` holds a slot now.
