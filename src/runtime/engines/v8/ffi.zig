@@ -3488,6 +3488,12 @@ pub extern fn v8_test_Isolate_StartIncrementalMarking(isolate: *Isolate) bool;
 /// tests/v8: whether `isolate`'s C++ heap is marking now.
 pub extern fn v8_test_Isolate_CppHeapIsMarking(isolate: *Isolate) bool;
 
+/// tests/v8: `isolate`'s concurrent optimizing compiles have ended and are
+/// disposed (Isolate::ClearCachesForTesting): no compile job in flight holds a
+/// function, or its context, through its persistent handles (GitHub #542).
+/// Never called from product code. On the isolate's thread, entered.
+pub extern fn v8_test_Isolate_FinishConcurrentCompiles(isolate: *Isolate) void;
+
 /// Clear weak reference and restore strong reference
 ///
 /// Arguments:
@@ -4101,6 +4107,10 @@ pub extern fn v8_Proxy_Revoke(proxy: *Object) void;
 /// @param proxy - The Proxy object to check
 /// @return true if revoked, false otherwise or if not a Proxy
 pub extern fn v8_Proxy_IsRevoked(proxy: *Object) bool;
+
+/// The object's kind by its internal slots, numbered as engine.ObjectKind
+/// (WebDriver BiDi "serialize as a remote value" step 6's order); 0 for none.
+pub extern fn v8_Value_ObjectKind(value: *Value) c_int;
 
 /// Create a transparent Proxy for legacy platform objects with WebIDL-compliant
 /// [[OwnPropertyKeys]] enumeration order: indexed → named → own → symbols

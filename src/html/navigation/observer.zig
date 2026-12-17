@@ -145,8 +145,15 @@ pub const Event = union(enum) {
     /// navigation that reports it reports `committed` or `aborted` after.
     request_started,
     /// Its response is in and decided, before anything unloads (CDP
-    /// Page.navigate's reply: loaderId, errorText, isDownload).
-    ready_to_commit: struct { url: []const u8, outcome: ReadyOutcome, status: u16 = 0, mime_type: []const u8 = "", error_text: []const u8 = "" },
+    /// Page.navigate's reply: loaderId, errorText, isDownload). `body`: for
+    /// the `.download` outcome only - HTML "load a document"'s "handing the
+    /// resource off to external software" - the response's whole body (such
+    /// a response is committed whole, so it has arrived), which a host that
+    /// is that software reads here (GitHub #465: the CLI prints a
+    /// text/markdown answer as served, [ruling md1-11]); "" for every other
+    /// outcome. BORROWED for the call, as every field: a host copies what
+    /// it keeps. Nothing of it reaches the page.
+    ready_to_commit: struct { url: []const u8, outcome: ReadyOutcome, status: u16 = 0, mime_type: []const u8 = "", error_text: []const u8 = "", body: []const u8 = "" },
     /// The new document is its Window's associated Document and the
     /// navigable's active document, before its parser runs a script (CDP
     /// executionContextsCleared, lifecycleEvent init/commit, frameNavigated).

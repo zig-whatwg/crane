@@ -698,6 +698,7 @@ fn createNavigationDocument(
     // Step 17, once the document is its window's - its URL, which the
     // header's URL is parsed against, is the navigation's from then on.
     giveRefresh(document_instance, browsing_ctx_ptr);
+    giveRobotsTag(document_instance, browsing_ctx_ptr);
     // The navigable already owns this document.
     wrapInOwnRealm(document_instance);
     return document_instance;
@@ -992,7 +993,46 @@ pub const NavigateOptions = struct {
     /// Target.createTarget's auto_toplevel, Page.navigate's transitionType.
     /// Null: typed for a "browser UI" navigation, as the address bar's.
     page_transition: ?html_core.navigation.joint_history.NavigationEntryRecord.Transition = null,
+    /// A host's own navigation (user involvement "browser UI") may add
+    /// headers to its request alone (dom.top_level_traversables
+    /// .NavigateOptions.request_headers; GitHub #465). BORROWED for the call:
+    /// the record keeps its own copy.
+    request_headers: []const RequestHeader = &.{},
 };
+
+/// One header a host adds to its navigation's request: fetch's name/value
+/// pair.
+const RequestHeader = fetch_mod.algorithms.http_fetch.ExtraHeader;
+
+/// `headers`, names and values copied: OWNED by `allocator`
+/// (`freeRequestHeaders`).
+fn copyRequestHeaders(allocator: std.mem.Allocator, headers: []const RequestHeader) std.mem.Allocator.Error![]RequestHeader {
+    const copy = try allocator.alloc(RequestHeader, headers.len);
+    var made: usize = 0;
+    errdefer {
+        freeRequestHeaderStrings(allocator, copy[0..made]);
+        allocator.free(copy);
+    }
+    for (headers, copy) |header, *to| {
+        const name = try allocator.dupe(u8, header.name);
+        errdefer allocator.free(name);
+        to.* = .{ .name = name, .value = try allocator.dupe(u8, header.value) };
+        made += 1;
+    }
+    return copy;
+}
+
+fn freeRequestHeaderStrings(allocator: std.mem.Allocator, headers: []const RequestHeader) void {
+    for (headers) |header| {
+        allocator.free(header.name);
+        allocator.free(header.value);
+    }
+}
+
+fn freeRequestHeaders(allocator: std.mem.Allocator, headers: []RequestHeader) void {
+    freeRequestHeaderStrings(allocator, headers);
+    allocator.free(headers);
+}
 
 /// Where a traversal's population reports its end: the traversable's
 /// Browser's list (it outlives every browsing context on it, and so every
@@ -1101,6 +1141,11 @@ const Navigation = struct {
     /// referrer" for the source document): its URL, or null for no
     /// referrer. Owned.
     referrer: ?[]u8 = null,
+    /// A host's own request headers for this navigation alone
+    /// (NavigateOptions.request_headers): set on its request and kept
+    /// through its redirects. Owned (`copyRequestHeaders`), freed with the
+    /// record on every way the navigation ends.
+    request_headers: ?[]RequestHeader = null,
     /// The user navigated from the browser's UI (userInvolvement "browser
     /// UI"), which no self-referential URL bound applies to.
     browser_initiated: bool = false,
@@ -1289,6 +1334,7 @@ const Navigation = struct {
         if (self.initiator_origin) |record| record.release();
         if (self.request_origin) |o| self.allocator.free(o);
         if (self.referrer) |r| self.allocator.free(r);
+        if (self.request_headers) |headers| freeRequestHeaders(self.allocator, headers);
         if (self.initiator_policy_container) |*container| container.deinit();
         if (self.javascript_policy_container) |*container| container.deinit();
         if (self.traversal_policy_container) |*container| container.deinit();
@@ -2282,6 +2328,11 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     if (source == null and options.referrer_document == null) if (options.referrer_url) |referrer| {
         record.referrer = allocator.dupe(u8, referrer) catch null;
     };
+    // A host's own request headers, for this navigation's request alone
+    // ([rulings md1-9 G5, md1-12]): the record's copy, freed with it.
+    if (options.user_involvement == .browser_ui and options.request_headers.len > 0) {
+        record.request_headers = copyRequestHeaders(allocator, options.request_headers) catch null;
+    }
     // Step 2's source snapshot params, as the record keeps them: its source
     // policy container a clone of sourceDocument's policy container.
     if (source) |snapshot| {
@@ -3337,6 +3388,7 @@ fn startFetch(record: *Navigation) void {
             .user_activation = record.has_transient_activation,
             // The tab's user agent override, which the request copies.
             .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+            .request_headers = record.request_headers orelse &.{},
             // Step 3: redirect mode "manual" - the navigation follows each
             // redirect itself (step 21, `followManualRedirect`), so every
             // hop's request goes through main fetch and Handle Fetch.
@@ -3501,6 +3553,7 @@ fn startFetch(record: *Navigation) void {
             .blob_url_store = blobURLStoreOf(record.integration),
             .blob_storage_key = blob_storage_key,
             .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+            .request_headers = record.request_headers orelse &.{},
             .referrer = record.referrer,
             .referrer_policy = record.referrer_policy,
             .policy_container = if (record.initiator_policy_container) |*container| container else null,
@@ -3579,6 +3632,7 @@ fn fetchResourceWithoutNetwork(record: *Navigation) void {
         .redirect = .follow,
         .network = if (observed) networkOf(record.integration) else null,
         .user_agent_override = if (record.integration.browsing_context) |bc| html_module.user_agent_override.ofNavigable(bc) else .{},
+        .request_headers = record.request_headers orelse &.{},
         .referrer = record.referrer,
         .referrer_policy = record.referrer_policy,
         .policy_container = if (record.initiator_policy_container) |*container| container else null,
@@ -4481,6 +4535,10 @@ fn reportReadyToCommit(record: *const Navigation, response: *const navigation_fe
                     .download => "net::ERR_ABORTED",
                     else => "",
                 },
+                // The external software's hand-off: a download's whole body
+                // (committed whole, so arrived), for a host that is that
+                // software ([ruling md1-11]).
+                .body = if (outcome == .download) response.body orelse "" else "",
             },
         },
     });
@@ -4775,6 +4833,9 @@ fn commitAfterFinalize(integration: *IFrameIntegration, record: *Navigation, wai
     // Step 17: the response's Refresh header.
     integration.setNextRefresh(if (response.headers) |h| h.get("refresh") else null);
     defer integration.setNextRefresh(null);
+    // And its X-Robots-Tag, a crawl signal the document keeps (#465).
+    integration.setNextRobotsTag(if (response.headers) |h| h.get("x-robots-tag") else null);
+    defer integration.setNextRobotsTag(null);
     integration.next_last_modified = response.last_modified;
     defer integration.next_last_modified = null;
     commitNavigation(integration, record, response);
@@ -5854,6 +5915,16 @@ fn giveRefresh(document: *runtime.Instance, browsing_context: *html_core.Browsin
     const integration = integrationOfBrowsingContext(browsing_context) orelse return;
     const value = integration.next_refresh orelse return;
     document_lifecycle.declarativeRefresh(document, value, null);
+}
+
+/// The response's `X-Robots-Tag`, which the document keeps for its host
+/// (dom.document_rare_data.robots_tag): not the HTML standard's, a crawl
+/// signal of GitHub #465's page record, taken where step 17 takes the
+/// Refresh header.
+fn giveRobotsTag(document: *runtime.Instance, browsing_context: *html_core.BrowsingContext) void {
+    const integration = integrationOfBrowsingContext(browsing_context) orelse return;
+    const value = integration.next_robots_tag orelse return;
+    dom_module.document_rare_data.setRobotsTag(document, value) catch {};
 }
 
 /// `document`'s document base URL, serialized, owned by `allocator`; null
@@ -8144,6 +8215,7 @@ fn navigateFromIntegration(integration: *IFrameIntegration, url: []const u8, req
         .referrer_url = request.referrer_url,
         .started_navigation_id = request.started_navigation_id,
         .page_transition = request.page_transition,
+        .request_headers = request.request_headers,
     });
 }
 
@@ -10476,6 +10548,7 @@ fn navigateHostTraversable(record: *anyopaque, url: []const u8, options: dom_mod
         .referrer_policy = options.referrer_policy,
         .started_navigation_id = options.started_navigation_id,
         .page_transition = options.transition,
+        .request_headers = options.request_headers,
     });
 }
 

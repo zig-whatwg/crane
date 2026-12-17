@@ -81,6 +81,7 @@ pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Opt
 
 pub const usage =
     \\usage: crane [url] [options]
+    \\       crane --html-dump=<formats> [url...] [options]
     \\
     \\Run Crane as a headless browser daemon with CDP and Streamable HTTP MCP
     \\enabled on a shared Browser instance. Streams live navigation, console, and
@@ -133,7 +134,8 @@ pub const usage =
     \\  (chrome-devtools-mcp's names, camelCase or kebab-case; a boolean also as
     \\  --<name>=true|false and --no-<name>)
     \\
-    \\Dump the page and exit (the HTML engine's dumps; no listeners, waits for load):
+    \\Dump the page and exit (the HTML engine's dumps; no listeners; several URLs each in
+    \\a tab of their own):
     \\  --html-dump=<formats>            html, markdown and/or links (JSON lines: every
     \\                                   link and the page's crawl signals), comma-
     \\                                   separated, in order, from one page load
@@ -147,6 +149,22 @@ pub const usage =
     \\                                   description
     \\  --html-with-frames               Frames' documents too: inline in the Markdown
     \\                                   (under a heading naming their URL), their links
+    \\  --html-markdown-alternate        Print the page's own Markdown version (<link
+    \\                                   rel=alternate type=text/markdown>) as served,
+    \\                                   when it loads as text/markdown or text/plain
+    \\  --html-markdown-negotiate        Ask each page's navigation for Markdown first
+    \\                                   (Accept: text/markdown, ...); print a
+    \\                                   text/markdown answer as served
+    \\  --wait-until=load|domcontentloaded
+    \\                                   What each page waits for before its dump
+    \\                                   (default load)
+    \\  --wait-selector=<css>            And until an element matches
+    \\  --timeout=<ms>                   Give up waiting and dump what is there
+    \\                                   (default 30000)
+    \\  --json                           One JSON object per URL: url, status, error,
+    \\                                   timed_out, the page's crawl signals, each dump
+    \\  --fail-on-http-error             Exit 1 when a page's status is 400 or above
+    \\                                   (it is still dumped)
     \\
     \\Browser & network options:
     \\  --user-data-dir=<dir>            Profile directory (also --userDataDir)

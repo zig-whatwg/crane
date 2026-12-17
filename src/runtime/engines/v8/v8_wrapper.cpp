@@ -8229,6 +8229,22 @@ extern "C" bool v8_test_Isolate_CppHeapIsMarking(Isolate* isolate) {
     return heap && cppgc::subtle::HeapState::IsMarking(heap->GetHeapHandle());
 }
 
+/// tests/v8: `isolate`'s concurrent optimizing compiles have ended and are
+/// disposed when this returns - V8's test API Isolate::ClearCachesForTesting,
+/// AbortConcurrentOptimization(kBlock) over TurboFan's and Maglev's
+/// dispatchers (it clears the compilation cache too, which Crane starts V8
+/// without). A compile job in flight holds its function through persistent
+/// handles, and with it the function's context: a page left while one runs
+/// survives the collection that should take it (GitHub #542). The product's
+/// own notices abort without blocking (ContextDisposedNotification,
+/// FreeCachesOnMemoryPressure: kDontBlock), so a running job lives on;
+/// whether the product should wait is GitHub #546. Never called from
+/// product code. On the isolate's thread, the isolate entered.
+extern "C" void v8_test_Isolate_FinishConcurrentCompiles(Isolate* isolate) {
+    if (!isolate) return;
+    isolate->ClearCachesForTesting();
+}
+
 Isolate* v8_Isolate_NewWithOptions(const CraneIsolateOptions* options);
 
 Isolate* v8_Isolate_New() {
@@ -17357,6 +17373,46 @@ bool v8_Proxy_IsRevoked(Global<Object>* proxy) {
     
     Local<Proxy> proxy_obj = obj.As<Proxy>();
     return proxy_obj->IsRevoked();
+}
+
+/// The object's kind by its internal slots, as engine.ObjectKind numbers it
+/// (src/runtime/engine_protocol.zig): WebDriver BiDi "serialize as a remote
+/// value" step 6's conditions, in their order. 0 for none of them, or for a
+/// value that is no object. Runs no script.
+int v8_Value_ObjectKind(Global<Value>* value) {
+    if (!value || value->IsEmpty()) return 0;
+    Isolate* isolate = Isolate::GetCurrent();
+    HandleScope handle_scope(isolate);
+    Local<Value> val = value->Get(isolate);
+    if (!val->IsObject()) return 0;
+    // One of Crane's own proxies (a legacy platform object's: an
+    // HTMLCollection, a NamedNodeMap, a DOMStringMap ...) is the platform
+    // object's representation, not a Proxy exotic object: no slot here.
+    if (val->IsProxy() && isCraneProxyHandler(val.As<Proxy>()->GetHandler())) return 0;
+    // IsArray (ECMAScript 7.2.2): 3. a Proxy answers IsArray of its target;
+    // 3.a a revoked one throws - here it stays a proxy (w3c/webdriver-bidi#1238).
+    // V8's Value::IsArray is the Array exotic object alone.
+    Local<Value> probe = val;
+    while (probe->IsProxy()) {
+        Local<Proxy> proxy = probe.As<Proxy>();
+        if (proxy->IsRevoked()) break;
+        probe = proxy->GetTarget();
+    }
+    if (probe->IsArray()) return 1;
+    if (val->IsRegExp()) return 2;
+    if (val->IsDate()) return 3;
+    if (val->IsMap()) return 4;
+    if (val->IsSet()) return 5;
+    if (val->IsWeakMap()) return 6;
+    if (val->IsWeakSet()) return 7;
+    // A JSAsyncGeneratorObject is a JSGeneratorObject: both answer here.
+    if (val->IsGeneratorObject()) return 8;
+    if (val->IsNativeError()) return 9;
+    if (val->IsProxy()) return 10;
+    if (val->IsPromise()) return 11;
+    if (val->IsTypedArray()) return 12;
+    if (val->IsArrayBuffer() || val->IsSharedArrayBuffer()) return 13;
+    return 0;
 }
 
 } // extern "C" - temporarily close for C++ helper functions

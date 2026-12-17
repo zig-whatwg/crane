@@ -162,8 +162,9 @@ test "links: every link of the full page with its region, rel, origin and hidden
     try testing.expectEqual(@as(usize, 2), robots.len);
     try testing.expectEqualStrings("noindex", robots[0].string);
     try testing.expectEqualStrings("nofollow", robots[1].string);
-    // X-Robots-Tag is not read yet ([ruling md1-6] Q1): the record says so.
-    try testing.expect(!p.get("robots_headers_read").?.bool);
+    // No X-Robots-Tag: a document no response with the header made has none
+    // (tests/cli/md1_dump_run_test.zig serves one).
+    try testing.expect(p.get("x_robots_tag") == null);
     try testing.expectEqualStrings("en", p.get("lang").?.string);
 
     // In tree order: the head's link elements first; a stylesheet is no link.

@@ -65,10 +65,7 @@ test "NAVIGATION_SAME_DOCUMENT for a fragment, pushState, replaceState and a tra
 }
 
 test "NAVIGATION_SAME_DOCUMENT for the navigation API's intercept()" {
-    // Waits for GitHub #533: an intercepted navigation is reported as a push.
-    // When it is fixed: try run(&crane_c_case_events_same_document_intercept);
-    _ = &crane_c_case_events_same_document_intercept;
-    return error.SkipZigTest;
+    try run(&crane_c_case_events_same_document_intercept);
 }
 
 test "NAVIGATION_READY's outcomes: no document for a 204, a download, a network error and its error page" {

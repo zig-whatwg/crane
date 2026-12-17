@@ -1479,7 +1479,19 @@ pub const Browser = struct {
         /// "Subframe navigations get their transition type from the
         /// renderer", PageHandler::Navigate).
         transition: ?PageTransition = null,
+        /// Headers the host adds to this navigation's request alone - kept
+        /// through its redirects, never on its document's later requests -
+        /// each replacing a same-name header before main fetch adds its
+        /// defaults: Chrome's LoadURLParams.extra_headers, Gecko's
+        /// LoadURIOptions.headers, WebKit's loadRequest with an
+        /// NSURLRequest's headers (GitHub #465's --html-markdown-negotiate;
+        /// [rulings md1-9 G5, md1-12]). BORROWED for the call.
+        request_headers: []const RequestHeader = &.{},
     };
+
+    /// One header of a navigation's own (`request_headers`): fetch's
+    /// name/value pair.
+    pub const RequestHeader = @import("dom").top_level_traversables.RequestHeader;
 
     /// Chrome's page transition of a history step, as the browser records
     /// it (joint_history.NavigationEntryRecord.Transition: user agent data,
@@ -1502,7 +1514,7 @@ pub const Browser = struct {
         const serialized = serializedUrl(self.allocator, url) orelse return error.InvalidUrl;
         defer self.allocator.free(serialized);
         if (bc.parent == null) if (self.hostContextOf(bc)) |ctx| {
-            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition });
+            return ctx.navigateWithOptions(serialized, .{ .referrer = options.referrer, .referrer_policy = options.referrer_policy, .transition = options.transition, .request_headers = options.request_headers });
         };
         const integration = integrationOf(bc) orelse return error.NoSuchTab;
         var started: u64 = 0;
@@ -1512,6 +1524,7 @@ pub const Browser = struct {
             .referrer_policy = options.referrer_policy,
             .started_navigation_id = &started,
             .page_transition = if (bc.parent == null) options.transition else null,
+            .request_headers = options.request_headers,
         });
         return started;
     }
@@ -1791,6 +1804,10 @@ pub const Browser = struct {
         /// CreateNewTarget, NavigateParams(..., PAGE_TRANSITION_AUTO_TOPLEVEL)).
         /// Null: typed, as the address bar's.
         transition: ?PageTransition = null,
+        /// Headers for its first navigation's request alone
+        /// (`NavigateNavigableOptions.request_headers`). BORROWED for the
+        /// call.
+        request_headers: []const RequestHeader = &.{},
     };
 
     pub const RestoreCurrent = html_mod.navigation.joint_history.RestoreCurrent;
@@ -1864,7 +1881,7 @@ pub const Browser = struct {
             return id;
         }
         if (std.mem.eql(u8, serialized, "about:blank")) return id;
-        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition });
+        _ = try ctx.navigateWithOptions(serialized, .{ .transition = options.transition, .request_headers = options.request_headers });
         return id;
     }
 
@@ -2172,8 +2189,20 @@ pub const Browser = struct {
         /// user's input would give it (BiDi script.evaluate userActivation;
         /// HTML 6.4.3 "activation notification").
         user_activation: bool = false,
-        /// How deep arrays and objects are serialized (remote_value).
+        /// How deep arrays and objects are serialized (remote_value; BiDi
+        /// serializationOptions maxObjectDepth).
         max_depth: u32 = 1,
+        /// How deep a node's children are serialized (BiDi
+        /// serializationOptions maxDomDepth; 0, its default, gives none).
+        max_dom_depth: u32 = 0,
+        /// Whose shadow roots' children are serialized (BiDi
+        /// serializationOptions includeShadowTree).
+        include_shadow_tree: remote_value.ShadowTree = .none,
+
+        /// The serialization options a result is serialized with.
+        fn serialization(self: EvaluateOptions) remote_value.Options {
+            return .{ .max_depth = self.max_depth, .max_dom_depth = self.max_dom_depth, .include_shadow_tree = self.include_shadow_tree };
+        }
     };
 
     /// An evaluation's answer: a BiDi script.RemoteValue (`success`), or an
@@ -2206,7 +2235,7 @@ pub const Browser = struct {
                 if (interfaces.Window.get_document(window)) |document| html_mod.user_activation.notifyActivation(document) else |_| {}
             }
         }
-        var capture: ExceptionCapture = .{ .allocator = self.allocator, .realm = realm, .max_depth = options.max_depth };
+        var capture: ExceptionCapture = .{ .allocator = self.allocator, .realm = realm, .serialization = options.serialization() };
         defer capture.deinit();
         const completion = engine.evaluateClassicScript(realm, .{ .utf8 = source }, "", null, .{ .report = ExceptionCapture.report, .host = &capture }) catch |err| {
             if (capture.json) |details| return callback.done(callback.context, .{ .kind = .exception, .json = details });
@@ -2228,14 +2257,14 @@ pub const Browser = struct {
                 .throw => |thrown| thrown.release(),
             } else |_| {}
         }
-        const json = remote_value.serialize(self.allocator, realm, completion.borrow(), .{ .max_depth = options.max_depth }) catch |err| return callback.done(callback.context, err);
+        const json = remote_value.serialize(self.allocator, realm, completion.borrow(), options.serialization()) catch |err| return callback.done(callback.context, err);
         defer self.allocator.free(json);
         callback.done(callback.context, .{ .kind = .success, .json = json });
     }
 
     fn awaitEvaluation(self: *Browser, realm: runtime.Context, promise: runtime.JSValue, options: EvaluateOptions, callback: EvaluateCallback) void {
         const pending = self.allocator.create(PendingEvaluation) catch return callback.done(callback.context, error.OutOfMemory);
-        pending.* = .{ .browser = self, .allocator = self.allocator, .realm = realm, .callback = callback, .max_depth = options.max_depth };
+        pending.* = .{ .browser = self, .allocator = self.allocator, .realm = realm, .callback = callback, .serialization = options.serialization() };
         self.pending_evaluations.append(self.allocator, pending) catch {
             self.allocator.destroy(pending);
             return callback.done(callback.context, error.OutOfMemory);
@@ -2267,7 +2296,7 @@ pub const Browser = struct {
         allocator: std.mem.Allocator,
         realm: runtime.Context,
         callback: EvaluateCallback,
-        max_depth: u32,
+        serialization: remote_value.Options,
         answered: bool = false,
 
         const steps: engine.PromiseReactionSteps = .{ .fulfilled = fulfilled, .rejected = rejected, .dropped = dropped };
@@ -2299,8 +2328,8 @@ pub const Browser = struct {
             self.answered = true;
             self.forget();
             const json = switch (kind) {
-                .success => remote_value.serialize(self.allocator, self.realm, value, .{ .max_depth = self.max_depth }),
-                .exception => exceptionDetailsJson(self.allocator, self.realm, "Uncaught (in promise)", "", 0, 0, value, self.max_depth),
+                .success => remote_value.serialize(self.allocator, self.realm, value, self.serialization),
+                .exception => exceptionDetailsJson(self.allocator, self.realm, "Uncaught (in promise)", "", 0, 0, value, self.serialization),
             } catch |err| return self.callback.done(self.callback.context, err);
             defer self.allocator.free(json);
             self.callback.done(self.callback.context, .{ .kind = kind, .json = json });
@@ -2320,13 +2349,13 @@ pub const Browser = struct {
     const ExceptionCapture = struct {
         allocator: std.mem.Allocator,
         realm: runtime.Context,
-        max_depth: u32,
+        serialization: remote_value.Options,
         json: ?[]u8 = null,
 
         fn report(capture: ?*anyopaque, info: *const engine.ErrorInfo) void {
             const self: *ExceptionCapture = @ptrCast(@alignCast(capture.?));
             if (self.json != null) return;
-            self.json = exceptionDetailsJson(self.allocator, info.realm orelse self.realm, info.message, info.filename, info.lineno, info.colno, info.error_value, self.max_depth) catch null;
+            self.json = exceptionDetailsJson(self.allocator, info.realm orelse self.realm, info.message, info.filename, info.lineno, info.colno, info.error_value, self.serialization) catch null;
         }
 
         fn deinit(self: *ExceptionCapture) void {
@@ -2334,8 +2363,8 @@ pub const Browser = struct {
         }
     };
 
-    fn exceptionDetailsJson(allocator: std.mem.Allocator, realm: runtime.Context, text: []const u8, url: []const u8, line: u32, column: u32, exception: runtime.JSValue, max_depth: u32) ![]u8 {
-        const value = try remote_value.serialize(allocator, realm, exception, .{ .max_depth = max_depth });
+    fn exceptionDetailsJson(allocator: std.mem.Allocator, realm: runtime.Context, text: []const u8, url: []const u8, line: u32, column: u32, exception: runtime.JSValue, serialization: remote_value.Options) ![]u8 {
+        const value = try remote_value.serialize(allocator, realm, exception, serialization);
         defer allocator.free(value);
         var out: std.Io.Writer.Allocating = .init(allocator);
         errdefer out.deinit();

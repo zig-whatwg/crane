@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lookups: getElementById, live collections, closest (large document)</title>
+<script src="../harness.js"></script>
+<script src="query-doc.js"></script>
+<body>
+<script>
+// Lookups: getElementById, live collections, closest, on a large document: workloads/query-doc.js makes the document and each row.
+queryDoc.mount("large");
+perf.add("query.get-element-by-id-hit-large", queryDoc.row("get-element-by-id-hit"));
+perf.add("query.get-element-by-id-miss-large", queryDoc.row("get-element-by-id-miss"));
+perf.add("query.get-element-by-id-renamed-large", queryDoc.row("get-element-by-id-renamed"));
+perf.add("query.get-elements-by-tag-live-large", queryDoc.row("get-elements-by-tag-live"));
+perf.add("query.get-elements-by-name-large", queryDoc.row("get-elements-by-name"));
+perf.add("query.get-elements-by-name-mutated-large", queryDoc.row("get-elements-by-name-mutated"));
+perf.add("query.closest-hit-large", queryDoc.row("closest-hit"));
+perf.add("query.closest-miss-large", queryDoc.row("closest-miss"));
+</script>

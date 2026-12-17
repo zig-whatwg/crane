@@ -746,8 +746,15 @@ fn urlAndHistoryUpdate(
     // Step 9: "Set document's URL to newURL."
     setDocumentUrl(window, new_url);
     // The Browser's navigation observer: a same-document navigation (CDP
-    // navigatedWithinDocument; html_core.navigation.observer).
-    html_core.navigation.observer.notify(bc.navigables, .{ .navigable_id = bc.id, .event = .{ .same_document = .{ .url = new_url, .kind = switch (effective) {
+    // navigatedWithinDocument; html_core.navigation.observer) - the
+    // navigation API's intercept when these steps are "commit a navigate
+    // event" step 7.2's for an intercepted event (GitHub #533).
+    const api_kind: @import("dom").navigation_api.Kind = switch (handling) {
+        .push => .push,
+        .replace => .replace,
+    };
+    const intercepted = @import("dom").navigation_api.takeInterceptedUrlChange(window, api_kind);
+    html_core.navigation.observer.notify(bc.navigables, .{ .navigable_id = bc.id, .event = .{ .same_document = .{ .url = new_url, .kind = if (intercepted) .intercept else switch (effective) {
         .push => .push,
         .replace => .replace,
     } } } });
@@ -922,9 +929,12 @@ fn applySameDocumentEntry(window: *runtime.Instance, old_url: []const u8, entry:
 
     setDocumentUrl(window, new_url);
     // The Browser's navigation observer: a same-document traversal (CDP
-    // navigatedWithinDocument; html_core.navigation.observer).
+    // navigatedWithinDocument; html_core.navigation.observer) - the
+    // navigation API's intercept when an intercepted traverse navigate
+    // event's commit resumed it (commit step 7.2, "traverse"; GitHub #533).
     if (@import("dom").browser_state.browsingContextOf(window)) |bc| {
-        html_core.navigation.observer.notify(bc.navigables, .{ .navigable_id = bc.id, .event = .{ .same_document = .{ .url = new_url, .kind = .traverse } } });
+        const intercepted = @import("dom").navigation_api.takeInterceptedUrlChange(window, .traverse);
+        html_core.navigation.observer.notify(bc.navigables, .{ .navigable_id = bc.id, .event = .{ .same_document = .{ .url = new_url, .kind = if (intercepted) .intercept else .traverse } } });
     }
     // 6.3: "Restore the history object state given document and entry."
     internal.has_state = false;

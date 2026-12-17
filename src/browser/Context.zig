@@ -2216,6 +2216,10 @@ pub const Context = struct {
         /// Page.navigate's transitionType); null: typed, the address bar's
         /// (dom.top_level_traversables.NavigateOptions.transition).
         transition: ?dom_mod.top_level_traversables.PageTransition = null,
+        /// Headers for this navigation's request alone
+        /// (dom.top_level_traversables.NavigateOptions.request_headers).
+        /// BORROWED for the call.
+        request_headers: []const dom_mod.top_level_traversables.RequestHeader = &.{},
     };
 
     /// `navigate` with `options`: the id of the cross-document navigation it
@@ -2232,6 +2236,7 @@ pub const Context = struct {
             .referrer_policy = options.referrer_policy,
             .started_navigation_id = &started,
             .transition = options.transition,
+            .request_headers = options.request_headers,
         });
         return started;
     }
