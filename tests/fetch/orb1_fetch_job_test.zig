@@ -1,0 +1,425 @@
+//! HTTP fetch step 4.4, the opaque-response-safelist check (whatwg/fetch
+//! #1755; GitHub #569 and #562, lane orb1), as the fetch job runs it: a
+//! cross-origin no-cors response is checked where it enters HTTP fetch, the
+//! job waits for its body when the check reads it (the `.opaque_response`
+//! step), and a blocked response is a network error - for `fetch()` a null
+//! body - and is never stored in the HTTP cache: its store is held for the
+//! check's answer ([ruling orb1-3]). Driven by hand, as hc1's in-flight test
+//! drives the job: each `.network` step answered by the test, each body fed
+//! through a pipe, so every interleaving is chosen.
+const std = @import("std");
+const testing = std.testing;
+const fetch = @import("fetch");
+const FetchJob = fetch.algorithms.FetchJob;
+const InternalRequest = fetch.internal.InternalRequest;
+const NetworkContext = fetch.network.NetworkContext;
+const NetworkResponse = fetch.network.NetworkResponse;
+const PipeSource = fetch.internal.body_pipe.PipeSource;
+const orb = fetch.algorithms.orb;
+
+const allocator = testing.allocator;
+
+const Field = struct { []const u8, []const u8 };
+
+const html_cacheable = [_]Field{ .{ "Content-Type", "text/html" }, .{ "Cache-Control", "public, max-age=3600" } };
+const png_cacheable = [_]Field{ .{ "Content-Type", "image/png" }, .{ "Cache-Control", "max-age=3600" } };
+const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
+const html = "<!DOCTYPE html><title>secret</title>";
+
+fn head(status: u16, fields: []const Field) !NetworkResponse {
+    const headers = try allocator.alloc(NetworkResponse.Header, fields.len);
+    for (fields, 0..) |f, i| headers[i] = .{ .name = try allocator.dupe(u8, f[0]), .value = try allocator.dupe(u8, f[1]) };
+    return .{
+        .allocator = allocator,
+        .status = status,
+        .http_version = .http_1_1,
+        .headers = headers,
+        .body = null,
+        .final_url = null,
+        .total_time_ms = 0,
+        .time_to_first_byte_ms = 0,
+        .redirect_count = 0,
+        .remote_ip = null,
+        .remote_port = null,
+    };
+}
+
+fn whole(status: u16, fields: []const Field, body: []const u8) !NetworkResponse {
+    var r = try head(status, fields);
+    r.body = try allocator.dupe(u8, body);
+    return r;
+}
+
+const Fixture = struct {
+    network: NetworkContext,
+
+    fn init() !Fixture {
+        var network = NetworkContext.init(allocator);
+        errdefer network.deinit();
+        try network.configure(.{ .http_cache = .{} });
+        return .{ .network = network };
+    }
+
+    fn deinit(self: *Fixture) void {
+        self.network.deinit();
+    }
+
+    /// A request from a page of http://a.test (its network partition): an
+    /// `<img>`'s, unless the caller changes it - no-cors, so cross-origin
+    /// its response tainting is "opaque".
+    fn request(self: *Fixture, url: []const u8) !*InternalRequest {
+        const r = try InternalRequest.init(allocator, url);
+        errdefer r.deinit();
+        try r.setOrigin("http://a.test");
+        r.network = &self.network;
+        r.network_partition_key = try allocator.dupe(u8, "http://a.test");
+        r.mode = .no_cors;
+        r.destination = .image;
+        r.initiator_type = .img;
+        return r;
+    }
+
+    fn entries(self: *Fixture) usize {
+        return self.network.http_cache.?.entryCount();
+    }
+};
+
+fn tagOf(step: FetchJob.Step) []const u8 {
+    return @tagName(step);
+}
+
+/// Stands in for the engine's ParseText(sourceText, Script): a source that
+/// starts with '<' or '{' is not a Script, as HTML and an object literal are
+/// not.
+const Parser = struct {
+    calls: usize = 0,
+    fn parse(context: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+        const self: *Parser = @ptrCast(@alignCast(context));
+        self.calls += 1;
+        return !(source_text.len > 0 and (source_text[0] == '<' or source_text[0] == '{'));
+    }
+    fn hook(self: *Parser) orb.ScriptParser {
+        return .{ .context = self, .parse = parse };
+    }
+};
+
+/// A job whose request went out (its driver handed it to the network), as
+/// AsyncFetch's are: it can wait, and it registered its key in flight.
+const Exchange = struct {
+    request: *InternalRequest,
+    job: *FetchJob,
+    source: ?*PipeSource = null,
+    parser: Parser = .{},
+
+    fn start(fx: *Fixture, url: []const u8) !*Exchange {
+        const self = try allocator.create(Exchange);
+        errdefer allocator.destroy(self);
+        const r = try fx.request(url);
+        errdefer r.deinit();
+        self.* = .{ .request = r, .job = undefined };
+        return self;
+    }
+
+    /// Begin, expecting the network, and send.
+    fn send(self: *Exchange) !void {
+        self.job = try FetchJob.create(allocator, self.request, false, .{});
+        self.job.can_wait_for_http_cache = true;
+        self.job.script_parser = self.parser.hook();
+        try testing.expectEqualStrings("network", tagOf(try self.job.start()));
+        self.job.observeRequestSent();
+    }
+
+    /// The response's headers come; its body follows through `source`.
+    fn headers(self: *Exchange, fields: []const Field) !FetchJob.Step {
+        const source = try PipeSource.create(allocator);
+        self.source = source;
+        return self.job.resumeNetworkHead(try head(200, fields), try source.branch());
+    }
+
+    fn deinit(self: *Exchange) void {
+        // A body never ended fails, as a transfer cancelled at teardown.
+        if (self.source) |s| if (s.state == .open) s.fail(.{ .kind = .aborted });
+        self.job.destroy();
+        self.request.deinit();
+        allocator.destroy(self);
+    }
+};
+
+/// The response fetch handed over: whether it is a network error, and its
+/// internal response's body (null for none).
+fn outcome(job: *FetchJob) !struct { network_error: bool, body: ?[]u8 } {
+    var result = job.takeResult();
+    defer result.deinit();
+    const r = result.response;
+    if (r.response_type == .@"error") return .{ .network_error = true, .body = null };
+    const internal = r.internal orelse r;
+    const body = internal.body orelse return .{ .network_error = false, .body = null };
+    return .{ .network_error = false, .body = try allocator.dupe(u8, body.getBytes()) };
+}
+
+/// What a new request for `url` does first: "network", "done" (the cache
+/// answered) or "http_cache" (it waits for a response on its way).
+fn lookFor(fx: *Fixture, url: []const u8) ![]const u8 {
+    const r = try fx.request(url);
+    defer r.deinit();
+    const job = try FetchJob.create(allocator, r, false, .{});
+    defer job.destroy();
+    job.can_wait_for_http_cache = true;
+    return tagOf(try job.start());
+}
+
+test "orb1 job: a cross-origin no-cors <img> of HTML waits for its body, is a network error, and is never stored" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/page.html");
+    defer x.deinit();
+    try x.send();
+    // The check reads the body: the job waits for it.
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
+    try testing.expect(!x.job.opaqueResponseReady());
+    x.source.?.push(html);
+    try testing.expect(!x.job.opaqueResponseReady());
+    x.source.?.finish();
+    // Ended under 8 KiB, before the answer: nothing is stored, and a
+    // request for the key waits for the answer.
+    try testing.expectEqual(@as(usize, 0), fx.entries());
+    try testing.expectEqualStrings("http_cache", try lookFor(&fx, "http://b.test/page.html"));
+    try testing.expect(x.job.opaqueResponseReady());
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    const got = try outcome(x.job);
+    try testing.expect(got.network_error);
+    try testing.expectEqual(@as(usize, 1), x.parser.calls);
+    try testing.expectEqual(@as(usize, 0), fx.entries());
+    // The next request for it goes to the network.
+    try testing.expectEqualStrings("network", try lookFor(&fx, "http://b.test/page.html"));
+}
+
+test "orb1 job: a request waiting on a blocked response's key is sent to the network, never served it" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/waited.html");
+    defer x.deinit();
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
+    x.source.?.push(html);
+    x.source.?.finish();
+
+    const r = try fx.request("http://b.test/waited.html");
+    defer r.deinit();
+    const waiter = try FetchJob.create(allocator, r, false, .{});
+    defer waiter.destroy();
+    waiter.can_wait_for_http_cache = true;
+    try testing.expectEqualStrings("http_cache", tagOf(try waiter.start()));
+    try testing.expect(!waiter.httpCacheReady(1_000));
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    _ = try outcome(x.job);
+    try testing.expect(waiter.httpCacheReady(1_001));
+    try testing.expectEqualStrings("network", tagOf(try waiter.resumeHttpCache()));
+}
+
+test "orb1 job: a cross-origin no-cors fetch() that is blocked resolves with a null body, and is not stored" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/data.html");
+    defer x.deinit();
+    x.request.destination = .empty;
+    x.request.initiator_type = .fetch;
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
+    x.source.?.push(html);
+    x.source.?.finish();
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    const got = try outcome(x.job);
+    try testing.expect(!got.network_error);
+    try testing.expect(got.body == null);
+    try testing.expectEqual(@as(usize, 0), fx.entries());
+}
+
+test "orb1 job: a cross-origin image is allowed on its first bytes, handed over with its body, and stored at its end" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/image.png");
+    defer x.deinit();
+    try x.send();
+    // Labeled HTML, but an image: the head cannot decide, the bytes do.
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{ .{ "Content-Type", "text/html" }, .{ "Cache-Control", "max-age=3600" } })));
+    x.source.?.push(png);
+    x.source.?.finish();
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    try testing.expectEqual(@as(usize, 0), x.parser.calls);
+    try testing.expectEqual(@as(usize, 1), fx.entries());
+    var result = x.job.takeResult();
+    defer result.deinit();
+    try testing.expect(result.response.response_type == .@"opaque");
+    try testing.expectEqualStrings("done", try lookFor(&fx, "http://b.test/image.png"));
+}
+
+test "orb1 job: a safelisted type is decided on its head - no wait, stored as it would have been" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/script.js");
+    defer x.deinit();
+    x.request.destination = .script;
+    x.request.initiator_type = .script;
+    try x.send();
+    try testing.expectEqualStrings("done", tagOf(try x.headers(&.{ .{ "Content-Type", "text/javascript" }, .{ "Cache-Control", "max-age=3600" } })));
+    x.source.?.push("var a = 1;");
+    x.source.?.finish();
+    try testing.expectEqual(@as(usize, 1), fx.entries());
+    var result = x.job.takeResult();
+    result.deinit();
+}
+
+test "orb1 job: same-origin and CORS responses are not checked" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    {
+        const x = try Exchange.start(&fx, "http://a.test/same.html");
+        defer x.deinit();
+        try x.send();
+        try testing.expectEqualStrings("done", tagOf(try x.headers(&html_cacheable)));
+        var result = x.job.takeResult();
+        result.deinit();
+    }
+    {
+        const x = try Exchange.start(&fx, "http://b.test/cors.html");
+        defer x.deinit();
+        x.request.mode = .cors;
+        try x.send();
+        try testing.expectEqualStrings("done", tagOf(try x.headers(&.{ .{ "Content-Type", "text/html" }, .{ "Access-Control-Allow-Origin", "*" } })));
+        var result = x.job.takeResult();
+        result.deinit();
+    }
+}
+
+test "orb1 job: step 15 reads the whole body - a script served as text/plain is allowed with its body whole; HTML as text/plain is blocked" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    {
+        const x = try Exchange.start(&fx, "http://b.test/script.txt");
+        defer x.deinit();
+        x.request.destination = .script;
+        x.request.initiator_type = .script;
+        try x.send();
+        try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
+        // Past the first bytes: the job reads on, to the end.
+        const chunk = @as([5000]u8, @splat(' '));
+        x.source.?.push("var a = 1;");
+        x.source.?.push(&chunk);
+        x.source.?.push(&chunk);
+        try testing.expect(x.job.opaqueResponseReady());
+        try testing.expectEqualStrings("opaque_response", tagOf(try x.job.resumeOpaqueResponse()));
+        try testing.expect(!x.job.opaqueResponseReady());
+        x.source.?.push("f(a);");
+        x.source.?.finish();
+        try testing.expect(x.job.opaqueResponseReady());
+        try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+        try testing.expectEqual(@as(usize, 1), x.parser.calls);
+        const got = try outcome(x.job);
+        defer if (got.body) |b| allocator.free(b);
+        try testing.expect(!got.network_error);
+        try testing.expectEqual(@as(usize, 10 + 10_000 + 5), got.body.?.len);
+        try testing.expect(std.mem.startsWith(u8, got.body.?, "var a = 1;"));
+        try testing.expect(std.mem.endsWith(u8, got.body.?, "f(a);"));
+    }
+    {
+        const x = try Exchange.start(&fx, "http://b.test/page.txt");
+        defer x.deinit();
+        try x.send();
+        try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
+        x.source.?.push(html);
+        x.source.?.finish();
+        try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+        try testing.expect((try outcome(x.job)).network_error);
+    }
+}
+
+test "orb1 job: a body that fails before its first bytes are in is blocked" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/cut.bin");
+    defer x.deinit();
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "application/octet-stream" }})));
+    x.source.?.push("\x00\x01");
+    x.source.?.fail(.{ .kind = .network });
+    try testing.expect(x.job.opaqueResponseReady());
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    try testing.expect((try outcome(x.job)).network_error);
+}
+
+test "orb1 job: a job that goes while the check waits stores nothing and leaks nothing" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/left.html");
+    defer x.deinit();
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
+    x.source.?.push(html);
+    x.source.?.finish();
+    // `deinit` destroys the job with the check unanswered.
+}
+
+test "orb1 job: the blocking driver's whole body is checked at once - blocked HTML is not stored, an allowed image is" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    {
+        const r = try fx.request("http://b.test/whole.html");
+        defer r.deinit();
+        const job = try FetchJob.create(allocator, r, false, .{});
+        defer job.destroy();
+        var parser: Parser = .{};
+        job.script_parser = parser.hook();
+        try testing.expectEqualStrings("network", tagOf(try job.start()));
+        job.observeRequestSent();
+        try testing.expectEqualStrings("done", tagOf(try job.resumeNetwork(try whole(200, &html_cacheable, html))));
+        try testing.expect((try outcome(job)).network_error);
+        try testing.expectEqual(@as(usize, 0), fx.entries());
+    }
+    {
+        const r = try fx.request("http://b.test/whole.png");
+        defer r.deinit();
+        const job = try FetchJob.create(allocator, r, false, .{});
+        defer job.destroy();
+        try testing.expectEqualStrings("network", tagOf(try job.start()));
+        job.observeRequestSent();
+        try testing.expectEqualStrings("done", tagOf(try job.resumeNetwork(try whole(200, &png_cacheable, png))));
+        const got = try outcome(job);
+        defer if (got.body) |b| allocator.free(b);
+        try testing.expect(!got.network_error);
+        try testing.expectEqualStrings(png, got.body.?);
+        try testing.expectEqual(@as(usize, 1), fx.entries());
+    }
+}
+
+test "orb1 job: #562 - a same-site cross-origin no-cors document prefetch is blocked and not stored, so the navigation to it asks the network" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    // preload/prefetch-document.html's request: <link rel=prefetch>, no as,
+    // its crossOrigin misspelled so no CORS - no-cors, credentials include.
+    const x = try Exchange.start(&fx, "http://www1.a.test/prefetch-info.py?key=k");
+    defer x.deinit();
+    x.request.destination = .empty;
+    x.request.initiator = .prefetch;
+    x.request.initiator_type = .link;
+    x.request.credentials_mode = .include;
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
+    x.source.?.push("<!doctype html><script>prefetched</script>");
+    x.source.?.finish();
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    try testing.expect((try outcome(x.job)).network_error);
+    try testing.expectEqual(@as(usize, 0), fx.entries());
+
+    // The popup's navigation, in the same partition (same site).
+    const nav = try fx.request("http://www1.a.test/prefetch-info.py?key=k");
+    defer nav.deinit();
+    nav.mode = .navigate;
+    nav.destination = .document;
+    nav.initiator_type = null;
+    nav.credentials_mode = .include;
+    const job = try FetchJob.create(allocator, nav, false, .{});
+    defer job.destroy();
+    job.can_wait_for_http_cache = true;
+    try testing.expectEqualStrings("network", tagOf(try job.start()));
+}
