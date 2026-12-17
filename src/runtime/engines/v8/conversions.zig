@@ -1702,6 +1702,64 @@ pub fn fromArgumentRead(
     @compileError("fromArgumentRead: not an argReadConverts type: " ++ @typeName(T));
 }
 
+/// Whether an operation argument of type `T` - a DOMString, a nullable or
+/// optional one, or a union whose String arm is a DOMString - may BORROW its
+/// string from the binding's frame (`borrowedArgument`). The binding frees
+/// every owned argument when the operation returns
+/// (interface.freeConvertedArg), so no impl keeps an argument's bytes past
+/// the call: one that keeps the string copies it, which
+/// tests/html/qperf1_binding_string_args_test.zig holds every storing
+/// operation it calls to. A USVString or ByteString (`[]const u8`) is not
+/// borrowed: its lone surrogates are rewritten in place and the binding
+/// frees its slice.
+pub fn argReadBorrows(comptime T: type) bool {
+    return comptime blk: {
+        const info = @typeInfo(T);
+        if (info == .optional) break :blk argReadBorrows(info.optional.child);
+        if (info == .@"struct" and @hasDecl(T, "notPassed") and @hasDecl(T, "wasPassed") and @hasField(T, "value")) {
+            break :blk argReadBorrows(@FieldType(T, "value"));
+        }
+        if (T == runtime.DOMString) break :blk true;
+        if (T == typedefs.BufferSource or T == typedefs.ArrayBufferView or T == typedefs.AllowSharedBufferSource) break :blk false;
+        if (info == .@"union" and info.@"union".tag_type != null) {
+            const arm = unionStringArm(T) orelse break :blk false;
+            break :blk @FieldType(T, arm) == runtime.DOMString;
+        }
+        break :blk false;
+    };
+}
+
+/// An argument of type `T` (`argReadBorrows`) that is a String which fit
+/// `buffer`, as a DOMString that BORROWS `buffer`'s bytes (`.interned`: the
+/// binding frees nothing of it) - Gecko's binding_detail::FakeString
+/// (dom/bindings/FakeString.h), a string argument on the binding's stack
+/// with no heap copy. `buffer` must live until the operation's result is
+/// converted: the caller's frame owns it (interface.callMethodWithArgs).
+/// Null for any other value (not a String, too long, a null or undefined):
+/// `fromArgumentRead` converts it as before.
+pub fn borrowedArgument(comptime T: type, read: *const ArgumentRead, buffer: []const u8) ?T {
+    if (read.kind != .string or !read.fits) return null;
+    const info = @typeInfo(T);
+    if (comptime info == .optional) {
+        const child = borrowedArgument(info.optional.child, read, buffer) orelse return null;
+        return @as(T, child);
+    }
+    if (comptime info == .@"struct") {
+        const inner = borrowedArgument(@FieldType(T, "value"), read, buffer) orelse return null;
+        return T.passed(inner);
+    }
+    if (comptime T == runtime.DOMString) {
+        if (read.length <= 0) return runtime.DOMString.empty;
+        return runtime.DOMString.initInterned(buffer[0..@intCast(read.length)]);
+    }
+    if (comptime info == .@"union") {
+        const arm = comptime unionStringArm(T).?;
+        const converted = borrowedArgument(@FieldType(T, arm), read, buffer) orelse return null;
+        return @unionInit(T, arm, converted);
+    }
+    @compileError("borrowedArgument: not an argReadBorrows type: " ++ @typeName(T));
+}
+
 /// A String argument's WTF-8, copied into an allocation the caller owns: from
 /// `buffer` when it fit, else read again straight into one of its length.
 fn argumentStringBytes(allocator: std.mem.Allocator, info: *const v8.FunctionCallbackInfo, index: c_int, read: *const ArgumentRead, buffer: []const u8) ConversionError![]u8 {

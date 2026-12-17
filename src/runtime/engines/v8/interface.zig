@@ -1174,6 +1174,62 @@ pub fn convertArgAt(
     return value;
 }
 
+/// `convertArgAt` for an operation argument whose type may borrow its string
+/// (conv.argReadBorrows): a String that fits `buffer` - the CALLER's, which
+/// lives until the operation's result is converted - reaches the impl as a
+/// DOMString over `buffer` with no heap copy (conv.borrowedArgument: Gecko's
+/// FakeString); anything else converts as `convertArgAt` converts it. Lane
+/// qperf1 (GitHub #551): the copy was an agentAlloc, a memcpy and an
+/// agentFree on every call with a string argument, 11% of
+/// `document.getElementById(id)`.
+pub fn convertArgAtBorrowing(
+    comptime T: type,
+    comptime mode: ArgMode,
+    comptime null_to_empty: bool,
+    allocator: std.mem.Allocator,
+    isolate: *v8.Isolate,
+    frame: *CallFrame,
+    info: *const v8.FunctionCallbackInfo,
+    index: c_int,
+    buffer: []u8,
+) !T {
+    if (comptime !argBorrows(T, mode)) {
+        return convertArgAt(T, mode, null_to_empty, allocator, isolate, frame, info, index);
+    }
+    invariant.assert(buffer.len == conv.argument_buffer_len, @src());
+    var read: ArgumentRead = undefined;
+    v8.FunctionCallbackInfo.v8_FunctionCallbackInfo_ReadArgument(info, index, &read, buffer.ptr, @intCast(buffer.len));
+    var value: T = converted: {
+        if (conv.borrowedArgument(T, &read, buffer)) |borrowed| break :converted borrowed;
+        if (try conv.fromArgumentRead(T, mode.interface, mode.integer, null_to_empty, allocator, info, index, &read, buffer)) |fast| break :converted fast;
+        const raw = info.get(index);
+        const arg = if (null_to_empty) nullToEmptyString(isolate, raw) else raw;
+        const context = frame.currentContext() orelse {
+            v8.v8_Value_Dispose(arg);
+            return conv.ConversionError.TypeError;
+        };
+        break :converted try convertArgReleasingWith(T, mode, allocator, isolate, context, arg);
+    };
+    try finishArgChecks(T, mode, allocator, &value);
+    return value;
+}
+
+/// Whether an operation argument of type `T` converted by `mode` borrows a
+/// String that fits the caller's buffer (`convertArgAtBorrowing`).
+fn argBorrows(comptime T: type, comptime mode: ArgMode) bool {
+    return comptime conv.argReadBorrows(T) and argHandleIsCopied(T) and conv.argReadConverts(T, mode.interface) and !mode.byte_string;
+}
+
+/// The bytes the caller of `convertArgAtBorrowing` keeps for the operation
+/// argument `params[i]`: a string buffer for one that may borrow, none for
+/// any other (its conversion reads into a buffer of its own).
+fn argBufferLen(comptime params: anytype, comptime modes: ArgModes, comptime i: usize) usize {
+    if (i >= params.len) return 0;
+    const P = params[i].type orelse return 0;
+    // A variadic argument is a slice, which never borrows.
+    return if (argBorrows(P, argMode(modes, i - 1))) conv.argument_buffer_len else 0;
+}
+
 /// The checks codegen's tables add to an argument's conversion
 /// (`convertArgChecked`): a restricted float's finiteness, a ByteString's
 /// code units, an `object`'s type. What the conversion made is freed when one
@@ -4839,6 +4895,14 @@ pub fn V8Interface(comptime Interface: type) type {
         ) !?*v8.Value {
             const info = ArgView(null_to_empty){ .raw = raw_info, .isolate = isolate };
             const js_arg_count = info.length();
+            // The string arguments the impl borrows (convertArgAtBorrowing),
+            // here so they outlive the call and its result's conversion.
+            var buffer1: [argBufferLen(params, modes, 1)]u8 = undefined;
+            var buffer2: [argBufferLen(params, modes, 2)]u8 = undefined;
+            var buffer3: [argBufferLen(params, modes, 3)]u8 = undefined;
+            var buffer4: [argBufferLen(params, modes, 4)]u8 = undefined;
+            // An operation with fewer arguments names fewer of them.
+            _ = .{ &buffer1, &buffer2, &buffer3, &buffer4 };
 
             // Call method based on parameter count
             const zig_result = blk: {
@@ -4861,7 +4925,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     }
 
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
@@ -4880,7 +4944,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle first parameter - may be optional
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
@@ -4908,7 +4972,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     }
 
                     const arg2 = if (js_arg_count >= 2) arg_blk: {
-                        break :arg_blk try convertArgAt(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1);
+                        break :arg_blk try convertArgAtBorrowing(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1, &buffer2);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param2Type)) |default_val| {
@@ -4928,7 +4992,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle first parameter - may be optional
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
                             break :arg_blk default_val;
@@ -4942,7 +5006,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle second parameter - may be optional
                     const arg2 = if (js_arg_count >= 2) arg_blk: {
-                        break :arg_blk try convertArgAt(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1);
+                        break :arg_blk try convertArgAtBorrowing(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1, &buffer2);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param2Type)) |default_val| {
                             break :arg_blk default_val;
@@ -4966,7 +5030,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     }
 
                     const arg3 = if (js_arg_count >= 3) arg_blk: {
-                        break :arg_blk try convertArgAt(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2);
+                        break :arg_blk try convertArgAtBorrowing(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2, &buffer3);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param3Type)) |default_val| {
@@ -4987,7 +5051,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle first parameter - may be optional
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5001,7 +5065,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle second parameter - may be optional
                     const arg2 = if (js_arg_count >= 2) arg_blk: {
-                        break :arg_blk try convertArgAt(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1);
+                        break :arg_blk try convertArgAtBorrowing(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1, &buffer2);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param2Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5014,7 +5078,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     defer freeArgument(Param2Type, allocator, arg2);
 
                     const arg3 = if (js_arg_count >= 3) arg_blk: {
-                        break :arg_blk try convertArgAt(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2);
+                        break :arg_blk try convertArgAtBorrowing(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2, &buffer3);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param3Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5027,7 +5091,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     defer freeArgument(Param3Type, allocator, arg3);
 
                     const arg4 = if (js_arg_count >= 4) arg_blk: {
-                        break :arg_blk try convertArgAt(Param4Type, comptime argMode(modes, 3), comptime nullToEmptyBit(null_to_empty, 3), allocator, isolate, frame, info.raw, 3);
+                        break :arg_blk try convertArgAtBorrowing(Param4Type, comptime argMode(modes, 3), comptime nullToEmptyBit(null_to_empty, 3), allocator, isolate, frame, info.raw, 3, &buffer4);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param4Type)) |default_val| {
                             break :arg_blk default_val;
