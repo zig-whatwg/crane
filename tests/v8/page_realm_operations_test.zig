@@ -3217,28 +3217,34 @@ test "protocol: this build's threshold - a page that leaves more than it behind 
     try std.testing.expect(heapHeld() < threshold);
 }
 
-/// The TurboFan phase a test holds a background compile job at: the first of
-/// OptimizeTurbofanGraph (V8 15.7 src/compiler/pipeline.cc), reached on the
-/// job's worker thread once the graph is built, with the worker's heap parked,
-/// so collections on the agent's thread go on while it is held.
+/// Where a test holds a background compile job of V8's: a synchronization
+/// point (v8_test_CompileSyncPoint_*) on the job's worker thread, reached
+/// with the worker's heap parked, so collections on the agent's thread go on
+/// while the job is held. V8 15.7:
+/// - TurboFan: the first phase of OptimizeTurbofanGraph, once the graph is
+///   built (src/compiler/pipeline.cc PipelineImpl::Run).
+/// - Maglev: the start of MaglevCompilationJob::ExecuteJobImpl
+///   (src/maglev/maglev-concurrent-dispatcher.cc).
 const turbofan_phase = "TurbofanEarlyGraphTrimming";
+const maglev_phase = "MaglevExecuteJob";
 
-/// A TurboFan job held at `turbofan_phase`: `arm` before the code that sends
-/// it, `release` (deferred) lets it go on and waits until the isolate's
-/// compiles have ended, once.
+/// A compile job held at `point`: `arm` before the code that sends it,
+/// `release` (deferred) lets it go on and waits until the isolate's compiles
+/// have ended, once.
 const HeldCompileJob = struct {
+    point: [*:0]const u8,
     armed: bool = false,
 
     fn arm(self: *HeldCompileJob) void {
         // A minute at most: a job nobody lets go goes on by itself.
-        ffi.v8_test_CompileSyncPoint_BlockAt(turbofan_phase, 60_000);
+        ffi.v8_test_CompileSyncPoint_BlockAt(self.point, 60_000);
         self.armed = true;
     }
 
     fn release(self: *HeldCompileJob) void {
         if (!self.armed) return;
         self.armed = false;
-        _ = ffi.v8_test_CompileSyncPoint_Resume(turbofan_phase);
+        _ = ffi.v8_test_CompileSyncPoint_Resume(self.point);
         ffi.v8_test_Isolate_FinishConcurrentCompiles(test_isolate.?);
     }
 };
@@ -3252,19 +3258,19 @@ fn contextCounts() struct { native: usize, detached: usize } {
     return .{ .native = native, .detached = detached };
 }
 
-test "protocol: a page left while a background compile job of its code runs is taken by the navigation's collection" {
-    // GitHub #546. V8 compiles a page's hot code on a worker thread (TurboFan,
-    // Maglev), and the job holds the function it compiles through its
-    // persistent handles - with it the function's context, the global and
-    // all the page holds. When the page is left, V8 is told
-    // (ContextDisposedNotification) and the navigation's collection drops its
-    // caches (FreeCachesOnMemoryPressure): both abort the isolate's compiles
-    // WITHOUT waiting (AbortConcurrentOptimization(kDontBlock)), so a job that
-    // is running keeps its page through that collection, which takes none of
-    // it. #542 saw it once in a loaded run (23 MB held), and in every run with
-    // V8's --concurrent-recompilation-delay. Here the job is held
-    // deterministically, at a synchronization point V8 compiles into every
-    // build, while the page is left and the collection runs.
+/// GitHub #546. V8 compiles a page's hot code on worker threads (TurboFan,
+/// Maglev), and a job holds the function it compiles through its persistent
+/// handles - with it the function's context, the global and all the page
+/// holds. When the page is left, V8 is told (ContextDisposedNotification) and
+/// the navigation's collection drops its caches (FreeCachesOnMemoryPressure):
+/// both abort the isolate's compiles WITHOUT waiting
+/// (AbortConcurrentOptimization(kDontBlock)), so a job that is running keeps
+/// its page through that collection, which takes none of it. #542 saw it
+/// once in a loaded run (23 MB held), and in every run with V8's
+/// --concurrent-recompilation-delay. Here a job of the page's code is held
+/// at `point` - deterministically, at a synchronization point V8 compiles
+/// into every build - while the page is left and the collection runs.
+fn expectLeftPageTaken(point: [*:0]const u8) !void {
     const flags = v8.snapshot_loader.RUNTIME_V8_FLAGS;
     // No background compile to hold: a build without a JIT, or one that
     // compiles on the agent's thread (a measurement build's flag).
@@ -3279,17 +3285,17 @@ test "protocol: a page left while a background compile job of its code runs is t
     const b = try navigate(a, &host_b);
     _ = protocol.runEngineTasks(agent);
 
-    // Every TurboFan job that reaches the phase from now on waits there, for
-    // a minute at most. At the end, before the agent goes: the job goes on,
-    // and the isolate's compiles finish, so nothing of this test is still
-    // compiling, or holds a page, in the tests after it.
-    var held_job: HeldCompileJob = .{};
+    // Every job that reaches the point from now on waits there, for a minute
+    // at most. At the end, before the agent goes: the job goes on, and the
+    // isolate's compiles finish, so nothing of this test is still compiling,
+    // or holds a page, in the tests after it.
+    var held_job: HeldCompileJob = .{ .point = point };
     held_job.arm();
     defer held_job.release();
 
     // Page b holds 4 MB more than the threshold (the threshold test's
     // strings and closures), and runs hot code: V8 sends the fill loop and
-    // `hot` to TurboFan on a worker thread.
+    // `hot` to Maglev and TurboFan on worker threads.
     var pieces: usize = 0;
     while (heapHeld() < threshold + 4 * megabyte and pieces < 64) : (pieces += 1) {
         const made = try evalString(b, "globalThis.heavy ??= []; for (let i = 0; i < 100000; i++) { const n = heavy.length; heavy.push('k' + n, () => n); } String(heavy.length)");
@@ -3297,11 +3303,11 @@ test "protocol: a page left while a background compile job of its code runs is t
     }
     try std.testing.expect(heapHeld() >= threshold + 4 * megabyte);
     try expectEval(b, "globalThis.hot = (n) => { let s = 0; for (let i = 0; i < n; i++) s = (s + i * 3) | 0; return s; }; for (let k = 0; k < 20000; k++) hot(1000); 'ran'", "ran");
-    // A job is held at the phase now: V8's synchronization points are live
+    // A job is held at the point now: V8's synchronization points are live
     // in this build (they are not compiled out of a release V8). Bounded: a
     // build where no job ever arrives fails here, it does not hang.
-    if (!ffi.v8_test_CompileSyncPoint_WaitUntilBlocked(turbofan_phase, 30_000)) {
-        std.debug.print("no TurboFan job reached {s} within 30 s\n", .{turbofan_phase});
+    if (!ffi.v8_test_CompileSyncPoint_WaitUntilBlocked(point, 30_000)) {
+        std.debug.print("no compile job reached {s} within 30 s\n", .{std.mem.span(point)});
         return error.NoCompileJobHeld;
     }
 
@@ -3318,7 +3324,7 @@ test "protocol: a page left while a background compile job of its code runs is t
     const held = heapHeld();
     const contexts = contextCounts();
     if (held >= threshold) {
-        std.debug.print("a running compile job kept the left page: V8 holds {d} KB after the navigation's collection (threshold {d} KB); native contexts {d}, detached {d}; context globals {d}, object globals {d}\n", .{ held / 1024, threshold / 1024, contexts.native, contexts.detached, ffi.v8_Debug_LiveContextGlobals(), ffi.v8_Debug_LiveObjectGlobals() });
+        std.debug.print("a running compile job ({s}) kept the left page: V8 holds {d} KB after the navigation's collection (threshold {d} KB); native contexts {d}, detached {d}; context globals {d}, object globals {d}\n", .{ std.mem.span(point), held / 1024, threshold / 1024, contexts.native, contexts.detached, ffi.v8_Debug_LiveContextGlobals(), ffi.v8_Debug_LiveObjectGlobals() });
         // And once the job has ended, the next collection takes the page.
         held_job.release();
         protocol.notifyMemoryPressure(agent, .critical);
@@ -3326,6 +3332,14 @@ test "protocol: a page left while a background compile job of its code runs is t
         std.debug.print("once the job ended, the next collection left {d} KB; native contexts {d}, detached {d}\n", .{ heapHeld() / 1024, after.native, after.detached });
     }
     try std.testing.expect(held < threshold);
+}
+
+test "protocol: a page left while a background TurboFan job of its code runs is taken by the navigation's collection" {
+    try expectLeftPageTaken(turbofan_phase);
+}
+
+test "protocol: a page left while a background Maglev job of its code runs is taken by the navigation's collection" {
+    try expectLeftPageTaken(maglev_phase);
 }
 
 test "protocol: a realm that goes for good owes no collection - a removed frame's, a frame's navigation, a closed page's" {
