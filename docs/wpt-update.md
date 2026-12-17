@@ -1,6 +1,6 @@
 # Updating WPT (the fork and the pool)
 
-How Crane moves its WPT tree (`tests/wpt`, the fork zig-whatwg/wpt) to a newer upstream
+How Crane moves its WPT tree (`tests/wpt`, the fork crane-casa/wpt) to a newer upstream
 web-platform-tests revision. The first update after the pin (lane wptup1, 2026-11-14: upstream
 afe89a5df4 -> 2358bd4835, generation 224) followed this procedure. Follow it again, step by step.
 

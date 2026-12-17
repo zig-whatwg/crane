@@ -1,7 +1,7 @@
 # Workflow: Sync a flattened WPT fork by finding its base and merging trees
 
 **Date**: 2026-09-30
-**Lesson**: The zig-whatwg/wpt fork began as "Initial commit: WPT snapshot" with no record of its upstream commit; the base can be found by tree distance, and the sync done as a three-way `git merge-tree` against it, without importing upstream's history.
+**Lesson**: The crane-casa/wpt fork began as "Initial commit: WPT snapshot" with no record of its upstream commit; the base can be found by tree distance, and the sync done as a three-way `git merge-tree` against it, without importing upstream's history.
 
 **Why**: wpt.fyi compares runs at one upstream revision, so Crane's snapshot has to be a known upstream commit plus Crane's own files. A merge commit with upstream as a parent would have needed upstream's whole history in the fork (2.8 GB; the fork is not a GitHub fork, GitHub refuses pushes over 2 GB and pushes from a shallow clone).
 

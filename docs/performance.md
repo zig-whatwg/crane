@@ -4,7 +4,7 @@ Crane's performance is measured the way its users run it - pages in a headless b
 always beside the browsers: Chrome, Firefox, Safari, Lightpanda and Ladybird run the same pages,
 launched the same way, on the same host. Every round of perf work (feature-queue, "deep performance
 analysis") is measured with this suite before and after, and published at
-<https://zig-whatwg.github.io/crane/performance/>. Memory is half of performance: every row
+<https://crane-casa.github.io/crane/performance/>. Memory is half of performance: every row
 carries its memory beside its time.
 
 | Part | Where |
