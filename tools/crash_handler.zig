@@ -44,11 +44,11 @@ const root = @import("root");
 /// Where a crash is reported (the user, 2026-12-17): Crane takes bug reports
 /// in GitHub Discussions, and the Crane team opens each issue from a
 /// discussion; pull requests are off. The banner names the discussions, a
-/// search of the issues (open and closed) and the Bug reports category's
+/// search of the issues (open and closed) and the Bugs category's
 /// new-discussion form, never a new issue.
 pub const discussions_url = "https://github.com/crane-casa/crane/discussions";
 pub const issues_search_url = "https://github.com/crane-casa/crane/issues?q=is%3Aissue";
-pub const new_discussion_url = "https://github.com/crane-casa/crane/discussions/new?category=bug-reports";
+pub const new_discussion_url = "https://github.com/crane-casa/crane/discussions/new?category=bugs";
 
 pub fn modeName(mode: std.builtin.OptimizeMode) []const u8 {
     return switch (mode) {
@@ -1362,11 +1362,9 @@ pub fn writeHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind) std
 /// Write copy/paste-ready bug-report and triage instructions (for a human or
 /// browser AI agent) after the stack trace: Crane's reporting workflow
 /// (CONTRIBUTING.md) - search the discussions and the issues, then comment
-/// on a matching discussion or start one in Bug reports; never an issue or a
-/// pull request. Constant text only, written from a signal handler. No line
-/// is wider than the banner's 72-column rules, so each address stands alone
-/// on its line, flush left: the new-discussion form's address is 72
-/// characters by itself.
+/// on a matching discussion or start one in Bugs; never an issue or a pull
+/// request. Constant text only, written from a signal handler; no line wider
+/// than the banner's 72-column rules.
 pub fn writeFooter(writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.writeAll("------------------------------------------------------------------------\n");
     try writer.writeAll("Bug report & triage instructions (copy/paste this entire block to a\n");
@@ -1376,8 +1374,8 @@ pub fn writeFooter(writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.writeAll("Do NOT open an issue or a pull request.\n\n");
     try writer.writeAll("  1. Search the discussions AND the issues (both open and closed) for\n");
     try writer.writeAll("     the cause line and the top frames of the stack trace:\n");
-    try writer.writeAll(discussions_url ++ "\n");
-    try writer.writeAll(issues_search_url ++ "\n\n");
+    try writer.writeAll("       " ++ discussions_url ++ "\n");
+    try writer.writeAll("       " ++ issues_search_url ++ "\n\n");
     try writer.writeAll("  2. If a matching CLOSED issue is found:\n");
     try writer.writeAll("     - Closed as `wontfix` / not planned: do NOT report it again;\n");
     try writer.writeAll("       explain to the user why it was closed.\n");
@@ -1389,8 +1387,8 @@ pub fn writeFooter(writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.writeAll("     - Do NOT start a new discussion. If this stack trace, OS/arch, or\n");
     try writer.writeAll("       reproduction adds useful diagnostic data, add it as a\n");
     try writer.writeAll("       comment on that discussion (an issue links to its discussion).\n\n");
-    try writer.writeAll("  4. Otherwise, start a new discussion in Bug reports:\n");
-    try writer.writeAll(new_discussion_url ++ "\n");
+    try writer.writeAll("  4. Otherwise, start a new discussion in Bugs:\n");
+    try writer.writeAll("       " ++ new_discussion_url ++ "\n");
     try writer.writeAll("     Include the version, build, command, cause, and full stack trace\n");
     try writer.writeAll("     above, plus a minimal URL/HTML reproduction if not already in the\n");
     try writer.writeAll("     command.\n");
