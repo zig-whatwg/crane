@@ -596,7 +596,7 @@ pub const HttpCache = struct {
         {
             lock(self);
             defer unlock(self);
-            removed = self.unlink(record);
+            removed = self.unlinkWrite(record);
         }
         record.settle();
         if (removed) record.release();
@@ -628,7 +628,7 @@ pub const HttpCache = struct {
 
     /// Under `mutex`: take `record` out of its key's list, if it is in it -
     /// a closed cache has emptied the lists. Whether it was.
-    fn unlink(self: *HttpCache, record: *InFlight) bool {
+    fn unlinkWrite(self: *HttpCache, record: *InFlight) bool {
         const slot = self.in_flight.getEntry(record.key()) orelse return false;
         if (slot.value_ptr.* == record) {
             if (record.next_writer) |older| {
