@@ -1,11 +1,9 @@
 //! The Console Standard's Formatter and Printer (https://console.spec.whatwg.org/
-//! 2.2.1 and 2.2.3): what `console.log` and its siblings print, and what the
-//! browser console (tools/repl.zig) prints for an expression's result and for
-//! an uncaught exception - ONE printer, so a value looks the same whichever
-//! printed it.
+//! 2.2.1 and 2.2.3): what `console.log` and its siblings print - ONE
+//! printer, so a value looks the same whichever printed it.
 //!
 //! It writes to a writer the caller gives: the console namespace's impl hands
-//! it stderr's, the console its stdout's, a test a buffer.
+//! it stderr's, a test a buffer.
 //!
 //! The Printer's output is implementation-defined ("optimally useful
 //! formatting", "generic JavaScript object formatting"). This one prints the

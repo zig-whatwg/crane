@@ -3,8 +3,8 @@
 //! loads, JSON, cookies, a WAV - so a Browser is driven against a real
 //! network stack (curl, HTTP/1.1) with no outside network. Each request is
 //! answered on a thread of its own with `Connection: close`; `requests`
-//! counts them. (It came from tests/repl with the tests that use it when the
-//! repl was retired: lane norepl1, GitHub #549.)
+//! counts them. (It came here with the tests that use it when the browser
+//! console was retired: lane norepl1, GitHub #549.)
 const std = @import("std");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 

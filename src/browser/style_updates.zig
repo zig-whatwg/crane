@@ -1,9 +1,9 @@
 //! The style update trace a host can turn on for a Browser (GitHub #427):
 //! each full-document or marked-subtree style update of its documents, and
 //! each move of a style generation, as one std.log.scoped(.style_updates)
-//! line (dom.style.engine.update_counts). The console turns it on when
-//! CRANE_STYLE_UPDATE_TRACE=1 (tools/repl.zig); the counts themselves are
-//! kept in every build whether it is on or not.
+//! line (dom.style.engine.update_counts). A host turns it on (the retired
+//! browser console did, for CRANE_STYLE_UPDATE_TRACE=1); the counts
+//! themselves are kept in every build whether it is on or not.
 
 const dom = @import("dom");
 const Browser = @import("Browser.zig").Browser;

@@ -50,16 +50,16 @@ const baseline_path = "tools/global_state_baseline.txt";
 /// The tree held to the rule.
 const scanned_root = "src";
 
-/// The shipped front ends' own files outside src/ - the CLI and the console
-/// the release binaries are (tools/crane.zig, tools/repl.zig), the command
-/// line they share and the crash handler - held to the same markers: each
+/// The shipped front end's own files outside src/ - the CLI the release
+/// binary is (tools/crane.zig), its command line and the crash handler -
+/// held to the same markers: each
 /// container-level `var` is a hook slot or carries a reviewed
 /// `// process-wide:` / `// per-thread:` line, or the lint fails (lane rel2,
 /// 2026-11-27: six such variables in tools/ went unseen because the lint
 /// scanned src/ only). They are not counted in the inventory, which is
 /// src/'s (the Crane test runner's digest reads it): the totals and the
 /// baseline are unchanged by them.
-pub const shipped_tools = [_][]const u8{ "tools/crane.zig", "tools/repl.zig", "tools/browser_cli.zig", "tools/crash_handler.zig" };
+pub const shipped_tools = [_][]const u8{ "tools/crane.zig", "tools/browser_cli.zig", "tools/crash_handler.zig" };
 
 /// Not built: codegen's stubs for hand merging.
 const exempt_prefixes = [_][]const u8{"src/webidl/impls_tmp/"};

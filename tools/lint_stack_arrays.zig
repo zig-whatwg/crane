@@ -3,7 +3,7 @@
 //!
 //! An optimized build inlines a callee into its caller, and the caller's
 //! prologue then reserves the callee's locals whether or not the callee
-//! runs. tools/repl.zig's serveMcp kept a 1 MiB and a 64 KiB stdio buffer on
+//! runs. The browser console's serveMcp kept a 1 MiB and a 64 KiB stdio buffer on
 //! the stack; inlined into main, it made main reserve 1,125,008 bytes on
 //! every run, --mcp or not. V8 sets its stack limit from the thread's stack
 //! start (stack-guard.cc), so every script of the plain release console threw
@@ -458,7 +458,7 @@ test "the baseline: a new or grown array regresses, a removed or smaller one doe
 
 test "src/ and tools/ are scanned, codegen's stubs and caches are not" {
     try testing.expect(isScanned("src/dom/tree.zig"));
-    try testing.expect(isScanned("tools/repl.zig"));
+    try testing.expect(isScanned("tools/crane.zig"));
     try testing.expect(!isScanned("src/webidl/impls_tmp/Node.zig"));
     try testing.expect(!isScanned("tests/html/x_test.zig"));
     try testing.expect(!isScanned("src/.zig-cache/o/x.zig"));

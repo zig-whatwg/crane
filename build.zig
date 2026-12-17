@@ -2654,13 +2654,12 @@ fn importInEveryModule(b: *std.Build, roots: []const *std.Build.Module, name: []
     }
 }
 
-/// tools/browser_cli.zig - the command line, first window, Browser
-/// configuration and stdio MCP server the crane CLI and the console share -
-/// as a module of one graph. One per graph: a test executable that joins
-/// both front ends' tests (-Dtest-binaries=engine joins tests/cli and
-/// tests/repl) must see the file in one module, not in each front end's.
-/// It sets up the crash log for both (lane cli2), so it takes the front
-/// end's own crash_handler module: one file is one module per compile.
+/// tools/browser_cli.zig - the crane CLI's command line, first window,
+/// Browser configuration and stdio MCP server - as a module of one graph.
+/// One per graph: a test executable that joins several directories' tests
+/// (-Dtest-binaries=engine) must see the file in one module, not in each
+/// importer's. It sets up the crash log (lane cli2), so it takes the
+/// program's own crash_handler module: one file is one module per compile.
 /// tools/crane_channel.zig (std only): the release channel's names, for the
 /// CLI, the release tool and their tests.
 fn craneChannelModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
@@ -2740,8 +2739,8 @@ pub fn build(b: *std.Build) void {
     // the same engine as the products, linked as into a thread-sanitized
     // artifact under -Dsanitize-thread, and as one of many artifacts of one
     // configuration, whose engine sources are compiled once (GitHub #445).
-    // Never the production artifacts' way (wpt_runner, repl, gc_bench:
-    // checkLinkedC holds every C library they link to their modes).
+    // Never the production artifacts' way (wpt_runner, the release crane,
+    // gc_bench: checkLinkedC holds every C library they link to their modes).
     const tests_engine_link: engine_build.Link = .{ .engine = &engine, .request = .{ .thread_sanitized = sanitize_thread_option, .one_of_many = true } };
 
     // ========================================================================
@@ -3153,7 +3152,7 @@ pub fn build(b: *std.Build) void {
     // sanitizer - a .trap root links no full UBSan runtime, so C built with
     // .full would not link (docs/lessons/workflow-a-release-root-over-debug-
     // c-libraries-must-link-the-full-sanitizer-runtime.md). The release
-    // console links this same graph (repl_graph below).
+    // crane links this same graph (crane_release_exe below).
     const production_graph = runnerGraph(b, target, production_build, .{
         .module_config = module_config,
         .target_platform = target_platform,
@@ -5185,17 +5184,20 @@ pub fn build(b: *std.Build) void {
     }
 
     // -Dcdp=false: the build without the Chrome DevTools Protocol remote end
-    // still compiles - the console and the WebDriver server answer "built
-    // without CDP support" (src/devtools/unavailable.zig). A sub-build of its
-    // own, as the cross-target checks above; nothing runs. The integrator's
-    // flag-off check.
+    // still compiles and links - crane and the WebDriver server answer
+    // "built without CDP support" (src/devtools/unavailable.zig). A sub-build
+    // of its own, as the cross-target checks above; nothing runs. The
+    // integrator's flag-off check. crane is linked into a prefix of its own
+    // in the cache, so zig-out/bin/crane stays the build's own crane.
     {
-        const sub_build = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "crane-check", "repl-exe", "-Dcdp=false", "-j2" });
+        const sub_build = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "crane-check", "crane", "-Dcdp=false", "-j2" });
         sub_build.addArg("--cache-dir");
         sub_build.addDirectoryArg2(std.Build.LazyPath.cache_root, .{ .make_absolute = true });
+        sub_build.addArg("--prefix");
+        sub_build.addDirectoryArg2(std.Build.LazyPath.cache_root.path(b, "check-cdp-off"), .{ .make_absolute = true });
         sub_build.setCwd(b.path("."));
         sub_build.has_side_effects = true;
-        b.step("check-cdp-off", "Compile crane (src/webdriver) and the console with -Dcdp=false (nothing runs)").dependOn(&sub_build.step);
+        b.step("check-cdp-off", "Compile crane (src/webdriver) with -Dcdp=false, and link crane into the cache (nothing runs)").dependOn(&sub_build.step);
     }
 
     // ========================================================================
@@ -5565,122 +5567,6 @@ pub fn build(b: *std.Build) void {
     lint_workflows.setCwd(b.path("."));
     b.step("lint-workflows", "Fail when a workflow on the self-hosted runner can start from a pull request (tools/release/workflows.zig)").dependOn(&lint_workflows.step);
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "release")) test_step.dependOn(&lint_workflows.step);
-
-    // ========================================================================
-    // REPL TOOL
-    // ========================================================================
-
-    // The browser console (tools/repl.zig): a Browser on a page, and the
-    // console that evaluates in it - REPL-mode evaluation through the engine
-    // (engine.evaluateReplScript), the Browser's event loop running while an
-    // evaluation waits (Browser.spinEventLoopUntil), results printed by the
-    // Console Standard's printer (src/console/printer.zig). Its imports are
-    // the ones the console uses, and nothing else.
-    // The console is a user-facing tool: ReleaseSafe unless asked otherwise,
-    // the WPT runner's rule (tests/wpt_runner/build_mode.zig runnerModes,
-    // pinned by its tests) - `-Drepl-optimize=Debug` (or an explicit
-    // `-Doptimize=Debug`) builds the Debug console a diagnosis wants. Its
-    // root decides the LLVM pipeline of all of its Zig; Crane's modules keep
-    // -Doptimize's `builtin.mode`. A Debug console was slow to the point of
-    // lag: std's Debug allocator captures a stack trace per allocation and
-    // free (tools/repl.zig, main, chooses its own allocator too).
-    // `-Dwpt-runner-release` makes it Crane's release build, the one the
-    // performance suite times beside the browsers (tools/perf_bench,
-    // docs/performance.md): release_runner's modes exactly (build_mode.zig
-    // consoleModes) over the production graph - the very graph the
-    // production WPT runner links (`production_graph` above), so what WPT
-    // scores and times is what the console runs (the user, 2026-11-09).
-    const repl_modes = runner_build_mode.consoleModes(
-        runner_release,
-        b.option(std.builtin.OptimizeMode, "repl-optimize", "Optimize mode of the browser console (default: ReleaseSafe, or -Doptimize when given; Debug for a diagnosis)"),
-        optimize,
-        optimize_given,
-    );
-    const repl_graph = if (runner_release != null) production_graph else crane_graph;
-    // What that graph's C libraries are built with (the kit's system-library
-    // option builds the production graph as the shared one, runnerGraph).
-    const repl_c: CModes = if (runner_release != null and !system_library) .libraries(repl_modes) else shared_c;
-    const repl_optimize = repl_modes.root;
-    // The crash handler the CLI has (tools/crash_handler.zig: the banner and
-    // the per-channel crash log, GitHub #113), for the console too (lane
-    // cli2): its version, commit and channel are the CLI's options.
-    const repl_crash_handler_mod = b.createModule(.{
-        .root_source_file = b.path("tools/crash_handler.zig"),
-        .target = target,
-        .optimize = repl_optimize,
-    });
-    const repl_exe = b.addExecutable(.{
-        .name = "repl",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/repl.zig"),
-            .target = target,
-            .optimize = repl_optimize,
-            .imports = &.{
-                .{ .name = "engine", .module = repl_graph.engine },
-                .{ .name = "browser", .module = repl_graph.browser },
-                .{ .name = "console", .module = repl_graph.console },
-                // Real time for the console's deadlines (platform.monotonicNow).
-                .{ .name = "platform", .module = repl_graph.platform },
-                // Chrome's --remote-debugging-port (src/devtools; -Dcdp).
-                .{ .name = "devtools", .module = repl_graph.devtools },
-                // The command line, shared with the crane CLI.
-                .{ .name = "browser_cli", .module = browserCliModule(b, target, repl_optimize, repl_graph.browser, repl_graph.devtools, repl_graph.platform, repl_crash_handler_mod) },
-                .{ .name = "crash_handler", .module = repl_crash_handler_mod },
-                .{ .name = "crane_options", .module = crane_cli_options_mod },
-                .{ .name = "crane_channel", .module = craneChannelModule(b, target, repl_optimize) },
-            },
-        }),
-    });
-
-    // The C libraries it links are built with -Doptimize's mode and its C
-    // sanitizer: a ReleaseSafe root links the full UBSan runtime they call
-    // into (the runner's rule, RunnerModes.sanitize_c), or the link misses
-    // __ubsan_handle_* (a kit C library built in Debug).
-    if (repl_modes.sanitize_c) |sanitizer| repl_exe.root_module.sanitize_c = sanitizer;
-    // And it links the runtime for C libraries built with the full sanitizer
-    // (the shared graph's, in Debug), as the runners do (addWptRunner); the
-    // release console's are `.trap`, so it links none.
-    if (repl_c.compilesFull()) repl_exe.bundle_ubsan_rt = true;
-
-    // The engine: its adapter's sources, its archives and their C++ runtime.
-    engine.link(b, repl_exe.root_module, .{});
-
-    // The snapshot the console's Browser starts from is inside it (the
-    // browser module's startup data, GitHub #211), so its compile waits for
-    // the generator's build and run: 2-3 min on the Macs, 30-60 s on server1,
-    // which went side by side with the console's compile while the console
-    // read a file beside itself (the integrator's [ruling snap1-1]).
-    const install_repl = b.addInstallArtifact(repl_exe, .{});
-    b.getInstallStep().dependOn(&install_repl.step);
-    // A release console names its build beside itself (zig-out/bin/
-    // repl.modes, build_mode.zig `writeModesFile`): its modes and the CPU
-    // its code is for (-Dcpu, or the build host's when none is given), in
-    // the pin's own key=value lines, so the performance suite's pin records
-    // the build's identity from what was built. The user, 2026-11-06:
-    // published Crane numbers use a FIXED CPU target, -Dcpu=apple_m1 -
-    // standardTargetOptions has no default, so without it a console is
-    // tuned to whichever pool host built it (docs/performance.md).
-    if (runner_release != null) {
-        var modes_text: std.Io.Writer.Allocating = .init(b.allocator);
-        runner_build_mode.writeModesFile(&modes_text.writer, repl_modes, target.result.cpu, runner_build_mode.cpuIsNative(target.query)) catch @panic("OOM");
-        const modes_file = b.addWriteFiles().add("repl.modes", modes_text.written());
-        install_repl.step.dependOn(&b.addInstallBinFile(modes_file, "repl.modes").step);
-    }
-
-    // `zig build repl-exe`: the console alone - zig-out/bin/repl and its
-    // snapshot - not the install step (19 artifacts, a root-module analysis
-    // of the tree each: the ReleaseSafe console took ~2 h on the Mac that
-    // way, 2026-11-02).
-    const repl_exe_step = b.step("repl-exe", "Build the browser console alone (zig-out/bin/repl)");
-    repl_exe_step.dependOn(&install_repl.step);
-
-    // `zig build repl -- <args>`: build the console alone, then run it.
-    const run_repl = b.addRunArtifact(repl_exe);
-    run_repl.step.dependOn(&install_repl.step);
-    run_repl.addPassthruArgs();
-
-    const repl_step = b.step("repl", "Run the browser console (use -- to pass args)");
-    repl_step.dependOn(&run_repl.step);
 
     // The console-parity step: WPT parity through the shipped browser
     // (tools/console_parity.zig) - each test file of a list opened in a
@@ -7563,9 +7449,9 @@ pub fn build(b: *std.Build) void {
     // LINT: arrays over 64 KiB on a function's stack
     // ========================================================================
     // An optimized build inlines a callee into its caller, whose prologue
-    // then reserves the callee's locals on every call: tools/repl.zig's
-    // serveMcp kept 1 MiB of stdio buffers on the stack, inlined into main,
-    // and every script of the release console threw "Maximum call stack
+    // then reserves the callee's locals on every call: the retired browser
+    // console's serveMcp kept 1 MiB of stdio buffers on the stack, inlined
+    // into main, and every script of the release console threw "Maximum call stack
     // size exceeded" (the engine takes its stack limit from the thread's stack
     // start; lane rc8, 2026-11-24). tools/lint_stack_arrays.zig flags,
     // through std.zig.Ast, every `var` array over 64 KiB in a function or
@@ -8268,7 +8154,6 @@ pub fn build(b: *std.Build) void {
     const checked_builds = [_]CheckedBuild{
         .{ .exe = wpt_runner_exe.exe, .root = .root(production_build.modes), .c = production_c, .step = wpt_runner_step },
         .{ .exe = bug_finding_runner.exe, .root = .root(bug_finding_build.modes), .c = bug_finding_c, .step = bug_finding_step },
-        .{ .exe = repl_exe, .root = .root(repl_modes), .c = repl_c, .step = if (runner_release != null) repl_exe_step else null },
         // The release crane, Crane as it ships, on the production graph in
         // its modes (lane norepl1: the binary the merge smoke proves).
         .{ .exe = crane_release_exe, .root = .root(crane_release_modes), .c = production_c, .step = crane_release_step },
@@ -8683,7 +8568,7 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
     // libc's malloc (the production run's, as the console's) or the leak-
     // and double-free-detecting allocator (the bug-finding run's).
     options.addOption(bool, "production_allocator", config.modes.allocator == .production);
-    // The build's identity, as repl.modes spells the console's
+    // The build's identity, as crane.modes spells the release crane's
     // (build_mode.zig `describe`), for the banner.
     var described: [160]u8 = undefined;
     options.addOption([]const u8, "modes", b.dupe(runner_build_mode.describe(&described, config.modes) catch @panic("modes")));

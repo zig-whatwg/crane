@@ -166,12 +166,12 @@ test "testUrl builds the runner's URLs" {
     }
 }
 
-test "the options: --crane names the crane; the retired --repl is refused" {
+test "the options: --crane names the crane; a switch naming another program is refused" {
     const options = try parseOptions(&.{ "--crane=/bins/crane", "--list=l.txt", "--journal=j.jsonl", "--out=o", "--jobs=2", "--timeout=5000" });
     try std.testing.expectEqualStrings("/bins/crane", options.crane);
     try std.testing.expectEqual(@as(usize, 2), options.jobs);
     try std.testing.expectEqual(@as(u64, 5000), options.timeout_ms);
-    try std.testing.expectError(error.UnknownOption, parseOptions(&.{ "--repl=/bins/repl", "--list=l.txt", "--journal=j.jsonl", "--out=o" }));
+    try std.testing.expectError(error.UnknownOption, parseOptions(&.{ "--console=/bins/console", "--list=l.txt", "--journal=j.jsonl", "--out=o" }));
 }
 
 // ============================================================================

@@ -14,9 +14,8 @@
 //!
 //! ### Formatting and printing
 //! The Standard's Formatter and Printer are the console module's
-//! (src/console/printer.zig), shared with the browser console
-//! (tools/repl.zig), so a value prints the same from console.log and as a
-//! console result. What a call prints is formatted first and written to
+//! (src/console/printer.zig), the one printer Crane has, so a value prints
+//! the same wherever it is printed. What a call prints is formatted first and written to
 //! stderr after, so no script (a getter the Printer reads) runs while stderr
 //! is locked.
 //!

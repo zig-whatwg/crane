@@ -4,8 +4,8 @@
 //! the framework matrix, console parity, React's Jest suite) - evaluates
 //! what a person types. Runtime.evaluate is the agent's V8 inspector's own.
 //!
-//! The retired console's tests of its REPL evaluation
-//! (tests/repl/console_test.zig) went with it (lane norepl1, GitHub #549);
+//! The retired console's tests of its REPL evaluation went with it (lane
+//! norepl1, GitHub #549);
 //! the engine's REPL mode itself is tests/v8/repl_script_test.zig's. These
 //! hold what a CDP client is promised.
 const std = @import("std");

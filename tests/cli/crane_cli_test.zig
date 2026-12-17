@@ -53,7 +53,7 @@ test "crane CLI: URL positional argument and port overrides (0, explicit, off, n
 }
 
 // The retired console's command-line facts that were not yet crane's own
-// (tests/repl/terminal_test.zig until lane norepl1, GitHub #549).
+// (its tests until lane norepl1, GitHub #549).
 test "crane CLI: --check-leaks is an option of its own; a manual proxy serves both schemes; an unknown switch is refused" {
     var bad: []const u8 = "";
     try testing.expect(!(try crane.parseOptions(&.{}, &bad)).check_leaks);

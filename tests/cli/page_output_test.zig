@@ -6,9 +6,9 @@
 //! commits, with the status of what was loaded (a redirect's target, a 404)
 //! or "(same-document)".
 //!
-//! These were the retired console's tests (tests/repl/page_output_test.zig
-//! and live_page_test.zig's navigation lines) until lane norepl1 (GitHub
-//! #549). The page is driven as an embedder drives it: BrowserHost.navigate,
+//! These were the retired console's tests (its page output, and its live
+//! page's navigation lines) until lane norepl1 (GitHub #549). The page is
+//! driven as an embedder drives it: BrowserHost.navigate,
 //! the address bar, and BrowserHost.evaluate, CDP Runtime.evaluate's path.
 const std = @import("std");
 const testing = std.testing;
