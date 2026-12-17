@@ -17,6 +17,44 @@
 //! leaving drops it. It is no reader of the body, so it never holds the
 //! network back or keeps it going.
 //!
+//! A request for a key whose response is on its way waits for it (GitHub
+//! #570, [ruling hc1-1]; http_cache.zig `InFlight`): a GET whose request is
+//! out registers (`requestSent`) until its response is stored or never will
+//! be, and `begin` answers a request it would send to the network `.wait`
+//! while one is registered - then the request begins again, and finds the
+//! response stored, or asks the network. RFC 9111 4 allows it ("collapse
+//! requests"); Fetch's step 26.1 leaves "selecting a response" to it. The
+//! three engines:
+//! - Chromium queues every transaction for an active entry behind the one in
+//!   its headers phase, up to 20 s (net/http/http_cache_transaction.cc
+//!   DoAddToEntry, AddCacheLockTimeoutHandler; on ERR_CACHE_LOCK_TIMEOUT
+//!   "The cache is busy, bypass it for this transaction"), then lets a GET
+//!   join the entry's shared Writers and read the body as it arrives
+//!   (http_cache.cc ProcessDoneHeadersQueue, CanTransactionJoinExisting-
+//!   Writers); the network transaction outlives the writer that started it
+//!   while any other remains (http_cache_writers.cc RemoveTransaction).
+//! - Gecko holds every consumer while the entry's headers are written
+//!   (cache2/CacheEntry.cpp InvokeCallback), then reads a resumable entry
+//!   concurrently and waits for a non-resumable one to finish
+//!   (nsHttpChannel::OnCacheEntryCheck, RECHECK_AFTER_WRITE_FINISHED) - but
+//!   a navigation, which goes to the network - bounded by 20 s in all
+//!   (network.cache.entry_wait_timeout_ms) and by a writer suspended 5 s
+//!   (network.cache.suspended_writer_delay_ms).
+//! - WebKit never waits (NetworkProcess/cache/NetworkCache.cpp
+//!   Cache::retrieve): each request goes to the network.
+//! Crane waits for the end - Gecko's non-resumable case, for navigations
+//! too - and does not join: a joiner is handed the response at its headers
+//! and reads the body as the writer's transfer brings it, but that transfer
+//! is its writer's fetch's, on its writer's agent's scheduler, and ends when
+//! that fetch's client aborts or its agent ends (a worker terminated, a tab
+//! closed) - failing every joiner's body halfway, with no Range request to
+//! resume it (no partial content is stored; Gecko joins only a resumable
+//! entry). A waiter has been handed nothing: when the writer fails, it asks
+//! the network. Navigations wait too: consuming the response a prefetch is
+//! bringing is what a prefetch is for (preload/prefetch-document.html), and
+//! the bounds (`Config.in_flight_wait_ms`, `in_flight_stall_ms`) cap the
+//! wait.
+//!
 //! Spec: https://fetch.spec.whatwg.org/#http-network-or-cache-fetch
 //!       https://www.rfc-editor.org/rfc/rfc9111 (sections cited per step)
 
@@ -31,6 +69,7 @@ const Body = @import("../internal/body.zig").Body;
 const body_pipe = @import("../internal/body_pipe.zig");
 const http_cache = @import("http_cache.zig");
 const HttpCache = http_cache.HttpCache;
+pub const InFlight = http_cache.InFlight;
 const stored_response = @import("stored_response.zig");
 const StoredResponse = stored_response.StoredResponse;
 const HeaderView = @import("header_view.zig").HeaderView;
@@ -59,8 +98,23 @@ pub const Transaction = struct {
     revalidating: bool = false,
     /// RFC 9111 4.2.3's request_time.
     request_time: i64,
+    /// Its request's address: whose registration is whose (a fetch never
+    /// waits for its own response).
+    owner: usize,
+    /// Its registration while its request is out (`requestSent`): the
+    /// writer's reference to the record waiters wait on, settled when its
+    /// response is stored or will not be - here, or by the body's `Writer`.
+    in_flight: ?*InFlight = null,
 
     pub const Method = enum { get, other_safe, unsafe };
+
+    /// What `beginWith` may do beyond `begin`.
+    pub const Options = struct {
+        /// The caller can wait for a response on its way (`Begin.wait`):
+        /// a fetch on an event loop, which asks again every turn. A blocking
+        /// fetch cannot - the response may be its own thread's to bring.
+        may_wait: bool = false,
+    };
 
     pub const Begin = union(enum) {
         /// The cache has nothing to do with this request: no cache, no
@@ -77,6 +131,11 @@ pub const Transaction = struct {
         /// send, if any, are BORROWED from the transaction's stored
         /// response, which it holds until `deinit`.
         network: Network,
+        /// Step 26.1, collapsed (RFC 9111 4): the cache has no response it
+        /// may answer with, but one for the key is on its way - another
+        /// fetch's request is out. Wait until the record `isSettled` (or a
+        /// bound in it passes), then begin again. OWNED: one reference.
+        wait: *InFlight,
     };
 
     pub const Network = struct {
@@ -88,6 +147,11 @@ pub const Transaction = struct {
     /// Steps 24-26 for `request`, whose httpRequest header list is
     /// `headers`, at `now` (seconds since the epoch).
     pub fn begin(allocator: Allocator, request: *const InternalRequest, headers: HeaderView, now: i64) Allocator.Error!Begin {
+        return beginWith(allocator, request, headers, now, .{});
+    }
+
+    /// `begin`, with `options`.
+    pub fn beginWith(allocator: Allocator, request: *const InternalRequest, headers: HeaderView, now: i64, options: Options) Allocator.Error!Begin {
         // 24-25: the HTTP cache partition of the request's network partition
         // key; none - no cache, or no key - is "no-store" (and 11.3 has no
         // cache to invalidate). A request without a key never shares a
@@ -105,6 +169,7 @@ pub const Transaction = struct {
             .method = method,
             .mode = effectiveMode(request),
             .request_time = now,
+            .owner = @intFromPtr(request),
         };
         // What this cache never answers, only-if-cached included: then there
         // is no stored response to use - a network error (11.1) - rather
@@ -137,8 +202,25 @@ pub const Transaction = struct {
         // "reload"" - reload goes to the network and stores (11.5).
         if (transaction.mode == .reload) return .{ .network = .{ .transaction = transaction } };
 
-        // 26.1: select a stored response, possibly needing validation.
-        const stored = cache.lookup(partition, transaction.url, transaction.credentialed) orelse {
+        // 26.1: select a stored response, possibly needing validation - and
+        // the response on its way for the key, which a request that would
+        // otherwise ask the network waits for (RFC 9111 4's collapsed
+        // requests; the module's comment says when).
+        const found = cache.select(partition, transaction.url, transaction.credentialed, options.may_wait and waitsForWrites(transaction.mode, directives));
+        // Never its own: a 401's or a 421's retry runs this step again with
+        // the request whose response it registered.
+        var in_flight: ?*InFlight = found.in_flight;
+        if (in_flight) |f| if (f.owner == transaction.owner) {
+            f.release();
+            in_flight = null;
+        };
+        var waiting = false;
+        defer if (in_flight) |f| if (!waiting) f.release();
+        const stored = found.stored orelse {
+            if (in_flight) |f| {
+                waiting = true;
+                return .{ .wait = f };
+            }
             if (transaction.mode == .only_if_cached) return .network_error;
             return .{ .network = .{ .transaction = transaction } };
         };
@@ -150,6 +232,12 @@ pub const Transaction = struct {
         // ConditionalizeRequest ("Can't rely on last-modified if vary is
         // different"). only-if-cached cannot validate: a network error.
         if (!stored.varyMatches(headers)) {
+            // The response on its way may be this request's variant.
+            if (in_flight) |f| {
+                stored.release();
+                waiting = true;
+                return .{ .wait = f };
+            }
             if (transaction.mode == .only_if_cached) {
                 stored.release();
                 return .network_error;
@@ -168,6 +256,13 @@ pub const Transaction = struct {
             // 26.2.2.2: unless the mode is force-cache or only-if-cached,
             // which use it as it is ("not paying attention to staleness").
             if (transaction.mode != .force_cache and transaction.mode != .only_if_cached) {
+                // A revalidation (or a fetch) of the key is out already: its
+                // answer freshens or replaces this one.
+                if (in_flight) |f| {
+                    stored.release();
+                    waiting = true;
+                    return .{ .wait = f };
+                }
                 transaction.stored = stored;
                 transaction.revalidating = true;
                 // RFC 9111 4.3.1: the entity tag (MUST) and the
@@ -189,6 +284,12 @@ pub const Transaction = struct {
     /// (taken) to the request sent with `sent`'s header list, received at
     /// `now`: the response HTTP-network-or-cache fetch goes on with.
     pub fn afterNetwork(self: *Transaction, allocator: Allocator, request: *const InternalRequest, sent: HeaderView, response: *InternalResponse, now: i64) Allocator.Error!*InternalResponse {
+        // The response is in: unless its body's Writer took the
+        // registration (`store`), it settles on the way out - after a
+        // publish, a replace or an invalidation, so a waiter looking again
+        // finds what this left.
+        if (self.in_flight) |f| f.noteHead();
+        defer self.endWrite();
         const network_error = response.response_type == .@"error" or response.status == 0;
         // 11.3: "If httpRequest's method is unsafe and forwardResponse's
         // status is in the range 200 to 399, inclusive, invalidate
@@ -243,9 +344,31 @@ pub const Transaction = struct {
         return response;
     }
 
-    /// The reference the transaction still holds, if any, goes.
+    /// The reference the transaction still holds, if any, goes - and its
+    /// registration settles: its request ended with no response to store
+    /// (the fetch was terminated, or its transport failed).
     pub fn deinit(self: *Transaction) void {
+        self.endWrite();
         self.dropStored();
+    }
+
+    /// The driver handed the request to the network (FetchJob.
+    /// observeRequestSent): a GET whose response may be stored registers, so
+    /// that a request for its key meanwhile waits for it rather than asking
+    /// the network too. Registered after a DevTools request-stage hold, as
+    /// Chromium's interceptor sits above its cache: a held request holds no
+    /// one else. Once; a resend (another proxy, an empty reply) keeps it.
+    pub fn requestSent(self: *Transaction) void {
+        if (self.in_flight != null or self.method != .get) return;
+        if (self.mode == .no_store or self.mode == .only_if_cached) return;
+        self.in_flight = self.cache.beginWrite(self.partition, self.url, self.credentialed, self.owner);
+    }
+
+    /// Its registration, if any, settles.
+    fn endWrite(self: *Transaction) void {
+        const f = self.in_flight orelse return;
+        self.in_flight = null;
+        self.cache.endWrite(f);
     }
 
     fn dropStored(self: *Transaction) void {
@@ -294,9 +417,16 @@ pub const Transaction = struct {
             .response_time = now,
         });
         if (!arriving) return cache.publish(entry);
-        Writer.attach(cache, entry, pipe.?.source, limit, coding) catch {
-            entry.release();
+        // A response a request could not use without validation - no-cache,
+        // stale on arrival (max-age=0), Vary: * - is waited for in vain: its
+        // waiters ask the network now (the deferred `endWrite`), rather than
+        // at its body's end. It is still stored, to be revalidated.
+        const usable = entry.varyMatches(sent) and !needsValidation(entry, .{}, .default, now);
+        Writer.attach(cache, entry, pipe.?.source, limit, coding, if (usable) self.in_flight else null) catch {
+            return entry.release();
         };
+        // The Writer settles it at the body's end.
+        if (usable) self.in_flight = null;
     }
 };
 
@@ -318,19 +448,24 @@ pub const Writer = struct {
     /// The body grew past the entry cap, or a copy failed: nothing is
     /// stored.
     abandoned: bool = false,
+    /// The registration its waiters wait on (the writer's reference), until
+    /// the body ends - or is abandoned, when nothing will be stored.
+    in_flight: ?*InFlight,
 
-    /// Observe `source` for `entry` (its reference taken on success).
-    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8) Allocator.Error!void {
+    /// Observe `source` for `entry` (its reference taken on success), and
+    /// on success take `in_flight`'s reference too, if any.
+    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight) Allocator.Error!void {
         std.debug.assert(source.observer == null);
         const self = try cache.allocator.create(Writer);
         cache.retain();
-        self.* = .{ .cache = cache, .entry = entry, .limit = limit, .content_encoding = content_encoding };
+        self.* = .{ .cache = cache, .entry = entry, .limit = limit, .content_encoding = content_encoding, .in_flight = in_flight };
         source.observer = .{ .context = self, .data = data, .end = end };
     }
 
     fn data(context: *anyopaque, chunk: []const u8) void {
         const self: *Writer = @ptrCast(@alignCast(context));
         if (self.abandoned) return;
+        if (self.in_flight) |f| f.noteData();
         if (self.bytes.items.len + chunk.len > self.limit) return self.abandon();
         self.bytes.appendSlice(self.cache.allocator, chunk) catch self.abandon();
     }
@@ -338,12 +473,22 @@ pub const Writer = struct {
     fn abandon(self: *Writer) void {
         self.abandoned = true;
         self.bytes.clearAndFree(self.cache.allocator);
+        // Nothing will be stored: its waiters ask the network now.
+        self.endWrite();
+    }
+
+    fn endWrite(self: *Writer) void {
+        const f = self.in_flight orelse return;
+        self.in_flight = null;
+        self.cache.endWrite(f);
     }
 
     fn end(context: *anyopaque, complete: bool) void {
         const self: *Writer = @ptrCast(@alignCast(context));
         const cache = self.cache;
         defer {
+            // After the publish: a waiter looking again finds it stored.
+            self.endWrite();
             cache.allocator.destroy(self);
             cache.release();
         }
@@ -372,6 +517,27 @@ fn effectiveMode(request: *const InternalRequest) CacheMode {
         }
     }
     return request.cache_mode;
+}
+
+/// Whether a request in cache `mode` with request `directives` may wait for
+/// a response on its way (`Begin.wait`): one the cache could answer with
+/// what arrives - "default", "force-cache" or "only-if-cached" - unless it
+/// revalidates whatever is stored (a request no-cache, max-age=0 or an
+/// unreadable max-age), when waiting saves no request (Gecko's
+/// OnCacheEntryCheck likewise revalidates at once, mDidReval, rather than
+/// RECHECK_AFTER_WRITE_FINISHED). "no-cache" mode revalidates; "reload"
+/// and "no-store" never look.
+fn waitsForWrites(mode: CacheMode, directives: Directives) bool {
+    switch (mode) {
+        .default, .force_cache, .only_if_cached => {},
+        else => return false,
+    }
+    if (directives.no_cache) return false;
+    return switch (directives.max_age) {
+        .value => |max| max != 0,
+        .invalid => false,
+        .absent => true,
+    };
 }
 
 fn methodOf(method: []const u8) Transaction.Method {
