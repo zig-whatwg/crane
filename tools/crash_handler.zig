@@ -41,8 +41,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const root = @import("root");
 
-pub const issues_url = "https://github.com/zig-whatwg/crane/issues";
-pub const issue_url = "https://github.com/zig-whatwg/crane/issues/new";
+pub const issues_url = "https://github.com/crane-casa/crane/issues";
+pub const issue_url = "https://github.com/crane-casa/crane/issues/new";
 
 pub fn modeName(mode: std.builtin.OptimizeMode) []const u8 {
     return switch (mode) {

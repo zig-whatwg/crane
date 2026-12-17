@@ -47,7 +47,7 @@ pub const Options = struct {
     /// ("../").
     assets: []const u8 = "../",
     /// The site's URL, ending in '/': og:url and og:image are absolute.
-    site_url: []const u8 = "https://zig-whatwg.github.io/crane/",
+    site_url: []const u8 = "https://crane-casa.github.io/crane/",
 };
 
 /// One run of one suite: its records.

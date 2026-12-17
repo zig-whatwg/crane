@@ -205,8 +205,8 @@ pub const tool_catalog = [_]CatalogEntry{
     .{ .name = "list_3p_developer_tools", .category = "thirdParty" },
     .{ .name = "execute_3p_developer_tool", .category = "thirdParty" },
     // WebMCP (2)
-    .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - WebMCP is milestone 0.2 (zig-whatwg/crane#55)." },
-    .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - WebMCP is milestone 0.2 (zig-whatwg/crane#55)." },
+    .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - WebMCP is milestone 0.2 (crane-casa/crane#55)." },
+    .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - WebMCP is milestone 0.2 (crane-casa/crane#55)." },
     // WebAuthn (1)
     .{ .name = "configure_webauthn", .category = "webauthn" },
     // Extensions (5) - Chrome product

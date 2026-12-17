@@ -568,7 +568,7 @@ pub const ProcessGit = struct {
 /// null, and the `flaky` ruling is refused.
 pub const GhIssues = struct {
     io: Io,
-    repo: []const u8 = "zig-whatwg/crane",
+    repo: []const u8 = "crane-casa/crane",
 
     pub fn issues(self: *GhIssues) Issues {
         return .{ .ctx = self, .stateFn = stateImpl };

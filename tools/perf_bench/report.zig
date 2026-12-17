@@ -694,9 +694,13 @@ pub fn percent(ratio: f64) u64 {
 // Writing
 // ============================================================================
 
+/// The published site's URL, ending in '/' (the WPT site's, which this page
+/// joins): `--site-url` replaces it.
+pub const default_site_url = "https://crane-casa.github.io/crane/";
+
 pub const Options = struct {
     /// The site's URL, ending in '/': og:url and og:image are absolute.
-    site_url: []const u8 = "https://zig-whatwg.github.io/crane/",
+    site_url: []const u8 = default_site_url,
     /// How the page reaches the WPT site's stylesheet and fonts.
     assets: []const u8 = "../",
     /// The page's own path below `site_url` (canonical, og:url, og:image):

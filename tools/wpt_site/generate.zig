@@ -34,7 +34,7 @@ test {
 pub const Revision = pages_mod.Revision;
 const Generation = pages_mod.Generation;
 
-pub const default_site_url = "https://zig-whatwg.github.io/crane/";
+pub const default_site_url = "https://crane-casa.github.io/crane/";
 
 pub const Inputs = struct {
     state_json: []const u8,
@@ -1149,7 +1149,7 @@ fn usage() noreturn {
         \\
         \\Defaults are the repository's: tmp/wpt-progress-state.json, wpt-results/progress-history.json,
         \\tests/wpt_0_1_worklist.txt, wpt-results/, tools/wpt_site/assets/, wpt-results/site/, tests/wpt/,
-        \\https://zig-whatwg.github.io/crane/ (the absolute URL the social tags name),
+        \\https://crane-casa.github.io/crane/ (the absolute URL the social tags name),
         \\tools/wpt_gate_exemptions.txt, tools/wpt_generation_hosts.txt, and the newest Chrome run under
         \\wpt-results/reference/.
         \\When --out is a git worktree on the gh-pages branch and anything changed, the output is committed

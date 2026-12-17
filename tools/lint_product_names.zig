@@ -1,7 +1,8 @@
 //! lint-product-names: Crane's public names say crane, never whatwg.
 //!
-//! The project began as "whatwg" (the zig-whatwg organization's first
-//! repository), and its public surface kept that name after it became Crane:
+//! The project began as "whatwg" (the first repository of the GitHub
+//! organization then named zig-whatwg, crane-casa since 2026-12-17), and its
+//! public surface kept that name after it became Crane:
 //! C headers include/whatwg*.h, the libraries libwhatwg and libwhatwg_full,
 //! 48 exported whatwg_* functions, the Swift (WhatWG) and Kotlin (com.whatwg)
 //! bindings and the build's `whatwg` module. GitHub #519 renamed them to
@@ -29,9 +30,13 @@
 //!
 //! Every match is case-insensitive (whatwg, WhatWG, WHATWG). Not product
 //! names, so never flagged: the standards body's web addresses ("whatwg.org",
-//! as in https://html.spec.whatwg.org/) and the GitHub organization
-//! ("zig-whatwg"), wherever they appear; prose (comments, Markdown); a step's
-//! description; a string that is no name (an embedded script). Not scanned:
+//! as in https://html.spec.whatwg.org/), wherever they appear; prose
+//! (comments, Markdown); a step's description; a string that is no name (an
+//! embedded script). The GitHub organization's old name, "zig-whatwg", is
+//! flagged like any other spelling since the organization became crane-casa
+//! (2026-12-17): in code it is a stale address, which GitHub redirects only
+//! until another account takes the name, while prose that records the old
+//! name (a lesson, a comment quoting an old URL) is never scanned. Not scanned:
 //! a directory whose name starts with "." (a tool's state - SwiftPM's
 //! .swiftpm, Gradle's .gradle) and xcuserdata (a developer's Xcode state).
 //!
@@ -80,15 +85,13 @@ const tree_roots = [_][]const u8{ "include", "bindings", "examples", "tests/c_ab
 const export_roots = [_][]const u8{ "src", "tests/c_abi", "examples" };
 
 /// Where an unflagged spelling of the old name starts, or null: the first
-/// case-insensitive "whatwg" in `text` that is not part of "whatwg.org" or
-/// "zig-whatwg".
+/// case-insensitive "whatwg" in `text` that is not part of "whatwg.org".
 pub fn productName(text: []const u8) ?usize {
     var from: usize = 0;
     while (std.ascii.findIgnoreCasePos(text, from, old_name)) |at| {
         from = at + old_name.len;
         const web_address = std.ascii.startsWithIgnoreCase(text[at..], old_name ++ ".org");
-        const organization = at >= 4 and std.ascii.startsWithIgnoreCase(text[at - 4 ..], "zig-" ++ old_name);
-        if (!web_address and !organization) return at;
+        if (!web_address) return at;
     }
     return null;
 }
@@ -360,7 +363,7 @@ const Report = struct {
         if (s.kind == .path) {
             try r.out.print("{s}: error: {s} - Crane's names are crane / Crane (GitHub #519)\n", .{ path, s.kind.describe() });
         } else {
-            try r.out.print("{s}:{d}:{d}: error: {s} holds \"whatwg\": {s} - Crane's names are crane / Crane (GitHub #519; whatwg stays only in whatwg.org addresses and the zig-whatwg organization)\n", .{ path, s.line, s.column, s.kind.describe(), s.text });
+            try r.out.print("{s}:{d}:{d}: error: {s} holds \"whatwg\": {s} - Crane's names are crane / Crane (GitHub #519; whatwg stays only in whatwg.org addresses; the organization is crane-casa)\n", .{ path, s.line, s.column, s.kind.describe(), s.text });
         }
     }
 };
