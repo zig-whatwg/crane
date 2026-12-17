@@ -10,7 +10,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const ffi = @import("ffi.zig");
-const js_scope = @import("js_scope.zig");
+const realm_entry = @import("realm_entry.zig");
 const context_manager = @import("context_manager.zig");
 const isolate_ownership = @import("isolate_ownership.zig");
 const cross_origin = @import("cross_origin.zig");
@@ -81,10 +81,14 @@ pub fn invokeCallbackFunction(
     };
 
     // Callbacks arrive from the event loop, where V8 has opened no
-    // HandleScope and entered no context.
-    const scope = js_scope.JsScope.initFromV8Context(context) orelse return EngineError.OperationFailed;
-    defer scope.deinit();
-    const isolate = scope.isolate;
+    // HandleScope and entered no context: the realm's own agent, then a scope
+    // on its context (realm_entry.enter) - never whatever isolate is current,
+    // which on a thread with a second agent is the other one. It found the
+    // right one only while a page kept its agent entered for its life (lane
+    // bfh1, [ruling bfh1-4]).
+    const entered = try realm_entry.enter(realm);
+    defer entered.leave();
+    const isolate = entered.isolate;
     isolate_ownership.assertOwned(isolate, "page_realm.invokeCallbackFunction");
 
     // Step: "If ! IsCallable(F) is false" - only a [LegacyTreatNonObjectAsNull]
@@ -220,8 +224,12 @@ const window_operation_natives = [_]NativeOperation{
 
 pub fn installWindowOperations(realm: runtime.Context, operations: *const runtime.WindowOperations) EngineError!void {
     const context = contextOf(realm) orelse return EngineError.OperationFailed;
-    const scope = js_scope.JsScope.initFromV8Context(context) orelse return EngineError.OperationFailed;
-    defer scope.deinit();
+    // The realm's own agent, then a scope on its context (realm_entry.enter):
+    // the host installs them outside any call, where the current isolate is
+    // the thread's agent's - another agent's for a second agent's realm
+    // ([ruling bfh1-4]; tests/v8/gs3_frame_window_operations_test.zig).
+    const entered = try realm_entry.enter(realm);
+    defer entered.leave();
     const global = ffi.v8_Context_Global(context) orelse return EngineError.OperationFailed;
     // Owned, and a handle to the global keeps the page alive.
     defer ffi.v8_Object_Dispose(global);
@@ -230,7 +238,7 @@ pub fn installWindowOperations(realm: runtime.Context, operations: *const runtim
     // - takes them from it (defineOnFrame), and gives up its timers when its
     // realm ends (`windowDestroyed`).
     realm.window_operations = operations;
-    try defineNatives(scope.isolate, context, global, &window_operation_natives);
+    try defineNatives(entered.isolate, context, global, &window_operation_natives);
 }
 
 /// The end of `realm`'s window operations (destroyWindowRealm): a frame

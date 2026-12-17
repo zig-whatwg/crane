@@ -290,9 +290,9 @@ pub const Browser = struct {
     scope: *runtime.BrowserScope,
     /// The tabs the host opened beside its first page (`createTab`), in the
     /// order they were made: each a page of its own (a Context) in a new
-    /// browsing context group, whose realms are entered per call
-    /// (engine.WindowRealmOptions.entered_for_life false) so that tabs end in
-    /// any order. The first page stays `current_context`.
+    /// browsing context group, whose realms are entered per call, as every
+    /// realm is (engine.createWindowRealm), so that tabs end in any order.
+    /// The first page stays `current_context`.
     tabs: std.ArrayListUnmanaged(*Context) = .empty,
     /// The tab the host last activated (`activateTab`), or the first page's.
     /// Every tab is focused and visible unless the host narrowed focus to its
@@ -849,8 +849,8 @@ pub const Browser = struct {
         // The tabs the host opened, the last made first: "destroy a
         // top-level traversable" for each, as for the first page below - no
         // unload, as at every Browser's end (BiDi's removeUserContext closes
-        // without prompting). Each realm is entered per call, so they end in
-        // any order before the first page's, which is entered for its life.
+        // without prompting). Every realm is entered per call, so they end in
+        // any order, the first page's too.
         while (self.tabs.pop()) |ctx| {
             if (ctx.browsing_context) |bc| @import("dom").navigables.destroyDocumentsAtBrowserEnd(bc);
             ctx.deinit();
@@ -1336,9 +1336,9 @@ pub const Browser = struct {
     //
     // The host opens tabs of its own beside its first page (`createTab`):
     // each a host-made top-level traversable in a new browsing context
-    // group, whose realms are entered per call - only the first page's is
-    // entered for its life - so that tabs close in any order (lane console's
-    // HOST-OPENED TABS design; lane cdph).
+    // group, whose realms are entered per call - as every realm is, the
+    // first page's too (engine.createWindowRealm) - so that tabs close in any
+    // order (lane console's HOST-OPENED TABS design; lane cdph; lane bfh1).
 
     /// One top-level traversable, as `traversables` lists it.
     pub const TraversableInfo = struct {
@@ -1921,7 +1921,7 @@ pub const Browser = struct {
         defer if (navigables) |n| {
             n.reserved_id = null;
         };
-        const made = Context.initWithOptions(
+        const made = Context.init(
             self.allocator,
             agent,
             self.cookie_jar,
@@ -1930,7 +1930,6 @@ pub const Browser = struct {
             .window,
             self.used_snapshot,
             self.scope,
-            .{ .entered_for_life = false },
         );
         self.newTabsFocused(false);
         const ctx = try made;

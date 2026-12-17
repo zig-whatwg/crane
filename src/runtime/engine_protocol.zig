@@ -549,7 +549,11 @@ pub const MemoryPressure = enum {
     moderate,
     /// Collect everything that can be collected, before returning: the
     /// system is short of memory (a browser's critical memory pressure) -
-    /// or, from Crane's Browser today, a page was let go.
+    /// or, from Crane's Browser today, a page was let go. The engine first
+    /// ends the compiles it runs in the background, waiting for the running
+    /// ones, so that no compile of a page that went keeps that page through
+    /// the collection (on V8: v8_wrapper.cpp endConcurrentCompiles, GitHub
+    /// #546).
     critical,
 };
 
@@ -1016,17 +1020,14 @@ pub const WindowRealmOptions = struct {
     /// share engine-level access with it: every access from another realm to
     /// its WindowProxy or a Location asks `is_platform_object_same_origin`
     /// [cross_origin_objects]. It ends when the parent ends if it has not
-    /// already, and - made while the parent's script runs - is entered only
-    /// for the calls that run in it. A realm without one, and not
-    /// `auxiliary`, stays the agent's entered realm for its life: the host's
-    /// page.
+    /// already. Like every Window realm (`createWindowRealm`), it is entered
+    /// only for the calls that run in it.
     ///
     /// For `auxiliary = true` it names the realm's CREATOR - the realm whose
     /// script made it (window.open's entry realm, or a popup's previous realm
     /// when the popup navigates) - read during creation only: the realm takes
-    /// its window operations from it, and is made, and left, as a frame's is
-    /// (entered only for the calls that run in it). It is no child of it.
-    /// BORROWED for the call.
+    /// its window operations from it, and is made as a frame's is. It is no
+    /// child of it. BORROWED for the call.
     parent: ?Context = null,
     /// The realm is an auxiliary navigable's: a popup's - window.open's new
     /// top-level traversable, or one a link's or a form's target made. HTML's
@@ -1036,7 +1037,7 @@ pub const WindowRealmOptions = struct {
     /// about the opener's lifetime ends a popup (Blink: a popup's frame is the
     /// main frame of its own Page, OpenedFrameTracker clears the opener on
     /// detach). So an auxiliary realm is a top-level realm with no parent
-    /// edge (`parent` is its creator only), and is not entered for its life.
+    /// edge (`parent` is its creator only).
     ///
     /// CONTRACT, for every adapter with [reuse_window_proxy] (the integrator,
     /// 2026-11-14, from lane rep1 batch 2): A realm's end never ends an
@@ -1104,20 +1105,6 @@ pub const WindowRealmOptions = struct {
     /// True: the global keeps it. No default: every caller decides (a
     /// default would keep the constructor wherever a caller forgot).
     agent_cluster_cross_origin_isolated: bool,
-    /// For a realm with no `parent` that is not `auxiliary` - a top-level
-    /// traversable the host made: whether it stays the agent's entered realm
-    /// for its life (true, the default: the Browser's first page, as before)
-    /// or is entered only for the calls that run in it, as a frame's and a
-    /// popup's are (false: a tab the host opened beside it - Browser.createTab,
-    /// CDP's Target.createTarget). An engine can exit entered realms only in
-    /// the reverse order of entering them, and two host tabs end in any order:
-    /// every tab after the first is entered per call, so ending one never
-    /// leaves another's context entered under it (lane console's HOST-OPENED
-    /// TABS design, step 1; lane cdph). A navigation's next realm for the same
-    /// tab passes the same value. Ignored for a realm with a parent or an
-    /// auxiliary one (always per call), and by an engine that enters no realm
-    /// for its life.
-    entered_for_life: bool = true,
     /// [window_agent_microtask_queues] The key of the similar-origin window
     /// agent the realm is made in - HTML "obtain a similar-origin window
     /// agent": its agent cluster in its browsing context group, keyed by site
@@ -1689,6 +1676,16 @@ pub inline fn abortInterruptedScript(agent: *Agent) void {
 // ============================================================================
 
 /// HTML "create a new realm" with a Window global. OWNED: `destroyWindowRealm`.
+///
+/// Every Window realm - the host's page, a host tab's, a frame's, a popup's -
+/// is entered only for the calls that run in it, and for its making: no
+/// realm is the agent's entered realm for its life, so outside script no
+/// realm is entered (`entryRealm` and `currentRealm` are null) and an
+/// agent's top-level realms end in any order - a page the back/forward cache
+/// keeps and the page that replaced it included. Blink enters a context for
+/// each task and callback (ScriptState::Scope) and none for longer. The
+/// agent's thread keeps its engine current for the agent's life
+/// (`createAgent`), never through a realm.
 pub inline fn createWindowRealm(options: *const WindowRealmOptions) Error!Context {
     return impl.createWindowRealm(options);
 }

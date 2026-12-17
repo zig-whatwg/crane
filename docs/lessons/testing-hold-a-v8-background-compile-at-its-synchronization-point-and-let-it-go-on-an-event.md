@@ -1,0 +1,18 @@
+# Testing: Hold a V8 background compile at its synchronization point, and let it go on an event
+
+**Date**: 2026-12-16
+**Lesson**: A race with V8's compile threads can be reproduced every run, without a delay flag or a starved host. V8 15.7 compiles synchronization points into every build, so a test can hold a TurboFan or Maglev job at a named point on its worker thread. When the code under test then waits for that job, a helper thread lets the job go once the code's own counter shows the wait has begun.
+
+**Why**: `SYNCHRONIZATION_POINT(name)` (V8 src/common/synchronization-point-support.h) sits at the start of every TurboFan phase (`PipelineImpl::Run`: "Turbofan" plus the phase's name) and at Maglev's steps ("MaglevExecuteJob", ...). It is not compiled out of a release V8. V8's own tests drive it with `%BlockAt` / `%WaitUntilBlocked` / `%Resume`, and those need `--allow-natives-syntax`, which a Crane process never has. The C++ entry points (`SynchronizationPointSupport::RequestBlockAt`, `WaitUntilBlocked`, `Resume`) are global symbols in the static archive. A held thread does not park its heap. So hold a job only where its worker is already parked, as at "TurbofanEarlyGraphTrimming" and "MaglevExecuteJob": otherwise every collection on the agent's thread waits for the held job at the safepoint.
+
+**What Happened**: GitHub #546 (lane gcjob1). #542 had reproduced "a running compile job keeps the left page through the navigation's collection" only in a measurement build with `--concurrent-recompilation-delay=1500`, and in the product once in a loaded run. The test hooks `v8_test_CompileSyncPoint_BlockAt` / `_WaitUntilBlocked` / `_Resume` (v8_wrapper.cpp; declarations written by hand, checked with `nm`, [ruling gcjob1-1]) made it deterministic: arm the point, run the page's hot code, wait until a job is blocked (bounded at 30 s, so a build where none arrives fails instead of hanging), leave the page, run the collection. The red was the same on every run: 23,233 KB held, 3 native contexts (1 detached); 546 KB once the job was let go and V8 collected again.
+- The fix makes the collection wait for the isolate's compiles (V8's kBlock abort). A held job would then stall it for the point's whole timeout. Letting the job go after a sleep would be timing-bound, and on a slow host the red could pass for the wrong reason.
+- Instead, the adapter counts the waits it begins (`v8_Debug_ConcurrentCompileEnds`, an atomic read from any thread). A helper thread resumes the job when that count moves, and the agent's thread stops it after the collection. Without the fix the count never moves, so the collection runs with the job held.
+- V8 keeps a process-wide "a point was armed" flag forever. Every later synchronization point in the process takes a lock and a map lookup, and none blocks. A test resumes its point and ends the isolate's compiles in a defer.
+
+**Fix**:
+1. Hold the job: `BlockAt(point, 60_000)` before the hot code, `WaitUntilBlocked(point, 30_000)` before the step under test, and in a defer `Resume` then `v8_test_Isolate_FinishConcurrentCompiles`. Choose a point where the worker is parked.
+2. If the code under test waits for the job, let it go on the code's own event (a counter it bumps before waiting), read on a helper thread with `std.Thread.yield`, never a sleep. Join the helper before the defer resumes the job.
+3. Skip in a jitless build and in one with `--no-concurrent-recompilation`: there is no background job to hold.
+
+**Takeaway**: **To test a race with V8's compile threads, hold the job at V8's own synchronization point rather than starving the host. When the code under test must wait for that job, release the job on an event the code emits, so the red and the green are both deterministic.**

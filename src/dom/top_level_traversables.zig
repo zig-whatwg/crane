@@ -10,8 +10,8 @@
 //! opened. So HTMLIFrameElement installs this hook and the host (the
 //! browser layer's Context) asks it, as Window asks `auxiliary_navigables`
 //! for a popup. The host keeps making its own realms (they are parentless
-//! and entered for their life, unlike a frame's): the record asks it
-//! through `Host`.
+//! and take the host's window operations, unlike a frame's): the record
+//! asks it through `Host`.
 //!
 //! Spec: https://html.spec.whatwg.org/multipage/document-sequences.html#top-level-traversables
 //!
