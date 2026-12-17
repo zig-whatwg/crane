@@ -67,6 +67,15 @@ pub const DocumentRareData = struct {
     /// HTML 4.2.5.3: owned pragma-set default language, null before any
     /// content-language pragma. Removing its meta does not clear it.
     pragma_language: ?[]const u8 = null,
+    /// The `X-Robots-Tag` header of the response the document was created
+    /// from, its values combined as Fetch "get"s a header (", "-joined) and
+    /// isomorphic decoded; null when the response had none, or no response
+    /// made the document. Not the HTML standard's: a crawl signal the
+    /// browser keeps for its host, which reads it in the page dump's page
+    /// record (GitHub #465, html.document_dump links.zig) - set as the
+    /// document is created, beside the Refresh header ("create and
+    /// initialize a Document object" step 17's neighbours). Owned.
+    robots_tag: ?[]u8 = null,
 
     // === Elements few documents designate ===
 
@@ -184,6 +193,7 @@ pub const DocumentRareData = struct {
         if (self.frozen_base_url) |url| allocator.free(url);
         if (self.base_url_override) |url| allocator.free(url);
         if (self.pragma_language) |language| allocator.free(language);
+        if (self.robots_tag) |value| allocator.free(value);
         self.parser_form_associations.deinit(allocator);
         self.lazy_load_targets.deinit(allocator);
         self.smil.deinit(allocator);
@@ -201,3 +211,21 @@ pub const DocumentRareData = struct {
         map.deinit();
     }
 };
+
+/// Keep `value` as `document`'s X-Robots-Tag (`DocumentRareData.robots_tag`):
+/// copied; its rare data made for it. A document whose state is gone keeps
+/// nothing.
+pub fn setRobotsTag(document: *runtime.Instance, value: []const u8) error{OutOfMemory}!void {
+    const internal = @import("document_internals.zig").getInternal(document) orelse return;
+    const rare = try internal.ensureRareData(document);
+    const copy = try internal.allocator.dupe(u8, value);
+    if (rare.robots_tag) |old| internal.allocator.free(old);
+    rare.robots_tag = copy;
+}
+
+/// `document`'s X-Robots-Tag, or null: BORROWED while the document lives.
+pub fn robotsTagOf(document: *runtime.Instance) ?[]const u8 {
+    const internal = @import("document_internals.zig").getInternal(document) orelse return null;
+    const rare = internal.rareData() orelse return null;
+    return rare.robots_tag;
+}
