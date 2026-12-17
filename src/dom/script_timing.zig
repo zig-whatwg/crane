@@ -35,7 +35,6 @@ const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
-const platform = @import("platform");
 const frame_timing = @import("frame_timing.zig");
 const same_object = @import("same_object.zig");
 const agent_hosts = @import("agent_hosts.zig");
@@ -111,10 +110,6 @@ pub const Entered = struct {
     serial: u32,
 };
 
-fn nowNs() i64 {
-    return @intCast(platform.monotonicNow().ns);
-}
-
 /// The Window `realm`'s global is, or null.
 fn windowOf(realm: runtime.Context) ?*Instance {
     const record = realm.getRealm() orelse return null;
@@ -159,7 +154,7 @@ pub fn createScriptEntryPoint(settings: runtime.Context, invoker_type: InvokerTy
         // "Start recording task time if needed" steps 4-5: record task
         // start time given the unsafe shared current time and document; the
         // relevant frame timing info is the slot it set.
-        relevant = frame_timing.recordTaskStartTimeFound(document, nowNs());
+        relevant = frame_timing.recordTaskStartTimeFound(document, frame_timing.nowNs(document));
         did_start_recording = relevant != null;
     }
     // 4-5. Let frameTimingInfo be document's relevant frame timing info; if
@@ -177,7 +172,7 @@ pub fn createScriptEntryPoint(settings: runtime.Context, invoker_type: InvokerTy
     if (inputs == .promise and info.in_rendering_update) return null;
     if (!scripts.add(same_object.Link.to(found.root), settings)) return null;
     // 8. Let now be the unsafe shared current time.
-    const now = nowNs();
+    const now = found.state.nowNs();
     // 9. A new script timing info whose start time and execution start time
     //    are now and whose invoker type is invokerType.
     var pending: frame_timing.PendingScript = .{
@@ -225,7 +220,7 @@ pub fn startRecordingTaskTimeIfNeeded(settings: runtime.Context) ?PseudoTask {
     // 4. Record task start time given the unsafe shared current time and
     //    document. 5. True if document's relevant frame timing info - the
     //    slot it set - is now non-null.
-    if (frame_timing.recordTaskStartTimeFound(document, nowNs()) == null) return null;
+    if (frame_timing.recordTaskStartTimeFound(document, frame_timing.nowNs(document)) == null) return null;
     return .{ .document = same_object.Link.to(document) };
 }
 
@@ -255,7 +250,7 @@ pub fn beginInputTask(document: *Instance) ?InputTask {
     if (frame_timing.relevantFrameTimingInfo(document)) |found| {
         if (found.info().task_open) return null;
     }
-    if (frame_timing.recordTaskStartTimeFound(document, nowNs()) == null) return null;
+    if (frame_timing.recordTaskStartTimeFound(document, frame_timing.nowNs(document)) == null) return null;
     return .{ .document = same_object.Link.to(document) };
 }
 
@@ -265,7 +260,7 @@ pub fn beginInputTask(document: *Instance) ?InputTask {
 pub fn endInputTask(task: ?InputTask) void {
     const t = task orelse return;
     if (!t.document.isLive()) return;
-    frame_timing.recordPseudoTaskEndTime(t.document.instance, nowNs());
+    frame_timing.recordPseudoTaskEndTime(t.document.instance, frame_timing.nowNs(t.document.instance));
     // The input task's span is closed: no open task stays behind it to
     // count a later one's time twice.
     if (std.debug.runtime_safety) {
@@ -315,7 +310,7 @@ pub fn endPseudoTask(task: ?PseudoTask) void {
             return;
         }
     }
-    frame_timing.recordPseudoTaskEndTime(t.document.instance, nowNs());
+    frame_timing.recordPseudoTaskEndTime(t.document.instance, frame_timing.nowNs(t.document.instance));
 }
 
 /// The end of the invocation an entry point timed, which runs no script
@@ -434,7 +429,7 @@ pub fn recordClassicScriptExecutionStartTime(created: ?Entered, muted: bool) voi
     // 6. If script's muted errors is false and the running script is null,
     //    set the pending script's execution start time to the unsafe shared
     //    current time.
-    if (!muted) pending.info.execution_start_ns = nowNs();
+    if (!muted) pending.info.execution_start_ns = found.state.nowNs();
 }
 
 /// §3.2.2 "record module script execution start time" given a module script
@@ -459,11 +454,14 @@ pub fn recordTimingInfoForMicrotaskCheckpoint(scripts: *AgentScripts) void {
     const count = scripts.len;
     @memcpy(roots[0..count], scripts.roots[0..count]);
     scripts.len = 0;
-    const now = nowNs();
+    // One reading for every root: the agent's roots are its Browser's, on
+    // its one clock (taken at the first pending script found).
+    var now: ?i64 = null;
     for (roots[0..count]) |root| {
         const found = frame_timing.currentFrameTimingInfoOf(root) orelse continue;
         if (found.info().pending_script == null) continue;
-        finishThePendingScript(found, now);
+        if (now == null) now = found.state.nowNs();
+        finishThePendingScript(found, now.?);
     }
 }
 
@@ -543,7 +541,7 @@ pub fn beginStyleOrLayoutWork(document: *Instance, kind: frame_timing.StyleOrLay
     const found = frame_timing.relevantFrameTimingInfo(document) orelse return null;
     const info = found.info();
     // 3. Accumulate style and layout time given timingInfo.
-    accumulateStyleAndLayoutTime(found.state.allocator, found.root, info, nowNs());
+    accumulateStyleAndLayoutTime(found.state.allocator, found.root, info, found.state.nowNs());
     // 4. Push type onto timingInfo's style and layout stack.
     info.style_and_layout_stack.append(found.state.allocator, stackItem(kind)) catch return null;
     return .{ .root = same_object.Link.to(found.root), .kind = kind };
@@ -574,7 +572,7 @@ pub fn endStyleOrLayoutWork(work: ?StyleWork) void {
     const found = frame_timing.currentFrameTimingInfoOf(w.root) orelse return;
     const info = found.info();
     // 3. Accumulate style and layout time given timingInfo.
-    accumulateStyleAndLayoutTime(found.state.allocator, found.root, info, nowNs());
+    accumulateStyleAndLayoutTime(found.state.allocator, found.root, info, found.state.nowNs());
     // 4-5. Pop from the stack; assert: what it pops is `kind`.
     const popped = info.style_and_layout_stack.pop();
     invariant.assert(popped != null and popped.? == stackItem(w.kind), @src());
