@@ -11,12 +11,13 @@
 //! transfers waiting for a slot, never a clock: a transfer that waits is
 //! marked so on the agent's thread before it is handed to the network
 //! thread (NetworkScheduler.startJob), and only the thread's hand-off of a
-//! slot clears the mark. Each wait for the server has a bound (10 s) no
-//! loaded host comes near: the server answers in microseconds.
+//! slot clears the mark. A wait for the server gives up only at give_up's
+//! limit, which turns a hang into a failure and bounds nothing else.
 
 const std = @import("std");
 const testing = std.testing;
 const clock = @import("clock");
+const give_up = @import("give_up");
 const fetch = @import("fetch");
 const network = fetch.network;
 const NetworkScheduler = network.NetworkScheduler;
@@ -28,11 +29,12 @@ const HoldServer = @import("netthread1_hold_server.zig").HoldServer;
 const six = network.network_context.max_connections_per_host;
 const spares = network.network_context.urgent_spare_connections_per_host;
 
-/// Wait until `counter` reaches `want`, at most `limit_ms`.
-fn waitFor(counter: *const std.atomic.Value(u32), want: u32, limit_ms: i64) bool {
-    const deadline = clock.monotonicMillis() + limit_ms;
+/// Wait until `counter` reaches `want`: false if it never does before the
+/// give-up limit.
+fn waitFor(counter: *const std.atomic.Value(u32), want: u32) bool {
+    const deadline = give_up.Deadline.default();
     while (counter.load(.acquire) < want) {
-        if (clock.monotonicMillis() >= deadline) return false;
+        if (deadline.expired()) return false;
         clock.sleep(std.time.ns_per_ms / 2);
     }
     return true;
@@ -55,10 +57,10 @@ const Outcome = struct {
     }
 };
 
-/// Deliver until every outcome has its answer, at most `limit_ms`.
-fn pumpUntilAll(scheduler: *NetworkScheduler, outcomes: []const Outcome, limit_ms: i64) void {
-    const deadline = clock.monotonicMillis() + limit_ms;
-    while (clock.monotonicMillis() < deadline) {
+/// Deliver until every outcome has its answer, or the give-up limit.
+fn pumpUntilAll(scheduler: *NetworkScheduler, outcomes: []const Outcome) void {
+    const deadline = give_up.Deadline.default();
+    while (!deadline.expired()) {
         var all = true;
         for (outcomes) |o| {
             if (o.calls == 0) all = false;
@@ -139,7 +141,7 @@ test "a top-level navigation's request reaches a destination whose six connectio
     var outcomes: [six + 2]Outcome = @splat(.{});
     const hold = try rig.hold();
     for (outcomes[0..six]) |*o| _ = try rig.scheduler.start(testing.allocator, &hold, Outcome.record, o);
-    try testing.expect(waitFor(&rig.server.holds, six, 10_000));
+    try testing.expect(waitFor(&rig.server.holds, six));
 
     // An ordinary request waits for one of the six.
     const plain = try rig.mark();
@@ -149,12 +151,12 @@ test "a top-level navigation's request reaches a destination whose six connectio
     // The navigation's goes out on a spare connection, the six still held.
     const navigation = topLevelNavigation(try rig.mark());
     _ = try rig.scheduler.start(testing.allocator, &navigation, Outcome.record, &outcomes[six + 1]);
-    const reached = waitFor(&rig.server.marks, 1, 10_000);
+    const reached = waitFor(&rig.server.marks, 1);
     const ordinary_waited = rig.scheduler.waitingForSlot() == 1;
     try testing.expectEqual(@as(u32, six), rig.server.holds.load(.acquire));
 
     rig.server.release();
-    pumpUntilAll(&rig.scheduler, &outcomes, 10_000);
+    pumpUntilAll(&rig.scheduler, &outcomes);
     try testing.expect(reached);
     try testing.expect(ordinary_waited);
     try expectAllAnswered(&outcomes);
@@ -170,7 +172,7 @@ test "a child navigable's navigation waits for one of its destination's six like
     var outcomes: [six + 1]Outcome = @splat(.{});
     const hold = try rig.hold();
     for (outcomes[0..six]) |*o| _ = try rig.scheduler.start(testing.allocator, &hold, Outcome.record, o);
-    try testing.expect(waitFor(&rig.server.holds, six, 10_000));
+    try testing.expect(waitFor(&rig.server.holds, six));
 
     // An iframe's navigation: no spare connection for it.
     const frame = childNavigation(try rig.mark());
@@ -180,7 +182,7 @@ test "a child navigable's navigation waits for one of its destination's six like
 
     // The six end: it goes.
     rig.server.release();
-    pumpUntilAll(&rig.scheduler, &outcomes, 10_000);
+    pumpUntilAll(&rig.scheduler, &outcomes);
     try expectAllAnswered(&outcomes);
     try testing.expectEqual(@as(u32, 1), rig.server.marks.load(.acquire));
 }
@@ -195,12 +197,12 @@ test "a destination never has more than nine transfers: three navigations take t
     var outcomes: [six + spares + 1]Outcome = @splat(.{});
     const hold = try rig.hold();
     for (outcomes[0..six]) |*o| _ = try rig.scheduler.start(testing.allocator, &hold, Outcome.record, o);
-    try testing.expect(waitFor(&rig.server.holds, six, 10_000));
+    try testing.expect(waitFor(&rig.server.holds, six));
 
     // Three navigations that hang too: each on a spare connection.
     const hanging_navigation = topLevelNavigation(try rig.hold());
     for (outcomes[six..][0..spares]) |*o| _ = try rig.scheduler.start(testing.allocator, &hanging_navigation, Outcome.record, o);
-    const spares_used = waitFor(&rig.server.holds, six + spares, 10_000);
+    const spares_used = waitFor(&rig.server.holds, six + spares);
 
     // A fourth navigation: nine are in flight, so it waits.
     const navigation = topLevelNavigation(try rig.mark());
@@ -209,7 +211,7 @@ test "a destination never has more than nine transfers: three navigations take t
     const marks_while_nine = rig.server.marks.load(.acquire);
 
     rig.server.release();
-    pumpUntilAll(&rig.scheduler, &outcomes, 10_000);
+    pumpUntilAll(&rig.scheduler, &outcomes);
     try testing.expect(spares_used);
     try testing.expect(fourth_waited);
     try testing.expectEqual(@as(u32, 0), marks_while_nine);
