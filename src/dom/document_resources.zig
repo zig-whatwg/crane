@@ -121,8 +121,11 @@ pub const DocumentResources = struct {
     /// then the document's reuse of what it loaded; `load_complete`: the
     /// document has completely loaded, after which a fetch reuses only a
     /// resource still being fetched (Chrome's DetermineRevalidationPolicy-
-    /// Internal: !IsLoadComplete(), or IsLoading()). Retained for the caller.
-    pub fn consume(self: *DocumentResources, request: *const InternalRequest, load_complete: bool) ?*Entry {
+    /// Internal: !IsLoadComplete(), or IsLoading()). `can_wait`: the caller
+    /// can wait for an entry still pending - a blocking fetch (a synchronous
+    /// XHR) cannot, and a pending entry is left where it is. Retained for
+    /// the caller.
+    pub fn consume(self: *DocumentResources, request: *const InternalRequest, load_complete: bool, can_wait: bool) ?*Entry {
         // 1-4. The preload with request's preload key.
         if (find(self.preloads.items, request)) |index| {
             const item = self.preloads.items[index];
@@ -143,6 +146,32 @@ pub const DocumentResources = struct {
             // options", issue #116: a string comparison here); otherwise the
             // preload is not consumed and the request is fetched.
             if (request.integrity_metadata.len == 0 or std.mem.eql(u8, request.integrity_metadata, item.integrity)) {
+                // Golden rule 2, a departure from the spec ([ruling
+                // flk502-7]; docs/deviations.md): a consumer that cannot
+                // wait - a blocking fetch, a synchronous XHR - and a preload
+                // whose response is still null: return false, leaving
+                // preloads[key] in the map. The spec removes it ("Remove
+                // preloads[key]") and sets the consumer as its "on response
+                // available"; a synchronous XHR then pauses its event loop
+                // until that response, which comes in the preload's
+                // processResponseConsumeBody - a task on that same loop - so
+                // it would wait forever.
+                // - Chrome never matches a preload for a synchronous request
+                //   (ResourceFetcher::MatchPreload: Resource::CanReuse answers
+                //   kSynchronousFlagDoesNotMatch before preloads_.erase): it
+                //   fetches again even when the response is in.
+                // - Firefox has no synchronous check (XMLHttpRequestMainThread
+                //   ::FindPreload): its synchronous XHR consumes the preload
+                //   and waits in a nested event loop (SendInternal's
+                //   SpinEventLoopUntil), where the preload's channel finishes.
+                // - Safari consumes no preload for an XHR
+                //   (preload/preload-xhr.html: 0/2).
+                // Crane's blocking fetch runs no nested loop. A response that
+                // is in is taken, as the spec says, with no second fetch; one
+                // still on its way stays for a consumer that can wait - the
+                // way Chrome keeps it - where this used to take it out of the
+                // map and then fetch anyway, so a later consumer missed it.
+                if (!can_wait and item.entry.state == .pending) return null;
                 // 8. Remove preloads[key].
                 _ = self.preloads.orderedRemove(index);
                 const entry = item.entry;
@@ -168,6 +197,9 @@ pub const DocumentResources = struct {
         const index = find(self.loaded.items, request) orelse return null;
         const item = self.loaded.items[index];
         if (!item.entry.reusable()) return null;
+        // A resource still on its way, for a consumer that cannot wait for
+        // it: fetched (it stays in the map either way).
+        if (!can_wait and item.entry.state == .pending) return null;
         // While the document loads - or the resource is still on its way.
         if (load_complete and item.entry.state != .pending) {
             self.pruneLoaded();
@@ -351,10 +383,10 @@ pub fn ensure(document: *runtime.Instance) ?*DocumentResources {
     return resources;
 }
 
-fn consumeThrough(context: *anyopaque, request: *const InternalRequest) ?*Entry {
+fn consumeThrough(context: *anyopaque, request: *const InternalRequest, can_wait: bool) ?*Entry {
     const document: *runtime.Instance = @ptrCast(@alignCast(context));
     const self = of(document) orelse return null;
-    return self.consume(request, @import("document_lifecycle.zig").isCompletelyLoaded(document));
+    return self.consume(request, @import("document_lifecycle.zig").isCompletelyLoaded(document), can_wait);
 }
 
 fn registerThrough(context: *anyopaque, request: *const InternalRequest) ?*Entry {
@@ -392,7 +424,7 @@ test "a preload is consumed once by a request of its key, and its response then 
     const sheet = try testRequest("https://a.test/s.css", .style);
     defer sheet.deinit();
     sheet.render_blocking = true;
-    const first = resources.consume(sheet, false).?;
+    const first = resources.consume(sheet, false, true).?;
     defer first.release();
     try testing.expect(first == filled);
     // In flight when a render-blocking request consumed it.
@@ -404,19 +436,19 @@ test "a preload is consumed once by a request of its key, and its response then 
     const again = try testRequest("https://a.test/s.css", .style);
     defer again.deinit();
     again.link_preload = true;
-    const reused = resources.consume(again, false).?;
+    const reused = resources.consume(again, false, true).?;
     defer reused.release();
     try testing.expect(reused == filled);
 
     // Another destination, mode or URL is another resource.
     const script = try testRequest("https://a.test/s.css", .script);
     defer script.deinit();
-    try testing.expect(resources.consume(script, false) == null);
+    try testing.expect(resources.consume(script, false, true) == null);
 
     // Once the document has loaded, a resource that is in is fetched again.
     const response = try fetch.internal.InternalResponse.init(testing.allocator);
     filled.fulfill(response);
-    try testing.expect(resources.consume(sheet, true) == null);
+    try testing.expect(resources.consume(sheet, true, true) == null);
 }
 
 test "a loading document reuses a subresource of the same key; fetch() and a mismatched integrity never do" {
@@ -424,24 +456,24 @@ test "a loading document reuses a subresource of the same key; fetch() and a mis
     defer resources.deinit();
     const sheet = try testRequest("https://a.test/x.css", .style);
     defer sheet.deinit();
-    try testing.expect(resources.consume(sheet, false) == null);
+    try testing.expect(resources.consume(sheet, false, true) == null);
     const entry = resources.register(sheet, false).?;
     defer entry.release();
     // One entry per key.
     try testing.expect(resources.register(sheet, false) == null);
-    const again = resources.consume(sheet, false).?;
+    const again = resources.consume(sheet, false, true).?;
     defer again.release();
     try testing.expect(again == entry);
 
     const raw = try testRequest("https://a.test/x.css", .empty);
     defer raw.deinit();
-    try testing.expect(resources.consume(raw, false) == null);
+    try testing.expect(resources.consume(raw, false, true) == null);
     try testing.expect(resources.register(raw, false) == null);
 
     const checked = try testRequest("https://a.test/x.css", .style);
     defer checked.deinit();
     try checked.setIntegrityMetadata("sha256-abc");
-    try testing.expect(resources.consume(checked, false) == null);
+    try testing.expect(resources.consume(checked, false, true) == null);
 }
 
 test "a loading document keeps a script for a later fetch of its key - while it loads, and not a no-store, failed or fetch() one" {
@@ -453,10 +485,10 @@ test "a loading document keeps a script for a later fetch of its key - while it 
     const entry = resources.register(script, false).?;
     defer entry.release();
     // Still on its way: a second <script src> of the URL joins it.
-    const joined = resources.consume(script, false).?;
+    const joined = resources.consume(script, false, true).?;
     joined.release();
     entry.fulfill(try fetch.internal.InternalResponse.init(testing.allocator));
-    const reused = resources.consume(script, false).?;
+    const reused = resources.consume(script, false, true).?;
     defer reused.release();
     try testing.expect(reused == entry);
 
@@ -466,14 +498,14 @@ test "a loading document keeps a script for a later fetch of its key - while it 
     defer module.deinit();
     module.mode = .cors;
     module.credentials_mode = .same_origin;
-    try testing.expect(resources.consume(module, false) == null);
+    try testing.expect(resources.consume(module, false, true) == null);
 
     // Once the document has loaded, nothing new is kept and a script that is
     // in is fetched again.
     const late = try testRequest("https://a.test/late.js", .script);
     defer late.deinit();
     try testing.expect(resources.register(late, true) == null);
-    try testing.expect(resources.consume(script, true) == null);
+    try testing.expect(resources.consume(script, true, true) == null);
 
     // A response its server forbade keeping, or a network error, is fetched
     // again.
@@ -484,18 +516,18 @@ test "a loading document keeps a script for a later fetch of its key - while it 
     const forbidden = try fetch.internal.InternalResponse.init(testing.allocator);
     try forbidden.header_list.append("Cache-Control", "no-store");
     no_store.fulfill(forbidden);
-    try testing.expect(resources.consume(no_store_request, false) == null);
+    try testing.expect(resources.consume(no_store_request, false, true) == null);
     const failed_request = try testRequest("https://a.test/failed.js", .script);
     defer failed_request.deinit();
     const failed = resources.register(failed_request, false).?;
     defer failed.release();
     failed.fulfill(try fetch.internal.networkError(testing.allocator));
-    try testing.expect(resources.consume(failed_request, false) == null);
+    try testing.expect(resources.consume(failed_request, false, true) == null);
 
     // fetch() of the URL is always made.
     const raw = try testRequest("https://a.test/app.js", .empty);
     defer raw.deinit();
-    try testing.expect(resources.consume(raw, false) == null);
+    try testing.expect(resources.consume(raw, false, true) == null);
 }
 
 test "a preload whose integrity metadata differs from the consumer's is not consumed" {
@@ -510,8 +542,87 @@ test "a preload whose integrity metadata differs from the consumer's is not cons
     const consumer = try testRequest("https://a.test/p.js", .script);
     defer consumer.deinit();
     try consumer.setIntegrityMetadata("sha256-two");
-    try testing.expect(resources.consume(consumer, false) == null);
+    try testing.expect(resources.consume(consumer, false, true) == null);
     try testing.expectEqual(@as(usize, 1), resources.preloads.items.len);
+}
+
+/// An XMLHttpRequest's request for `url` - destination "", mode "cors",
+/// credentials "same-origin" - which a link rel=preload as=fetch
+/// crossorigin=anonymous preload of `url` shares a preload key with
+/// (preload/preload-xhr.html); a link preload when `link_preload`.
+fn fetchRequest(url: []const u8, link_preload: bool) !*InternalRequest {
+    const request = try InternalRequest.init(testing.allocator, url);
+    request.destination = .empty;
+    request.mode = .cors;
+    request.credentials_mode = .same_origin;
+    request.link_preload = link_preload;
+    return request;
+}
+
+test "a consumer that cannot wait takes a preload whose response is in (GH #395)" {
+    var resources = DocumentResources.init(testing.allocator);
+    defer resources.deinit();
+    const preload = try fetchRequest("https://a.test/dummy.xml", true);
+    defer preload.deinit();
+    const filled = resources.register(preload, false).?;
+    defer filled.release();
+    const response = try fetch.internal.InternalResponse.init(testing.allocator);
+    response.status = 200;
+    filled.fulfill(response);
+
+    // A synchronous XHR: its response is there, so no second fetch.
+    const xhr = try fetchRequest("https://a.test/dummy.xml", false);
+    defer xhr.deinit();
+    const taken = resources.consume(xhr, false, false) orelse return error.TestExpectedPreload;
+    defer taken.release();
+    try testing.expect(taken == filled);
+    try testing.expectEqual(@as(usize, 0), resources.preloads.items.len);
+}
+
+test "a consumer that cannot wait leaves a pending preload in the map, and fetches (GH #395)" {
+    var resources = DocumentResources.init(testing.allocator);
+    defer resources.deinit();
+    const preload = try fetchRequest("https://a.test/dummy.xml", true);
+    defer preload.deinit();
+    const filled = resources.register(preload, false).?;
+    defer filled.release();
+
+    // A synchronous XHR while the preload is in flight: nothing on its
+    // thread could bring the response it would wait for.
+    const xhr = try fetchRequest("https://a.test/dummy.xml", false);
+    defer xhr.deinit();
+    if (resources.consume(xhr, false, false)) |taken| {
+        taken.release();
+        return error.TestUnexpectedPreload;
+    }
+    try testing.expectEqual(@as(usize, 1), resources.preloads.items.len);
+    try testing.expect(resources.preloads.items[0].entry == filled);
+    try testing.expectEqual(Entry.State.pending, filled.state);
+}
+
+test "a consumer that can wait, after one that could not, still consumes the preload (GH #395)" {
+    var resources = DocumentResources.init(testing.allocator);
+    defer resources.deinit();
+    const preload = try fetchRequest("https://a.test/dummy.xml", true);
+    defer preload.deinit();
+    const filled = resources.register(preload, false).?;
+    defer filled.release();
+
+    const sync_xhr = try fetchRequest("https://a.test/dummy.xml", false);
+    defer sync_xhr.deinit();
+    if (resources.consume(sync_xhr, false, false)) |taken| {
+        taken.release();
+        return error.TestUnexpectedPreload;
+    }
+
+    // An asynchronous XHR of the same key, the preload still in flight: it
+    // is answered by the preload once its response arrives.
+    const xhr = try fetchRequest("https://a.test/dummy.xml", false);
+    defer xhr.deinit();
+    const taken = resources.consume(xhr, false, true) orelse return error.TestExpectedPreload;
+    defer taken.release();
+    try testing.expect(taken == filled);
+    try testing.expectEqual(@as(usize, 0), resources.preloads.items.len);
 }
 
 test "a completely loaded document lets go of the loaded resources that are in, keeping one still being fetched and its preloads" {
@@ -535,7 +646,7 @@ test "a completely loaded document lets go of the loaded resources that are in, 
     try testing.expectEqual(@as(usize, 1), resources.loaded.items.len);
     try testing.expectEqual(@as(usize, 1), resources.preloads.items.len);
     // The pending one still serves a fetch.
-    const reused = resources.consume(pending_request, true).?;
+    const reused = resources.consume(pending_request, true, true).?;
     reused.release();
 }
 
@@ -553,7 +664,7 @@ test "a speculative fetch's entry is consumed by the element's fetch like a prel
     // The img's own fetch consumes it, and the loaded map keeps it.
     const img = try testRequest("https://a.test/i.png", .image);
     defer img.deinit();
-    const served = resources.consume(img, false).?;
+    const served = resources.consume(img, false, true).?;
     defer served.release();
     try testing.expect(served == filled);
     try testing.expectEqual(@as(usize, 0), resources.preloads.items.len);
@@ -584,7 +695,7 @@ test "a link preload element whose request matches a speculative fetch's entry t
     const element = try testRequest("https://a.test/s.css", .style);
     defer element.deinit();
     element.link_preload = true;
-    const taken = resources.consume(element, false).?;
+    const taken = resources.consume(element, false, true).?;
     defer taken.release();
     try testing.expect(taken == filled);
     // Still in the map, for the preload's consumer; no longer speculative, so
@@ -594,7 +705,7 @@ test "a link preload element whose request matches a speculative fetch's entry t
     try testing.expectEqual(@as(usize, 1), resources.preloads.items.len);
     const sheet = try testRequest("https://a.test/s.css", .style);
     defer sheet.deinit();
-    const consumed = resources.consume(sheet, false).?;
+    const consumed = resources.consume(sheet, false, true).?;
     defer consumed.release();
     try testing.expect(consumed == filled);
     try testing.expectEqual(@as(usize, 0), resources.preloads.items.len);
