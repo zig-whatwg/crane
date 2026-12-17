@@ -121,11 +121,13 @@ fn enterCommitsNothingTheUserDidNotChange() !void {
     try expectScript(page, "events.join(',')", "keydown:b,keypress:b,keyup:b");
     // A textarea's Enter is a line break, whatever text the key carries
     // ("\r" here, as CDP sends it: never typed as that character; GitHub
-    // #581), and not a commit: no change until it loses focus.
+    // #581), and not a commit: no change until it loses focus. (The input's
+    // blur, as the textarea takes the focus, commits nothing either: script
+    // set its value.)
     try page.run("events.length = 0; document.getElementById('t').focus();");
     try insertText(page, "x");
     try pressEnter(page);
-    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):x,keydown:x,keypress:x,beforeinput(insertLineBreak):x,input(insertLineBreak):x\n,keyup:x\n");
+    try expectScript(page, "events.join(',')", "blur:b,beforeinput(insertText):,input(insertText):x,keydown:x,keypress:x,beforeinput(insertLineBreak):x,input(insertLineBreak):x\n,keyup:x\n");
     try page.run("events.length = 0; document.getElementById('t').blur();");
     try expectScript(page, "events.join(',')", "change:x\n,blur:x\n");
 }
