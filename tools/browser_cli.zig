@@ -1706,17 +1706,26 @@ const DumpPage = struct {
     /// `--wait-selector` does not parse.
     selector_invalid: bool = false,
     timed_out: bool = false,
-    /// A text/markdown answer, which HTML hands to external software (no
-    /// document): its body, as served, which the CLI - that software -
-    /// prints ([ruling md1-11]). OWNED.
+    /// A text/markdown answer's text, as served, which the CLI prints: its
+    /// text document's text (text/markdown is a text document, GitHub #527
+    /// [ruling text1-1]), read once the page is ready - or, for one HTML
+    /// hands to external software (an attachment: no document), its body
+    /// from ready_to_commit, the CLI being that software ([ruling md1-11];
+    /// `handed_off`). OWNED.
     served_markdown: ?[]u8 = null,
+    /// The navigation committed a text/markdown text document, whose text
+    /// becomes `served_markdown` once the page is ready.
+    markdown_document: bool = false,
+    /// `served_markdown` came through the hand-off: the page has no
+    /// document of its own for this answer.
+    handed_off: bool = false,
     /// The Markdown printed for the page in place of its conversion
     /// (`--html-markdown-alternate`), and where it came from. OWNED.
     markdown: ?[]u8 = null,
     markdown_source: MarkdownSource = .converted,
     /// The navigation's answer, as ready_to_commit told it: its status and
-    /// URL (OWNED) - a page answered with text/markdown has no document of
-    /// its own to read them from.
+    /// URL (OWNED) - a text/markdown answer handed off to external software
+    /// has no document of its own to read them from.
     ready_status: u16 = 0,
     ready_url: ?[]u8 = null,
 
@@ -1738,7 +1747,7 @@ const DumpPage = struct {
     /// net::ERR_ABORTED for a navigation that ended with no document).
     fn failed(self: *const DumpPage) ?[]const u8 {
         if (self.failure) |name| return name;
-        if (self.served_markdown != null) return null;
+        if (self.handed_off) return null;
         if (self.network_error) return self.error_text orelse "net::ERR_FAILED";
         if (self.no_document or self.aborted) return "net::ERR_ABORTED";
         return null;
@@ -1783,11 +1792,18 @@ const DumpRun = struct {
                 if (page.error_text) |old| self.allocator.free(old);
                 page.error_text = null;
                 if (page.network_error and answer.error_text.len > 0) page.error_text = self.allocator.dupe(u8, answer.error_text) catch null;
-                // HTML hands a text/markdown answer to external software:
-                // the CLI is that software, and keeps its body as served.
+                // A text/markdown answer is a text document (#527), whose
+                // text is read once the page is ready; one HTML hands to
+                // external software (an attachment) reaches the CLI - that
+                // software - here, its body as served.
                 if (page.served_markdown) |old| self.allocator.free(old);
                 page.served_markdown = null;
-                if (answer.outcome == .download and isMarkdownType(answer.mime_type)) page.served_markdown = self.allocator.dupe(u8, answer.body) catch null;
+                page.markdown_document = answer.outcome == .document and isMarkdownType(answer.mime_type);
+                page.handed_off = false;
+                if (answer.outcome == .download and isMarkdownType(answer.mime_type)) {
+                    page.served_markdown = self.allocator.dupe(u8, answer.body) catch null;
+                    page.handed_off = page.served_markdown != null;
+                }
             },
             .committed => if (milestone.navigation_id != 0) {
                 page.dom_content_loaded = false;
@@ -1811,7 +1827,7 @@ const DumpRun = struct {
             if (state.navigating or state.document_generation != page.generation) page.seen_navigating = true;
             if (!page.seen_navigating or state.navigating) return false;
         }
-        if (page.failed() != null or page.served_markdown != null) return true;
+        if (page.failed() != null or page.handed_off) return true;
         const reached = switch (self.options.wait_until) {
             .load => state.loaded,
             .domcontentloaded => page.dom_content_loaded or state.loaded,
@@ -1946,6 +1962,11 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
         try err_out.print("{s}: {s}: not ready after {d} ms; dumping what is there\n", .{ program, page.requested, options.timeout_ms });
     };
     const crashed = browser.crashed() != null;
+    // A text/markdown answer that committed a text document: its text, the
+    // body as served.
+    for (pages) |*page| if (page.markdown_document and page.served_markdown == null and page.failed() == null) if (page.tab) |tab| {
+        page.served_markdown = browser_mod.page_dump.plainText(browser, tab, allocator) catch null;
+    };
     // A text/markdown answer to a page's own navigation: what was asked for.
     for (pages) |*page| if (page.served_markdown != null) {
         page.markdown_source = .negotiated;
@@ -1967,7 +1988,7 @@ pub fn runDump(allocator: std.mem.Allocator, program: []const u8, options: Optio
             continue;
         }
         const tab = page.tab.?;
-        const status = if (page.served_markdown != null) page.ready_status else browser.traversableStatus(tab);
+        const status = if (page.handed_off) page.ready_status else browser.traversableStatus(tab);
         if (options.fail_on_http_error and status >= 400) {
             code = 1;
             try err_out.print("{s}: {s}: HTTP status {d}\n", .{ program, page.requested, status });
@@ -2008,9 +2029,10 @@ fn isMarkdownType(mime_type: []const u8) bool {
 /// `--html-markdown-alternate` (#465): each loaded page that links a
 /// Markdown version of itself has it loaded in a tab the host opens, as a
 /// crawler follows a link - all at once, at most `--timeout` - and printed
-/// in place of the page's conversion when it comes back as text/markdown
-/// (HTML hands it to external software: its body, as served) or as
-/// text/plain (its text document's text). Anything else - or no such link -
+/// in place of the page's conversion when it comes back as text/markdown or
+/// text/plain: its text document's text (text/markdown is one since GitHub
+/// #527), or an attachment's body as served through HTML's hand-off to
+/// external software. Anything else - or no such link -
 /// leaves the page converted; stderr says so for a link that failed.
 fn loadMarkdownAlternates(allocator: std.mem.Allocator, browser: *Browser, program: []const u8, options: *const Options, pages: []DumpPage, err_out: *std.Io.Writer) !void {
     const alternates = try allocator.alloc(DumpPage, pages.len);
@@ -2080,10 +2102,12 @@ fn dumpRequest(options: *const Options, format: DumpFormat) browser_mod.page_dum
     };
 }
 
-/// A page answered with text/markdown (`--html-markdown-negotiate`) has no
-/// HTML document for `format` (html, links): stderr says so, and true.
+/// A page whose text/markdown answer HTML handed to external software (an
+/// attachment) has no HTML document for `format` (html, links): stderr says
+/// so, and true. A text/markdown answer that committed a text document has
+/// one, and is dumped as any document.
 fn noDocumentFor(err_out: *std.Io.Writer, program: []const u8, page: *const DumpPage, format: DumpFormat) !bool {
-    if (page.served_markdown == null or format == .markdown) return false;
+    if (!page.handed_off or format == .markdown) return false;
     try err_out.print("{s}: {s}: the server answered text/markdown: no HTML document for --html-dump={t}\n", .{ program, page.requested, format });
     return true;
 }
@@ -2151,8 +2175,8 @@ fn writeJsonPage(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.W
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const negotiated = page.served_markdown != null;
-    const final_url = if (negotiated)
+    const handed_off = page.handed_off;
+    const final_url = if (handed_off)
         page.ready_url orelse page.requested
     else
         browser.traversableUrl(arena, tab) catch try arena.dupe(u8, page.requested);
@@ -2175,7 +2199,7 @@ fn writeJsonPage(allocator: std.mem.Allocator, browser: *Browser, out: *std.Io.W
     }
     if (fell_back) try err_out.print("{s}: {s}: --html-markdown-mode=fit would remove most of the page's text; it is printed raw\n", .{ program, page.requested });
     // The page's crawl signals, whatever the formats.
-    const record_text = if (negotiated) null else browser_mod.page_dump.pageRecord(browser, tab, arena) catch null;
+    const record_text = if (handed_off) null else browser_mod.page_dump.pageRecord(browser, tab, arena) catch null;
     const record: ?std.json.Value = if (record_text) |text| (std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{}) catch null) else null;
 
     var s: std.json.Stringify = .{ .writer = out };
