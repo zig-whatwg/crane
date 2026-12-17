@@ -22,6 +22,11 @@ pub const Route = struct {
     /// holding its loop still while the test does something else (lane
     /// conc1 B6a-1).
     hold: bool = false,
+    /// Trickled: the headers and the first half of the body go at once, the
+    /// rest only once the test lets it go (`Server.release`) - a response
+    /// whose body is still arriving while the test starts another request
+    /// for the same URL (lane hc1, GitHub #570).
+    trickle: bool = false,
 };
 
 pub const max_routes = 8;
@@ -132,6 +137,15 @@ pub const Server = struct {
                 _ = self.not_modified[i].fetchAdd(1, .acq_rel);
                 return reply(&writer.interface, 304, route, "");
             };
+            if (route.trickle) {
+                const half = route.body.len / 2;
+                try replyHead(&writer.interface, 200, route, route.body.len);
+                try writer.interface.writeAll(route.body[0..half]);
+                try writer.interface.flush();
+                while (!self.released.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(2), .awake) catch {};
+                try writer.interface.writeAll(route.body[half..]);
+                return writer.interface.flush();
+            }
             return reply(&writer.interface, 200, route, route.body);
         }
         try writer.interface.writeAll("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
@@ -150,17 +164,21 @@ pub const Server = struct {
     }
 
     fn reply(writer: *std.Io.Writer, status: u16, route: Route, body: []const u8) !void {
+        try replyHead(writer, status, route, body.len);
+        try writer.writeAll(body);
+        try writer.flush();
+    }
+
+    fn replyHead(writer: *std.Io.Writer, status: u16, route: Route, length: usize) !void {
         try writer.print("HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nContent-Length: {d}\r\nCache-Control: {s}\r\nConnection: close\r\n", .{
             status,
             if (status == 200) "OK" else "Not Modified",
             route.content_type,
-            body.len,
+            length,
             route.cache_control,
         });
         if (route.etag) |etag| try writer.print("ETag: {s}\r\n", .{etag});
         try writer.writeAll(route.headers);
         try writer.writeAll("\r\n");
-        try writer.writeAll(body);
-        try writer.flush();
     }
 };

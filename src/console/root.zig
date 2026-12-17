@@ -7,8 +7,8 @@
 //! and grouping operations for debugging and development.
 //!
 //! `printer` is the Standard's Formatter and Printer: what the console
-//! namespace's impl prints for `console.log` and its siblings, and what the
-//! browser console (tools/repl.zig) prints for a result - one printer for both.
+//! namespace's impl prints for `console.log` and its siblings (the retired
+//! browser console printed its results with it too, until GitHub #549).
 
 const std = @import("std");
 

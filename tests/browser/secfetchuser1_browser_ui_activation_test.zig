@@ -51,7 +51,7 @@ test "the address bar's navigation sends Sec-Fetch-User: ?1; the browser's reloa
 
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
-    // The embedder's first load and the console's .open: navigate with no
+    // The embedder's first load and the address bar's: navigate with no
     // sourceDocument, userInvolvement "browser UI" - activation true.
     try browser.navigate(url, .window);
     try expectTitle(browser, "loads 1", "loads 1 user ?1");

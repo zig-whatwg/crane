@@ -92,7 +92,7 @@ installer.
   157's reduced user agent plus `Crane/0.1`).
 - **MCP**: the chrome-devtools-mcp 1.13.0 tool set, built in; the
   2026-12-14 differential has 107 of 121 cases equal and 14 differing only
-  where expected ([MCP parity](https://zig-whatwg.github.io/crane/mcp/)).
+  where expected ([MCP parity](https://crane-casa.github.io/crane/mcp/)).
 - **WebDriver**: the W3C WebDriver remote end (`crane-webdriver`, built
   from source).
 - **`crane-lib`**: Crane as a Zig package (the `crane` module) and as a C
@@ -107,9 +107,9 @@ installer.
   15,158 WPT files, 0 files blocking the 0.1
   gate (408 exempt, each with its evidence), and Crane's own
   tests (2,545 files) with 0 blocking
-  ([WPT results](https://zig-whatwg.github.io/crane/)); performance
+  ([WPT results](https://crane-casa.github.io/crane/)); performance
   round 19L: on Linux, Crane uses 6% of Chrome's steady memory, 4% of Firefox's, 32% of Lightpanda's and 14% of Ladybird's, and 165%, 175%, 618% and 130% of their instructions (geometric means over the workloads every engine ran)
-  ([performance](https://zig-whatwg.github.io/crane/performance/)).
+  ([performance](https://crane-casa.github.io/crane/performance/)).
 
 ### Known limitations
 
@@ -134,10 +134,11 @@ installer.
 
 ### What's next
 
-[Milestone 0.2](https://github.com/zig-whatwg/crane/milestones) and
+[Milestone 0.2](https://github.com/crane-casa/crane/milestones) and
 [`docs/roadmap.toml`](docs/roadmap.toml): layout and canvas pixels, HTTP/3,
-WebMCP, and the rest of what 0.1 left out. Patch releases `0.1.N` come from
-the `0.1` branch ([docs/releasing.md](docs/releasing.md)); security fixes are
+WebMCP, and the rest of what 0.1 left out. There are no patch releases for
+now: a fix for a bug found in 0.1.0 lands on `main` and ships in 0.2
+([docs/releasing.md](docs/releasing.md), "Patch releases"); security fixes are
 described in [SECURITY.md](SECURITY.md).
 
 ### Development history
@@ -851,5 +852,5 @@ None
 
 Not applicable - initial implementation.
 
-[Unreleased]: https://github.com/zig-whatwg/crane/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/zig-whatwg/crane/releases/tag/v0.1.0
+[Unreleased]: https://github.com/crane-casa/crane/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/crane-casa/crane/releases/tag/v0.1.0

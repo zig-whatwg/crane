@@ -1,4 +1,4 @@
 [submodule "tests/wpt"]
 	path = tests/wpt
-	url = https://github.com/zig-whatwg/wpt.git
+	url = https://github.com/crane-casa/wpt.git
 	shallow = true

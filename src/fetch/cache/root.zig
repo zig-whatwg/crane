@@ -2,7 +2,8 @@
 //! fetch, Fetch 4.6).
 //!
 //! - `http_cache.zig` - the Browser's store: one stored response per
-//!   (network partition key, URL), LRU within caps, shared by its threads
+//!   (network partition key, URL), LRU within caps, shared by its threads;
+//!   and the responses on their way, which a request for the key waits for
 //! - `stored_response.zig` - a stored response: immutable, counted, its Vary
 //!   data and freshness inputs
 //! - `cache_control.zig` - Cache-Control directives (RFC 9111 5.2)
@@ -29,6 +30,7 @@ pub const Directives = cache_control.Directives;
 pub const HeaderView = header_view.HeaderView;
 pub const StoredResponse = stored_response.StoredResponse;
 pub const HttpCache = http_cache.HttpCache;
+pub const InFlight = http_cache.InFlight;
 pub const Config = http_cache.Config;
 pub const keyUrl = http_cache.keyUrl;
 pub const Transaction = transaction.Transaction;

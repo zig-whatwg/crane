@@ -36,7 +36,7 @@ const Run = struct {
 
 fn runDump(args: []const []const u8) !Run {
     var bad: []const u8 = "";
-    const options = try cli.parse(.crane, args, &bad);
+    const options = try cli.parse(args, &bad);
     var run: Run = .{ .code = 0, .out = .init(testing.allocator), .err = .init(testing.allocator) };
     errdefer run.deinit();
     run.code = try cli.runDump(testing.allocator, "crane", options, &run.out.writer, &run.err.writer);
@@ -54,10 +54,8 @@ fn expectAccept(site: *Site, path: []const u8, comptime check: enum { negotiated
 
 test "--html-markdown-negotiate parses as a dump flag, off by default" {
     var bad: []const u8 = "";
-    for ([_]cli.Mode{ .crane, .repl }) |mode| {
-        try testing.expect((try cli.parse(mode, &.{ "--html-dump=markdown", "--html-markdown-negotiate", "https://a.test/" }, &bad)).html_markdown_negotiate);
-        try testing.expect(!(try cli.parse(mode, &.{ "--html-dump=markdown", "https://a.test/" }, &bad)).html_markdown_negotiate);
-    }
+    try testing.expect((try cli.parse(&.{ "--html-dump=markdown", "--html-markdown-negotiate", "https://a.test/" }, &bad)).html_markdown_negotiate);
+    try testing.expect(!(try cli.parse(&.{ "--html-dump=markdown", "https://a.test/" }, &bad)).html_markdown_negotiate);
 }
 
 test "--html-markdown-negotiate asks the navigation alone - through its redirects - for Markdown and prints a text/markdown answer as served" {

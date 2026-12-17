@@ -300,6 +300,9 @@ pub const ContextTags = struct {
 };
 
 pub const context_allowlist = struct {
+    /// crash_handler.EntryMode's names, and "repl": the retired browser
+    /// console's (lane norepl1, GitHub #549), which the crash logs older
+    /// builds wrote still carry and their pending reports still send.
     pub const entry = [_][]const u8{ "repl", "cli", "mcp", "cdp" };
     pub const thread = [_][]const u8{ "main", "browser", "network", "storage", "devtools", "worker", "other" };
     pub const uptime = [_][]const u8{ "lt10s", "lt1m", "lt10m", "lt1h", "lt1d", "ge1d" };

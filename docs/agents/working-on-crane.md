@@ -192,9 +192,9 @@ into `TypeError: t.getBoundingClientRect is not a function` on every load, and e
 - **What:** load each site of the survey - YouTube home and a watch page, a GitHub issues list, Airbnb,
   Reddit, NYT, ESPN, vercel.com - through the Crane MCP (`navigate_page`, then
   `list_console_messages` and `list_network_requests`), once with the base (the nightly or main's
-  release console at the branch's merge base) and once with the branch's release console, built as the
-  release smoke builds it (`zig build repl-exe -Dwpt-runner-release -Dcpu=apple_m1` on a pool Mac) and run
-  as an MCP server (`repl --mcp` over stdio, or the daemon's `--mcp-port`). Logged out, one tab, the
+  release crane at the branch's merge base) and once with the branch's release crane, built as the
+  release smoke builds it (`zig build crane-release -Dcpu=apple_m1` on a pool Mac) and run
+  as an MCP server (`crane --mcp` over stdio, or the daemon's `--mcp-port`). Logged out, one tab, the
   same machine for both sides.
 - **The merge report quotes, per site, the console errors before and after** (message and source
   location, with counts), and the network failures that changed. A new error is a finding: triage it in
