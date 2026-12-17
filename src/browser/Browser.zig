@@ -665,11 +665,11 @@ pub const Browser = struct {
         // tasks, and its fetches, which the loop pumps.
         event_loop.deferred_teardown = &agent_host.deferred_teardown;
         event_loop.fetches = &agent_host.fetches;
-        // The agent killed at its memory limit: the loop runs and waits for
-        // nothing more, nor does a pause that runs session messages (GH
-        // #418; `crashed`).
-        event_loop.memory_limit_exceeded = &agent_host.memory_limit_exceeded;
-        if (scope.of(runtime.BrowserPause)) |pause| pause.agent_killed = &agent_host.memory_limit_exceeded else |_| {}
+        // The agent killed - at its memory limit (GH #418; `crashed`), or by
+        // its host at shutdown (BrowserHost.endPages, GH #161): the loop runs
+        // and waits for nothing more, nor does a pause.
+        event_loop.agent_killed = &agent_host.killed;
+        if (scope.of(runtime.BrowserPause)) |pause| pause.agent_killed = &agent_host.killed else |_| {}
         // The Browser's heap: its quarantine runs while the loop runs a
         // task, and its empty spans go back when the loop is idle
         // (allocator-hardening batch A).
@@ -1216,9 +1216,12 @@ pub const Browser = struct {
     /// run - tasks, timers, the network, posted work, microtask checkpoints
     /// - exactly as `runEventLoopBlocking` runs them, until `goal` is met or
     /// `timeout_ms` (real time) passes. The goal is asked before the first
-    /// turn and after each, so a goal a checkpoint meets is seen at once; a
-    /// turn waits at most a millisecond for a timer or I/O (native_timer's
-    /// slice), so a goal is seen within about one of being met.
+    /// turn and after each, so a goal a checkpoint meets is seen at once. An
+    /// idle turn sleeps until the loop's next wake-up - a timer, an idle
+    /// period, an engine task, a post from another thread - so what meets
+    /// the goal must be one of those, or a time the goal names
+    /// (`SpinGoal.next_look`): nothing turns the loop just to look (GH
+    /// #201).
     ///
     /// The spec's steps, for a caller with no running task: 1-4 there is no
     /// task to stop and the JavaScript execution context stack is empty; 5
@@ -2050,6 +2053,25 @@ pub const Browser = struct {
         if (self.crash_announced) return false;
         self.crash_announced = true;
         self.listeners.emit(.{ .crashed = .{ .reason = reason } });
+        return true;
+    }
+
+    /// Whether the Browser's agent was killed by its host - its pages ended
+    /// for good at a shutdown (BrowserHost.endPages, engine.killAgent; GH
+    /// #161) - rather than at its memory limit (`crashed`). Any thread.
+    pub fn endedByHost(self: *const Browser) bool {
+        return self.crashed() == null and self.agent_host.killed.load(.acquire);
+    }
+
+    /// Tell the host's listeners, once, that the Browser ends because its
+    /// host ended its pages (host_events `ended_by_host`), on its thread,
+    /// while its tabs are still listed: each lets go of what it keeps on
+    /// this thread, whose posted commands are dropped from now on. Never a
+    /// crash. False when it was not ended by its host, or was told already.
+    pub fn announceEndedByHost(self: *Browser) bool {
+        if (!self.endedByHost() or self.crash_announced) return false;
+        self.crash_announced = true;
+        self.listeners.emit(.ended_by_host);
         return true;
     }
 

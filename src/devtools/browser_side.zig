@@ -458,6 +458,13 @@ pub const BrowserSide = struct {
                 self.sink.post(self.sink.context, self, .{ .crashed = keep });
                 self.endWithCrashedBrowser();
             },
+            // The host ended the Browser's pages at a shutdown, and the
+            // Browser ends on this thread right after (BrowserHost.endPages;
+            // GH #161): what this side keeps here goes now, as at a crash -
+            // the uninstall the devtools thread posts from now on is dropped
+            // - and nothing is told: a renderer terminated at shutdown is no
+            // crash.
+            .ended_by_host => self.endWithCrashedBrowser(),
             // Lane cdph's dialog events (named, so this compiles before they
             // exist): the devtools thread keeps the open dialog's answer.
             inline else => |payload, tag| {

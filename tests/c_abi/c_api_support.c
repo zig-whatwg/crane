@@ -158,8 +158,8 @@ crane_status crane_c_open(crane_browser_t *b, const char *url, crane_tab_id *out
 const char *const crane_c_probe_names[] = {
     "crane_tab_create",          "crane_tab_list",         "crane_tab_activate",
     "crane_tab_navigate",        "crane_tab_reload",       "crane_tab_traverse_history",
-    "crane_tab_evaluate",        "crane_tab_close",        "crane_browser_start_mcp",
-    "crane_browser_stop_mcp",    "crane_tab_answer_dialog", NULL,
+    "crane_tab_evaluate",        "crane_tab_evaluate_with_options", "crane_tab_close",
+    "crane_browser_start_mcp",   "crane_browser_stop_mcp",  "crane_tab_answer_dialog", NULL,
 };
 
 struct crane_c_events {
@@ -259,6 +259,8 @@ static size_t probe(crane_browser_t *b, crane_tab_id tab, crane_status *out) {
     crane_evaluate_result_t result;
     memset(&result, 0, sizeof result);
     out[n++] = crane_tab_evaluate(b, tab, "1", 1, 0, &result);
+    crane_evaluate_result_free(&result);
+    out[n++] = crane_tab_evaluate_with_options(b, tab, "1", 1, NULL, &result);
     crane_evaluate_result_free(&result);
     out[n++] = crane_tab_close(b, tab, false);
     crane_mcp_info_t info;

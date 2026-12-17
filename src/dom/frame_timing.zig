@@ -41,6 +41,7 @@ const origin_record = @import("origin_record.zig");
 const global_settings = @import("global_settings.zig");
 const performance_timeline = @import("performance_timeline.zig");
 const update_the_rendering = @import("update_the_rendering.zig");
+const agent_hosts = @import("agent_hosts.zig");
 
 const Instance = runtime.Instance;
 
@@ -720,6 +721,18 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
 /// frame's PerformanceLongAnimationFrameTiming on `document`'s performance
 /// timeline (queueTimelineEntry), each script's window attribution taken now.
 fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *FrameTimingInfo, paint: PaintTimingInfo) void {
+    // A frame of a killed agent is never queued (GH #543, [ruling idle2-14]).
+    // Its host ended its pages (BrowserHost.endPages) or its script reached
+    // its memory limit, so no script of the agent ever runs again
+    // (engine.killAgent) and no reader of its timeline exists. Its script
+    // was ended with no checkpoint after it - a killed agent's checkpoint
+    // never reaches the host steps, so "finish the pending script" (HTML
+    // "perform a microtask checkpoint" step 8) never ran - and "script" can
+    // still be on the style and layout stack, where step 1's assertion
+    // would stop the process. Engine lifetime, not a behaviour a page can
+    // observe: no spec departure. What the frame kept goes with the slot's
+    // next frame or its document (ActiveEntry.begin, FrameTimingInfo.deinit).
+    if (agentKilled(document)) return;
     // 1. Assert: timingInfo's style and layout stack is empty - no style
     //    recalculation, layout or script is in progress. It holds by the
     //    order of the callers: a frame ends at a task's end, after the task's
@@ -774,6 +787,14 @@ fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *Frame
         var dropped = frame;
         dropped.deinit(state.allocator);
     }
+}
+
+/// Whether `document`'s agent is killed for good (html AgentHost.killed, set
+/// by its host's kill and by the memory limit). Read only when a long frame
+/// is about to be queued, never per task.
+fn agentKilled(document: *Instance) bool {
+    const host = agent_hosts.of(document.ctx) orelse return false;
+    return host.killed.load(.acquire);
 }
 
 /// "Queue a long animation frame entry" step 1's assertion failed: a script,
