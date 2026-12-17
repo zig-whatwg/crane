@@ -57,12 +57,19 @@ key the page settles, on the document the key leaves it on (a key that submits a
 each engine's answer to the same input, never its speed (GitHub #575); a reference collected before that pacing is
 not comparable.
 
+The reference is committed beside the harness: `tools/geo_compare/reference/chrome.jsonl`, Chrome for Testing
+160.0.8195.19 (its sha256 in the run line) on Linux with DejaVu as fontconfig's serif, sans-serif and monospace (the
+run line's `fonts`), collected with the paced steps. Score against it with `--probes=` and `--reference=` that path, on
+a host whose `fc-match` names the same fonts. Collect it again in the same commit as any change to `corpus.zon` or to
+how the steps are sent, with `--host=linux` and the browser given by a relative path, so the run line names no
+machine; a test in `main.zig` holds it to the corpus's sha256 and cases.
+
 ```bash
 zig build geo-compare -j2
 ./zig-out/bin/geo_compare collect --engine=chrome --binary=<chrome> --corpus=tools/geo_compare/corpus.zon \
   --wpt-root=tests/wpt --fw-dir=<fw_matrix fetch dir> --out=chrome.jsonl
-./zig-out/bin/geo_compare collect --engine=crane --binary=<crane> ... --out=crane.jsonl --probes=chrome.jsonl
-./zig-out/bin/geo_compare score --reference=chrome.jsonl --candidate=crane.jsonl --out=<dir>
+./zig-out/bin/geo_compare collect --engine=crane --binary=<crane> ... --out=crane.jsonl --probes=tools/geo_compare/reference/chrome.jsonl
+./zig-out/bin/geo_compare score --reference=tools/geo_compare/reference/chrome.jsonl --candidate=crane.jsonl --out=<dir>
 ```
 
 ## Tool Development
