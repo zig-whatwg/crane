@@ -44,12 +44,18 @@
 //! commit (one console dir twice, or two builds of it), so the pair measures
 //! its own noise; without it a pair of one commit or one binary is refused.
 //!
-//! A console dir is a frozen release console: repl and repl.modes (and
-//! gc_bench, perf_bench; and the snapshot file a console from before GitHub
-//! #211 read beside itself - a later one carries its snapshot inside),
-//! SHA256SUMS over them, and BUILD_INFO naming the commit it was built from
-//! and `v8=<version>`. That each console started from its snapshot is
-//! `perf_bench check`'s to say, from the console's own output.
+//! A console dir is a frozen release build of Crane: the crane binary and
+//! crane.modes (GitHub #549: the binary that ships is the one timed; a dir
+//! frozen before holds the retired console, repl and repl.modes, and is read
+//! and launched as it was timed - `retired_console_files`, engines.zig
+//! `craneBinaryOf`) - and gc_bench, perf_bench, and the snapshot file a
+//! console from before GitHub #211 read beside itself (a later one carries its
+//! snapshot inside) - SHA256SUMS over them, and BUILD_INFO naming the commit
+//! it was built from and `v8=<version>`. That each build started from its
+//! snapshot is `perf_bench check`'s to say, from the build's own output. A
+//! pair is two builds of one program: the retired console against the crane
+//! is refused, but at one commit (`--same-commit`), where it is the change of
+//! instrument's own window ([ruling norepl1-1] Q8: `pairProblem`).
 //! Steps: D the default pass (time, CPU, instructions), M the memory pass
 //! (MallocLargeCache=0 MallocMaxMagazines=1, --collected), C the verdict
 //! (`perf_bench cost`). P, the pressure pass ([ruling mempress1-3]: the
@@ -420,39 +426,54 @@ pub fn targetOs(target_cpu: []const u8) ?TimingOs {
     return null;
 }
 
-/// The release console's modes, as `repl.modes` names them: its first
-/// line, and a CPU target of a fixed model - apple_m1 (macOS) or x86_64
-/// (Linux's baseline) - with +/- features, never native (docs/performance.md,
-/// "The CPU target").
+/// A release build's modes, as its modes file (`crane.modes`; a retired
+/// console's `repl.modes`) names them: its first line, and a CPU target of a
+/// fixed model - apple_m1 (macOS) or x86_64 (Linux's baseline) - with +/-
+/// features, never native (docs/performance.md, "The CPU target").
 pub fn modesProblem(modes: []const u8) ?[]const u8 {
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, modes, "\n"), '\n');
-    const optimize = lines.next() orelse return "repl.modes is empty";
-    const cpu = lines.next() orelse return "repl.modes has no target_cpu line";
-    if (lines.next() != null) return "repl.modes has more than its two lines";
-    if (!std.mem.startsWith(u8, optimize, "optimize=") or !std.mem.eql(u8, optimize["optimize=".len..], engines.craneModes(.crane))) return "repl.modes is not the ReleaseSafe release build";
-    if (!std.mem.startsWith(u8, cpu, "target_cpu=")) return "repl.modes has no target_cpu line";
-    const os = targetOs(cpu["target_cpu=".len..]) orelse return "repl.modes is not built for apple_m1 (macOS) or x86_64 (Linux's -Dcpu=baseline)";
+    const optimize = lines.next() orelse return "the modes file is empty";
+    const cpu = lines.next() orelse return "the modes file has no target_cpu line";
+    if (lines.next() != null) return "the modes file has more than its two lines";
+    if (!std.mem.startsWith(u8, optimize, "optimize=") or !std.mem.eql(u8, optimize["optimize=".len..], engines.craneModes(.crane))) return "the modes file is not the ReleaseSafe release build's";
+    if (!std.mem.startsWith(u8, cpu, "target_cpu=")) return "the modes file has no target_cpu line";
+    const os = targetOs(cpu["target_cpu=".len..]) orelse return "the modes file's target is not apple_m1 (macOS) or x86_64 (Linux's -Dcpu=baseline)";
     const rest = cpu["target_cpu=".len + os.model().len ..];
     var i: usize = 0;
     while (i < rest.len) {
-        if (rest[i] != '+' and rest[i] != '-') return "repl.modes' target is not apple_m1 or x86_64 with features (a native build, or another model)";
+        if (rest[i] != '+' and rest[i] != '-') return "the modes file's target is not apple_m1 or x86_64 with features (a native build, or another model)";
         i += 1;
         const start = i;
         while (i < rest.len and (std.ascii.isLower(rest[i]) or std.ascii.isDigit(rest[i]) or rest[i] == '_')) i += 1;
-        if (i == start) return "repl.modes' target has an empty feature";
+        if (i == start) return "the modes file's target has an empty feature";
     }
     return null;
 }
 
-/// The files a console's SHA256SUMS must cover. Every other file it lists is
-/// checked too - a snapshot file beside a console from before GitHub #211.
-pub const console_files = [_][]const u8{ "repl", "repl.modes" };
+/// The files a console's SHA256SUMS must cover: the crane binary and its
+/// modes (GitHub #549, the binary that ships is the one timed). Every other
+/// file it lists is checked too - a snapshot file beside a console from
+/// before GitHub #211. This line is the marker tmp/remote's scripts read
+/// (`git show <commit>:tools/perf_bench/window.zig`, a line starting
+/// `pub const console_files = ` that names "crane.modes"): a commit whose
+/// line names it times the crane, and its consoles are frozen as the crane;
+/// an older commit's, as the retired console ([ruling norepl1-4]).
+pub const console_files = [_][]const u8{ "crane", "crane.modes" };
+
+/// A console frozen before GitHub #549: the retired console's files, read
+/// and launched as it was timed (an earlier round's control, the day
+/// before's console in the first round after the change, the instrument
+/// step's base: [ruling norepl1-1] Q4).
+pub const retired_console_files = [_][]const u8{ "repl", "repl.modes" };
 
 /// What a checked console dir is.
 pub const Console = struct {
     dir: []const u8,
     commit: []const u8,
-    repl_sha256: []const u8,
+    /// Its binary's file name: `crane`, or `repl` in a console frozen before
+    /// GitHub #549 (`retired_console_files`); the pins name it.
+    binary: []const u8 = "crane",
+    binary_sha256: []const u8,
     optimize: []const u8,
     target_cpu: []const u8,
     v8: []const u8,
@@ -469,9 +490,10 @@ pub fn Checked(comptime T: type) type {
 }
 
 /// `dir` as a window's side: its SHA256SUMS hold (every file listed matches,
-/// and repl and repl.modes are listed), its modes are
-/// the release build's for apple_m1, its BUILD_INFO names `commit` and a
-/// V8 whose version the console's bytes hold.
+/// and the crane and crane.modes are listed - or, in a dir frozen before
+/// GitHub #549, the retired console's repl and repl.modes), its modes are
+/// the release build's for apple_m1 or x86_64, its BUILD_INFO names `commit`
+/// and a V8 whose version the binary's bytes hold.
 pub fn checkConsole(arena: Allocator, io: Io, dir: []const u8, commit: []const u8) !Checked(Console) {
     const bad = struct {
         fn f(a: Allocator, comptime fmt: []const u8, args: anytype) !Checked(Console) {
@@ -487,30 +509,39 @@ pub fn checkConsole(arena: Allocator, io: Io, dir: []const u8, commit: []const u
     }.f;
     const sums_text = read(arena, io, dir, "SHA256SUMS") orelse return bad(arena, "{s}/SHA256SUMS missing", .{dir});
     const sums = parseSums(arena, sums_text) catch return bad(arena, "{s}/SHA256SUMS: a line is not \"<sha256>  <file>\"", .{dir});
-    for (console_files) |need| {
-        for (sums) |s| {
-            if (std.mem.eql(u8, s.file, need)) break;
-        } else return bad(arena, "{s}/SHA256SUMS does not cover {s}", .{ dir, need });
+    // The crane's files, or a retired console's where the dir lists repl and
+    // no crane: a dir frozen before GitHub #549.
+    const listed = struct {
+        fn f(all: []const common.SumLine, name: []const u8) bool {
+            for (all) |s| if (std.mem.eql(u8, s.file, name)) return true;
+            return false;
+        }
+    }.f;
+    const files: []const []const u8 = if (!listed(sums, console_files[0]) and listed(sums, retired_console_files[0])) &retired_console_files else &console_files;
+    const binary = files[0];
+    const modes_file = files[1];
+    for (files) |need| {
+        if (!listed(sums, need)) return bad(arena, "{s}/SHA256SUMS does not cover {s}", .{ dir, need });
     }
-    var repl_sha: []const u8 = "";
+    var binary_sha: []const u8 = "";
     for (sums) |s| {
         const p = try std.fs.path.join(arena, &.{ dir, s.file });
         var hex: [64]u8 = undefined;
         engines.sha256File(io, p, &hex) catch |err| return bad(arena, "{s}: {t}", .{ p, err });
         if (!std.mem.eql(u8, &hex, s.sha256)) return bad(arena, "{s} does not match its SHA256SUMS (sha256 {s}, listed {s})", .{ p, &hex, s.sha256 });
-        if (std.mem.eql(u8, s.file, "repl")) repl_sha = try arena.dupe(u8, &hex);
+        if (std.mem.eql(u8, s.file, binary)) binary_sha = try arena.dupe(u8, &hex);
     }
-    const modes = read(arena, io, dir, "repl.modes") orelse return bad(arena, "{s}/repl.modes unreadable", .{dir});
-    if (modesProblem(modes)) |p| return bad(arena, "{s}: {s}: {s}", .{ dir, p, std.mem.trim(u8, modes, "\n") });
+    const modes = read(arena, io, dir, modes_file) orelse return bad(arena, "{s}/{s} unreadable", .{ dir, modes_file });
+    if (modesProblem(modes)) |p| return bad(arena, "{s}/{s}: {s}: {s}", .{ dir, modes_file, p, std.mem.trim(u8, modes, "\n") });
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, modes, "\n"), '\n');
     const optimize = lines.next().?["optimize=".len..];
     const target_cpu = lines.next().?["target_cpu=".len..];
     const info = read(arena, io, dir, "BUILD_INFO") orelse return bad(arena, "{s}/BUILD_INFO missing: what the console was built from is not said", .{dir});
     if (!mentionsCommit(info, commit)) return bad(arena, "{s}/BUILD_INFO does not name commit {s}: {s}", .{ dir, commit, std.mem.trim(u8, info, "\n") });
     const v8 = v8Of(info) orelse return bad(arena, "{s}/BUILD_INFO names no v8=<version>", .{dir});
-    const repl_path = try std.fs.path.join(arena, &.{ dir, "repl" });
-    if (!(fileContains(arena, io, repl_path, v8) catch false)) return bad(arena, "{s} does not hold the string {s}: not that V8", .{ repl_path, v8 });
-    return .{ .ok = .{ .dir = dir, .commit = commit, .repl_sha256 = repl_sha, .optimize = optimize, .target_cpu = target_cpu, .v8 = v8, .build_info = std.mem.trim(u8, info, " \t\r\n"), .os = targetOs(target_cpu).?, .files = sums } };
+    const binary_path = try std.fs.path.join(arena, &.{ dir, binary });
+    if (!(fileContains(arena, io, binary_path, v8) catch false)) return bad(arena, "{s} does not hold the string {s}: not that V8", .{ binary_path, v8 });
+    return .{ .ok = .{ .dir = dir, .commit = commit, .binary = binary, .binary_sha256 = binary_sha, .optimize = optimize, .target_cpu = target_cpu, .v8 = v8, .build_info = std.mem.trim(u8, info, " \t\r\n"), .os = targetOs(target_cpu).?, .files = sums } };
 }
 
 /// Whether the file at `path` holds `needle` (read in pieces that overlap
@@ -549,7 +580,7 @@ pub const PairOptions = struct {
 /// `pairProblem` with the window's pairing options. `--same-console`
 /// (lane build435, [ruling build435-7]): two commits whose console bytes are
 /// one - every file of the two SHA256SUMS but the harness (perf_bench) listed
-/// on both sides with one sha256, the repl, repl.modes and a snapshot - which a
+/// on both sides with one sha256, the binary, its modes and a snapshot - which a
 /// change that touches no console byte makes (an instrument-only change: its
 /// diff touches tools/perf_bench or the build of perf_bench alone). The pair
 /// then measures the harness, which drives both sides; any console byte that
@@ -562,7 +593,7 @@ pub fn pairCheck(arena: Allocator, tip: Console, base: Console, o: PairOptions) 
     // The host and toolchain rules hold as for any pair; only the "one
     // binary" refusal is what this pair is for.
     var t = tip;
-    t.repl_sha256 = "same-console: the tip's repl";
+    t.binary_sha256 = "same-console: the tip's binary";
     return pairProblem(arena, t, base, false);
 }
 
@@ -570,8 +601,11 @@ pub fn pairCheck(arena: Allocator, tip: Console, base: Console, o: PairOptions) 
 /// line said it (`--same-console`'s own check line).
 pub fn pairKindNote(arena: Allocator, tip: Console, base: Console, same_commit: bool, same_console: bool) Allocator.Error!?[]const u8 {
     if (same_console) return null;
-    if (same_commit) return try std.fmt.allocPrint(arena, "check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) "one repl binary" else "two builds of it" });
-    return "check: two different repl binaries";
+    // The instrument step ([ruling norepl1-1] Q8): one commit's retired
+    // console against its crane - the change of what the suite times.
+    if (same_commit and !std.mem.eql(u8, tip.binary, base.binary)) return try std.fmt.allocPrint(arena, "check: --same-commit: an INSTRUMENT STEP, {s}'s {s} against its {s} (GitHub #549): its rows are the change of the program the suite times, never a change of Crane", .{ tip.commit, base.binary, tip.binary });
+    if (same_commit) return try std.fmt.allocPrint(arena, "check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.binary_sha256, base.binary_sha256)) try std.fmt.allocPrint(arena, "one {s} binary", .{tip.binary}) else "two builds of it" });
+    return try std.fmt.allocPrint(arena, "check: two different {s} binaries", .{tip.binary});
 }
 
 /// Why `tip` and `base` are not one console's bytes, or null: every file
@@ -588,7 +622,7 @@ pub fn sameConsoleProblem(arena: Allocator, tip: Console, base: Console) Allocat
             break;
         } else return try std.fmt.allocPrint(arena, "--same-console, but {s} lists {s} and {s} does not: one console's bytes are the same files on both sides", .{ side[0].dir, f.file, side[2] });
     };
-    if (!std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) return try std.fmt.allocPrint(arena, "--same-console, but the repl differs: {s} against {s}", .{ tip.repl_sha256, base.repl_sha256 });
+    if (!std.mem.eql(u8, tip.binary_sha256, base.binary_sha256)) return try std.fmt.allocPrint(arena, "--same-console, but the {s} differs: {s} against {s}", .{ tip.binary, tip.binary_sha256, base.binary_sha256 });
     return null;
 }
 
@@ -606,13 +640,23 @@ pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: b
         return try std.fmt.allocPrint(arena, "the tip was built with toolchain {s} (on {s}) and the base with {s} (on {s}): two toolchains are two build environments, never one pair (two layouts)", .{ tt.?, hostOf(tip.build_info) orelse "?", bt.?, hostOf(base.build_info) orelse "?" });
     if (hostOf(tip.build_info)) |th| if (hostOf(base.build_info)) |bh| if (!sameHost(th, bh) and (tt == null or bt == null))
         return try std.fmt.allocPrint(arena, "the tip was built on {s} and the base on {s}: a pair's consoles are built on one host, never two hosts (two layouts), unless both BUILD_INFOs name one toolchain= (the {s} names none)", .{ th, bh, if (tt == null and bt == null) "two" else if (tt == null) "tip" else "base" });
+    // Two builds of one program ([ruling norepl1-1] Q8): the retired console
+    // against the crane measures the change of program - the instrument
+    // step, one commit's window - and a pair of two commits across it would
+    // read that step as the change's cost.
+    if (!std.mem.eql(u8, tip.binary, base.binary) and !same_commit) return try std.fmt.allocPrint(arena, "the base is {s} and the tip {s}: a pair across GitHub #549's change of the program the suite times (the retired console before, the crane after) reads that change as the tip's cost - pair two builds of one program (a base frozen from a commit whose perf_bench times what the tip's does: costbase.sh, console-store.sh), or measure the step itself at one commit with --same-commit", .{ programName(base.binary), programName(tip.binary) });
     if (same_commit) {
         if (!sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "--same-commit, but the tip ({s}) and the base ({s}) are two commits: a base-vs-base pair is one commit against itself", .{ tip.commit, base.commit });
         return null;
     }
-    if (std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) return try std.fmt.allocPrint(arena, "the tip and the base are one binary (sha256 {s}): the pair compares nothing", .{tip.repl_sha256});
+    if (std.mem.eql(u8, tip.binary_sha256, base.binary_sha256)) return try std.fmt.allocPrint(arena, "the tip and the base are one binary (sha256 {s}): the pair compares nothing", .{tip.binary_sha256});
     if (sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "the tip and the base are one commit ({s})", .{tip.commit});
     return null;
+}
+
+/// How a pair's refusal names a console's program.
+fn programName(binary: []const u8) []const u8 {
+    return if (std.mem.eql(u8, binary, "repl")) "the retired console (repl)" else "the crane";
 }
 
 /// A pin of a checked console, as the window writes it.
@@ -645,11 +689,11 @@ fn pinTextPlain(arena: Allocator, name: engines.Name, c: Console, installed: []c
         \\optimize={s}
         \\target_cpu={s}
         \\v8={s} static
-        \\binary={s}/repl
+        \\binary={s}/{s}
         \\sha256={s}
         \\installed={s}
         \\
-    , .{ @tagName(name), c.commit, c.commit, c.os.cpuFlag(), c.build_info[0..@min(c.build_info.len, 200)], c.optimize, c.target_cpu, c.v8, c.dir, c.repl_sha256, installed });
+    , .{ @tagName(name), c.commit, c.commit, c.os.cpuFlag(), c.build_info[0..@min(c.build_info.len, 200)], c.optimize, c.target_cpu, c.v8, c.dir, c.binary, c.binary_sha256, installed });
 }
 
 /// The mirror's tree.head against the measured tip: null when they are one
@@ -1110,7 +1154,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         }
         if (opts.verdict == .full) if (try copyNote(arena, base.?, host_name)) |n| w.say("{s}", .{n});
         if (try pairCheck(arena, tip, base.?, .{ .same_commit = opts.same_commit, .same_console = opts.same_console })) |p| return input(&w, "{s}", .{p});
-        if (opts.same_console) w.say("check: --same-console: the tip ({s}) and the base ({s}) are ONE console's bytes (repl {s}): this pair measures the harness - the tip's perf_bench drives both - never the console", .{ tip.commit, base.?.commit, tip.repl_sha256 });
+        if (opts.same_console) w.say("check: --same-console: the tip ({s}) and the base ({s}) are ONE console's bytes ({s} {s}): this pair measures the harness - the tip's perf_bench drives both - never the console", .{ tip.commit, base.?.commit, tip.binary, tip.binary_sha256 });
         if (opts.verdict == .instructions) if (hostOf(tip.build_info)) |built| if (!sameHost(built, host_name))
             w.say("check: both consoles were built on {s} and are timed on {s}: byte copies of that build (their SHA256SUMS hold here)", .{ built, host_name });
         if (try pairKindNote(arena, tip, base.?, opts.same_commit, opts.same_console)) |n| w.say("{s}", .{n});
@@ -2303,15 +2347,15 @@ test "a console dir: its sums, its modes and its BUILD_INFO are checked, and the
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const safe = "optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc\ntarget_cpu=apple_m1-fuse_aes\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "repl", .data = "\x7fELF...V8 15.7.112.43..." });
-    try tmp.dir.writeFile(io, .{ .sub_path = "repl.modes", .data = safe });
+    try tmp.dir.writeFile(io, .{ .sub_path = "crane", .data = "\x7fELF...V8 15.7.112.43..." });
+    try tmp.dir.writeFile(io, .{ .sub_path = "crane.modes", .data = safe });
     // A console from before GitHub #211 kept its snapshot beside it; its
     // sums cover the file, and the file is checked like the rest.
     try tmp.dir.writeFile(io, .{ .sub_path = "old_snapshot.bin", .data = "snapshot" });
     try tmp.dir.writeFile(io, .{ .sub_path = "BUILD_INFO", .data = "host=chat zig=0.17.1 v8=15.7.112.43 tree=lane/tool1 635d7dfd6\n" });
     const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
     var sums: Io.Writer.Allocating = .init(a);
-    for (console_files ++ [_][]const u8{"old_snapshot.bin"}) |f| {
+    for ([_][]const u8{ "crane", "crane.modes", "old_snapshot.bin" }) |f| {
         var hex: [64]u8 = undefined;
         try engines.sha256File(io, try std.fs.path.join(a, &.{ dir, f }), &hex);
         try sums.writer.print("{s}  {s}\n", .{ &hex, f });
@@ -2322,10 +2366,14 @@ test "a console dir: its sums, its modes and its BUILD_INFO are checked, and the
     try testing.expectEqualStrings("15.7.112.43", ok.v8);
     try testing.expectEqualStrings("apple_m1-fuse_aes", ok.target_cpu);
     try testing.expectEqualStrings("root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc", ok.optimize);
+    // The browser's own binary (GitHub #549).
+    try testing.expectEqualStrings("crane", ok.binary);
     // The pin it makes is one perf_bench reads as a Crane release build.
     const pin = try engines.parsePin(a, try pinText(a, .crane, ok, "20261124T220000Z", null));
     try testing.expectEqualStrings("635d7dfd6", pin.commit.?);
-    try testing.expectEqualStrings(ok.repl_sha256, pin.sha256);
+    try testing.expectEqualStrings(try std.fs.path.join(a, &.{ dir, "crane" }), pin.binary);
+    try testing.expectEqual(engines.CraneBinary.crane, engines.craneBinaryOf(pin.binary));
+    try testing.expectEqualStrings(ok.binary_sha256, pin.sha256);
     try testing.expect(pin.args == null);
     // --tip-args: the tip's pin runs its console with more flags.
     const profile_pin = try engines.parsePin(a, try pinText(a, .crane, ok, "20261124T220000Z", "--renderer-process-limit=2"));
@@ -2339,29 +2387,104 @@ test "a console dir: its sums, its modes and its BUILD_INFO are checked, and the
     // A file changed after it was frozen.
     try tmp.dir.writeFile(io, .{ .sub_path = "old_snapshot.bin", .data = "another snapshot" });
     try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not match its SHA256SUMS") != null);
-    // Sums that leave out repl.modes.
+    // Sums that leave out crane.modes.
+    try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = sums.written()[0 .. 64 + 2 + "crane".len + 1] });
+    try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not cover crane.modes") != null);
+    // Sums that list no binary at all.
+    try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = "" });
+    try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not cover crane") != null);
+}
+
+test "a console dir frozen before GitHub #549: the retired console, repl and repl.modes, is still read, and its pin names repl ([ruling norepl1-1] Q4)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const safe = "optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc\ntarget_cpu=x86_64+sse4_2\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "repl", .data = "\x7fELF...V8 15.7.112.43..." });
+    try tmp.dir.writeFile(io, .{ .sub_path = "repl.modes", .data = safe });
+    try tmp.dir.writeFile(io, .{ .sub_path = "BUILD_INFO", .data = "host=linux-2 built_on=linux-2 v8=15.7.112.43 commit=9e612343f15 tree=main\n" });
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var sums: Io.Writer.Allocating = .init(a);
+    for (retired_console_files) |f| {
+        var hex: [64]u8 = undefined;
+        try engines.sha256File(io, try std.fs.path.join(a, &.{ dir, f }), &hex);
+        try sums.writer.print("{s}  {s}\n", .{ &hex, f });
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = sums.written() });
+    const ok = (try checkConsole(a, io, dir, "9e612343f15")).ok;
+    try testing.expectEqualStrings("repl", ok.binary);
+    try testing.expectEqual(TimingOs.linux, ok.os);
+    const pin = try engines.parsePin(a, try pinText(a, .crane_base, ok, "20261217T060000Z", null));
+    try testing.expectEqualStrings(try std.fs.path.join(a, &.{ dir, "repl" }), pin.binary);
+    try testing.expectEqualStrings(ok.binary_sha256, pin.sha256);
+    // Launched as it was timed: the console's command line.
+    try testing.expectEqual(engines.CraneBinary.repl, engines.craneBinaryOf(pin.binary));
+    // Its modes file is its own: sums leaving out repl.modes are refused.
     try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = sums.written()[0 .. 64 + 2 + "repl".len + 1] });
-    try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not cover repl.modes") != null);
+    try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "9e612343f15")).problem, "does not cover repl.modes") != null);
+}
+
+test "the files a console is frozen with are the crane's, and their line is what tmp/remote's scripts read to know what a commit's perf_bench times" {
+    // costbase.sh, daily-cost.sh, daily-linux.sh, safari-weekly.sh and
+    // console-store.sh build and freeze the binary a commit's perf_bench
+    // times ([ruling norepl1-4]): the crane where this line names
+    // crane.modes, the retired console before (`git show <commit>:
+    // tools/perf_bench/window.zig`). Keep it one line, its name first.
+    try testing.expectEqual(@as(usize, 2), console_files.len);
+    try testing.expectEqualStrings("crane", console_files[0]);
+    try testing.expectEqualStrings("crane.modes", console_files[1]);
+    const source = @embedFile("window.zig");
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    var marked: usize = 0;
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "pub const console_files = ")) continue;
+        try testing.expect(std.mem.indexOf(u8, line, "\"crane.modes\"") != null);
+        marked += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), marked);
+    try testing.expectEqualStrings("repl", retired_console_files[0]);
+    try testing.expectEqualStrings("repl.modes", retired_console_files[1]);
 }
 
 test "a pair: two commits and two binaries; --same-commit is a base-vs-base pair, of one commit only (main, 2026-11-29, lane gatefix2)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
-    const tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .binary_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .binary_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
     try testing.expect((try pairProblem(a, tip, base, false)) == null);
     // Without the flag, one binary or one commit compares nothing.
     try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, base, base, false)).?, "one binary") != null);
     var rebuilt = base;
     rebuilt.dir = "/b/main-1-again";
-    rebuilt.repl_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    rebuilt.binary_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, rebuilt, base, false)).?, "one commit") != null);
     // With it: the base against itself, or another build of its commit.
     try testing.expect((try pairProblem(a, base, base, true)) == null);
     try testing.expect((try pairProblem(a, rebuilt, base, true)) == null);
     // The flag says what the pair is: two commits are no base-vs-base pair.
     try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, true)).?, "--same-commit") != null);
+    // A pair across GitHub #549's change of program - the retired console
+    // against the crane - measures the program, never a change: refused...
+    var retired = base;
+    retired.binary = "repl";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, retired, false)).?, "the retired console") != null);
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, retired, tip, false)).?, "the retired console") != null);
+    // ... but at one commit it is the instrument step's window ([ruling
+    // norepl1-1] Q8), and the window says so.
+    var step_tip = rebuilt;
+    step_tip.binary = "crane";
+    try testing.expect((try pairProblem(a, step_tip, retired, true)) == null);
+    const note = (try pairKindNote(a, step_tip, retired, true, false)).?;
+    try testing.expect(std.mem.indexOf(u8, note, "INSTRUMENT STEP") != null);
+    try testing.expect(std.mem.indexOf(u8, note, "BASE-VS-BASE") == null);
+    // Two retired consoles still pair, as they always did.
+    var retired_tip = tip;
+    retired_tip.binary = "repl";
+    try testing.expect((try pairProblem(a, retired_tip, retired, false)) == null);
 }
 
 test "a file holds a string across the reader's pieces" {
@@ -2415,7 +2538,7 @@ fn countRecord(name: engines.Name, workload: []const u8, run_index: u32, status:
         .round = 10,
         .time = "2026-11-24T22:00:00Z",
         .host = .{ .name = "chat", .os = "macOS", .arch = "aarch64", .cpu = "M4 Pro", .cores = 14, .memory_bytes = 1 },
-        .engine = .{ .name = name, .version = "v", .build = "release", .binary = "/b/repl", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
+        .engine = .{ .name = name, .version = "v", .build = "release", .binary = "/b/crane", .binary_sha256 = "abababababababababababababababababababababababababababababababab", .flags = &.{} },
         .page = "workloads/observers.html",
         .workload = workload,
         .kind = .timed,
@@ -2430,7 +2553,7 @@ test "a pass's records against runs x workloads x consoles: hard1's re-queued wi
     const a = arena.allocator();
     const workloads = [_][]const u8{ "observers.mutation-construct", "observers.resize-construct" };
     const names = [_]engines.Name{ .crane, .crane_base };
-    const sides = [_]engines.Pin{ testPin(.crane, "/b/repl"), testPin(.crane_base, "/b/repl") };
+    const sides = [_]engines.Pin{ testPin(.crane, "/b/crane"), testPin(.crane_base, "/b/crane") };
     var records: std.ArrayList(journal.Record) = .empty;
     for (0..3) |r| for (names) |s| {
         for (workloads) |wl| try records.append(a, countRecord(s, wl, @intCast(r), .ok));
@@ -2652,7 +2775,7 @@ test "a member's journal: the base's records and its own tip's, byte for byte - 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const pins = [_]engines.Pin{ testPin(.crane_base, "/b/repl"), testPin(.crane, "/t1/repl"), testPin(.crane, "/t2/repl") };
+    const pins = [_]engines.Pin{ testPin(.crane_base, "/b/crane"), testPin(.crane, "/t1/crane"), testPin(.crane, "/t2/crane") };
     var text: Io.Writer.Allocating = .init(a);
     for (0..2) |run_index| for ([_]usize{ 0, 2, 1 }) |p| {
         var r = try pressureRecord(a, pins[p].name, "workloads/tree.html", "dom.build-tree", @intCast(run_index), 30 << 20, 60 << 20);
@@ -2669,7 +2792,7 @@ test "a member's journal: the base's records and its own tip's, byte for byte - 
     var failure: journal.Failure = .{};
     const records = try journal.parseJournal(a, own, &failure);
     try testing.expectEqual(@as(usize, 4), records.len);
-    for (records) |r| try testing.expect(!std.mem.eql(u8, r.engine.binary, "/t2/repl"));
+    for (records) |r| try testing.expect(!std.mem.eql(u8, r.engine.binary, "/t2/crane"));
     // Each line as the shared pass wrote it.
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, own, "\n"), '\n');
     while (lines.next()) |l| try testing.expect(std.mem.indexOf(u8, text.written(), l) != null);
@@ -2719,9 +2842,9 @@ test "the instrument: the pages served and the tool, in path order; one changed 
     try testing.expect(!std.mem.eql(u8, &h1, &(try instrumentHash(testing.allocator, io, m2))));
 }
 
-/// A frozen console dir in `tmp` at `sub`: its repl names V8 15.7.112.43;
+/// A frozen console dir in `tmp` at `sub`: its crane names V8 15.7.112.43;
 /// its SHA256SUMS hold. Its absolute path.
-fn makeConsole(a: Allocator, tmp: *testing.TmpDir, sub: []const u8, commit: []const u8, repl: []const u8) ![]const u8 {
+fn makeConsole(a: Allocator, tmp: *testing.TmpDir, sub: []const u8, commit: []const u8, binary: []const u8) ![]const u8 {
     const io = testing.io;
     try tmp.dir.createDirPath(io, sub);
     const safe = "optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc\ntarget_cpu=apple_m1-fuse_aes\n";
@@ -2730,8 +2853,8 @@ fn makeConsole(a: Allocator, tmp: *testing.TmpDir, sub: []const u8, commit: []co
             return std.fs.path.join(al, &.{ d, n });
         }
     }.f;
-    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "repl"), .data = repl });
-    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "repl.modes"), .data = safe });
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "crane"), .data = binary });
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "crane.modes"), .data = safe });
     try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "BUILD_INFO"), .data = try std.fmt.allocPrint(a, "host=chat zig=0.17.1 v8=15.7.112.43 tree=lane/x {s}\n", .{commit}) });
     const dir = try tmp.dir.realPathFileAlloc(io, sub, a);
     var sums: Io.Writer.Allocating = .init(a);
@@ -2751,14 +2874,14 @@ test "the plan: the head's base and every member checked against the head - each
     const a = arena.allocator();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    const base = try makeConsole(a, &tmp, "head-bins/main-0d3ce3b39", "0d3ce3b39", "repl of main V8 15.7.112.43");
+    const base = try makeConsole(a, &tmp, "head-bins/main-0d3ce3b39", "0d3ce3b39", "crane of main V8 15.7.112.43");
     const root = try tmp.dir.realPathFileAlloc(io, ".", a);
     // Six lanes' mirrors, all with one instrument but `odd`'s.
     const owners = [_][]const u8{ "head", "lane2", "lane3", "odd", "lane5", "lane6", "lane7" };
     var text: std.ArrayList(u8) = .empty;
     for (owners, 0..) |o, i| {
         const commit = try std.fmt.allocPrint(a, "{d}{d}{d}{d}{d}{d}{d}aa", .{ i, i, i, i, i, i, i });
-        const tip = try makeConsole(a, &tmp, try std.fmt.allocPrint(a, "{s}-bins/tip", .{o}), commit, try std.fmt.allocPrint(a, "repl of {s} V8 15.7.112.43", .{o}));
+        const tip = try makeConsole(a, &tmp, try std.fmt.allocPrint(a, "{s}-bins/tip", .{o}), commit, try std.fmt.allocPrint(a, "crane of {s} V8 15.7.112.43", .{o}));
         try tmp.dir.createDirPath(io, try std.fmt.allocPrint(a, "{s}/tests/perf", .{o}));
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/tests/perf/suite.json", .{o}), .data = if (std.mem.eql(u8, o, "odd")) "{\"odd\":1}" else "{}" });
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/tree.head", .{o}), .data = if (std.mem.eql(u8, o, "lane3")) "0123456789\n" else try std.fmt.allocPrint(a, "{s}\n", .{commit}) });
@@ -2806,8 +2929,8 @@ test "a member's WINDOW: the lines merge_gate reads (the tip's and the base's co
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const base: Console = .{ .dir = "/w/head-bins/main-0d3ce3b39", .commit = "0d3ce3b39", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
-    const tip: Console = .{ .dir = "/w/nt-bins/tip-b14b57373", .commit = "b14b57373", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const base: Console = .{ .dir = "/w/head-bins/main-0d3ce3b39", .commit = "0d3ce3b39", .binary_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const tip: Console = .{ .dir = "/w/nt-bins/tip-b14b57373", .commit = "b14b57373", .binary_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
     const j: Joined = .{ .member = .{ .owner = "netthread1-c", .mirror = "/w/netthread1-c", .opts = .{ .tip = tip.dir, .tip_commit = tip.commit, .base = "/w/nt-bins/main", .base_commit = "0d3ce3b39", .out = "/w/nt-bins/costpair-b14b57373" } }, .tip = tip, .tree_head = "/w/netthread1-c/.nt/tree.head", .stop_files = &.{} };
     const text = try memberWindowText(a, j, base, "D M C", "/w/head-bins/costgroup-1", 2, 1, "chat", &.{ "dom.build-tree", "load.news" });
     var tip_commit: []const u8 = "";
@@ -2867,7 +2990,7 @@ test "a shared pass's records counted per console: two tips of one engine, each 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const pins = [_]engines.Pin{ testPin(.crane_base, "/b/repl"), testPin(.crane, "/t1/repl"), testPin(.crane, "/t2/repl") };
+    const pins = [_]engines.Pin{ testPin(.crane_base, "/b/crane"), testPin(.crane, "/t1/crane"), testPin(.crane, "/t2/crane") };
     const workloads = [_][]const u8{"dom.build-tree"};
     var records: std.ArrayList(journal.Record) = .empty;
     for (0..2) |run_index| for (pins) |p| {
@@ -2882,7 +3005,7 @@ test "a shared pass's records counted per console: two tips of one engine, each 
     try testing.expectEqualStrings("crane-2 dom.build-tree run 1", short.first_missing);
     // A tip the window did not pin: another window's.
     var stray = records.items[1];
-    stray.engine.binary = "/t3/repl";
+    stray.engine.binary = "/t3/crane";
     try records.append(a, stray);
     try testing.expectEqual(@as(u32, 1), (try countRecords(a, records.items, &workloads, 2, &pins)).foreign);
 }
@@ -2920,7 +3043,7 @@ test "BUILD_INFO's host, and a console timed only on the host that built it" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var c: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 built 2026-12-01 v8=15.7.112.43 commit=1111111aa" };
+    var c: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .binary_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 built 2026-12-01 v8=15.7.112.43 commit=1111111aa" };
     try testing.expect((try consoleHostProblem(a, c, "macos-2")) == null);
     try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "macos-1")).?, "built on macos-2, timed on macos-1") != null);
     // A console frozen before the 2026-12-15 rename names the old name: the same machine.
@@ -2935,8 +3058,8 @@ test "a pair's two consoles are built on one host" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 v8=15.7.112.43 commit=1111111aa" };
-    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 v8=15.7.112.43 commit=2222222bb" };
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .binary_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 v8=15.7.112.43 commit=1111111aa" };
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .binary_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 v8=15.7.112.43 commit=2222222bb" };
     try testing.expect((try pairProblem(a, tip, base, false)) == null);
     // The tip frozen before the 2026-12-15 rename, under the same machine's old name: one host.
     tip.build_info = "host=chat3 v8=15.7.112.43 commit=2222222bb";
@@ -2961,7 +3084,7 @@ test "a byte copy is timed on the host it was copied to: BUILD_INFO names copied
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var c: Console = .{ .dir = "/b/tip-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 built_on=macos-2 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-1 from=macos-2 copied_at=2026-12-14T02:10:00Z" };
+    var c: Console = .{ .dir = "/b/tip-1", .commit = "1111111aa", .binary_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=macos-2 built_on=macos-2 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa\ncopied_to=macos-1 from=macos-2 copied_at=2026-12-14T02:10:00Z" };
     // Timed where it was built, and where it was copied to.
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-2"));
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblem(a, c, "macos-1"));
@@ -2996,28 +3119,28 @@ test "--same-console: a two-commit pair whose console bytes are one measures the
     const pb_tip = "3333333333333333333333333333333333333333333333333333333333333333";
     const pb_base = "4444444444444444444444444444444444444444444444444444444444444444";
     const snap = "5555555555555555555555555555555555555555555555555555555555555555";
-    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = r, .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=server2 commit=2222222bb", .os = .linux, .files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = pb_tip, .file = "perf_bench" } } };
-    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = r, .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=server2 commit=1111111aa", .os = .linux, .files = &.{ .{ .sha256 = pb_base, .file = "perf_bench" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = r, .file = "repl" } } };
-    // Without the option, one repl binary under two commits compares nothing.
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .binary_sha256 = r, .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=server2 commit=2222222bb", .os = .linux, .files = &.{ .{ .sha256 = r, .file = "crane" }, .{ .sha256 = m, .file = "crane.modes" }, .{ .sha256 = pb_tip, .file = "perf_bench" } } };
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .binary_sha256 = r, .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=server2 commit=1111111aa", .os = .linux, .files = &.{ .{ .sha256 = pb_base, .file = "perf_bench" }, .{ .sha256 = m, .file = "crane.modes" }, .{ .sha256 = r, .file = "crane" } } };
+    // Without the option, one crane binary under two commits compares nothing.
     try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, base, .{})).?, "one binary") != null);
     // With it: the console's bytes are one; the harness (perf_bench) may differ, which is what the pair measures.
     try testing.expectEqual(@as(?[]const u8, null), try pairCheck(a, tip, base, .{ .same_console = true }));
-    // Any console byte that differs is refused: repl.modes ...
+    // Any console byte that differs is refused: crane.modes ...
     var other_modes = base;
-    other_modes.files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = pb_tip, .file = "repl.modes" } };
-    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, other_modes, .{ .same_console = true })).?, "repl.modes") != null);
+    other_modes.files = &.{ .{ .sha256 = r, .file = "crane" }, .{ .sha256 = pb_tip, .file = "crane.modes" } };
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, other_modes, .{ .same_console = true })).?, "crane.modes") != null);
     // ... a snapshot one side has and the other has not, or two snapshots ...
     var with_snap = tip;
-    with_snap.files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = snap, .file = "whatwg_snapshot.bin" } };
+    with_snap.files = &.{ .{ .sha256 = r, .file = "crane" }, .{ .sha256 = m, .file = "crane.modes" }, .{ .sha256 = snap, .file = "whatwg_snapshot.bin" } };
     try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, with_snap, base, .{ .same_console = true })).?, "whatwg_snapshot.bin") != null);
     var with_snap2 = base;
-    with_snap2.files = &.{ .{ .sha256 = r, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" }, .{ .sha256 = pb_tip, .file = "whatwg_snapshot.bin" } };
+    with_snap2.files = &.{ .{ .sha256 = r, .file = "crane" }, .{ .sha256 = m, .file = "crane.modes" }, .{ .sha256 = pb_tip, .file = "whatwg_snapshot.bin" } };
     try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, with_snap, with_snap2, .{ .same_console = true })).?, "whatwg_snapshot.bin") != null);
-    // ... and the repl itself.
-    var other_repl = base;
-    other_repl.repl_sha256 = snap;
-    other_repl.files = &.{ .{ .sha256 = snap, .file = "repl" }, .{ .sha256 = m, .file = "repl.modes" } };
-    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, other_repl, .{ .same_console = true })).?, "repl") != null);
+    // ... and the crane itself.
+    var other_crane = base;
+    other_crane.binary_sha256 = snap;
+    other_crane.files = &.{ .{ .sha256 = snap, .file = "crane" }, .{ .sha256 = m, .file = "crane.modes" } };
+    try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, other_crane, .{ .same_console = true })).?, "crane") != null);
     // One commit is --same-commit's pair, not this one.
     tip.commit = "1111111aa";
     try testing.expect(std.mem.indexOf(u8, (try pairCheck(a, tip, base, .{ .same_console = true })).?, "--same-commit") != null);
@@ -3042,12 +3165,18 @@ test "the pair-kind line: two binaries, a base-vs-base pair, and nothing more fo
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "r", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .binary_sha256 = "r", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
     var base = tip;
     base.dir = "/b/main-1";
     base.commit = "1111111aa";
-    try testing.expectEqualStrings("check: two different repl binaries", (try pairKindNote(a, tip, base, false, false)).?);
-    try testing.expect(std.mem.indexOf(u8, (try pairKindNote(a, tip, tip, true, false)).?, "BASE-VS-BASE pair, 2222222bb against itself (one repl binary)") != null);
+    try testing.expectEqualStrings("check: two different crane binaries", (try pairKindNote(a, tip, base, false, false)).?);
+    try testing.expect(std.mem.indexOf(u8, (try pairKindNote(a, tip, tip, true, false)).?, "BASE-VS-BASE pair, 2222222bb against itself (one crane binary)") != null);
+    // Two retired consoles say what they are.
+    var old_tip = tip;
+    old_tip.binary = "repl";
+    var old_base = base;
+    old_base.binary = "repl";
+    try testing.expectEqualStrings("check: two different repl binaries", (try pairKindNote(a, old_tip, old_base, false, false)).?);
     // build435's pair (2026-12-14): the --same-console line, then "two different repl binaries" - which was false.
     try testing.expectEqual(@as(?[]const u8, null), try pairKindNote(a, tip, base, false, true));
 }
@@ -3056,8 +3185,8 @@ test "a pair's consoles from two hosts are one build environment when both name 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa" };
-    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat toolchain=0123456789abcdef v8=15.7.112.43 commit=2222222bb\ncopied_to=chat3 from=chat" };
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .binary_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 toolchain=0123456789abcdef v8=15.7.112.43 commit=1111111aa" };
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .binary_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat toolchain=0123456789abcdef v8=15.7.112.43 commit=2222222bb\ncopied_to=chat3 from=chat" };
     // chat and chat3 with one toolchain: one build environment.
     try testing.expectEqual(@as(?[]const u8, null), try pairProblem(a, tip, base, false));
     // Another toolchain (chat2's SDK 27.0, 2026-12-13): two.
@@ -3116,7 +3245,7 @@ test "an adaptive pass's extension counted over its own runs: runs 3 to 6, and a
     const a = arena.allocator();
     const workloads = [_][]const u8{ "dom.build-tree", "dom.clone-node" };
     const names = [_]engines.Name{ .crane, .crane_base };
-    const sides = [_]engines.Pin{ testPin(.crane, "/b/repl"), testPin(.crane_base, "/b/repl") };
+    const sides = [_]engines.Pin{ testPin(.crane, "/b/crane"), testPin(.crane_base, "/b/crane") };
     var records: std.ArrayList(journal.Record) = .empty;
     for (3..7) |r| for (names) |n| for (workloads) |w| try records.append(a, countRecord(n, w, @intCast(r), .ok));
     const c = try countRecordsFrom(a, records.items, &workloads, 3, 7, &sides);
@@ -3234,7 +3363,7 @@ test "an instruction verdict takes a console built on either Linux server and ti
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const built_s2: Console = .{ .dir = "/w/tip", .commit = "aaaaaaaaaa", .repl_sha256 = "x", .optimize = "o", .target_cpu = "x86_64", .v8 = "15", .build_info = "host=linux-2 v8=15 commit=aaaaaaaaaa", .os = .linux };
+    const built_s2: Console = .{ .dir = "/w/tip", .commit = "aaaaaaaaaa", .binary_sha256 = "x", .optimize = "o", .target_cpu = "x86_64", .v8 = "15", .build_info = "host=linux-2 v8=15 commit=aaaaaaaaaa", .os = .linux };
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, built_s2, "linux-1", .instructions));
     try testing.expectEqual(@as(?[]const u8, null), try consoleHostProblemFor(a, built_s2, "linux-2", .instructions));
     try testing.expect((try consoleHostProblemFor(a, built_s2, "linux-1", .full)) != null);
