@@ -211,6 +211,22 @@ fn installHooks() void {
     @import("Context.zig").installHooks();
     @import("html").platform_state.installHooks();
     @import("html").user_agent_override.installHooks();
+    // Fetch's opaque-response-safelist check parses with the agent's engine
+    // (fetch.algorithms.orb, step 15): src/dom hands it to each agent's
+    // fetches and never names the operation itself.
+    @import("dom").agent_fetches.installParseSteps(&parseTextAsScript);
+}
+
+/// engine.parseTextAsScript for `agent` (dom.agent_fetches.ParseSteps).
+fn parseTextAsScript(agent: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return engine.parseTextAsScript(@ptrCast(agent), source_text);
+}
+
+/// Whether Fetch's opaque-response-safelist check has the engine as its
+/// parser - what a started process installs, so its step 15 never takes the
+/// no-parser fallback in a Browser that ships (tests/browser pins it).
+pub fn hasOpaqueResponseParser() bool {
+    return @import("dom").agent_fetches.hasParseSteps();
 }
 
 /// The engine, started with the snapshot of the first candidate it takes
