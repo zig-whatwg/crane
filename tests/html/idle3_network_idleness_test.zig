@@ -125,6 +125,8 @@ fn Fixture(comptime Http: type) type {
         heard: Heard = .{},
         /// The commits `open` waits to have heard.
         want_commits: u32 = 0,
+        /// The count `expectInFlight` waits for.
+        want_in_flight: u32 = 0,
         proxy_buf: [64]u8 = undefined,
 
         fn start(routes: []const Http.Route) !*Self {
@@ -217,6 +219,20 @@ fn Fixture(comptime Http: type) type {
             return self.browser.networkRequestsInFlight(self.tab);
         }
 
+        /// Turn until the tab's document has exactly `n` fetches in flight,
+        /// once every fetch the test holds has reached the server: a top-level
+        /// document fetches its icon after its load (html.icon_loading), and
+        /// that fetch counts until it ends, on a loaded host later than the
+        /// test's next look.
+        fn expectInFlight(self: *Self, n: u32) !void {
+            self.want_in_flight = n;
+            try self.turnUntil("the count of fetches in flight", hasWanted);
+        }
+
+        fn hasWanted(self: *Self) anyerror!bool {
+            return self.inFlight() == self.want_in_flight;
+        }
+
         /// The tab's document went network-idle after `since_ns`: its last
         /// fetch ended then or later (the quiet's start), it is the document
         /// that loaded, network_almost_idle came no later, and nothing is in
@@ -264,7 +280,7 @@ test "a host listener with no DevTools hears network_idle for a page that fetche
     try f.awaitRequests("/first", 1);
     try f.awaitRequests("/second", 1);
     // The document's two fetches, and not the navigation's own request.
-    try testing.expectEqual(@as(u32, 2), f.inFlight());
+    try f.expectInFlight(2);
     try testing.expect(f.heard.idle == null);
     f.server.release("/first");
     try f.turnUntil("the first fetch ended", struct {
@@ -336,13 +352,13 @@ test "a fetch that fails ends its count once: the page still goes network-idle" 
     try f.open("http://idle3.test/page.html");
     try f.runInPage("startFailing()");
     try f.awaitRequests("/failing", 1);
-    try testing.expectEqual(@as(u32, 2), f.inFlight());
+    try f.expectInFlight(2);
     f.server.release("/failing");
     try f.turnUntil("the failing fetch settled", pageResultIsNot("pending"));
     const answer = try f.inPage("String(window.result)");
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("failed:TypeError", answer);
-    try testing.expectEqual(@as(u32, 1), f.inFlight());
+    try f.expectInFlight(1);
     const released = f.now();
     f.server.release("/busy");
     try f.expectIdleSince(released);
@@ -354,13 +370,13 @@ test "an aborted fetch ends its count once: the page still goes network-idle" {
     try f.open("http://idle3.test/page.html");
     try f.runInPage("startAborted()");
     try f.awaitRequests("/aborted", 1);
-    try testing.expectEqual(@as(u32, 2), f.inFlight());
+    try f.expectInFlight(2);
     try f.runInPage("abortIt()");
     try f.turnUntil("the aborted fetch settled", pageResultIsNot("pending"));
     const answer = try f.inPage("String(window.result)");
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("aborted:AbortError", answer);
-    try testing.expectEqual(@as(u32, 1), f.inFlight());
+    try f.expectInFlight(1);
     const released = f.now();
     f.server.release("/busy");
     try f.expectIdleSince(released);
@@ -410,7 +426,7 @@ test "a fetch served from the HTTP cache is counted and ends its count once: the
     try testing.expectEqualStrings("again:from the cache", answer);
     // The second came from the cache: the server answered one.
     try testing.expectEqual(@as(u32, 1), f.server.count("/cached"));
-    try testing.expectEqual(@as(u32, 1), f.inFlight());
+    try f.expectInFlight(1);
     const released = f.now();
     f.server.release();
     try f.expectIdleSince(released);
@@ -442,7 +458,7 @@ test "a frame's fetch is its own document's: removing the frame mid-fetch takes 
     const frame = f.heard.frames[0];
     try testing.expectEqual(@as(u32, 1), f.browser.networkRequestsInFlight(frame));
     // The page's own document has nothing in flight.
-    try testing.expectEqual(@as(u32, 0), f.inFlight());
+    try f.expectInFlight(0);
     try f.runInPage("document.querySelector('iframe').remove(); 'ok'");
     try f.turnUntil("the removed frame's count went", struct {
         fn done(self: *Fixture(module1)) anyerror!bool {
@@ -473,9 +489,9 @@ test "a keepalive fetch that outlives its document is not the next document's: t
     defer f.stop();
     try f.open("http://idle3.test/leaving.html");
     try f.awaitRequests("/keepalive", 1);
-    try testing.expectEqual(@as(u32, 1), f.inFlight());
+    try f.expectInFlight(1);
     try f.open("http://idle3.test/next.html");
-    try testing.expectEqual(@as(u32, 0), f.inFlight());
+    try f.expectInFlight(0);
     try f.expectIdleSince(0);
     // Still held: the new document's idleness never waited for it.
     try testing.expectEqual(@as(u32, 0), f.server.answered("/keepalive"));
