@@ -1986,6 +1986,10 @@ pub const EventLoop = struct {
         if (self.idleRequestsRunnable()) return true;
         // A fetch in flight will queue a task when it ends.
         if (self.fetches) |fetches| if (fetches.inFlight() > 0) return true;
+        // An armed timer - not a background or an unreferenced one, which
+        // keep no loop busy (runtime.native_timer: a document's network
+        // idleness check is unreferenced, so a loop run until idle is never
+        // held by it, and one that waits anyway wakes for it).
         if (self.timer_manager) |mgr| {
             if (mgr.getActiveTimerCount() > 0) return true;
         }

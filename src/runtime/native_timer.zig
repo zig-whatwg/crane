@@ -62,10 +62,26 @@
 //! `nextDeadlineNs`. A loop with only background timers armed is idle, does
 //! not wake for them, and does not move a virtual clock to them; when the
 //! loop turns for its own reasons after one's deadline, the poll fires it.
-//! There is no spec for this - it is libuv's unreferenced handle (uv_unref)
-//! and Node's `timeout.unref()`. A browser's task scheduler needs none: a
-//! browser never ends because its loop went idle, where Crane's hosts run a
-//! page until it has (Browser.runEventLoopBlocking).
+//! There is no spec for this. It goes further than libuv's unreferenced
+//! handle (uv_unref) and Node's `timeout.unref()`, which a loop that polls
+//! anyway still waits for (an unreferenced timer, below). A browser's task
+//! scheduler needs neither: a browser never ends because its loop went
+//! idle, where Crane's hosts run a page until it has
+//! (Browser.runEventLoopBlocking).
+//!
+//! ## Unreferenced timers
+//!
+//! An unreferenced timer (`setUnreferencedTimeout`) is engine work a host
+//! may be waiting for - a document's network idleness check, the network
+//! idle milestone 500 ms after its fetches went quiet
+//! (src/browser/network_idleness.zig; lane idle3, [ruling idle3-2]) - which
+//! must not hold a loop run until idle. It is in `heap` like any timer: a
+//! loop that waits anyway wakes for it (`getNextTimerDeadline`), a virtual
+//! clock moves to it (`nextDeadlineNs`), and it fires in firing order with
+//! the others. Only `getActiveTimerCount` - whether the loop is idle -
+//! leaves it out (`unreferenced`). That is libuv's uv_unref proper: an
+//! unreferenced timer keeps no loop alive, and a running loop's poll still
+//! times out at it (uv_backend_timeout reads every armed timer).
 //!
 //! ## Re-entrancy
 //!
@@ -281,6 +297,9 @@ const Entry = struct {
     /// A background timer (`setBackgroundTimeout`): in `background`, not
     /// `heap`.
     background: bool = false,
+    /// An unreferenced timer (`setUnreferencedTimeout`): in `heap`, and
+    /// counted in `NativeTimerManager.unreferenced`.
+    unreferenced: bool = false,
 };
 
 /// A binary min-heap of timers in firing order (`firesBefore`).
@@ -349,6 +368,9 @@ pub const NativeTimerManager = struct {
     /// comment): fired by a poll in firing order with `heap`'s, and read by
     /// nothing that decides whether the loop is idle or how long it waits.
     background: Heap = .empty,
+    /// How many of `heap`'s timers are unreferenced (the file's comment):
+    /// armed, waited for, and no pending work.
+    unreferenced: usize = 0,
     probe: Probe = .{},
     /// What every deadline is read against (`nowNs`): arming, polling, the
     /// next deadline and a suspension's remaining wait (`remainingMs`).
@@ -386,6 +408,7 @@ pub const NativeTimerManager = struct {
         var timers = self.timers;
         self.heap = .empty;
         self.background = .empty;
+        self.unreferenced = 0;
         self.timers = .empty;
         self.initialized = false;
         for (&heaps) |*heap| {
@@ -418,15 +441,30 @@ pub const NativeTimerManager = struct {
         return self.arm(ms, callback, user_data, drop, true);
     }
 
-    /// Schedule a one-shot unreferenced timer (TimerVTable.
-    /// setUnreferencedTimeout). TODO(idle3): armed as an ordinary timer
-    /// until the kind lands - the red step of its tests.
+    /// Schedule a one-shot unreferenced timer (the file's comment) that
+    /// owns `user_data` as `setTimeoutOwned`'s does. Returns 0 on failure,
+    /// and the caller still owns `user_data`.
     pub fn setUnreferencedTimeout(self: *Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: TimerDrop) TimerId {
-        return self.arm(ms, callback, user_data, drop, false);
+        return self.armKind(ms, callback, user_data, drop, .unreferenced);
     }
 
     fn arm(self: *Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: ?TimerDrop, background: bool) TimerId {
+        return self.armKind(ms, callback, user_data, drop, if (background) .background else .referenced);
+    }
+
+    /// What keeps a loop waiting for a timer and busy with it.
+    const Kind = enum {
+        /// Pending work, waited for: a page's timer.
+        referenced,
+        /// Waited for, no pending work (the file's comment).
+        unreferenced,
+        /// Neither (the file's comment).
+        background,
+    };
+
+    fn armKind(self: *Self, ms: u64, callback: TimerCallback, user_data: ?*anyopaque, drop: ?TimerDrop, kind: Kind) TimerId {
         if (!self.initialized) return 0;
+        const background = kind == .background;
 
         // Room in both first: a timer is in both or in neither.
         const heap = if (background) &self.background else &self.heap;
@@ -442,9 +480,11 @@ pub const NativeTimerManager = struct {
             .deadline_ns = self.nowNs() + @as(i128, @intCast(ms)) * std.time.ns_per_ms,
             .heap_index = undefined,
             .background = background,
+            .unreferenced = kind == .unreferenced,
         };
         self.timers.putAssumeCapacityNoClobber(id, entry);
         heapPushAssumeCapacity(heap, entry);
+        if (entry.unreferenced) self.unreferenced += 1;
 
         // Only consume the id once the timer is actually registered, so a failed
         // schedule does not burn one.
@@ -464,6 +504,7 @@ pub const NativeTimerManager = struct {
         const kv = self.timers.fetchRemove(id) orelse return false;
         const entry = kv.value;
         _ = heapRemove(self.heapOf(entry), entry.heap_index);
+        if (entry.unreferenced) self.unreferenced -= 1;
         self.allocator.destroy(entry);
         return true;
     }
@@ -516,6 +557,7 @@ pub const NativeTimerManager = struct {
             // reschedule under a new id.
             self.noteSlots(heapRemove(self.heapOf(entry), 0));
             _ = self.timers.remove(entry.id);
+            if (entry.unreferenced) self.unreferenced -= 1;
             self.allocator.destroy(entry);
 
             invoked = true;
@@ -717,17 +759,17 @@ pub const NativeTimerManager = struct {
     }
 
     /// The armed timers a loop is busy for: every one but the background
-    /// timers, which are not pending work (the file's comment).
+    /// and the unreferenced timers, which are not pending work (the file's
+    /// comment).
     pub fn getActiveTimerCount(self: *Self) usize {
         if (!self.initialized) return 0;
-        return self.heap.items.len;
+        return self.heap.items.len - self.unreferenced;
     }
 
-    /// The armed unreferenced timers. TODO(idle3): none until the kind
-    /// lands.
+    /// The armed unreferenced timers.
     pub fn getUnreferencedTimerCount(self: *Self) usize {
-        _ = self;
-        return 0;
+        if (!self.initialized) return 0;
+        return self.unreferenced;
     }
 
     /// The armed background timers.
@@ -747,6 +789,9 @@ pub const NativeTimerManager = struct {
     /// `heap_index`, none firing before its parent. For tests.
     pub fn isConsistent(self: *const Self) bool {
         if (self.heap.items.len + self.background.items.len != self.timers.count()) return false;
+        var unreferenced: usize = 0;
+        for (self.heap.items) |entry| unreferenced += @intFromBool(entry.unreferenced);
+        if (unreferenced != self.unreferenced) return false;
         for ([2]*const Heap{ &self.heap, &self.background }) |heap| {
             const items = heap.items;
             for (items, 0..) |entry, i| {
