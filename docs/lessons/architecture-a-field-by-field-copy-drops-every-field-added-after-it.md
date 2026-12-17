@@ -16,8 +16,9 @@ The "flake" was the first subtest passing only when the XHR finished before the 
 
 **Fix**:
 1. `setClient` copies the whole client (`var copy = client;`) and then replaces only what it owns: the strings the client lends for the call, and the cloned policy container.
-2. A comptime check over `std.meta.fields(RequestClient)` fails the build if a slice field is not on the owned list. A whole copy carries borrowed pointers safely, but a borrowed slice that the client lends only for the call would dangle.
+2. A comptime check over `@typeInfo(RequestClient).@"struct".field_names` and `.field_types` fails the build if a slice field is not on the owned list. A whole copy carries borrowed pointers safely, but a borrowed slice that the client lends only for the call would dangle. (In the pinned toolchain `std.meta.fields` is a compile error, "deprecated in favor of @typeInfo", and `Type.Struct` has no `fields` slice: read the type info the way the codebase already does, as `vtable_builder.zig` does.)
 3. The red tests pin the dropped fields: `setClient` keeps them, and `createRequest`'s request carries the document's route.
 4. The fix exposed a second question that the copy had hidden: a synchronous XHR now reaches Fetch step 11. That got its own ruling (a consumer that cannot wait leaves a pending preload in the map, docs/deviations.md).
+5. It was not the whole cause. With the route in place the file still failed 40 of 40: Fetch step 11 also ran after steps 12 and 14 had added headers ([the second lesson](spec-compliance-run-a-spec-steps-condition-where-the-spec-puts-it.md)).
 
 **Takeaway**: **Never copy a struct by listing its fields: copy the whole value and overwrite what you must own, with a comptime check for the kinds of field (slices, owned pointers) that a whole copy cannot carry. A "flake" whose failure count grows with load can be a deterministic miss plus a race in what the test reads; check whether the path runs at all before timing it.**
