@@ -33,7 +33,7 @@ const Run = struct {
 
 fn runDump(args: []const []const u8) !Run {
     var bad: []const u8 = "";
-    const options = try cli.parse(.crane, args, &bad);
+    const options = try cli.parse(args, &bad);
     var run: Run = .{ .code = 0, .out = .init(testing.allocator), .err = .init(testing.allocator) };
     errdefer run.deinit();
     run.code = try cli.runDump(testing.allocator, "crane", options, &run.out.writer, &run.err.writer);
@@ -42,10 +42,8 @@ fn runDump(args: []const []const u8) !Run {
 
 test "--html-markdown-alternate parses as a dump flag" {
     var bad: []const u8 = "";
-    for ([_]cli.Mode{ .crane, .repl }) |mode| {
-        try testing.expect((try cli.parse(mode, &.{ "--html-dump=markdown", "--html-markdown-alternate", "https://a.test/" }, &bad)).html_markdown_alternate);
-        try testing.expect(!(try cli.parse(mode, &.{ "--html-dump=markdown", "https://a.test/" }, &bad)).html_markdown_alternate);
-    }
+    try testing.expect((try cli.parse(&.{ "--html-dump=markdown", "--html-markdown-alternate", "https://a.test/" }, &bad)).html_markdown_alternate);
+    try testing.expect(!(try cli.parse(&.{ "--html-dump=markdown", "https://a.test/" }, &bad)).html_markdown_alternate);
 }
 
 test "--html-markdown-alternate prints the linked Markdown as served - text/markdown or text/plain - and otherwise converts the page" {

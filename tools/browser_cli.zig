@@ -1,22 +1,20 @@
-//! The command line of Crane's two front ends - the shipped CLI
-//! (tools/crane.zig) and the browser console (tools/repl.zig) - and what
-//! both do with it before their own work: ONE parser, one first window, one
-//! Browser configuration, one stdio MCP server. Both are the headless
-//! browser (AGENTS.md "No invented paths": the repl IS the browser, and so is
-//! the CLI), so a switch means the same in either, read by the same code;
-//! until lane rel2 each kept its own copy of all of it and they had drifted
-//! (the CLI took `--proxy <url>`, the console only `--proxy=<url>`; the CLI's
-//! first window navigated to an explicit about:blank, the console's did not).
+//! crane's command line (tools/crane.zig) and what crane does with it
+//! before its own work: the parser, the first window, the Browser's
+//! configuration, the stdio MCP server and the HTML engine's dumps. crane is
+//! the headless browser (AGENTS.md "No invented paths"), so a switch means
+//! here what it means to the browser it comes from. (The browser console
+//! shared this file with the CLI, a `Mode` of the parser each, until lane
+//! norepl1 retired it: GitHub #549. Lane rel2 had made their two copies of
+//! it one, after they drifted.)
 //!
-//! What a front end adds is its own (`Mode`): the CLI's default listeners
-//! (CDP on 9222, MCP on 9223) and --version; the console's --timeout,
-//! --wait-for-navigation, --profile and --memory-map. Every other
-//! switch is Chrome's (--remote-debugging-*, --user-data-dir, --proxy-server,
-//! --headless, --no-startup-window, ...), chrome-devtools-mcp's (--slim,
-//! --categoryNetworkMocks, --memoryDebugging, --workspace, ...: camelCase and
-//! kebab-case, as its yargs parser takes them) or Crane's (--mcp, --mcp-port,
-//! --user-agent, --ca-bundle, --check-leaks, ...), and both front ends take
-//! all of them.
+//! crane's own defaults are its listeners - CDP on 9222, MCP on 9223 - and a
+//! Chrome launcher's command line has no MCP listener (`isChromeLaunch`).
+//! Every switch is Chrome's (--remote-debugging-*, --user-data-dir,
+//! --proxy-server, --headless, --no-startup-window, ...),
+//! chrome-devtools-mcp's (--slim, --categoryNetworkMocks, --memoryDebugging,
+//! --workspace, ...: camelCase and kebab-case, as its yargs parser takes
+//! them) or Crane's (--mcp, --mcp-port, --user-agent, --ca-bundle,
+//! --check-leaks, --version, the dumps', ...).
 
 const std = @import("std");
 const browser_mod = @import("browser");
@@ -24,12 +22,9 @@ const Browser = browser_mod.Browser;
 const BrowserConfig = browser_mod.BrowserConfig;
 const devtools = @import("devtools");
 
-/// Which front end is parsing: its defaults and its own switches.
-pub const Mode = enum { crane, repl };
-
 pub const default_cdp_port: u16 = 9222;
 pub const default_mcp_port: u16 = 9223;
-/// How long the console waits for a load or an evaluation (`--timeout`).
+/// How long a dump waits for its pages (`--timeout`).
 pub const default_timeout_ms: u64 = 30_000;
 /// How many --workspace directories are taken.
 pub const max_filesystem_roots = 16;
@@ -166,12 +161,12 @@ pub const Options = struct {
     /// chrome-devtools-mcp's `--experimentalStructuredContent`.
     experimental_structured_content: bool = false,
 
-    // The CLI's own (Mode.crane).
+    // crane's own.
     /// `--version`, `-v`.
     version: bool = false,
 
     /// `--smoke-crash`: an intentional panic, to see the crash banner and
-    /// the crash log's entry. Both front ends keep a crash log (lane cli2).
+    /// the crash log's entry (lane cli2).
     smoke_crash: bool = false,
     /// `--smoke-crash=merged-checks` (queue 270): a crash in Zig's own
     /// safety checks, several in one function, which ReleaseSafe merges into
@@ -184,19 +179,11 @@ pub const Options = struct {
     /// not a switch for people.
     send_crash_report: bool = false,
 
-    // The console's own (Mode.repl).
-    /// `--timeout=<ms>`: how long a load or an evaluation is waited for.
+    /// `--timeout=<ms>`: how long a dump waits for its pages (a flag of the
+    /// dump's run, `dump_run_flag`).
     timeout_ms: u64 = default_timeout_ms,
-    /// `--wait-for-navigation`: on a terminal too, an input that leaves the
-    /// tab navigating holds the next prompt until it settles.
-    wait_for_navigation: bool = false,
-    /// `--profile=<dir>`, which the console refuses.
-    profile: ?[]const u8 = null,
-    /// `--memory-map`: the per-interface byte table and the 4-partition heap
-    /// summary, printed before exiting.
-    memory_map: bool = false,
 
-    // The HTML engine's dumps (GitHub #465): both front ends load the URL,
+    // The HTML engine's dumps (GitHub #465): crane loads the URL,
     // print the document in each format asked for and exit (`runDump`).
     /// `--html-dump=<format>[,<format>]` (html, markdown, links) and Chrome's
     /// headless `--dump-dom` (html), in the order given.
@@ -390,8 +377,8 @@ pub const OptionsError = error{
     NetworkIdleUnavailable,
 };
 
-/// What a front end prints for a command line `parse` refused, then the
-/// front end's `usage` (none for a refused flag).
+/// What crane prints for a command line `parse` refused, then its `usage`
+/// (none for a refused flag).
 /// --blockedUrlPattern / --allowedUrlPattern's checks, after `parse` (they
 /// build URLPatterns, which needs an allocator): the reference's refusal
 /// written to `w` and true, or false when the patterns are accepted.
@@ -401,7 +388,7 @@ pub const OptionsError = error{
 /// validateUrlPatterns (devtools.mcp.url_policy), and then yargs'
 /// conflicts check (CONFLICTING_ARGS, src/config/mcp-options.ts). The texts
 /// are the reference's, probed (wpt-results/lanes/mcp4/evidence/
-/// f2-probe-cli-ref.jsonl), after the console's "<program>: ".
+/// f2-probe-cli-ref.jsonl), after "<program>: ".
 pub fn writeUrlPatternError(allocator: std.mem.Allocator, w: *std.Io.Writer, program: []const u8, options: *const Options) !bool {
     if (!devtools.enabled) return false;
     const lists = [_]struct { flag: []const u8, patterns: []const []const u8 }{
@@ -793,10 +780,13 @@ fn parseViewport(text: []const u8) OptionsError!Options.Viewport {
 
 /// Whether `args` is a Chrome launcher's command line (Puppeteer,
 /// Playwright, chromedriver): remote debugging is asked for and no MCP
-/// switch is given. Then a switch Crane does not know is accepted and
-/// ignored, as Chrome ignores one it does not know (base::CommandLine keeps
-/// every switch; nothing reads it); an MCP command line is a person's or an
-/// agent's configuration, where an unknown switch is a mistake to report.
+/// switch (`--mcp`, or any `--mcp-*`) is given. Then a switch Crane does not
+/// know is accepted and ignored, as Chrome ignores one it does not know
+/// (base::CommandLine keeps every switch; nothing reads it), and crane opens
+/// no MCP listener, as Chrome has none ([ruling norepl1-1] Q2): two cranes
+/// a test runner launches side by side never contend for 9223. An MCP
+/// command line is a person's or an agent's configuration, where an unknown
+/// switch is a mistake to report.
 fn isChromeLaunch(args: []const []const u8) bool {
     var cdp = false;
     var mcp = false;
@@ -805,20 +795,18 @@ fn isChromeLaunch(args: []const []const u8) bool {
         if (valueOf(arg, "--remote-debugging-port")) |v| {
             if (!std.ascii.eqlIgnoreCase(v, "off") and !std.ascii.eqlIgnoreCase(v, "none")) cdp = true;
         }
-        if (std.mem.eql(u8, arg, "--mcp") or std.mem.eql(u8, arg, "--mcp-port") or valueOf(arg, "--mcp-port") != null) mcp = true;
+        if (std.mem.eql(u8, arg, "--mcp") or std.mem.startsWith(u8, arg, "--mcp-")) mcp = true;
     }
     return cdp and !mcp;
 }
 
-/// The options `args` (without the program name) ask `mode`'s front end
-/// for. Every slice is borrowed from `args`; `bad` is set to the argument a
-/// failure is about.
-pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsError!Options {
+/// The options `args` (without the program name) ask crane for. Every
+/// slice is borrowed from `args`; `bad` is set to the argument a failure is
+/// about.
+pub fn parse(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
     var options: Options = .{};
-    if (mode == .crane) {
-        options.remote_debugging_port = default_cdp_port;
-        options.mcp_port = default_mcp_port;
-    }
+    options.remote_debugging_port = default_cdp_port;
+    options.mcp_port = default_mcp_port;
     const chrome_mode = isChromeLaunch(args);
     var index: usize = 0;
     while (index < args.len) : (index += 1) {
@@ -973,35 +961,17 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
             options.proxy_bypass_list = value;
             continue;
         }
-        // The console's load and evaluation wait; the CLI's only for a dump
-        // (#465: "give up and dump what is there").
+        // A dump's wait (#465: "give up and dump what is there").
         if (valueOf(arg, "--timeout")) |value| {
             options.timeout_ms = std.fmt.parseUnsigned(u64, value, 10) catch return error.InvalidTimeout;
-            if (mode == .crane and options.dump_run_flag == null) options.dump_run_flag = arg;
+            if (options.dump_run_flag == null) options.dump_run_flag = arg;
             continue;
-        }
-        if (mode == .repl) {
-            if (valueOf(arg, "--profile")) |value| {
-                if (value.len == 0) return error.MissingValue;
-                options.profile = value;
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--wait-for-navigation")) {
-                options.wait_for_navigation = true;
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--memory-map")) {
-                options.memory_map = true;
-                continue;
-            }
         }
         if (try takeDumpFlag(args, &index, &options, bad)) continue;
         if (try takeDumpRunFlag(args, &index, &options, bad)) continue;
-        if (mode == .crane) {
-            if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "-V")) {
-                options.version = true;
-                continue;
-            }
+        if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "-V")) {
+            options.version = true;
+            continue;
         }
         if (std.mem.eql(u8, arg, "--smoke-crash")) {
             options.smoke_crash = true;
@@ -1054,7 +1024,11 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
             return error.NeedsHtmlDump;
         }
     }
-    // Stdio MCP and the CDP pipe have no TCP listener of their own: the CLI's
+    // A Chrome launcher's command line is Chrome's, and Chrome has no MCP
+    // listener ([ruling norepl1-1] Q2; `isChromeLaunch`). It names no MCP
+    // switch, so no MCP port was asked for.
+    if (chrome_mode) options.mcp_port = null;
+    // Stdio MCP and the CDP pipe have no TCP listener of their own: crane's
     // default ports apply only when neither is asked for, unless a port is.
     // A dump loads, prints and exits, as Chrome's --dump-dom does: no
     // listener unless one is asked for by its port.
@@ -1210,7 +1184,7 @@ pub const McpTokenSource = enum {
     file_created,
 };
 
-/// The token a front end hands the HTTP MCP server.
+/// The token crane hands the HTTP MCP server.
 pub const McpToken = struct {
     /// OWNED; null: the server's own fresh one.
     token: ?[]u8 = null,
@@ -1312,7 +1286,7 @@ pub fn resolveMcpToken(allocator: std.mem.Allocator, options: Options, variable:
     }
 }
 
-/// What a front end prints for a `resolveMcpToken` failure. No token, read
+/// What crane prints for a `resolveMcpToken` failure. No token, read
 /// or given, is ever printed.
 pub fn writeMcpTokenError(w: *std.Io.Writer, program: []const u8, err: McpTokenError, options: Options, problem: McpTokenProblem) std.Io.Writer.Error!void {
     const path = options.mcp_token_file orelse "";
@@ -1355,22 +1329,22 @@ pub fn writeMcpTokenLine(w: *std.Io.Writer, server_token: []const u8, source: Mc
 }
 
 // ============================================================================
-// The crash log (GitHub #113): both front ends'
+// The crash log (GitHub #113)
 // ============================================================================
 
 const crash_handler = @import("crash_handler");
-/// Opt-in crash reports (GitHub #129), shared by both front ends.
+/// Opt-in crash reports (GitHub #129).
 pub const crash_report = @import("crash_report");
 const crash_log = std.log.scoped(.crash_log);
 
-/// What a front end knows about crash reports (crash_report.Front).
+/// What crane knows about crash reports (crash_report.Front).
 pub const CrashReports = crash_report.Front;
 
 /// The crash log of the release channel whose directories are named
 /// `names`: `crashes.log` in the platform's log directory for them (macOS
 /// ~/Library/Logs/Crane or Crane Nightly; elsewhere $XDG_STATE_HOME/crane or
-/// crane-nightly, else ~/.local/state/...). One file per channel, which the
-/// CLI and the console both append to: each entry's header line names the
+/// crane-nightly, else ~/.local/state/...). One file per channel, which
+/// every crane of the channel appends to: each entry's header line names the
 /// binary that crashed. OWNED; null where the OS gives no log directory.
 pub fn crashLogPath(allocator: std.mem.Allocator, names: @import("platform").DataDirectoryName) !?[]u8 {
     const platform = @import("platform");
@@ -1379,13 +1353,13 @@ pub fn crashLogPath(allocator: std.mem.Allocator, names: @import("platform").Dat
     return try std.fs.path.join(allocator, &.{ dir, crash_handler.log_file_name });
 }
 
-/// At a front end's start, before anything can crash for a reason of its
+/// At crane's start, before anything can crash for a reason of its
 /// own: choose the channel's crash log, make its directory, hand its path to
 /// the crash handler, and trim the file when it has grown past its cap (the
 /// handler only appends). Everything the handler will need is ready here -
 /// it opens a path it already holds. A failure leaves the log off and never
-/// stops the start. The CLI (tools/crane.zig) and the console
-/// (tools/repl.zig) both call it, after installing the crash handler.
+/// stops the start. crane (tools/crane.zig) calls it, after installing the
+/// crash handler.
 ///
 /// Then the crash reports (GitHub #129): when the user opted in and the
 /// build has a DSN, arm the crash handler's reporter - this binary with
@@ -1585,7 +1559,7 @@ pub fn chromeProxyRules(allocator: std.mem.Allocator, options: Options) !?ProxyR
 /// command line's proxy). --user-data-dir is its profile directory (decision
 /// D6, the user 2026-11-21) unless --isolated forces an in-memory one. Its
 /// general memory is the Browser's heap (`.crane`, allocator hardening batch
-/// B), never the embedder option `.host`: the front ends are the browser.
+/// B), never the embedder option `.host`: crane is the browser.
 pub fn browserConfig(options: Options, rules: ?*ProxyRules) BrowserConfig {
     return browserConfigWith(options, rules, null);
 }
@@ -1853,14 +1827,14 @@ const DumpRun = struct {
 /// `--html-dump` (and `--dump-dom`): each URL - none: the first window's
 /// about:blank - loads in a tab of its own through the browser UI's
 /// navigation (#465 "Several URLs in one run, each loaded in its own tab"):
-/// the first in the first window, as both front ends open their first page,
+/// the first in the first window, as crane opens its first page,
 /// each other in a tab the host opens (Browser.createTab, the path CDP's
 /// Target.createTarget takes), all at once. The run waits until every page
 /// is ready (`--wait-until`: its load event, as Chrome's --dump-dom waits,
 /// or its DOMContentLoaded; then `--wait-selector`), at most `--timeout`
 /// (30 s by default) - after which it dumps what is there and says so -
 /// then writes each page's document in each format asked for, in order:
-/// the HTML engine's dump (browser.page_dump), never a front end's.
+/// the HTML engine's dump (browser.page_dump), never crane's own.
 ///
 /// Without `--json`, several formats or several URLs head each dump with a
 /// line `<!-- crane html-dump: <format>[ <url>] -->` (an HTML comment, which

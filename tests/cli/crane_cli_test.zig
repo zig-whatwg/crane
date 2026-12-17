@@ -320,7 +320,7 @@ test "crane CLI: CDP and HTTP MCP servers share one BrowserHost and devtools.Ser
     try testing.expectEqual(@as(usize, 64), http_srv.bearerToken().len);
 }
 
-test "the CLI and the console read every shared switch the same way: one parser, two modes" {
+test "crane's own switches: its listeners by default, --timeout only with a dump, --version, --smoke-crash" {
     const cli = crane.browser_cli;
     var bad: []const u8 = "";
     const args = [_][]const u8{
@@ -332,36 +332,31 @@ test "the CLI and the console read every shared switch the same way: one parser,
         "--workspace",               "/tmp/w",
         "https://example.com/",
     };
-    const as_cli = try cli.parse(.crane, &args, &bad);
-    const as_console = try cli.parse(.repl, &args, &bad);
-    try testing.expectEqualStrings(as_cli.user_agent.?, as_console.user_agent.?);
-    try testing.expectEqualStrings("Agent/2", as_console.user_agent.?);
-    try testing.expectEqualStrings("http://127.0.0.1:3128", as_console.proxy.manual.http.?);
-    try testing.expectEqualStrings(as_cli.proxy_server.?, as_console.proxy_server.?);
-    try testing.expectEqualStrings("/tmp/ca.pem", as_console.ca_bundle.?);
-    try testing.expectEqual(as_cli.viewport.?.width, as_console.viewport.?.width);
-    try testing.expect(as_cli.isolated and as_console.isolated and as_cli.slim and as_console.slim);
-    try testing.expectEqualStrings("/tmp/w", as_console.filesystem_roots[0]);
-    try testing.expectEqualStrings(as_cli.url, as_console.url);
-    // What differs is the mode's own: the CLI's default listeners.
+    const as_cli = try cli.parse(&args, &bad);
+    try testing.expectEqualStrings("Agent/2", as_cli.user_agent.?);
+    try testing.expectEqualStrings("http://127.0.0.1:3128", as_cli.proxy.manual.http.?);
+    try testing.expectEqualStrings("http://p:1", as_cli.proxy_server.?);
+    try testing.expectEqualStrings("/tmp/ca.pem", as_cli.ca_bundle.?);
+    try testing.expectEqual(@as(i32, 640), as_cli.viewport.?.width);
+    try testing.expect(as_cli.isolated and as_cli.slim);
+    try testing.expectEqualStrings("/tmp/w", as_cli.filesystem_roots[0]);
+    try testing.expectEqualStrings("https://example.com/", as_cli.url);
+    // crane's default listeners.
     try testing.expectEqual(@as(?u16, 9222), as_cli.remote_debugging_port);
     try testing.expectEqual(@as(?u16, 9223), as_cli.mcp_port);
-    try testing.expectEqual(@as(?u16, null), as_console.remote_debugging_port);
-    try testing.expectEqual(@as(?u16, null), as_console.mcp_port);
-    // And each mode's own switches: --timeout is the console's (the CLI
-    // takes it only with a dump, GitHub #465 [ruling md1-9] G1), --version
-    // the CLI's.
-    try testing.expectEqual(@as(u64, 500), (try cli.parse(.repl, &.{"--timeout=500"}, &bad)).timeout_ms);
-    try testing.expectError(error.NeedsHtmlDump, cli.parse(.crane, &.{"--timeout=500"}, &bad));
-    try testing.expectEqual(@as(u64, 500), (try cli.parse(.crane, &.{ "--dump-dom", "--timeout=500" }, &bad)).timeout_ms);
-    try testing.expect((try cli.parse(.crane, &.{"--version"}, &bad)).version);
-    try testing.expectError(error.UnknownOption, cli.parse(.repl, &.{"--version"}, &bad));
-    // --smoke-crash is both front ends': each keeps a crash log (lane cli2).
-    try testing.expect((try cli.parse(.crane, &.{"--smoke-crash"}, &bad)).smoke_crash);
-    try testing.expect((try cli.parse(.repl, &.{"--smoke-crash"}, &bad)).smoke_crash);
+    // --timeout is a dump's (GitHub #465 [ruling md1-9] G1).
+    try testing.expectError(error.NeedsHtmlDump, cli.parse(&.{"--timeout=500"}, &bad));
+    try testing.expectEqual(@as(u64, 500), (try cli.parse(&.{ "--dump-dom", "--timeout=500" }, &bad)).timeout_ms);
+    try testing.expect((try cli.parse(&.{"--version"}, &bad)).version);
+    // crane keeps a crash log (lane cli2).
+    try testing.expect((try cli.parse(&.{"--smoke-crash"}, &bad)).smoke_crash);
+    // The retired console's own switches are nobody's now (GitHub #549).
+    for ([_][]const u8{ "--wait-for-navigation", "--memory-map", "--profile=/tmp/p" }) |gone| {
+        try testing.expectError(error.UnknownOption, cli.parse(&.{gone}, &bad));
+    }
 }
 
-test "the first window opens only a URL other than about:blank, in both front ends" {
+test "the first window opens only a URL other than about:blank" {
     var bad: []const u8 = "";
     // A Chrome launcher's about:blank is the initial page, not a navigation
     // (tools/browser_cli.zig openFirstWindow): the flag says a URL was given,

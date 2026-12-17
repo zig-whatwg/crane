@@ -20,7 +20,7 @@ const smoke_line = "<html><head></head><body>42</body></html>";
 
 test "the release smoke's page: crane --dump-dom prints exactly the one line merge_gate passes, and nothing on stderr" {
     var bad: []const u8 = "";
-    const options = try cli.parse(.crane, &.{ "--dump-dom", smoke_url }, &bad);
+    const options = try cli.parse(&.{ "--dump-dom", smoke_url }, &bad);
     // A dump opens no listener: the smoke runs beside other jobs on a pool
     // Mac without a port to collide on.
     try testing.expect(options.remote_debugging_port == null);
@@ -36,7 +36,7 @@ test "the release smoke's page: crane --dump-dom prints exactly the one line mer
 
 test "the release smoke's page: the URL before the switch dumps the same line" {
     var bad: []const u8 = "";
-    const options = try cli.parse(.crane, &.{ smoke_url, "--dump-dom" }, &bad);
+    const options = try cli.parse(&.{ smoke_url, "--dump-dom" }, &bad);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     var err: std.Io.Writer.Allocating = .init(testing.allocator);

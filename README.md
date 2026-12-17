@@ -323,7 +323,7 @@ import puppeteer from "puppeteer-core";
 const browser = await puppeteer.connect({ browserURL: "http://127.0.0.1:9222" });
 ```
 
-Or launch Crane as the browser executable: a Chrome launcher's command line (`--remote-debugging-port`/`--remote-debugging-pipe` and Chrome's other switches, which Crane accepts and ignores) is served the way Chrome serves it. `executablePath` is the binary - the installer's link, or `bin/crane` in an extracted archive (a release: `bin/crane`):
+Or launch Crane as the browser executable: a Chrome launcher's command line (`--remote-debugging-port`/`--remote-debugging-pipe` and Chrome's other switches, which Crane accepts and ignores) is served the way Chrome serves it, with no MCP listener, as Chrome has none (add an MCP switch, such as `--mcp-port=9223`, for one). `executablePath` is the binary - the installer's link, or `bin/crane` in an extracted archive (a release: `bin/crane`):
 
 ```js
 const browser = await chromium.launch({ executablePath: "/Users/<you>/.local/bin/crane" });
