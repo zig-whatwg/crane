@@ -1,7 +1,7 @@
 # Architecture: Engine work a host waits for needs an unreferenced timer, not a background one
 
 **Date**: 2026-12-17
-**Lesson**: A timer that must never hold a loop run "until idle" but must still fire on time for a host that waits belongs in the heap the loop's wait reads, with only its count left out of "pending work" - libuv's uv_unref proper; a background timer is not even waited for.
+**Lesson**: A timer that must never hold a loop run "until idle" but must still fire on time for a host that waits must be read by the loop's wait and left out of "pending work" - libuv's uv_unref proper; a background timer is not even waited for.
 
 **Why**: An event loop asks its timer manager three different questions: whether it is idle (`getActiveTimerCount`, behind `EventLoop.hasPendingWork`), how long a turn may wait (`getNextTimerDeadline`), and where a virtual clock moves (`nextDeadlineNs`). Crane's background timer (the attribute block cache's 10 s drop) answers "no" to all three, which is right for housekeeping nobody waits for - and wrong for work a host does wait for: a loop blocked in its wait never wakes for it, so the work happens only when something else turns the loop.
 
