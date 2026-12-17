@@ -80,6 +80,11 @@ pub const State = struct {
     take_reply: ?Reply(C.takeComputedStyleUpdates) = null,
     track_node: ?i64 = null,
     track_node_version: u64 = 0,
+    /// The computedStyleUpdated waiting to be sent (Blink's
+    /// notify_computed_style_updated_node_ids_; `ComputedStyleNotice`).
+    /// Its timer or its task owns it; cleared when it runs or is dropped,
+    /// and detached (sends nothing) by `clear`.
+    notice: ?*ComputedStyleNotice = null,
     coverage: bool = false,
     /// The rules takeCoverageDelta reported, by address (held by their
     /// sheets; cleared with the tracking).
@@ -101,6 +106,10 @@ pub const State = struct {
         self.position_try.clearRetainingCapacity();
         self.coverage_reported.clearRetainingCapacity();
         self.clearTracking(allocator);
+        // Reset: notify_computed_style_updated_node_ids_.clear() - a posted
+        // notice sends nothing.
+        if (self.notice) |notice| notice.session = null;
+        self.notice = null;
     }
 
     fn clearTracking(self: *State, allocator: Allocator) void {
@@ -2176,12 +2185,13 @@ pub fn carryIn(session: *PageSession, carry: *Carry) void {
 /// changed, and a waiting take answered with them.
 fn trackComputedStyles(session: *PageSession) !void {
     const st = &session.states.CSS;
-    // trackComputedStyleUpdatesForNode: the node's style changed -
-    // computedStyleUpdated (Blink sends it from a task 50 ms after the
-    // recalc; here at the rendering update that sees it).
+    // trackComputedStyleUpdatesForNode: the node's style changed. Blink sees
+    // it in the style recalc and posts computedStyleUpdated 50 ms later
+    // (DidUpdateComputedStyle); Crane sees it here, at the rendering
+    // update's style step, and posts the same notice (GH #564).
     if (st.track_node) |id| if (session.states.DOM.map) |map| if (map.nodeOf(id)) |element| {
         if (try styleHash(session.arena.?, element)) |hash| {
-            if (st.track_node_version != 0 and hash != st.track_node_version) session.emit(C.computedStyleUpdated, .{ .nodeId = id });
+            if (st.track_node_version != 0 and hash != st.track_node_version) ComputedStyleNotice.post(session, element, id);
             st.track_node_version = hash;
         }
     };
@@ -2194,3 +2204,98 @@ fn trackComputedStyles(session: *PageSession) !void {
         };
     }
 }
+
+/// Blink's NotifyComputedStyleUpdatedForNode task: computedStyleUpdated for
+/// the tracked node, 50 ms after the style update that saw it change, one
+/// per node until it runs (InspectorCSSAgent::DidUpdateComputedStyle posts
+/// it to the root frame's kInternalInspector task runner with
+/// PostDelayedTask(base::Milliseconds(50)) unless
+/// notify_computed_style_updated_node_ids_ already holds the node; the task
+/// sends the event only if the node is still the tracked one;
+/// third_party/blink/renderer/core/inspector/inspector_css_agent.cc,
+/// Chromium e6e90a6468bf). GH #564.
+///
+/// Where it is queued is what keeps Chrome's order. A tracked element's
+/// style changes by a mutation, and an inline style change queues the DOM
+/// agent's revalidation task AT the mutation, on the DOM manipulation task
+/// source (dom.zig `scheduleRevalidation`; Blink's InspectorRevalidateDOMTask,
+/// whose StyleAttributeInvalidated sends that change's second
+/// styleSheetChanged). The rendering update that sees the change always
+/// comes after the mutation, so when the 50 ms timer fires its task is
+/// queued on the SAME source and loop BEHIND the revalidation task, and a
+/// source's tasks run in the order they were queued (HTML's event loop: a
+/// task source is associated with one task queue, and the processing model
+/// takes "the first runnable task" in it; neither task names a document, so
+/// both are always runnable). The order rests neither on the 50 ms
+/// (a starved loop or a moved clock can pass them at once) nor on which
+/// source the loop takes next. Chrome's own order rests on its 0 ms timer
+/// running before the 50 ms one; Crane departs from Blink only in the
+/// source, which no client sees. The other choice - the CSS agent running
+/// the DOM agent's pending revalidation before sending - would move
+/// DOM.inlineStyleInvalidated out of its task. Sent from the rendering task
+/// itself, as before #564, the event overtook the revalidation task whenever
+/// the frame ran first: starved 100 ms (event_loop.zig `renderingRaised`) or
+/// queued ahead of tasks a long task queued (`queueRenderingTask`).
+const ComputedStyleNotice = struct {
+    /// Detached (null) by `State.clear`: the notice then sends nothing.
+    session: ?*PageSession,
+    allocator: Allocator,
+    node_id: i64,
+    /// The tracked element's event loop, where its timer runs: alive
+    /// whenever that timer fires (the loop owns its timers, and drops them
+    /// with it).
+    loop: runtime.EventLoop,
+
+    const delay_ms = 50;
+
+    /// The tracked node `id` (`element`) changed: post its notice, unless
+    /// one is waiting for it already.
+    fn post(session: *PageSession, element: *runtime.Instance, id: i64) void {
+        const st = &session.states.CSS;
+        if (st.notice) |waiting| {
+            if (waiting.node_id == id) return;
+            // A node no longer tracked: Blink's task for it would send
+            // nothing unless the client tracked it again first.
+            waiting.session = null;
+            st.notice = null;
+        }
+        // No loop or timers to post on (a realm a test made bare), or no
+        // memory: sent at once, as it was before #564.
+        const loop = element.ctx.getOptionalEventLoop() orelse return session.emit(C.computedStyleUpdated, .{ .nodeId = id });
+        const timer = element.ctx.getOptionalTimer() orelse return session.emit(C.computedStyleUpdated, .{ .nodeId = id });
+        const notice = session.allocator.create(ComputedStyleNotice) catch return session.emit(C.computedStyleUpdated, .{ .nodeId = id });
+        notice.* = .{ .session = session, .allocator = session.allocator, .node_id = id, .loop = loop };
+        if (timer.setTimeoutOwned(delay_ms, fire, notice, drop) == 0) {
+            session.allocator.destroy(notice);
+            return session.emit(C.computedStyleUpdated, .{ .nodeId = id });
+        }
+        st.notice = notice;
+    }
+
+    /// The 50 ms passed: the task joins the DOM manipulation task source's
+    /// queue, behind the revalidation task the change queued.
+    fn fire(context: ?*anyopaque) void {
+        const self: *ComputedStyleNotice = @ptrCast(@alignCast(context.?));
+        if (self.session == null) return self.allocator.destroy(self);
+        self.loop.queueTask(.{ .callback = run, .context = self, .drop = drop, .source = .dom_manipulation });
+    }
+
+    /// NotifyComputedStyleUpdatedForNode.
+    fn run(context: ?*anyopaque) void {
+        const self: *ComputedStyleNotice = @ptrCast(@alignCast(context.?));
+        defer self.allocator.destroy(self);
+        const session = self.session orelse return;
+        const st = &session.states.CSS;
+        st.notice = null;
+        const tracked = st.track_node orelse return;
+        if (tracked != self.node_id) return;
+        session.emit(C.computedStyleUpdated, .{ .nodeId = self.node_id });
+    }
+
+    /// The timer or the task will never run (its loop ended).
+    fn drop(context: ?*anyopaque) void {
+        const self: *ComputedStyleNotice = @ptrCast(@alignCast(context.?));
+        if (self.session) |session| session.states.CSS.notice = null;
+        self.allocator.destroy(self);
+    }
+};
