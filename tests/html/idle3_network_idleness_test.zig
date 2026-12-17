@@ -605,3 +605,42 @@ test "a waiting loop wakes for an unreferenced timer: a virtual clock moves to i
     if (comptime !is_testing) return error.SkipZigTest;
     try onFreshThread(virtualClockMoves);
 }
+
+/// A page loaded on a virtual clock arms its network idleness check (its
+/// DOMContentLoaded starts the detector): a loop run until idle ends with
+/// the clock where its work left it, never moved to the check; a host
+/// waiting for the milestone moves it there.
+fn settledVirtualClockStays() !void {
+    const b = try Browser.init(testing.allocator, .{ .snapshot_path = "", .platform = .{ .virtual_clock = true } });
+    defer b.deinit();
+    const loop = b.event_loop orelse return error.NoEventLoop;
+    const tab = b.hostTraversableId() orelse return error.NoPage;
+    var heard: Heard = .{ .tab = tab };
+    try b.addListener(heard.listener());
+    defer b.removeListener(heard.listener());
+    try b.navigateWithOptions("http://idle3-virtual.test/page.html", .window, .{ .skip_load = true });
+    const page = b.current_context orelse return error.NoPage;
+    heard.tab = b.hostTraversableId() orelse return error.NoPage;
+    const started = loop.nowNs();
+    try page.loadHTML("<!doctype html><title>settled</title><p>x", .{ .base_url = "http://idle3-virtual.test/page.html" });
+    _ = try b.runEventLoopBlocking(give_up.default_ms);
+    try testing.expect(heard.dcl != null);
+    try testing.expect(heard.idle == null);
+    try testing.expect(loop.nowNs() - started < 500 * std.time.ns_per_ms);
+    // A host waiting for it: the clock moves to the check, which reports the
+    // quiet that began at DOMContentLoaded.
+    const Idle = struct {
+        fn met(context: *anyopaque) bool {
+            const h: *Heard = @ptrCast(@alignCast(context));
+            return h.idle != null;
+        }
+    };
+    const outcome = try b.spinEventLoopUntil(.{ .context = &heard, .met = Idle.met }, give_up.default_ms);
+    try testing.expectEqual(Browser.SpinOutcome.met, outcome);
+    try testing.expect(loop.nowNs() - heard.idle.?.at_ns > 500 * std.time.ns_per_ms);
+}
+
+test "a page settled on a virtual clock keeps the clock where its work left it; a host waiting for network_idle moves it to the check" {
+    if (comptime !is_testing) return error.SkipZigTest;
+    try onFreshThread(settledVirtualClockStays);
+}

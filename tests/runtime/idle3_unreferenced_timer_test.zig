@@ -12,11 +12,12 @@
 //! for other reasons still waits for it (uv_backend_timeout reads every
 //! armed timer). A BACKGROUND timer (tests/runtime/background_timer_test.zig)
 //! is not that: no loop waits for it or moves a clock to it. So an
-//! unreferenced timer is in the heap a loop's wait reads
+//! unreferenced timer is read by what a loop's wait reads
 //! (`getNextTimerDeadline`, `nextDeadlineNs`: it wakes a loop blocked in its
 //! wait and moves a virtual clock, and fires in firing order with every
-//! other timer), and only `getActiveTimerCount` - what an event loop asks to
-//! decide that it is idle - leaves it out. Blink's IdlenessDetector timer
+//! other timer), and left out by `getActiveTimerCount` - what an event loop
+//! asks to decide that it is idle - and by `nextReferencedDeadlineNs`, how
+//! far a turn that worked lets a virtual clock move. Blink's IdlenessDetector timer
 //! (network_quiet_timer_, a delayed task of the frame's loading task runner)
 //! keeps nothing alive either: a browser's loop never ends for being idle.
 
@@ -95,6 +96,9 @@ test "an armed unreferenced timer is no pending work, yet it is the deadline a w
     try testing.expectEqual(@as(?u64, 500), mgr.getNextTimerDeadline());
     try testing.expectEqual(@as(?i128, manual.ns + 500 * std.time.ns_per_ms), mgr.nextDeadlineNs());
     try testing.expectEqual(@as(c_int, 500), mgr.getBackendTimeout());
+    // A loop busy only for pending work waits for no unreferenced timer
+    // (EventLoop.runOnceBlocking step 3a, in a turn that worked).
+    try testing.expectEqual(@as(?i128, null), mgr.nextReferencedDeadlineNs());
     try testing.expectEqual(@as(usize, 1), mgr.getUnreferencedTimerCount());
     try testing.expectEqual(@as(usize, 0), mgr.getBackgroundTimerCount());
     try testing.expectEqual(@as(?u64, 500), timers.remainingMs(id));
@@ -106,6 +110,7 @@ test "an armed unreferenced timer is no pending work, yet it is the deadline a w
     try testing.expect(timers.setTimeout(30_000, Mark.fire, &page) != 0);
     try testing.expectEqual(@as(usize, 1), mgr.getActiveTimerCount());
     try testing.expectEqual(@as(?u64, 500), mgr.getNextTimerDeadline());
+    try testing.expectEqual(@as(?i128, manual.ns + 30_000 * std.time.ns_per_ms), mgr.nextReferencedDeadlineNs());
 
     // Not due: nothing fires. Due: it fires, and only the page's is left.
     manual.advance(499);

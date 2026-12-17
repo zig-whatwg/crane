@@ -961,9 +961,17 @@ pub const EventLoop = struct {
         // MockTimeDomain::MaybeFastForwardToWakeUp: "if
         // (quit_when_idle_requested) { return false; }"; GH #444, [ruling
         // flk444-3]).
+        //
+        // An unreferenced timer (runtime.native_timer: a document's network
+        // idleness check) is a wake-up only for a turn that found nothing to
+        // do: a real clock's turn that worked waits a millisecond at most
+        // (step 4's cap), never for it, so a loop run until idle ends before
+        // it is due - and on a virtual clock too, rather than finding the
+        // clock moved to it (tests/html/timeline1_frame_at_its_moment_test:
+        // a settled page whose clock had moved 500 ms past its last frame).
         if (!self.browser_clock.isReal() and max_wait_ms > 0 and
             !(self.runnableQueued() or self.sink.hasPosted() or self.deferredPending()) and
-            self.fastForwardToNextWakeUp(now))
+            self.fastForwardToNextWakeUp(now, !did_work))
         {
             wait_time = 0;
             timer_within_ms = false;
@@ -2260,18 +2268,19 @@ pub const EventLoop = struct {
     /// a virtual clock moves to it (platform.BrowserClock.
     /// maybeFastForwardToWakeUp) and the turn need not wait. A real clock
     /// answers false. Whether the clock moved.
-    fn fastForwardToNextWakeUp(self: *Self, now: i64) bool {
+    fn fastForwardToNextWakeUp(self: *Self, now: i64, with_unreferenced: bool) bool {
         if (self.browser_clock.isReal()) return false;
         if (self.sink.sourceCount() > 0) return false;
         if (self.fetches) |fetches| if (fetches.inFlight() > 0) return false;
-        const wake = self.nextWakeUpNs(now) orelse return false;
+        const wake = self.nextWakeUpNs(now, with_unreferenced) orelse return false;
         return self.browser_clock.maybeFastForwardToWakeUp(.{ .ns = @intCast(@max(wake, 0)) });
     }
 
     /// The loop's next wake-up (ns), exactly: the earliest timer's deadline
-    /// (the frame clock's timer is one of them) and, for a window waiting
-    /// for an idle period, the moment one may start (`idleWaitMs`, in ns).
-    fn nextWakeUpNs(self: *Self, now: i64) ?i64 {
+    /// (the frame clock's timer is one of them; an unreferenced timer's only
+    /// `with_unreferenced`) and, for a window waiting for an idle period,
+    /// the moment one may start (`idleWaitMs`, in ns).
+    fn nextWakeUpNs(self: *Self, now: i64, with_unreferenced: bool) ?i64 {
         var wake: ?i64 = null;
         if (self.timer_manager) |mgr| {
             // The manager's deadline is i128: one past i64 (GitHub #175: up
@@ -2279,7 +2288,8 @@ pub const EventLoop = struct {
             // of the clock, as `nextTimerDueNs`'s does - a wake-up no clock
             // reaches (the virtual clock refuses one past its range:
             // platform.BrowserClock.maybeFastForwardToWakeUp answers false).
-            if (mgr.nextDeadlineNs()) |deadline| wake = std.math.cast(i64, deadline) orelse std.math.maxInt(i64);
+            const next = if (with_unreferenced) mgr.nextDeadlineNs() else mgr.nextReferencedDeadlineNs();
+            if (next) |deadline| wake = std.math.cast(i64, deadline) orelse std.math.maxInt(i64);
         }
         if (self.idleRequestsRunnable() and self.idleRequestsMayStart(now)) {
             const at = @max(self.idle_blocked_until_ns, self.idle_period_end_ns);
