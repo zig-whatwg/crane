@@ -189,6 +189,7 @@ pub fn checkFirstBytes(allocator: Allocator, request: *const InternalRequest, re
     //    nsHttpChannel::DisableIsOpaqueResponseAllowedAfterSniffCheck);
     //    Chromium drops step 14 and allows every image/* (orb_impl.cc); WebKit
     //    has no ORB. Image CDNs serve AVIF across origins on real pages.
+    //    Reported: https://github.com/annevk/orb/issues/3#issuecomment-7815600501
     if (mimesniff.pattern_matching.matchImageTypePattern(first) != null or isAvifOrJxl(first)) return .allowed;
     // 10. If request's no-cors media request state is not "none", then return
     //     false.
