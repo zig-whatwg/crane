@@ -18,10 +18,17 @@
   <a href="#embedding-crane-lib">Embedding</a> &middot;
   <a href="#building-from-source">Building with V8</a> &middot;
   <a href="#architecture">Architecture</a> &middot;
-  <a href="#contributing-and-reporting-bugs">Contributing</a>
+  <a href="#reporting-bugs-and-requesting-features">Reporting bugs</a>
 </p>
 
 Crane implements the web platform in Zig - DOM, the HTML parser, the CSS cascade and computed style, Fetch with HTTP/1.1 and HTTP/2, WebSockets, Service Workers, IndexedDB, Web Storage, WebCrypto, Streams, the accessibility tree and HTML's event loop - on V8 15.7 (Chrome 157's, with ICU and Temporal), with the Chrome DevTools Protocol (CDP) and a built-in Model Context Protocol (MCP) server.
+
+> **Found a bug, or want a feature? Start in [Discussions](https://github.com/crane-casa/crane/discussions), not Issues.**
+> 1. **Search** the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue), open and closed. If your bug or feature is already there, add what you know to that discussion.
+> 2. **If nothing matches, start a discussion:** a bug or a crash in [Bugs](https://github.com/crane-casa/crane/discussions/categories/bugs), a feature in [Ideas](https://github.com/crane-casa/crane/discussions/categories/ideas).
+> 3. **The Crane team reads every discussion,** opens the issue itself and links it to your discussion.
+>
+> Crane does not accept pull requests. A security vulnerability goes to a [private security advisory](https://github.com/crane-casa/crane/security/advisories/new) ([`SECURITY.md`](SECURITY.md)), never to a discussion.
 
 **Crane 0.1.0 is the first release** (2026-12-15): [release notes](https://github.com/crane-casa/crane/releases/tag/v0.1.0), [changelog](CHANGELOG.md), [install](#install). Nightlies of `main` continue beside it.
 
@@ -49,7 +56,7 @@ Measured continuously and published as static pages on GitHub Pages - the number
 1. **The `crane` CLI** - a headless browser daemon that logs what the page does (navigations, `console.*`, uncaught errors and rejections) until Ctrl-C.
    - **One binary, every external library compiled in:** V8 15.7 with its ICU data, Chromium's `libc++`, libcurl with BoringSSL (Chrome 157's revision), nghttp2, zlib and Brotli, Mbed TLS (WebCrypto), libjpeg-turbo, Expat, NanoSVG and SQLite. A release binary loads only the system's C library and, on macOS, the system frameworks - `zig build check-release-linkage` holds every release build to that ([`tools/release/linkage.zig`](tools/release/linkage.zig)).
    - **CDP on** (`127.0.0.1:9222`) and **MCP on** (Streamable HTTP at `127.0.0.1:9223/mcp`, or stdio with `--mcp`) by default.
-   - **ReleaseSafe, its debug information shipped apart:** the program ships without its debug information (stripped on Linux; on macOS the DWARF is only ever in the `.dSYM`), and each release and nightly publishes it as a separate asset (`crane-<tag>-<target>-symbols.tar.gz`: the `.dSYM` bundle on macOS, a `.debug` file on Linux). Unpacked beside the program, a crash prints a stack trace with source files and lines; without it, the trace names the program's build ID and each frame's offset in it. Either way it prints the build, the command line, and what to do with it - a block to copy into an issue, or to hand to an AI agent, which searches the existing issues first. The CLI also appends each crash to a crash log on disk (see [Crash reports](#crash-reports)), so a crash is recorded even when nothing kept stderr.
+   - **ReleaseSafe, its debug information shipped apart:** the program ships without its debug information (stripped on Linux; on macOS the DWARF is only ever in the `.dSYM`), and each release and nightly publishes it as a separate asset (`crane-<tag>-<target>-symbols.tar.gz`: the `.dSYM` bundle on macOS, a `.debug` file on Linux). Unpacked beside the program, a crash prints a stack trace with source files and lines; without it, the trace names the program's build ID and each frame's offset in it. Either way it prints the build, the command line, and what to do with it - a block to paste into a discussion, or to hand to an AI agent, which searches the existing discussions and issues first. The CLI also appends each crash to a crash log on disk (see [Crash reports](#crash-reports)), so a crash is recorded even when nothing kept stderr.
 2. **`crane-lib`** - Crane as a Zig package: the high-level Zig module (`crane`), and the C ABI as a static library (`libcrane.a` + [`include/crane.h`](include/crane.h), and the `crane-c` module for Zig callers).
 3. **The WebDriver remote end** (`crane-webdriver`, built from source: the release archives hold `crane` and `libcrane`).
 
@@ -510,10 +517,15 @@ WPT judges two builds of one tree: the **production** runner (`wpt_runner`, Cran
 
 ---
 
-## Contributing and reporting bugs
+## Reporting bugs and requesting features
 
-- **A bug or a crash?** Search the [open and closed issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue) first, then [open one](https://github.com/crane-casa/crane/issues/new). A crash's banner already holds what an issue needs - copy it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), attach the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
-- **Contributing code:** read [`AGENTS.md`](AGENTS.md), the rulebook for people and agents alike: spec algorithms step by step, a failing test first, no leaks, no hand-edited generated files, every `zig build test` lint green.
+Bug reports and feature requests start as [discussions](https://github.com/crane-casa/crane/discussions); the Crane team opens the issues. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the whole workflow.
+
+- **A bug or a crash?** Search the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue), open and closed. If it is there, add what you know to that discussion; if not, start one in [Bugs](https://github.com/crane-casa/crane/discussions/categories/bugs). A crash's banner already holds what a report needs - paste it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), paste the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
+- **A feature?** Search the same way, then start one in [Ideas](https://github.com/crane-casa/crane/discussions/categories/ideas): what you want Crane to do, and the page, framework or workflow that needs it.
+- **Issues and pull requests:** the Crane team opens every issue from a discussion and links the two. Crane does not accept pull requests.
+- **A security vulnerability?** Privately, through a [security advisory](https://github.com/crane-casa/crane/security/advisories/new) ([`SECURITY.md`](SECURITY.md)).
+- **How Crane is built:** [`AGENTS.md`](AGENTS.md) is the rulebook for the people and agents working on it: spec algorithms step by step, a failing test first, no leaks, no hand-edited generated files, every lint green.
 - **More:** [`docs/building-v8.md`](docs/building-v8.md) &middot; [`docs/instances.md`](docs/instances.md) &middot; [`docs/engine-protocol.md`](docs/engine-protocol.md) &middot; [`docs/platform-protocol.md`](docs/platform-protocol.md) &middot; [`docs/roadmap.toml`](docs/roadmap.toml) &middot; [`docs/lessons/README.md`](docs/lessons/README.md) &middot; [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ---
