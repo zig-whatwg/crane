@@ -134,14 +134,16 @@ pub fn markdownAlternate(allocator: Allocator, document: *runtime.Instance) !?[]
     return links.markdownAlternate(allocator, document);
 }
 
-/// A text/plain document's text, as served (HTML "load a text document":
-/// the body's one `pre` holds it) - what `--html-markdown-alternate` prints
-/// for a Markdown alternate the server sent as text/plain. Null for a
-/// document of any other type. OWNED by `allocator`.
+/// A text/plain or text/markdown document's text, as served (HTML "load a
+/// text document": the body's one `pre` holds it; text/markdown is a text
+/// document in Crane, GitHub #527) - what `--html-markdown-negotiate` and
+/// `--html-markdown-alternate` print for Markdown the server sent as either.
+/// Null for a document of any other type. OWNED by `allocator`.
 pub fn plainText(allocator: Allocator, document: *runtime.Instance) !?[]u8 {
     var content_type = try interfaces.Document.get_contentType(document);
     defer content_type.deinit(document.ctx.allocator);
-    if (!std.ascii.eqlIgnoreCase(content_type.asSlice(), "text/plain")) return null;
+    const type_essence = content_type.asSlice();
+    if (!std.ascii.eqlIgnoreCase(type_essence, "text/plain") and !std.ascii.eqlIgnoreCase(type_essence, "text/markdown")) return null;
     const body = (try interfaces.Document.get_body(document)) orelse return try allocator.dupe(u8, "");
     var text = (try interfaces.Node.get_textContent(body)) orelse return try allocator.dupe(u8, "");
     defer text.deinit(document.ctx.allocator);
