@@ -165,7 +165,11 @@ pub fn httpFetchFinish(
 /// Then `httpFetchFinish` (allowed) or `safelistBlocked`.
 pub fn safelistCheckFor(allocator: Allocator, request: *const InternalRequest, response: *InternalResponse, parser: ?orb.ScriptParser) HttpFetchError!orb.Next {
     if (isNetworkError(response)) return .allowed;
-    if (request.response_tainting != .@"opaque" or request.destination == .webidentity) return .allowed;
+    if (!safelistCheckMayApply(request)) {
+        // 1 for beacon and ping, below: their bodies go unchecked.
+        if (request.response_tainting == .@"opaque" and request.destination != .webidentity) dropIgnoredBody(request, response);
+        return .allowed;
+    }
     // "A redirect that will be followed is not checked here, as the
     // response it leads to will be": a location URL (or a failure, which
     // HTTP-redirect fetch turns into a network error) leaves it to that.
@@ -179,13 +183,6 @@ pub fn safelistCheckFor(allocator: Allocator, request: *const InternalRequest, r
             return .allowed;
         }
     }
-    // 1. Beacon and hyperlink auditing: "The response bodies of beacon and
-    //    hyperlink auditing requests are ignored, so there is no need to
-    //    block them." Letting the body go stops its transfer.
-    if (request.initiator_type) |initiator| if (initiator == .beacon or initiator == .ping) {
-        dropBody(response);
-        return .allowed;
-    };
     // 2. The check.
     if (response.body) |body| if (body.pipe != null) {
         return orb.checkHead(allocator, request, response) catch return HttpFetchError.OutOfMemory;
@@ -207,6 +204,16 @@ pub fn safelistCheckMayApply(request: *const InternalRequest) bool {
     return true;
 }
 
+/// Step 4.4.1: "If request's initiator type is "beacon" or "ping", then set
+/// response's body to null and disregard any enqueuing toward it (if any)" -
+/// "The response bodies of beacon and hyperlink auditing requests are
+/// ignored, so there is no need to block them." Letting the body go stops
+/// its transfer.
+fn dropIgnoredBody(request: *const InternalRequest, response: *InternalResponse) void {
+    const initiator = request.initiator_type orelse return;
+    if (initiator == .beacon or initiator == .ping) dropBody(response);
+}
+
 /// Step 4.4.2's block of `response` (taken): "1. If request's initiator type
 /// is "fetch", then set response's body to null and disregard any enqueuing
 /// toward it (if any). 2. Otherwise, return a network error." - for
@@ -214,8 +221,17 @@ pub fn safelistCheckMayApply(request: *const InternalRequest) bool {
 /// have resolved before". Either way the body goes, and with it the transfer
 /// bringing it: its HTTP cache store, held for this answer, is the caller's
 /// to drop (cache/transaction.zig).
+///
+/// STATED DEVIATION ([ruling orb1-12], docs/deviations.md): step 4.4.2.1
+/// takes every request whose destination is the empty string, not fetch()'s
+/// alone - a `<link rel=prefetch>`'s too. Chrome handles a blocked response
+/// of a destination-"" request so (orb_impl.cc ShouldHandleBlockedResponseAs:
+/// kEmptyResponse, still aborting the load), Firefox loads a prefetch out of
+/// ORB's reach; both fire a cross-origin prefetch's load event
+/// (preload/prefetch-events.html), where a network error would fire error.
 pub fn safelistBlocked(allocator: Allocator, params: *FetchParams, response: *InternalResponse) HttpFetchError!HttpFetchNext {
-    if (if (params.request.initiator_type) |t| t == .fetch else false) {
+    const fetch_initiated = if (params.request.initiator_type) |t| t == .fetch else false;
+    if (fetch_initiated or params.request.destination == .empty) {
         dropBody(response);
         return safelistChecked(allocator, params, response);
     }

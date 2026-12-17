@@ -179,6 +179,41 @@ test "orb1 safelist step 9 (stated deviation): AVIF and JPEG XL images sniff as 
     try expectWhole(200, &.{.{ "Content-Type", "image/avif" }}, "\x00\x00\x00\x04ftypavif", false, false, 0);
 }
 
+test "orb1 safelist step 9 (stated deviation): at a font destination, font bytes are allowed and anything else keeps the whole check" {
+    const ttf = "\x00\x01\x00\x00\x00\x0f\x00\x80\x00\x03\x00\x70BASE";
+    const woff2 = "wOF2\x00\x01\x00\x00\x00\x00\x04\x00";
+    const woff = "wOFF\x00\x01\x00\x00\x00\x00\x04\x00";
+    const otf = "OTTO\x00\x0a\x00\x80";
+    for ([_][]const u8{ ttf, woff2, woff, otf }) |bytes| {
+        var case = try Case.init(200, &.{.{ "Content-Type", "font/woff2" }});
+        defer case.deinit();
+        case.request.destination = .font;
+        var parser: Parser = .{ .answer = false };
+        defer parser.deinit();
+        try testing.expect(try case.whole(bytes, parser.hook()));
+        try testing.expectEqual(@as(usize, 0), parser.calls);
+    }
+    // HTML or JSON at a font destination: the whole check, blocked.
+    for ([_][]const u8{ html, "{\"secret\": 1}" }) |bytes| {
+        var case = try Case.init(200, &.{.{ "Content-Type", "font/woff2" }});
+        defer case.deinit();
+        case.request.destination = .font;
+        var parser: Parser = .{ .answer = false };
+        defer parser.deinit();
+        try testing.expect(!try case.whole(bytes, parser.hook()));
+    }
+    // Font bytes at any other destination (fetch/orb's "should block opaque
+    // font/ttf" for img, script and fetch()): the whole check, blocked.
+    for ([_]fetch.internal.Destination{ .image, .script, .empty }) |destination| {
+        var case = try Case.init(200, &.{.{ "Content-Type", "font/ttf" }});
+        defer case.deinit();
+        case.request.destination = destination;
+        var parser: Parser = .{ .answer = false };
+        defer parser.deinit();
+        try testing.expect(!try case.whole(ttf, parser.hook()));
+    }
+}
+
 test "orb1 safelist step 8.1: a media element's first request must answer 200 or 206 to be allowed as media" {
     var case = try Case.init(404, &.{.{ "Content-Type", "application/octet-stream" }});
     defer case.deinit();

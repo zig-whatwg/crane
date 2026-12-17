@@ -266,6 +266,59 @@ test "orb1 job: a cross-origin no-cors fetch() that is blocked resolves with a n
     try testing.expectEqual(@as(usize, 0), fx.entries());
 }
 
+test "orb1 job: a blocked cross-origin no-cors <link rel=prefetch> (destination \"\") gets a null body, not a network error, and is not stored" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/prefetch-info.py?key=e");
+    defer x.deinit();
+    x.request.destination = .empty;
+    x.request.initiator = .prefetch;
+    x.request.initiator_type = .link;
+    try x.send();
+    // text/plain "123": a Script, and a valid JSON text - blocked.
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{ .{ "Content-Type", "text/plain" }, .{ "Cache-Control", "max-age=3600" } })));
+    x.push("123");
+    x.finish();
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    const got = try outcome(x.job);
+    try testing.expect(!got.network_error);
+    try testing.expect(got.body == null);
+    try testing.expectEqual(@as(usize, 0), fx.entries());
+}
+
+test "orb1 job: a no-cors font preload's font bytes are allowed and stored; HTML at a font destination is blocked" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    {
+        const x = try Exchange.start(&fx, "http://b.test/font.woff2");
+        defer x.deinit();
+        x.request.destination = .font;
+        x.request.initiator_type = .link;
+        try x.send();
+        try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{ .{ "Content-Type", "font/woff2" }, .{ "Cache-Control", "max-age=3600" } })));
+        x.push("wOF2\x00\x01\x00\x00\x00\x00\x04\x00");
+        x.finish();
+        try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+        const got = try outcome(x.job);
+        defer if (got.body) |b| allocator.free(b);
+        try testing.expect(!got.network_error);
+        try testing.expectEqual(@as(usize, 1), fx.entries());
+    }
+    {
+        const x = try Exchange.start(&fx, "http://b.test/not-a-font.woff2");
+        defer x.deinit();
+        x.request.destination = .font;
+        x.request.initiator_type = .link;
+        try x.send();
+        try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
+        x.push(html);
+        x.finish();
+        try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+        try testing.expect((try outcome(x.job)).network_error);
+        try testing.expectEqual(@as(usize, 1), fx.entries());
+    }
+}
+
 test "orb1 job: a cross-origin image is allowed on its first bytes, handed over with its body, and stored at its end" {
     var fx = try Fixture.init();
     defer fx.deinit();

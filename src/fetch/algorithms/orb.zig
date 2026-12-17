@@ -32,7 +32,8 @@
 //! Crane does what the PR says, as Gecko does: Chromium's fail-open lets a
 //! mislabeled HTML, JSON or text response through ([ruling orb1-2]). Two
 //! departures, each stated at its step: step 9 recognises AVIF and JPEG XL
-//! as images, as Gecko does; step 15 reads at most `whole_body_cap` bytes;
+//! as images, as Gecko does, and real font bytes at a font destination;
+//! step 15 reads at most `whole_body_cap` bytes;
 //! and a driver with no parser (an engine adapter without
 //! parseTextAsScript) answers step 15 "allowed".
 
@@ -191,6 +192,20 @@ pub fn checkFirstBytes(allocator: Allocator, request: *const InternalRequest, re
     //    has no ORB. Image CDNs serve AVIF across origins on real pages.
     //    Reported: https://github.com/annevk/orb/issues/3#issuecomment-7815600501
     if (mimesniff.pattern_matching.matchImageTypePattern(first) != null or isAvifOrJxl(first)) return .allowed;
+    //    STATED DEVIATION ([ruling orb1-13], docs/deviations.md): a "font"
+    //    request whose bytes MIME Sniffing's font type pattern matching
+    //    algorithm recognises (TrueType, OpenType, a TrueType collection,
+    //    WOFF, WOFF2, EOT) is allowed; anything else at a font destination
+    //    keeps the whole check, so HTML or JSON is still blocked. A font is
+    //    always fetched with CORS (CSS Fonts 4.8.2), so a no-cors one comes
+    //    only from `<link rel=preload as=font>` without crossorigin - and the
+    //    PR blocks its font bytes (they are no Script), so the preload fires
+    //    error. Chrome lets them load (orb_impl.cc fails open at the end);
+    //    Firefox fetches a font preload with CORS whatever the attribute, so
+    //    its ORB never sees it; WebKit has no ORB. preload/
+    //    preload-font-crossorigin.html, subresource-integrity-font.html and
+    //    preload-resource-match.https.html expect the load both give.
+    if (request.destination == .font and mimesniff.pattern_matching.matchFontTypePattern(first) != null) return .allowed;
     // 10. If request's no-cors media request state is not "none", then return
     //     false.
     if (request.no_cors_media_request_state != .none) return .blocked;
