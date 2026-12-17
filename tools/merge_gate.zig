@@ -82,7 +82,7 @@
 //!   GATE DATA one of the WPT gate's lists (`gate_data_files`): the
 //!             worklist, the build differences, the handle baseline and
 //!             unsettled list, the exemptions, the loss dispositions.
-//! Build evidence (the release-console smoke, the cost pair) takes all four;
+//! Build evidence (the release smoke, the cost pair) takes all four;
 //! the WPT runners' evidence (the A/B, the bug-finding gate) takes DOCS,
 //! TESTFILE and MAIN-ONLY - the runners read the gate data; the test suites'
 //! (zig build test, verify) take DOCS, MAIN-ONLY and the gate data files no
@@ -131,14 +131,22 @@
 //! (`checkTrain`): the tree that merges.
 //! Every other kind of evidence is the member's own, at its tip.
 //!
+//! The release smoke (lane norepl1, [ruling norepl1-1]: the repl is retired,
+//! and the binary that ships is what the smoke proves): a macOS job builds
+//! the release crane as published (`zig build crane-release -j2
+//! -Dcpu=apple_m1`, never the ReleaseFast build) and runs `crane --dump-dom`
+//! on the smoke page, which must print exactly
+//! `<html><head></head><body>42</body></html>` after the build and never say
+//! it started without its snapshot (`smokeShape`, `isSmokeLine`).
+//!
 //! A release smoke from the console store (lane gate3; main's rulings
-//! macwork1-3, gate3-1 and gate3-2): a Mac that built the release console as
+//! macwork1-3, gate3-1 and gate3-2): a Mac that built the release crane as
 //! published for a clean tree keeps it in its store (tmp/remote/
 //! console-store.sh), and a later smoke at that tree needs no rebuild. Its
 //! job's whole command is the store's verb, `bash $HOME/crane-console-store.sh
 //! smoke <tree40>`, which clones the entry, prints its BUILD_INFO, its
-//! SHA256SUMS and their check, and its repl.modes, runs the clone on the
-//! smoke page and prints the repl's exit (`storeSmokeItem`). The console's
+//! SHA256SUMS and their check, and its crane.modes, runs the clone's dump of
+//! the smoke page and prints the crane's exit (`storeSmokeItem`). The crane's
 //! identity is what the store recorded when the building job kept it -
 //! BUILD_INFO's tree= with zig=, and SHA256SUMS - never the smoke job's own
 //! commit, so it stands only where tree= is exactly the git tree that
@@ -379,7 +387,7 @@ pub fn mdReadsAt(arena: Allocator, git: Git, tree: []const u8) !MdReads {
 }
 
 /// A native test file: compiled into a test executable only, never into
-/// the release console or the WPT runners.
+/// the release crane or the WPT runners.
 pub fn isTestFilePath(p: []const u8) bool {
     if (!mem.startsWith(u8, p, "tests/") or !mem.endsWith(u8, p, "_test.zig")) return false;
     return !mem.startsWith(u8, p, "tests/wpt/");
@@ -391,7 +399,7 @@ pub const globMatch = cost_rows.globMatch;
 
 /// Evidence kinds by what a tree difference may hide from them.
 pub const Reach = enum {
-    /// Built products: the release console and the consoles a cost pair
+    /// Built products: the release crane and the consoles a cost pair
     /// times. Test files, docs and the gate data files are not in them.
     build,
     /// The WPT runners' runs: an A/B and its bug-finding gate. Test files and
@@ -690,8 +698,8 @@ pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
             }
             continue;
         }
-        // The trailer; a job whose output ends without a newline (the
-        // repl's prompt) puts it after its last word: the last one counts.
+        // The trailer; a job whose output ends without a newline (a
+        // prompt) puts it after its last word: the last one counts.
         if (mem.indexOf(u8, line, "crane-remote: exit ")) |at| {
             var it = mem.tokenizeScalar(u8, line[at + "crane-remote: exit ".len ..], ' ');
             log.exit = std.fmt.parseInt(u8, it.next() orelse "", 10) catch null;
@@ -1270,8 +1278,16 @@ fn isEngineLine(l: []const u8) bool {
 fn isVerifyFail(l: []const u8) bool {
     return mem.indexOf(u8, l, "VERIFY FAIL") != null;
 }
-fn isRan42(l: []const u8) bool {
-    return mem.eql(u8, mem.trim(u8, l, " \t"), "ran 42");
+/// The release smoke's line: what `crane --dump-dom` prints for the smoke
+/// page, alone on its line.
+fn isSmokeLine(l: []const u8) bool {
+    return mem.eql(u8, mem.trim(u8, l, " \t\r"), smoke_line);
+}
+/// A line saying the process started without the snapshot built into it
+/// (browser process.zig `startOwn`; tools/release/smoke.zig's
+/// `without_snapshot`).
+fn isWithoutSnapshot(l: []const u8) bool {
+    return mem.indexOf(u8, l, "starting without a snapshot") != null;
 }
 
 /// test_launcher's verify lines: "test_launcher: <suite>: verify: N of M
@@ -1430,13 +1446,28 @@ fn shownLine(arena: Allocator, file: []const u8, f: Found) ![]const u8 {
     return std.fmt.allocPrint(arena, "{s}:{d}: {s}", .{ file, f.line_no, f.line[0..@min(f.line.len, 300)] });
 }
 
-const smoke_url = "data:text/html,<script>console.log(\"ran\", 6*7)</script>";
+/// The release smoke (lane norepl1, [ruling norepl1-1]; AGENTS.md "The
+/// release crane runs before every merge"): the release crane, built as
+/// published, dumps this page - its script writes 6*7 as the body's text, so
+/// `42` is printed only when the page loaded and its script ran, and the
+/// number is nowhere in the command - and prints exactly `smoke_line`.
+const smoke_url = "data:text/html,<body><script>document.body.textContent=6*7</script>";
+const smoke_line = "<html><head></head><body>42</body></html>";
+
+/// Whether a command's words after the program are the smoke's: exactly
+/// `--dump-dom` and the smoke page, in either order. Any other switch could
+/// change what is printed.
+fn isSmokeRun(args: []const []const u8) bool {
+    if (args.len != 2) return false;
+    return (mem.eql(u8, args[0], "--dump-dom") and mem.eql(u8, args[1], smoke_url)) or
+        (mem.eql(u8, args[1], "--dump-dom") and mem.eql(u8, args[0], smoke_url));
+}
 
 /// The paths a `cp` segment (its words from the command on) puts
-/// zig-out/bin/repl at, or none: `cp [-opts] <sources...> <dest>` (the
-/// destination a directory, `<dest>/repl`, or the file itself) and `cp -t
+/// zig-out/bin/crane at, or none: `cp [-opts] <sources...> <dest>` (the
+/// destination a directory, `<dest>/crane`, or the file itself) and `cp -t
 /// <dir> <sources...>`.
-fn replCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
+fn craneCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
     if (words.len < 3 or !mem.eql(u8, std.fs.path.basename(words[0]), "cp")) return &.{};
     var operands: std.ArrayList([]const u8) = .empty;
     var target_dir: ?[]const u8 = null;
@@ -1452,13 +1483,13 @@ fn replCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
     }
     const sources = if (target_dir != null) operands.items else operands.items[0..operands.items.len -| 1];
     const from_build = for (sources) |s| {
-        if (mem.endsWith(u8, s, "zig-out/bin/repl")) break true;
+        if (mem.endsWith(u8, s, "zig-out/bin/crane")) break true;
     } else false;
     if (!from_build) return &.{};
     var out: std.ArrayList([]const u8) = .empty;
     const dest = target_dir orelse operands.items[operands.items.len - 1];
     const dir = mem.trimEnd(u8, dest, "/");
-    try out.append(arena, try std.fmt.allocPrint(arena, "{s}/repl", .{dir}));
+    try out.append(arena, try std.fmt.allocPrint(arena, "{s}/crane", .{dir}));
     // One source to a path that is no directory: the copy is that path.
     if (target_dir == null and sources.len == 1 and !mem.endsWith(u8, dest, "/")) try out.append(arena, dest);
     return out.items;
@@ -1466,7 +1497,7 @@ fn replCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
 
 /// Why invocation `inv` of `log` is no gate of `kind` (`Item.shape`), or
 /// null: what the command and the header say, never how the run ended.
-fn gateShape(arena: Allocator, log: RemoteLog, inv: Invocation, kind: NativeKind, repl_runs: u32) !?[]const u8 {
+fn gateShape(arena: Allocator, log: RemoteLog, inv: Invocation, kind: NativeKind, crane_runs: u32) !?[]const u8 {
     if (!log.clean) return try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
     if (!isFullSha(log.tree)) return "the header names no commit";
     if (inv.piped) return "its output goes through a pipe, so the job's exit status is the pipe's last command's";
@@ -1481,34 +1512,44 @@ fn gateShape(arena: Allocator, log: RemoteLog, inv: Invocation, kind: NativeKind
             if (mem.trim(u8, list, ", ").len == 0) return "test-verify without -Dverify-files=: the files it verified are not named";
             if (mem.indexOfScalar(u8, list, '$') != null) return try std.fmt.allocPrint(arena, "-Dverify-files={s} names a variable no assignment of the command sets: the files it verified are not known", .{list});
         },
-        .smoke => {
-            if (log.os == null or log.os.? != .macos) return "not built on macOS";
-            for ([_][]const u8{ "-Dwpt-runner-release", "-Dcpu=apple_m1" }) |flag| if (!inv.hasArg(flag))
-                return try std.fmt.allocPrint(arena, "the console was not built as published: no {s}", .{flag});
-            if (repl_runs == 0) return "the command never runs ./zig-out/bin/repl on the smoke page (nor a copy a `cp` made of it after the console's build)";
-        },
+        .smoke => return smokeShape(log, inv, crane_runs),
         .cross_links => if (inv.argPrefixed("-Dtarget=") == null) return "check-cross-links without -Dtarget=: the native configuration, which no cross link can break",
         .wpt_runner => {},
     }
     return null;
 }
 
-// The release smoke from the console store (lane gate3; main's rulings
-// macwork1-3, gate3-1 and gate3-2). tmp/remote/console-store.sh keeps on
-// each pool Mac the release console a job built as published, keyed by its
-// git tree (~/crane-consoles/<tree40>/console: repl, repl.modes, SHA256SUMS
+/// Why a crane-release build is no release smoke, or null: built on macOS
+/// as published - `-Dcpu=apple_m1` (the published macOS binaries' CPU, never
+/// the build host's), never the ReleaseFast build - and the build's crane (or
+/// a copy a `cp` made of it after the build) run on the smoke page
+/// (`isSmokeRun`).
+fn smokeShape(log: RemoteLog, inv: Invocation, crane_runs: u32) ?[]const u8 {
+    if (log.os == null or log.os.? != .macos) return "not built on macOS";
+    if (!inv.hasArg("-Dcpu=apple_m1")) return "the release crane was not built as published: no -Dcpu=apple_m1";
+    if (inv.hasArg("-Dwpt-runner-release-fast") or inv.hasArg("-Dwpt-runner-release-fast=true"))
+        return "the release crane was not built as published: -Dwpt-runner-release-fast builds the ReleaseFast column, not the published ReleaseSafe crane";
+    if (crane_runs == 0) return "the command never runs ./zig-out/bin/crane --dump-dom on the smoke page (nor a copy a `cp` made of it after the build), with no other switch";
+    return null;
+}
+
+// The release smoke from the console store (lanes gate3 and norepl1; main's
+// rulings macwork1-3, gate3-1, gate3-2 and norepl1-1). tmp/remote/console-store.sh keeps on
+// each pool Mac the release crane a job built as published, keyed by its
+// git tree (~/crane-consoles/<tree40>/crane: crane, crane.modes, SHA256SUMS
 // over them, BUILD_INFO). Its `smoke <tree40>` verb, run by a crane-remote
 // job in a mirror on that Mac, clones the entry, prints what it holds and
-// runs the clone on the smoke page - each line after `console-store: smoke: `:
+// runs the clone's page dump of the smoke page - each line after
+// `console-store: smoke: `:
 //
-//   tree <tree40> on <host>: ~/crane-consoles/<tree40>/console (<KEPT>)
+//   tree <tree40> on <host>: ~/crane-consoles/<tree40>/crane (<KEPT>)
 //   BUILD_INFO <each line of BUILD_INFO>
 //   SHA256SUMS <each line of SHA256SUMS>
 //   check <each line of `shasum -a 256 -c SHA256SUMS`>
-//   repl.modes <each line of repl.modes>
-//   run <the clone>/repl '<the smoke page>'
-//   <the repl's own output>
-//   the repl exited <rc>
+//   crane.modes <each line of crane.modes>
+//   run <the clone>/crane --dump-dom '<the smoke page>'
+//   <the crane's own output>
+//   the crane exited <rc>
 //
 // or `MISS ...` (this Mac's store has no console of the tree: nothing ran)
 // or `REFUSED: ...`, exiting non-zero. The console's identity is what the
@@ -1574,7 +1615,7 @@ fn isAppleM1Cpu(l: []const u8) bool {
 }
 
 /// The verb's lines in a job's output. Before its `run` line: the store
-/// entry's; after it, the repl's own output and the verb's last line.
+/// entry's; after it, the crane's own output and the verb's last line.
 const StoreOutput = struct {
     build_info: std.ArrayList(Found) = .empty,
     sums: u32 = 0,
@@ -1583,7 +1624,8 @@ const StoreOutput = struct {
     miss: ?Found = null,
     refused: ?Found = null,
     run: ?Found = null,
-    ran42: ?Found = null,
+    smoke: ?Found = null,
+    without_snapshot: ?Found = null,
     exited: ?Found = null,
 };
 
@@ -1603,7 +1645,7 @@ fn storeOutput(arena: Allocator, body: []const u8, first_line: usize) !StoreOutp
                 out.sums += 1;
             } else if (mem.startsWith(u8, rest, "check ")) {
                 try out.checks.append(arena, f);
-            } else if (mem.startsWith(u8, rest, "repl.modes ")) {
+            } else if (mem.startsWith(u8, rest, "crane.modes ")) {
                 try out.modes.append(arena, f);
             } else if (mem.startsWith(u8, rest, "MISS ")) {
                 out.miss = f;
@@ -1612,8 +1654,9 @@ fn storeOutput(arena: Allocator, body: []const u8, first_line: usize) !StoreOutp
             } else if (mem.startsWith(u8, rest, "run ")) out.run = f;
             continue;
         }
-        if (out.ran42 == null and isRan42(l)) out.ran42 = f;
-        if (mem.startsWith(u8, l, store_line ++ "the repl exited ")) out.exited = f;
+        if (out.smoke == null and isSmokeLine(l)) out.smoke = f;
+        if (out.without_snapshot == null and isWithoutSnapshot(l)) out.without_snapshot = f;
+        if (mem.startsWith(u8, l, store_line ++ "the crane exited ")) out.exited = f;
     }
     return out;
 }
@@ -1623,16 +1666,18 @@ fn storeOutput(arena: Allocator, body: []const u8, first_line: usize) !StoreOutp
 /// naming a commit, and the store had the console (a MISS ran none); it
 /// passes when BUILD_INFO names one tree= - the tree asked for - and a zig=
 /// ([ruling gate3-2]), the SHA256SUMS check holds for every file it lists,
-/// repl and repl.modes among them, repl.modes is the published console's
-/// (ReleaseSafe, apple_m1), and `ran 42` follows the run of the smoke page,
-/// whose repl exited 0. Which tree it stands for is `Context.storeStanding`'s.
+/// crane and crane.modes among them, crane.modes is the published release
+/// crane's (ReleaseSafe, apple_m1), and the smoke page's one line
+/// (`smoke_line`) follows the run of `crane --dump-dom` on it, which exited 0
+/// and never said it started without its snapshot (lane norepl1). Which
+/// tree it stands for is `Context.storeStanding`'s.
 fn storeSmokeItem(arena: Allocator, file: []const u8, log: RemoteLog, verb: StoreVerb, alone: bool) !Item {
     const out = try storeOutput(arena, log.body, log.body_line);
     const arg = verb.arg orelse "";
     const shape: ?[]const u8 = blk: {
         if (!log.clean) break :blk try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
         if (!isFullSha(log.tree)) break :blk "the header names no commit";
-        if (log.os == null or log.os.? != .macos) break :blk "not run on macOS: the store holds macOS release consoles";
+        if (log.os == null or log.os.? != .macos) break :blk "not run on macOS: the store holds macOS release builds";
         if (!alone or !verb.exact) break :blk "a store smoke's command is the verb alone, `bash $HOME/crane-console-store.sh smoke <tree40>` - no prefix, no other command or argument, no pipe: beside anything else its lines could be anyone's";
         if (!verb.installed) break :blk "the script is not the store's installed one ($HOME/crane-console-store.sh on the Mac, where `console-store.sh install` puts it)";
         if (!isFullSha(arg)) break :blk try std.fmt.allocPrint(arena, "the verb's argument {s} is not a 40-hex git tree (`git rev-parse <tip>^{{tree}}`)", .{arg});
@@ -1688,7 +1733,7 @@ fn storeSmokeItem(arena: Allocator, file: []const u8, log: RemoteLog, verb: Stor
         if (problem == null and out.checks.items.len != out.sums) {
             problem = try std.fmt.allocPrint(arena, "NOT RECONCILED: SHA256SUMS lists {d} file(s), and the check printed {d} line(s)", .{ out.sums, out.checks.items.len });
         }
-        if (problem == null) for ([_][]const u8{ "repl", "repl.modes" }) |name| {
+        if (problem == null) for ([_][]const u8{ "crane", "crane.modes" }) |name| {
             const want = try std.fmt.allocPrint(arena, "{s}check {s}: OK", .{ store_line, name });
             const covered = for (out.checks.items) |f| {
                 if (mem.eql(u8, f.line, want)) break true;
@@ -1703,32 +1748,36 @@ fn storeSmokeItem(arena: Allocator, file: []const u8, log: RemoteLog, verb: Stor
         var release = false;
         var cpu = false;
         for (out.modes.items) |f| {
-            const rest = f.line[store_line.len + "repl.modes ".len ..];
+            const rest = f.line[store_line.len + "crane.modes ".len ..];
             if (mem.startsWith(u8, rest, "optimize=root ReleaseSafe, Crane modules ReleaseSafe")) release = true;
             if (isAppleM1Cpu(rest)) cpu = true;
         }
         if (!release) {
-            problem = "repl.modes is not the published console's: no `optimize=root ReleaseSafe, Crane modules ReleaseSafe` line";
-        } else if (!cpu) problem = "repl.modes is not the published console's: no `target_cpu=apple_m1` line (a console built for another CPU)";
+            problem = "crane.modes is not the published release crane's: no `optimize=root ReleaseSafe, Crane modules ReleaseSafe` line";
+        } else if (!cpu) problem = "crane.modes is not the published release crane's: no `target_cpu=apple_m1` line (a crane built for another CPU)";
     }
     if (problem == null) {
         if (out.run) |r| {
             if (mem.indexOf(u8, r.line, smoke_url) == null) {
-                problem = try std.fmt.allocPrint(arena, "the verb ran the console on another page than the smoke page: {s}", .{try shownLine(arena, file, r)});
-            } else if (out.ran42 == null) {
-                problem = "no line `ran 42` after the console's run";
+                problem = try std.fmt.allocPrint(arena, "the verb ran the release crane on another page than the smoke page: {s}", .{try shownLine(arena, file, r)});
+            } else if (mem.indexOf(u8, r.line, " --dump-dom ") == null) {
+                problem = try std.fmt.allocPrint(arena, "the verb's run is not `crane --dump-dom` of the smoke page: {s}", .{try shownLine(arena, file, r)});
+            } else if (out.without_snapshot) |w| {
+                problem = try std.fmt.allocPrint(arena, "the release crane started without the snapshot built into it: {s}", .{try shownLine(arena, file, w)});
+            } else if (out.smoke == null) {
+                problem = "no line `" ++ smoke_line ++ "` after the release crane's run";
             } else if (out.exited) |x| {
-                const rc = mem.trim(u8, x.line[store_line.len + "the repl exited ".len ..], " ");
-                if (!mem.eql(u8, rc, "0")) problem = try std.fmt.allocPrint(arena, "the repl exited {s}", .{rc});
-            } else problem = "no `the repl exited` line: the run did not finish";
-        } else problem = "the verb never ran the console (no `run` line)";
+                const rc = mem.trim(u8, x.line[store_line.len + "the crane exited ".len ..], " ");
+                if (!mem.eql(u8, rc, "0")) problem = try std.fmt.allocPrint(arena, "the crane exited {s}", .{rc});
+            } else problem = "no `the crane exited` line: the run did not finish";
+        } else problem = "the verb never ran the release crane (no `run` line)";
     }
     var shown: std.ArrayList([]const u8) = .empty;
     if (problem == null) {
         for (out.build_info.items) |f| try shown.append(arena, try shownLine(arena, file, f));
         for (out.checks.items) |f| try shown.append(arena, try shownLine(arena, file, f));
         for (out.modes.items) |f| try shown.append(arena, try shownLine(arena, file, f));
-        try shown.append(arena, try shownLine(arena, file, out.ran42.?));
+        try shown.append(arena, try shownLine(arena, file, out.smoke.?));
     }
     const console_tree: ?[]const u8 = if (trees.items.len == 1 and isFullSha(trees.items[0])) trees.items[0] else if (isFullSha(arg)) arg else null;
     return .{ .kind = .smoke, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .shape = shape, .stamp = log.stamp, .order = 0, .store = true, .console_tree = console_tree };
@@ -1744,12 +1793,12 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
     else
         try commandSegmentsAs(arena, log.command, .flattened);
     var invs: std.ArrayList(Invocation) = .empty;
-    var repl_runs: u32 = 0;
-    // The console's build, and where a `cp` after it put the repl it built:
-    // a smoke may run that copy (`cp zig-out/bin/repl "$F/"; "$F/repl" ...`),
-    // never another repl because of its name (a frozen console of another
-    // tree is one).
-    var repl_built = false;
+    var crane_runs: u32 = 0;
+    // The release crane's build, and where a `cp` after it put the crane it
+    // built: a smoke may run that copy (`cp zig-out/bin/crane "$F/";
+    // "$F/crane" --dump-dom ...`), never another crane because of its name (a
+    // frozen crane of another tree is one).
+    var crane_built = false;
     var copies: std.ArrayList([]const u8) = .empty;
     // A smoke run from the console store (lane gate3): the verb, which
     // builds nothing.
@@ -1764,20 +1813,16 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
     for (segs) |words| {
         if (try invocationOf(arena, words)) |inv| {
             try invs.append(arena, inv);
-            if (inv.hasStep("repl-exe")) repl_built = true;
+            if (inv.hasStep("crane-release")) crane_built = true;
             continue;
         }
         const cmd_words = words[commandStart(words)..];
         if (cmd_words.len == 0) continue;
-        if (repl_built) try copies.appendSlice(arena, try replCopies(arena, cmd_words));
-        const runs_repl = mem.endsWith(u8, cmd_words[0], "zig-out/bin/repl") or for (copies.items) |c| {
+        if (crane_built) try copies.appendSlice(arena, try craneCopies(arena, cmd_words));
+        const runs_crane = mem.endsWith(u8, cmd_words[0], "zig-out/bin/crane") or for (copies.items) |c| {
             if (mem.eql(u8, c, cmd_words[0])) break true;
         } else false;
-        if (runs_repl and cmd_words.len >= 2) {
-            for (cmd_words[1..]) |w| if (mem.eql(u8, w, smoke_url)) {
-                repl_runs += 1;
-            };
-        }
+        if (runs_crane and isSmokeRun(cmd_words[1..])) crane_runs += 1;
     }
     if (invs.items.len == 0) return items.items;
     const cut = try sections(arena, log.body, log.body_line);
@@ -1789,7 +1834,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
         if (inv.hasStep("test-browser")) try kinds.append(arena, .test_browser);
         if (inv.hasStep("wpt-runner")) try kinds.append(arena, .wpt_runner);
         if (inv.hasStep("test-verify")) try kinds.append(arena, if (inv.hasArg("-Dsanitize-thread") or inv.hasArg("-Dsanitize-thread=true")) .verify_tsan else .verify_plain);
-        if (inv.hasStep("repl-exe")) try kinds.append(arena, .smoke);
+        if (inv.hasStep("crane-release")) try kinds.append(arena, .smoke);
         if (inv.hasStep("check-cross-links")) try kinds.append(arena, .cross_links);
         for (kinds.items) |kind| {
             var shown: std.ArrayList([]const u8) = .empty;
@@ -1856,14 +1901,14 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                         } else try shown.append(arena, try shownLine(arena, file, t.first.?));
                     },
                     .smoke => {
-                        if (log.os == null or log.os.? != .macos) problem = "not built on macOS";
-                        if (problem == null) for ([_][]const u8{ "-Dwpt-runner-release", "-Dcpu=apple_m1" }) |flag| if (!inv.hasArg(flag)) {
-                            problem = try std.fmt.allocPrint(arena, "the console was not built as published: no {s}", .{flag});
-                        };
-                        if (problem == null and repl_runs == 0) problem = "the command never runs ./zig-out/bin/repl on the smoke page (nor a copy a `cp` made of it after the console's build)";
+                        problem = smokeShape(log, inv, crane_runs);
                         if (problem == null) {
-                            // The repl's output follows the last Build Summary.
-                            if (findLine(cut.tail, cut.tail_line, isRan42)) |f| try shown.append(arena, try shownLine(arena, file, f)) else problem = "no line `ran 42` after the console's build";
+                            // The crane's output follows the last Build Summary.
+                            if (findLine(cut.tail, cut.tail_line, isWithoutSnapshot)) |f| {
+                                problem = try std.fmt.allocPrint(arena, "the release crane started without the snapshot built into it: {s}", .{try shownLine(arena, file, f)});
+                            } else if (findLine(cut.tail, cut.tail_line, isSmokeLine)) |f| {
+                                try shown.append(arena, try shownLine(arena, file, f));
+                            } else problem = "no line `" ++ smoke_line ++ "` after the release crane's build";
                         }
                     },
                     .cross_links => if (inv.argPrefixed("-Dtarget=") == null) {
@@ -1873,7 +1918,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                 };
             }
             const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[k].text) else &.{};
-            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{}, .shape = try gateShape(arena, log, inv, kind, repl_runs), .stamp = log.stamp, .order = k });
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{}, .shape = try gateShape(arena, log, inv, kind, crane_runs), .stamp = log.stamp, .order = k });
         }
     }
     return items.items;
@@ -4005,7 +4050,7 @@ fn kindName(kind: NativeKind) []const u8 {
         .wpt_runner => "zig build wpt-runner",
         .verify_plain => "test-verify (plain)",
         .verify_tsan => "test-verify (-Dsanitize-thread)",
-        .smoke => "release console smoke",
+        .smoke => "release smoke",
         .cross_links => "zig build check-cross-links",
     };
 }
