@@ -1208,6 +1208,12 @@ pub const Capabilities = struct {
     /// two of its steps (`requestInterrupt`). Unsupported: what the host
     /// asks waits for the script to return.
     script_interrupt: Support,
+    /// The host ends an agent for good from any thread (`killAgent`): the
+    /// script running now is terminated and none of the agent's runs again,
+    /// as a browser terminates a renderer process at shutdown. Unsupported:
+    /// the host stops at its next task boundary instead, and a script that
+    /// never returns holds the agent's thread.
+    agent_kill: Support,
     /// One microtask queue per similar-origin window agent
     /// (`WindowRealmOptions.agent_cluster`): HTML gives each window agent an
     /// event loop of its own, and so a microtask queue of its own, while the
@@ -1583,6 +1589,38 @@ pub inline fn abortRunningScript(agent: *Agent) void {
 pub inline fn resumeScripts(agent: *Agent) void {
     comptime gate(.script_abort, "resumeScripts");
     impl.resumeScripts(agent);
+}
+
+/// End `agent` for good, as a browser ends a content process at shutdown,
+/// never waiting for the page's script. In Gecko this operation is the
+/// first step: the parent has the child's hang-monitor thread call
+/// JS_RequestInterruptCallback, whose callback cancels content script from
+/// then on (dom/ipc/ContentParent.cpp SignalImpendingShutdownToContentJS,
+/// dom/ipc/ProcessHangMonitor.cpp HangMonitorChild::InterruptCallback;
+/// dom.abort_script_on_child_shutdown, true by default; firefox
+/// 4be2d223d1d8). Blink's browser process terminates the renderer process
+/// instead (content/browser/child_process_launcher.cc ~ChildProcessLauncher
+/// -> ForceNormalProcessTerminationSync, RESULT_CODE_NORMAL_EXIT; chromium
+/// 354778f756b8), and WebKit's WebContent process exits from its IPC
+/// connection's queue "in case the main thread is unresponsive"
+/// (Source/WebKit/WebProcess/WebProcess.cpp initializeConnection, callExit;
+/// WebKit 3da0d77f2e06). An agent is a thread's, not a process's, and a
+/// thread cannot be ended from outside without skipping its teardown, so
+/// Crane takes Gecko's design: the script ends from any thread, for good,
+/// and the agent's own thread then ends it. The script running in `agent`
+/// now is aborted (HTML 8.1.4.5, without an exception) - a microtask
+/// checkpoint with it - and no script, callback, microtask or engine task
+/// of the agent runs again: `resumeScripts` never undoes it, and every
+/// later entry into the agent's script fails as an aborted one does. The same end as an agent
+/// whose script reached its memory limit [memory_limit], without
+/// `HostHooks.scriptExceededMemoryLimit`: the host asked. The agent itself
+/// stays until `destroyAgent`, which still runs none of its script.
+///
+/// Callable from ANY thread, while the caller keeps `agent` alive (the
+/// host's own lock, as for `requestInterrupt`); idempotent.
+pub inline fn killAgent(agent: *Agent) void {
+    comptime gate(.agent_kill, "killAgent");
+    impl.killAgent(agent);
 }
 
 /// What `requestInterrupt` runs, on the agent's thread: `agent` is the one

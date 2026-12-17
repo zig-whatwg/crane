@@ -55,6 +55,8 @@ pub const NavigateResult = types.NavigateResult;
 pub const EvaluateResult = types.EvaluateResult;
 pub const eval_await_promise = types.eval_await_promise;
 pub const eval_user_activation = types.eval_user_activation;
+pub const eval_timeout_none = types.eval_timeout_none;
+pub const EvaluateOptions = types.EvaluateOptions;
 pub const McpOptions = types.McpOptions;
 pub const McpInfo = types.McpInfo;
 
@@ -156,7 +158,7 @@ const CBrowser = struct {
             },
             // A host's own bookkeeping (CDP's lazy contexts and file chooser
             // interception): not C events.
-            .frame_touched, .file_chooser_opening => return,
+            .frame_touched, .file_chooser_opening, .ended_by_host => return,
             // The Browser crashed (GH #418, [ruling oom418-5]): an embedder's
             // pages are gone, and it hears so before their tab_destroyed.
             .crashed => |crash| {
@@ -313,6 +315,19 @@ fn statusOf(err: anyerror) Status {
     };
 }
 
+/// The fields of `given` its struct_size covers, the rest at their defaults
+/// (crane.h: every options struct starts with struct_size, so the ABI can
+/// grow, and an older embedder's struct is shorter); null for a struct_size
+/// too small to hold struct_size itself.
+fn covered(comptime T: type, given: *const T) ?T {
+    if (given.struct_size < @sizeOf(u32)) return null;
+    var o: T = .{ .struct_size = @sizeOf(T) };
+    const n = @min(given.struct_size, @sizeOf(T));
+    const from: [*]const u8 = @ptrCast(given);
+    @memcpy(std.mem.asBytes(&o)[0..n], from[0..n]);
+    return o;
+}
+
 fn dupeZ(text: []const u8) ![*:0]u8 {
     return (try allocator.dupeSentinel(u8, text, 0)).ptr;
 }
@@ -332,12 +347,7 @@ pub export fn crane_process_init(options: ?*const ProcessOptions) callconv(.c) S
     // keeps its default. Until GitHub #537 its fields were read whatever
     // struct_size said.
     var o: ProcessOptions = .{ .struct_size = @sizeOf(ProcessOptions) };
-    if (options) |given| {
-        if (given.struct_size < @sizeOf(u32)) return .invalid_argument;
-        const covered = @min(given.struct_size, @sizeOf(ProcessOptions));
-        const from: [*]const u8 = @ptrCast(given);
-        @memcpy(std.mem.asBytes(&o)[0..covered], from[0..covered]);
-    }
+    if (options) |given| o = covered(ProcessOptions, given) orelse return .invalid_argument;
     // The platform's part of the process start before any thread (glibc's
     // one shared malloc arena; docs/platform-protocol.md 6.1), then the
     // engine's, whose platform starts the engine's workers.
@@ -374,12 +384,7 @@ pub export fn crane_browser_create(options: ?*const BrowserOptions, out: ?*?*CBr
     // Only the fields the caller's struct_size covers: an older embedder's
     // struct is shorter, and what it lacks keeps its default.
     var o: BrowserOptions = .{ .struct_size = @sizeOf(BrowserOptions) };
-    if (options) |given| {
-        if (given.struct_size < @sizeOf(u32)) return .invalid_argument;
-        const covered = @min(given.struct_size, @sizeOf(BrowserOptions));
-        const from: [*]const u8 = @ptrCast(given);
-        @memcpy(std.mem.asBytes(&o)[0..covered], from[0..covered]);
-    }
+    if (options) |given| o = covered(BrowserOptions, given) orelse return .invalid_argument;
     const self = allocator.create(CBrowser) catch return .out_of_memory;
     self.* = .{ .host = undefined, .on_event = o.on_event, .event_context = o.event_context, .answers_dialogs = o.answers_dialogs };
     var config: BrowserConfig = .{ .accept_insecure_certs = o.accept_insecure_certs };
@@ -548,6 +553,35 @@ pub export fn crane_tab_traverse_history(browser: ?*CBrowser, tab: u64, delta: i
 /// promise is waited for at most 30 s (CRANE_ERR_TIMEOUT). Free with
 /// crane_evaluate_result_free.
 pub export fn crane_tab_evaluate(browser: ?*CBrowser, tab: u64, source: ?[*]const u8, len: usize, flags: u32, out: ?*EvaluateResult) callconv(.c) Status {
+    return evaluate(browser, tab, source, len, flags, default_evaluate_timeout_ms, out);
+}
+
+/// How long crane_tab_evaluate waits for an evaluation's answer, in ms:
+/// WebDriver's default session script timeout (its timeouts configuration's
+/// script item, initially 30,000).
+const default_evaluate_timeout_ms: u64 = 30_000;
+
+/// crane_tab_evaluate with options (GitHub #545): its flags and how long the
+/// call waits - per call, as CDP's Runtime.evaluate takes `timeout` and
+/// WebDriver's session script timeout changes between commands (Set
+/// Timeouts). NULL options are crane_tab_evaluate's, with no flags;
+/// timeout_ms 0 its 30 s, eval_timeout_none no limit (WebDriver's null).
+pub export fn crane_tab_evaluate_with_options(browser: ?*CBrowser, tab: u64, source: ?[*]const u8, len: usize, options: ?*const EvaluateOptions, out: ?*EvaluateResult) callconv(.c) Status {
+    if (browser == null or source == null or out == null) return .invalid_argument;
+    var o: EvaluateOptions = .{ .struct_size = @sizeOf(EvaluateOptions) };
+    if (options) |given| o = covered(EvaluateOptions, given) orelse return .invalid_argument;
+    const timeout_ms: u64 = switch (o.timeout_ms) {
+        0 => default_evaluate_timeout_ms,
+        eval_timeout_none => std.math.maxInt(u64),
+        else => |ms| ms,
+    };
+    return evaluate(browser, tab, source, len, o.flags, timeout_ms, out);
+}
+
+/// Evaluate `len` bytes of `source` in a tab, waiting `timeout_ms` for the
+/// answer (BrowserHost.evaluate: error.Timeout after it; the script is not
+/// stopped). The ABI's two evaluate calls.
+fn evaluate(browser: ?*CBrowser, tab: u64, source: ?[*]const u8, len: usize, flags: u32, timeout_ms: u64, out: ?*EvaluateResult) Status {
     const self = browser orelse return .invalid_argument;
     const text = source orelse return .invalid_argument;
     const result = out orelse return .invalid_argument;
@@ -555,7 +589,7 @@ pub export fn crane_tab_evaluate(browser: ?*CBrowser, tab: u64, source: ?[*]cons
     const answer = self.host.evaluate(allocator, tab, text[0..len], .{
         .await_promise = flags & eval_await_promise != 0,
         .user_activation = flags & eval_user_activation != 0,
-    }, 30_000) catch |err| return statusOf(err);
+    }, timeout_ms) catch |err| return statusOf(err);
     defer answer.deinit(allocator);
     result.exception = answer.kind == .exception;
     result.json = dupeZ(answer.json) catch return .out_of_memory;

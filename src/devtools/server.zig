@@ -184,6 +184,10 @@ pub const Server = struct {
     acceptor: ?platform.Thread = null,
     devtools_thread: ?platform.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
+    /// The pages of every Browser the server made end before anything waits
+    /// on them (`endPages`): a shutdown. Any thread sets it; the devtools
+    /// thread reads it wherever it is about to wait on a renderer of its own.
+    ending_pages: std.atomic.Value(bool) = .init(false),
     /// How many waits for a connection the acceptor began (its test's
     /// measure: an idle server begins one).
     accept_waits: std.atomic.Value(u32) = .init(0),
@@ -354,6 +358,10 @@ pub const Server = struct {
         // is the contract, and breaking it fails here, naming the link,
         // instead of as a use-after-free later (GitHub #202).
         self.refuseStopWithOpenLink();
+        // The Browsers the server made end with it, their pages first, as
+        // Chrome's renderers are terminated with their browser contexts
+        // (`endPages`): StopTask kills each before it waits on it.
+        self.ending_pages.store(true, .release);
         self.stopThreads();
         // No worker posts to the inbox from here on - it is released next,
         // and a worker of a Browser the server does not own runs on
@@ -384,6 +392,36 @@ pub const Server = struct {
         const browser_fetch = self.browser_fetch;
         self.allocator.destroy(self);
         browser_fetch.release();
+    }
+
+    /// Any thread: end the pages of every Browser the server made - each
+    /// renderer of every context, Target.createBrowserContext's and the
+    /// pool's (BrowserHost.endPages: its agent killed, its Browser ended
+    /// without a word, every command to it dropped) - as a browser
+    /// terminates its renderers at shutdown, never waiting for a page's
+    /// script (GH #161). The embedder's own Browser (the default context's
+    /// first renderer) is the embedder's to end. Returns at once: the
+    /// devtools thread kills them (`EndPagesTask`), and from now on kills a
+    /// renderer before it waits on it - a disposal's uninstall, the stop's.
+    /// For a shutdown, before the MCP and DevTools servers stop.
+    pub fn endPages(self: *Server) void {
+        self.ending_pages.store(true, .release);
+        _ = self.postTask(EndPagesTask, .{});
+    }
+
+    /// The devtools thread: `endPages`'s kills, of every renderer the server
+    /// made that is not disposed yet.
+    fn endOwnedPages(self: *Server) void {
+        for (self.contexts.items) |c| {
+            if (c.owned and !c.disposed) c.host.endPages();
+        }
+    }
+
+    /// The devtools thread, about to wait on `context`'s Browser: during a
+    /// shutdown (`ending_pages`), a renderer the server made is killed first,
+    /// so that the wait never waits on its page.
+    fn endPagesIfEnding(self: *Server, context: *targets.Context) void {
+        if (context.owned and self.ending_pages.load(.acquire)) context.host.endPages();
     }
 
     /// `stop`'s first check: no in-process link may be open.
@@ -735,9 +773,10 @@ pub const Server = struct {
     pub fn placeTab(self: *Server, context: *targets.Context) !*targets.Context {
         invariant.assert(context.primary == null, @src());
         if (context.profile == null or context.limit <= 1) {
-            // Its one renderer crashed (GH #420): a new one replaces it, as
-            // Chrome starts a renderer for a new tab when none is live.
-            if (context.crashed) try self.reviveRenderer(context);
+            // Its one renderer crashed (GH #420), or ended with its last tab
+            // (GH #196): a new one replaces it, as Chrome starts a renderer
+            // for a new tab when none is live.
+            if (context.crashed or context.retired) try self.reviveRenderer(context);
             return context;
         }
         var renderers: std.ArrayList(*targets.Context) = .empty;
@@ -746,8 +785,8 @@ pub const Server = struct {
         defer tabs.deinit(self.allocator);
         for (self.contexts.items) |c| {
             // A crashed renderer takes no tab (GH #418), as Chrome places a
-            // new tab in a live process.
-            if (c.disposed or c.crashed or c.group() != context) continue;
+            // new tab in a live process; nor one that ended (GH #196).
+            if (c.disposed or c.crashed or c.retired or c.group() != context) continue;
             var count: u32 = 0;
             for (self.target_list.items) |t| {
                 if (t.context == c and t.type == .page) count += 1;
@@ -757,8 +796,66 @@ pub const Server = struct {
         }
         return switch (host_bridge.RendererPool.place(tabs.items, context.limit)) {
             .renderer => |i| renderers.items[i],
-            .new => self.startRenderer(context),
+            // A renderer of the context that ended with its last tab starts
+            // again first (its record kept): else a new one.
+            .new => for (self.contexts.items) |c| {
+                if (c.retired and !c.disposed and c.group() == context) {
+                    try self.reviveRenderer(c);
+                    break c;
+                }
+            } else self.startRenderer(context),
         };
+    }
+
+    /// Devtools thread: `context`'s renderer has no target left - no tab,
+    /// made or pending, no frame, no worker - so its Browser ends: its
+    /// thread, its engine instance, its heap. All three browsers end an
+    /// unused content process, and none keeps the session's web state in
+    /// it (cookies and storage are the browser process's, Gecko's parent's,
+    /// WebKit's network process's):
+    /// - Blink, once no frame, keep-alive, worker or navigation refers to it
+    ///   (content/browser/renderer_host/render_process_host_impl.cc,
+    ///   RenderProcessHostImpl::Cleanup; chromium 354778f756b8);
+    /// - Gecko, once no tab keeps it alive (dom/ipc/ContentParent.cpp
+    ///   MaybeBeginShutDown: mKeepAlivesPerBrowserId empty), at once by
+    ///   default (dom.ipc.processReuse.unusedGraceMs 0); a pool is kept only
+    ///   where dom.ipc.keepProcessesAlive.<type> says, which all.js sets for
+    ///   privileged about: pages alone (firefox 4be2d223d1d8);
+    /// - WebKit, once it has no page, suspended or provisional page, frame
+    ///   or service worker (Source/WebKit/UIProcess/WebProcessProxy.cpp
+    ///   maybeShutDown, canTerminateAuxiliaryProcess), unless the client
+    ///   opted into the WebProcessCache (usesWebProcessCache, false by
+    ///   default; Safari's, up to 30 min on Cocoa; WebKit 3da0d77f2e06).
+    /// Crane's renderer is a Browser - a thread with its own engine instance
+    /// and heap - whose context's web state is its Profile's, so ending it
+    /// loses nothing, as in all three; a cache of ended renderers, Safari's
+    /// opt-in, would keep exactly what GH #196 is about. A client that
+    /// opens pages in fresh contexts and never disposes them -
+    /// chrome-devtools-mcp's isolated contexts - kept a Browser for every
+    /// context it ever used (GH #196). The record stays, `retired`; the
+    /// context's next tab starts a renderer again (`placeTab`,
+    /// `reviveRenderer`). Only a renderer the server made, of a context whose
+    /// web state is its Profile's (which outlives it): never the embedder's,
+    /// nor during a shutdown, nor while a tab whose making was cancelled is
+    /// still to be made and closed on it. At once, with no delay, as Gecko's
+    /// default and WebKit's without a cache: Chrome
+    /// delays a renderer's end only for a deleted SUBFRAME, for same-site
+    /// reuse by a later subframe (render_frame_host_impl.cc: DelayProcessShutdown
+    /// only `if (!is_main_frame() && IsActive())`, kSubframeProcessShutdownDelay
+    /// 2 s), and only on Mac and Windows (render_process_host_impl.cc,
+    /// ShouldDelayProcessShutdown); a closed tab's renderer ends at Cleanup.
+    /// Crane has no out-of-process subframe.
+    pub fn retireIfUnused(self: *Server, context: *targets.Context) void {
+        if (!context.owned or context.disposed or context.crashed or context.retired) return;
+        if (context.group().profile == null) return;
+        if (self.stopping.load(.acquire) or self.ending_pages.load(.acquire)) return;
+        for (self.target_list.items) |t| if (t.context == context) return;
+        for (self.cancelled_tabs.items) |c| if (c.context == context) return;
+        context.retired = true;
+        self.dropNavigateWatches(context);
+        // Its listener goes, then the Browser - with no page, at once.
+        browser_side.uninstallAndWaitAborting(context.side, 0);
+        context.host.end();
     }
 
     /// A new renderer of `context`: a Browser on its own thread made with
@@ -828,6 +925,8 @@ pub const Server = struct {
     fn disposeRenderer(self: *Server, context: *targets.Context) void {
         if (context.disposed) return;
         context.disposed = true;
+        // A shutdown's: nothing below waits on its page.
+        self.endPagesIfEnding(context);
         // Its workers post nothing more, and none is held from now on
         // (ruling cdpworker1-3); the targets below release the ones held.
         context.door.close();
@@ -858,6 +957,7 @@ pub const Server = struct {
         context.door.close();
         if (!context.disposed) {
             context.disposed = true;
+            self.endPagesIfEnding(context);
             browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
             if (context.owned) context.host.stop();
         }
@@ -1166,7 +1266,10 @@ pub const Server = struct {
         for (self.target_list.items) |t| if (t.parent_target == target) {
             t.parent_target = null;
         };
+        const context = target.context;
         self.freeTarget(target);
+        // Its renderer's last target gone: the renderer ends (GH #196).
+        self.retireIfUnused(context);
     }
 
     /// Devtools thread: `session` is a connection's own session on a target
@@ -2549,9 +2652,12 @@ pub const Server = struct {
     /// half of it, and what it held is let go (a profile directory's lock);
     /// a host the server made is stopped, and the embedder's own stays the
     /// embedder's to stop. Used by a crashed tab's reload (`reviveTab`) and
-    /// by a new tab of a context limited to one renderer (`placeTab`).
+    /// by a new tab of a context limited to one renderer (`placeTab`) - and
+    /// for a renderer that ended with its last tab (`retireIfUnused`, GH
+    /// #196), by its context's next tab (`placeTab`), the same way: its
+    /// Browser ended on its thread already, its host kept until now.
     fn reviveRenderer(self: *Server, context: *targets.Context) !void {
-        invariant.assert(context.crashed, @src());
+        invariant.assert(context.crashed or context.retired, @src());
         host_bridge.waitBrowserEnded(context.host);
         const group = context.group();
         var config = self.options.context_config;
@@ -2589,6 +2695,7 @@ pub const Server = struct {
         context.host = host;
         context.owned = true;
         context.crashed = false;
+        context.retired = false;
         if (old_owned) old_host.stop();
         old_side.release();
         browser_side.InstallTask.post(side) catch |err| log.warn("devtools: the revived Browser did not take the remote end's listener: {t}", .{err});
@@ -2878,6 +2985,9 @@ pub fn protocolJson(allocator: Allocator) ![]u8 {
 
 const StopTask = struct {
     fn run(_: *StopTask, server: *Server) void {
+        // The pages of every Browser the server made end first (`endPages`):
+        // nothing below then waits on one of them.
+        server.endOwnedPages();
         // Every connection closes; every session detaches; every Browser the
         // server made stops; the default Browser loses its listener.
         while (server.connections.items.len > 0) {
@@ -2892,6 +3002,13 @@ const StopTask = struct {
             }
         }
         server.devtools_done.store(1, .release);
+    }
+};
+
+/// `Server.endPages` on the devtools thread.
+const EndPagesTask = struct {
+    fn run(_: *EndPagesTask, server: *Server) void {
+        server.endOwnedPages();
     }
 };
 

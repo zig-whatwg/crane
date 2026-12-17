@@ -110,7 +110,7 @@ test "while the console waits for input the page lives: a timer fires and naviga
     try runUntilPrinted(browser, &console, &output, navigated);
     // Only now does input come: the line the terminal's thread reads.
     try pipe.send("document.title\n.exit\n");
-    _ = try browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal }, 20_000);
+    _ = try browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal, .next_look = Console.nextLook }, 20_000);
     terminal.stop();
     try testing.expect(console.exit_requested);
     const printed = output.written();
@@ -138,7 +138,7 @@ test "the end of piped input ends the console, after the input before it has run
     try terminal.start();
     defer terminal.stop();
     console.begin();
-    const outcome = try browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal }, 20_000);
+    const outcome = try browser.spinEventLoopUntil(.{ .context = &console, .met = Console.exitGoal, .next_look = Console.nextLook }, 20_000);
     terminal.stop();
     try testing.expectEqual(Browser.SpinOutcome.met, outcome);
     if (std.mem.indexOf(u8, output.written(), "42\n") == null) {

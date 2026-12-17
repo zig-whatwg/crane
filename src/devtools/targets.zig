@@ -105,6 +105,15 @@ pub const Context = struct {
     /// takes (Server.reviveRenderer).
     crash_jar: ?*@import("cookiestore").CookieJar = null,
     crash_jar_owned: bool = false,
+    /// This renderer's Browser ended with its last target (GH #196): a
+    /// renderer with no tab, frame or worker holds no thread and no engine
+    /// instance, as a content process ends with its last page in all three
+    /// browsers (Server.retireIfUnused compares Blink's, Gecko's and
+    /// WebKit's). Its host and side stand ended, as a
+    /// crashed one's do, until the context's next tab - or a command that
+    /// needs its Browser - revives it (Server.reviveRenderer). The context's
+    /// web state is its Profile's, which outlives it.
+    retired: bool = false,
 
     /// The context's first renderer, which keeps the context's own state.
     pub fn group(self: *Context) *Context {
