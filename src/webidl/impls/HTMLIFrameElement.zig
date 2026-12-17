@@ -9575,8 +9575,12 @@ const KeptDocument = struct {
 /// (BackForwardCacheImpl::CanStoreDocument / PopulateReasonsForMainDocument),
 /// within phase B's limit.
 ///
-/// - A top-level traversable Crane made: a popup (no container). Phase B's
-///   stated limit: the host's own page is never unloaded by a navigation.
+/// - A top-level traversable (no container): a popup, or the host's own page
+///   - a tab the host made, the Browser's first page - whose realms the host
+///   makes (HostRealms) and whose kept page goes to the cache the same way
+///   (`keepAndReplaceHostRealm`, `restoreFromBfcache`). Phase B kept the
+///   host's page out on the premise that a navigation never unloads it,
+///   false since the host page has a traversable of its own (GitHub #534).
 /// - Alone in its browsing context group: no opener, and no other
 ///   top-level browsing context in its group (Blink's browsing instance
 ///   swap with no "related active contents"). Nothing outside the page can
@@ -9597,9 +9601,6 @@ const KeptDocument = struct {
 /// fires (step 12: salvageable).
 fn mayKeepInBfcache(integration: *IFrameIntegration, document: *runtime.Instance) bool {
     if (integration.iframe_element != null) return false;
-    // Not the host page's traversable (stated): keeping it needs its
-    // Context's realms to outlive the page that leaves - bfcache phase C/D.
-    if (integration.host_realms != null) return false;
     const bc = integration.browsing_context orelse return false;
     if (bc.parent != null or bc.is_closed or bc.orphaned) return false;
     if (bc.opener != null and !bc.disowned) return false;
@@ -9724,7 +9725,7 @@ fn storeKeptPage(integration: *IFrameIntegration, kept_in: KeptDocument, realm: 
     var kept = kept_in;
     const bc = integration.browsing_context orelse {
         record.destroy();
-        return destroyKeptDocumentAndRealm(kept, realm);
+        return destroyKeptDocumentAndRealm(integration, kept, realm);
     };
     // The record owns the frames and the parked navigables from here.
     record.frames = kept.frames;
@@ -9770,6 +9771,8 @@ fn keepAndReplaceRealm(integration: *IFrameIntegration, kept: KeptDocument, new_
         destroyKeptDocument(integration, kept);
         return replaceRealm(integration, new_origin);
     }
+    // The host's page: the host makes its realms (HostRealms).
+    if (integration.host_realms != null) return keepAndReplaceHostRealm(integration, kept, old, new_origin);
     const parent = old;
     const record = KeptRecord.capture(integration) orelse {
         destroyKeptDocument(integration, kept);
@@ -9790,7 +9793,41 @@ fn keepAndReplaceRealm(integration: *IFrameIntegration, kept: KeptDocument, new_
     if (attachRealm(integration, parent, browsing_context, origin_copy, .new_window_proxy, secure_context, agent_cluster, allocator) == null) {
         // No new realm: the kept page goes, as an unkept one would have.
         record.destroy();
-        destroyKeptDocumentAndRealm(kept, old);
+        destroyKeptDocumentAndRealm(integration, kept, old);
+        return false;
+    }
+    storeKeptPage(integration, kept, old, record);
+    return true;
+}
+
+/// `keepAndReplaceRealm` for the host's page (a tab the host made, the
+/// Browser's first page): the host makes the new document's realm around a
+/// NEW WindowProxy and leaves the kept one to this record
+/// (dom.top_level_traversables.Host.create_window_realm, `kept`), which
+/// stores it - the same keep a popup's page gets, with the host's realm
+/// maker in attachRealm's place (lane bfh1, GitHub #534).
+fn keepAndReplaceHostRealm(integration: *IFrameIntegration, kept: KeptDocument, old: runtime.Context, new_origin: html_core.Origin) bool {
+    const host = integration.host_realms.?;
+    // No host realms: the active window is kept, as for every new document.
+    const create_window_realm = host.create_window_realm orelse {
+        destroyKeptDocument(integration, kept);
+        return true;
+    };
+    const record = KeptRecord.capture(integration) orelse {
+        destroyKeptDocument(integration, kept);
+        return create_window_realm(host.context, new_origin, integration.next_document_url orelse "about:blank", false);
+    };
+    // The kept realm leaves the record: the host's next one is attached in
+    // its place (attachHostRealm).
+    _ = integration.releaseCurrentRealm() orelse {
+        record.destroy();
+        destroyKeptDocument(integration, kept);
+        return false;
+    };
+    if (!create_window_realm(host.context, new_origin, integration.next_document_url orelse "about:blank", true)) {
+        // No new realm: the kept page goes, as an unkept one would have.
+        record.destroy();
+        destroyKeptDocumentAndRealm(integration, kept, old);
         return false;
     }
     storeKeptPage(integration, kept, old, record);
@@ -9817,7 +9854,7 @@ fn destroyKeptDocument(integration: *IFrameIntegration, kept_in: KeptDocument) v
 
 /// A kept document whose realm left the integration and will not be
 /// cached: destroyed, and its realm ended (`evictKeptPage` without a page).
-fn destroyKeptDocumentAndRealm(kept_in: KeptDocument, realm: runtime.Context) void {
+fn destroyKeptDocumentAndRealm(integration: *IFrameIntegration, kept_in: KeptDocument, realm: runtime.Context) void {
     var kept = kept_in;
     defer kept.freeLists(kept.document.ctx.allocator);
     if (!realm.hasEngine()) return destroyParkedNavigables(kept.parked.items);
@@ -9827,7 +9864,7 @@ fn destroyKeptDocumentAndRealm(kept_in: KeptDocument, realm: runtime.Context) vo
         dom_module.document_fetches.abortAll(kept.document.ctx);
         document_lifecycle.destroy(kept.document);
     }
-    engine.destroyWindowRealm(realm, .global_detached);
+    endLeftRealm(integration, realm);
 }
 
 /// The frames of a kept page that will not be shown again (bfcache phase C),
@@ -9978,7 +10015,21 @@ fn evictKeptPage(page: *const dom_module.bfcache.KeptPage) void {
         dom_module.document_fetches.abortAll(page.realm);
         document_lifecycle.destroy(page.document);
     }
-    engine.destroyWindowRealm(page.realm, .global_detached);
+    endLeftRealm(integration, page.realm);
+}
+
+/// The end of `realm`, a top-level realm the record no longer shows - a page
+/// the back/forward cache evicts, or the page a traversal left that the
+/// cache did not keep. A host's page's window gives up its timers, its
+/// animation frames and its unloading cleanup first (dom.window_documents
+/// .destroyed, the browser layer's clearWindowState): the engine does that
+/// for a frame's and a popup's realm as it ends them (their window
+/// operations' windowDestroyed), never for a parentless one, whose host
+/// ends its window state itself - Context.deinit for its current realm,
+/// here for one it left (lane bfh1, GitHub #534).
+fn endLeftRealm(integration: *IFrameIntegration, realm: runtime.Context) void {
+    if (integration.host_realms != null) dom_module.window_documents.destroyed(realm);
+    engine.destroyWindowRealm(realm, .global_detached);
 }
 
 /// Every page `integration`'s traversable keeps in the cache goes now.
@@ -10052,17 +10103,21 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
 
     // "Make active": the cached document, its Window and its realm are the
     // navigable's again - its own WindowProxy, never detached.
+    // The host's page's realms stay the host's to end (hostRealmCleanup).
     integration.setRealmContext(
         page.realm.engine_ctx,
         @ptrCast(page.realm),
         @ptrCast(page.realm),
         @ptrCast(page.realm),
         createDocumentForIframe,
-        iframeContextCleanup,
+        if (integration.host_realms != null) hostRealmCleanup else iframeContextCleanup,
         parseHtmlForIframe,
     );
     record.apply();
     bc.setActiveDocument(@ptrCast(page.document), @ptrCast(page.window));
+    // The host's names for its page's realm, Window and document follow
+    // the restore (dom.top_level_traversables.Host.realm_shown; GitHub #534).
+    if (integration.host_realms) |host| if (host.realm_shown) |shown| shown(host.context, @ptrCast(page.realm), @ptrCast(page.document));
     // Its frames' navigables are its navigable's children again (bfcache
     // phase C): a navigable's children are its active document's.
     unparkNavigables(bc, record.parked.items);
@@ -10076,7 +10131,7 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
 
     if (leaving_realm) |realm| {
         if (kept) |leaving| {
-            if (leaving_record) |kept_record| storeKeptPage(integration, leaving, realm, kept_record) else destroyKeptDocumentAndRealm(leaving, realm);
+            if (leaving_record) |kept_record| storeKeptPage(integration, leaving, realm, kept_record) else destroyKeptDocumentAndRealm(integration, leaving, realm);
         } else {
             // Not kept: its document was destroyed by its unload. Its
             // WindowProxy is its own, handed on to nobody, so the realm ends
@@ -10084,7 +10139,7 @@ fn restoreFromBfcache(integration: *IFrameIntegration, bc: *html_core.BrowsingCo
             // cannot enter the cache when the traversal commits. Stated: an
             // openee the leaving page made since holds a WindowProxy that
             // reaches nothing from here on.
-            engine.destroyWindowRealm(realm, .global_detached);
+            endLeftRealm(integration, realm);
         }
     }
 
@@ -10482,7 +10537,7 @@ fn createHostTraversable(allocator: std.mem.Allocator, window: *runtime.Instance
     const browsing_context: *html_core.BrowsingContext = @ptrCast(@alignCast(browsing_context_ptr));
     // From here the record owns the browsing context: its deinit frees it.
     integration.browsing_context = browsing_context;
-    integration.host_realms = .{ .context = host.context, .create_window_realm = host.create_window_realm, .document_created = host.document_created, .committed = host.committed };
+    integration.host_realms = .{ .context = host.context, .create_window_realm = host.create_window_realm, .realm_shown = host.realm_shown, .document_created = host.document_created, .committed = host.committed };
     // Its WindowProxy record, whose document origin - the active document's -
     // decides whether a navigation keeps the Window. The host's initial
     // about:blank document is opaque ("create a new browsing context and
@@ -10547,7 +10602,7 @@ fn realmForHostDocument(integration: *IFrameIntegration, new_origin: html_core.O
     if (keepsInitialWindow(integration, new_origin)) return true;
     const host = integration.host_realms orelse return true;
     const create_window_realm = host.create_window_realm orelse return true;
-    return create_window_realm(host.context, new_origin, integration.next_document_url orelse "about:blank");
+    return create_window_realm(host.context, new_origin, integration.next_document_url orelse "about:blank", false);
 }
 
 /// dom.top_level_traversables: HTML "navigate" the host page's traversable

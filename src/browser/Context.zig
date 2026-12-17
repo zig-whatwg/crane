@@ -2087,6 +2087,7 @@ pub const Context = struct {
         self.traversable = dom_mod.top_level_traversables.create(self.allocator, window, @ptrCast(bc), .{
             .context = self,
             .create_window_realm = &realmForTraversableDocument,
+            .realm_shown = &traversableRealmShown,
             .document_created = &traversableDocumentCreated,
             .committed = &traversableCommitted,
         }) orelse return error.ContextCreateFailed;
@@ -2228,7 +2229,7 @@ pub const Context = struct {
     /// of a new Window around the page's WindowProxy (`replaceRealm`). Step
     /// 6, keeping the initial about:blank's Window for a document same
     /// origin-domain with it, is the record's, as for every navigable.
-    fn realmForTraversableDocument(context: *anyopaque, origin: html_mod.Origin, url: []const u8) bool {
+    fn realmForTraversableDocument(context: *anyopaque, origin: html_mod.Origin, url: []const u8, kept: bool) bool {
         const self: *Context = @ptrCast(@alignCast(context));
         var buffer: [512]u8 = undefined;
         const serialized: ?[]const u8 = if (origin.is_opaque) null else (if (origin.port) |port|
@@ -2238,8 +2239,30 @@ pub const Context = struct {
         // The realm's creation URL is the new document's: its secure context
         // answer ([SecureContext] exposure) is that URL's, sandboxed to an
         // opaque origin or not.
-        self.replaceRealm(url, serialized) catch return false;
+        self.replaceRealm(url, serialized, kept) catch return false;
         return true;
+    }
+
+    /// dom.top_level_traversables: a traversal showed `realm` again, the
+    /// realm of the page the back/forward cache kept, with `document_ptr` its
+    /// Window's associated Document (HTML "apply the history step" step 12,
+    /// "make active"): the page's realm, Window and document from here - its
+    /// Navigator, Location and Performance its Window's own, made with it.
+    /// The realm shown before went to the cache, or ended, by the
+    /// traversable's record (lane bfh1, GitHub #534).
+    fn traversableRealmShown(context: *anyopaque, realm_ptr: *anyopaque, document_ptr: *anyopaque) void {
+        const self: *Context = @ptrCast(@alignCast(context));
+        const realm: runtime.Context = @ptrCast(@alignCast(realm_ptr));
+        self.realm = realm;
+        realm.task_sink = self.task_sink;
+        const record = realm.getRealm() orelse return;
+        const window: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return));
+        self.window_instance = window;
+        self.navigator_instance = interfaces.Window.get_navigator(window) catch null;
+        self.location_instance = interfaces.Window.get_location(window) catch null;
+        self.performance_instance = interfaces.Window.get_performance(window) catch null;
+        self.history_instance = null;
+        self.showDocument(@ptrCast(@alignCast(document_ptr)));
     }
 
     /// dom.top_level_traversables: one of the page's navigations made
@@ -2425,11 +2448,18 @@ pub const Context = struct {
     ///
     /// [reuse_window_proxy] unsupported (JavaScriptCore, QuickJS): the
     /// declared fallback keeps the page's one Window.
-    fn replaceRealm(self: *Context, url: []const u8, origin: ?[]const u8) !void {
+    ///
+    /// `kept`: the old realm's document went to the back/forward cache, so
+    /// the old realm keeps its global attached to its own WindowProxy, the
+    /// new realm's global this is a new one (.new_window_proxy, as a popup's
+    /// kept page's successor gets), and the old realm is the traversable's
+    /// record's to store or end, never this page's (lane bfh1, GitHub #534).
+    fn replaceRealm(self: *Context, url: []const u8, origin: ?[]const u8, kept: bool) !void {
         if (comptime engine.capabilities.reuse_window_proxy == .unsupported) return;
         const old = self.realm orelse return error.NotInitialized;
         const old_window = self.window_instance;
-        const realm = engine.createWindowRealm(&self.windowRealmOptions(.{ .window_proxy_of = old }, origin, url)) catch |err| {
+        const global_this: engine.GlobalThis = if (kept) .new_window_proxy else .{ .window_proxy_of = old };
+        const realm = engine.createWindowRealm(&self.windowRealmOptions(global_this, origin, url)) catch |err| {
             self.window_instance = old_window;
             log.debug("the page's next realm was not made: {}", .{err});
             return error.ContextCreateFailed;
@@ -2449,7 +2479,8 @@ pub const Context = struct {
         if (self.traversable) |record| dom_mod.top_level_traversables.attachRealm(record, realm);
         // The popups the old Window opened are not its: their Browser keeps
         // them (dom.auxiliary_navigables.Popups), and no realm's end ends one.
-        engine.destroyWindowRealm(old, .global_detached);
+        // A kept page's realm is the cache's (its record stores it).
+        if (!kept) engine.destroyWindowRealm(old, .global_detached);
     }
 
     /// Set the context URL (updates location object)
@@ -2523,6 +2554,13 @@ pub const Context = struct {
         // tabs share the agent (AgentHost.mutation_observers), and theirs are
         // still notified.
         if (self.realm) |realm| mutation_observer_algorithms.resetPage(realm);
+
+        // The pages the back/forward cache keeps for this page's traversable
+        // go first, while its loop and its record live: their realms are no
+        // realm's children (a kept page's successor has a WindowProxy of its
+        // own), so nothing below would end them - and only this traversable's
+        // go, never another tab's (lane bfh1, GitHub #534).
+        if (self.realm) |realm| if (self.browsing_context) |bc| dom_mod.bfcache.evictTraversable(realm, @ptrCast(bc));
 
         // (Instance lifecycle flags live in each instance's slab slot and go
         // with it: nothing of the page's to clear here.)
