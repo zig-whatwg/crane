@@ -96,11 +96,13 @@ pub const InternalState = struct {
     /// (`live_collections.root_slot`). A RadioNodeList's root is a
     /// collection, kept but not counted.
     root_hold: node_holds.MemberHold = .{},
-    /// A live list's cursor and length, and - for a list a count walked -
-    /// its items (live_collections.ItemsCache; GitHub #552). Valid while the
-    /// root's document's tree version stands (`prepareCache`).
-    cache: live_collections.ItemsCache = .{},
-    control_name: ?[]const u8 = null,
+    cache: live_collections.IndexCache = .{},
+    /// A named list's name (getElementsByName, a form's named controls and
+    /// images) and, for getElementsByName, the items its count walked
+    /// (live_collections.ItemList; GitHub #552), valid with `cache`. Out of
+    /// line: a list with no name - every childNodes list - pays one pointer,
+    /// 8 bytes fewer than the name's slice it replaced.
+    named: ?*Named = null,
 
     /// Type of live collection (determines what nodes match)
     live_type: LiveCollectionType = .children,
@@ -134,10 +136,26 @@ pub const InternalState = struct {
     pub fn deinit(self: *InternalState, list: *runtime.Instance) void {
         self.held.release();
         self.root_hold.release(list, live_collections.root_slot);
-        self.cache.deinit(self.allocator);
-        if (self.control_name) |name| self.allocator.free(name);
+        if (self.named) |named| {
+            named.items.deinit(self.allocator);
+            self.allocator.free(named.name);
+            self.allocator.destroy(named);
+        }
         // Note: filter_name and filter_namespace are slices into
         // other owned memory, don't free them here
+    }
+};
+
+/// A named list's out-of-line state (`InternalState.named`).
+const Named = struct {
+    name: []const u8,
+    items: live_collections.ItemList = .{},
+
+    fn make(allocator: std.mem.Allocator, name: []const u8) !*Named {
+        const named = try allocator.create(Named);
+        errdefer allocator.destroy(named);
+        named.* = .{ .name = try allocator.dupe(u8, name) };
+        return named;
     }
 };
 
@@ -157,7 +175,7 @@ pub fn installHooks() void {
 
 fn makeElementsByName(list: *runtime.Instance, document: *runtime.Instance, name: []const u8) !void {
     const internal = getInternal(list) orelse return error.InvalidState;
-    internal.control_name = try internal.allocator.dupe(u8, name);
+    internal.named = try Named.make(internal.allocator, name);
     internal.is_live = true;
     internal.root = document;
     internal.root_generation = runtime.SlabAllocator.generationOf(document);
@@ -167,7 +185,7 @@ fn makeElementsByName(list: *runtime.Instance, document: *runtime.Instance, name
 
 fn makeNamedControls(list: *runtime.Instance, collection: *runtime.Instance, name: []const u8) !void {
     const internal = getInternal(list) orelse return error.InvalidState;
-    internal.control_name = try internal.allocator.dupe(u8, name);
+    internal.named = try Named.make(internal.allocator, name);
     // The same retained root mechanism serves a collection as a labels target.
     try makeLabels(list, collection);
     internal.live_type = .named_controls;
@@ -176,7 +194,7 @@ fn makeNamedControls(list: *runtime.Instance, collection: *runtime.Instance, nam
 fn namedControlAt(internal: *InternalState, wanted: ?u32, count: *u32) ?*runtime.Instance {
     const collection = internal.root orelse return null;
     if (runtime.SlabAllocator.generationOf(collection) != internal.root_generation or runtime.instance_lifecycle.isCleanedUp(collection)) return null;
-    const name = internal.control_name orelse return null;
+    const name = (internal.named orelse return null).name;
     const length = interfaces.HTMLCollection.get_length(collection) catch return null;
     var index: u32 = 0;
     while (index < length) : (index += 1) {
@@ -190,7 +208,7 @@ fn namedControlAt(internal: *InternalState, wanted: ?u32, count: *u32) ?*runtime
 
 fn makeNamedFormImages(list: *runtime.Instance, form: *runtime.Instance, name: []const u8) !void {
     const internal = getInternal(list) orelse return error.InvalidState;
-    internal.control_name = try internal.allocator.dupe(u8, name);
+    internal.named = try Named.make(internal.allocator, name);
     // Hold the form directly: a temporary backing HTMLCollection would have
     // no native owner (MemberHold only counts nodes), codex-lpo Q6.
     try makeLabels(list, form);
@@ -200,7 +218,7 @@ fn makeNamedFormImages(list: *runtime.Instance, form: *runtime.Instance, name: [
 fn namedFormImageAt(internal: *InternalState, wanted: ?u32, count: *u32) ?*runtime.Instance {
     const form = internal.root orelse return null;
     if (runtime.SlabAllocator.generationOf(form) != internal.root_generation or runtime.instance_lifecycle.isCleanedUp(form)) return null;
-    const name = internal.control_name orelse return null;
+    const name = (internal.named orelse return null).name;
     const forms = @import("html").form_associated;
     const root = forms.rootOf(form);
     var node: ?*runtime.Instance = root;
@@ -361,8 +379,9 @@ fn getLiveLength(internal: *InternalState) u32 {
     switch (internal.live_type) {
         .elements_by_name => {
             if (!prepareCache(internal)) return 0;
-            var walk = NameWalk.init(root, internal.control_name orelse return 0) orelse return 0;
-            return internal.cache.count(internal.allocator, &walk);
+            const named = internal.named orelse return 0;
+            var walk = NameWalk.init(root, named.name) orelse return 0;
+            return named.items.count(&internal.cache, internal.allocator, &walk);
         },
         .named_controls => {
             // Form-owner association needs invalidation beyond tree versions.
@@ -384,11 +403,9 @@ fn getLiveLength(internal: *InternalState) u32 {
         },
         .children => {
             if (!prepareCache(internal)) return 0;
-            // A child list keeps its cursor only: script reads childNodes in
-            // order, and a list of every child would cost memory per list read.
-            if (internal.cache.index.version != null) {
+            if (internal.cache.version != null) {
                 var walk = ChildrenWalk{ .root = root };
-                return internal.cache.index.count(&walk);
+                return internal.cache.count(&walk);
             }
             // Keep the existing null-version traversal until the counter is wired:
             // count the root's direct children along the tree's links.
@@ -422,8 +439,9 @@ fn getLiveItem(internal: *InternalState, index: u32) ?*runtime.Instance {
     switch (internal.live_type) {
         .elements_by_name => {
             if (!prepareCache(internal)) return null;
-            var walk = NameWalk.init(root, internal.control_name orelse return null) orelse return null;
-            return internal.cache.item(&walk, index);
+            const named = internal.named orelse return null;
+            var walk = NameWalk.init(root, named.name) orelse return null;
+            return named.items.item(&internal.cache, &walk, index);
         },
         .named_controls => {
             // Form-owner association needs invalidation beyond tree versions.
@@ -443,9 +461,9 @@ fn getLiveItem(internal: *InternalState, index: u32) ?*runtime.Instance {
         },
         .children => {
             if (!prepareCache(internal)) return null;
-            if (internal.cache.index.version != null) {
+            if (internal.cache.version != null) {
                 var walk = ChildrenWalk{ .root = root };
-                return internal.cache.index.item(&walk, index);
+                return internal.cache.item(&walk, index);
             }
             // Keep the existing null-version traversal until the counter is wired.
             // Walk children to find the nth one
@@ -473,14 +491,21 @@ fn prepareCache(internal: *InternalState) bool {
     if (root_base) |base| if (internal.cache.fresh(base)) return true;
     const link = live_collections.Link{ .instance = root, .generation = internal.root_generation };
     if (link.get() == null) {
-        internal.cache.reset();
+        internal.cache = .{};
+        dropItems(internal);
         return false;
     }
     const document = live_collections.nodeDocument(root);
     const version = if (document) |doc| live_collections.treeVersion(doc) else null;
-    _ = internal.cache.begin(link, document, version);
+    // A cache that begins again (a moved version, an adopted root) drops the
+    // items counted under it.
+    if (!internal.cache.begin(link, document, version)) dropItems(internal);
     if (root_base) |base| internal.cache.keyDocument(base);
     return true;
+}
+
+fn dropItems(internal: *InternalState) void {
+    if (internal.named) |named| named.items.drop();
 }
 
 const ChildrenWalk = struct {
