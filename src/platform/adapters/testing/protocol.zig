@@ -1079,6 +1079,13 @@ pub const protocol = struct {
         return geo.pending_requests.items.len;
     }
 
+    /// Test control: how many times this Browser's layout laid a document
+    /// out (kit/html_layout Layout.passes) - none until something reads
+    /// geometry ([ruling geo2-28]).
+    pub fn layoutPasses(browser: *platform.BrowserPlatform) u64 {
+        return State.of(browser).extra.layout.passes;
+    }
+
     /// Test control: total calls made to `currentPosition` on this Browser.
     pub fn geolocationRequestCalls(browser: *platform.BrowserPlatform) usize {
         const geo = &State.of(browser).extra.geolocation;

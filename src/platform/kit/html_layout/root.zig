@@ -67,6 +67,11 @@ pub const Layout = struct {
     /// Per document id: an array map, which deletes by swapping (documents
     /// come and go all session: a std HashMap would fill with tombstones).
     documents: std.AutoArrayHashMapUnmanaged(u64, *DocumentLayout) = .empty,
+    /// How many times a document was laid out. Only a geometry read lays one
+    /// out (`ensure`, from the 6.9 reads): never a rendering update, so a
+    /// headless page that reads no geometry pays for no boxes ([ruling
+    /// geo2-28]). The testing platform's `layoutPasses` reads it.
+    passes: u64 = 0,
 
     pub fn init(allocator: Allocator) Layout {
         return .{ .allocator = allocator };
@@ -115,6 +120,7 @@ pub const Layout = struct {
         }
         const doc = entry.value_ptr.*;
         if (doc.revision != null and doc.revision.? == now) return doc;
+        self.passes += 1;
         layOut(doc, self.allocator, src, document) catch {
             // Out of memory part way: no boxes until the next try.
             _ = doc.arena.reset(.retain_capacity);
