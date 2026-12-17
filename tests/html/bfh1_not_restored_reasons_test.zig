@@ -37,12 +37,17 @@ const Fixture = struct {
     proxy_buf: [64]u8 = undefined,
 
     fn start(cache_size: ?usize) !*Fixture {
+        return startWith(cache_size, "");
+    }
+
+    /// `no_proxy`: hosts reached directly, not through the test server.
+    fn startWith(cache_size: ?usize, no_proxy: []const u8) !*Fixture {
         const self = try testing.allocator.create(Fixture);
         errdefer testing.allocator.destroy(self);
         self.server = try http.Server.start(testing.allocator, &routes);
         errdefer self.server.stop();
         const proxy = try self.server.proxyUrl(&self.proxy_buf);
-        var config: browser_mod.BrowserConfig = .{ .snapshot_path = "", .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } } };
+        var config: browser_mod.BrowserConfig = .{ .snapshot_path = "", .proxy = .{ .manual = .{ .http = proxy, .no_proxy = no_proxy } } };
         if (cache_size) |size| config.back_forward_cache_size = size;
         self.browser = try Browser.init(testing.allocator, config);
         return self;
@@ -165,4 +170,27 @@ test "with the Browser's back/forward cache turned off a page is not kept, and s
     try browser.navigateTraversable(tab, "http://bfh1.test/a.html");
     try fixture.waitFor(bc, "/a.html");
     try expectReasons(try fixture.reasonsAfterBack(tab, bc, "/a.html"), "[\"masked\"]");
+}
+
+test "a failed navigation's page is not kept, and says so: navigation-failure" {
+    // A port nothing listens on: a server's own, stopped - a refused
+    // connection, so the navigation is a network error and its error page
+    // commits (main's suggestion, 4:30 AM ET 2026-12-17).
+    var url_buf: [96]u8 = undefined;
+    const failing_url = failing: {
+        const closed = try http.Server.start(testing.allocator, &.{});
+        defer closed.stop();
+        var base_buf: [64]u8 = undefined;
+        const base = try closed.proxyUrl(&base_buf);
+        break :failing try std.fmt.bufPrint(&url_buf, "{s}/bfh1-refused.html", .{base});
+    };
+    // The loopback host is reached directly, past the test server's proxy.
+    const fixture = try Fixture.startWith(null, "127.0.0.1");
+    defer fixture.stop();
+    const browser = fixture.browser;
+    const tab = try browser.createTab(.{});
+    const bc = tabBrowsingContext(browser, tab) orelse return error.NoTab;
+    try browser.navigateTraversable(tab, failing_url);
+    try fixture.waitFor(bc, "/bfh1-refused.html");
+    try expectReasons(try fixture.reasonsAfterBack(tab, bc, "/bfh1-refused.html"), "[\"navigation-failure\"]");
 }
