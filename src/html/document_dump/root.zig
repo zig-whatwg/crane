@@ -107,6 +107,47 @@ pub fn dump(allocator: Allocator, document: *runtime.Instance, request: Request)
     return result;
 }
 
+/// Whether an element of `document` matches `selector` now (#465's
+/// `--wait-selector`): DOM's querySelector on the document, as the dump's
+/// own selector is found. error.InvalidSelector for one that does not
+/// parse. Runs no script.
+pub fn matches(document: *runtime.Instance, selector: []const u8) Error!bool {
+    var selectors = try runtime.DOMString.initDupe(document.ctx.allocator, selector);
+    defer selectors.deinit(document.ctx.allocator);
+    const found = interfaces.ParentNode.call_querySelector(document, selectors) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidSelector,
+    };
+    return found != null;
+}
+
+/// The page's crawl signals - the links dump's page record (links.zig), one
+/// JSON object and a newline - which a run of several pages with `--json`
+/// gives every page, whatever its formats. OWNED by `allocator`.
+pub fn pageRecord(allocator: Allocator, document: *runtime.Instance) ![]u8 {
+    return links.pageRecord(allocator, document);
+}
+
+/// The URL of the Markdown version `document` links to (links.zig
+/// markdownAlternate), or null. OWNED by `allocator`.
+pub fn markdownAlternate(allocator: Allocator, document: *runtime.Instance) !?[]u8 {
+    return links.markdownAlternate(allocator, document);
+}
+
+/// A text/plain document's text, as served (HTML "load a text document":
+/// the body's one `pre` holds it) - what `--html-markdown-alternate` prints
+/// for a Markdown alternate the server sent as text/plain. Null for a
+/// document of any other type. OWNED by `allocator`.
+pub fn plainText(allocator: Allocator, document: *runtime.Instance) !?[]u8 {
+    var content_type = try interfaces.Document.get_contentType(document);
+    defer content_type.deinit(document.ctx.allocator);
+    if (!std.ascii.eqlIgnoreCase(content_type.asSlice(), "text/plain")) return null;
+    const body = (try interfaces.Document.get_body(document)) orelse return try allocator.dupe(u8, "");
+    var text = (try interfaces.Node.get_textContent(body)) orelse return try allocator.dupe(u8, "");
+    defer text.deinit(document.ctx.allocator);
+    return try allocator.dupe(u8, text.asSlice());
+}
+
 /// `root`'s markup, the node itself included, then a newline - the
 /// document's root element for the document (Chrome's --dump-dom prints
 /// `document.documentElement.outerHTML`). OWNED.
@@ -124,4 +165,63 @@ fn serialized(allocator: Allocator, document: *runtime.Instance, root: *runtime.
 test {
     _ = markdown_writer;
     _ = @import("fit_scoring.zig");
+}
+
+// #465 "Done when": "No HTML serialization runs on the Markdown path, and a
+// test proves it: the serializer is never entered" - proved from the source
+// ([ruling md1-9] Q4: no test-only counter in serialization.zig). The
+// serializer is src/html/serialization.zig, reached from script only through
+// innerHTML, outerHTML, getHTML and XMLSerializer. The Markdown path is
+// `dump`'s markdown arm and the files it reaches: none imports the
+// serializer, none names a member that serializes, each imports only the
+// others and the shared modules, and the one function it calls in another
+// file of this module (focus.zig contentDocumentOf) serializes nothing.
+test "the Markdown path never enters the HTML serializer: its sources import only each other and name no serializing member" {
+    const Source = struct { name: []const u8, text: []const u8 };
+    const path = [_]Source{
+        .{ .name = "markdown.zig", .text = @embedFile("markdown.zig") },
+        .{ .name = "markdown_writer.zig", .text = @embedFile("markdown_writer.zig") },
+        .{ .name = "fit_scoring.zig", .text = @embedFile("fit_scoring.zig") },
+        .{ .name = "flat_tree.zig", .text = @embedFile("flat_tree.zig") },
+    };
+    const forbidden = [_][]const u8{ "serialization", "outerHTML", "innerHTML", "getHTML", "XMLSerializer", "serializeToString" };
+    const files_allowed = [_][]const u8{ "markdown_writer.zig", "fit_scoring.zig", "flat_tree.zig", "../focus.zig" };
+    const modules_allowed = [_][]const u8{ "std", "runtime", "interfaces", "dom" };
+    for (path) |source| {
+        for (forbidden) |name| {
+            if (std.mem.indexOf(u8, source.text, name) != null) {
+                std.debug.print("{s} names {s}\n", .{ source.name, name });
+                return error.SerializerOnTheMarkdownPath;
+            }
+        }
+        var rest = source.text;
+        while (std.mem.indexOf(u8, rest, "@import(\"")) |at| {
+            rest = rest[at + "@import(\"".len ..];
+            const target = rest[0 .. std.mem.indexOfScalar(u8, rest, '"') orelse return error.Unterminated];
+            const allowed = for (files_allowed ++ modules_allowed) |a| {
+                if (std.mem.eql(u8, a, target)) break true;
+            } else false;
+            if (!allowed) {
+                std.debug.print("{s} imports {s}\n", .{ source.name, target });
+                return error.UnexpectedImport;
+            }
+        }
+    }
+    // focus.zig: markdown.zig calls contentDocumentOf and nothing else of it.
+    const markdown_text = @embedFile("markdown.zig");
+    var uses = std.mem.splitSequence(u8, markdown_text, "focus.");
+    _ = uses.next();
+    while (uses.next()) |after| try std.testing.expect(std.mem.startsWith(u8, after, "contentDocumentOf(") or std.mem.startsWith(u8, after, "zig\")"));
+    const focus_text = @embedFile("../focus.zig");
+    const start = std.mem.indexOf(u8, focus_text, "pub fn contentDocumentOf(") orelse return error.NoContentDocumentOf;
+    const body = focus_text[start .. start + (std.mem.indexOf(u8, focus_text[start..], "\n}\n") orelse return error.Unterminated)];
+    for (forbidden) |name| try std.testing.expect(std.mem.indexOf(u8, body, name) == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "@import") == null);
+    // `dump`'s markdown arm calls markdown.write, never `serialized`.
+    const root_text = @embedFile("root.zig");
+    const arm_start = std.mem.indexOf(u8, root_text, ".markdown => blk: {") orelse return error.NoMarkdownArm;
+    const arm_end = arm_start + (std.mem.indexOf(u8, root_text[arm_start..], ".links =>") orelse return error.NoLinksArm);
+    const arm = root_text[arm_start..arm_end];
+    try std.testing.expect(std.mem.indexOf(u8, arm, "markdown.write(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, arm, "serialized(") == null);
 }

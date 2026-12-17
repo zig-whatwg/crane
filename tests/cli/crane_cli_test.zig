@@ -334,9 +334,12 @@ test "the CLI and the console read every shared switch the same way: one parser,
     try testing.expectEqual(@as(?u16, 9223), as_cli.mcp_port);
     try testing.expectEqual(@as(?u16, null), as_console.remote_debugging_port);
     try testing.expectEqual(@as(?u16, null), as_console.mcp_port);
-    // And each mode's own switches: --timeout is the console's, --version the CLI's.
+    // And each mode's own switches: --timeout is the console's (the CLI
+    // takes it only with a dump, GitHub #465 [ruling md1-9] G1), --version
+    // the CLI's.
     try testing.expectEqual(@as(u64, 500), (try cli.parse(.repl, &.{"--timeout=500"}, &bad)).timeout_ms);
-    try testing.expectError(error.UnknownOption, cli.parse(.crane, &.{"--timeout=500"}, &bad));
+    try testing.expectError(error.NeedsHtmlDump, cli.parse(.crane, &.{"--timeout=500"}, &bad));
+    try testing.expectEqual(@as(u64, 500), (try cli.parse(.crane, &.{ "--dump-dom", "--timeout=500" }, &bad)).timeout_ms);
     try testing.expect((try cli.parse(.crane, &.{"--version"}, &bad)).version);
     try testing.expectError(error.UnknownOption, cli.parse(.repl, &.{"--version"}, &bad));
     // --smoke-crash is both front ends': each keeps a crash log (lane cli2).

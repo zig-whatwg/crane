@@ -3221,6 +3221,44 @@ pub inline fn isArrayExoticObject(realm: Context, value: JSValue) bool {
     return impl.isArrayExoticObject(realm, value);
 }
 
+/// Which kind of ECMAScript object `value` is, by the internal slots that
+/// mark it - WebDriver BiDi "serialize as a remote value" step 6's
+/// conditions, in their order, the first that holds:
+/// - `array`: IsArray(value) (ECMAScript 7.2.2), which looks through a
+///   Proxy to its target; a revoked Proxy, where IsArray throws, is `proxy`
+///   (w3c/webdriver-bidi#1238),
+/// - `reg_exp`: [[RegExpMatcher]] (not IsRegExp, which Gets @@match),
+/// - `date`: [[DateValue]], `map`: [[MapData]], `set`: [[SetData]],
+///   `weak_map`: [[WeakMapData]], `weak_set`: [[WeakSetData]],
+/// - `generator`: [[GeneratorState]] or [[AsyncGeneratorState]],
+/// - `error`: [[ErrorData]], a DOMException's too (whatwg/webidl#1421),
+/// - `proxy`: [[ProxyHandler]] and [[ProxyTarget]] - a Proxy script made;
+///   an engine's own representation of a platform object (V8's legacy
+///   platform object proxies) is a platform object, `other`,
+/// - `promise`: IsPromise ([[PromiseState]]),
+/// - `typed_array`: [[TypedArrayName]],
+/// - `array_buffer`: [[ArrayBufferData]], a SharedArrayBuffer's too.
+/// `other` for an object with none of them (a platform object, a function,
+/// an ordinary object) and for a value that is no object. Never runs script.
+pub inline fn objectKind(realm: Context, value: JSValue) ObjectKind {
+    return impl.objectKind(realm, value);
+}
+
+/// `objectKind`'s answer, in BiDi's condition order.
+pub const ObjectKind = enum(u8) { other, array, reg_exp, date, map, set, weak_map, weak_set, generator, @"error", proxy, promise, typed_array, array_buffer };
+
+/// A new Array of `realm` holding a Map's [[MapData]] as key, value, key,
+/// value, ... or a Set's [[SetData]] values, in insertion order, deleted
+/// entries skipped - what CreateMapIterator(value, key+value) and
+/// CreateSetIterator(value, value) step through, read without running
+/// script: neither the page's %MapIteratorPrototype%.next nor an @@iterator
+/// it replaced is called (WebDriver BiDi "serialize as a remote value", the
+/// [[MapData]] and [[SetData]] branches). OWNED. error.TypeError for a value
+/// that is neither (objectKind answers which).
+pub inline fn collectionEntries(realm: Context, value: JSValue) Error!Owned {
+    return impl.collectionEntries(realm, value);
+}
+
 /// A new Date of `realm` whose [[DateValue]] is TimeClip(`time_value`)
 /// (ECMAScript 21.4.2.1, Date(value) given a number). OWNED.
 pub inline fn createDate(realm: Context, time_value: f64) Error!Owned {
