@@ -314,20 +314,22 @@ fn forEachById(matcher: *const Matcher, scope_node: *NodeBase, list: *const Sele
 }
 
 /// The index path of querySelector and querySelectorAll (lane qperf1,
-/// GitHub #553, [ruling qperf1-4] design B): a one-selector list whose
-/// subject compound has a class or an attribute selector in no namespace
-/// finds its candidates in the document's query index (dom.query_index) -
-/// the elements with that class, with an attribute of that name, or with
-/// that name and an exact value - instead of walking the document, and the
-/// full matcher tests each, so the answer is the general walk's
-/// (tests/dom/qperf1_query_index_test.zig compares them). The requirement
-/// with the fewest elements is read. Only the document's own tree: the
-/// scope's root is the Document (a shadow tree and a disconnected tree
-/// walk). False when the index path does not apply - no such selector, no
-/// index at this version (the first query at a version walks) - and the
-/// caller walks. Not yet: a subject with only a tag name (no tag-name
-/// postings, GitHub #565), and a query after a mutation, which drops the
-/// index instead of updating it (GitHub #566).
+/// GitHub #553, [rulings qperf1-4, qperf1-13] design B): a one-selector list
+/// whose subject compound has a class or an attribute selector in no
+/// namespace finds its candidates in the document's query index
+/// (dom.query_index) - the elements with that class, with an attribute of
+/// that name, or with that name and an exact value - instead of walking the
+/// document, and the full matcher tests each, so the answer is the general
+/// walk's (tests/dom/qperf1_query_index_test.zig compares them). The made
+/// list with the fewest elements is read; a requirement asked for the first
+/// time at a version is marked wanted, and one asked the second time is
+/// made, with the compound's other wanted ones, in one walk. Only the
+/// document's own tree: the scope's root is the Document (a shadow tree and
+/// a disconnected tree walk). False when the index path does not apply - no
+/// such selector, no made list (the first query of a requirement at a
+/// version walks) - and the caller walks. Not yet: a subject with only a
+/// tag name (no tag-name lists, GitHub #565), and a query after a mutation,
+/// which drops the index instead of updating it (GitHub #566).
 fn forEachByIndex(matcher: *const Matcher, scope_node: *NodeBase, list: *const SelectorList, fast: FastPath, context: anytype, comptime take: anytype) error{OutOfMemory}!bool {
     if (list.selectors.len != 1) return false;
     const complex = &list.selectors[0];
@@ -335,20 +337,29 @@ fn forEachByIndex(matcher: *const Matcher, scope_node: *NodeBase, list: *const S
     const document = matcher.document orelse return false;
     const document_node = instance_bridge.getNodeBase(document) orelse return false;
     if (rootOf(scope_node) != document_node) return false;
-    // Something to index by, before the index is asked for (or built).
+    // Something to index by, before any look-up.
     if (!IndexPlan.applies(&complex.compound, matcher)) return false;
+    const scope = runtime.BrowserScope.ofInstance(document);
+    // The requirements' ids first: a class operand's look-up can free a
+    // parked record, which the index must see before it is read
+    // (query_index.Slot.current drops it then).
+    var plan: IndexPlan = .{};
+    switch (plan.read(&complex.compound, matcher, scope)) {
+        .none => return false,
+        // A requirement no element has: nothing matches.
+        .nothing => return true,
+        .some => {},
+    }
     const tree_ordered_map = @import("tree_ordered_map.zig");
     const index = tree_ordered_map.queryIndex(document) orelse return false;
-    const scope = runtime.BrowserScope.ofInstance(document);
-    const plan = IndexPlan.of(&complex.compound, matcher, index, scope) orelse return false;
+    const candidates = plan.candidates(index, document_node, scope) orelse return false;
     const whole = scope_node == document_node;
     // An element's query tests each candidate for being inside it, a walk
     // up the tree: past a few dozen candidates the walk of its own subtree
     // is the cheaper answer.
-    if (!whole and plan.count() > max_scoped_candidates) return false;
-    var candidates = plan.candidates();
-    while (candidates.next()) |position| {
-        const node = index.elements.items[position];
+    if (!whole and candidates.count() > max_scoped_candidates) return false;
+    var it = candidates.iterator();
+    while (it.next()) |node| {
         if (!whole and !isDescendant(node, scope_node)) continue;
         if (matcher.matchesForQuery(node, list, fast) and !try take(context, node)) return true;
     }
@@ -359,13 +370,20 @@ fn forEachByIndex(matcher: *const Matcher, scope_node: *NodeBase, list: *const S
 /// before it walks its own subtree instead.
 const max_scoped_candidates = 64;
 
-/// The candidates `forEachByIndex` reads: the positions (tree order) of the
-/// smallest requirement of the subject compound - one list, or the union of
-/// two (an attribute name with upper case: the lowercase one an HTML element
-/// in an HTML document is compared by, and the name as written).
+/// The subject compound's requirements the index answers (at most
+/// `query_index.max_keys`): each a list's key and, for an exact value every
+/// element compares identically, the value.
 const IndexPlan = struct {
-    first: []const u32,
-    second: []const u32 = &.{},
+    requirements: [query_index.max_keys]Requirement = undefined,
+    len: usize = 0,
+
+    const Requirement = struct {
+        key: query_index.Key,
+        /// An exact value of the one name `key` names.
+        value: ?attribute_values.ValueId = null,
+    };
+
+    const Read = enum { none, nothing, some };
 
     /// Whether the compound has a requirement the index can answer.
     fn applies(compound: *const CompoundSelector, matcher: *const Matcher) bool {
@@ -377,21 +395,22 @@ const IndexPlan = struct {
         return false;
     }
 
-    /// The smallest requirement's candidates; an empty list when one names
-    /// a class or a name no element has (nothing matches); null when none
-    /// applies.
-    fn of(compound: *const CompoundSelector, matcher: *const Matcher, index: *query_index.Index, scope: *runtime.BrowserScope) ?IndexPlan {
-        var best: ?IndexPlan = null;
+    /// Reads the compound's requirements as ids: `.nothing` when one names a
+    /// class, a name or a value no element has (nothing matches), `.none`
+    /// when none applies.
+    fn read(self: *IndexPlan, compound: *const CompoundSelector, matcher: *const Matcher, scope: *runtime.BrowserScope) Read {
         for (compound.simple_selectors) |*simple| {
-            const plan: IndexPlan = switch (simple.*) {
+            if (self.len == self.requirements.len) break;
+            const requirement: Requirement = switch (simple.*) {
                 .Class => |*class| blk: {
                     if (matcher.quirks) continue;
-                    const table = attribute_values.tableOf(scope) orelse break :blk .{ .first = &.{} };
-                    // The index split every class value, so every token any
-                    // element has is a record: none is no element's.
-                    const token = table.find(class.class_name) orelse break :blk .{ .first = &.{} };
-                    if (!token.isOneToken()) break :blk .{ .first = &.{} };
-                    break :blk .{ .first = index.withClass(token) };
+                    // No table: no element has a class.
+                    const table = attribute_values.classTable(scope) orelse return .nothing;
+                    // The class matcher's own operand (null: a name kept as
+                    // bytes, which the index does not key).
+                    const token = matcher.classOperand(table, class) orelse continue;
+                    if (token == .empty) return .nothing;
+                    break :blk .{ .key = .class(token) };
                 },
                 .Attribute => |*attribute| blk: {
                     if (attribute.namespace != .none) continue;
@@ -400,31 +419,62 @@ const IndexPlan = struct {
                     const lower = if (cased) attribute_names.find(scope, null, null, attribute.lower_name) else written;
                     if (!cased or !matcher.html_document) {
                         // One name for every element.
-                        const name = (if (cased and matcher.html_document) lower else written) orelse break :blk .{ .first = &.{} };
-                        if (exactValue(attribute, matcher)) |value| {
-                            const id = valueIdOf(scope, value) orelse break :blk .{ .first = &.{} };
-                            if (index.withValue(name, id, scope)) |positions| break :blk .{ .first = positions };
+                        const name = (if (cased and matcher.html_document) lower else written) orelse return .nothing;
+                        if (exactValue(attribute, matcher)) |bytes| {
+                            const value = valueIdOf(scope, bytes) orelse return .nothing;
+                            break :blk .{ .key = .name(name, name), .value = value };
                         }
-                        break :blk .{ .first = index.withName(name) };
+                        break :blk .{ .key = .name(name, name) };
                     }
-                    break :blk .{
-                        .first = if (lower) |id| index.withName(id) else &.{},
-                        .second = if (written) |id| index.withName(id) else &.{},
-                    };
+                    // Lowercase for HTML elements, as written for the rest.
+                    const first = lower orelse written orelse return .nothing;
+                    break :blk .{ .key = .name(first, written orelse first) };
                 },
                 else => continue,
             };
-            if (best == null or plan.count() < best.?.count()) best = plan;
+            self.add(requirement);
+        }
+        return if (self.len == 0) .none else .some;
+    }
+
+    /// Adds `requirement`; a second one with the same key keeps the one with
+    /// an exact value.
+    fn add(self: *IndexPlan, requirement: Requirement) void {
+        for (self.requirements[0..self.len]) |*held| {
+            if (!std.meta.eql(held.key, requirement.key)) continue;
+            if (held.value == null) held.value = requirement.value;
+            return;
+        }
+        self.requirements[self.len] = requirement;
+        self.len += 1;
+    }
+
+    /// The smallest made requirement's candidates - after making, in one
+    /// walk, every requirement asked for the second time at this version
+    /// (the rest are marked wanted) - or null when none is made.
+    fn candidates(self: *const IndexPlan, index: *query_index.Index, root: *NodeBase, scope: *runtime.BrowserScope) ?query_index.Candidates {
+        const requirements = self.requirements[0..self.len];
+        var to_make: [query_index.max_keys]query_index.Key = undefined;
+        var count: usize = 0;
+        for (requirements) |requirement| {
+            if (index.list(requirement.key) != null) continue;
+            if (index.want(requirement.key)) {
+                to_make[count] = requirement.key;
+                count += 1;
+            }
+        }
+        // No memory: those stay wanted and the made ones are read.
+        if (count > 0) index.make(to_make[0..count], root, scope) catch {};
+        var best: ?query_index.Candidates = null;
+        for (requirements) |requirement| {
+            const nodes = index.list(requirement.key) orelse continue;
+            const these: query_index.Candidates = if (requirement.value) |value|
+                index.withValue(requirement.key, @fromBackingInt(requirement.key.first), value, scope) orelse .{ .nodes = nodes }
+            else
+                .{ .nodes = nodes };
+            if (best == null or these.count() < best.?.count()) best = these;
         }
         return best;
-    }
-
-    fn count(self: IndexPlan) usize {
-        return self.first.len + self.second.len;
-    }
-
-    fn candidates(self: IndexPlan) Merge {
-        return .{ .a = self.first, .b = self.second };
     }
 
     /// An exact value every element compares identically - so its value id
@@ -447,29 +497,6 @@ const IndexPlan = struct {
         const table = attribute_values.tableOf(scope) orelse return null;
         return table.find(value);
     }
-
-    /// Two ascending position lists, merged: each position once, in order.
-    const Merge = struct {
-        a: []const u32,
-        b: []const u32,
-        i: usize = 0,
-        j: usize = 0,
-
-        fn next(self: *Merge) ?u32 {
-            const has_a = self.i < self.a.len;
-            const has_b = self.j < self.b.len;
-            if (!has_a and !has_b) return null;
-            if (has_a and (!has_b or self.a[self.i] <= self.b[self.j])) {
-                const value = self.a[self.i];
-                self.i += 1;
-                if (has_b and self.b[self.j] == value) self.j += 1;
-                return value;
-            }
-            const value = self.b[self.j];
-            self.j += 1;
-            return value;
-        }
-    };
 };
 
 /// Whether `node` is a descendant of `ancestor` (not `ancestor` itself).

@@ -1,28 +1,37 @@
-//! A document's query index (lane qperf1, GitHub #553, [ruling qperf1-4]
-//! design B): which of the document's elements have a class, and which have
-//! an attribute of a name - and, for a name an exact-value query asks
-//! about, which have each value - so querySelector and querySelectorAll
-//! test only the elements that can match instead of walking the document.
+//! A document's query index (lane qperf1, GitHub #553, [rulings qperf1-4,
+//! qperf1-10, qperf1-13] design B): for a class token or an attribute name a
+//! query has asked about, the document's elements that have it - and, for a
+//! name an exact-value query asks about, those elements by value - so
+//! querySelector and querySelectorAll test only the elements that can match
+//! instead of walking the document.
 //!
-//! VALID AT ONE TREE VERSION. The index is built in one walk of the
-//! document's light tree (no shadow tree, no template contents: what the
-//! query's walk visits) at the document's DOM tree version
-//! (refcount.treeVersion), which every insertion, removal, move, adoption
-//! and attribute change moves. A query asks for it at the version it runs
-//! at; a stale one is freed, never read. So no mutation hook keeps it: a
-//! page that changes its tree pays nothing for it, and a page that never
-//! queries never builds one.
+//! VALID AT ONE TREE VERSION. Each list is made by a walk of the document's
+//! light tree (no shadow tree, no template contents: what the query's walk
+//! visits) at the document's DOM tree version (refcount.treeVersion), which
+//! every insertion, removal, move, adoption and attribute change moves. A
+//! query asks for the index at the version it runs at; a stale one is freed,
+//! never read. So no mutation hook keeps it: a page that changes its tree
+//! pays nothing for it, and a page that never queries makes no list.
 //!
-//! BUILT ON THE SECOND QUERY AT A VERSION (`want`): a build is one walk plus
-//! an append per class and per attribute, more than one query's walk. A
-//! script that changes the tree between every two queries - mutate, query,
-//! mutate - would rebuild it for every query and pay more than the walks it
-//! replaces; the first query at a version walks as before, and the second
-//! builds the index the rest read.
+//! ONLY WHAT QUERIES ASK FOR, ON THE SECOND ASK ([ruling qperf1-13]). A
+//! requirement - a class token, an attribute name - gets its list the second
+//! time a query asks for it at one version: the first query walks as before
+//! and marks it wanted, so a script that changes the tree between every two
+//! queries never pays for a list it will not read. A compound's wanted
+//! requirements are made together, in one walk. Each list is exact-size, in
+//! tree order, of the elements themselves (no array of every element), and a
+//! name's values are one array of (value, position) pairs sorted by value,
+//! made on the first exact-value query of that name - no list per value.
+//! The whole-document index this replaced (an entry per class token and per
+//! attribute of every element, a 16-slot list per distinct value) held about
+//! 39 bytes per element on a 53,000-element page and 8.6 MB more on the
+//! agent queries' page (the Mac memory pass of a195d76f7); this one holds 8
+//! bytes per element a queried requirement names, and 8 more per element of
+//! a name an exact value asks about.
 //!
 //! WHAT IT DOES NOT COVER YET. A selector whose subject names no class, no
 //! attribute name and no exact value (`li:first-child`, `:where(...)`,
-//! `article:has(...)`) walks as before: the index has no tag-name postings
+//! `article:has(...)`) walks as before: the index has no tag-name lists
 //! (GitHub #565). And a script that changes the tree between queries never
 //! reads an index, because a mutation drops it instead of updating it
 //! (GitHub #566). Design A of the ruling, per-element bloom filters kept by
@@ -32,16 +41,14 @@
 //! parity ([ruling qperf1-10]; the three-arm round in
 //! wpt-results/lanes/qperf1/evidence/measure/three-arms-noB-B-A.txt).
 //!
-//! What it holds, all in tree order (an element's index is its position in
-//! the walk): `elements`, every element; `classes`, a class token's record
-//! id (attribute_values: one record per token, the class matcher's own
-//! operand) to the elements whose class list has it; `names`, an attribute
-//! name id (attribute_names: one id per name) to the elements that have an
-//! attribute of that name; and, made on demand from a name's list, `values`,
-//! an attribute value id to the elements of that list whose attribute of
-//! that name has it. Ids are compared, never bytes: a record cannot be freed
-//! while an attribute names it, and freeing that attribute moves the
-//! version.
+//! Keys are ids, never bytes: a class token's record id (attribute_values:
+//! one record per token, the class matcher's own operand), an attribute
+//! name's id (attribute_names: one per name) and a value's id. A record an
+//! attribute names cannot be freed, and freeing that attribute moves the
+//! version. A class operand a query made for a token no element has yet is
+//! a parked record that can be freed while the tree stands still, and its
+//! slot reused for another token: the index is dropped whenever the class
+//! table's `operand_frees` moves, as the matcher's cached operands are.
 //!
 //! The engines: Blink and Gecko keep no such index - they skip subtrees with
 //! a per-element bloom filter of the subtree's class and attribute names
@@ -50,8 +57,8 @@
 //! the ruling. WebKit starts an attribute-equals walk at the document's
 //! cached first element with that attribute
 //! (SelectorQuery.cpp executeSingleAttributeExactSelectorData,
-//! Document::cachedFirstElementWithAttribute), a one-entry form of this
-//! index. Crane's ids make the index cheap to build and exact to read.
+//! Document::cachedFirstElementWithAttribute), a one-entry form of these
+//! lists. Crane's ids make a list cheap to make and exact to read.
 const std = @import("std");
 const runtime = @import("runtime");
 const NodeBase = @import("node_base.zig").NodeBase;
@@ -59,15 +66,8 @@ const element_data = @import("element_data.zig");
 const attribute_values = @import("attribute_values.zig");
 const attribute_names = @import("attribute_names.zig");
 
-/// Positions in `Index.elements`, ascending: tree order.
-pub const Postings = std.ArrayList(u32);
-
-/// A name's values: each value id to its elements, made from the name's
-/// postings on the first exact-value query about the name.
-const ValueMap = std.AutoHashMapUnmanaged(u32, Postings);
-
 /// What an index holds (tests: tree_ordered_map.queryIndexStats): its
-/// candidate lists, the elements they name, and the value entries made for
+/// made lists, the elements they name, and the value entries made for
 /// exact-value queries.
 pub const Stats = struct {
     lists: usize = 0,
@@ -75,98 +75,220 @@ pub const Stats = struct {
     values: usize = 0,
 };
 
+/// A requirement a list answers: a class token (its record id), or an
+/// attribute name in no namespace - one name id, or two whose union is the
+/// candidates (an attribute selector's name with upper case in an HTML
+/// document: an HTML element compares the lowercase name, any other the
+/// name as written).
+pub const Key = struct {
+    kind: Kind,
+    first: u32,
+    second: u32,
+
+    pub const Kind = enum(u8) { class, name };
+
+    pub fn class(token: attribute_values.ValueId) Key {
+        return .{ .kind = .class, .first = @backingInt(token), .second = @backingInt(token) };
+    }
+
+    pub fn name(first: attribute_names.NameId, second: attribute_names.NameId) Key {
+        return .{ .kind = .name, .first = @backingInt(first), .second = @backingInt(second) };
+    }
+};
+
+/// A name's value entry: an element's value id and its position in the
+/// name's list.
+pub const ValueRef = struct {
+    value: u32,
+    position: u32,
+
+    fn lessThan(_: void, a: ValueRef, b: ValueRef) bool {
+        return a.value < b.value or (a.value == b.value and a.position < b.position);
+    }
+};
+
+const Entry = struct {
+    /// False while the requirement is only wanted: asked once at this
+    /// version, with no list yet.
+    made: bool = false,
+    /// The elements with it, in tree order; exact-size.
+    nodes: []const *NodeBase = &.{},
+    /// Every element of `nodes` by its value of the name, sorted by value
+    /// then position: made on the first exact-value query of a one-name
+    /// list.
+    values: ?[]const ValueRef = null,
+
+    fn deinit(self: *Entry, allocator: std.mem.Allocator) void {
+        allocator.free(self.nodes);
+        if (self.values) |values| allocator.free(values);
+    }
+};
+
+/// The elements a query tests: a list, or the run of a name's value entries
+/// with one value (each names a position in the list).
+pub const Candidates = struct {
+    nodes: []const *NodeBase = &.{},
+    refs: ?[]const ValueRef = null,
+
+    pub fn count(self: Candidates) usize {
+        return if (self.refs) |refs| refs.len else self.nodes.len;
+    }
+
+    pub fn iterator(self: Candidates) Iterator {
+        return .{ .candidates = self };
+    }
+
+    pub const Iterator = struct {
+        candidates: Candidates,
+        at: usize = 0,
+
+        pub fn next(self: *Iterator) ?*NodeBase {
+            const c = self.candidates;
+            if (self.at >= c.count()) return null;
+            defer self.at += 1;
+            return if (c.refs) |refs| c.nodes[refs[self.at].position] else c.nodes[self.at];
+        }
+    };
+};
+
+/// The most requirements one walk makes (one compound's).
+pub const max_keys = 8;
+
 pub const Index = struct {
     allocator: std.mem.Allocator,
-    /// The tree version the walk read.
+    /// The tree version every list was made at.
     version: u64,
-    elements: std.ArrayList(*NodeBase) = .empty,
-    classes: std.AutoHashMapUnmanaged(u32, Postings) = .empty,
-    names: std.AutoHashMapUnmanaged(u32, Postings) = .empty,
-    // tombstones: lives one tree version (the whole index is freed when the version moves), and loses an entry only when filling it failed for memory
-    values: std.AutoHashMapUnmanaged(u32, ValueMap) = .empty,
+    /// The class table's `operand_frees` when the index was made.
+    operand_frees: u64,
+    // tombstones: lives one tree version (the whole index is freed when the version moves), and loses an entry only when making its list failed for memory
+    entries: std.AutoHashMapUnmanaged(Key, Entry) = .empty,
 
     pub fn deinit(self: *Index) void {
-        const a = self.allocator;
-        self.elements.deinit(a);
-        freeMap(a, &self.classes);
-        freeMap(a, &self.names);
-        var it = self.values.valueIterator();
-        while (it.next()) |map| freeMap(a, map);
-        self.values.deinit(a);
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry| entry.deinit(self.allocator);
+        self.entries.deinit(self.allocator);
     }
 
     pub fn stats(self: *const Index) Stats {
-        var out: Stats = .{ .lists = self.classes.count() + self.names.count() };
-        inline for (.{ &self.classes, &self.names }) |map| {
-            var it = map.valueIterator();
-            while (it.next()) |list| out.nodes += list.items.len;
-        }
-        var maps = self.values.valueIterator();
-        while (maps.next()) |map| {
-            var it = map.valueIterator();
-            while (it.next()) |list| out.values += list.items.len;
+        var out: Stats = .{};
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry| {
+            if (!entry.made) continue;
+            out.lists += 1;
+            out.nodes += entry.nodes.len;
+            if (entry.values) |values| out.values += values.len;
         }
         return out;
     }
 
-    fn freeMap(a: std.mem.Allocator, map: anytype) void {
-        var it = map.valueIterator();
-        while (it.next()) |list| list.deinit(a);
-        map.deinit(a);
+    /// `key`'s list, if made at this version.
+    pub fn list(self: *const Index, key: Key) ?[]const *NodeBase {
+        const entry = self.entries.getPtr(key) orelse return null;
+        return if (entry.made) entry.nodes else null;
     }
 
-    /// The elements whose class list has the token `token` (a one-token
-    /// record id), or none.
-    pub fn withClass(self: *const Index, token: attribute_values.ValueId) []const u32 {
-        const list = self.classes.getPtr(@backingInt(token)) orelse return &.{};
-        return list.items;
+    /// Notes a query's ask for `key`, which has no list: true at its second
+    /// ask at this version (make it now), false at its first (now wanted)
+    /// or with no memory to note it.
+    pub fn want(self: *Index, key: Key) bool {
+        const gop = self.entries.getOrPut(self.allocator, key) catch return false;
+        if (gop.found_existing) return !gop.value_ptr.made;
+        gop.value_ptr.* = .{};
+        return false;
     }
 
-    /// The elements with an attribute named `name`, or none.
-    pub fn withName(self: *const Index, name: attribute_names.NameId) []const u32 {
-        const list = self.names.getPtr(@backingInt(name)) orelse return &.{};
-        return list.items;
-    }
-
-    /// The elements whose attribute named `name` has the value `value`,
-    /// made from `name`'s list on the first ask; null when it cannot be made
-    /// (out of memory), and the caller reads `withName`.
-    pub fn withValue(self: *Index, name: attribute_names.NameId, value: attribute_values.ValueId, scope: *runtime.BrowserScope) ?[]const u32 {
+    /// Makes the lists of `keys` (each wanted, none made) in one walk of
+    /// `root`'s light tree. On an error none is made and each stays wanted.
+    /// At most `max_keys` keys (one compound's).
+    pub fn make(self: *Index, keys: []const Key, root: *NodeBase, scope: *runtime.BrowserScope) error{OutOfMemory}!void {
         const a = self.allocator;
-        const gop = self.values.getOrPut(a, @backingInt(name)) catch return null;
-        if (!gop.found_existing) {
-            gop.value_ptr.* = .empty;
-            fillValues(a, gop.value_ptr, self.elements.items, self.withName(name), name, scope) catch {
-                freeMap(a, gop.value_ptr);
-                self.values.removeByPtr(gop.key_ptr);
-                return null;
-            };
+        var lists: [max_keys]std.ArrayList(*NodeBase) = @splat(.empty);
+        defer for (lists[0..keys.len]) |*l| l.deinit(a);
+        const table = attribute_values.classTable(scope);
+        var node: ?*NodeBase = following(root, root);
+        while (node) |current| : (node = following(current, root)) {
+            if (current.node_type != NodeBase.ELEMENT_NODE) continue;
+            const element = current.registeredInstance() orelse continue;
+            const data = element_data.ofIn(element, scope) orelse continue;
+            for (keys, 0..) |key, i| {
+                if (try has(key, data, table)) try lists[i].append(a, current);
+            }
         }
-        const list = gop.value_ptr.getPtr(@backingInt(value)) orelse return &.{};
-        return list.items;
+        // Exact-size copies: what the index keeps (a list's growth room,
+        // which a shrink in place would keep allocated, is freed).
+        var made: [max_keys][]*NodeBase = undefined;
+        var count: usize = 0;
+        errdefer for (made[0..count]) |slice| a.free(slice);
+        for (lists[0..keys.len]) |*l| {
+            made[count] = try a.dupe(*NodeBase, l.items);
+            count += 1;
+        }
+        for (keys, made[0..keys.len]) |key, slice| {
+            const entry = self.entries.getPtr(key).?;
+            entry.* = .{ .made = true, .nodes = slice };
+        }
     }
 
-    fn fillValues(a: std.mem.Allocator, map: *ValueMap, elements: []const *NodeBase, positions: []const u32, name: attribute_names.NameId, scope: *runtime.BrowserScope) !void {
-        for (positions) |position| {
-            const element = elements[position].registeredInstance() orelse continue;
-            const data = element_data.ofIn(element, scope) orelse continue;
-            const index = data.indexOfNameId(name) orelse continue;
-            const value = data.valueIdAt(index) orelse continue;
-            const gop = try map.getOrPut(a, @backingInt(value));
-            if (!gop.found_existing) gop.value_ptr.* = .empty;
-            try gop.value_ptr.append(a, position);
-        }
+    /// The elements of `key`'s made one-name list whose attribute `name` has
+    /// value `value`: the run of the list's value entries, made on the first
+    /// exact-value ask. Null with no memory to make them (the caller reads
+    /// the name's list).
+    pub fn withValue(self: *Index, key: Key, name: attribute_names.NameId, value: attribute_values.ValueId, scope: *runtime.BrowserScope) ?Candidates {
+        const entry = self.entries.getPtr(key) orelse return null;
+        if (!entry.made) return null;
+        const values = entry.values orelse made: {
+            const refs = valuesOf(self.allocator, entry.nodes, name, scope) catch return null;
+            entry.values = refs;
+            break :made refs;
+        };
+        const wanted = @backingInt(value);
+        const start = std.sort.lowerBound(ValueRef, values, wanted, struct {
+            fn order(v: u32, ref: ValueRef) std.math.Order {
+                return std.math.order(v, ref.value);
+            }
+        }.order);
+        var end = start;
+        while (end < values.len and values[end].value == wanted) end += 1;
+        return .{ .nodes = entry.nodes, .refs = values[start..end] };
     }
 };
 
+/// Whether `data`'s element has `key`'s requirement.
+fn has(key: Key, data: element_data.View, table: ?*attribute_values.Table) error{OutOfMemory}!bool {
+    switch (key.kind) {
+        .class => {
+            const id = data.classId();
+            if (id == .empty) return false;
+            // A class value means its Browser made the table.
+            return table.?.hasToken(id, @fromBackingInt(key.first));
+        },
+        .name => {
+            if (data.indexOfNameId(@fromBackingInt(key.first)) != null) return true;
+            return key.second != key.first and data.indexOfNameId(@fromBackingInt(key.second)) != null;
+        },
+    }
+}
+
+/// `nodes`' value entries for `name`, sorted by value then position; exact
+/// size.
+fn valuesOf(allocator: std.mem.Allocator, nodes: []const *NodeBase, name: attribute_names.NameId, scope: *runtime.BrowserScope) error{OutOfMemory}![]ValueRef {
+    var refs: std.ArrayList(ValueRef) = try .initCapacity(allocator, nodes.len);
+    errdefer refs.deinit(allocator);
+    for (nodes, 0..) |node, position| {
+        const element = node.registeredInstance() orelse continue;
+        const data = element_data.ofIn(element, scope) orelse continue;
+        const index = data.indexOfNameId(name) orelse continue;
+        const value = data.valueIdAt(index) orelse continue;
+        refs.appendAssumeCapacity(.{ .value = @backingInt(value), .position = @intCast(position) });
+    }
+    std.sort.pdq(ValueRef, refs.items, {}, ValueRef.lessThan);
+    return refs.toOwnedSlice(allocator);
+}
+
 /// The index's place in a document's query caches (tree_ordered_map
-/// QueryCaches): the index while it is current, and the version the last
-/// query that could have used one ran at.
+/// QueryCaches): the index of the current tree version.
 pub const Slot = struct {
     index: ?*Index = null,
-    /// A query that could use an index ran at this version and walked: the
-    /// next one at the same version builds it.
-    wanted: ?u64 = null,
 
     pub fn deinit(self: *Slot) void {
         self.drop();
@@ -180,67 +302,25 @@ pub const Slot = struct {
         self.index = null;
     }
 
-    /// The index of `root` - a Document's tree node - at `version`, or null:
-    /// none yet at this version (the first query at a version walks, the
-    /// second builds), or no memory to build one. A stale index is freed
-    /// here, never read.
-    pub fn current(self: *Slot, allocator: std.mem.Allocator, root: *NodeBase, scope: *runtime.BrowserScope, version: u64) ?*Index {
+    /// The index at `version` - made empty on the first ask at a version -
+    /// or null with no memory. A stale index (another version, or a class
+    /// operand freed since it was made) is freed here, never read.
+    pub fn current(self: *Slot, allocator: std.mem.Allocator, scope: *runtime.BrowserScope, version: u64) ?*Index {
+        const frees = operandFrees(scope);
         if (self.index) |index| {
-            if (index.version == version) return index;
+            if (index.version == version and index.operand_frees == frees) return index;
             self.drop();
         }
-        if (self.wanted != version) {
-            self.wanted = version;
-            return null;
-        }
         const index = allocator.create(Index) catch return null;
-        index.* = .{ .allocator = allocator, .version = version };
-        build(index, root, scope) catch {
-            index.deinit();
-            allocator.destroy(index);
-            return null;
-        };
+        index.* = .{ .allocator = allocator, .version = version, .operand_frees = frees };
         self.index = index;
         return index;
     }
 };
 
-/// The one walk: every element of `root`'s light tree in tree order, its
-/// attribute names and its class tokens.
-fn build(index: *Index, root: *NodeBase, scope: *runtime.BrowserScope) !void {
-    const a = index.allocator;
-    const values = attribute_values.classTable(scope);
-    var node: ?*NodeBase = following(root, root);
-    while (node) |current| : (node = following(current, root)) {
-        if (current.node_type != NodeBase.ELEMENT_NODE) continue;
-        const element = current.registeredInstance() orelse continue;
-        const data = element_data.ofIn(element, scope) orelse continue;
-        const position: u32 = @intCast(index.elements.items.len);
-        try index.elements.append(a, current);
-        for (data.entryIds()) |entry| {
-            const gop = try index.names.getOrPut(a, @backingInt(entry.name));
-            if (!gop.found_existing) gop.value_ptr.* = .empty;
-            try gop.value_ptr.append(a, position);
-        }
-        const class = data.classId();
-        if (class == .empty) continue;
-        const table = values orelse continue;
-        if (class.isOneToken()) {
-            try addClass(index, class, position);
-        } else {
-            const names = try table.classNames(class);
-            for (names.tokens()) |token| try addClass(index, token, position);
-        }
-    }
-}
-
-fn addClass(index: *Index, token: attribute_values.ValueId, position: u32) !void {
-    const gop = try index.classes.getOrPut(index.allocator, @backingInt(token));
-    if (!gop.found_existing) gop.value_ptr.* = .empty;
-    // A class list is an ordered SET: a token once per element.
-    const list = gop.value_ptr;
-    if (list.items.len > 0 and list.items[list.items.len - 1] == position) return;
-    try list.append(index.allocator, position);
+fn operandFrees(scope: *runtime.BrowserScope) u64 {
+    const table = attribute_values.tableOf(scope) orelse return 0;
+    return table.operand_frees;
 }
 
 /// The node after `node` in tree order within `root`'s descendants.

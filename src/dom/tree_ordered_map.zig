@@ -1170,24 +1170,22 @@ pub fn selectorCache(document: *runtime.Instance) ?*@import("selector").Selector
     return &caches.selectors;
 }
 
-/// `document`'s query index at its current tree version (dom.query_index),
-/// or null: none yet at this version - the first query at a version walks,
-/// the second builds it - or no live document, no version, or no memory.
+/// `document`'s query index at its current tree version (dom.query_index):
+/// the lists queries have asked for at this version - made empty on the
+/// first ask - or null with no live document, no version, or no memory.
 /// Borrowed until the tree next changes; the caller runs no script while it
 /// reads it.
 pub fn queryIndex(document: *runtime.Instance) ?*query_index.Index {
     const version = live_collections.treeVersion(document) orelse return null;
     const caches = queryCaches(document) orelse return null;
-    const root = instance_bridge.getNodeBase(document) orelse return null;
     const maps = documentMaps(document) orelse return null;
-    return caches.index.current(maps.allocator, root, runtime.BrowserScope.ofInstance(document), version);
+    return caches.index.current(maps.allocator, runtime.BrowserScope.ofInstance(document), version);
 }
 
-/// Whether `document` holds a query index now, at any version (tests).
+/// Whether `document`'s query index holds a list now, at any version
+/// (tests).
 pub fn hasQueryIndex(document: *runtime.Instance) bool {
-    const maps = documentMaps(document) orelse return false;
-    const caches = maps.query_caches orelse return false;
-    return caches.index.index != null;
+    return queryIndexStats(document).lists > 0;
 }
 
 /// What `document`'s query index holds now (tests).
