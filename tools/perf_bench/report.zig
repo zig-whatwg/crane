@@ -1932,6 +1932,57 @@ fn writeWarmupNotes(w: W, changes: []const WarmupChange) !void {
     }
 }
 
+/// A round from which Crane (`crane`) is timed as another program: its rows'
+/// binary has another file name than the round's before (GitHub #549: the
+/// crane, the browser that ships, in place of the retired console, repl). A
+/// change of instrument, marked where it lands (`writeProgramNotes`) and, on
+/// a chart, as a break in the line.
+pub const ProgramChange = struct { round: u32, from: []const u8, to: []const u8 };
+
+/// The instrument step of a change of program, measured at one commit: the
+/// earlier program as the base and the later one as the tip, one window
+/// ([ruling norepl1-1] Q8), its figures the tip over the base.
+pub const InstrumentStep = struct {
+    from: []const u8,
+    to: []const u8,
+    /// The one commit both were built from, and the window's date.
+    commit: []const u8,
+    date: []const u8,
+    /// Geometric means over `n` workloads, the later program over the earlier.
+    instr_ratio: f64,
+    time_ratio: ?f64 = null,
+    n: u32,
+};
+
+/// The measured instrument steps, each written beside its change.
+pub const instrument_steps = [_]InstrumentStep{};
+
+/// The file name of the binary Crane's (`crane`) rows of `round` were timed
+/// as; null where the round has none. A gc_bench row's binary is gc_bench.
+pub fn craneProgram(m: *const Model, round: u32) ?[]const u8 {
+    _ = m;
+    _ = round;
+    return null;
+}
+
+/// Each round whose Crane rows were timed as another program than the round
+/// before's (`craneProgram`).
+pub fn programChanges(arena: Allocator, m: *const Model) ![]const ProgramChange {
+    _ = arena;
+    _ = m;
+    return &.{};
+}
+
+/// The footnote for each change of program (`programChanges`), its round
+/// written with `suffix` ("L" on the Linux page), and the step's figures
+/// where `steps` has them: a change of instrument, said where it lands.
+pub fn writeProgramNotes(w: W, changes: []const ProgramChange, suffix: []const u8, steps: []const InstrumentStep) !void {
+    _ = w;
+    _ = changes;
+    _ = suffix;
+    _ = steps;
+}
+
 fn writeTimes3(w: W, ratio: ?f64) !void {
     if (ratio) |r| try w.print("{d:.3}&times;", .{r}) else try w.writeAll("&ndash;");
 }
@@ -3475,6 +3526,60 @@ test "the warm-up floor: the round where it changes is marked, in a sentence, an
     out.clearRetainingCapacity();
     try writeWarmupNotes(&out.writer, &.{});
     try testing.expectEqual(@as(usize, 0), out.written().len);
+}
+
+test "the change of program: the round whose Crane rows were timed as another binary is marked, in a sentence with the step measured at one commit (GitHub #549)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var r1 = try timed(a, 1, .crane, "aaa", "fetch.a", 0, 8, 100);
+    r1.engine.binary = "/bins/main-aaa/repl";
+    var r2 = try timed(a, 2, .crane, "bbb", "fetch.a", 0, 8, 100);
+    r2.engine.binary = "/bins/main-bbb/repl";
+    var r3 = try timed(a, 3, .crane, "ccc", "fetch.a", 0, 8, 100);
+    r3.engine.binary = "/bins/main-ccc/crane";
+    // A gc_bench row's binary is gc_bench, and a browser's is its own: neither is Crane's program.
+    var gc = try timed(a, 3, .crane, "ccc", "gc.a", 0, 8, 100);
+    gc.kind = .gc_bench;
+    gc.engine.binary = "/bins/main-ccc/gc_bench";
+    var chrome = try timed(a, 3, .chrome, "157", "fetch.a", 0, 4, 400);
+    chrome.engine.binary = "/c/chrome";
+    // The day before's console as the drift control: not Crane's own rows.
+    var control = try timed(a, 3, .crane_control, "bbb", "fetch.a", 0, 8, 100);
+    control.engine.binary = "/bins/main-bbb/repl";
+    const m = try build(a, &.{ r1, r2, gc, chrome, control, r3 });
+    try testing.expectEqualStrings("repl", craneProgram(&m, 1).?);
+    try testing.expectEqualStrings("crane", craneProgram(&m, 3).?);
+    const changes = try programChanges(a, &m);
+    try testing.expectEqual(@as(usize, 1), changes.len);
+    try testing.expectEqual(@as(u32, 3), changes[0].round);
+    try testing.expectEqualStrings("repl", changes[0].from);
+    try testing.expectEqualStrings("crane", changes[0].to);
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    // Without a measured step: the change, said.
+    try writeProgramNotes(&out.writer, changes, "L", &.{});
+    const plain = out.written();
+    try testing.expect(std.mem.startsWith(u8, plain, "<p class=\"chart-note\" id=\"program-change-3\">From round 3L Crane is timed as <code>crane</code>, where the rounds before it timed <code>repl</code>"));
+    try testing.expect(std.mem.indexOf(u8, plain, "GitHub #549") != null);
+    try testing.expect(std.mem.indexOf(u8, plain, "a change of instrument, not of Crane") != null);
+    try testing.expect(std.mem.indexOf(u8, plain, "At one commit") == null);
+    try testing.expect(std.mem.endsWith(u8, plain, "</p>\n"));
+    // With it: the step's figures, the later program over the earlier.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, changes, "L", &.{.{ .from = "repl", .to = "crane", .commit = "b8c825f5e", .date = "2026-12-17", .instr_ratio = 1.0123, .time_ratio = 0.998, .n = 103 }});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "At one commit, <code>b8c825f5e</code> (2026-12-17), the crane retired 1.012&times; the console&rsquo;s instructions and took 0.998&times; its wall time (geometric means over 103 workloads, one Linux window).") != null);
+    // A step of another change is not this one's.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, changes, "", &.{.{ .from = "crane", .to = "crane2", .commit = "x", .date = "y", .instr_ratio = 2, .n = 1 }});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "From round 3 Crane") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "At one commit") == null);
+    // No change, no note; one program throughout, no change.
+    out.clearRetainingCapacity();
+    try writeProgramNotes(&out.writer, &.{}, "L", &instrument_steps);
+    try testing.expectEqual(@as(usize, 0), out.written().len);
+    const same = try build(a, &.{ r1, r2 });
+    try testing.expectEqual(@as(usize, 0), (try programChanges(a, &same)).len);
 }
 
 test "every round has its note, in order" {

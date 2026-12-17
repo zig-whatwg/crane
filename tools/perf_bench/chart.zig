@@ -48,6 +48,19 @@ pub const Trend = struct {
     /// joined only through their common point, never by a segment that reads as a change.
     break_before: ?usize = null,
     break_label: []const u8 = "",
+    /// The changes of method on this chart, in order (`Break`): each one's marker, label and
+    /// break in the line. Several stack their labels above the plot, the latest nearest it.
+    breaks: []const Break = &.{},
+};
+
+/// A change of method just before a point (docs/performance.md, "The Linux series": round 14L
+/// follows round 14 on another host and another measure; and from the first round that timed the
+/// crane in place of the retired console, a change of instrument, GitHub #549): a marker between
+/// the point and the one before, labelled, and the line broken there - the two sides are joined
+/// only through their common point, never by a segment that reads as a change.
+pub const Break = struct {
+    before: usize,
+    label: []const u8,
 };
 
 /// The days since 1970-01-01 of an ISO date ("2026-12-10"); null for anything else.
@@ -575,8 +588,7 @@ test "a change of method: a marker before the point, its label, and the line bro
         .values = &.{ 0.36, 0.35, 0.35, 0.34 },
         .titles = &.{ "a", "b", "c", "d" },
         .x_at = &.{ 0, 0.5, 0.5, 1 },
-        .break_before = 2,
-        .break_label = "method change: macOS wall time -> Linux instructions",
+        .breaks = &.{.{ .before = 2, .label = "method change: macOS wall time -> Linux instructions" }},
     });
     const svg = out.written();
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, svg, "class=\"break\""));
@@ -592,6 +604,48 @@ test "a change of method: a marker before the point, its label, and the line bro
     var plain: Io.Writer.Allocating = .init(a);
     try trendChart(&plain.writer, &points, .{ .aria = "t", .values = &.{ 0.36, 0.35, 0.35, 0.34 }, .titles = &.{ "a", "b", "c", "d" } });
     try testing.expect(std.mem.indexOf(u8, plain.written(), "class=\"break\"") == null);
+}
+
+test "two changes of method: a marker before each, each label on a line of its own above the plot, the line broken at both" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: Io.Writer.Allocating = .init(a);
+    const points = [_]Point{ .{ .label = "13" }, .{ .label = "14" }, .{ .label = "14L" }, .{ .label = "15L" }, .{ .label = "16L" }, .{ .label = "17L" } };
+    try trendChart(&out.writer, &points, .{
+        .aria = "t",
+        .values = &.{ 0.36, 0.35, 0.35, 0.34, 0.37, 0.36 },
+        .titles = &.{ "a", "b", "c", "d", "e", "f" },
+        .breaks = &.{
+            .{ .before = 2, .label = "method change: macOS wall time -> Linux instructions" },
+            .{ .before = 4, .label = "instrument change: repl -> crane" },
+        },
+    });
+    const svg = out.written();
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, svg, "<line class=\"break\""));
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, svg, "class=\"break-label\""));
+    try testing.expect(std.mem.indexOf(u8, svg, "method change: macOS wall time -&gt; Linux instructions</text>") != null);
+    try testing.expect(std.mem.indexOf(u8, svg, "instrument change: repl -&gt; crane</text>") != null);
+    // Each label on its own line: the two labels' y differ, the later change's nearer the plot.
+    const label_y = struct {
+        fn f(s: []const u8, nth: usize) !f64 {
+            var at: usize = 0;
+            var i: usize = 0;
+            while (true) : (i += 1) {
+                at = (std.mem.indexOfPos(u8, s, at, "class=\"break-label\"") orelse return error.TestUnexpectedResult) + 1;
+                if (i == nth) break;
+            }
+            const y_at = std.mem.indexOfPos(u8, s, at, " y=\"").? + 4;
+            return std.fmt.parseFloat(f64, s[y_at..std.mem.indexOfScalarPos(u8, s, y_at, '"').?]);
+        }
+    }.f;
+    try testing.expect(try label_y(svg, 0) < try label_y(svg, 1));
+    try testing.expect(try label_y(svg, 0) > 0);
+    // The line: three pieces, started again at each change.
+    const d_start = std.mem.indexOf(u8, svg, "class=\"trend-line\" d=\"").? + "class=\"trend-line\" d=\"".len;
+    const d = svg[d_start..std.mem.indexOfScalarPos(u8, svg, d_start, '"').?];
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, d, " M"));
+    try testing.expectEqual(@as(usize, 3), std.mem.count(u8, d, " L"));
 }
 
 test "a sparkline: two rounds or more, the latest dotted, no dashed step" {

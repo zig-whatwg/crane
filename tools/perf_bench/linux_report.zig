@@ -1011,6 +1011,48 @@ test "the Linux page: the headline in instructions, the method change and the ar
     try testing.expect(out.card_png.len > 0);
 }
 
+test "the change of program on the Linux page: a second break in the progress, its note with the step, and the round's Crane against the day before's console says so (GitHub #549)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recs: std.ArrayList(journal.Record) = .empty;
+    // 14L and 15L timed the retired console; 16L the crane, beside 15L's console as its control.
+    for ([_]u32{ 14, 15, 16 }) |round| for ([_][]const u8{ "dom.a", "dom.b" }) |w| {
+        const time = try std.fmt.allocPrint(a, "2026-12-{d}T09:00:00Z", .{round - 4});
+        const version = try std.fmt.allocPrint(a, "{d}{d}{d}{d}aaaaaaa", .{ round, round, round, round });
+        var crane = try rec(a, .{ .round = round, .name = .crane, .version = version, .workload = w, .time = time, .instr = 4_000_000 });
+        crane.engine.binary = if (round == 16) try std.fmt.allocPrint(a, "/bins/main-{s}/crane", .{version}) else try std.fmt.allocPrint(a, "/bins/main-{s}/repl", .{version});
+        try recs.append(a, crane);
+        if (round == 16) {
+            var control = try rec(a, .{ .round = round, .name = .crane_control, .version = "1515aaaaaaa", .sha = sha_b, .workload = w, .time = time, .instr = 3_900_000 });
+            control.engine.binary = "/bins/main-1515aaaaaaa/repl";
+            try recs.append(a, control);
+        }
+        try recs.append(a, try rec(a, .{ .round = round, .name = .chrome, .version = "160.0.8195.19", .workload = w, .time = time, .instr = 2_000_000 }));
+    };
+    const linux = try report.build(a, recs.items);
+    var mac: std.ArrayList(journal.Record) = .empty;
+    try mac.append(a, try rec(a, .{ .round = 0, .name = .crane, .version = "9b0f1b1f382", .ms = 100, .host = mac_host, .time = "2026-11-05T18:00:00Z" }));
+    try mac.append(a, try rec(a, .{ .round = 14, .name = .crane, .version = "1414aaaaaaa", .ms = 40, .host = mac_host, .time = "2026-12-10T17:00:00Z" }));
+    const archive = try report.build(a, mac.items);
+    const page = (try render(a, .{ .linux = &linux, .archive = &archive }, .{})).index_html;
+    // Two changes on each progress chart: the method's at 14L, the program's at 16L.
+    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, page, "<line class=\"break\""));
+    try testing.expect(has(page, "method change: macOS wall time -&gt; Linux instructions</text>"));
+    try testing.expect(has(page, "instrument change: repl -&gt; crane</text>"));
+    // The note under the charts, once.
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, page, "From round 16L Crane is timed as <code>crane</code>"));
+    // The round's Crane against Crane: the control is the retired console.
+    try testing.expect(has(page, "id=\"self-check\""));
+    try testing.expect(has(page, "the retired console, <code>repl</code>"));
+    // One program throughout: no second break, no note.
+    const before = try report.build(a, recs.items[0 .. recs.items.len / 3 * 2]);
+    const plain = (try render(a, .{ .linux = &before, .archive = &archive }, .{})).index_html;
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, plain, "<line class=\"break\""));
+    try testing.expect(!has(plain, "instrument change"));
+    try testing.expect(!has(plain, "Crane is timed as <code>"));
+}
+
 test "the archive's page: the macOS series under its banner, the site's assets two levels up" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
