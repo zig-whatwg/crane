@@ -1055,6 +1055,14 @@ test "protocol: a realm whose Window the host could not make is undone" {
     try std.testing.expectEqual(before, liveContexts());
 }
 
+/// Outside script the entered realm is the test's own - test_agent's
+/// context, entered for the test's life: no Window realm is left entered,
+/// every one is entered per call (lane bfh1, [ruling bfh1-2]; until then the
+/// first top-level one stayed entered for its life).
+fn expectOnlyTestRealmEntered() !void {
+    try std.testing.expectEqual(test_realm.?, protocol.entryRealm().?);
+}
+
 test "protocol: a realm made around another's WindowProxy is what that WindowProxy reaches" {
     defer test_agent.close();
     var host_a: WindowHost = .{};
@@ -1068,7 +1076,7 @@ test "protocol: a realm made around another's WindowProxy is what that WindowPro
     defer protocol.destroyWindowRealm(b, .global_detached);
     // The old realm ends first, as a navigation's does.
     protocol.destroyWindowRealm(a, .global_detached);
-    try std.testing.expectEqual(b, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 
     // What script held of A's WindowProxy is B's global now; A's own
     // properties went with A's global object.
@@ -1266,9 +1274,9 @@ test "protocol: a frame's realm is made inside its parent's script and not left 
     defer protocol.destroyWindowRealm(frame, .global_detached);
 
     // The parent's steps went on in the parent's realm: the frame's context
-    // was entered only while it was made.
+    // was entered only while it was made - and after them neither is.
     try std.testing.expectEqual(parent, frame_realm.entry_after.?);
-    try std.testing.expectEqual(parent, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     try std.testing.expectEqual(@as(usize, 1), frame_realm.host.made);
     try expectEval(frame, "globalThis instanceof Window && self === globalThis", "true");
 }
@@ -1477,11 +1485,11 @@ test "protocol: a top-level realm whose WindowProxy went on lives while script r
         try setGlobal(base, "topReader", reader.value);
     }
 
-    // The navigation's new Window, behind the same WindowProxy: entered in
-    // the old realm's place.
+    // The navigation's new Window, behind the same WindowProxy - entered,
+    // as every realm, only for the calls that run in it.
     var host_new: WindowHost = .{};
     const new = try windowRealm(&host_new, false, .{ .window_proxy_of = old });
-    try std.testing.expectEqual(new, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     protocol.destroyWindowRealm(old, .global_detached);
     collectTwice();
     // Detached, not ended: its Window lives while script reaches the realm.
@@ -1490,7 +1498,7 @@ test "protocol: a top-level realm whose WindowProxy went on lives while script r
     try expectEval(base, "topReader()", "string");
     // Its tasks are not run (HTML "destroy a document" step 5).
     try std.testing.expectError(error.OperationFailed, protocol.runTaskInRealm(old, NoSteps.steps, null));
-    try std.testing.expectEqual(new, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 
     // Its page ends - the realm that took its proxy: the old realm ends with
     // it, severed from its Window.
@@ -1541,31 +1549,33 @@ fn windowRealmIn(agent: *protocol.Agent, host: *WindowHost, global_this: protoco
     });
 }
 
-test "protocol: a top-level realm's successor takes over its isolate entry" {
+test "protocol: a top-level realm of another agent, and its successor, leave the thread's current isolate as they found it" {
     defer test_agent.close();
     _ = try realm();
     const file_isolate = test_isolate.?;
-    // An agent of its own, not entered: its first top-level realm enters its
-    // isolate for the realm's life.
+    // An agent of its own, made while the file's is current: entered per
+    // call, its realms too - none keeps it entered for its life, so between
+    // calls the file's isolate stays the current one (lane bfh1; until then
+    // its first top-level realm entered it for the realm's life, and a
+    // successor took that entry over).
     const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &window_agent_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
-    const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     var host_old: WindowHost = .{};
     const old = try windowRealmIn(agent, &host_old, .new_window_proxy);
-    try std.testing.expectEqual(isolate, ffi.v8_Isolate_GetCurrent().?);
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
 
     var host_new: WindowHost = .{};
     const new = try windowRealmIn(agent, &host_new, .{ .window_proxy_of = old });
-    try std.testing.expectEqual(isolate, ffi.v8_Isolate_GetCurrent().?);
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
     // The old realm detached, then ended on its own (as its collection
-    // would): the isolate stays entered for the realm that lives on.
+    // would): its end entered its agent for itself, and left it.
     protocol.destroyWindowRealm(old, .global_detached);
     protocol.destroyWindowRealm(old, .navigable_destroyed);
     try std.testing.expect(old.engine_ctx == null);
-    try std.testing.expectEqual(isolate, ffi.v8_Isolate_GetCurrent().?);
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
     try expectEval(new, "self === globalThis", "true");
+    try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
 
-    // The successor's end leaves the isolate as it found it: the file's.
     protocol.destroyWindowRealm(new, .global_detached);
     try std.testing.expectEqual(file_isolate, ffi.v8_Isolate_GetCurrent().?);
 }
@@ -1585,24 +1595,24 @@ test "protocol: a popup's realm is made inside its creator's script and is not l
     var popup_realm: FrameRealm = .{ .parent = page, .auxiliary = true };
     const popup = try popup_realm.make();
     // Inside the creator's steps the creator was still the entry realm, and
-    // after them the page is: the popup's context was entered only while it
-    // was made (a frame's rule), never for its life.
+    // after them no Window realm is: the popup's context was entered only
+    // while it was made, never for its life - as every realm's.
     try std.testing.expectEqual(page, popup_realm.entry_after.?);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     try expectEval(popup, "self === globalThis", "true");
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // A popup opened by a popup: the same.
     var second_realm: FrameRealm = .{ .parent = popup, .auxiliary = true };
     const second = try second_realm.make();
     try std.testing.expectEqual(popup, second_realm.entry_after.?);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // Destroyed navigables detach their realms; the host ends them (here,
     // as its Browser's end would).
     for ([_]runtime.Context{ second, popup }) |r| {
         protocol.destroyWindowRealm(r, .navigable_destroyed);
         protocol.destroyWindowRealm(r, .global_detached);
     }
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 }
 
 test "protocol: a popup's realm outlives its creator's: the creator ends, then the popup runs a task and a timer, navigates and ends" {
@@ -1632,14 +1642,14 @@ test "protocol: a popup's realm outlives its creator's: the creator ends, then t
     protocol.destroyWindowRealm(popup, .global_detached);
     collectTwice();
     try protocol.runTaskInRealm(next, NoSteps.steps, null);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // Its own navigable destroyed: it ends, and nothing of it is left - its
     // replaced realm included, which is no realm's child either: the host
     // (the popup's record) ends it.
     protocol.destroyWindowRealm(next, .navigable_destroyed);
     protocol.destroyWindowRealm(next, .global_detached);
     protocol.destroyWindowRealm(popup, .global_detached);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
 }
 
 const EndInCreator = struct {
@@ -1666,13 +1676,13 @@ test "protocol: a popup's realm ends while its creator is entered, and while it 
     var end_in: EndInCreator = .{ .victim = first };
     try protocol.runInRealm(opener, EndInCreator.steps, &end_in);
     try std.testing.expectEqual(opener, end_in.entry_inside.?);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     // Ended from a task, no script running.
     var second_realm: FrameRealm = .{ .parent = opener, .auxiliary = true };
     const second = try second_realm.make();
     protocol.destroyWindowRealm(second, .navigable_destroyed);
     protocol.destroyWindowRealm(second, .global_detached);
-    try std.testing.expectEqual(page, protocol.entryRealm().?);
+    try expectOnlyTestRealmEntered();
     try protocol.runTaskInRealm(opener, NoSteps.steps, null);
     protocol.destroyWindowRealm(opener, .navigable_destroyed);
     protocol.destroyWindowRealm(opener, .global_detached);
