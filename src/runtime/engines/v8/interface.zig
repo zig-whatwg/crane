@@ -6398,8 +6398,12 @@ pub fn V8Interface(comptime Interface: type) type {
                 if (v8.v8_String_ReadWtf8_Raw(str, &self.stack, self.stack.len, &length) == 1) {
                     return self.stack[0..@intCast(@max(length, 0))];
                 }
+                return self.readLong(str, @intCast(@max(length, 0)), info);
+            }
+
+            /// A key past the stack buffer: copied into O's Browser's memory.
+            fn readLong(self: *PropertyName, str: *v8.String, needed: usize, info: anytype) ?[]const u8 {
                 @branchHint(.cold);
-                const needed: usize = @intCast(@max(length, 0));
                 const alloc = runtime.allocatorOf(receiverInstance(info) orelse return null);
                 // Room for WriteUtf8's terminating NUL.
                 const bytes = alloc.alloc(u8, needed + 1) catch return null;
