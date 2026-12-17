@@ -53,6 +53,12 @@ pub const linux_browsers = [_]EngineName{ .chrome, .firefox, .lightpanda, .ladyb
 /// 2026-12-10 8:26 PM ET).
 pub const break_label = "method change: macOS wall time -> Linux instructions";
 
+/// The label of a change of the program Crane is timed as (report.zig
+/// `programChanges`; GitHub #549): "instrument change: repl -> crane".
+pub fn programBreakLabel(arena: Allocator, change: report.ProgramChange) ![]const u8 {
+    return std.fmt.allocPrint(arena, "instrument change: {s} -> {s}", .{ change.from, change.to });
+}
+
 /// A Linux round's label: "14L".
 pub fn label(arena: Allocator, round: u32) ![]const u8 {
     return std.fmt.allocPrint(arena, "{d}L", .{round});
@@ -203,6 +209,11 @@ pub const SelfCheck = struct {
     /// True when the control is the same bytes as Crane (an A/A).
     same_binary: bool,
     control_version: []const u8,
+    /// The file name of each one's binary: the control is the retired
+    /// console (`repl`) where Crane is the crane in the first round after
+    /// GitHub #549 - the change of instrument, measured with the day's change.
+    crane_program: []const u8 = "crane",
+    control_program: []const u8 = "crane",
     /// The control over Crane, geometric means over the headline's workloads.
     versus: report.Versus,
     /// The headline workload whose instruction ratio is furthest from 1, and it.
@@ -223,6 +234,8 @@ pub fn selfCheck(arena: Allocator, m: *const Model, round: u32) !?SelfCheck {
     var out: SelfCheck = .{
         .same_binary = std.mem.eql(u8, cr.engine_info.binary_sha256, ct.engine_info.binary_sha256),
         .control_version = ct.version,
+        .crane_program = std.fs.path.basename(cr.engine_info.binary),
+        .control_program = std.fs.path.basename(ct.engine_info.binary),
         .versus = try report.compareRounds(arena, m, round, .crane_control, round, .crane),
     };
     for (try m.workloads(arena, round)) |w| {
@@ -440,9 +453,15 @@ fn writeFairness(w: W, arena: Allocator, m: *const Model, round: u32) !void {
 fn writeProgress(w: W, arena: Allocator, in: Inputs) !void {
     const pts = try chained(arena, in.archive, in.linux);
     if (pts.len == 0) return;
-    var break_at: ?usize = null;
+    // The changes of method: the Linux series' start, then each change of
+    // the program Crane is timed as (GitHub #549), where it lands.
+    var breaks: std.ArrayList(chart.Break) = .empty;
     for (pts, 0..) |p, i| if (p.linux and i > 0 and !pts[i - 1].linux) {
-        break_at = i;
+        try breaks.append(arena, .{ .before = i, .label = break_label });
+    };
+    const changes = try report.programChanges(arena, in.linux);
+    for (changes) |c| for (pts, 0..) |p, i| if (p.linux and p.round == c.round and i > 0) {
+        try breaks.append(arena, .{ .before = i, .label = try programBreakLabel(arena, c) });
     };
     var dates: std.ArrayList([]const u8) = .empty;
     var cpoints: std.ArrayList(chart.Point) = .empty;
@@ -462,10 +481,11 @@ fn writeProgress(w: W, arena: Allocator, in: Inputs) !void {
         }
         try w.print("<figure class=\"chart trend\"><figcaption class=\"trend-title\"><strong>{s}</strong> as a share of round 0&rsquo;s &middot; lower is better</figcaption>", .{if (work) "Work" else "Memory"});
         const aria = try std.fmt.allocPrint(arena, "Crane's {s} as a share of round 0's, from {s} to {s}; macOS wall time through round 14, Linux instructions from round 14L; lower is better. The figures are in the list below.", .{ if (work) "work" else "memory", pts[0].label, pts[pts.len - 1].label });
-        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .x_at = x_at, .break_before = break_at, .break_label = break_label });
+        try chart.trendChart(w, cpoints.items, .{ .aria = aria, .values = values.items, .titles = titles.items, .x_title = "Round", .x_at = x_at, .breaks = breaks.items });
         try w.writeAll("</figure>\n");
     }
     try w.writeAll("</div>\n");
+    try report.writeProgramNotes(w, changes, "L", &report.instrument_steps);
     // The Linux rounds' notes: the tables' rounds.
     var dated: std.ArrayList(Dated) = .empty;
     for (pts) |p| if (p.linux) try dated.append(arena, .{ .round = p.round, .date = p.date });
@@ -524,6 +544,13 @@ fn writeSelfCheck(w: W, arena: Allocator, m: *const Model, round: u32) !void {
         try w.writeAll("Beside Crane ran the console of the round before, <code>");
         try html.text(w, sc.control_version);
         try w.writeAll("</code>, alternating with it: the change between the two, measured together. ");
+        if (!std.mem.eql(u8, sc.crane_program, sc.control_program)) {
+            try w.writeAll("The earlier console is the retired console, <code>");
+            try html.text(w, sc.control_program);
+            try w.writeAll("</code>, and Crane is timed as <code>");
+            try html.text(w, sc.crane_program);
+            try w.writeAll("</code> from this round (GitHub #549): the figures below hold that change of instrument as well as the day&rsquo;s merges. ");
+        }
     }
     try w.print("The {s} over Crane: instructions ", .{if (sc.same_binary) "copy" else "earlier console"});
     try writeRatio(w, sc.versus.instr_ratio);

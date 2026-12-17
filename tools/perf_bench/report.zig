@@ -1836,6 +1836,7 @@ fn writeProgress(w: W, arena: Allocator, m: *const Model) !void {
     try w.writeAll("</div>\n");
     try writeTargetNotes(w, try targetChanges(arena, m));
     try writeWarmupNotes(w, try warmupChanges(arena, m));
+    try writeProgramNotes(w, try programChanges(arena, m), "", &instrument_steps);
     try w.writeAll("<ul class=\"round-notes\">\n");
     for (pts, 0..) |p, i| {
         try w.print("<li><strong>Round {d}</strong>, ", .{p.round});
@@ -1960,27 +1961,55 @@ pub const instrument_steps = [_]InstrumentStep{};
 /// The file name of the binary Crane's (`crane`) rows of `round` were timed
 /// as; null where the round has none. A gc_bench row's binary is gc_bench.
 pub fn craneProgram(m: *const Model, round: u32) ?[]const u8 {
-    _ = m;
-    _ = round;
+    for (m.cells) |c| {
+        if (c.round != round or c.engine != .crane or c.kind == .gc_bench) continue;
+        return std.fs.path.basename(c.engine_info.binary);
+    }
     return null;
 }
 
 /// Each round whose Crane rows were timed as another program than the round
 /// before's (`craneProgram`).
 pub fn programChanges(arena: Allocator, m: *const Model) ![]const ProgramChange {
-    _ = arena;
-    _ = m;
-    return &.{};
+    var out: std.ArrayList(ProgramChange) = .empty;
+    // A round with no Crane rows neither changes the program nor resets it.
+    var before: ?[]const u8 = null;
+    for (m.rounds) |r| {
+        const program = craneProgram(m, r) orelse continue;
+        if (before) |b| if (!std.mem.eql(u8, b, program)) try out.append(arena, .{ .round = r, .from = b, .to = program });
+        before = program;
+    }
+    return out.items;
 }
 
 /// The footnote for each change of program (`programChanges`), its round
 /// written with `suffix` ("L" on the Linux page), and the step's figures
 /// where `steps` has them: a change of instrument, said where it lands.
 pub fn writeProgramNotes(w: W, changes: []const ProgramChange, suffix: []const u8, steps: []const InstrumentStep) !void {
-    _ = w;
-    _ = changes;
-    _ = suffix;
-    _ = steps;
+    for (changes) |c| {
+        try w.print("<p class=\"chart-note\" id=\"program-change-{d}\">From round {d}{s} Crane is timed as <code>", .{ c.round, c.round, suffix });
+        try html.text(w, c.to);
+        try w.writeAll("</code>, where the rounds before it timed <code>");
+        try html.text(w, c.from);
+        try w.writeAll("</code>");
+        const retired = std.mem.eql(u8, c.from, "repl") and std.mem.eql(u8, c.to, "crane");
+        if (retired) try w.writeAll(" - its own binary, the browser that ships, in place of the retired console (GitHub #549). The two are built from one source over one build graph; the crane links its DevTools and MCP servers and starts neither");
+        try w.writeAll(": a change of instrument, not of Crane, and the progress line breaks there.");
+        for (steps) |st| {
+            if (!std.mem.eql(u8, st.from, c.from) or !std.mem.eql(u8, st.to, c.to)) continue;
+            try w.writeAll(" At one commit, <code>");
+            try html.text(w, st.commit);
+            try w.writeAll("</code> (");
+            try html.text(w, st.date);
+            try w.writeAll("), the ");
+            try html.text(w, if (retired) "crane" else st.to);
+            try w.print(" retired {d:.3}&times; the {s}&rsquo;s instructions", .{ st.instr_ratio, if (retired) "console" else st.from });
+            if (st.time_ratio) |t| try w.print(" and took {d:.3}&times; its wall time", .{t});
+            try w.print(" (geometric means over {d} workloads, one Linux window).", .{st.n});
+            break;
+        }
+        try w.writeAll("</p>\n");
+    }
 }
 
 fn writeTimes3(w: W, ratio: ?f64) !void {
