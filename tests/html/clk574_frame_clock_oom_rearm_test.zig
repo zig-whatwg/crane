@@ -381,3 +381,36 @@ test "clk574: while memory stays out the loop retries the frame clock once per r
     if (frames.pending.items.len != 0) return error.CallbackLeftWaiting;
     if (event_loop.hasPendingWork()) return error.LoopNeverIdle;
 }
+
+/// A page timer this far ahead: the settled loop's only wake-up.
+const settled_timer_ms: u64 = 200;
+
+test "clk574: a settled loop with no clock waiting to arm still waits for its whole timer: the re-arm cap changes no other wait" {
+    // The real clock: a turn's wait is real time, as a page's.
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
+    const context = browser.current_context orelse return error.NoPage;
+    try context.loadHTML("<!doctype html><body><script>globalThis.fired = false; globalThis.framed = false;</script>", .{ .base_url = page_url });
+    try loop_settle.settle(browser);
+    const event_loop = browser.event_loop orelse return error.NoEventLoop;
+    // A frame first, so the tab has a clock - settled, with nothing to arm.
+    const framed = try browser.evaluateScript("requestAnimationFrame(() => { framed = true; }); 'ok'");
+    framed.release();
+    try loop_settle.settle(browser);
+    if (event_loop.frame_clocks.items.len != 1) return error.NoFrameClock;
+    const timer = try browser.evaluateScript(std.fmt.comptimePrint("setTimeout(() => {{ fired = true; }}, {d}); 'ok'", .{settled_timer_ms}));
+    timer.release();
+    const turns_before = event_loop.turns;
+    try loop_settle.settle(browser);
+    const turns = event_loop.turns - turns_before;
+    const fired = try browser.evaluateScript("fired");
+    defer fired.release();
+    const realm = browser.getRealm() orelse return error.NoRealm;
+    if (!engine.toBoolean(realm, fired.borrow())) return error.TimerNeverFired;
+    // main: the turn waits for the timer, the next runs it (2 turns; 3
+    // when a wake-up of the loop's own lands in between). A cap of one
+    // refresh interval would make it about 12.
+    std.debug.print("a settled loop's {d} ms timer: {d} turns\n", .{ settled_timer_ms, turns });
+    if (turns > 3) return error.WaitCapped;
+}
