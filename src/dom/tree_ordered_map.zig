@@ -1190,6 +1190,14 @@ pub fn hasQueryIndex(document: *runtime.Instance) bool {
     return caches.index.index != null;
 }
 
+/// What `document`'s query index holds now (tests).
+pub fn queryIndexStats(document: *runtime.Instance) query_index.Stats {
+    const maps = documentMaps(document) orelse return .{};
+    const caches = maps.query_caches orelse return .{};
+    const index = caches.index.index orelse return .{};
+    return index.stats();
+}
+
 /// How many parsed selectors `document` keeps (tests).
 pub fn cachedSelectors(document: *runtime.Instance) usize {
     const maps = documentMaps(document) orelse return 0;

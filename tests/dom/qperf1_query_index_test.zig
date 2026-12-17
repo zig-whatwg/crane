@@ -279,3 +279,44 @@ test "an XML document compares every attribute name as written" {
     try dom.document_internals.setDocumentType(f.document, .xml);
     try round(&f);
 }
+
+/// What the document's index holds now (dom.query_index.Stats).
+fn stats(f: *Fixture) dom.query_index.Stats {
+    return dom.tree_ordered_map.queryIndexStats(f.document);
+}
+
+fn twice(f: *Fixture, selector: []const u8) !void {
+    for (0..2) |_| try expectAgree(f.document, selector);
+}
+
+test "the index holds only the lists queries asked for: a token's or a name's elements, and a name's values only for an exact value" {
+    // [ruling qperf1-13]: an index of every class and every attribute of the
+    // document held about 39 bytes per element on a 53,000-element page and
+    // one 16-slot list per distinct value; it holds only what queries read.
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try testing.expectEqual(dom.query_index.Stats{}, stats(&f));
+    // The first query of a requirement at a version walks and builds
+    // nothing; the second builds its list: the three light-tree cards with
+    // k1 (the shadow tree's is never the document's).
+    try expectAgree(f.document, ".k1");
+    try testing.expectEqual(@as(usize, 0), stats(&f).lists);
+    try expectAgree(f.document, ".k1");
+    try testing.expectEqual(dom.query_index.Stats{ .lists = 1, .nodes = 3 }, stats(&f));
+    // An exact value reads the name's list (the twelve cards with a
+    // data-testid) and one value entry per element of it.
+    try twice(&f, "[data-testid=\"card-7\"]");
+    try testing.expectEqual(dom.query_index.Stats{ .lists = 2, .nodes = 15, .values = 12 }, stats(&f));
+    // Another value of the same name reads what is there.
+    try expectAgree(f.document, "[data-testid=\"card-3\"]");
+    try testing.expectEqual(dom.query_index.Stats{ .lists = 2, .nodes = 15, .values = 12 }, stats(&f));
+    // A compound's requirements are built together, in one walk, on their
+    // second query: .card (12 cards and the svg) and [role] (12 cards).
+    try twice(&f, "article.card[role]");
+    try testing.expectEqual(dom.query_index.Stats{ .lists = 4, .nodes = 15 + 13 + 12, .values = 12 }, stats(&f));
+    // A change to the tree drops it all.
+    try set(f.get("card4"), "data-extra", "x");
+    try expectAgree(f.document, ".k1");
+    try testing.expectEqual(dom.query_index.Stats{}, stats(&f));
+}

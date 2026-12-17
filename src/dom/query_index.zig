@@ -66,6 +66,15 @@ pub const Postings = std.ArrayList(u32);
 /// postings on the first exact-value query about the name.
 const ValueMap = std.AutoHashMapUnmanaged(u32, Postings);
 
+/// What an index holds (tests: tree_ordered_map.queryIndexStats): its
+/// candidate lists, the elements they name, and the value entries made for
+/// exact-value queries.
+pub const Stats = struct {
+    lists: usize = 0,
+    nodes: usize = 0,
+    values: usize = 0,
+};
+
 pub const Index = struct {
     allocator: std.mem.Allocator,
     /// The tree version the walk read.
@@ -84,6 +93,20 @@ pub const Index = struct {
         var it = self.values.valueIterator();
         while (it.next()) |map| freeMap(a, map);
         self.values.deinit(a);
+    }
+
+    pub fn stats(self: *const Index) Stats {
+        var out: Stats = .{ .lists = self.classes.count() + self.names.count() };
+        inline for (.{ &self.classes, &self.names }) |map| {
+            var it = map.valueIterator();
+            while (it.next()) |list| out.nodes += list.items.len;
+        }
+        var maps = self.values.valueIterator();
+        while (maps.next()) |map| {
+            var it = map.valueIterator();
+            while (it.next()) |list| out.values += list.items.len;
+        }
+        return out;
     }
 
     fn freeMap(a: std.mem.Allocator, map: anytype) void {
