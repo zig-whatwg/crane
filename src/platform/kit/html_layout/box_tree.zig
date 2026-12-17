@@ -194,12 +194,9 @@ pub const Flags = packed struct(u16) {
 
 pub const Box = struct {
     /// The element, Text node or pseudo-element box this is; `.none` for an
-    /// anonymous box and a pseudo-element's generated text.
+    /// anonymous box and a pseudo-element's generated text. Its element for
+    /// hit testing is `Tree.elementOf`'s.
     node: LayoutNode,
-    /// The box's element for hit testing and offsetParent: itself for an
-    /// element, the originating element for a pseudo-element's box, the
-    /// parent element for text. `.none` for an anonymous box.
-    element: LayoutNode,
     node_kind: platform.LayoutNodeKind,
     kind: Kind,
     replaced: Replaced = .no,
@@ -213,11 +210,6 @@ pub const Box = struct {
     first_child: Index = none,
     last_child: Index = none,
     next_sibling: Index = none,
-    /// A replaced element's natural size; an <input>'s or <textarea>'s
-    /// size/cols/rows attribute in `natural.width`/`natural.height` when it
-    /// has no natural size of its own (replaced.zig). The Browser's
-    /// allocator's, for a replaced box only: null for every other box.
-    natural: ?*platform.NaturalSize = null,
 
     // Layout results. Coordinates are the border box's, relative to the
     // content box of the box's frame (`frameOf`); `absolute` resolves them.
@@ -317,12 +309,21 @@ pub const Tree = struct {
     free: std.ArrayList(Index) = .empty,
     fragments: std.ArrayList(platform.Rect) = .empty,
     /// Fragment slots no box uses any more: the list is compacted when they
-    /// pass half of it (`compactFragments`).
+    /// pass half of it and `compact_at` (`compactFragments`).
     fragment_garbage: usize = 0,
+    /// The garbage below which the list is never compacted: a copy is not
+    /// worth it for less. The incremental fuzz lowers it, so its short runs
+    /// compact as a long-lived page does.
+    compact_at: usize = 1024,
     /// The root element's box; `none` when the document has no box at all.
     root: Index = none,
     /// Each node's box.
     by_node: std.AutoArrayHashMapUnmanaged(u64, Index) = .empty,
+    /// Each replaced box's natural size; an <input>'s or <textarea>'s
+    /// size/cols/rows attribute in `width`/`height` when it has no natural
+    /// size of its own (replaced.zig) - beside the boxes, which a replaced
+    /// one is among few of ([ruling geo2-21]: 8 bytes a box).
+    naturals: std.AutoArrayHashMapUnmanaged(Index, platform.NaturalSize) = .empty,
     /// Every absolutely positioned and fixed box, by box, with its static
     /// position: placed after the flow (block.layoutPositioned).
     positioned: std.AutoArrayHashMapUnmanaged(Index, Static) = .empty,
@@ -337,10 +338,7 @@ pub const Tree = struct {
 
     /// Frees the lists (`allocator` made them).
     pub fn deinit(self: *Tree, allocator: Allocator) void {
-        for (self.boxes.items) |*box| {
-            if (box.flags.free) continue;
-            if (box.natural) |n| allocator.destroy(n);
-        }
+        self.naturals.deinit(allocator);
         self.boxes.deinit(allocator);
         self.free.deinit(allocator);
         self.fragments.deinit(allocator);
@@ -356,9 +354,9 @@ pub const Tree = struct {
     pub fn clear(self: *Tree, allocator: Allocator) void {
         for (self.boxes.items) |*box| {
             if (box.flags.free) continue;
-            if (box.natural) |n| allocator.destroy(n);
             self.styles.release(allocator, box.style);
         }
+        self.naturals.clearRetainingCapacity();
         self.boxes.clearRetainingCapacity();
         self.free.clearRetainingCapacity();
         self.fragments.clearRetainingCapacity();
@@ -378,6 +376,8 @@ pub const Tree = struct {
     }
 
     pub fn fragmentsOf(self: *const Tree, box: *const Box) []platform.Rect {
+        // A box with none keeps no place in the list (compactFragments).
+        if (box.fragment_count == 0) return &.{};
         return self.fragments.items[box.fragment_start..][0..box.fragment_count];
     }
 
@@ -439,7 +439,7 @@ pub const Tree = struct {
     fn freeBox(self: *Tree, allocator: Allocator, index: Index) void {
         const box = self.get(index);
         if (box.flags.free) return;
-        if (box.natural) |n| allocator.destroy(n);
+        if (box.replaced != .no) _ = self.naturals.swapRemove(index);
         self.styles.release(allocator, box.style);
         if (box.node.id != 0) if (self.by_node.get(box.node.id)) |at| {
             if (at == index) _ = self.by_node.swapRemove(box.node.id);
@@ -449,7 +449,7 @@ pub const Tree = struct {
         // own box goes or its next static position replaces it.
         self.fragment_garbage += box.fragment_count;
         if (self.root == index) self.root = none;
-        box.* = .{ .node = .none, .element = .none, .node_kind = .none, .kind = .text, .style = undefined, .flags = .{ .free = true } };
+        box.* = .{ .node = .none, .node_kind = .none, .kind = .text, .style = undefined, .flags = .{ .free = true } };
         // `add` made room for every slot.
         self.free.appendAssumeCapacity(index);
     }
@@ -458,6 +458,12 @@ pub const Tree = struct {
     /// enough, else new ones at the list's end (the old ones garbage).
     pub fn reserveFragments(self: *Tree, allocator: Allocator, index: Index, count: u32) Allocator.Error![]platform.Rect {
         const box = self.get(index);
+        if (count == 0) {
+            self.fragment_garbage += box.fragment_count;
+            box.fragment_start = 0;
+            box.fragment_count = 0;
+            return &.{};
+        }
         if (count <= box.fragment_count) {
             self.fragment_garbage += box.fragment_count - count;
             box.fragment_count = count;
@@ -476,12 +482,16 @@ pub const Tree = struct {
     /// the list: each box's fragments copied, in box order, to a list of
     /// the live ones' size.
     pub fn compactFragments(self: *Tree, allocator: Allocator) Allocator.Error!void {
-        if (self.fragment_garbage < 1024 or self.fragment_garbage * 2 < self.fragments.items.len) return;
+        if (self.fragment_garbage == 0 or self.fragment_garbage < self.compact_at or self.fragment_garbage * 2 < self.fragments.items.len) return;
         var fresh: std.ArrayList(platform.Rect) = .empty;
         errdefer fresh.deinit(allocator);
         try fresh.ensureTotalCapacity(allocator, self.fragments.items.len - self.fragment_garbage);
         for (self.boxes.items) |*box| {
-            if (box.flags.free or box.fragment_count == 0) continue;
+            // One with none points nowhere: where it pointed is gone.
+            if (box.flags.free or box.fragment_count == 0) {
+                box.fragment_start = 0;
+                continue;
+            }
             const start: u32 = @intCast(fresh.items.len);
             fresh.appendSliceAssumeCapacity(self.fragments.items[box.fragment_start..][0..box.fragment_count]);
             box.fragment_start = start;
@@ -489,6 +499,20 @@ pub const Tree = struct {
         self.fragments.deinit(allocator);
         self.fragments = fresh;
         self.fragment_garbage = 0;
+    }
+
+    /// The element a box stands for in hit testing: itself for an element,
+    /// the originating element for a pseudo-element's box, the parent
+    /// element for text and an anonymous box - the nearest element box at or
+    /// above it (8 bytes a box less than keeping it). `.none` for none.
+    pub fn elementOf(self: *const Tree, index: Index) LayoutNode {
+        var at = index;
+        while (at != none) {
+            const box = self.get(at);
+            if (box.node_kind == .element) return box.node;
+            at = box.parent;
+        }
+        return .none;
     }
 
     /// The box whose content box `index`'s position is relative to: its
@@ -665,7 +689,7 @@ pub const Builder = struct {
             const blockified = rootStyle(computed);
             const style = try self.tree.styles.intern(self.allocator, &blockified);
             self.tree.styles.release(self.allocator, computed);
-            self.tree.root = try self.element(none, child, .element, style, .none);
+            self.tree.root = try self.element(none, child, .element, style);
             break;
         }
         if (self.tree.root != none) try self.fixup(self.tree.root);
@@ -718,7 +742,7 @@ pub const Builder = struct {
 
     /// The box of element (or pseudo-element box) `node` with `style` (a
     /// reference the box takes) under `parent`, and its children's.
-    pub fn element(self: *Builder, parent: Index, node: LayoutNode, node_kind: platform.LayoutNodeKind, style: *const LayoutStyle, originating: LayoutNode) Allocator.Error!Index {
+    pub fn element(self: *Builder, parent: Index, node: LayoutNode, node_kind: platform.LayoutNodeKind, style: *const LayoutStyle) Allocator.Error!Index {
         var local: []const u8 = "";
         var html = false;
         if (node_kind == .element) {
@@ -738,7 +762,6 @@ pub const Builder = struct {
         const kind, const out_of_flow = kindOf(style, replaced, is_br);
         const index = try self.append(parent, .{
             .node = node,
-            .element = if (node_kind == .element) node else originating,
             .node_kind = node_kind,
             .kind = kind,
             .style = style,
@@ -749,10 +772,7 @@ pub const Builder = struct {
         });
         try self.tree.by_node.put(self.allocator, node.id, index);
         if (replaced != .no) {
-            const natural = try self.allocator.create(platform.NaturalSize);
-            errdefer self.allocator.destroy(natural);
-            natural.* = try self.naturalOf(node, replaced);
-            self.tree.get(index).natural = natural;
+            try self.tree.naturals.put(self.allocator, index, try self.naturalOf(node, replaced));
             return index;
         }
         if (style.content_visibility_hidden) return index;
@@ -761,7 +781,7 @@ pub const Builder = struct {
             const content = self.reader.text(node);
             if (content.len > 0) {
                 self.tree.styles.retain(style);
-                _ = try self.append(index, .{ .node = .none, .element = originating, .node_kind = .text, .kind = .text, .style = style, .cache = .{ .width = Box.textHash(content) } });
+                _ = try self.append(index, .{ .node = .none, .node_kind = .text, .kind = .text, .style = style, .cache = .{ .width = Box.textHash(content) } });
             }
             return index;
         }
@@ -798,7 +818,7 @@ pub const Builder = struct {
                 var picker_value = anonymousStyle(style);
                 picker_value.position = .absolute;
                 const picker_style = try self.tree.styles.intern(self.allocator, &picker_value);
-                picker = try self.append(parent, .{ .node = .none, .element = self.tree.get(parent).element, .node_kind = .none, .kind = .block, .style = picker_style, .out_of_flow = .absolute });
+                picker = try self.append(parent, .{ .node = .none, .node_kind = .none, .kind = .block, .style = picker_style, .out_of_flow = .absolute });
             }
             try self.childOf(picker, child, style);
         }
@@ -815,7 +835,7 @@ pub const Builder = struct {
             .text => {
                 if (self.reader.text(child).len == 0) return;
                 self.tree.styles.retain(parent_style);
-                const index = try self.append(parent, .{ .node = child, .element = self.tree.get(parent).element, .node_kind = .text, .kind = .text, .style = parent_style });
+                const index = try self.append(parent, .{ .node = child, .node_kind = .text, .kind = .text, .style = parent_style });
                 try self.tree.by_node.put(self.allocator, child.id, index);
             },
             .element, .before, .after, .marker => |kind| {
@@ -844,8 +864,7 @@ pub const Builder = struct {
                     self.tree.styles.release(self.allocator, style);
                     return;
                 }
-                const originating = self.tree.get(parent).element;
-                _ = try self.element(parent, child, kind, style, if (kind == .element) child else originating);
+                _ = try self.element(parent, child, kind, style);
             },
             .document, .none => {},
         }
@@ -968,7 +987,6 @@ pub const Builder = struct {
         while (it.next()) |child| try kids.append(self.reader.scratch, child);
         // No *Box is held across append: a new wrapper may move the boxes.
         const parent_style = tree.get(index).style;
-        const parent_element = tree.get(index).element;
         tree.get(index).first_child = none;
         tree.get(index).last_child = none;
         var i: usize = 0;
@@ -1002,7 +1020,7 @@ pub const Builder = struct {
             }
             const value = anonymousStyle(parent_style);
             const style = try tree.styles.intern(self.allocator, &value);
-            const wrapper = try self.append(index, .{ .node = .none, .element = parent_element, .node_kind = .none, .kind = .anonymous_block, .style = style });
+            const wrapper = try self.append(index, .{ .node = .none, .node_kind = .none, .kind = .anonymous_block, .style = style });
             for (kids.items[i..end]) |c| tree.link(wrapper, c);
             i = end;
         }

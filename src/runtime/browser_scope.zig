@@ -817,10 +817,28 @@ pub const BrowserScope = struct {
     }
 
     fn find(self: *BrowserScope, key: []const u8) ?*anyopaque {
+        // Each key is a comptime @typeName: one pointer per type in a
+        // binary, so the pointer and the length answer at once - a no-write
+        // geometry read asks for the platform state three times, and the
+        // byte compares were 5.6% of its instructions (GitHub #547). The
+        // bytes decide where they differ: the same answer by construction.
+        for (self.supplements.items) |supplement| {
+            if (supplement.key.ptr == key.ptr and supplement.key.len == key.len) return supplement.ptr;
+        }
         for (self.supplements.items) |supplement| {
             if (std.mem.eql(u8, supplement.key, key)) return supplement.ptr;
         }
         return null;
+    }
+
+    /// Tests only: `find` under the scope's lock, by a key's bytes
+    /// (tests/runtime/browser_scope_test.zig pins the bytes' fallback with
+    /// an equal key at another address).
+    pub fn findForTest(self: *BrowserScope, key: []const u8) ?*anyopaque {
+        if (!@import("builtin").is_test) @compileError("findForTest is for tests");
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        return self.find(key);
     }
 
     fn Destroy(comptime T: type) type {

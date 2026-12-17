@@ -47,6 +47,21 @@ test "a supplement is made on first use, the same one after, and ends with the s
     try testing.expectEqualStrings("ba", ended[0..ended_count]);
 }
 
+test "a supplement is found by its type name's bytes wherever they are: an equal name at another address finds it too" {
+    ended_count = 0;
+    var scope = BrowserScope.init(testing.allocator);
+    defer scope.deinit();
+    const made = try scope.of(Supplement('k'));
+    // The fast path compares the name's pointer; a copy elsewhere has the
+    // same bytes at another address, which the fallback must still match.
+    const copy = try testing.allocator.dupe(u8, @typeName(Supplement('k')));
+    defer testing.allocator.free(copy);
+    try testing.expect(copy.ptr != @typeName(Supplement('k')).ptr);
+    try testing.expectEqual(@as(?*anyopaque, made), scope.findForTest(copy));
+    try testing.expectEqual(@as(?*anyopaque, made), scope.findForTest(@typeName(Supplement('k'))));
+    try testing.expectEqual(@as(?*anyopaque, null), scope.findForTest("no such supplement"));
+}
+
 const Asker = struct {
     scope: *BrowserScope,
     got: ?*Supplement('t') = null,

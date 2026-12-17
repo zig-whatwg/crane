@@ -64,8 +64,8 @@ const Check = struct {
         const a = self.a.get(ia);
         const b = self.b.get(ib);
         const node = b.node.id;
-        if (a.node.id != b.node.id or a.element.id != b.element.id or a.node_kind != b.node_kind)
-            return self.say("box of node {d} (element {d}) where the whole layout has node {d} (element {d})", .{ a.node.id, a.element.id, b.node.id, b.element.id });
+        if (a.node.id != b.node.id or a.node_kind != b.node_kind)
+            return self.say("box of node {d} where the whole layout has node {d}", .{ a.node.id, b.node.id });
         if (a.kind != b.kind or a.replaced != b.replaced or a.out_of_flow != b.out_of_flow or a.html_role != b.html_role)
             return self.say("node {d}: kind {s}/{s}/{s}, the whole layout {s}/{s}/{s}", .{ node, @tagName(a.kind), @tagName(a.replaced), @tagName(a.out_of_flow), @tagName(b.kind), @tagName(b.replaced), @tagName(b.out_of_flow) });
         if (!style_mod.sameStyle(a.style, b.style)) return self.say("node {d}: a stale style", .{node});
@@ -81,6 +81,14 @@ const Check = struct {
                 return self.say("node {d}: margin or padding side {d}: {d}/{d}, the whole layout {d}/{d}", .{ node, side, a.margin[side], a.padding[side], b.margin[side], b.padding[side] });
         }
         if (!near(a.baseline, b.baseline)) return self.say("node {d}: baseline {d}, the whole layout {d}", .{ node, a.baseline, b.baseline });
+        // What a box's layout gave its parent - kept for the next layout of
+        // the parent (box_tree.Cache): stale, it moves the parent later.
+        if (a.flags.laid_out and b.flags.laid_out) {
+            const ra = a.result();
+            const rb = b.result();
+            if (!near(ra.top.positive, rb.top.positive) or !near(ra.top.negative, rb.top.negative) or !near(ra.bottom.positive, rb.bottom.positive) or !near(ra.bottom.negative, rb.bottom.negative) or ra.collapses_through != rb.collapses_through)
+                return self.say("node {d} ({s}): kept margins {d}/{d} {d}/{d} through={}, the whole layout {d}/{d} {d}/{d} through={}", .{ node, @tagName(a.kind), ra.top.positive, ra.top.negative, ra.bottom.positive, ra.bottom.negative, ra.collapses_through, rb.top.positive, rb.top.negative, rb.bottom.positive, rb.bottom.negative, rb.collapses_through });
+        }
         const frags_a = self.a.fragmentsOf(a);
         const frags_b = self.b.fragmentsOf(b);
         if (frags_a.len != frags_b.len) return self.say("node {d}: {d} fragments, the whole layout {d}", .{ node, frags_a.len, frags_b.len });

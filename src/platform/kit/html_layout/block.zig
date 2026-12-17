@@ -99,6 +99,13 @@ pub const Scratch = struct {
         self.* = .init(self.allocator);
     }
 
+    /// Between passes (DocumentLayout keeps its Scratch): each depth's
+    /// arena keeps at most `limit` bytes - enough for the next pass's small
+    /// contexts, little for a document that waits.
+    pub fn trim(self: *Scratch, limit: usize) void {
+        for (self.levels.items) |arena| _ = arena.reset(.{ .retain_with_limit = limit });
+    }
+
     /// The arena of the next depth, for one formatting context or
     /// measurement: `leave` it when that is done (LIFO, as the contexts
     /// nest).
@@ -315,6 +322,17 @@ fn cacheHit(ctx: *const Context, index: Index, available: Available, mode: Width
     return true;
 }
 
+/// `cacheHit` for an in-flow block child offered its parent's room in a
+/// context with no floats (the caller checked): the same answer, with no
+/// formatting-context test - a box that met no floats and placed none reads
+/// none.
+inline fn quickHit(ctx: *const Context, box: *const Box, available: Available) bool {
+    const flags = box.flags;
+    if (!flags.laid_out or flags.needs_layout or flags.mode_shrink or flags.placed_floats or flags.beside_floats) return false;
+    if (ctx.quirks == .quirks) return false;
+    return box.cache.width == available.width and sameOptional(box.cache.height, available.height);
+}
+
 fn sameOptional(stored: f64, offered: ?f64) bool {
     const value = offered orelse return std.math.isNan(stored);
     return !std.math.isNan(stored) and stored == value;
@@ -349,7 +367,7 @@ pub fn layoutBlockLevel(ctx: *Context, index: Index, available: Available, mode:
     var content_width: f64 = undefined;
     var replaced_height: ?f64 = null;
     if (box.replaced != .no) {
-        const size = replaced.contentSize(box, cb_width, available.height, extra_h, extra_v, mode == .normal);
+        const size = replaced.contentSize(box, tree.naturals.get(index), cb_width, available.height, extra_h, extra_v, mode == .normal);
         content_width = size[0];
         replaced_height = size[1];
     } else if (style_mod.contentSize(style, style.width, cb_width, extra_h)) |w| {
@@ -613,21 +631,45 @@ fn layoutBlockChildren(ctx: *Context, index: Index, available: Available, top_se
             try layoutOutOfFlow(ctx, child, index, available, cursor + pending.sum());
             continue;
         }
-        // The child's border-box top as its margins would put it, for the
-        // floats beside it (its own collapse may move it later).
-        const estimated = cursor + pending.join(Strut.of(style_mod.resolveOr(c.style.margin[top], available.width, 0))).sum();
-        var child_available = available;
-        child_available.bfc_y = available.bfc_y + estimated;
-        // CSS 2 9.5: a box that establishes a formatting context does not
-        // overlap the floats beside it: its room shrinks to the band.
         var shift: f64 = 0;
-        if (available.floats) |floats| if (floats.items.items.len > 0 and establishesBfc(tree, c)) {
-            const l, const r = floats.band(child_available.bfc_y, child_available.bfc_y + 1, available.bfc_x, available.bfc_x + available.width);
-            shift = l - available.bfc_x;
-            child_available.width = @max(0, r - l);
-            child_available.bfc_x = l;
+        // A child that did not change, offered what it was offered, with no
+        // float in its context: what it answered (cacheHit's test, the
+        // common case of a parent laid out again around one changed child -
+        // a thousand siblings' worth per read in layout.thrash-1000).
+        const no_floats = if (available.floats) |floats| floats.items.items.len == 0 else true;
+        const hit = no_floats and quickHit(ctx, c, available);
+        // Its place alone when nothing collapses or trims around it: below
+        // the content so far and the margins pending, as the general steps
+        // below would put it.
+        if (hit and !at_top and !trimming_start and !c.flags.collapses_through and c.style.clear == .none) {
+            const own_top = c.cache.top;
+            c.x = c.margin[left];
+            c.y = cursor + pending.join(own_top).sum();
+            trailing_through.clearRetainingCapacity();
+            if (first_baseline == null) {
+                if (c.baselineOrNull()) |b| first_baseline = c.y + b;
+            }
+            collapses_through = false;
+            cursor = c.y + c.height;
+            pending = c.cache.bottom;
+            continue;
+        }
+        var r = if (hit) c.result() else blk: {
+            // The child's border-box top as its margins would put it, for
+            // the floats beside it (its own collapse may move it later).
+            const estimated = cursor + pending.join(Strut.of(style_mod.resolveOr(c.style.margin[top], available.width, 0))).sum();
+            var child_available = available;
+            child_available.bfc_y = available.bfc_y + estimated;
+            // CSS 2 9.5: a box that establishes a formatting context does
+            // not overlap the floats beside it: its room shrinks to the band.
+            if (available.floats) |floats| if (floats.items.items.len > 0 and establishesBfc(tree, c)) {
+                const l, const r = floats.band(child_available.bfc_y, child_available.bfc_y + 1, available.bfc_x, available.bfc_x + available.width);
+                shift = l - available.bfc_x;
+                child_available.width = @max(0, r - l);
+                child_available.bfc_x = l;
+            };
+            break :blk try layoutBlockLevel(ctx, child, child_available, .normal);
         };
-        var r = try layoutBlockLevel(ctx, child, child_available, .normal);
         // CSS Box 4 3.3.1 margin-trim: block-start discards the first
         // block-level child's block-start margin and every margin collapsed
         // with it - its strut; a self-collapsing child's bottom collapses
@@ -766,7 +808,7 @@ pub fn intrinsicContent(ctx: *Context, index: Index) Allocator.Error!Intrinsic {
     const tree = ctx.tree;
     const box = tree.get(index);
     if (box.replaced != .no) {
-        const size = replaced.contentSize(box, 0, null, 0, 0, false);
+        const size = replaced.contentSize(box, tree.naturals.get(index), 0, null, 0, 0, false);
         return .{ .min = size[0], .max = size[0] };
     }
     // CSS Contain 2 3.2, 3.3: under size or inline-size containment the
@@ -820,10 +862,15 @@ pub fn recordStatic(ctx: *Context, box: Index, static: box_tree.Static) Allocato
 /// scrolling, phase 4) - at its static position where its insets are auto.
 /// Every positioned box of the document, each pass (a box whose containing
 /// block and content did not change answers from its cache and stays where
-/// it was): an ancestor's before its descendants' (by depth), and the ones a
-/// placement meets for the first time after.
+/// it was), in rounds: a box once every positioned box it is in has been
+/// placed in an earlier round - whose layout may move the boxes it is placed
+/// from, or meet it for the first time - and by depth within a round. A box
+/// a pass placed before kept its static position, so a round never takes
+/// it before its positioned ancestors' layouts (the order a whole layout,
+/// which meets it only in their layouts, has).
 pub fn layoutPositioned(ctx: *Context) Allocator.Error!void {
     const tree = ctx.tree;
+    if (tree.positioned.count() == 0) return;
     const Order = struct { depth: u32, box: Index };
     var order: std.ArrayList(Order) = .empty;
     defer order.deinit(ctx.allocator);
@@ -831,13 +878,32 @@ pub fn layoutPositioned(ctx: *Context) Allocator.Error!void {
     defer placed.deinit(ctx.allocator);
     while (true) {
         order.clearRetainingCapacity();
+        var waiting = false;
         for (tree.positioned.keys()) |box| {
+            if (placed.contains(box)) continue;
+            var depth: u32 = 0;
+            var ready = true;
+            var at = tree.get(box).parent;
+            while (at != box_tree.none) : (at = tree.get(at).parent) {
+                depth += 1;
+                const a = tree.get(at);
+                if ((a.out_of_flow == .absolute or a.out_of_flow == .fixed) and !placed.contains(at)) ready = false;
+            }
+            if (!ready) {
+                waiting = true;
+                continue;
+            }
+            try order.append(ctx.allocator, .{ .depth = depth, .box = box });
+        }
+        // A box under a positioned one no layout met (none: every positioned
+        // box is recorded when its parent lays out) is placed as it is.
+        if (order.items.len == 0 and waiting) for (tree.positioned.keys()) |box| {
             if (placed.contains(box)) continue;
             var depth: u32 = 0;
             var at = tree.get(box).parent;
             while (at != box_tree.none) : (at = tree.get(at).parent) depth += 1;
             try order.append(ctx.allocator, .{ .depth = depth, .box = box });
-        }
+        };
         if (order.items.len == 0) return;
         std.mem.sort(Order, order.items, {}, struct {
             fn lessThan(_: void, a: Order, b: Order) bool {

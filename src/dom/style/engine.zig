@@ -450,9 +450,15 @@ pub const StyleEngine = struct {
     /// (invalidation.zig). Every other mutation still makes every style of
     /// the document stale.
     pub fn styleTreeVersion(self: *const StyleEngine, document: *runtime.Instance) u64 {
-        const version = refcount.treeVersion(document) orelse 0;
+        return self.styleTreeVersionFrom(refcount.treeVersion(document) orelse 0);
+    }
+
+    /// `styleTreeVersion` from a DOM tree version the caller read already
+    /// (dom.layout_source.revision: one lookup of the document's counts a
+    /// geometry read, not two).
+    pub fn styleTreeVersionFrom(self: *const StyleEngine, tree_version: u64) u64 {
         const handled: u64 = if (self.rare) |rare| rare.invalidation.handled else 0;
-        return version -% handled;
+        return tree_version -% handled;
     }
 
     /// Whether a style of this document has been read: before, none is
@@ -2335,6 +2341,13 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
                     if (old.style == resolved.style or old.style.nonInheritedEqual(resolved.style)) base_serial = old.base_serial;
                 }
             };
+            // GitHub #547: a laid-out document's layout reads the children's
+            // styles again when the values they read moved (the serial: no
+            // style is compared here; one bit test where nothing is laid
+            // out). A narrower test - the inherited values a box reads -
+            // left styles stale under stylerecalc1's forced-read fuzz, so
+            // every serial move counts until that gap is found.
+            const reaches_layout = @import("../refcount.zig").layoutWatched(res.document) and serial != serial_before;
             const deps: element_style.SingletonDeps = .{
                 .any_focus = reads.any_focus,
                 .was_focused = is_focused_now,
@@ -2361,11 +2374,7 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
             // the update's walk of this subtree may not take it as theirs
             // (Walk.resolved). A kept one is, so they stand.
             if (subtree_marked and state.cached.?.serial != serial_before) state.walk.resolved = true;
-            // The values its children read moved: a laid-out document's
-            // layout reads its children's styles again (GitHub #547;
-            // layout_source.changed is one bit test where nothing is laid
-            // out, and no style is compared here).
-            if (serial != serial_before) @import("../layout_source.zig").changed(e, .inherited);
+            if (reaches_layout) @import("../layout_source.zig").changed(e, .inherited);
         }
         const cached = state.cached.?;
         if (i == lineage.items.len - 1) {

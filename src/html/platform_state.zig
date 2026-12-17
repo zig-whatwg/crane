@@ -74,6 +74,7 @@ pub fn createWith(scope: *runtime.BrowserScope, options: *const platform.Browser
     // once, before any other layout call.
     if (platform.capabilities.layout != .unsupported) {
         state.layout_source = .init(state.allocator, scope);
+        state.layout_source.?.browser = browser;
         platform.setLayoutSource(browser, state.layout_source.?.layoutSource());
     }
     return browser;

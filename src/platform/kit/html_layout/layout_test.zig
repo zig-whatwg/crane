@@ -856,8 +856,8 @@ const CountedFixture = struct {
     }
 };
 
-test "a Box is at most 240 bytes: a replaced box's natural size lives beside it" {
-    try testing.expect(@sizeOf(root.box_tree.Box) <= 240);
+test "a Box is at most 224 bytes: its element is found up the tree, a replaced box's natural size beside it" {
+    try testing.expect(@sizeOf(root.box_tree.Box) <= 224);
 }
 
 test "elements whose computed values are equal share one LayoutStyle; a different value gets its own" {

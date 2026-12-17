@@ -62,6 +62,10 @@ pub const DocumentLayout = struct {
     /// What a layout pass reads into and works in: child lists, copies, the
     /// incremental pass's sets. Reset when the pass is done.
     scratch: std.heap.ArenaAllocator,
+    /// The formatting contexts' working arenas (block.Scratch), kept across
+    /// passes: a read after a one-line change lays out one context, and
+    /// making its arena again would cost more than laying it out.
+    contexts: block.Scratch,
     /// The source revision the tree was laid out at; null before the first.
     revision: ?platform.LayoutRevision = null,
     tree: box_tree.Tree = .{},
@@ -72,10 +76,15 @@ pub const DocumentLayout = struct {
     /// the whole document's.
     reports_overflowed: bool = false,
 
+    fn init(allocator: Allocator) DocumentLayout {
+        return .{ .scratch = .init(allocator), .contexts = .init(allocator) };
+    }
+
     fn deinit(self: *DocumentLayout, allocator: Allocator) void {
         self.tree.deinit(allocator);
         self.reports.deinit(allocator);
         self.scratch.deinit();
+        self.contexts.deinit();
     }
 
     /// The reports past which the next layout is the whole document's.
@@ -159,7 +168,7 @@ pub const Layout = struct {
                 _ = self.documents.swapRemove(document.id);
                 return null;
             };
-            doc.* = .{ .scratch = .init(self.allocator) };
+            doc.* = .init(self.allocator);
             entry.value_ptr.* = doc;
         }
         const doc = entry.value_ptr.*;
@@ -171,6 +180,7 @@ pub const Layout = struct {
             doc.reports.clearRetainingCapacity();
             doc.reports_overflowed = false;
             _ = doc.scratch.reset(.{ .retain_with_limit = 64 * 1024 });
+            doc.contexts.trim(8 * 1024);
         }
         // The whole document: its first layout, a document-wide change, more
         // reports than are worth reading, or the tree's version moved with no
@@ -179,7 +189,10 @@ pub const Layout = struct {
         if (!whole) {
             if (incremental.relayout(doc, self.allocator, src, document)) {
                 if (self.verify_incremental) self.check(doc, src, document);
-                doc.revision = laidOutAt(src, document);
+                // An incremental pass reads styles that are built already:
+                // the revision it started from is the one it read (a
+                // generation it moved anyway lays the next read out whole).
+                doc.revision = now;
                 return doc;
             } else |err| switch (err) {
                 // What the pass met is the whole document's to lay out.
@@ -214,7 +227,7 @@ pub const Layout = struct {
     fn check(self: *Layout, doc: *DocumentLayout, src: platform.LayoutSource, document: LayoutNode) void {
         const kept = doc.reports.items.len;
         defer doc.reports.shrinkRetainingCapacity(kept);
-        var whole: DocumentLayout = .{ .scratch = .init(self.allocator) };
+        var whole: DocumentLayout = .init(self.allocator);
         defer whole.deinit(self.allocator);
         layOut(&whole, self.allocator, src, document) catch return;
         self.verifications += 1;
@@ -286,9 +299,7 @@ fn layOut(doc: *DocumentLayout, allocator: Allocator, src: platform.LayoutSource
     doc.frame = .{ .viewport = viewport, .quirks = quirks };
     var builder: box_tree.Builder = .{ .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = quirks };
     try builder.build(document);
-    var scratch: block.Scratch = .init(allocator);
-    defer scratch.deinit();
-    var ctx: block.Context = .{ .tree = &doc.tree, .reader = reader, .allocator = allocator, .scratch = &scratch, .viewport = viewport, .quirks = quirks };
+    var ctx: block.Context = .{ .tree = &doc.tree, .reader = reader, .allocator = allocator, .scratch = &doc.contexts, .viewport = viewport, .quirks = quirks };
     try block.layoutDocument(&ctx);
 }
 

@@ -133,15 +133,16 @@ pub fn hit(tree: *const Tree, order: []const Index, point: platform.Point, alloc
     while (i > 0) {
         i -= 1;
         const box = tree.get(order[i]);
-        if (box.element.id == 0) continue;
         if (box.style.visibility != .visible or box.style.pointer_events_none) continue;
         if (!contains(tree, box, at_origins[order[i]], point)) continue;
+        const element = tree.elementOf(order[i]);
+        if (element.id == 0) continue;
         if (clipped(tree, at_origins, order[i], point)) continue;
-        if (has(out.items, box.element)) continue;
-        try out.append(allocator, box.element);
+        if (has(out.items, element)) continue;
+        try out.append(allocator, element);
     }
     if (tree.root != box_tree.none) {
-        const root = tree.get(tree.root).element;
+        const root = tree.elementOf(tree.root);
         if (!has(out.items, root)) try out.append(allocator, root);
     }
 }

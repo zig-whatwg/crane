@@ -258,11 +258,15 @@ pub fn layout(ctx: *block.Context, index: Index, width: f64, available: block.Av
     defer level.leave();
     const scratch = level.allocator();
     var collector: Collector = .{ .ctx = ctx, .allocator = scratch, .available = available, .container_width = width };
+    // Room for a short paragraph's pieces at once: an arena's list that
+    // grows is an allocation and a copy each time it doubles.
+    try collector.pieces.ensureTotalCapacity(scratch, 32);
     try collector.collect(index);
     const pieces = collector.pieces.items;
     if (pieces.len == 0) return .{};
 
     var lines: std.ArrayList(Line) = .empty;
+    try lines.ensureTotalCapacity(scratch, 4);
     const strut_height = style_mod.lineHeight(container.style, Font.of(container.style));
     var breaker: Breaker = .{ .ctx = ctx, .allocator = scratch, .available = available, .width = width, .line_estimate = strut_height };
     try breaker.breakLines(pieces, &lines, style_mod.resolveOr(container.style.text_indent, width, 0));
@@ -584,12 +588,13 @@ fn collectFragments(ctx: *block.Context, scratch: Allocator, index: Index, piece
     const tree = ctx.tree;
     // Per line, a span per box: [first x, last x] - and which boxes were
     // open at its start.
-    var line_of_start = std.AutoHashMapUnmanaged(usize, usize).empty;
-    for (lines, 0..) |line, i| try line_of_start.put(scratch, line.start, i);
     const Span = struct { box: Index, line: usize, x0: f64, x1: f64, starts: bool, ends: bool };
     var spans: std.ArrayList(Span) = .empty;
+    try spans.ensureTotalCapacity(scratch, pieces.len + lines.len);
     var open: std.ArrayList(usize) = .empty; // indexes into spans, per box currently open
     var open_boxes: std.ArrayList(Index) = .empty;
+    try open.ensureTotalCapacity(scratch, 8);
+    try open_boxes.ensureTotalCapacity(scratch, 8);
     for (lines, 0..) |line, li| {
         // Boxes open from before continue on this line.
         open.clearRetainingCapacity();
@@ -655,30 +660,35 @@ fn collectFragments(ctx: *block.Context, scratch: Allocator, index: Index, piece
             }
         }
     }
-    // Fragments in box order: each box's spans become its rects.
-    var by_box = std.AutoArrayHashMapUnmanaged(Index, std.ArrayList(Span)).empty;
-    for (spans.items) |s| {
-        const entry = try by_box.getOrPut(scratch, s.box);
-        if (!entry.found_existing) entry.value_ptr.* = .empty;
-        try entry.value_ptr.append(scratch, s);
-    }
+    // Fragments in box order: each box's spans, in the order they were
+    // met (line by line), become its rects - the spans sorted by box, stably.
+    std.mem.sort(Span, spans.items, {}, struct {
+        fn lessThan(_: void, a: Span, b: Span) bool {
+            return a.box < b.box;
+        }
+    }.lessThan);
     var rects: std.ArrayList(platform.Rect) = .empty;
-    var it = by_box.iterator();
-    while (it.next()) |entry| {
-        const b = tree.get(entry.key_ptr.*);
+    var first: usize = 0;
+    while (first < spans.items.len) {
+        const box_index = spans.items[first].box;
+        var end = first;
+        while (end < spans.items.len and spans.items[end].box == box_index) end += 1;
+        const own = spans.items[first..end];
+        first = end;
+        const b = tree.get(box_index);
         rects.clearRetainingCapacity();
-        for (entry.value_ptr.items) |s| {
-            const line = lines[s.line];
+        for (own) |sp| {
+            const line = lines[sp.line];
             if (!line.visible and b.kind == .text) continue;
             const font = Font.of(b.style);
             const ascent = font.ascent();
             const descent = font.descent();
             const baseline = if (b.kind == .inline_box) inline_baseline: {
                 const m = metricsOf(b.style, font);
-                break :inline_baseline baselineOn(&line, alignOf(tree, entry.key_ptr.*, m.above, m.below), m.above, m.below);
+                break :inline_baseline baselineOn(&line, alignOf(tree, box_index, m.above, m.below), m.above, m.below);
             } else line.top + line.baseline;
-            const x0 = if (std.math.isInf(s.x0)) 0 else s.x0;
-            const x1 = if (std.math.isInf(s.x1)) x0 else s.x1;
+            const x0 = if (std.math.isInf(sp.x0)) 0 else sp.x0;
+            const x1 = if (std.math.isInf(sp.x1)) x0 else sp.x1;
             var rect: platform.Rect = .{ .x = x0, .y = baseline - ascent, .width = @max(0, x1 - x0), .height = ascent + descent };
             if (b.kind == .inline_box) {
                 const border = b.border();
@@ -688,7 +698,7 @@ fn collectFragments(ctx: *block.Context, scratch: Allocator, index: Index, piece
             try rects.append(scratch, rect);
         }
         // In the box's own slots while they are enough (Tree.reserveFragments).
-        const slots = try tree.reserveFragments(ctx.allocator, entry.key_ptr.*, @intCast(rects.items.len));
+        const slots = try tree.reserveFragments(ctx.allocator, box_index, @intCast(rects.items.len));
         @memcpy(slots, rects.items);
         // The inline box's own rectangle (for offset* and hit testing): the
         // union of its fragments.

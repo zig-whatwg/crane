@@ -55,8 +55,12 @@ pub fn layoutBox(element: *runtime.Instance) ?BoxMetrics {
 /// The Browser and the document `node` is laid out in: a connected node of
 /// the document its Window shows.
 fn laidOut(node: *runtime.Instance) ?struct { *platform.BrowserPlatform, *runtime.Instance } {
-    if (!(interfaces.Node.get_isConnected(node) catch false)) return null;
-    const document = (interfaces.Node.get_ownerDocument(node) catch null) orelse return null;
+    // The node's own state, not its getters (isConnected, ownerDocument): a
+    // read pays these on every call (GitHub #547). A Document has no owner
+    // document: it is laid out by no read of its own.
+    const base = dom.instance_bridge.getNodeBase(node) orelse return null;
+    if (!base.is_connected or base.node_type == dom.NodeBase.DOCUMENT_NODE) return null;
+    const document = (base.getNodeDocument() orelse return null).registeredInstance() orelse return null;
     const browser = shownDocument(document) orelse return null;
     return .{ browser, document };
 }

@@ -129,6 +129,10 @@ pub const Source = struct {
     scope: *runtime.BrowserScope,
     /// What `text` answers for a pseudo-element: valid until the next read.
     scratch: std.ArrayList(u8) = .empty,
+    /// The Browser's platform, which `revision` reads the environment's
+    /// revision from (html.platform_state sets it with the source): a
+    /// read's revision asks no supplement lookup for it.
+    browser: ?*platform.BrowserPlatform = null,
 
     /// The source of `scope`'s Browser. Its heap may not exist yet - the
     /// platform state is made as the Browser starts, the heap with its first
@@ -404,7 +408,7 @@ fn revision(context: ?*anyopaque, id: LayoutNode, out: *platform.LayoutRevision)
     out.tree = refcount.treeVersion(document) orelse 0;
     var mix: u64 = 0x6c61796f7574;
     if (style_hooks.engineOf(document)) |engine| {
-        mix = combine(mix, engine.styleTreeVersion(document));
+        mix = combine(mix, engine.styleTreeVersionFrom(out.tree));
         mix = combine(mix, engine.generation);
         mix = combine(mix, engine.sheets_version);
         mix = combine(mix, engine.slotVersion());
@@ -412,11 +416,29 @@ fn revision(context: ?*anyopaque, id: LayoutNode, out: *platform.LayoutRevision)
         // No style engine: no change is narrowed.
         mix = combine(mix, out.tree);
     }
-    mix = combine(mix, style_hooks.environmentRevision(document));
-    const media = style_hooks.mediaValues(document);
-    mix = combine(mix, @bitCast(@as(f64, media.width)));
-    mix = combine(mix, @bitCast(@as(f64, media.height)));
+    const source = sourceOf(context);
+    const environment = if (source.browser) |browser| platform.cssEnvironmentRevision(browser, tabOf(document)) else style_hooks.environmentRevision(document);
+    mix = combine(mix, environment);
+    // The viewport: innerWidth and innerHeight, what the media values'
+    // width and height are (viewportSize) - read alone, not through the
+    // whole media environment (preferences, the screen, the host's
+    // overrides), which no box reads and every read would pay for.
+    const width, const height = innerSize(document);
+    mix = combine(mix, @as(u32, @bitCast(width)));
+    mix = combine(mix, @as(u32, @bitCast(height)));
     out.document = mix;
+}
+
+/// The tab `document`'s realm is of (0: none), as html.platform_state.tabOf.
+fn tabOf(document: *runtime.Instance) platform.TabId {
+    const tab = runtime.TabScope.ofRealm(document.ctx) orelse return 0;
+    return tab.id;
+}
+
+/// The viewport of `document`'s Window, in CSS px; 0 x 0 with none.
+fn innerSize(document: *runtime.Instance) struct { i32, i32 } {
+    const window = (interfaces.Document.get_defaultView(document) catch null) orelse return .{ 0, 0 };
+    return .{ interfaces.Window.get_innerWidth(window) catch 0, interfaces.Window.get_innerHeight(window) catch 0 };
 }
 
 /// One more number into a revision: a multiply-xorshift step, so a move of

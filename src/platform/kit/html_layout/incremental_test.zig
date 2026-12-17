@@ -269,6 +269,29 @@ test "a float's width change lays out its formatting context: the lines beside i
     try testing.expectEqual(@as(f64, 80), (try f.rect(text)).x);
 }
 
+test "a block beside a float that starts a formatting context of its own narrows to the band beside the float (CSS 2 9.5)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    var container_style = sized(test_tree.block(), 200, null);
+    container_style.overflow_x = .hidden;
+    container_style.overflow_y = .hidden;
+    const container = try f.tree.element(body, "div", container_style);
+    var float_style = sized(test_tree.block(), 50, 30);
+    float_style.float = .left;
+    _ = try f.tree.element(container, "div", float_style);
+    const beside = try f.tree.element(container, "div", sized(test_tree.block(), null, 10));
+    try f.start();
+    try testing.expectEqual(@as(f64, 200), (try f.rect(beside)).width);
+    f.tree.at(beside).style.overflow_x = .hidden;
+    f.tree.at(beside).style.overflow_y = .hidden;
+    f.restyled(beside);
+    try f.expectWhole();
+    const rect = try f.rect(beside);
+    try testing.expectEqual(@as(f64, 50), rect.x);
+    try testing.expectEqual(@as(f64, 150), rect.width);
+}
+
 test "display: none to block generates the element's boxes; back to none frees them" {
     var f = try Fixture.init();
     defer f.deinit();
@@ -425,6 +448,25 @@ test "a pseudo-element's content change lays out its line; one that appears gene
     try testing.expectEqual(full, f.layout.full_passes);
 }
 
+test "compacting the fragment list leaves no box pointing past its end: a box with no fragments keeps no place in it" {
+    var tree: root.box_tree.Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const text: root.box_tree.Box = .{ .node = .none, .node_kind = .text, .kind = .text, .style = undefined };
+    const long = try tree.add(testing.allocator, text);
+    const gone = try tree.add(testing.allocator, text);
+    // A text on 1,100 lines, then one after it on 2 that has none now (its
+    // text emptied), then the first on one line: 1,099 slots of garbage.
+    _ = try tree.reserveFragments(testing.allocator, long, 1100);
+    _ = try tree.reserveFragments(testing.allocator, gone, 2);
+    _ = try tree.reserveFragments(testing.allocator, gone, 0);
+    _ = try tree.reserveFragments(testing.allocator, long, 1);
+    try tree.compactFragments(testing.allocator);
+    try testing.expectEqual(@as(usize, 1), tree.fragments.items.len);
+    try testing.expectEqual(@as(usize, 1), tree.fragmentsOf(tree.get(long)).len);
+    try testing.expectEqual(@as(usize, 0), tree.fragmentsOf(tree.get(gone)).len);
+    try testing.expectEqual(@as(usize, 0), (try tree.reserveFragments(testing.allocator, gone, 0)).len);
+}
+
 test "Debug builds check every incremental layout against the whole document's" {
     var f = try Fixture.init();
     defer f.deinit();
@@ -448,13 +490,19 @@ const Fuzz = struct {
     /// The live elements and texts (not the html and body), by id.
     elements: std.ArrayList(u64) = .empty,
     texts: std.ArrayList(u64) = .empty,
+    pseudos: std.ArrayList(u64) = .empty,
     body: u64,
+    /// The generator's version: a seed that once differed replays under the
+    /// version it was found with (1: no pseudo-elements, no quirks, the
+    /// first properties).
+    version: u8 = 2,
 
     const words = [_][]const u8{ "X", "XX", "XXX XX", "X X X X", "XXXXXXXXXXXX", " ", "  X  ", "" };
 
     fn deinit(self: *Fuzz) void {
         self.elements.deinit(testing.allocator);
         self.texts.deinit(testing.allocator);
+        self.pseudos.deinit(testing.allocator);
     }
 
     fn style(self: *Fuzz) LayoutStyle {
@@ -491,7 +539,54 @@ const Fuzz = struct {
         if (r.uintLessThan(u8, 8) == 0) s.font_size = @floatFromInt(8 + r.uintLessThan(u32, 10));
         if (r.uintLessThan(u8, 12) == 0) s.white_space_collapse = .preserve;
         if (r.uintLessThan(u8, 10) == 0) s.text_align = .center;
+        if (self.version < 2) return s;
+        if (r.uintLessThan(u8, 12) == 0) s.width = LayoutLength.percentage(@floatFromInt(10 + r.uintLessThan(u32, 90)));
+        if (r.uintLessThan(u8, 14) == 0) s.height = LayoutLength.percentage(@floatFromInt(10 + r.uintLessThan(u32, 90)));
+        if (r.uintLessThan(u8, 14) == 0) s.min_height = LayoutLength.fixed(@floatFromInt(r.uintLessThan(u32, 30)));
+        if (r.uintLessThan(u8, 14) == 0) s.max_width = LayoutLength.fixed(@floatFromInt(20 + r.uintLessThan(u32, 100)));
+        if (r.uintLessThan(u8, 10) == 0) s.box_sizing = .border_box;
+        if (r.uintLessThan(u8, 14) == 0) s.line_height = .{ .kind = .number, .value = 1.5 };
+        if (r.uintLessThan(u8, 14) == 0) s.text_indent = LayoutLength.fixed(@floatFromInt(r.uintLessThan(u32, 20)));
+        if (r.uintLessThan(u8, 14) == 0) s.vertical_align = .{ .kind = if (r.boolean()) .middle else .sub };
+        if (r.uintLessThan(u8, 16) == 0) s.aspect_ratio = 2;
+        if (r.uintLessThan(u8, 16) == 0) s.margin_trim_block_start = true;
+        if (r.uintLessThan(u8, 16) == 0) s.clear = .both;
+        if (r.uintLessThan(u8, 16) == 0) s.direction = .rtl;
+        if (r.uintLessThan(u8, 20) == 0) s.size_containment = .size;
         return s;
+    }
+
+    /// A pseudo-element box (::before first, ::after last, as Crane lists
+    /// them) under a random element now and then.
+    fn addPseudo(self: *Fuzz, parent: u64) !void {
+        const r = self.rand;
+        const kind: platform.LayoutNodeKind = if (r.boolean()) .before else .after;
+        // One of each kind at most, as an element has.
+        for (self.f.tree.at(parent).children.items) |child| if (self.f.tree.at(child).kind == kind) return;
+        var pseudo_style = if (r.boolean()) test_tree.inlineBox() else test_tree.inlineBlock();
+        if (r.uintLessThan(u8, 4) == 0) pseudo_style.width = LayoutLength.fixed(@floatFromInt(r.uintLessThan(u32, 30)));
+        const id = try self.f.tree.create(.{ .kind = kind, .text = self.word(), .style = pseudo_style });
+        const children = self.f.tree.at(parent).children.items;
+        const before: u64 = if (kind == .before and children.len > 0) children[0] else 0;
+        try self.f.tree.insertBefore(parent, id, before);
+        try self.pseudos.append(testing.allocator, id);
+    }
+
+    /// Where a child inserted into `parent` before `before` (0: last)
+    /// goes as Crane's source lists an element's children: after its
+    /// ::before, before its ::after (a tree that lists them elsewhere is
+    /// one Crane never reads).
+    fn slot(self: *Fuzz, parent: u64, before: u64) u64 {
+        const tree = &self.f.tree;
+        const children = tree.at(parent).children.items;
+        var at = before;
+        if (at != 0) {
+            var i = std.mem.indexOfScalar(u64, children, at).?;
+            while (i < children.len and tree.at(children[i]).kind == .before) i += 1;
+            at = if (i < children.len) children[i] else 0;
+        }
+        if (at == 0 and children.len > 0 and tree.at(children[children.len - 1]).kind == .after) at = children[children.len - 1];
+        return at;
     }
 
     fn word(self: *Fuzz) []const u8 {
@@ -526,6 +621,10 @@ const Fuzz = struct {
                 _ = try self.addElement(parent);
             }
         }
+        if (self.version >= 2) for (0..count / 8) |_| {
+            if (self.elements.items.len == 0) break;
+            try self.addPseudo(self.elements.items[self.rand.uintLessThan(usize, self.elements.items.len)]);
+        };
     }
 
     /// Whether `node` is `ancestor` or under it.
@@ -544,7 +643,21 @@ const Fuzz = struct {
     fn mutate(self: *Fuzz) !void {
         const f = self.f;
         const r = self.rand;
-        switch (r.uintLessThan(u8, 6)) {
+        switch (r.uintLessThan(u8, if (self.version >= 2) 7 else 6)) {
+            // A pseudo-element's content or style: its element's style
+            // report (Crane invalidates an element's pseudo-elements with it).
+            6 => {
+                if (self.pseudos.items.len == 0) return;
+                const pseudo = self.pseudos.items[r.uintLessThan(usize, self.pseudos.items.len)];
+                const owner = f.tree.at(pseudo).parent;
+                if (owner == 0) return;
+                if (r.boolean()) {
+                    f.tree.at(pseudo).text = self.word();
+                } else {
+                    f.tree.at(pseudo).style.font_size = @floatFromInt(8 + r.uintLessThan(u32, 10));
+                }
+                f.restyled(owner);
+            },
             // A text's data.
             0 => {
                 if (self.texts.items.len == 0) return;
@@ -585,7 +698,7 @@ const Fuzz = struct {
                     try self.elements.append(testing.allocator, id);
                     break :blk id;
                 };
-                try f.tree.insertBefore(parent, node, before);
+                try f.tree.insertBefore(parent, node, self.slot(parent, before));
                 f.mutated(parent, .tree);
             },
             // A node removed.
@@ -607,7 +720,7 @@ const Fuzz = struct {
                 const parent = self.container();
                 if (self.inside(parent, node)) return;
                 f.tree.remove(node);
-                try f.tree.insertBefore(parent, node, 0);
+                try f.tree.insertBefore(parent, node, self.slot(parent, 0));
                 f.mutated(old_parent, .tree);
                 f.mutated(parent, .tree);
             },
@@ -625,22 +738,26 @@ const Fuzz = struct {
 
 /// One fuzz round from `seed`: a random tree, then 30 times one to three
 /// random reported mutations and a read, each compared with a whole layout.
-fn fuzzRound(seed: u64) !void {
+fn fuzzRound(seed: u64, version: u8) !void {
     var prng = std.Random.DefaultPrng.init(seed);
     const rand = prng.random();
     var f = try Fixture.init();
     defer f.deinit();
+    if (version >= 2 and rand.uintLessThan(u8, 4) == 0) f.tree.quirks = .quirks;
     _, const body = try test_tree.page(&f.tree);
-    var fuzz: Fuzz = .{ .f = &f, .rand = rand, .body = body };
+    var fuzz: Fuzz = .{ .f = &f, .rand = rand, .body = body, .version = version };
     defer fuzz.deinit();
     try fuzz.build(10 + rand.uintLessThan(usize, 50));
     try f.start();
+    // Compacted whenever half the fragment list is garbage: thirty steps
+    // never reach the 1,024 slots a page's does.
+    f.doc().tree.compact_at = 1;
     for (0..30) |_| {
         for (0..1 + rand.uintLessThan(usize, 3)) |_| try fuzz.mutate();
         try fuzz.read();
         f.note("read | ", .{});
         f.expectWhole() catch |err| {
-            std.debug.print("fuzz round seed 0x{x}\n", .{seed});
+            std.debug.print("fuzz round seed 0x{x}, version {d}\n", .{ seed, version });
             return err;
         };
     }
@@ -648,11 +765,16 @@ fn fuzzRound(seed: u64) !void {
 
 test "fuzz: random mutations, each reported, then reads: every incremental layout equals the whole document's" {
     var prng = std.Random.DefaultPrng.init(testing.random_seed);
-    for (0..40) |_| try fuzzRound(prng.random().int(u64));
+    for (0..60) |_| try fuzzRound(prng.random().int(u64), 2);
 }
 
 test "fuzz rounds that once differed: a float that is a block now, display: contents to none, a chain under a float's context root" {
-    try fuzzRound(0x58f4c3f8bfa1a969);
-    try fuzzRound(0x9102210b53287098);
-    try fuzzRound(0xbf424132963fe08d);
+    try fuzzRound(0x58f4c3f8bfa1a969, 1);
+    try fuzzRound(0x9102210b53287098, 1);
+    try fuzzRound(0xbf424132963fe08d, 1);
+}
+
+test "fuzz rounds that once differed (version 2): a positioned box kept from a pass before placed ahead of the positioned box it is in now; an atomic inline restyled in place and the line it sits on" {
+    try fuzzRound(0x96cc261f68985856, 2);
+    try fuzzRound(0xb47a78f2ec492cac, 2);
 }

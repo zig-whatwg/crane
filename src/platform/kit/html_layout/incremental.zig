@@ -55,8 +55,6 @@ pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platfo
     const reader: source_mod.Reader = .{ .source = src, .scratch = scratch };
     // The viewport and the mode are the document part of the revision,
     // unchanged when this runs.
-    var block_scratch: block.Scratch = .init(allocator);
-    defer block_scratch.deinit();
     var pass: Pass = .{
         .doc = doc,
         .tree = &doc.tree,
@@ -64,7 +62,7 @@ pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platfo
         .scratch = scratch,
         .reader = reader,
         .builder = .{ .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = doc.frame.quirks },
-        .ctx = .{ .tree = &doc.tree, .reader = reader, .allocator = allocator, .scratch = &block_scratch, .viewport = doc.frame.viewport, .quirks = doc.frame.quirks },
+        .ctx = .{ .tree = &doc.tree, .reader = reader, .allocator = allocator, .scratch = &doc.contexts, .viewport = doc.frame.viewport, .quirks = doc.frame.quirks },
         .document = document,
     };
     // The reports, in order; reading a style again may report more (a
@@ -429,6 +427,15 @@ const Pass = struct {
         if (old.z_index != new.z_index or old.z_index_auto != new.z_index_auto) self.paint_order_stale = true;
         tree.styles.release(self.allocator, old);
         try self.markLayout(index);
+        // An atomic inline's line reads its style besides its size - its
+        // vertical-align, its font for sub and super, its overflow for its
+        // baseline (inline.alignOf, atomicBaseline): the lines it sits on
+        // are laid out again whatever its own layout gives.
+        if (tree.get(index).kind == .atomic_inline) {
+            const lines = tree.frameOf(index);
+            if (lines == none) return error.Whole;
+            try self.markLayout(lines);
+        }
         if (tree.get(index).isFrame()) {
             var it = tree.children(index);
             while (it.next()) |child| {
@@ -538,7 +545,7 @@ const Pass = struct {
             const content = self.reader.text(node);
             if (content.len > 0) {
                 tree.styles.retain(style);
-                const text = try tree.add(allocator, .{ .node = .none, .element = tree.get(index).element, .node_kind = .text, .kind = .text, .style = style, .cache = .{ .width = Box.textHash(content) } });
+                const text = try tree.add(allocator, .{ .node = .none, .node_kind = .text, .kind = .text, .style = style, .cache = .{ .width = Box.textHash(content) } });
                 tree.link(index, text);
             }
         }
@@ -635,9 +642,11 @@ const Pass = struct {
                 continue;
             }
             const bfc = block.establishesBfc(tree, box);
-            // A float, or a box beside floats in its formatting context:
-            // where the floats are decides it - the context's root lays out.
-            if (box.out_of_flow != .no or (!bfc and self.contextHasFloats(x))) {
+            // A float, or a box in a formatting context with floats - one
+            // that establishes its own too, whose room is the band beside
+            // them (CSS 2 9.5): where the floats are decides it - the
+            // context's root lays out.
+            if (box.out_of_flow != .no or self.contextHasFloats(x)) {
                 x = try self.upTo(x, self.contextRoot(box.parent));
                 continue;
             }
