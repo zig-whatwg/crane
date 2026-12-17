@@ -11,15 +11,13 @@ const c = std.c;
 
 test "--html-dump=links and --html-with-frames on the one command line, both front ends" {
     var bad: []const u8 = "";
-    for ([_]cli.Mode{ .crane, .repl }) |mode| {
-        const o = try cli.parse(mode, &.{ "--html-dump=markdown,links", "--html-with-frames", "https://e.test/" }, &bad);
-        try testing.expectEqualSlices(cli.DumpFormat, &.{ .markdown, .links }, o.dumpFormats());
-        try testing.expect(o.html_with_frames);
-        try testing.expect(!(try cli.parse(mode, &.{"--html-dump=links"}, &bad)).html_with_frames);
-    }
+    const o = try cli.parse(&.{ "--html-dump=markdown,links", "--html-with-frames", "https://e.test/" }, &bad);
+    try testing.expectEqualSlices(cli.DumpFormat, &.{ .markdown, .links }, o.dumpFormats());
+    try testing.expect(o.html_with_frames);
+    try testing.expect(!(try cli.parse(&.{"--html-dump=links"}, &bad)).html_with_frames);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    _ = cli.parse(.crane, &.{"--html-dump=pdf"}, &bad) catch |err| try cli.writeOptionsError(&out.writer, "crane", err, bad, "");
+    _ = cli.parse(&.{"--html-dump=pdf"}, &bad) catch |err| try cli.writeOptionsError(&out.writer, "crane", err, bad, "");
     try testing.expectEqualStrings("crane: pdf: not a dump format (expected html, markdown or links, comma-separated)\n", out.written());
 }
 
@@ -111,12 +109,12 @@ test "runDump: --html-dump=markdown,links fetches the page once and runs its scr
     defer testing.allocator.free(url);
 
     var bad: []const u8 = "";
-    const options = try cli.parse(.repl, &.{ "--html-dump=markdown,links", "--html-markdown-mode=fit", url }, &bad);
+    const options = try cli.parse(&.{ "--html-dump=markdown,links", "--html-markdown-mode=fit", url }, &bad);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     var err: std.Io.Writer.Allocating = .init(testing.allocator);
     defer err.deinit();
-    try testing.expectEqual(@as(u8, 0), try cli.runDump(testing.allocator, "repl", options, &out.writer, &err.writer));
+    try testing.expectEqual(@as(u8, 0), try cli.runDump(testing.allocator, "crane", options, &out.writer, &err.writer));
     try testing.expectEqual(@as(u32, 1), server.page_requests.load(.acquire));
 
     const text = out.written();

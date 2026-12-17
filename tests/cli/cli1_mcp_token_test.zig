@@ -28,9 +28,9 @@ fn rep(comptime c: u8, comptime n: usize) *const [n]u8 {
 
 const good_variable = "abcdefghijklmnopqrstuvwxyzABCDEF0123456789-._~+/==";
 
-fn parse(mode: cli.Mode, args: []const []const u8) !cli.Options {
+fn parse(args: []const []const u8) !cli.Options {
     var bad: []const u8 = "";
-    return cli.parse(mode, args, &bad);
+    return cli.parse(args, &bad);
 }
 
 /// A scratch directory's absolute path, OWNED; `tmp` holds it.
@@ -48,14 +48,12 @@ fn resolve(options: cli.Options, variable: ?[]const u8, http: bool, problem: *cl
 }
 
 test "mcp token: both front ends take --mcp-token-file=<path> and --mcp-token-file <path>" {
-    for ([_]cli.Mode{ .crane, .repl }) |mode| {
-        try testing.expectEqualStrings("/a/token", (try parse(mode, &.{ "--mcp-port=0", "--mcp-token-file=/a/token" })).mcp_token_file.?);
-        try testing.expectEqualStrings("/a/token", (try parse(mode, &.{ "--mcp-port=0", "--mcp-token-file", "/a/token" })).mcp_token_file.?);
-        try testing.expectEqual(@as(?[]const u8, null), (try parse(mode, &.{"--mcp-port=0"})).mcp_token_file);
-        var bad: []const u8 = "";
-        try testing.expectError(error.MissingValue, cli.parse(mode, &.{"--mcp-token-file="}, &bad));
-        try testing.expectError(error.MissingValue, cli.parse(mode, &.{"--mcp-token-file"}, &bad));
-    }
+    try testing.expectEqualStrings("/a/token", (try parse(&.{ "--mcp-port=0", "--mcp-token-file=/a/token" })).mcp_token_file.?);
+    try testing.expectEqualStrings("/a/token", (try parse(&.{ "--mcp-port=0", "--mcp-token-file", "/a/token" })).mcp_token_file.?);
+    try testing.expectEqual(@as(?[]const u8, null), (try parse(&.{"--mcp-port=0"})).mcp_token_file);
+    var bad: []const u8 = "";
+    try testing.expectError(error.MissingValue, cli.parse(&.{"--mcp-token-file="}, &bad));
+    try testing.expectError(error.MissingValue, cli.parse(&.{"--mcp-token-file"}, &bad));
 }
 
 test "mcp token: a token is 32 to 512 characters of RFC 6750 b64token" {
@@ -77,7 +75,7 @@ test "mcp token: a token is 32 to 512 characters of RFC 6750 b64token" {
 
 test "mcp token: with neither the flag nor the variable, the server makes a fresh one each start" {
     var problem: cli.McpTokenProblem = .{};
-    var token = try resolve(try parse(.crane, &.{}), null, true, &problem);
+    var token = try resolve(try parse(&.{}), null, true, &problem);
     defer token.deinit(testing.allocator);
     try testing.expectEqual(@as(?[]u8, null), token.token);
     try testing.expectEqual(cli.McpTokenSource.per_start, token.source);
@@ -85,13 +83,13 @@ test "mcp token: with neither the flag nor the variable, the server makes a fres
 
 test "mcp token: CRANE_MCP_TOKEN sets the token; a short or malformed one is refused" {
     var problem: cli.McpTokenProblem = .{};
-    var token = try resolve(try parse(.crane, &.{}), good_variable, true, &problem);
+    var token = try resolve(try parse(&.{}), good_variable, true, &problem);
     defer token.deinit(testing.allocator);
     try testing.expectEqualStrings(good_variable, token.token.?);
     try testing.expectEqual(cli.McpTokenSource.variable, token.source);
 
-    try testing.expectError(error.InvalidMcpTokenVariable, resolve(try parse(.crane, &.{}), rep('a', 31), true, &problem));
-    try testing.expectError(error.InvalidMcpTokenVariable, resolve(try parse(.crane, &.{}), rep('a', 40) ++ " ", true, &problem));
+    try testing.expectError(error.InvalidMcpTokenVariable, resolve(try parse(&.{}), rep('a', 31), true, &problem));
+    try testing.expectError(error.InvalidMcpTokenVariable, resolve(try parse(&.{}), rep('a', 40) ++ " ", true, &problem));
     try testing.expectEqual(@as(u8, 2), cli.mcpTokenExitCode(error.InvalidMcpTokenVariable));
 }
 
@@ -106,15 +104,15 @@ test "mcp token: the flag and the variable together are an error, before any fil
     defer testing.allocator.free(flag);
 
     var problem: cli.McpTokenProblem = .{};
-    try testing.expectError(error.McpTokenTwice, resolve(try parse(.crane, &.{flag}), good_variable, true, &problem));
+    try testing.expectError(error.McpTokenTwice, resolve(try parse(&.{flag}), good_variable, true, &problem));
     try testing.expectEqual(@as(u8, 2), cli.mcpTokenExitCode(error.McpTokenTwice));
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "token", .{}));
 }
 
 test "mcp token: the flag with no HTTP MCP server is an error; the variable is then ignored" {
     var problem: cli.McpTokenProblem = .{};
-    try testing.expectError(error.McpTokenFileUnused, resolve(try parse(.crane, &.{ "--mcp", "--mcp-token-file=/x/token" }), null, false, &problem));
-    var token = try resolve(try parse(.crane, &.{"--mcp"}), good_variable, false, &problem);
+    try testing.expectError(error.McpTokenFileUnused, resolve(try parse(&.{ "--mcp", "--mcp-token-file=/x/token" }), null, false, &problem));
+    var token = try resolve(try parse(&.{"--mcp"}), good_variable, false, &problem);
     defer token.deinit(testing.allocator);
     try testing.expectEqual(@as(?[]u8, null), token.token);
 }
@@ -128,7 +126,7 @@ test "mcp token: a missing token file gets a new 256-bit token, owner-only; the 
     defer testing.allocator.free(path);
     const flag = try std.fmt.allocPrint(testing.allocator, "--mcp-token-file={s}", .{path});
     defer testing.allocator.free(flag);
-    const options = try parse(.crane, &.{flag});
+    const options = try parse(&.{flag});
 
     var problem: cli.McpTokenProblem = .{};
     var first = try resolve(options, null, true, &problem);
@@ -147,12 +145,6 @@ test "mcp token: a missing token file gets a new 256-bit token, owner-only; the 
     defer second.deinit(testing.allocator);
     try testing.expectEqual(cli.McpTokenSource.file_read, second.source);
     try testing.expectEqualStrings(first.token.?, second.token.?);
-
-    // The repl reads the same file the same way.
-    const repl_options = try parse(.repl, &.{ "--mcp-port=0", flag });
-    var third = try resolve(repl_options, null, true, &problem);
-    defer third.deinit(testing.allocator);
-    try testing.expectEqualStrings(first.token.?, third.token.?);
 }
 
 test "mcp token: a token file other users may read is refused, and its token never printed" {
@@ -164,7 +156,7 @@ test "mcp token: a token file other users may read is refused, and its token nev
     defer testing.allocator.free(path);
     const flag = try std.fmt.allocPrint(testing.allocator, "--mcp-token-file={s}", .{path});
     defer testing.allocator.free(flag);
-    const options = try parse(.crane, &.{flag});
+    const options = try parse(&.{flag});
     const secret = "s3cretTOKENs3cretTOKENs3cretTOKEN42";
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "token", .data = secret ++ "\n" });
     const path_z = try testing.allocator.dupeSentinel(u8, path, 0);
@@ -199,7 +191,7 @@ test "mcp token: a token file holding no usable token, or in no directory, is an
     defer testing.allocator.free(path);
     const flag = try std.fmt.allocPrint(testing.allocator, "--mcp-token-file={s}", .{path});
     defer testing.allocator.free(flag);
-    const options = try parse(.crane, &.{flag});
+    const options = try parse(&.{flag});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "token", .data = "shortTOKEN\n" });
     const path_z = try testing.allocator.dupeSentinel(u8, path, 0);
     defer testing.allocator.free(path_z);
@@ -221,7 +213,7 @@ test "mcp token: a token file holding no usable token, or in no directory, is an
     defer testing.allocator.free(nowhere);
     const nowhere_flag = try std.fmt.allocPrint(testing.allocator, "--mcp-token-file={s}", .{nowhere});
     defer testing.allocator.free(nowhere_flag);
-    try testing.expectError(error.McpTokenFileFailed, resolve(try parse(.crane, &.{nowhere_flag}), null, true, &problem));
+    try testing.expectError(error.McpTokenFileFailed, resolve(try parse(&.{nowhere_flag}), null, true, &problem));
 }
 
 test "mcp token: the banner prints only a per-start token, and says where any other came from" {

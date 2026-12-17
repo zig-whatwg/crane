@@ -10,6 +10,8 @@ const Allocator = std.mem.Allocator;
 
 pub const Node = struct {
     kind: platform.LayoutNodeKind,
+    /// The flat-tree parent's id; 0 for the document and a removed node.
+    parent: u64 = 0,
     name: []const u8 = "",
     namespace: platform.LayoutNamespace = .html,
     text: []const u8 = "",
@@ -27,6 +29,8 @@ pub const TestTree = struct {
     viewport: platform.Size = .{ .width = 800, .height = 600 },
     quirks: platform.QuirksMode = .no_quirks,
     revision_value: u64 = 1,
+    /// LayoutRevision.document: what lays the whole document out.
+    document_revision: u64 = 1,
 
     pub const document: LayoutNode = .{ .id = 1 };
 
@@ -45,10 +49,37 @@ pub const TestTree = struct {
     }
 
     fn add(self: *TestTree, parent: u64, node: Node) !u64 {
-        try self.nodes.append(self.allocator, node);
+        var added = node;
+        added.parent = parent;
+        try self.nodes.append(self.allocator, added);
         const id: u64 = self.nodes.items.len;
         try self.nodes.items[parent - 1].children.append(self.allocator, id);
         return id;
+    }
+
+    /// Move `node` (not in a tree) under `parent`, before `before` (a child
+    /// of `parent`; 0: last).
+    pub fn insertBefore(self: *TestTree, parent: u64, node: u64, before: u64) !void {
+        const list = &self.nodes.items[parent - 1].children;
+        const position = if (before == 0) list.items.len else std.mem.indexOfScalar(u64, list.items, before).?;
+        try list.insert(self.allocator, position, node);
+        self.nodes.items[node - 1].parent = parent;
+    }
+
+    /// Take `node` out of its parent's children (its subtree goes with it).
+    pub fn remove(self: *TestTree, node: u64) void {
+        const parent = self.nodes.items[node - 1].parent;
+        if (parent == 0) return;
+        const list = &self.nodes.items[parent - 1].children;
+        const position = std.mem.indexOfScalar(u64, list.items, node).?;
+        _ = list.orderedRemove(position);
+        self.nodes.items[node - 1].parent = 0;
+    }
+
+    /// A node made out of any tree, to insert later (insertBefore).
+    pub fn create(self: *TestTree, node: Node) !u64 {
+        try self.nodes.append(self.allocator, node);
+        return self.nodes.items.len;
     }
 
     /// An HTML element under `parent` with `style`.
@@ -77,9 +108,17 @@ pub const TestTree = struct {
         return &self.nodes.items[node - 1];
     }
 
-    /// Move the revision: the next 6.9 call lays out again.
+    /// Move the revision's tree part, as a DOM mutation does: the next 6.9
+    /// call lays out again - what the reports since name, or the whole
+    /// document when nothing was reported.
     pub fn touch(self: *TestTree) void {
         self.revision_value += 1;
+    }
+
+    /// Move the revision's document part, as a style sheet or the viewport
+    /// does: the next 6.9 call lays out the whole document.
+    pub fn touchDocument(self: *TestTree) void {
+        self.document_revision += 1;
     }
 
     pub fn source(self: *TestTree) platform.LayoutSource {
@@ -95,6 +134,7 @@ pub const TestTree = struct {
             .viewportSize = viewportOf,
             .quirksMode = quirksOf,
             .revision = revisionOf,
+            .parent = parentOf,
         };
     }
 
@@ -166,9 +206,15 @@ pub const TestTree = struct {
         return of(context).quirks;
     }
 
-    fn revisionOf(context: ?*anyopaque, document_node: LayoutNode) callconv(.c) u64 {
+    fn revisionOf(context: ?*anyopaque, document_node: LayoutNode, out: *platform.LayoutRevision) callconv(.c) void {
         _ = document_node;
-        return of(context).revision_value;
+        const self = of(context);
+        out.* = .{ .tree = self.revision_value, .document = self.document_revision };
+    }
+
+    fn parentOf(context: ?*anyopaque, node: LayoutNode) callconv(.c) LayoutNode {
+        const n = of(context).nodeOf(node) orelse return .none;
+        return .{ .id = n.parent };
     }
 };
 

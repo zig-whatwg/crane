@@ -3,14 +3,14 @@
 //! and the exceptions and promise rejections nothing handled, which HTML says
 //! "the user agent may report ... to a developer console" ("report an
 //! exception" step 7, "notify about rejected promises" step 4.1.3) - goes when
-//! the Browser's host shows one (the browser console, tools/repl.zig, as
+//! the Browser's host shows one (crane's log, tools/crane.zig `Logger`, as
 //! Chrome DevTools' console is a tab's).
 //!
 //! One per Browser: a supplement of its scope (runtime.BrowserScope;
 //! docs/instances.md), made when the host attaches to it. A realm reaches it
 //! through the scope it carries - a frame's is its page's, a worker's its
 //! creator's - so every realm of a Browser prints to the same console, and no
-//! other Browser's. With no host attached - every host but the console, the
+//! other Browser's. With no host attached - every host but crane's, the
 //! WPT runner among them - nothing changes: `report` says so and the caller
 //! prints where it always did (stderr, or its debug log).
 //!

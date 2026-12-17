@@ -1,0 +1,29 @@
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you post, **search the [discussions](https://github.com/crane-casa/crane/discussions) and the [issues](https://github.com/crane-casa/crane/issues?q=is%3Aissue)** (open and closed) for this feature: if one matches, add your use case there instead.
+
+        The Crane team reads every discussion here, opens the issue itself when the feature is planned, and links it back to this discussion. Crane does not accept pull requests.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Search
+      options:
+        - label: I searched the existing discussions and issues, open and closed, and none of them is this feature.
+          required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you want Crane to do
+      description: The web platform feature, CLI option, CDP or MCP capability or embedding API - with a link to its specification where there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why you need it
+      description: The page, framework, test suite or agent workflow it would make work.
+    validations:
+      required: true

@@ -62,7 +62,7 @@ pub fn sanitizeC(mode: Mode) ?std.zig.SanitizeC {
 const testing = std.testing;
 
 test "the snapshot generator is a Debug build unless asked otherwise" {
-    // Pins the DEFAULT: `zig build repl-exe`, `zig build wpt-runner` and
+    // Pins the DEFAULT: `zig build crane-release`, `zig build wpt-runner` and
     // `zig build test` all run the generator, with no option.
     try testing.expectEqual(Mode.Debug, snapshotGeneratorMode(null));
 }

@@ -26,8 +26,8 @@
 //! category). Read for the design, nothing copied.
 //!
 //! Measurement (the same counts, per update, with times): a Browser whose
-//! `UpdateTrace` supplement is on - the console sets it when
-//! CRANE_STYLE_UPDATE_TRACE=1 (tools/repl.zig) - logs one
+//! `UpdateTrace` supplement is on - a host sets it (browser
+//! style_updates.enableTrace) - logs one
 //! std.log.scoped(.style_updates) line per non-clean update and per
 //! generation move. Off, it costs one branch where a line would be.
 

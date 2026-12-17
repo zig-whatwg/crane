@@ -1390,8 +1390,7 @@ so a specific line comes before a general one (`src/platform/kit/curl/**` before
 The pair covers the union of the matched lines' globs plus a baseline - `overhead.empty`,
 `memory.idle-page`, `memory.page-growth` and `load.*`, about 7 seconds a launch - and a `*` line means
 the whole suite. The wide lines are the instrument (`tests/perf/**`, `tools/perf_bench/**`, the timed
-binary's `tools/crane.zig` and `tools/browser_cli.zig` - [ruling norepl1-4] -, and the retired console's
-`tools/repl.zig` while it is built), the build's flags, the bindings, the engine adapter, the Browser and its
+binary's `tools/crane.zig` and `tools/browser_cli.zig` - [ruling norepl1-4]), the build's flags, the bindings, the engine adapter, the Browser and its
 event loop, the platform's core and allocators, `src/infra`, `src/base`, `src/hr_time` and the script
 side of `src/html`. A path no line matches needs no pair, as one off the hot-path list did. The map
 also requires a pair for areas the hot-path list left out (fetch, xhr, encoding, file, url, storage,
@@ -2123,8 +2122,8 @@ safari-weekly.sh, console-store.sh) build and freeze what that commit's perf_ben
 `tools/perf_bench/window.zig`'s line starting `pub const console_files = `: where it names `"crane.modes"`
 the commit times the crane (`zig build crane-release perf-bench`, crane and crane.modes frozen), and before,
 the console (`zig build repl-exe perf-bench -Dwpt-runner-release`, repl and repl.modes) - never build.zig's
-`repl-exe` step, which outlives the switch until the console is deleted ([ruling norepl1-4]; a test in
-window.zig pins the line). Read it with `git show <commit>:tools/perf_bench/window.zig | grep '^pub const
+`repl-exe` step, which outlived the switch until #549's batch 3a deleted the console ([ruling norepl1-4]; a
+test in window.zig pins the line). Read it with `git show <commit>:tools/perf_bench/window.zig | grep '^pub const
 console_files = ' | grep crane.modes`, never `grep -q` under pipefail (lesson
 workflow-grep-q-under-pipefail-kills-the-writer-of-a-long-input.md).
 

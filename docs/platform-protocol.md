@@ -606,8 +606,15 @@ tmp/plans/geo-design.md 2.1): `LayoutSource`, a pull interface Crane hands the p
 Browser (`setLayoutSource`), valid on the agent thread during any 6.9 call. Its reads - the flat tree's
 children with the pseudo-elements' boxes, a node's kind, text, name and attributes, CSS's computed
 values typed (`LayoutStyle`, versioned and sized so it can grow), a replaced element's natural size,
-the document's viewport and quirks mode, and a per-document input revision that moves with every
-mutation, style change and viewport change - run no script and change nothing. Crane's side
+the document's viewport and quirks mode, a node's flat-tree parent, and a per-document input revision
+in two parts (`LayoutRevision`: `tree`, the DOM tree version, and `document`, every input no node
+reports - style sheets and media, style changes the style engine cannot narrow to elements, the
+viewport) - run no script and change nothing. While a document is laid out, Crane reports each change
+as it happens (`invalidateLayout`: every DOM tree version move with the node whose children, data or
+attributes moved it; every element the style invalidation reaches; every resolution whose inherited
+values moved; dynamic states, slot assignments, shadow attachment - src/dom/layout_source.zig
+`changed`, GitHub #547), so a renderer lays out what the reports since its last layout reach, and the
+whole document only when `document` moved or `tree` moved with nothing reported. Crane's side
 (src/dom/layout_source.zig) answers what the DOM holds and CSS computed, never a size or a position: a
 SwiftUI or Compose renderer reads the same. `discardLayout` ends a document's layout at the document's
 end. The HTML headless renderer's approximate layout (src/platform/kit/html_layout, imported only by
@@ -630,7 +637,7 @@ answers. Decision 19b's stopgap, which sized an img's box from facts Crane hande
 | `isRendered` | `(browser, document, node) bool` | agent | "being rendered" (HTML), innerText's rendered-text steps; false with no layout. |
 | `renderedText` | `(browser, document, node, allocator) Error!?[]u8` | agent | innerText's rendered text; null: Crane uses the spec's not-rendered steps (textContent). |
 | `viewport` | `(browser, tab) Viewport` | agent | width, height, devicePixelRatio, visual viewport - CSSOM View, media queries. Default: today's constants. |
-| `invalidateLayout` | `(browser, document, node, reason: .tree / .style / .attribute / .text) void` | agent | Crane reports changes; the implementation lays out lazily. |
+| `invalidateLayout` | `(browser, document, node, reason: .tree / .style / .attribute / .text / .inherited) void` | agent | Crane reports each change of a laid-out document as it happens: `.tree` the node's flat-tree children, `.style` the element's (and its pseudo-elements') computed style may have changed, `.attribute` an attribute or what is read of it besides its style (a natural size), `.text` a Text node's data, `.inherited` the values its children inherit moved (read each child's style again). The implementation lays out what the reports reach, lazily (the HTML headless renderer: kit/html_layout incremental.zig). |
 | `forceLayout` | `(browser, document) void` | agent | Before a layout-dependent query that must be current. |
 | `setLayoutSource` | `(browser, source: LayoutSource) void` | agent | Once, as the Browser starts, before any other 6.9 call; the source's context outlives every 6.9 call. |
 | `discardLayout` | `(browser, document) void` | agent | The document is gone (its unloading cleanup): the implementation frees what it keeps for it. |

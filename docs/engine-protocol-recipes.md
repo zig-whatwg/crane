@@ -27,7 +27,7 @@ const engine = @import("engine");
 ```
 
 Modules that have the import today: `impls` (src/webidl/impls), `html`,
-`browser`, `lib_exports`, the tools that run script (tools/repl.zig,
+`browser`, `lib_exports`, the tools that run script (tools/crane.zig,
 tools/gc_bench.zig, the WPT runner) and the tests/v8 targets (tests/runtime
 binds the test adapter through build.zig's `engineProtocolBinding`). A file in any
 other module (dom, fetch, streams, ...) needs build.zig wiring first
@@ -640,7 +640,7 @@ Response.
 
 ### R17. "React to" a promise
 
-Seen in: repl, script_execution, streams_js.
+Seen in: script_execution, streams_js.
 
 - **V8 pattern**: `v8_Promise_React`, `v8_Promise_Then` (crashes on a null
   handler), `chainPromiseHandlers` with untyped engine values.
@@ -733,7 +733,7 @@ Seen in: streams_from, CanvasRenderingContext2D, Blob.
 
 ### R23. Get / Set / HasProperty / DefinePropertyOrThrow
 
-Seen in: streams_js, Element, HTMLIFrameElement, repl, Context.
+Seen in: streams_js, Element, HTMLIFrameElement, Context.
 
 - **Protocol**: `getProperty(realm, object, name) Error!Owned`,
   `setProperty(realm, object, name, value) Error!void` (Set with Throw true;
@@ -751,7 +751,7 @@ Seen in: streams_js, Element, HTMLIFrameElement, repl, Context.
 
 ### R24. Type(V), IsCallable, SameValue
 
-Seen in: EventTarget, rejected_promises, streams_js, repl.
+Seen in: EventTarget, rejected_promises, streams_js.
 
 - **Protocol**: `typeOf(realm, v) ValueType`, `isCallable(realm, v) bool`,
   `sameValue(realm, a, b) bool` (SameValue: for objects, identity - the same
@@ -836,7 +836,7 @@ Seen in: IntersectionObserver, streams_js.
 
 ### R30. Evaluate a host script for its completion value
 
-Seen in: Context, repl, wpt_browser, lib_exports, webdriver,
+Seen in: Context, wpt_browser, lib_exports, webdriver,
 HTMLIFrameElement, browser_document_test.
 
 - **Protocol**: `evaluateClassicScript(realm, .{ .utf8 = src }, url, host_defined, reporter) Error!Owned`,
