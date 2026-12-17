@@ -909,7 +909,11 @@ pub const urgent_spare_connections_per_host = 3;
 /// in arrival order (median 100 ms) or with this bound (median 200 ms); two
 /// pages of 6 loops: strict's median wait 3.0 s, p90 10.5 s, the bound's
 /// 200 ms. One page alone never starves it: its limiter's replacement poll
-/// asks after the release that freed the slot.
+/// asks after the release that freed the slot. Measured on the two-page
+/// shape (crane/net9-image-while-two-pages-poll.html, five runs each): the
+/// image TIMEOUT 5 of 5 with this bound compiled out, OK 5 of 5 with it and
+/// in arrival order; in Chrome 160 its request never ended in 100 s while
+/// about 2,900 polls did (3 of 3).
 ///
 /// So a count, never a clock (a timeout at the symptom is not a design:
 /// docs/lessons/architecture-a-freed-slot-given-to-whoever-asks-next-
