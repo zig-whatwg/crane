@@ -77,7 +77,10 @@ test "CDP Page.navigate sends Sec-Fetch-User: ?1; back and forward do not" {
     const second = try site.url(testing.allocator, "/user-activation.html?second");
     defer testing.allocator.free(second);
 
-    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    // No back/forward cache: back and forward here fetch their pages again,
+    // whose requests this test reads (since GitHub #534 a host page is kept
+    // as a popup's is - [ruling bfh1-16]).
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "", .back_forward_cache_size = 0 });
     defer browser.deinit();
     try browser.navigate(first, .window);
     try expectTitle(browser, "loads 1", "loads 1 user ?1");

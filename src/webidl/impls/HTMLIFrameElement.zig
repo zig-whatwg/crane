@@ -9617,6 +9617,15 @@ fn mayKeepInBfcache(integration: *IFrameIntegration, document: *runtime.Instance
     if (!dom_module.bfcache.cacheEnabled(realm)) return refuse(document, .masked);
     const history = bc.joint_history orelse return refuse(document, .masked);
     const state = history.documentStateOf(@ptrCast(document)) orelse return refuse(document, .masked);
+    // An unload event listener does not stop the keep: "unload-listener" is
+    // one of HTML's user-agent-specific blocking reasons (specs/whatwg/html.md,
+    // nrr-details-reason), and [ruling bfh1-16] does not record it, as
+    // Chrome 157 and Safari 27.3 keep such a page while Firefox 162 does not -
+    // and Chrome never runs an unload listener on desktop at all (lane bfh1's
+    // probes, wpt-results/lanes/bfh1/evidence/cdp-restore-probe/
+    // result-unload-1.txt, result-unload-runs-chrome-1.txt,
+    // result-unload-webdriver-2.txt). A kept page hears pagehide (persisted),
+    // never unload.
     if (history.keepableResponse(state)) return true;
     // Its response's reason was recorded at its commit; a document no
     // commit recorded one for (the embedder's own) says "masked".
