@@ -422,11 +422,10 @@ Set up a local build of Crane (https://github.com/zig-whatwg/crane) on this mach
 
 7. Check the result:
    ./zig-out/bin/crane --version
-   $ZIG build repl-exe -j2
-   ./zig-out/bin/repl 'data:text/html,<script>console.log("ran", 6*7)</script>'
-   The last command must print `ran 42`.
+   ./zig-out/bin/crane --dump-dom 'data:text/html,<body><script>document.body.textContent=6*7</script>'
+   The last command must print exactly `<html><head></head><body>42</body></html>`: the page loaded and its script ran.
 
-8. Report back: the Zig path, the V8 directory, the `crane --version` line and the `ran 42` line. On a failure, report the command and its first error line, and do not try fixes beyond these steps; the build rules are in AGENTS.md and docs/building-v8.md.
+8. Report back: the Zig path, the V8 directory, the `crane --version` line and the `<html><head></head><body>42</body></html>` line. On a failure, report the command and its first error line, and do not try fixes beyond these steps; the build rules are in AGENTS.md and docs/building-v8.md.
 ```
 
 To build V8 yourself instead of using the prebuilt archive, see [Getting V8](#getting-v8).
