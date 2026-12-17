@@ -1009,10 +1009,11 @@ pub const Browser = struct {
         // Destroy current context if any
         var replaced_tab: ?TabId = null;
         if (self.current_context) |old_ctx| {
-            // The pages the back/forward cache keeps were opened from this
-            // page: they leave while its realm - their realms' parent - and
-            // the loop still live.
-            @import("back_forward_cache.zig").evictAllIn(self.scope);
+            // The pages the back/forward cache keeps for the page that ends
+            // leave with it, first (Context.deinit evicts its own
+            // traversable's); another tab's and every popup's stay - no
+            // cached page's realm is a child of the page's (lane bfh1, GitHub
+            // #534: a host page's own pages are cached too now).
             // HTML "close a top-level traversable" for the page the fresh one
             // replaces - its tab closes - before it is destroyed: beforeunload
             // (checking if unloading is canceled), then pagehide and unload,
@@ -2389,11 +2390,10 @@ pub const Browser = struct {
     /// "Destroy a top-level traversable" for a page the host made, once it
     /// is unloaded: its realm ended (Context.deinit), its fetches let go.
     fn endHostPage(self: *Browser, ctx: *Context) void {
-        // The pages the back/forward cache keeps leave first, while their
-        // realms' parents and the loop live - the Browser's, all of them, as
-        // Browser.navigate does (a cached page's realm may be a child of the
-        // page that ends).
-        @import("back_forward_cache.zig").evictAllIn(self.scope);
+        // The page's own cached pages leave with it (Context.deinit evicts
+        // its traversable's, first); another tab's stay restorable - no
+        // cached page's realm is a child of the page that ends (lane bfh1,
+        // GitHub #534).
         if (self.current_context == ctx) {
             self.current_context = null;
         } else for (self.tabs.items, 0..) |tab, i| {

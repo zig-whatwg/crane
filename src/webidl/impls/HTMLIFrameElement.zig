@@ -9718,9 +9718,10 @@ const kept_page_steps: dom_module.bfcache.PageSteps = .{ .evict = &evictKeptPage
 /// global stays attached to its own WindowProxy. Not stored (the cache is
 /// full of pages being evicted, out of memory): evicted at once.
 ///
-/// The realm stays a child of its opener's realm (WindowRealmOptions.parent),
-/// so that page's end would end it: Browser.navigate and Browser.deinit evict
-/// every cached page first.
+/// The realm is no realm's child - a popup's is auxiliary, and a host page's
+/// successor has a WindowProxy of its own - so nothing's end ends it but its
+/// eviction: its traversable's end evicts its pages first (the popup's
+/// record; Context.deinit for a host page's), and Browser.deinit every one.
 fn storeKeptPage(integration: *IFrameIntegration, kept_in: KeptDocument, realm: runtime.Context, record: *KeptRecord) void {
     var kept = kept_in;
     const bc = integration.browsing_context orelse {

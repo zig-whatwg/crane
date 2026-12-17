@@ -160,3 +160,41 @@ test "the Browser's first page, navigated in place, keeps its page in the back/f
     const bc = first.browsing_context orelse return error.NoBrowsingContext;
     try keepsAndRestores(fixture, bc.id);
 }
+
+/// Navigate the traversable `id` to /a then /b: /a is cached. Its realm.
+fn cacheA(fixture: *Fixture, id: u64) !runtime.Context {
+    const browser = fixture.browser;
+    const bc = hostBrowsingContext(browser, id) orelse return error.NoSuchTraversable;
+    try browser.navigateTraversable(id, "http://bfh1.test/a.html");
+    try fixture.waitFor(bc, "/a.html");
+    const realm_a = activeRealm(bc) orelse return error.NoRealm;
+    try browser.navigateTraversable(id, "http://bfh1.test/b.html");
+    try fixture.waitFor(bc, "/b.html");
+    return realm_a;
+}
+
+test "closing one tab, or replacing the first page, leaves another tab's cached page restorable" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const browser = fixture.browser;
+    try browser.navigate("about:blank", .window);
+    const kept_tab = try browser.createTab(.{});
+    const closed_tab = try browser.createTab(.{});
+    const realm_a = try cacheA(fixture, kept_tab);
+    _ = try cacheA(fixture, closed_tab);
+    try testing.expectEqual(@as(usize, 2), fixture.cached());
+
+    // The other tab closes: its own cached page goes with it, and only that.
+    try browser.closeTab(closed_tab, .{});
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    // The first page is replaced by a fresh one (the WPT runner's next
+    // file): it had nothing cached, and the tab's page stays.
+    try browser.navigate("about:blank", .window);
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+
+    const bc = hostBrowsingContext(browser, kept_tab) orelse return error.NoSuchTraversable;
+    try testing.expect(try browser.traverseHistoryByDelta(kept_tab, -1));
+    try fixture.waitFor(bc, "/a.html");
+    try testing.expectEqual(realm_a, activeRealm(bc).?);
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
+}
