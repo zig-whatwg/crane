@@ -100,6 +100,28 @@ pub fn keyEvents(key: []const u8) ?[2][]const u8 {
     return null;
 }
 
+/// One thing `runCase` does to a page after its load settled: a corpus
+/// step, or a settle after a key.
+pub const Action = union(enum) {
+    step: corpus_mod.Step,
+    /// The key just sent.
+    settle: []const u8,
+};
+
+/// The steps as `runCase` sends them.
+pub fn actions(arena: Allocator, steps: []const corpus_mod.Step) ![]const Action {
+    var out: std.ArrayList(Action) = .empty;
+    for (steps) |s| try out.append(arena, .{ .step = s });
+    return out.items;
+}
+
+/// Whether a settle ended on the document it began on.
+pub fn sameDocument(before: []const u8, after: []const u8) bool {
+    _ = before;
+    _ = after;
+    return true;
+}
+
 /// What Runtime.evaluate answered: the value of a string result, or why
 /// there is none (an exception's text, another type).
 pub const Evaluated = union(enum) { value: []const u8, failed: []const u8 };
@@ -515,6 +537,36 @@ test "Enter is a keyDown with its text and a keyUp; no other key is known" {
     try testing.expectEqual(@as(?[2][]const u8, null), keyEvents("Tab"));
     // Every key the corpus may name has its events.
     for (corpus_mod.known_keys) |k| try testing.expect(keyEvents(k) != null);
+}
+
+test "the steps are paced as a person types: each key is followed by a settle, text and focus are not" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const steps = [_]corpus_mod.Step{
+        .{ .focus = ".new-todo" },
+        .{ .text = "Buy milk" },
+        .{ .key = "Enter" },
+        .{ .text = "Walk the dog" },
+        .{ .key = "Enter" },
+    };
+    const planned = try actions(arena, &steps);
+    try testing.expectEqual(@as(usize, 7), planned.len);
+    try testing.expectEqualStrings(".new-todo", planned[0].step.focus);
+    try testing.expectEqualStrings("Buy milk", planned[1].step.text);
+    try testing.expectEqualStrings("Enter", planned[2].step.key);
+    try testing.expectEqualStrings("Enter", planned[3].settle);
+    try testing.expectEqualStrings("Walk the dog", planned[4].step.text);
+    try testing.expectEqualStrings("Enter", planned[5].step.key);
+    try testing.expectEqualStrings("Enter", planned[6].settle);
+    // No steps, nothing to pace.
+    try testing.expectEqual(@as(usize, 0), (try actions(arena, &.{})).len);
+}
+
+test "a settle after a key is on one document only when the document it began on is the one it ended on" {
+    try testing.expect(sameDocument("1797537603317.125", "1797537603317.125"));
+    // A navigation the key began brought another document (its time origin).
+    try testing.expect(!sameDocument("1797537603317.125", "1797537603342.5"));
 }
 
 test "Runtime.evaluate's answer: a string value, an exception's description, another type" {
