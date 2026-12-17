@@ -124,6 +124,13 @@ const Make = enum {
 /// N handles made with `make` read +N while held, and the ledger is back
 /// where it started once `release` has released them all.
 fn expectBalanced(page: Page, make: Make, release: Release) !void {
+    // The page's context entered for the raw calls, as a binding's call is
+    // inside one: v8_Object_New makes its object in the current context, and
+    // no realm stays entered between calls - every Window realm is entered
+    // per call (lane bfh1, [ruling bfh1-2]; it found the page's, entered for
+    // its life).
+    ffi.v8_Context_Enter(page.context());
+    defer ffi.v8_Context_Exit(page.context());
     var handles: [N]*ffi.Object = undefined;
     const start = ledger();
     const bytes_start = ffi.v8_Isolate_GetGlobalHandleBytes(page.isolate());

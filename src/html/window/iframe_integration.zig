@@ -444,9 +444,9 @@ pub const IFrameIntegration = struct {
     /// WindowProxy. Set by the engine; false when no realm could be made.
     realm_for_document_callback: ?*const fn (*IFrameIntegration, Origin) bool = null,
     /// The host page's top-level traversable (dom.top_level_traversables):
-    /// the host makes its realms - parentless, entered for their life - so
-    /// the record asks it rather than making a frame's. Null for an iframe's
-    /// navigable or a popup's.
+    /// the host makes its realms - parentless, with the host's window
+    /// operations - so the record asks it rather than making a frame's. Null
+    /// for an iframe's navigable or a popup's.
     host_realms: ?HostRealms = null,
     /// The URL of the document the committing navigation makes, while its
     /// realm is chosen ("create and initialize a Document object" steps

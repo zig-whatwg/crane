@@ -7714,18 +7714,23 @@ extern "C" uint64_t v8_test_NodeWrappers_TryResetRootCalls(Isolate* isolate) {
 }
 
 /// At least `n` young-generation collections of `isolate` (entered by the
-/// caller), by filling its young generation with unreachable arrays - V8's
+/// caller), by filling its young generation with unreachable strings - V8's
 /// public API asks for a scavenge only with --expose-gc
 /// (RequestGarbageCollectionForTesting), which Crane's process never sets.
+/// Strings, because a string needs no context: no realm is entered between
+/// calls (every Window realm is entered per call, lane bfh1), and the arrays
+/// this made needed one - they found the page's, entered for its life.
 /// Bounded: a young generation that never fills does not hang the test (it
 /// sees fewer collections than it asked for).
 extern "C" void v8_test_Isolate_MinorGC(Isolate* isolate, uint32_t n) {
     IsolateData* record = isolateData(isolate);
     if (!record) return;
+    uint8_t fill[512];
+    memset(fill, 'x', sizeof fill);
     const uint64_t target = record->gc_pauses.minor_count + n;
     for (int round = 0; round < 1 << 16 && record->gc_pauses.minor_count < target; round++) {
         HandleScope scope(isolate);
-        for (int i = 0; i < 256; i++) (void)Array::New(isolate, 128);
+        for (int i = 0; i < 256; i++) (void)String::NewFromOneByte(isolate, fill, NewStringType::kNormal, static_cast<int>(sizeof fill));
     }
 }
 
