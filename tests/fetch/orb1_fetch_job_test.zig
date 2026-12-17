@@ -89,17 +89,79 @@ fn tagOf(step: FetchJob.Step) []const u8 {
 }
 
 /// Stands in for the engine's ParseText(sourceText, Script): a source that
-/// starts with '<' or '{' is not a Script, as HTML and an object literal are
-/// not.
+/// starts with '<', '{' or '.' is not a Script, as HTML, an object literal
+/// and a run of dots are not. With `streams`, also its streaming parse
+/// (engine.scriptStream*): a stream is rejected - its parser stopped on an
+/// error before the input's end - as soon as its text so far is no Script by
+/// that rule, and ends with the rule's answer.
 const Parser = struct {
     calls: usize = 0,
-    fn parse(context: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
-        const self: *Parser = @ptrCast(@alignCast(context));
-        self.calls += 1;
-        return !(source_text.len > 0 and (source_text[0] == '<' or source_text[0] == '{'));
+    streams: bool = false,
+    begun: usize = 0,
+    released: usize = 0,
+    finished: usize = 0,
+    /// The one stream (a test's job has one check).
+    text: std.ArrayListUnmanaged(u8) = .empty,
+    ended: bool = false,
+
+    fn isScript(text: []const u8) bool {
+        return !(text.len > 0 and (text[0] == '<' or text[0] == '{' or text[0] == '.'));
     }
+
+    fn of(context: *anyopaque) *Parser {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn parse(context: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+        of(context).calls += 1;
+        return isScript(source_text);
+    }
+
+    fn begin(context: *anyopaque) error{ NotSupported, Busy, OutOfMemory }!*anyopaque {
+        const self = of(context);
+        if (!self.streams) return error.NotSupported;
+        self.begun += 1;
+        return self;
+    }
+
+    fn push(context: *anyopaque, _: *anyopaque, utf8: []const u8) error{OutOfMemory}!void {
+        try of(context).text.appendSlice(allocator, utf8);
+    }
+
+    fn end(context: *anyopaque, _: *anyopaque) void {
+        of(context).ended = true;
+    }
+
+    fn state(context: *anyopaque, _: *anyopaque) orb.StreamState {
+        const self = of(context);
+        if (!isScript(self.text.items)) return .rejected;
+        return if (self.ended) .ended else .parsing;
+    }
+
+    fn finish(context: *anyopaque, _: *anyopaque, source_text: []const u8) error{OutOfMemory}!bool {
+        of(context).finished += 1;
+        return isScript(source_text);
+    }
+
+    fn release(context: *anyopaque, _: *anyopaque) void {
+        of(context).released += 1;
+    }
+
+    const steps: orb.ScriptSteps = .{ .parse = parse, .streaming = .{
+        .begin = begin,
+        .push = push,
+        .end = end,
+        .state = state,
+        .finish = finish,
+        .release = release,
+    } };
+
     fn hook(self: *Parser) orb.ScriptParser {
-        return .{ .context = self, .parse = parse };
+        return .{ .context = self, .steps = &steps };
+    }
+
+    fn deinit(self: *Parser) void {
+        self.text.deinit(allocator);
     }
 };
 
@@ -172,6 +234,7 @@ const Exchange = struct {
         }
         self.job.destroy();
         self.request.deinit();
+        self.parser.deinit();
         allocator.destroy(self);
     }
 };
@@ -386,13 +449,13 @@ test "orb1 job: step 15 reads the whole body - a script served as text/plain is 
         x.request.initiator_type = .script;
         try x.send();
         try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
-        // Past the first bytes: the job reads on, to the end.
+        // Its first bytes settle every signature at once - no image or
+        // media - and the job reads on to the end, with no turn of its own.
         const chunk = @as([5000]u8, @splat(' '));
         x.push("var a = 1;");
+        try testing.expect(!x.job.opaqueResponseReady());
         x.push(&chunk);
         x.push(&chunk);
-        try testing.expect(x.job.opaqueResponseReady());
-        try testing.expectEqualStrings("opaque_response", tagOf(try x.job.resumeOpaqueResponse()));
         try testing.expect(!x.job.opaqueResponseReady());
         x.push("f(a);");
         x.finish();
@@ -453,6 +516,7 @@ test "orb1 job: the blocking driver's whole body is checked at once - blocked HT
         const job = try FetchJob.create(allocator, r, false, .{});
         defer job.destroy();
         var parser: Parser = .{};
+        defer parser.deinit();
         job.script_parser = parser.hook();
         try testing.expectEqualStrings("network", tagOf(try job.start()));
         job.observeRequestSent();
@@ -509,4 +573,75 @@ test "orb1 job: #562 - a same-site cross-origin no-cors document prefetch is blo
     defer job.destroy();
     job.can_wait_for_http_cache = true;
     try testing.expectEqualStrings("network", tagOf(try job.start()));
+}
+
+test "orb1 job: a trickling text/plain body of dots is blocked on its first chunk - its body never has to end, and its transfer is cancelled" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    // fetch/api/abort/general.any.js's no-cors response
+    // (web-platform-tests/wpt#66863): dots, one more every 10 ms, forever.
+    const x = try Exchange.start(&fx, "http://b.test/infinite-slow-response.py");
+    defer x.deinit();
+    x.parser.streams = true;
+    x.request.destination = .empty;
+    x.request.initiator_type = .fetch;
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
+    x.push(&@as([2048]u8, @splat('.')));
+    try testing.expect(x.job.opaqueResponseReady());
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    // fetch(): a null body ([ruling orb1-12]); the parse was streamed, never
+    // whole, and the transfer is over.
+    const got = try outcome(x.job);
+    try testing.expect(!got.network_error);
+    try testing.expect(got.body == null);
+    try testing.expectEqual(@as(usize, 1), x.parser.begun);
+    try testing.expectEqual(@as(usize, 1), x.parser.released);
+    try testing.expectEqual(@as(usize, 0), x.parser.calls);
+    try testing.expect(x.cancelled);
+    try testing.expectEqual(@as(usize, 0), fx.entries());
+}
+
+test "orb1 job: a large script trickling in as text/plain is allowed at its end, its body whole, parsed as it came" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/big-script.txt");
+    defer x.deinit();
+    x.parser.streams = true;
+    x.request.destination = .script;
+    x.request.initiator_type = .script;
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
+    const line = "var a = 1; function f(x) { return x * 2; }\n";
+    var sent: usize = 0;
+    while (sent < 100_000) : (sent += line.len) {
+        x.push(line);
+        try testing.expect(!x.job.opaqueResponseReady());
+    }
+    x.finish();
+    try testing.expect(x.job.opaqueResponseReady());
+    try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
+    const got = try outcome(x.job);
+    defer if (got.body) |b| allocator.free(b);
+    try testing.expect(!got.network_error);
+    try testing.expectEqual(sent, got.body.?.len);
+    try testing.expectEqual(@as(usize, 1), x.parser.finished);
+    try testing.expectEqual(@as(usize, 0), x.parser.calls);
+    try testing.expectEqual(@as(usize, 1), x.parser.released);
+}
+
+test "orb1 job: a job that goes mid-parse releases its stream" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const x = try Exchange.start(&fx, "http://b.test/half-script.txt");
+    defer x.deinit();
+    x.parser.streams = true;
+    try x.send();
+    try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
+    x.push("var a = 1;");
+    try testing.expect(!x.job.opaqueResponseReady());
+    try testing.expectEqual(@as(usize, 1), x.parser.begun);
+    x.job.destroy();
+    x.job = try FetchJob.create(allocator, x.request, false, .{});
+    try testing.expectEqual(@as(usize, 1), x.parser.released);
 }

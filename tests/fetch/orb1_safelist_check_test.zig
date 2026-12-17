@@ -34,8 +34,10 @@ const Parser = struct {
         return self.answer;
     }
 
+    const steps: orb.ScriptSteps = .{ .parse = parse };
+
     fn hook(self: *Parser) orb.ScriptParser {
-        return .{ .context = self, .parse = parse };
+        return .{ .context = self, .steps = &steps };
     }
 
     fn deinit(self: *Parser) void {
@@ -406,4 +408,390 @@ test "orb1 safelist: validate a partial response - its start, and its validators
     try previous.header_list.set("Content-Range", "bytes 0-9/100");
     try previous.header_list.append("Last-Modified", "Tue, 15 Nov 1994 12:45:26 GMT");
     try testing.expect(!try orb.validatePartialResponse(allocator, 10, case.response, previous));
+}
+
+// =============================================================================
+// Steps 6-14 on the bytes so far, and step 15 as the body arrives (#569,
+// [rulings orb1-17, orb1-18]): a body that trickles - one that never ends
+// (web-platform-tests/wpt#66863) - is decided as early as its bytes allow.
+// =============================================================================
+
+const avif = "\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf";
+const dots_2k: [2048]u8 = @splat('.');
+const dots_64: [64]u8 = @splat('.');
+
+test "orb1 safelist steps 6-14 on a prefix: bytes that settle every signature decide at once, the rest wait" {
+    {
+        var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+        defer case.deinit();
+        try testing.expectEqual(@as(?orb.Next, .whole_body), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, &dots_64));
+        try testing.expectEqual(@as(?orb.Next, .whole_body), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, html));
+    }
+    {
+        var case = try Case.init(200, &.{.{ "Content-Type", "text/html" }});
+        defer case.deinit();
+        try testing.expectEqual(@as(?orb.Next, .allowed), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, png[0..8]));
+        try testing.expectEqual(@as(?orb.Next, null), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, png[0..3]));
+        try testing.expectEqual(@as(?orb.Next, null), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, ""));
+        // AVIF: the ftyp box must be whole before it is an image.
+        try testing.expectEqual(@as(?orb.Next, null), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, avif[0..20]));
+        try testing.expectEqual(@as(?orb.Next, .allowed), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, avif));
+    }
+    {
+        // A media element's first request: its audio is media at "ID3".
+        var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+        defer case.deinit();
+        case.request.no_cors_media_request_state = .initial;
+        try testing.expectEqual(@as(?orb.Next, .allowed), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, "ID3"));
+        // Text at a media request: blocked once nothing can sniff as media.
+        try testing.expectEqual(@as(?orb.Next, .blocked), try orb.checkFirstBytesPrefix(allocator, case.request, case.response, &dots_64));
+    }
+}
+
+test "orb1 safelist steps 6-14 on a prefix answer what the whole first bytes answer" {
+    const Vector = struct { fields: []const Field, body: []const u8, font: bool = false };
+    var long_text: [9000]u8 = undefined;
+    @memset(&long_text, 'a');
+    const vectors = [_]Vector{
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = &dots_2k },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = &long_text },
+        .{ .fields = &.{}, .body = html },
+        .{ .fields = &.{.{ "Content-Type", "text/html" }}, .body = png },
+        .{ .fields = &.{.{ "Content-Type", "application/json" }}, .body = jpeg },
+        .{ .fields = &.{.{ "Content-Type", "image/avif" }}, .body = avif },
+        .{ .fields = &.{.{ "Content-Type", "image/avif" }}, .body = "{\"a\": 1}" },
+        .{ .fields = &.{.{ "Content-Type", "video/mp4" }}, .body = "var a;" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = mp3_id3 },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" },
+        .{ .fields = &.{.{ "Content-Type", "font/woff2" }}, .body = "wOF2\x00\x01\x00\x00\x00\x00\x04\x00", .font = true },
+        .{ .fields = &.{.{ "Content-Type", "font/woff2" }}, .body = html, .font = true },
+        .{ .fields = &.{ .{ "Content-Type", "text/plain" }, .{ "X-Content-Type-Options", "nosniff" } }, .body = "var a = 1;" },
+    };
+    for (vectors) |v| {
+        var case = try Case.init(200, v.fields);
+        defer case.deinit();
+        if (v.font) case.request.destination = .font;
+        const final = v.body[0..@min(v.body.len, orb.first_bytes_limit)];
+        const want = try orb.checkFirstBytes(allocator, case.request, case.response, final);
+        var n: usize = 0;
+        while (n < final.len) : (n += 1) {
+            const said = try orb.checkFirstBytesPrefix(allocator, case.request, case.response, final[0..n]) orelse continue;
+            if (said != want) {
+                std.debug.print("{any} at {d} bytes: the prefix said {s}, the first bytes {s}\n", .{ v.fields, n, @tagName(said), @tagName(want) });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+}
+
+/// Stands in for the engine's streaming parse (engine.scriptStream*): each
+/// stream keeps the text pushed to it. It is rejected - its parser stopped on
+/// an error before the input's end - as soon as its text starts with a byte
+/// of `rejects`, and at its end it parses unless `isScript` says no. At most
+/// `capacity` streams at once; past them, Busy.
+const Streamer = struct {
+    capacity: usize = 4,
+    not_supported: bool = false,
+    rejects: []const u8 = ".<{",
+    live: usize = 0,
+    most_live: usize = 0,
+    begun: usize = 0,
+    released: usize = 0,
+    finished: usize = 0,
+    whole_parses: usize = 0,
+    largest_push: usize = 0,
+    /// A finish handed a source text other than what was pushed.
+    finish_mismatch: bool = false,
+    /// The text of the last stream finished.
+    last_text: ?[]u8 = null,
+
+    const Stream = struct {
+        text: std.ArrayListUnmanaged(u8) = .empty,
+        ended: bool = false,
+    };
+
+    fn of(context: *anyopaque) *Streamer {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn streamOf(stream: *anyopaque) *Stream {
+        return @ptrCast(@alignCast(stream));
+    }
+
+    /// What the engine would say of a whole text: HTML, an object literal
+    /// and a run of dots are no Script.
+    fn isScript(text: []const u8) bool {
+        return !(text.len > 0 and (text[0] == '<' or text[0] == '{' or text[0] == '.'));
+    }
+
+    fn parse(context: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+        of(context).whole_parses += 1;
+        return isScript(source_text);
+    }
+
+    fn begin(context: *anyopaque) error{ NotSupported, Busy, OutOfMemory }!*anyopaque {
+        const self = of(context);
+        if (self.not_supported) return error.NotSupported;
+        if (self.live >= self.capacity) return error.Busy;
+        const stream = try allocator.create(Stream);
+        stream.* = .{};
+        self.live += 1;
+        self.most_live = @max(self.most_live, self.live);
+        self.begun += 1;
+        return stream;
+    }
+
+    fn push(context: *anyopaque, stream: *anyopaque, utf8: []const u8) error{OutOfMemory}!void {
+        const self = of(context);
+        const s = streamOf(stream);
+        if (s.ended) self.finish_mismatch = true;
+        self.largest_push = @max(self.largest_push, utf8.len);
+        try s.text.appendSlice(allocator, utf8);
+    }
+
+    fn end(_: *anyopaque, stream: *anyopaque) void {
+        streamOf(stream).ended = true;
+    }
+
+    fn state(context: *anyopaque, stream: *anyopaque) orb.StreamState {
+        const self = of(context);
+        const s = streamOf(stream);
+        if (s.text.items.len > 0 and std.mem.indexOfScalar(u8, self.rejects, s.text.items[0]) != null) return .rejected;
+        return if (s.ended) .ended else .parsing;
+    }
+
+    fn finish(context: *anyopaque, stream: *anyopaque, source_text: []const u8) error{OutOfMemory}!bool {
+        const self = of(context);
+        const s = streamOf(stream);
+        self.finished += 1;
+        if (!s.ended or !std.mem.eql(u8, source_text, s.text.items)) self.finish_mismatch = true;
+        if (self.last_text) |t| allocator.free(t);
+        self.last_text = try allocator.dupe(u8, s.text.items);
+        return isScript(s.text.items);
+    }
+
+    fn release(context: *anyopaque, stream: *anyopaque) void {
+        const self = of(context);
+        const s = streamOf(stream);
+        s.text.deinit(allocator);
+        allocator.destroy(s);
+        self.live -= 1;
+        self.released += 1;
+    }
+
+    const steps: orb.ScriptSteps = .{ .parse = parse, .streaming = .{
+        .begin = begin,
+        .push = push,
+        .end = end,
+        .state = state,
+        .finish = finish,
+        .release = release,
+    } };
+
+    fn hook(self: *Streamer) orb.ScriptParser {
+        return .{ .context = self, .steps = &steps };
+    }
+
+    fn deinit(self: *Streamer) void {
+        if (self.last_text) |t| allocator.free(t);
+    }
+};
+
+test "orb1 safelist step 15 streaming: a body of dots is blocked on its first chunk - the body never has to end" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{};
+    defer streamer.deinit();
+    {
+        var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+        defer check.deinit();
+        try check.feed(&dots_2k);
+        try testing.expectEqual(@as(?bool, false), try check.answer());
+        try testing.expectEqual(@as(usize, 1), streamer.begun);
+    }
+    // The stream goes with the check.
+    try testing.expectEqual(@as(usize, 1), streamer.released);
+    try testing.expectEqual(@as(usize, 0), streamer.live);
+}
+
+test "orb1 safelist step 15 streaming: a large script trickling in is allowed at its end, parsed as it came and never whole" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{};
+    defer streamer.deinit();
+    var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+    defer check.deinit();
+    const line = "var a = 1; function f(x) { return x * 2; }\n";
+    var fed: usize = 0;
+    while (fed < 300_000) : (fed += line.len) {
+        try check.feed(line);
+        try testing.expectEqual(@as(?bool, null), try check.answer());
+    }
+    try check.endOfBody();
+    try testing.expectEqual(@as(?bool, true), try check.answer());
+    try testing.expectEqual(@as(usize, 1), streamer.finished);
+    try testing.expectEqual(@as(usize, 0), streamer.whole_parses);
+    try testing.expect(!streamer.finish_mismatch);
+    try testing.expect(streamer.largest_push <= orb.stream_chunk_limit);
+    try testing.expectEqual(fed, check.bytes().len);
+}
+
+test "orb1 safelist step 15 streaming: a Script that is a JSON text is blocked at its end" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{};
+    defer streamer.deinit();
+    var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+    defer check.deinit();
+    try check.feed("[1, 2");
+    try testing.expectEqual(@as(?bool, null), try check.answer());
+    try check.feed(", 3]");
+    try check.endOfBody();
+    try testing.expectEqual(@as(?bool, false), try check.answer());
+    try testing.expectEqual(@as(usize, 1), streamer.finished);
+}
+
+test "orb1 safelist step 15 streaming: past the bound a body waits with its bytes for a stream, and with none by its end is parsed whole" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{ .capacity = 0 };
+    defer streamer.deinit();
+    {
+        var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+        defer check.deinit();
+        try check.feed("var a = 1;");
+        try testing.expectEqual(@as(?bool, null), try check.answer());
+        try testing.expectEqual(@as(usize, 0), streamer.begun);
+        // A slot frees: what came so far is pushed at once.
+        streamer.capacity = 1;
+        try check.feed(" f(a);");
+        try testing.expectEqual(@as(?bool, null), try check.answer());
+        try testing.expectEqual(@as(usize, 1), streamer.begun);
+        try check.endOfBody();
+        try testing.expectEqual(@as(?bool, true), try check.answer());
+        try testing.expectEqualStrings("var a = 1; f(a);", streamer.last_text.?);
+    }
+    streamer.capacity = 0;
+    {
+        var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+        defer check.deinit();
+        try check.feed("var a = 1;");
+        try testing.expectEqual(@as(?bool, null), try check.answer());
+        try check.endOfBody();
+        try testing.expectEqual(@as(?bool, true), try check.answer());
+        try testing.expectEqual(@as(usize, 1), streamer.whole_parses);
+    }
+}
+
+test "orb1 safelist step 15 streaming: twenty bodies at once - never more streams than the bound, every one answered" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{ .capacity = 4 };
+    defer streamer.deinit();
+    var checks: [20]orb.WholeBody = undefined;
+    for (&checks) |*c| c.* = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+    defer for (&checks) |*c| c.deinit();
+    // Every body trickles: half scripts, half dots.
+    var round: usize = 0;
+    while (round < 10) : (round += 1) {
+        for (&checks, 0..) |*c, i| {
+            if (try c.answer() != null) continue;
+            try c.feed(if (i % 2 == 0) "var a = 1;\n" else "..........\n");
+            _ = try c.answer();
+        }
+    }
+    // Then they end, one after another.
+    for (&checks) |*c| {
+        if (try c.answer() == null) try c.endOfBody();
+    }
+    var settled = false;
+    var turns: usize = 0;
+    while (!settled and turns < 100) : (turns += 1) {
+        settled = true;
+        for (&checks) |*c| {
+            if (try c.answer() == null) settled = false;
+        }
+    }
+    for (&checks, 0..) |*c, i| try testing.expectEqual(@as(?bool, i % 2 == 0), try c.answer());
+    try testing.expect(streamer.most_live <= 4);
+}
+
+test "orb1 safelist step 15 streaming: an engine with no streaming parse parses the whole body at its end" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{ .not_supported = true };
+    defer streamer.deinit();
+    var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+    defer check.deinit();
+    try check.feed(&dots_2k);
+    try testing.expectEqual(@as(?bool, null), try check.answer());
+    try check.endOfBody();
+    try testing.expectEqual(@as(?bool, true), try check.answer());
+    try testing.expectEqual(@as(usize, 1), streamer.whole_parses);
+}
+
+test "orb1 safelist step 15 streaming: past the cap the body is blocked and its stream released; a body that fails is blocked" {
+    var case = try Case.init(200, &.{.{ "Content-Type", "text/plain" }});
+    defer case.deinit();
+    var streamer: Streamer = .{};
+    defer streamer.deinit();
+    {
+        var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+        defer check.deinit();
+        const chunk = try allocator.alloc(u8, 1024 * 1024);
+        defer allocator.free(chunk);
+        @memset(chunk, ' ');
+        var i: usize = 0;
+        while (i < 16) : (i += 1) try check.feed(chunk);
+        try testing.expectEqual(@as(?bool, null), try check.answer());
+        try check.feed(" ");
+        try testing.expectEqual(@as(?bool, false), try check.answer());
+        try testing.expectEqual(@as(usize, 1), streamer.released);
+        // A megabyte fed at once reached the parse in bounded chunks.
+        try testing.expect(streamer.largest_push <= orb.stream_chunk_limit);
+    }
+    {
+        var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+        defer check.deinit();
+        try check.feed("var a");
+        try testing.expectEqual(@as(?bool, null), try check.answer());
+        check.failed();
+        try testing.expectEqual(@as(?bool, false), try check.answer());
+    }
+    try testing.expectEqual(@as(usize, 0), streamer.live);
+}
+
+test "orb1 safelist step 15 streaming: decoding as the bytes come is decoding the whole body, chunk boundaries anywhere" {
+    const Vector = struct { fields: []const Field, body: []const u8, fallback: ?[]const u8 = null };
+    const vectors = [_]Vector{
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "var s = \"caf\u{e9} \u{20ac} \u{1f600}\";" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "// bad \xe9\xff\xc3 bytes\xe2\x82" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain; charset=utf-16" }}, .body = "v\x00a\x00r\x00 \x00a\x00;\x00=\xd8\x00\xde" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain; charset=iso-8859-1" }}, .body = "\xfe\xff\x00v\x00a\x00r\xd8\x3d\xde\x00" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "\xef\xbb\xbfvar a;" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "// caf\xe9", .fallback = "windows-1252" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "// \x82\xa0\x88\x9f", .fallback = "shift_jis" },
+        .{ .fields = &.{.{ "Content-Type", "text/plain" }}, .body = "\xef\xbb" },
+    };
+    for (vectors) |v| {
+        var case = try Case.init(200, v.fields);
+        defer case.deinit();
+        if (v.fallback) |label| case.request.no_cors_javascript_fallback_encoding = orb.getAnEncoding(label).?;
+        // What the whole-body parse is given.
+        var whole_parser: Parser = .{};
+        defer whole_parser.deinit();
+        _ = try case.whole(v.body, whole_parser.hook());
+        const want = whole_parser.last.?;
+        var streamer: Streamer = .{ .rejects = "" };
+        defer streamer.deinit();
+        var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
+        defer check.deinit();
+        for (0..v.body.len) |i| {
+            try check.feed(v.body[i .. i + 1]);
+            _ = try check.answer();
+        }
+        try check.endOfBody();
+        _ = try check.answer();
+        try testing.expectEqualStrings(want, streamer.last_text.?);
+    }
 }

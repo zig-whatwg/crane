@@ -13,3 +13,9 @@ test "orb1: a Browser made as crane makes one has the engine as ORB's parser" {
     defer browser.deinit();
     try std.testing.expect(browser_mod.process.hasOpaqueResponseParser());
 }
+
+test "orb1: ORB's parser streams - a body is parsed as it arrives, so one that never ends is still answered ([ruling orb1-17])" {
+    const browser = try Browser.init(std.testing.allocator, .{});
+    defer browser.deinit();
+    try std.testing.expect(browser_mod.process.hasStreamingOpaqueResponseParser());
+}
