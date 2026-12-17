@@ -160,13 +160,27 @@ pub const Index = struct {
     version: u64,
     /// The class table's `operand_frees` when the index was made.
     operand_frees: u64,
-    // tombstones: lives one tree version (the whole index is freed when the version moves), and loses an entry only when making its list failed for memory
+    // tombstones: lives one tree version (emptied when the version moves), and no entry is removed within a version
     entries: std.AutoHashMapUnmanaged(Key, Entry) = .empty,
 
     pub fn deinit(self: *Index) void {
+        self.freeLists();
+        self.entries.deinit(self.allocator);
+    }
+
+    fn freeLists(self: *Index) void {
         var it = self.entries.valueIterator();
         while (it.next()) |entry| entry.deinit(self.allocator);
-        self.entries.deinit(self.allocator);
+    }
+
+    /// Empties the index for `version`: every list freed, the table's room
+    /// kept (a script that changes the tree between queries makes no
+    /// allocation here per query).
+    fn reset(self: *Index, version: u64, operand_frees: u64) void {
+        self.freeLists();
+        self.entries.clearRetainingCapacity();
+        self.version = version;
+        self.operand_frees = operand_frees;
     }
 
     pub fn stats(self: *const Index) Stats {
@@ -302,14 +316,14 @@ pub const Slot = struct {
         self.index = null;
     }
 
-    /// The index at `version` - made empty on the first ask at a version -
-    /// or null with no memory. A stale index (another version, or a class
-    /// operand freed since it was made) is freed here, never read.
+    /// The index at `version` - emptied on the first ask at a version - or
+    /// null with no memory. A stale index's lists (another version, or a
+    /// class operand freed since they were made) are freed here, never read.
     pub fn current(self: *Slot, allocator: std.mem.Allocator, scope: *runtime.BrowserScope, version: u64) ?*Index {
         const frees = operandFrees(scope);
         if (self.index) |index| {
-            if (index.version == version and index.operand_frees == frees) return index;
-            self.drop();
+            if (index.version != version or index.operand_frees != frees) index.reset(version, frees);
+            return index;
         }
         const index = allocator.create(Index) catch return null;
         index.* = .{ .allocator = allocator, .version = version, .operand_frees = frees };
