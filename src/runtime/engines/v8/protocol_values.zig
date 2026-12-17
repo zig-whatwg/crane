@@ -14,6 +14,7 @@ const engine = @import("engine");
 
 const ffi = @import("ffi.zig");
 const support = @import("protocol_support.zig");
+const conversions = @import("conversions.zig");
 const realm_entry = @import("realm_entry.zig");
 const value_operations = @import("value_operations.zig");
 const protocol_agents = @import("protocol_agents.zig");
@@ -320,6 +321,39 @@ pub fn isArrayExoticObject(realm: Context, value: JSValue) bool {
     const entered = support.enter(realm) catch return false;
     defer entered.leave();
     return ffi.v8_Value_IsArray(handle);
+}
+
+/// The object's kind by its internal slots, in WebDriver BiDi's condition
+/// order: one crossing (v8_Value_ObjectKind), V8's Value::Is* predicates. A
+/// platform object not yet wrapped (`.instance`) has none of the slots.
+pub fn objectKind(realm: Context, value: JSValue) engine.ObjectKind {
+    const handle = support.handleOf(value) orelse return .other;
+    const entered = support.enter(realm) catch return .other;
+    defer entered.leave();
+    const kind = std.enums.fromInt(engine.ObjectKind, ffi.v8_Value_ObjectKind(handle)) orelse .other;
+    if (kind != .other) return kind;
+    // WebIDL (whatwg/webidl#1421): a DOMException has an [[ErrorData]]
+    // internal slot - the predicate Error.isError reads for an API wrapper.
+    if (conversions.platformObjectOf(handle)) |instance| {
+        if (conversions.isDOMExceptionInstance(instance)) return .@"error";
+    }
+    return .other;
+}
+
+/// A Map's entries or a Set's values as a new Array: V8's Map::AsArray /
+/// Set::AsArray, which read the backing table without running script.
+/// OWNED.
+pub fn collectionEntries(realm: Context, value: JSValue) Error!Owned {
+    const handle = support.handleOf(value) orelse return error.TypeError;
+    const entered = try support.enter(realm);
+    defer entered.leave();
+    const array = if (ffi.v8_Value_IsMap(handle))
+        ffi.v8_Map_AsArray(handle)
+    else if (ffi.v8_Value_IsSet(handle))
+        ffi.v8_Set_AsArray(handle)
+    else
+        return error.TypeError;
+    return support.owned(@ptrCast(array orelse return error.OperationFailed));
 }
 
 /// A new Date of `realm`: Date::New applies TimeClip. OWNED.

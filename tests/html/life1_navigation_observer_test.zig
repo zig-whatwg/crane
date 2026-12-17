@@ -213,6 +213,61 @@ test "same-document navigations are same_document milestones, with no navigation
     try onFreshThread(sameDocumentMilestones);
 }
 
+/// The same_document kinds heard for navigable `id`, in order.
+fn sameDocumentKinds(recorder: *const Recorder, id: u64, out: []observer.SameDocumentKind) []observer.SameDocumentKind {
+    var n: usize = 0;
+    for (recorder.seen.items) |s| {
+        if (s.navigable_id != id or s.tag != .same_document or n == out.len) continue;
+        out[n] = s.same_document.?;
+        n += 1;
+    }
+    return out[0..n];
+}
+
+fn interceptedSameDocumentMilestones() !void {
+    const browser = try startBrowser();
+    defer browser.deinit();
+    const page = try loadedPage(browser);
+    // Two entries to traverse between, made before the recorder listens.
+    try page.runScript("history.pushState(null, '', '/second');");
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    try recorder.observe(browser);
+    defer recorder.stop(browser);
+    const tab = browser.hostTraversableId() orelse return error.NoTab;
+
+    // HTML "commit a navigate event" step 7.2: an intercepted push and
+    // replace commit their URL through the URL and history update steps -
+    // reported as the navigation API's intercept, not as a push or replace.
+    try page.runScript("window.interceptOn = true; navigation.addEventListener('navigate', (e) => { if (e.canIntercept && window.interceptOn) e.intercept(); }); navigation.navigate('/intercepted'); navigation.navigate('/replaced', { history: 'replace' });");
+    try until(browser, "location.pathname === '/replaced'");
+    var kinds_buffer: [8]observer.SameDocumentKind = undefined;
+    try testing.expectEqualSlices(observer.SameDocumentKind, &.{ .intercept, .intercept }, sameDocumentKinds(&recorder, tab, &kinds_buffer));
+    try testing.expectEqualStrings("http://example.test/intercepted", recorder.first(tab, .same_document).?.url);
+
+    // An intercepted traversal: its resumed traverse history step reports
+    // intercept too.
+    recorder.reset();
+    try page.runScript("navigation.back();");
+    try until(browser, "location.pathname === '/second'");
+    try testing.expectEqualSlices(observer.SameDocumentKind, &.{.intercept}, sameDocumentKinds(&recorder, tab, &kinds_buffer));
+    try testing.expectEqualStrings("http://example.test/second", recorder.first(tab, .same_document).?.url);
+
+    // Nothing intercepted: a push, a replace and a traversal are reported as
+    // such - an earlier interception leaves nothing behind.
+    recorder.reset();
+    try page.runScript("window.interceptOn = false; history.pushState(null, '', '/plain-push'); history.replaceState(null, '', '/plain-replace');");
+    try testing.expectEqualSlices(observer.SameDocumentKind, &.{ .push, .replace }, sameDocumentKinds(&recorder, tab, &kinds_buffer));
+    recorder.reset();
+    try page.runScript("history.back();");
+    try until(browser, "location.pathname === '/second'");
+    try testing.expectEqualSlices(observer.SameDocumentKind, &.{.traverse}, sameDocumentKinds(&recorder, tab, &kinds_buffer));
+}
+
+test "a navigation the navigation API intercepts is a same_document milestone of kind intercept, for a push, a replace and a traversal" {
+    try onFreshThread(interceptedSameDocumentMilestones);
+}
+
 fn frameCreatedAndDestroyed() !void {
     const browser = try startBrowser();
     defer browser.deinit();
