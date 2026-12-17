@@ -1,8 +1,8 @@
 # React's own Jest suite, in a browser in jsdom's place
 
 React's main test suite - the Jest tests across `packages/` - runs on jsdom, a stand-in browser in Node.
-This harness runs the same files, with the same Jest, in a real browser page instead: Crane (its release
-console) or Chrome for Testing (through Playwright). The user's ruling, 2026-11-22: "Crane replaces jsdom".
+This harness runs the same files, with the same Jest, in a real browser page instead: Crane (the `crane`
+binary, release build) or Chrome for Testing, each launched and driven by Playwright. The user's ruling, 2026-11-22: "Crane replaces jsdom".
 The third column is React's own `yarn test` under jsdom, same commit, same Node.
 
 The harness is test glue, like `../todomvc/`; `build.zig` never runs it.
@@ -58,7 +58,7 @@ On a host with React 19.3.1 checked out and installed (`yarn install --frozen-lo
 (`.nvmrc`), this directory's packages (`npm ci`), and React's environment:
 
     NODE_ENV=development RELEASE_CHANNEL=experimental CI=true \
-      node server.mjs run --react=<react> --browser=crane --console=<repl> --out=<dir> \
+      node server.mjs run --react=<react> --browser=crane --crane=<crane> --out=<dir> \
         --exclusions=<tools/fw_matrix/excluded/react-19.3.1-jest.txt> [--files=<regexp>]
     ... --browser=chrome --chrome=<Chrome for Testing> ...
 
@@ -67,8 +67,10 @@ own filter before anything runs: its tests are a negative lookahead in `testName
 `[file:]` entries files not run, so an excluded test runs in no column - the run writes the pattern to
 `<dir>/test-name-pattern.txt` for React's own `yarn test` (the jsdom column) to take as `--testNamePattern`.
 
-Crane gets a fresh release console per file (`repl http://localhost/`, then
-`await __reactJest.run(<file>)` typed into its console), as Jest gives each file a fresh environment;
-Chrome gets a fresh browser context per file. Files whose `@jest-environment` is not React's jsdom
+Crane gets a fresh browser per file, as Jest gives each file a fresh environment: Playwright launches the
+crane binary as it launches Chrome (its Chrome switches, CDP over its pipe), opens `http://localhost/` and
+starts the file with `page.evaluate(() => __reactJest.run(<file>))`, as in Chrome. (Until GitHub #549 retired
+the console, Crane's column typed that line into a release console per file.) Chrome gets a fresh browser
+context per file. Files whose `@jest-environment` is not React's jsdom
 environment are not run; `<dir>/not-run.txt` names them with theirs. `<dir>/jest.json` is Jest's own
 `--json` shape, which `fw_matrix import --reader=jest-json` reads.
