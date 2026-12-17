@@ -85,10 +85,14 @@ pub const Entry = struct {
 
 /// The GitHub repository the nightly publishes to (tools/release/main.zig
 /// publishes there; each release body links the other release in it).
-pub const repo_slug = "zig-whatwg/crane";
+pub const repo_slug = "crane-casa/crane";
 
 /// A release's page.
 const release_url = "https://github.com/" ++ repo_slug ++ "/releases/tag/";
+
+/// The one-line installer pinned to the release being described (a format
+/// string: `{[tag]s}`), from the repository the release publishes to.
+const installer_line = "curl -fsSL https://raw.githubusercontent.com/" ++ repo_slug ++ "/main/install | bash -s -- --version {[tag]s}";
 
 /// Whether `tag` is a release's (`v<version>`, its library's
 /// `libcrane-v<version>`) rather than a nightly's: the notes are the same
@@ -127,7 +131,9 @@ const release_install_text =
     \\One line, on macOS or Linux (it checks the archive against SHA256SUMS.txt, installs it in `~/.crane/release/{[tag]s}` and links `crane` into `~/.local/bin`):
     \\
     \\```bash
-    \\curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version {[tag]s}
+    \\
+++ installer_line ++
+    \\
     \\```
     \\
     \\Without `--version` the installer takes the newest release; nightlies install beside it as `crane-nightly` with `--channel nightly`.
@@ -161,7 +167,9 @@ const install_text =
     \\One line, on macOS or Linux (it checks the archive against SHA256SUMS.txt and links `crane-nightly` into `~/.local/bin`):
     \\
     \\```bash
-    \\curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version {[tag]s}
+    \\
+++ installer_line ++
+    \\
     \\```
     \\
     \\Or by hand, with `<target>` one of `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`:

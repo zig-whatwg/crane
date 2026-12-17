@@ -36,3 +36,5 @@ kill %1; rm -rf ../tmp/card-prof
 Open the image before committing it: a capture taken before the fonts load shows a fallback face.
 
 Remade 2026-11-29 (lane crashperf1, the common-set line) with the pool's Chrome on chat.local: the page server's loopback port did not answer on that host, so the page was shot from a copy of source.html with the two fonts inlined as data: URIs (`file://`), same page otherwise.
+
+Remade 2026-12-17 (org rename): `base.png` and `base-linux.png` (`?linux`) with Google Chrome for Testing 157.0.8103.78 on the pool host macos-2 (headless, device scale factor 1), the footer's address changed from zig-whatwg.github.io to crane-casa.github.io when the GitHub organization was renamed: captured in a 1200x720 window and cropped to 1200x630 on the Mac (`magick ... -crop 1200x630+0+0 +repage -strip -define png:color-type=2`), as fw_matrix's card is, since a capture at exactly the page's height can lose its bottom rows; rows 0-559 are pixel for pixel the image it replaced.

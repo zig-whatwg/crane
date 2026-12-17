@@ -568,7 +568,7 @@ pub const ProcessGit = struct {
 /// null, and the `flaky` ruling is refused.
 pub const GhIssues = struct {
     io: Io,
-    repo: []const u8 = "zig-whatwg/crane",
+    repo: []const u8 = "crane-casa/crane",
 
     pub fn issues(self: *GhIssues) Issues {
         return .{ .ctx = self, .stateFn = stateImpl };
@@ -8294,6 +8294,11 @@ test "gh's issue state: open, closed, and nothing else (#210)" {
     try testing.expectEqual(IssueState.closed, parseIssueState("closed\n").?);
     try testing.expect(parseIssueState("") == null);
     try testing.expect(parseIssueState("{\"message\":\"Not Found\"}") == null);
+}
+
+test "gh's issue state is read from crane-casa/crane, the organization's name since 2026-12-17" {
+    const gh: GhIssues = .{ .io = testing.io };
+    try testing.expectEqualStrings("crane-casa/crane", gh.repo);
 }
 
 const fixture_flaky = @embedFile("merge_gate_fixtures/tabclose1-gate-linux-flaky-0ac5c9936.log");

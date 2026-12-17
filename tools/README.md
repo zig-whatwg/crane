@@ -13,8 +13,6 @@ Python scripts for generating encoding lookup tables from WHATWG data files:
 - **`generate_gb18030.py`** - Generate GB18030 specific tables
 - **`generate_japanese_korean.py`** - Generate Japanese/Korean encoding tables
 - **`generate_labels.py`** - Generate encoding label mappings
-- **`pre-commit.sh`** - Pre-commit hook for encoding changes
-- **`setup-git-hooks.sh`** - Setup git hooks for encoding development
 
 **Usage**:
 ```bash

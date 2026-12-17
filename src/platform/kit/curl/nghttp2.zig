@@ -117,7 +117,7 @@ pub extern fn nghttp2_submit_settings(session: *Session, flags: u8, iv: [*]const
 pub extern fn nghttp2_submit_request2(session: *Session, pri_spec: ?*const PrioritySpec, nva: [*]const Nv, nvlen: usize, data_prd: ?*const DataProvider, stream_user_data: ?*anyopaque) i32;
 pub extern fn nghttp2_option_new(option_ptr: *?*Option) c_int;
 pub extern fn nghttp2_option_del(option: *Option) void;
-/// The zig-whatwg/nghttp2 fork's (branch crane/1.70.0): a client's request
+/// The crane-casa/nghttp2 fork's (branch crane/1.70.0): a client's request
 /// HEADERS carries its pri_spec.
 pub extern fn nghttp2_option_set_send_rfc7540_priorities(option: *Option, val: c_int) void;
 pub extern fn nghttp2_session_server_new2(session_ptr: *?*Session, callbacks: *const Callbacks, user_data: ?*anyopaque, option: ?*const Option) c_int;
