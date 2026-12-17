@@ -282,14 +282,17 @@ fn promisesInSecondAgent() !void {
     defer protocol.releasePromiseCapability(&resolved);
     var rejected = try protocol.createPromise(agents.page);
     defer protocol.releasePromiseCapability(&rejected);
-    var with_window = try protocol.createPromise(agents.page);
-    defer protocol.releasePromiseCapability(&with_window);
+    var with_object = try protocol.createPromise(agents.page);
+    defer protocol.releasePromiseCapability(&with_object);
     try watch(agents.page, &resolved, "resolved");
     try watch(agents.page, &rejected, "rejected");
-    try watch(agents.page, &with_window, "withWindow");
-    // The page's Window: the platform object its realm's global is bound to.
-    const record = agents.page.getRealm() orelse return error.NoWindow;
-    const window_instance: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return error.NoWindow));
+    try watch(agents.page, &with_object, "withObject");
+    // A platform object of the page, kept by its global.
+    const target = target: {
+        const made = try protocol.evaluateClassicScript(agents.page, .{ .utf8 = "globalThis.target = new EventTarget(); target" }, "", null, .{ .report = ignoreReport });
+        defer made.release();
+        break :target protocol.convertToPlatformObject(agents.page, made.value) orelse return error.NotAPlatformObject;
+    };
     try agents.ownIsCurrent();
 
     // WebIDL "resolve a promise" (a converted value, and a platform object's
@@ -299,17 +302,17 @@ fn promisesInSecondAgent() !void {
     try agents.ownIsCurrent();
     try protocol.rejectPromise(&rejected, .{ .number = 7 });
     try agents.ownIsCurrent();
-    try protocol.resolvePromise(&with_window, .{ .instance = window_instance });
+    try protocol.resolvePromise(&with_object, .{ .instance = target });
     try agents.ownIsCurrent();
 
     try evaluates(agents.page,
         \\globalThis.seen = [];
         \\resolved.then((v) => seen.push('fulfilled:' + v));
         \\rejected.catch((r) => seen.push('rejected:' + r));
-        \\withWindow.then((w) => seen.push('window:' + (w instanceof Window)));
+        \\withObject.then((o) => seen.push('object:' + (o === target)));
         \\'watching'
     , "watching");
-    try evaluates(agents.page, "seen.join()", "fulfilled:42,rejected:7,window:true");
+    try evaluates(agents.page, "seen.join()", "fulfilled:42,rejected:7,object:true");
 }
 
 test "a promise of a second agent's realm is resolved and rejected while the thread's own agent is current" {
