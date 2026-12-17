@@ -57,6 +57,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const TombstoneGuard = @import("infra").tombstones.TombstoneGuard;
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.network_context);
 const backend = @import("backend.zig");
@@ -680,11 +681,20 @@ pub const NetworkContext = struct {
     /// Take one of `destination`'s connection slots for `holder` (a
     /// transfer): true when it may start now - it got a slot, or the
     /// destination multiplexes and needs none - false when it must wait for
-    /// one. `destination` is `destinationOf` a request URL.
-    pub fn tryTakeConnectionSlot(self: *NetworkContext, destination: []const u8, holder: *const anyopaque, class: SlotClass) Allocator.Error!bool {
+    /// one. `destination` is `destinationOf` a request URL; `ask` is the
+    /// limit it is held to and its place among the waiters (`SlotAsk`).
+    pub fn tryTakeConnectionSlot(self: *NetworkContext, destination: []const u8, holder: *const anyopaque, ask: SlotAsk) Allocator.Error!bool {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        return self.slots.tryTake(self.allocator, destination, holder, class);
+        return self.slots.tryTake(self.allocator, destination, holder, ask);
+    }
+
+    /// How many transfers wait for a connection slot, across every
+    /// destination (a Browser-level test's signal).
+    pub fn waitingForConnectionSlot(self: *NetworkContext) usize {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        return self.slots.waitingCount();
     }
 
     /// Give back the slot `holder` took, if it took one.
@@ -741,20 +751,20 @@ pub const NetworkContext = struct {
 /// in order, for one to end; none fails.
 ///
 /// In order means the Browser's order, not a scheduler's: a slot that is
-/// given back goes, at that moment, to the destination's OLDEST waiter, which
-/// holds it from then on (`ConnectionSlots.release`); a transfer started
-/// later never finds it free. The browsers do the same - Chromium's
-/// TransportClientSocketPool::ReleaseSocket -> OnAvailableSocketSlot ->
-/// ProcessPendingRequest binds the freed socket to the group's next unbound
-/// request (a queue by priority, then arrival: Group::InsertUnboundRequest),
-/// and Gecko's nsHttpConnectionMgr dispatches from its pending queue, kept
-/// in priority and then arrival order (PendingTransactionQueue::
-/// InsertTransactionSorted), when a connection is reclaimed; Safari's
-/// CFNetwork is not readable. Crane's transfers keep arrival order among
-/// themselves, but for a top-level navigation's, which waits ahead of the
-/// others and may take a spare connection past the six
-/// (`urgent_spare_connections_per_host`); serving every waiter by priority
-/// is GH #561. Without it a page that keeps six
+/// given back goes, at that moment, to the destination's NEXT waiter - a
+/// top-level navigation's first, then the most urgent, the oldest of its
+/// urgency (GH #561) - which holds it from then on (`ConnectionSlots.
+/// release`); a transfer started later never finds it free. The browsers do
+/// the same - Chromium's TransportClientSocketPool::ReleaseSocket ->
+/// OnAvailableSocketSlot -> ProcessPendingRequest binds the freed socket to
+/// the group's next unbound request (a queue by priority, then arrival:
+/// Group::InsertUnboundRequest), and Gecko's nsHttpConnectionMgr dispatches
+/// from its pending queue, kept in priority and then arrival order
+/// (PendingTransactionQueue::InsertTransactionSorted), when a connection is
+/// reclaimed; Safari's CFNetwork is not readable. A top-level navigation's
+/// transfer waits ahead of the others and may take a spare connection past
+/// the six (`urgent_spare_connections_per_host`). Without the hand-off a
+/// page that keeps six
 /// requests going - each one's end starting the next, as
 /// common/dispatcher/dispatcher.js's `limiter(6)` over its poll loop does -
 /// passed the six slots among its own requests for as long as it kept that
@@ -792,6 +802,33 @@ pub const SlotClass = enum {
     normal,
     /// A top-level navigation's (NetworkRequest.urgent_start).
     urgent,
+};
+
+/// RFC 9218's urgency, 0 the most urgent to 7 the least: a request's
+/// internal priority (Fetch "fetch" step 15, load_priority.zig), as it goes
+/// on the HTTP/2 wire (NetworkRequest.priority).
+pub const Urgency = u3;
+
+/// The urgency of a request with no internal priority - one made outside
+/// Fetch: RFC 9218 section 4.1's default ("The default value is 3").
+pub const default_urgency: Urgency = 3;
+
+/// What a transfer asks of its destination's slots: the limit it is held
+/// to, and its urgency, which places it among the waiters of its class
+/// (`ConnectionSlots.release`).
+pub const SlotAsk = struct {
+    class: SlotClass = .normal,
+    urgency: Urgency = default_urgency,
+
+    /// An ordinary transfer with no internal priority.
+    pub const normal: SlotAsk = .{};
+    /// A top-level navigation's: HIGHEST, u=0 (load_priority.compute).
+    pub const urgent: SlotAsk = .{ .class = .urgent, .urgency = 0 };
+
+    /// An ordinary transfer of urgency `u`.
+    pub fn at(u: Urgency) SlotAsk {
+        return .{ .urgency = u };
+    }
 };
 
 /// How many connections past the six a destination opens for its urgent
@@ -840,6 +877,56 @@ pub const SlotClass = enum {
 /// Chrome's would show it stalled until a socket freed; no field changes.
 pub const urgent_spare_connections_per_host = 3;
 
+/// How many times a destination's oldest ordinary waiter may be passed over
+/// - a younger, more urgent waiter handed a freed slot before it - before
+/// it is handed the next slot itself (GH #561, [rulings net9-1, net9-2]).
+///
+/// Served by urgency alone (Chromium's socket pool, Gecko's pending queue:
+/// `ConnectionSlots.handOnOrdinary`), a waiter waits for as long as a more
+/// urgent one is queued at every release, and that can be forever:
+/// - Chromium's TransportClientSocketPool group queue has no aging
+///   (Group::InsertUnboundRequest; Group::SetPriority only moves a request
+///   whose own priority changed). Above the pool, its ResourceScheduler
+///   holds requests of priority LOW or less at most max_queuing_time - 30
+///   times the HTTP RTT, 15 to 120 s (services/network/resource_scheduler/
+///   resource_scheduler_params_manager.cc) - and then only releases them
+///   into the pool, which is still strict.
+/// - Gecko's PendingTransactionQueue::InsertTransactionSorted has none
+///   either (ReschedTransaction, again, follows the transaction's own
+///   priority).
+/// - WebKit's NetworkLoadScheduler::HostContext throttle serves the loads it
+///   holds in arrival order and starts every load above Low at once,
+///   leaving the order to CFNetwork, which is not readable; the legacy
+///   WebResourceLoadScheduler::servePendingRequests served Highest first
+///   with no aging.
+/// The browsers rarely meet the case: one page's requests to one host seldom
+/// keep six more urgent ones queued. Crane meets it whenever several pages
+/// poll one host at once - an agent's tabs, a crawl, a test runner's windows
+/// (dispatcher.js's limiter(6) per page). A model of the six slots
+/// (wpt-results/lanes/net9/evidence/model/slot_model.py, 200 seeds): two
+/// pages with 24 receive() loops each and 100 ms polls starve a same-host
+/// image for the whole 60 s in 200 of 200 runs under strict priority, none
+/// in arrival order (median 100 ms) or with this bound (median 200 ms); two
+/// pages of 6 loops: strict's median wait 3.0 s, p90 10.5 s, the bound's
+/// 200 ms. One page alone never starves it: its limiter's replacement poll
+/// asks after the release that freed the slot. Measured on the two-page
+/// shape (crane/net9-image-while-two-pages-poll.html, five runs each): the
+/// image TIMEOUT 5 of 5 with this bound compiled out, OK 5 of 5 with it and
+/// in arrival order; in Chrome 160 its request never ended in 100 s while
+/// about 2,900 polls did (3 of 3).
+///
+/// So a count, never a clock (a timeout at the symptom is not a design:
+/// docs/lessons/architecture-a-freed-slot-given-to-whoever-asks-next-
+/// starves-its-waiters.md): the Linux deadline I/O scheduler bounds the
+/// reads it prefers over a waiting write the same way (block/mq-deadline.c,
+/// writes_starved). Six, one more turn of the destination's six
+/// connections: a critical request waits at most one extra hand-off in
+/// seven for an old low-priority one, and every waiter is served within
+/// (waiters ahead of it when it queued + 1) x 7 hand-offs, whatever arrives
+/// after it. Fetch's "obtain a connection" sets no order, so this departs
+/// from no spec; it is an order none of the three browsers keeps.
+pub const max_waiter_passes = 6;
+
 /// The destination a connection is for - "scheme://host:port", the port
 /// explicit - from a request URL (with no userinfo: buildNetworkRequest
 /// strips it). Chromium groups its sockets by scheme, host and port the same
@@ -873,12 +960,15 @@ pub fn destinationOf(buffer: *[max_host_key]u8, url: []const u8) ?[]const u8 {
 /// (Group's unbound requests), and a released socket goes to its own group's
 /// next request (ReleaseSocket -> OnAvailableSocketSlot ->
 /// ProcessPendingRequest). So here: a group per destination, found by its
-/// key, holding its used slots, its waiters in arrival order - an urgent
-/// class's queue served before the ordinary one (`SlotClass`) - and whether
-/// it multiplexes, and a map from each holder to its group and its place. No
-/// operation walks another destination's transfers, or the waiters ahead of
-/// one: asking costs two lookups, and a release hands its slot to the front
-/// of its group's queue. Before, every ask scanned the whole waiting list and
+/// key, holding its used slots, its waiters - an urgent class's queue
+/// served before the ordinary ones (`SlotClass`), and the ordinary waiters
+/// in a queue per urgency, each in arrival order (`handOnOrdinary`: Chromium's
+/// RequestQueue, net/base/priority_queue.h, is a list per priority) - and
+/// whether it multiplexes, and a map from each holder to its group and its
+/// place. No operation walks another destination's transfers, or the
+/// waiters ahead of one: asking costs two lookups, and a release hands its
+/// slot to the front of one of its group's queues, looking at no more than
+/// each queue's front. Before, every ask scanned the whole waiting list and
 /// NetworkScheduler.pump asks for every waiter, so a pump cost the square of
 /// the waiters (lane tpc, 2026-11-22: a burst of 1600 fetches to one host
 /// took 711 ms, of 400 45 ms).
@@ -905,26 +995,48 @@ pub const ConnectionSlots = struct {
         /// most for an ordinary transfer to find in use and still take one,
         /// `urgent_spare_connections_per_host` more for an urgent one.
         used: usize = 0,
-        /// Its waiters, a queue per class (`queue`).
-        queues: std.enums.EnumArray(SlotClass, Queue) = .initFill(.{}),
+        /// Its urgent waiters (`SlotClass.urgent`), served first.
+        urgent: Queue = .{},
+        /// Its ordinary waiters, a queue per urgency, the most urgent (0)
+        /// first.
+        ordinary: [levels]Queue = @splat(.{}),
         /// It answered over HTTP/2: its requests take no slots.
         multiplexed: bool = false,
+        /// The oldest ordinary waiter whose passes are counted (its ticket;
+        /// 0: none yet), and how many younger waiters were handed a slot
+        /// before it since it became the oldest (`max_waiter_passes`).
+        passed_ticket: u64 = 0,
+        passes: u32 = 0,
 
-        fn queue(self: *Group, class: SlotClass) *Queue {
-            return self.queues.getPtr(class);
+        const levels = std.math.maxInt(Urgency) + 1;
+
+        fn queue(self: *Group, class: SlotClass, urgency: Urgency) *Queue {
+            return switch (class) {
+                .urgent => &self.urgent,
+                .normal => &self.ordinary[urgency],
+            };
         }
 
         /// How many of its transfers wait, of either class.
         fn waiting(self: *const Group) usize {
-            var n: usize = 0;
-            for (self.queues.values) |q| n += q.waiting;
+            var n: usize = self.urgent.waiting;
+            for (self.ordinary) |q| n += q.waiting;
             return n;
+        }
+
+        /// Each of its queues.
+        fn queues(self: *Group) [levels + 1]*Queue {
+            var all: [levels + 1]*Queue = undefined;
+            all[0] = &self.urgent;
+            for (&self.ordinary, 1..) |*q, i| all[i] = q;
+            return all;
         }
     };
 
-    /// A class's waiters, oldest first from `head`. A waiter that let go (a
-    /// cancelled transfer) stays in the queue until it reaches the front and
-    /// is passed over: its entry's ticket is no longer its holder's.
+    /// The urgent waiters, or the ordinary waiters of one urgency, oldest
+    /// first from `head`. A waiter that let go (a cancelled transfer) stays
+    /// in the queue until it reaches the front and is passed over: its
+    /// entry's ticket is no longer its holder's.
     const Queue = struct {
         entries: std.ArrayListUnmanaged(Waiter) = .empty,
         head: usize = 0,
@@ -940,9 +1052,9 @@ pub const ConnectionSlots = struct {
     const Member = struct {
         group: *Group,
         /// 0: holds a slot of `group`; else: its place in `group`'s queue
-        /// of `class`.
+        /// of its `ask`.
         ticket: u64,
-        class: SlotClass,
+        ask: SlotAsk,
     };
 
     inline fn probe(self: *ConnectionSlots) void {
@@ -961,15 +1073,16 @@ pub const ConnectionSlots = struct {
     /// A slot of `destination` for `holder` if it holds one - taken before,
     /// or handed to it by a `release` since it last asked - or one is free
     /// for it, or none is needed. A holder that is refused waits, in the
-    /// order it first asked among the waiters of its `class`, until a
-    /// `release` hands it a slot or it lets go (`release`); asking again
-    /// meanwhile changes nothing, its class included. A slot is free for a
+    /// order it first asked among the waiters of its `ask` - its class, and
+    /// in the ordinary class its urgency - until a `release` hands it a slot
+    /// or it lets go (`release`); asking again meanwhile changes nothing, its
+    /// `ask` included. A slot is free for a
     /// newcomer only when its destination has fewer than its class's limit
     /// in use and no waiter is owed one before it: an urgent waiter is owed
     /// any slot, an ordinary one any within the six (`release`). A waiter is
     /// never owed one before a release hands it one, so a waiter that asks
     /// again only hears whether it holds one.
-    pub fn tryTake(self: *ConnectionSlots, allocator: Allocator, destination: []const u8, holder: *const anyopaque, class: SlotClass) Allocator.Error!bool {
+    pub fn tryTake(self: *ConnectionSlots, allocator: Allocator, destination: []const u8, holder: *const anyopaque, ask: SlotAsk) Allocator.Error!bool {
         self.probe();
         if (self.members.get(holder)) |member| {
             if (member.ticket == 0) return true;
@@ -984,22 +1097,22 @@ pub const ConnectionSlots = struct {
         self.probe();
         const group = try self.groupOf(allocator, destination);
         if (group.multiplexed) return true;
-        const owed = switch (class) {
-            .urgent => group.queue(.urgent).waiting,
+        const owed = switch (ask.class) {
+            .urgent => group.urgent.waiting,
             .normal => group.waiting(),
         };
-        if (group.used < limit(class) and owed == 0) {
+        if (group.used < limit(ask.class) and owed == 0) {
             self.members_guard.beforeInsert(&self.members);
-            try self.members.put(allocator, holder, .{ .group = group, .ticket = 0, .class = class });
+            try self.members.put(allocator, holder, .{ .group = group, .ticket = 0, .ask = ask });
             group.used += 1;
             return true;
         }
         const ticket = self.next_ticket;
-        const q = group.queue(class);
+        const q = group.queue(ask.class, ask.urgency);
         try q.entries.append(allocator, .{ .holder = holder, .ticket = ticket });
         errdefer _ = q.entries.pop();
         self.members_guard.beforeInsert(&self.members);
-        try self.members.put(allocator, holder, .{ .group = group, .ticket = ticket, .class = class });
+        try self.members.put(allocator, holder, .{ .group = group, .ticket = ticket, .ask = ask });
         self.next_ticket += 1;
         q.waiting += 1;
         return false;
@@ -1012,8 +1125,9 @@ pub const ConnectionSlots = struct {
     /// waiter, which may hold any of the destination's slots - Gecko's
     /// ProcessPendingQForEntry dispatches the urgent-start queue first, and
     /// Chromium's ProcessPendingRequest hands a freed socket to the group's
-    /// next request by priority, a navigation's HIGHEST - else to its oldest
-    /// ordinary waiter when the slot is one of the six. One freed past the
+    /// next request by priority, a navigation's HIGHEST - else, when the
+    /// slot is one of the six, to its most urgent ordinary waiter, the
+    /// oldest of its urgency (`handOnOrdinary`). One freed past the
     /// six goes to nobody: an ordinary transfer starts only while fewer than
     /// six are in flight, as Gecko's AtActiveConnectionLimit holds a
     /// transaction that is not urgent while the host's active connections,
@@ -1025,30 +1139,104 @@ pub const ConnectionSlots = struct {
         if (member.ticket != 0) return self.leaveQueue(allocator, holder, member);
         self.forget(holder);
         const group = member.group;
-        if (self.handOn(group, .urgent)) return;
-        if (group.used <= max_connections_per_host and self.handOn(group, .normal)) return;
+        if (self.handOn(group, &group.urgent)) return;
+        if (group.used <= max_connections_per_host and self.handOnOrdinary(group)) return;
         group.used -= 1;
         self.dropIfIdle(allocator, group);
     }
 
-    /// The oldest of `group`'s waiters of `class`, if one waits, holds the
-    /// slot a release gave back (Chromium's ProcessPendingRequest: the
-    /// group's next request gets the socket). Whether one did.
-    fn handOn(self: *ConnectionSlots, group: *Group, class: SlotClass) bool {
-        const q = group.queue(class);
-        defer trimQueue(q);
-        while (q.head < q.entries.items.len) {
+    /// The most urgent of `group`'s ordinary waiters, the oldest of its
+    /// urgency, holds the slot a release gave back. Whether one did.
+    ///
+    /// The order is the one Chromium's and Gecko's pools keep: by priority,
+    /// then arrival. Chromium's group queue (TransportClientSocketPool::
+    /// Group::InsertUnboundRequest) is a PriorityQueue - a FIFO list per
+    /// priority, net/base/priority_queue.h - whose FirstMax a freed socket
+    /// goes to (ProcessPendingRequest); Gecko inserts each pending
+    /// transaction after those of its priority and before the less urgent
+    /// (PendingTransactionQueue::InsertTransactionSorted). WebKit's pool,
+    /// CFNetwork, is not readable; WebKit sets each task's priority on it
+    /// (NetworkDataTaskCocoa, toNSURLSessionTaskPriority), and its own
+    /// throttle (NetworkLoadScheduler::HostContext::schedule) holds loads of
+    /// Low priority or less while two loads of the host are active, the
+    /// held ones in arrival order; its legacy WebResourceLoadScheduler kept
+    /// a queue per priority per host, served Highest first. The structure is
+    /// Chromium's (BSD-3; reproduced, not copied): a queue per urgency, so
+    /// that a waiter's place costs nothing to find - Gecko's insertion walks
+    /// the queue from its back, the square of a burst's waiters (lane tpc's
+    /// 1600 fetches). So a render-blocking stylesheet (u=0) or a script
+    /// (u=1) no longer waits behind every image (u=3) its page queued
+    /// before it for the same destination (GH #561).
+    ///
+    /// But for the bound none of them keeps (`max_waiter_passes`): once the
+    /// destination's oldest ordinary waiter has been passed over six times,
+    /// the slot is its. Only an ordinary hand-off to a younger waiter is a
+    /// pass - an urgent start's is not (its own class, #523), nor one to an
+    /// older waiter - and a waiter that becomes the oldest counts only its
+    /// own passes, so the bound never hands one a slot early.
+    fn handOnOrdinary(self: *ConnectionSlots, group: *Group) bool {
+        // Each urgency's oldest waiter: the most urgent one's, and the
+        // oldest of all of them, the destination's oldest ordinary waiter.
+        var most_urgent: ?*Queue = null;
+        var oldest: ?*Queue = null;
+        var oldest_ticket: u64 = 0;
+        for (&group.ordinary) |*q| {
+            const front = self.liveFront(group, q) orelse continue;
+            if (most_urgent == null) most_urgent = q;
+            if (oldest == null or front.ticket < oldest_ticket) {
+                oldest = q;
+                oldest_ticket = front.ticket;
+            }
+        }
+        const next = most_urgent orelse return false;
+        if (group.passed_ticket != oldest_ticket) {
+            group.passed_ticket = oldest_ticket;
+            group.passes = 0;
+        }
+        const q = if (group.passes >= max_waiter_passes) oldest.? else next;
+        if (q != oldest.?) group.passes += 1;
+        self.serveFront(q);
+        return true;
+    }
+
+    /// The oldest of `q`'s waiters, if one waits, holds the slot a release
+    /// gave back (Chromium's ProcessPendingRequest: the group's next request
+    /// gets the socket). Whether one did.
+    fn handOn(self: *ConnectionSlots, group: *Group, q: *Queue) bool {
+        _ = self.liveFront(group, q) orelse return false;
+        self.serveFront(q);
+        return true;
+    }
+
+    /// `q`'s oldest waiter that still waits - the waiters ahead of it that
+    /// let go are dropped from its front - or null when none waits.
+    fn liveFront(self: *ConnectionSlots, group: *const Group, q: *Queue) ?Waiter {
+        if (q.waiting == 0) {
+            // Only waiters that let go are left in it, if any.
+            q.entries.clearRetainingCapacity();
+            q.head = 0;
+            return null;
+        }
+        while (q.head < q.entries.items.len) : (q.head += 1) {
             self.probe();
             const waiter = q.entries.items[q.head];
-            q.head += 1;
-            const next = self.members.getPtr(waiter.holder) orelse continue;
+            const member = self.members.get(waiter.holder) orelse continue;
             // Let go since it queued, or its holder queued again later.
-            if (next.group != group or next.ticket != waiter.ticket) continue;
-            next.ticket = 0;
-            q.waiting -= 1;
-            return true;
+            if (member.group != group or member.ticket != waiter.ticket) continue;
+            trimQueue(q);
+            return q.entries.items[q.head];
         }
-        return false;
+        // `waiting` counts a waiter in it.
+        invariant.fail(@src(), "a queue counts a waiter it does not hold");
+    }
+
+    /// `q`'s front (`liveFront`) holds the slot from now on.
+    fn serveFront(self: *ConnectionSlots, q: *Queue) void {
+        const waiter = q.entries.items[q.head];
+        q.head += 1;
+        q.waiting -= 1;
+        self.members.getPtr(waiter.holder).?.ticket = 0;
+        trimQueue(q);
     }
 
     /// Whether `holder` holds a slot now.
@@ -1078,7 +1266,7 @@ pub const ConnectionSlots = struct {
         if (group.multiplexed) return;
         group.multiplexed = true;
         // Its waiters wait for nothing now: each starts when it next asks.
-        for (&group.queues.values) |*q| {
+        for (group.queues()) |q| {
             for (q.entries.items[q.head..]) |waiter| {
                 self.probe();
                 const member = self.members.get(waiter.holder) orelse continue;
@@ -1102,7 +1290,7 @@ pub const ConnectionSlots = struct {
     /// more. Its entry stays, passed over when it reaches the front.
     fn leaveQueue(self: *ConnectionSlots, allocator: Allocator, holder: *const anyopaque, member: Member) void {
         self.forget(holder);
-        const q = member.group.queue(member.class);
+        const q = member.group.queue(member.ask.class, member.ask.urgency);
         q.waiting -= 1;
         if (q.waiting == 0) {
             q.entries.clearRetainingCapacity();
@@ -1138,7 +1326,7 @@ pub const ConnectionSlots = struct {
     }
 
     fn destroyGroup(allocator: Allocator, group: *Group) void {
-        for (&group.queues.values) |*q| q.entries.deinit(allocator);
+        for (group.queues()) |q| q.entries.deinit(allocator);
         allocator.free(group.key);
         allocator.destroy(group);
     }
@@ -1434,6 +1622,232 @@ test "a cancelled navigation waiter is handed nothing; a destination that multip
     try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
     try std.testing.expect(try context.tryTakeConnectionSlot(a, &navigations[5], .urgent));
     try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[6], .normal));
+}
+
+test "a more urgent waiter is handed the next freed slot before less urgent ones that queued first; equal urgencies keep their arrival order (GH #561)" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    // A page's first six images hold the six (an image is LOWEST, u=3:
+    // load_priority.compute).
+    var held: [max_connections_per_host]u8 = undefined;
+    for (&held) |*h| try std.testing.expect(try context.tryTakeConnectionSlot(a, h, .at(3)));
+    // Two more images wait, then a script (MEDIUM, u=1), a stylesheet
+    // (HIGHEST, u=0), another script and a third image.
+    var images: [3]u8 = undefined;
+    var scripts: [2]u8 = undefined;
+    var stylesheet: u8 = 0;
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[0], .at(3)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[1], .at(3)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &scripts[0], .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &stylesheet, .at(0)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &scripts[1], .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[2], .at(3)));
+    // Each release hands its slot, at once, to the most urgent waiter, the
+    // oldest of its urgency (Chromium: Group::InsertUnboundRequest's queue
+    // by priority, then arrival; Gecko: InsertTransactionSorted).
+    const order = [_]*const u8{ &stylesheet, &scripts[0], &scripts[1], &images[0], &images[1], &images[2] };
+    for (order, 0..) |next, i| {
+        context.releaseConnectionSlot(&held[i]);
+        try std.testing.expect(context.slots.holds(next));
+        for (order[i + 1 ..]) |later| try std.testing.expect(!context.slots.holds(later));
+    }
+    try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
+    try std.testing.expectEqual(@as(usize, max_connections_per_host), context.slots.takenCount());
+    // Each hears of it when it asks.
+    for (order) |holder| try std.testing.expect(try context.tryTakeConnectionSlot(a, holder, .normal));
+}
+
+test "a top-level navigation still goes first: one waiting for a spare is handed the next freed slot before a more urgent ordinary waiter that queued first (GH #523, GH #561)" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    var images: [max_connections_per_host]u8 = undefined;
+    var navigations: [urgent_spare_connections_per_host + 1]u8 = undefined;
+    var stylesheet: u8 = 0;
+    for (&images) |*image| try std.testing.expect(try context.tryTakeConnectionSlot(a, image, .at(3)));
+    for (navigations[0..urgent_spare_connections_per_host]) |*navigation| try std.testing.expect(try context.tryTakeConnectionSlot(a, navigation, .urgent));
+    // A stylesheet, HIGHEST, waits; then a navigation.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &stylesheet, .at(0)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[urgent_spare_connections_per_host], .urgent));
+    // An image ends: the navigation's (Gecko's ProcessPendingQForEntry
+    // dispatches the urgent-start queue first).
+    context.releaseConnectionSlot(&images[0]);
+    try std.testing.expect(context.slots.holds(&navigations[urgent_spare_connections_per_host]));
+    try std.testing.expect(!context.slots.holds(&stylesheet));
+    // Slots freed past the six go to no ordinary waiter, however urgent.
+    for (navigations[0..urgent_spare_connections_per_host]) |*navigation| {
+        context.releaseConnectionSlot(navigation);
+        try std.testing.expect(!context.slots.holds(&stylesheet));
+    }
+    // Within the six: the stylesheet's.
+    context.releaseConnectionSlot(&navigations[urgent_spare_connections_per_host]);
+    try std.testing.expect(context.slots.holds(&stylesheet));
+    try std.testing.expectEqual(@as(usize, max_connections_per_host), context.slots.takenCount());
+}
+
+test "a cancelled waiter - the head of its urgency, the only one of it, the last - is handed nothing; one cancelled after it was handed a slot gives it to the next by urgency (GH #561)" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    var held: [max_connections_per_host]u8 = undefined;
+    for (&held) |*h| try std.testing.expect(try context.tryTakeConnectionSlot(a, h, .at(3)));
+    var images: [3]u8 = undefined;
+    var stylesheets: [2]u8 = undefined;
+    var script: u8 = 0;
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[0], .at(3)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &stylesheets[0], .at(0)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &stylesheets[1], .at(0)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &script, .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[1], .at(3)));
+    // The head of the most urgent waiters is cancelled: the one behind it,
+    // of the same urgency, is next.
+    context.releaseConnectionSlot(&stylesheets[0]);
+    context.releaseConnectionSlot(&held[0]);
+    try std.testing.expect(!context.slots.holds(&stylesheets[0]));
+    try std.testing.expect(context.slots.holds(&stylesheets[1]));
+    // The only waiter of its urgency is cancelled: the oldest of the next.
+    context.releaseConnectionSlot(&script);
+    context.releaseConnectionSlot(&held[1]);
+    try std.testing.expect(!context.slots.holds(&script));
+    try std.testing.expect(context.slots.holds(&images[0]));
+    try std.testing.expect(!context.slots.holds(&images[1]));
+    // The last waiter is cancelled: the next release frees its slot.
+    context.releaseConnectionSlot(&images[1]);
+    try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
+    context.releaseConnectionSlot(&held[2]);
+    try std.testing.expectEqual(@as(usize, max_connections_per_host - 1), context.slots.takenCount());
+    // A waiter handed a slot and cancelled before it started gives the slot
+    // to the next waiter by urgency, at once.
+    try std.testing.expect(try context.tryTakeConnectionSlot(a, &images[2], .at(3)));
+    var late_image: u8 = 0;
+    var late_script: u8 = 0;
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &late_image, .at(3)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &late_script, .at(1)));
+    context.releaseConnectionSlot(&held[3]);
+    try std.testing.expect(context.slots.holds(&late_script));
+    context.releaseConnectionSlot(&late_script);
+    try std.testing.expect(context.slots.holds(&late_image));
+    try std.testing.expectEqual(@as(usize, 0), context.slots.waitingCount());
+    try std.testing.expectEqual(@as(usize, max_connections_per_host), context.slots.takenCount());
+}
+
+test "the destination's oldest waiter is passed over by younger, more urgent waiters at most six times, then handed the next slot; a pass by an older waiter does not count (GH #561, [ruling net9-1])" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    // dispatcher.js's shape: a page's polls (fetch(), MEDIUM, u=1) keep the
+    // six busy and start a new one as each ends, and an image (u=3) waits.
+    var polls: [32]u8 = undefined;
+    var image: u8 = 0;
+    for (polls[0..max_connections_per_host]) |*poll| try std.testing.expect(try context.tryTakeConnectionSlot(a, poll, .at(1)));
+    // Two polls queued before the image: served first, in order - the image
+    // is not passed over by them.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[6], .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[7], .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &image, .at(3)));
+    context.releaseConnectionSlot(&polls[0]);
+    try std.testing.expect(context.slots.holds(&polls[6]));
+    context.releaseConnectionSlot(&polls[1]);
+    try std.testing.expect(context.slots.holds(&polls[7]));
+    // The image is the oldest waiter now. A younger poll is queued before
+    // each release, so a more urgent waiter is always there: six of them
+    // pass it...
+    var next_poll: usize = 8;
+    var next_release: usize = 2;
+    for (0..max_waiter_passes) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        try std.testing.expect(!context.slots.holds(&image));
+        next_poll += 1;
+        next_release += 1;
+    }
+    // ...and the next slot is the image's, though a poll waits.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&image));
+    try std.testing.expect(!context.slots.holds(&polls[next_poll]));
+    // The waiting poll is the oldest now, and the next release its.
+    var second_image: u8 = 0;
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &second_image, .at(3)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&polls[next_poll]));
+    next_poll += 1;
+    // A new oldest counts its own passes, from none: the second image too
+    // is passed over six times.
+    for (0..max_waiter_passes) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        try std.testing.expect(!context.slots.holds(&second_image));
+        next_poll += 1;
+        next_release += 1;
+    }
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    try std.testing.expect(context.slots.holds(&second_image));
+    try std.testing.expect(!context.slots.holds(&polls[next_poll]));
+    try std.testing.expectEqual(@as(usize, 1), context.slots.waitingCount());
+}
+
+test "an oldest waiter that is cancelled leaves no passes to the next: it counts its own; an urgent start's hand-off passes nobody (GH #561, [ruling net9-1])" {
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+    const a = "http://a.test:80";
+    var polls: [32]u8 = undefined;
+    var images: [2]u8 = undefined;
+    var navigations: [urgent_spare_connections_per_host + 1]u8 = undefined;
+    for (polls[0..max_connections_per_host]) |*poll| try std.testing.expect(try context.tryTakeConnectionSlot(a, poll, .at(1)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[0], .at(3)));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &images[1], .at(3)));
+    var next_poll: usize = max_connections_per_host;
+    var next_release: usize = 0;
+    // The first image is passed over five times.
+    for (0..max_waiter_passes - 1) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        next_poll += 1;
+        next_release += 1;
+    }
+    // Three navigations take the spares; a fourth waits and is handed the
+    // next slot. A navigation's hand-off is no pass: urgent start is a class
+    // of its own, served first (#523).
+    for (navigations[0..urgent_spare_connections_per_host]) |*navigation| try std.testing.expect(try context.tryTakeConnectionSlot(a, navigation, .urgent));
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &navigations[urgent_spare_connections_per_host], .urgent));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&navigations[urgent_spare_connections_per_host]));
+    for (navigations[0..urgent_spare_connections_per_host]) |*navigation| {
+        context.releaseConnectionSlot(navigation);
+        try std.testing.expect(!context.slots.holds(&images[0]));
+    }
+    // One more poll passes it: the sixth.
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    next_release += 1;
+    try std.testing.expect(context.slots.holds(&polls[next_poll]));
+    try std.testing.expect(!context.slots.holds(&images[0]));
+    next_poll += 1;
+    // It is cancelled. The second image, the oldest now, was passed over as
+    // often, but counts only its own passes, from none: it is never handed
+    // a slot by the bound before it was passed over six times itself.
+    context.releaseConnectionSlot(&images[0]);
+    for (0..max_waiter_passes) |_| {
+        try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+        context.releaseConnectionSlot(&polls[next_release]);
+        try std.testing.expect(context.slots.holds(&polls[next_poll]));
+        try std.testing.expect(!context.slots.holds(&images[1]));
+        next_poll += 1;
+        next_release += 1;
+    }
+    try std.testing.expect(!try context.tryTakeConnectionSlot(a, &polls[next_poll], .at(1)));
+    context.releaseConnectionSlot(&polls[next_release]);
+    try std.testing.expect(context.slots.holds(&images[1]));
+    try std.testing.expect(!context.slots.holds(&polls[next_poll]));
 }
 
 test "a destination that multiplexes takes no connection slots" {
