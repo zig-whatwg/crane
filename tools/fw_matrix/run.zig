@@ -13,7 +13,8 @@
 //! DevTools' console evaluates a typed line - the wait, then the read - and
 //! the page's console output (Runtime.consoleAPICalled, exceptionThrown) is
 //! written to `<suite>-<page>.out` the way the console printed it; the
-//! crane's own log goes to `.err`. The page is opened the way a user opens
+//! crane's own log goes to `.err` (its head and tail kept: `capLog`). The
+//! page is opened the way a user opens
 //! it and read the way a user reads it in DevTools; the harness injects
 //! nothing and edits no upstream file (jQuery's own server adds its runner's
 //! listeners.js to test/'s page, as it does for every browser; without a
@@ -382,11 +383,20 @@ const log_keep_tail: usize = 192 * 1024;
 /// a line's end, with one line between them naming how much was cut. A log
 /// within `head + tail` bytes is left as it is.
 fn capLog(gpa: Allocator, io: Io, path: []const u8, head: usize, tail: usize) !void {
-    _ = gpa;
-    _ = io;
-    _ = path;
-    _ = head;
-    _ = tail;
+    const text = try Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(2 << 30));
+    defer gpa.free(text);
+    if (text.len <= head + tail) return;
+    // The head up to its last whole line, the tail from its first.
+    const head_end = if (std.mem.lastIndexOfScalar(u8, text[0..head], '\n')) |i| i + 1 else head;
+    const tail_start = if (std.mem.indexOfScalarPos(u8, text, text.len - tail, '\n')) |i| i + 1 else text.len - tail;
+    const file = try Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    var buffer: [64 * 1024]u8 = undefined;
+    var writer = file.writerStreaming(io, &buffer);
+    try writer.interface.writeAll(text[0..head_end]);
+    try writer.interface.print("[fw_matrix: {d} bytes of the crane's log cut here; the page's output is in .out]\n", .{tail_start - head_end});
+    try writer.interface.writeAll(text[tail_start..]);
+    try writer.interface.flush();
 }
 
 /// One browser on one page: `argv`, ended by the harness at `deadline_ms`,
@@ -597,6 +607,11 @@ fn runPage(shared: *Shared, page: manifest.Page) !void {
             .timeout_ms = budget_ms + 60_000,
             .expressions = crane_expressions,
         });
+    // A crane's log, once its run has ended: its head and its tail
+    // (`capLog`). Nothing reads it after; the Chrome column's is its report.
+    if (config.browser == null) capLog(gpa, io, err_path, log_keep_head, log_keep_tail) catch |err| {
+        std.debug.print("fw_matrix: {s} {s}: the crane's log was not cut: {t}\n", .{ suite.id, page.id, err });
+    };
     if (end.stopped) {
         shared.mutex.lockUncancelable(io);
         defer shared.mutex.unlock(io);
