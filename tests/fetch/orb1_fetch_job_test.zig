@@ -104,12 +104,39 @@ const Parser = struct {
 };
 
 /// A job whose request went out (its driver handed it to the network), as
-/// AsyncFetch's are: it can wait, and it registered its key in flight.
+/// AsyncFetch's are: it can wait, and it registered its key in flight. Its
+/// body's source is the test's while the body arrives, as AsyncFetch's is:
+/// `source` is cleared when the body ends (`finish`, `fail`) or nobody is
+/// left to read it (the producer's `cancel`), after which the source may be
+/// gone.
 const Exchange = struct {
     request: *InternalRequest,
     job: *FetchJob,
     source: ?*PipeSource = null,
     parser: Parser = .{},
+    cancelled: bool = false,
+
+    fn cancel(context: *anyopaque) void {
+        const self: *Exchange = @ptrCast(@alignCast(context));
+        self.source = null;
+        self.cancelled = true;
+    }
+
+    fn push(self: *Exchange, bytes: []const u8) void {
+        self.source.?.push(bytes);
+    }
+
+    fn finish(self: *Exchange) void {
+        const source = self.source.?;
+        self.source = null;
+        source.finish();
+    }
+
+    fn fail(self: *Exchange) void {
+        const source = self.source.?;
+        self.source = null;
+        source.fail(.{ .kind = .network });
+    }
 
     fn start(fx: *Fixture, url: []const u8) !*Exchange {
         const self = try allocator.create(Exchange);
@@ -132,13 +159,17 @@ const Exchange = struct {
     /// The response's headers come; its body follows through `source`.
     fn headers(self: *Exchange, fields: []const Field) !FetchJob.Step {
         const source = try PipeSource.create(allocator);
+        source.producer = .{ .context = self, .cancel = cancel };
         self.source = source;
         return self.job.resumeNetworkHead(try head(200, fields), try source.branch());
     }
 
     fn deinit(self: *Exchange) void {
         // A body never ended fails, as a transfer cancelled at teardown.
-        if (self.source) |s| if (s.state == .open) s.fail(.{ .kind = .aborted });
+        if (self.source) |s| {
+            self.source = null;
+            s.fail(.{ .kind = .aborted });
+        }
         self.job.destroy();
         self.request.deinit();
         allocator.destroy(self);
@@ -177,9 +208,9 @@ test "orb1 job: a cross-origin no-cors <img> of HTML waits for its body, is a ne
     // The check reads the body: the job waits for it.
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
     try testing.expect(!x.job.opaqueResponseReady());
-    x.source.?.push(html);
+    x.push(html);
     try testing.expect(!x.job.opaqueResponseReady());
-    x.source.?.finish();
+    x.finish();
     // Ended under 8 KiB, before the answer: nothing is stored, and a
     // request for the key waits for the answer.
     try testing.expectEqual(@as(usize, 0), fx.entries());
@@ -201,8 +232,8 @@ test "orb1 job: a request waiting on a blocked response's key is sent to the net
     defer x.deinit();
     try x.send();
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
-    x.source.?.push(html);
-    x.source.?.finish();
+    x.push(html);
+    x.finish();
 
     const r = try fx.request("http://b.test/waited.html");
     defer r.deinit();
@@ -226,8 +257,8 @@ test "orb1 job: a cross-origin no-cors fetch() that is blocked resolves with a n
     x.request.initiator_type = .fetch;
     try x.send();
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
-    x.source.?.push(html);
-    x.source.?.finish();
+    x.push(html);
+    x.finish();
     try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
     const got = try outcome(x.job);
     try testing.expect(!got.network_error);
@@ -243,8 +274,8 @@ test "orb1 job: a cross-origin image is allowed on its first bytes, handed over 
     try x.send();
     // Labeled HTML, but an image: the head cannot decide, the bytes do.
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{ .{ "Content-Type", "text/html" }, .{ "Cache-Control", "max-age=3600" } })));
-    x.source.?.push(png);
-    x.source.?.finish();
+    x.push(png);
+    x.finish();
     try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
     try testing.expectEqual(@as(usize, 0), x.parser.calls);
     try testing.expectEqual(@as(usize, 1), fx.entries());
@@ -263,8 +294,8 @@ test "orb1 job: a safelisted type is decided on its head - no wait, stored as it
     x.request.initiator_type = .script;
     try x.send();
     try testing.expectEqualStrings("done", tagOf(try x.headers(&.{ .{ "Content-Type", "text/javascript" }, .{ "Cache-Control", "max-age=3600" } })));
-    x.source.?.push("var a = 1;");
-    x.source.?.finish();
+    x.push("var a = 1;");
+    x.finish();
     try testing.expectEqual(@as(usize, 1), fx.entries());
     var result = x.job.takeResult();
     result.deinit();
@@ -304,14 +335,14 @@ test "orb1 job: step 15 reads the whole body - a script served as text/plain is 
         try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
         // Past the first bytes: the job reads on, to the end.
         const chunk = @as([5000]u8, @splat(' '));
-        x.source.?.push("var a = 1;");
-        x.source.?.push(&chunk);
-        x.source.?.push(&chunk);
+        x.push("var a = 1;");
+        x.push(&chunk);
+        x.push(&chunk);
         try testing.expect(x.job.opaqueResponseReady());
         try testing.expectEqualStrings("opaque_response", tagOf(try x.job.resumeOpaqueResponse()));
         try testing.expect(!x.job.opaqueResponseReady());
-        x.source.?.push("f(a);");
-        x.source.?.finish();
+        x.push("f(a);");
+        x.finish();
         try testing.expect(x.job.opaqueResponseReady());
         try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
         try testing.expectEqual(@as(usize, 1), x.parser.calls);
@@ -327,8 +358,8 @@ test "orb1 job: step 15 reads the whole body - a script served as text/plain is 
         defer x.deinit();
         try x.send();
         try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "text/plain" }})));
-        x.source.?.push(html);
-        x.source.?.finish();
+        x.push(html);
+        x.finish();
         try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
         try testing.expect((try outcome(x.job)).network_error);
     }
@@ -341,8 +372,8 @@ test "orb1 job: a body that fails before its first bytes are in is blocked" {
     defer x.deinit();
     try x.send();
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&.{.{ "Content-Type", "application/octet-stream" }})));
-    x.source.?.push("\x00\x01");
-    x.source.?.fail(.{ .kind = .network });
+    x.push("\x00\x01");
+    x.fail();
     try testing.expect(x.job.opaqueResponseReady());
     try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
     try testing.expect((try outcome(x.job)).network_error);
@@ -355,8 +386,8 @@ test "orb1 job: a job that goes while the check waits stores nothing and leaks n
     defer x.deinit();
     try x.send();
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
-    x.source.?.push(html);
-    x.source.?.finish();
+    x.push(html);
+    x.finish();
     // `deinit` destroys the job with the check unanswered.
 }
 
@@ -405,8 +436,8 @@ test "orb1 job: #562 - a same-site cross-origin no-cors document prefetch is blo
     x.request.credentials_mode = .include;
     try x.send();
     try testing.expectEqualStrings("opaque_response", tagOf(try x.headers(&html_cacheable)));
-    x.source.?.push("<!doctype html><script>prefetched</script>");
-    x.source.?.finish();
+    x.push("<!doctype html><script>prefetched</script>");
+    x.finish();
     try testing.expectEqualStrings("done", tagOf(try x.job.resumeOpaqueResponse()));
     try testing.expect((try outcome(x.job)).network_error);
     try testing.expectEqual(@as(usize, 0), fx.entries());

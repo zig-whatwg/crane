@@ -445,6 +445,9 @@ pub const NetError = enum(u8) {
     content_length_mismatch,
     incomplete_chunked_encoding,
     invalid_chunked_encoding,
+    /// HTTP fetch step 4.4's opaque-response-safelist check blocked the
+    /// response (algorithms/orb.zig; Chromium's ERR_BLOCKED_BY_ORB).
+    blocked_by_orb,
 
     /// The reason of a network failure the backend reports (Chromium's
     /// MapSystemError: ENETUNREACH is ERR_INTERNET_DISCONNECTED, EHOSTUNREACH
@@ -498,6 +501,7 @@ pub const NetError = enum(u8) {
             .content_length_mismatch => "net::ERR_CONTENT_LENGTH_MISMATCH",
             .incomplete_chunked_encoding => "net::ERR_INCOMPLETE_CHUNKED_ENCODING",
             .invalid_chunked_encoding => "net::ERR_INVALID_CHUNKED_ENCODING",
+            .blocked_by_orb => "net::ERR_BLOCKED_BY_ORB",
         };
     }
 };

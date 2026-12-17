@@ -57,8 +57,8 @@ const Fixture = struct {
     fn lookFor(self: *Fixture, url: []const u8, now: i64) ![]const u8 {
         const r = try self.request(url);
         defer r.deinit();
-        const begun = try Transaction.beginWith(allocator, r, .{ .author = r.header_list.iterator() }, now, .{ .may_wait = true });
-        return switch (begun) {
+        const answer = try Transaction.beginWith(allocator, r, .{ .author = r.header_list.iterator() }, now, .{ .may_wait = true });
+        return switch (answer) {
             .response => |hit| blk: {
                 hit.deinit();
                 break :blk "hit";

@@ -55,11 +55,30 @@
 //! the bounds (`Config.in_flight_wait_ms`, `in_flight_stall_ms`) cap the
 //! wait.
 //!
+//! A response HTTP fetch has still to check is stored on hold (GitHub #569,
+//! [ruling orb1-3]): HTTP fetch step 4.4's opaque-response-safelist check
+//! (whatwg/fetch#1755; algorithms/orb.zig) runs on the response this step
+//! returns, after its store, and may block it - and it decides only once it
+//! has read the body's first 8096 bytes or its end (all of it, for its step
+//! 15). A response the fetch blocks must never be served from the cache: a
+//! `.hold` store (`afterNetworkWith`) keeps its entry unpublished - and its
+//! in-flight record unsettled, so its waiters keep waiting - until the fetch
+//! `commit`s it (the check allowed it) or drops it (`deinit`: blocked, or the
+//! fetch went first). The PR is silent on the cache; the engines keep a
+//! blocked response out: Chromium aborts the request before the cache
+//! entry is complete (services/network/url_loader.cc URLLoader::
+//! BlockResponseForOrb: AbortAndCloseConnection), Gecko dooms an entry it
+//! wrote whole (nsHttpChannel::CloseCacheEntry). A hold publishes nothing
+//! it may have to take back, where a doom after the publish leaves a moment
+//! in which another agent's waiter, on another thread, is served the
+//! response.
+//!
 //! Spec: https://fetch.spec.whatwg.org/#http-network-or-cache-fetch
 //!       https://www.rfc-editor.org/rfc/rfc9111 (sections cited per step)
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const invariant = @import("invariant");
 const internal_request = @import("../internal/request.zig");
 const InternalRequest = internal_request.InternalRequest;
 const CacheMode = internal_request.CacheMode;
@@ -105,8 +124,20 @@ pub const Transaction = struct {
     /// writer's reference to the record waiters wait on, settled when its
     /// response is stored or will not be - here, or by the body's `Writer`.
     in_flight: ?*InFlight = null,
+    /// `afterNetworkWith(.hold)`'s store, until `commit` or `deinit`: a
+    /// whole body's entry, unpublished (the transaction's reference), or the
+    /// Writer of a body still arriving, which publishes nothing until then.
+    held_entry: ?*StoredResponse = null,
+    held_writer: ?*Writer = null,
 
     pub const Method = enum { get, other_safe, unsafe };
+
+    /// What `afterNetworkWith` may do beyond `afterNetwork`.
+    pub const AfterNetwork = struct {
+        /// HTTP fetch will check the response before it is handed on (the
+        /// opaque-response-safelist check): its store waits for `commit`.
+        hold: bool = false,
+    };
 
     /// What `beginWith` may do beyond `begin`.
     pub const Options = struct {
@@ -284,12 +315,19 @@ pub const Transaction = struct {
     /// (taken) to the request sent with `sent`'s header list, received at
     /// `now`: the response HTTP-network-or-cache fetch goes on with.
     pub fn afterNetwork(self: *Transaction, allocator: Allocator, request: *const InternalRequest, sent: HeaderView, response: *InternalResponse, now: i64) Allocator.Error!*InternalResponse {
+        return self.afterNetworkWith(allocator, request, sent, response, now, .{});
+    }
+
+    /// `afterNetwork`, with `options`. A `.hold` store is published by
+    /// `commit` and dropped by `deinit`: the caller keeps the transaction
+    /// until one of them (`isHolding`).
+    pub fn afterNetworkWith(self: *Transaction, allocator: Allocator, request: *const InternalRequest, sent: HeaderView, response: *InternalResponse, now: i64, options: AfterNetwork) Allocator.Error!*InternalResponse {
         // The response is in: unless its body's Writer took the
-        // registration (`store`), it settles on the way out - after a
-        // publish, a replace or an invalidation, so a waiter looking again
-        // finds what this left.
+        // registration (`store`) or the store is held, it settles on the way
+        // out - after a publish, a replace or an invalidation, so a waiter
+        // looking again finds what this left.
         if (self.in_flight) |f| f.noteHead();
-        defer self.endWrite();
+        defer if (self.held_entry == null) self.endWrite();
         const network_error = response.response_type == .@"error" or response.status == 0;
         // 11.3: "If httpRequest's method is unsafe and forwardResponse's
         // status is in the range 200 to 399, inclusive, invalidate
@@ -340,14 +378,43 @@ pub const Transaction = struct {
         if (self.mode == .no_store or self.mode == .only_if_cached) return response;
         const headers = response.header_list.iterator();
         if (!storable(response.status, headers)) return response;
-        try self.store(sent, response, now);
+        try self.store(sent, response, now, options.hold);
         return response;
+    }
+
+    /// Whether a `.hold` store waits for `commit` or `deinit`.
+    pub fn isHolding(self: *const Transaction) bool {
+        return self.held_entry != null or self.held_writer != null;
+    }
+
+    /// HTTP fetch let the held response through: its store goes ahead - a
+    /// whole body's entry is published now, a body still arriving's at its
+    /// end (now, if it has ended) - and its registration settles with it.
+    pub fn commit(self: *Transaction) void {
+        self.releaseHeld(true);
+    }
+
+    /// Publish (`keep`) or drop what the store holds, settling its
+    /// registration.
+    fn releaseHeld(self: *Transaction, keep: bool) void {
+        if (self.held_entry) |entry| {
+            self.held_entry = null;
+            if (keep) self.cache.publish(entry) else entry.release();
+            // After the publish: a waiter looking again finds it stored.
+            self.endWrite();
+        }
+        if (self.held_writer) |writer| {
+            self.held_writer = null;
+            writer.release(keep);
+        }
     }
 
     /// The reference the transaction still holds, if any, goes - and its
     /// registration settles: its request ended with no response to store
-    /// (the fetch was terminated, or its transport failed).
+    /// (the fetch was terminated, or its transport failed). A held store
+    /// is dropped: HTTP fetch blocked it, or never said it may go.
     pub fn deinit(self: *Transaction) void {
+        self.releaseHeld(false);
         self.endWrite();
         self.dropStored();
     }
@@ -378,7 +445,7 @@ pub const Transaction = struct {
 
     /// Store `response` now if its body is all there - or nobody will read
     /// it (a redirect HTTP fetch follows) - or once it has ended.
-    fn store(self: *Transaction, sent: HeaderView, response: *InternalResponse, now: i64) Allocator.Error!void {
+    fn store(self: *Transaction, sent: HeaderView, response: *InternalResponse, now: i64, hold: bool) Allocator.Error!void {
         const cache = self.cache;
         const limit = cache.maxEntryBytes();
         if (declaredLength(response)) |length| if (length > limit) return;
@@ -416,17 +483,26 @@ pub const Transaction = struct {
             .request_time = self.request_time,
             .response_time = now,
         });
-        if (!arriving) return cache.publish(entry);
+        if (!arriving) {
+            // Held: published by `commit`, its registration with it.
+            if (hold) {
+                self.held_entry = entry;
+                return;
+            }
+            return cache.publish(entry);
+        }
         // A response a request could not use without validation - no-cache,
         // stale on arrival (max-age=0), Vary: * - is waited for in vain: its
         // waiters ask the network now (the deferred `endWrite`), rather than
         // at its body's end. It is still stored, to be revalidated.
         const usable = entry.varyMatches(sent) and !needsValidation(entry, .{}, .default, now);
-        Writer.attach(cache, entry, pipe.?.source, limit, coding, if (usable) self.in_flight else null) catch {
+        const writer = Writer.attach(cache, entry, pipe.?.source, limit, coding, if (usable) self.in_flight else null, hold) catch {
             return entry.release();
         };
-        // The Writer settles it at the body's end.
+        // The Writer settles it at the body's end - a held one, not before
+        // `commit` or `deinit` either.
         if (usable) self.in_flight = null;
+        if (hold) self.held_writer = writer;
     }
 };
 
@@ -451,15 +527,40 @@ pub const Writer = struct {
     /// The registration its waiters wait on (the writer's reference), until
     /// the body ends - or is abandoned, when nothing will be stored.
     in_flight: ?*InFlight,
+    /// Its transaction's store is held (`Transaction.afterNetworkWith`):
+    /// nothing is published, and the Writer is not freed, until the
+    /// transaction's `release` - a body that ends first waits for it
+    /// (`ended`). The transaction holds the Writer's pointer until then.
+    held: bool = false,
+    /// How the body ended while held: true complete, false not.
+    ended: ?bool = null,
+    /// Released without a keep: nothing is stored, however the body ends.
+    dropped: bool = false,
 
     /// Observe `source` for `entry` (its reference taken on success), and
-    /// on success take `in_flight`'s reference too, if any.
-    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight) Allocator.Error!void {
+    /// on success take `in_flight`'s reference too, if any. A `held` Writer
+    /// is its transaction's until `release`.
+    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight, held: bool) Allocator.Error!*Writer {
         std.debug.assert(source.observer == null);
         const self = try cache.allocator.create(Writer);
         cache.retain();
-        self.* = .{ .cache = cache, .entry = entry, .limit = limit, .content_encoding = content_encoding, .in_flight = in_flight };
+        self.* = .{ .cache = cache, .entry = entry, .limit = limit, .content_encoding = content_encoding, .in_flight = in_flight, .held = held };
         source.observer = .{ .context = self, .data = data, .end = end };
+        return self;
+    }
+
+    /// Its transaction's word on a held store: publish (`keep`) or not. A
+    /// body that has ended is finished now; one still arriving is from here
+    /// the Writer's own, finished at its end - and a dropped one stores
+    /// nothing, its waiters sent to the network at once.
+    fn release(self: *Writer, keep: bool) void {
+        invariant.assert(self.held, @src());
+        self.held = false;
+        if (self.ended) |complete| return self.finish(complete and keep);
+        if (!keep) {
+            self.dropped = true;
+            self.abandon();
+        }
     }
 
     fn data(context: *anyopaque, chunk: []const u8) void {
@@ -485,6 +586,17 @@ pub const Writer = struct {
 
     fn end(context: *anyopaque, complete: bool) void {
         const self: *Writer = @ptrCast(@alignCast(context));
+        // Held: its transaction finishes it (`release`).
+        if (self.held) {
+            self.ended = complete;
+            return;
+        }
+        self.finish(complete and !self.dropped);
+    }
+
+    /// The body ended (`publish`: whole, and to be stored): store it or
+    /// not, settle the registration, and go.
+    fn finish(self: *Writer, publish: bool) void {
         const cache = self.cache;
         defer {
             // After the publish: a waiter looking again finds it stored.
@@ -492,7 +604,7 @@ pub const Writer = struct {
             cache.allocator.destroy(self);
             cache.release();
         }
-        if (!complete or self.abandoned) {
+        if (!publish or self.abandoned) {
             self.bytes.deinit(cache.allocator);
             return self.entry.release();
         }
